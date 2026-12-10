@@ -1,0 +1,124 @@
+name: Release text-inspect
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: text-inspect-release-${{ github.ref }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+  RUST_VERSION: 1.95.0
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the tag and prepare the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' text-policy/Cargo.toml)
+          if [[ "$TAG" != "v$version" || "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "Expected tag v$version on commit $GITHUB_SHA." >&2
+            exit 1
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --draft \
+              --title "text-inspect $TAG" \
+              --notes "Built from commit $GITHUB_SHA. Verify the SHA-256 checksum beside your platform archive before extracting it."
+          fi
+          gh release view "$TAG" --json isDraft,body |
+            jq -e --arg source "Built from commit $GITHUB_SHA." '.isDraft and (.body | startswith($source))'
+
+  build:
+    needs: draft
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - runner: macos-15
+            target: aarch64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build the binary
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target "$TARGET" --no-self-update
+          cargo "+$RUST_VERSION" build --release --locked -p text-policy --bin text-inspect --target "$TARGET"
+      - name: Package and verify the archive
+        run: |
+          unicode_version=$(awk -F '"' '/^pub const UNICODE_VERSION: / { print $2 }' text-policy/src/lib.rs)
+          if [[ ! "$unicode_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Expected a Unicode release in UNICODE_VERSION in text-policy/src/lib.rs.' >&2
+            exit 1
+          fi
+          unicode_notice="text-policy/tools/ucd-$unicode_version/UNICODE-LICENSE.txt"
+          notices=(LICENSE text-policy/src/normalization/LICENSES.md "$unicode_notice"
+                   text-policy/src/profile/x/licenses/twitter-text.txt
+                   text-policy/src/profile/x/licenses/twemoji-parser.txt)
+          archive="text-inspect-$TAG-$TARGET.tar.gz"
+          tar -czf "$archive" -C "target/$TARGET/release" text-inspect -C "$GITHUB_WORKSPACE" \
+            "${notices[@]}"
+          shasum -a 256 "$archive" > "$archive.sha256"
+          shasum -a 256 -c "$archive.sha256"
+          stage=$(mktemp -d target/release-check.XXXXXX)
+          trap 'rm -rf -- "$stage"' EXIT
+          tar -xzf "$archive" -C "$stage" text-inspect "${notices[@]}"
+          cmp "$unicode_notice" "$stage/$unicode_notice"
+          binary="$stage/text-inspect"
+          version=$("$binary" --version)
+          test "$version" = "text-inspect ${TAG#v} ($GITHUB_SHA)"
+          printf '%s' 'Hello' | "$binary"
+          "$binary" compare text-policy/Cargo.toml text-policy/Cargo.toml
+      - name: Upload to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" --json isDraft,body |
+            jq -e --arg source "Built from commit $GITHUB_SHA." '.isDraft and (.body | startswith($source))'
+          archive="text-inspect-$TAG-$TARGET.tar.gz"
+          gh release upload "$TAG" "$archive" "$archive.sha256" --clobber
+
+  publish:
+    needs: [checks, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish all three archives together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/tags%2F$TAG" --jq .sha)" = "$GITHUB_SHA"
+          gh release edit "$TAG" --draft=false

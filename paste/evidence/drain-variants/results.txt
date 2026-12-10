@@ -1,0 +1,356 @@
+paste/mitigations/bash/paste-guard.bash: OK
+paste/mitigations/zsh/paste-guard.zsh: OK
+paste/tests/race-probes.py: OK
+paste/evidence/drain-variants/builtin.bash: OK
+paste/evidence/drain-variants/builtin.zsh: OK
+paste/evidence/drain-variants/cat.bash: OK
+paste/evidence/drain-variants/cat.zsh: OK
+paste/evidence/drain-variants/session-wide.zsh: OK
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu); 20 runs per row; jobs 6
+sourced: paste/mitigations/bash/paste-guard.bash
+loadavg at start: 14.47 13.87 16.32 22/1041 16
+tmux: tmux 3.6
+prompt ^C                          ran 0/20  
+cat ^C                             ran 0/20  prompt ms median / max 115.8 / 121.0; drain reported bytes in 20/20
+command end ^C -2 ms               ran 0/20  by phase a:0/20
+command end ^C +0 ms               ran 0/20  by phase a:0/20
+command end ^C +1 ms               ran 0/20  by phase a:0/18 d:0/2
+command end ^C +2 ms               ran 0/20  by phase a:0/13 c:0/1 d:0/6
+command end ^C +4 ms               ran 0/20  by phase a:0/6 c:0/1 d:0/13
+command end ^C +8 ms               ran 0/20  by phase a:0/1 d:0/19
+command end ^C +30 ms              ran 0/20  by phase d:0/20
+observed handoff ^C                ran 0/20  by phase c:0/7 d:0/13
+prompt ^\                          ran 0/20  
+cat ^\                             ran 0/20  prompt ms median / max 133.2 / 156.3; drain reported bytes in 20/20
+command end ^\ -2 ms               ran 0/20  by phase a:0/20
+command end ^\ +0 ms               ran 0/20  by phase a:0/11 c:0/5 d:0/4
+command end ^\ +1 ms               ran 0/20  by phase a:0/16 c:0/3 d:0/1
+command end ^\ +2 ms               ran 0/20  by phase a:0/15 c:0/4 d:0/1
+command end ^\ +4 ms               ran 0/20  by phase a:0/6 c:0/3 d:0/11
+command end ^\ +8 ms               ran 0/20  by phase a:0/5 c:0/5 d:0/10
+command end ^\ +30 ms              ran 0/20  by phase d:0/20
+observed handoff ^\                ran 0/20  by phase c:0/11 d:0/9
+prompt ^Z                          ran 0/20  
+cat ^Z                             ran 0/20  prompt ms median / max 126.5 / 181.1; drain reported bytes in 20/20
+command end ^Z -2 ms               ran 0/20  by phase a:0/20
+command end ^Z +0 ms               ran 0/20  by phase a:0/19 d:0/1
+command end ^Z +1 ms               ran 0/20  by phase a:0/14 d:0/6
+command end ^Z +2 ms               ran 0/20  by phase a:0/14 c:0/1 d:0/5
+command end ^Z +4 ms               ran 0/20  by phase a:0/6 c:0/3 d:0/11
+command end ^Z +8 ms               ran 0/20  by phase a:0/4 c:0/2 d:0/14
+command end ^Z +30 ms              ran 0/20  by phase d:0/20
+observed handoff ^Z                ran 0/20  by phase c:0/10 d:0/10
+cat ^C then ^C, 0 bytes between    ran 0/20  prompt ms median / max 120.3 / 202.6; drain reported bytes in 20/20
+cat ^C then ^C, 1000 bytes between ran 0/20  prompt ms median / max 118.2 / 141.5; drain reported bytes in 20/20
+cat ^C then ^C, 2000 bytes between ran 0/20  prompt ms median / max 119.1 / 143.4; drain reported bytes in 20/20
+cat ^C then ^C, 4000 bytes between ran 0/20  prompt ms median / max 130.2 / 174.8; drain reported bytes in 20/20
+cat ^Z then ^C, 0 bytes between    ran 0/20  prompt ms median / max 115.6 / 131.9; drain reported bytes in 20/20
+cat ^Z then ^C, 1000 bytes between ran 0/20  prompt ms median / max 116.9 / 124.6; drain reported bytes in 20/20
+cat ^Z then ^C, 2000 bytes between ran 0/20  prompt ms median / max 119.5 / 154.4; drain reported bytes in 20/20
+cat ^Z then ^C, 4000 bytes between ran 0/20  prompt ms median / max 130.5 / 166.0; drain reported bytes in 20/20
+cat 16384 bytes                    ran 0/20  kernel took a chunk in up to 3 write() calls over up to 1.8 ms  prompt ms median / max 263.2 / 532.7; drain reported bytes in 20/20
+prompt 16384 bytes                 ran 0/20  kernel took a chunk in up to 3 write() calls over up to 8.2 ms  
+tmux prompt 16384 bytes            ran 0/20  
+tmux cat 16384 bytes               ran 0/20  
+cat 32768 bytes                    ran 0/20  kernel took a chunk in up to 7 write() calls over up to 408.3 ms  prompt ms median / max 390.2 / 909.5; drain reported bytes in 20/20
+prompt 32768 bytes                 ran 0/20  kernel took a chunk in up to 6 write() calls over up to 204.8 ms  
+cat 65536 bytes                    ran 0/20  kernel took a chunk in up to 16 write() calls over up to 533.7 ms  prompt ms median / max 530.7 / 891.9; drain reported bytes in 20/20
+prompt 65536 bytes                 ran 0/20  kernel took a chunk in up to 10 write() calls over up to 404.5 ms  
+tmux prompt 65536 bytes            ran 0/20  
+tmux cat 65536 bytes               ran 6/20  
+prompt split 5 ms                  ran 0/20  gap ms med 5.09 max 7.44  
+cat split 5 ms                     ran 0/20  gap ms med 5.15 max 9.77  prompt ms median / max 124.9 / 163.4; drain reported bytes in 20/20
+cat split with lines queued 5 ms   ran 0/20  gap ms med 5.13 max 12.20  prompt ms median / max 132.8 / 219.7; drain reported bytes in 20/20
+prompt split 40 ms                 ran 0/20  gap ms med 40.07 max 45.94  
+cat split 40 ms                    ran 20/20  gap ms med 40.07 max 40.22  prompt ms median / max 21.8 / 45.2; drain reported bytes in 0/20
+cat split with lines queued 40 ms  ran 0/20  gap ms med 40.14 max 43.59  prompt ms median / max 154.5 / 188.0; drain reported bytes in 20/20
+prompt split 100 ms                ran 0/20  gap ms med 100.08 max 103.31  
+cat split 100 ms                   ran 20/20  gap ms med 100.07 max 105.39  prompt ms median / max 16.2 / 44.6; drain reported bytes in 0/20
+cat split with lines queued 100 ms ran 0/20  gap ms med 100.15 max 101.21  prompt ms median / max 221.7 / 267.3; drain reported bytes in 20/20
+prompt split 300 ms                ran 0/20  gap ms med 300.07 max 304.62  
+cat split 300 ms                   ran 20/20  gap ms med 300.07 max 304.59  prompt ms median / max 17.1 / 30.0; drain reported bytes in 0/20
+cat split with lines queued 300 ms ran 20/20  gap ms med 300.07 max 300.86  prompt ms median / max 130.6 / 173.2; drain reported bytes in 20/20
+typeahead starts at 0 ms           ran 0/20  gap ms med 120.07 max 125.58  prompt ms median / max 230.4 / 1325.8; drain reported bytes in 20/20
+typeahead starts at 30 ms          ran 14/20  gap ms med 120.07 max 130.75  prompt ms median / max 14.7 / 494.7; drain reported bytes in 6/20
+typeahead starts at 300 ms         ran 20/20  gap ms med 120.07 max 300.18  prompt ms median / max 13.1 / 21.6; drain reported bytes in 0/20
+REPL unmarked                      ran 20/20  before -> after Enter: PRE1+PRE2+POST1 -> none 20/20; KeyboardInterrupt in 20/20
+REPL bracketed                     ran 0/20  before -> after Enter: none -> PRE1+PRE2+POST1 20/20; KeyboardInterrupt in 20/20
+loadavg at end: 21.52 18.65 17.78 19/1273 13753
+zsh 5.9 (x86_64-ubuntu-linux-gnu); 20 runs per row, 100 at handoff, +2 ms, and for controls 4,000 bytes apart; jobs 6
+sourced: paste/mitigations/zsh/paste-guard.zsh
+loadavg at start: 21.52 18.65 17.78 17/1289 13761
+tmux: tmux 3.6
+prompt ^C                          ran 0/20  
+cat ^C                             ran 0/20  prompt ms median / max 125.5 / 157.0; drain reported bytes in 20/20
+command end ^C -2 ms               ran 0/20  by phase a:0/19 c:0/1
+command end ^C +0 ms               ran 1/20  by phase a:1/20
+command end ^C +1 ms               ran 3/20  by phase a:0/17 b:3/3
+command end ^C +2 ms               ran 48/100  by phase a:20/69 b:28/29 c:0/1 d:0/1
+command end ^C +4 ms               ran 12/20  by phase a:0/5 b:12/12 c:0/3
+command end ^C +8 ms               ran 11/20  by phase a:0/2 b:11/11 c:0/1 d:0/6
+command end ^C +30 ms              ran 0/20  by phase c:0/1 d:0/19
+observed handoff ^C                ran 99/100  by phase b:99/100
+prompt ^\                          ran 0/20  
+cat ^\                             ran 0/20  prompt ms median / max 142.5 / 203.3; drain reported bytes in 20/20
+command end ^\ -2 ms               ran 0/20  by phase a:0/20
+command end ^\ +0 ms               ran 5/20  by phase a:3/18 b:2/2
+command end ^\ +1 ms               ran 6/20  by phase a:2/15 b:4/4 d:0/1
+command end ^\ +2 ms               ran 52/100  by phase a:20/67 b:32/32 d:0/1
+command end ^\ +4 ms               ran 13/20  by phase a:0/6 b:13/13 c:0/1
+command end ^\ +8 ms               ran 8/20  by phase a:2/7 b:6/6 c:0/2 d:0/5
+command end ^\ +30 ms              ran 0/20  by phase d:0/20
+observed handoff ^\                ran 98/100  by phase b:98/98 c:0/2
+prompt ^Z                          ran 0/20  
+cat ^Z                             ran 0/20  prompt ms median / max 124.5 / 168.2; drain reported bytes in 20/20
+command end ^Z -2 ms               ran 1/20  by phase a:1/20
+command end ^Z +0 ms               ran 3/20  by phase a:2/19 b:1/1
+command end ^Z +1 ms               ran 3/20  by phase a:1/18 b:2/2  invalid 1
+    invalid x1: zsh still in the foreground at the end
+command end ^Z +2 ms               ran 56/100  by phase a:18/61 b:38/38 d:0/1
+command end ^Z +4 ms               ran 15/20  by phase a:0/4 b:15/15 c:0/1
+command end ^Z +8 ms               ran 9/20  by phase a:0/1 b:9/9 c:0/1 d:0/9
+command end ^Z +30 ms              ran 0/20  by phase d:0/20
+observed handoff ^Z                ran 96/100  by phase b:96/96 c:0/2 d:0/2  invalid 1
+    invalid x1: zsh still in the foreground at the end
+cat ^C then ^C, 0 bytes between    ran 0/20  prompt ms median / max 125.7 / 145.3; drain reported bytes in 20/20
+cat ^C then ^C, 1000 bytes between ran 0/20  prompt ms median / max 131.4 / 165.5; drain reported bytes in 20/20
+cat ^C then ^C, 2000 bytes between ran 0/20  prompt ms median / max 125.7 / 174.4; drain reported bytes in 20/20
+cat ^C then ^C, 4000 bytes between ran 0/100  prompt ms median / max 19.0 / 185.2; drain reported bytes in 100/100
+cat ^Z then ^C, 0 bytes between    ran 0/20  prompt ms median / max 131.4 / 148.0; drain reported bytes in 20/20
+cat ^Z then ^C, 1000 bytes between ran 0/20  prompt ms median / max 5.1 / 169.0; drain reported bytes in 20/20
+cat ^Z then ^C, 2000 bytes between ran 0/20  prompt ms median / max 4.5 / 131.4; drain reported bytes in 20/20
+cat ^Z then ^C, 4000 bytes between ran 0/100  prompt ms median / max 8.2 / 152.3; drain reported bytes in 100/100
+cat 16384 bytes                    ran 0/20  kernel took a chunk in up to 3 write() calls over up to 7.2 ms  prompt ms median / max 129.8 / 158.1; drain reported bytes in 20/20
+prompt 16384 bytes                 ran 0/20  kernel took a chunk in up to 2 write() calls over up to 54.0 ms  
+tmux prompt 16384 bytes            ran 0/20  
+tmux cat 16384 bytes               ran 0/20  
+cat 32768 bytes                    ran 0/20  kernel took a chunk in up to 7 write() calls over up to 34.0 ms  prompt ms median / max 133.3 / 157.5; drain reported bytes in 20/20
+prompt 32768 bytes                 ran 0/20  kernel took a chunk in up to 6 write() calls over up to 250.6 ms  
+cat 65536 bytes                    ran 0/20  kernel took a chunk in up to 16 write() calls over up to 51.5 ms  prompt ms median / max 156.6 / 170.8; drain reported bytes in 20/20
+prompt 65536 bytes                 ran 0/20  kernel took a chunk in up to 14 write() calls over up to 651.6 ms  
+tmux prompt 65536 bytes            ran 0/20  
+tmux cat 65536 bytes               ran 0/20  
+prompt split 5 ms                  ran 0/20  gap ms med 5.08 max 11.52  
+cat split 5 ms                     ran 0/20  gap ms med 5.09 max 6.92  prompt ms median / max 126.3 / 137.8; drain reported bytes in 20/20
+cat split with lines queued 5 ms   ran 0/20  gap ms med 5.08 max 10.74  prompt ms median / max 120.9 / 144.4; drain reported bytes in 20/20
+prompt split 40 ms                 ran 0/20  gap ms med 40.08 max 43.48  
+cat split 40 ms                    ran 19/20  gap ms med 40.08 max 42.25  prompt ms median / max 27.4 / 156.3; drain reported bytes in 1/20
+cat split with lines queued 40 ms  ran 0/20  gap ms med 40.08 max 44.28  prompt ms median / max 154.1 / 162.3; drain reported bytes in 20/20
+prompt split 100 ms                ran 0/20  gap ms med 100.09 max 102.93  
+cat split 100 ms                   ran 20/20  gap ms med 100.07 max 101.85  prompt ms median / max 34.7 / 59.4; drain reported bytes in 0/20
+cat split with lines queued 100 ms ran 0/20  gap ms med 100.08 max 100.66  prompt ms median / max 214.1 / 223.8; drain reported bytes in 20/20
+prompt split 300 ms                ran 0/20  gap ms med 300.09 max 301.95  
+cat split 300 ms                   ran 20/20  gap ms med 300.07 max 300.86  prompt ms median / max 29.4 / 63.4; drain reported bytes in 0/20
+cat split with lines queued 300 ms ran 20/20  gap ms med 300.07 max 300.62  prompt ms median / max 127.4 / 149.4; drain reported bytes in 20/20
+typeahead starts at 0 ms           ran 0/20  gap ms med 120.07 max 125.12  prompt ms median / max 123.2 / 245.0; drain reported bytes in 20/20
+typeahead starts at 30 ms          ran 17/20  gap ms med 120.07 max 124.79  prompt ms median / max 24.5 / 155.7; drain reported bytes in 3/20
+typeahead starts at 300 ms         ran 20/20  gap ms med 120.08 max 300.55  prompt ms median / max 29.9 / 63.7; drain reported bytes in 0/20
+REPL unmarked                      ran 20/20  before -> after Enter: POST1 -> none 20/20; KeyboardInterrupt in 20/20
+REPL bracketed                     ran 20/20  before -> after Enter: POST1 -> none 20/20; KeyboardInterrupt in 20/20
+loadavg at end: 16.96 17.19 17.36 11/1227 41931
+zsh 5.9 (x86_64-ubuntu-linux-gnu); 20 runs per row, 100 at handoff, +2 ms, and for controls 4,000 bytes apart; jobs 6
+sourced: paste/evidence/drain-variants/session-wide.zsh
+loadavg at start: 16.96 17.19 17.36 10/1230 41939
+tmux: tmux 3.6
+prompt ^C                          ran 0/20  
+cat ^C                             ran 0/20  prompt ms median / max 130.0 / 169.4; drain reported bytes in 20/20
+command end ^C -2 ms               ran 0/20  by phase a:0/19 d:0/1
+command end ^C +0 ms               ran 0/20  by phase a:0/18 d:0/2
+command end ^C +1 ms               ran 0/20  by phase a:0/16 d:0/4
+command end ^C +2 ms               ran 0/100  by phase a:0/77 c:0/12 d:0/11
+command end ^C +4 ms               ran 0/20  by phase a:0/5 c:0/1 d:0/14
+command end ^C +8 ms               ran 0/20  by phase a:0/2 d:0/18
+command end ^C +30 ms              ran 0/20  by phase d:0/20
+observed handoff ^C                ran 0/100  by phase c:0/82 d:0/18
+prompt ^\                          ran 0/20  
+cat ^\                             ran 0/20  prompt ms median / max 117.4 / 123.5; drain reported bytes in 20/20
+command end ^\ -2 ms               ran 0/20  by phase a:0/20
+command end ^\ +0 ms               ran 0/20  by phase a:0/20
+command end ^\ +1 ms               ran 0/20  by phase a:0/16 d:0/4
+command end ^\ +2 ms               ran 0/100  by phase a:0/52 c:0/27 d:0/21
+command end ^\ +4 ms               ran 0/20  by phase a:0/7 c:0/3 d:0/10
+command end ^\ +8 ms               ran 0/20  by phase a:0/1 c:0/1 d:0/18
+command end ^\ +30 ms              ran 0/20  by phase d:0/20
+observed handoff ^\                ran 0/100  by phase c:0/84 d:0/16
+prompt ^Z                          ran 0/20  
+cat ^Z                             ran 0/20  prompt ms median / max 114.6 / 129.5; drain reported bytes in 20/20
+command end ^Z -2 ms               ran 0/20  by phase a:0/20
+command end ^Z +0 ms               ran 0/20  by phase a:0/19 c:0/1
+command end ^Z +1 ms               ran 0/20  by phase a:0/19 c:0/1
+command end ^Z +2 ms               ran 0/100  by phase a:0/64 c:0/14 d:0/22
+command end ^Z +4 ms               ran 0/20  by phase a:0/7 c:0/3 d:0/10
+command end ^Z +8 ms               ran 0/20  by phase a:0/1 d:0/19
+command end ^Z +30 ms              ran 0/20  by phase d:0/20
+observed handoff ^Z                ran 0/100  by phase c:0/76 d:0/24
+cat ^C then ^C, 0 bytes between    ran 0/20  prompt ms median / max 121.9 / 143.9; drain reported bytes in 20/20
+cat ^C then ^C, 1000 bytes between ran 0/20  prompt ms median / max 118.7 / 135.7; drain reported bytes in 20/20
+cat ^C then ^C, 2000 bytes between ran 7/20  prompt ms median / max 113.7 / 149.6; drain reported bytes in 13/20
+cat ^C then ^C, 4000 bytes between ran 59/100  prompt ms median / max 9.0 / 142.9; drain reported bytes in 41/100
+cat ^Z then ^C, 0 bytes between    ran 0/20  prompt ms median / max 117.6 / 135.0; drain reported bytes in 20/20
+cat ^Z then ^C, 1000 bytes between ran 11/20  prompt ms median / max 8.9 / 135.2; drain reported bytes in 9/20
+cat ^Z then ^C, 2000 bytes between ran 13/20  prompt ms median / max 7.9 / 129.7; drain reported bytes in 7/20
+cat ^Z then ^C, 4000 bytes between ran 66/100  prompt ms median / max 7.9 / 157.7; drain reported bytes in 34/100
+cat 16384 bytes                    ran 0/20  kernel took a chunk in up to 3 write() calls over up to 2.8 ms  prompt ms median / max 123.7 / 139.8; drain reported bytes in 20/20
+prompt 16384 bytes                 ran 0/20  kernel took a chunk in up to 2 write() calls over up to 56.1 ms  
+tmux prompt 16384 bytes            ran 0/20  
+tmux cat 16384 bytes               ran 0/20  
+cat 32768 bytes                    ran 0/20  kernel took a chunk in up to 7 write() calls over up to 34.7 ms  prompt ms median / max 127.1 / 156.4; drain reported bytes in 20/20
+prompt 32768 bytes                 ran 0/20  kernel took a chunk in up to 7 write() calls over up to 354.3 ms  
+cat 65536 bytes                    ran 0/20  kernel took a chunk in up to 16 write() calls over up to 50.9 ms  prompt ms median / max 140.6 / 167.5; drain reported bytes in 20/20
+prompt 65536 bytes                 ran 0/20  kernel took a chunk in up to 15 write() calls over up to 852.5 ms  
+tmux prompt 65536 bytes            ran 0/20  
+tmux cat 65536 bytes               ran 0/20  
+prompt split 5 ms                  ran 0/20  gap ms med 5.08 max 10.99  
+cat split 5 ms                     ran 0/20  gap ms med 5.09 max 7.25  prompt ms median / max 116.7 / 142.5; drain reported bytes in 20/20
+cat split with lines queued 5 ms   ran 0/20  gap ms med 5.10 max 7.25  prompt ms median / max 116.2 / 135.1; drain reported bytes in 20/20
+prompt split 40 ms                 ran 0/20  gap ms med 40.09 max 40.80  
+cat split 40 ms                    ran 20/20  gap ms med 40.17 max 42.65  prompt ms median / max 21.0 / 31.9; drain reported bytes in 0/20
+cat split with lines queued 40 ms  ran 0/20  gap ms med 40.07 max 40.44  prompt ms median / max 148.9 / 171.3; drain reported bytes in 20/20
+prompt split 100 ms                ran 0/20  gap ms med 100.09 max 102.23  
+cat split 100 ms                   ran 20/20  gap ms med 100.10 max 101.61  prompt ms median / max 34.0 / 51.2; drain reported bytes in 0/20
+cat split with lines queued 100 ms ran 0/20  gap ms med 100.07 max 100.16  prompt ms median / max 208.7 / 220.0; drain reported bytes in 20/20
+prompt split 300 ms                ran 0/20  gap ms med 300.08 max 302.73  
+cat split 300 ms                   ran 20/20  gap ms med 300.09 max 300.51  prompt ms median / max 27.7 / 67.7; drain reported bytes in 0/20
+cat split with lines queued 300 ms ran 20/20  gap ms med 300.09 max 301.03  prompt ms median / max 126.0 / 154.7; drain reported bytes in 20/20
+typeahead starts at 0 ms           ran 0/20  gap ms med 120.08 max 123.22  prompt ms median / max 118.2 / 235.7; drain reported bytes in 20/20
+typeahead starts at 30 ms          ran 20/20  gap ms med 120.08 max 121.91  prompt ms median / max 21.2 / 35.7; drain reported bytes in 0/20
+typeahead starts at 300 ms         ran 20/20  gap ms med 120.08 max 303.28  prompt ms median / max 20.7 / 50.0; drain reported bytes in 0/20
+REPL unmarked                      ran 20/20  before -> after Enter: PRE1+PRE2+POST1 -> none 20/20; KeyboardInterrupt in 20/20
+REPL bracketed                     ran 0/20  before -> after Enter: none -> PRE1+PRE2+POST1 20/20; KeyboardInterrupt in 20/20
+loadavg at end: 25.35 20.99 18.81 20/1229 64336
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu); 20 runs per row; jobs 6
+sourced: paste/evidence/drain-variants/builtin.bash
+loadavg at start: 25.35 20.99 18.81 13/1230 64344
+cat ^C then ^C, 0 bytes between    ran 0/20  prompt ms median / max 115.4 / 123.0; drain reported bytes in 20/20
+cat ^C then ^C, 1000 bytes between ran 0/20  prompt ms median / max 116.2 / 120.2; drain reported bytes in 20/20
+cat ^C then ^C, 2000 bytes between ran 0/20  prompt ms median / max 119.8 / 158.5; drain reported bytes in 20/20
+cat ^C then ^C, 4000 bytes between ran 0/20  prompt ms median / max 133.1 / 184.7; drain reported bytes in 20/20
+cat ^Z then ^C, 0 bytes between    ran 0/20  prompt ms median / max 118.4 / 141.7; drain reported bytes in 20/20
+cat ^Z then ^C, 1000 bytes between ran 0/20  prompt ms median / max 118.1 / 127.5; drain reported bytes in 20/20
+cat ^Z then ^C, 2000 bytes between ran 0/20  prompt ms median / max 119.4 / 127.8; drain reported bytes in 20/20
+cat ^Z then ^C, 4000 bytes between ran 0/20  prompt ms median / max 157.7 / 325.5; drain reported bytes in 20/20
+cat 16384 bytes                    ran 0/20  kernel took a chunk in up to 3 write() calls over up to 5.0 ms  prompt ms median / max 266.5 / 574.7; drain reported bytes in 20/20
+cat 32768 bytes                    ran 0/20  kernel took a chunk in up to 7 write() calls over up to 443.4 ms  prompt ms median / max 419.2 / 716.6; drain reported bytes in 20/20
+cat 65536 bytes                    ran 0/20  kernel took a chunk in up to 16 write() calls over up to 922.3 ms  prompt ms median / max 848.6 / 1375.4; drain reported bytes in 20/20
+prompt split 5 ms                  ran 0/20  gap ms med 5.08 max 8.06  
+cat split 5 ms                     ran 0/20  gap ms med 5.16 max 5.48  prompt ms median / max 116.4 / 129.9; drain reported bytes in 20/20
+cat split with lines queued 5 ms   ran 0/20  gap ms med 5.16 max 5.76  prompt ms median / max 116.0 / 119.8; drain reported bytes in 20/20
+prompt split 40 ms                 ran 0/20  gap ms med 40.07 max 42.94  
+cat split 40 ms                    ran 20/20  gap ms med 40.07 max 40.13  prompt ms median / max 13.4 / 17.8; drain reported bytes in 0/20
+cat split with lines queued 40 ms  ran 0/20  gap ms med 40.16 max 40.52  prompt ms median / max 146.7 / 160.2; drain reported bytes in 20/20
+prompt split 100 ms                ran 0/20  gap ms med 100.08 max 100.36  
+cat split 100 ms                   ran 20/20  gap ms med 100.08 max 102.06  prompt ms median / max 15.8 / 26.3; drain reported bytes in 0/20
+cat split with lines queued 100 ms ran 0/20  gap ms med 100.23 max 106.02  prompt ms median / max 220.9 / 241.1; drain reported bytes in 20/20
+typeahead starts at 0 ms           ran 0/20  gap ms med 120.09 max 126.69  prompt ms median / max 297.4 / 476.0; drain reported bytes in 20/20
+typeahead starts at 30 ms          ran 18/20  gap ms med 120.08 max 128.18  prompt ms median / max 14.8 / 265.2; drain reported bytes in 2/20
+typeahead starts at 300 ms         ran 20/20  gap ms med 120.09 max 313.59  prompt ms median / max 17.2 / 28.3; drain reported bytes in 0/20
+UTF-8 tail, invalid                ran 0/20  prompt ms median / max 135.4 / 180.0; drain reported bytes in 20/20
+UTF-8 tail, partial                ran 0/20  prompt ms median / max 131.6 / 208.7; drain reported bytes in 20/20
+UTF-8 tail, valid                  ran 0/20  prompt ms median / max 128.8 / 173.1; drain reported bytes in 20/20
+interrupt with empty               ran 0/20  prompt ms median / max 15.3 / 40.2; drain reported bytes in 0/20
+interrupt with complete lines      ran 0/20  prompt ms median / max 119.4 / 135.2; drain reported bytes in 20/20
+interrupt with partial line        ran 0/20  prompt ms median / max 116.3 / 122.5; drain reported bytes in 20/20
+second Ctrl+C during drain         ran 0/20  gap ms med 40.22 max 43.25  prompt ms median / max 192.8 / 222.2; drain reported bytes in 20/20
+loadavg at end: 31.49 23.80 20.01 34/1394 70206
+zsh 5.9 (x86_64-ubuntu-linux-gnu); 20 runs per row; jobs 6
+sourced: paste/evidence/drain-variants/builtin.zsh
+loadavg at start: 31.49 23.80 20.01 33/1402 70214
+cat ^C then ^C, 0 bytes between    ran 0/20  prompt ms median / max 136.2 / 190.5; drain reported bytes in 20/20
+cat ^C then ^C, 1000 bytes between ran 0/20  prompt ms median / max 134.5 / 181.8; drain reported bytes in 20/20
+cat ^C then ^C, 2000 bytes between ran 0/20  prompt ms median / max 135.6 / 180.7; drain reported bytes in 20/20
+cat ^C then ^C, 4000 bytes between ran 0/20  prompt ms median / max 8.6 / 174.3; drain reported bytes in 20/20
+cat ^Z then ^C, 0 bytes between    ran 0/20  prompt ms median / max 138.4 / 200.4; drain reported bytes in 20/20
+cat ^Z then ^C, 1000 bytes between ran 0/20  prompt ms median / max 9.6 / 164.3; drain reported bytes in 20/20
+cat ^Z then ^C, 2000 bytes between ran 0/20  prompt ms median / max 6.5 / 136.5; drain reported bytes in 20/20
+cat ^Z then ^C, 4000 bytes between ran 0/20  prompt ms median / max 12.5 / 157.6; drain reported bytes in 20/20
+cat 16384 bytes                    ran 0/20  kernel took a chunk in up to 3 write() calls over up to 4.1 ms  prompt ms median / max 143.4 / 162.8; drain reported bytes in 20/20
+cat 32768 bytes                    ran 0/20  kernel took a chunk in up to 7 write() calls over up to 40.3 ms  prompt ms median / max 147.4 / 167.3; drain reported bytes in 20/20
+cat 65536 bytes                    ran 0/20  kernel took a chunk in up to 16 write() calls over up to 61.7 ms  prompt ms median / max 155.6 / 187.9; drain reported bytes in 20/20
+prompt split 5 ms                  ran 0/20  gap ms med 5.08 max 7.06  
+cat split 5 ms                     ran 0/20  gap ms med 5.11 max 6.10  prompt ms median / max 132.8 / 201.6; drain reported bytes in 20/20
+cat split with lines queued 5 ms   ran 0/20  gap ms med 5.10 max 6.58  prompt ms median / max 129.4 / 159.1; drain reported bytes in 20/20
+prompt split 40 ms                 ran 0/20  gap ms med 40.11 max 43.75  
+cat split 40 ms                    ran 17/20  gap ms med 40.19 max 42.20  prompt ms median / max 44.0 / 167.8; drain reported bytes in 3/20
+cat split with lines queued 40 ms  ran 0/20  gap ms med 40.08 max 42.47  prompt ms median / max 158.5 / 183.0; drain reported bytes in 20/20
+prompt split 100 ms                ran 0/20  gap ms med 100.09 max 101.40  
+cat split 100 ms                   ran 20/20  gap ms med 100.09 max 102.70  prompt ms median / max 51.9 / 108.8; drain reported bytes in 0/20
+cat split with lines queued 100 ms ran 0/20  gap ms med 100.10 max 100.20  prompt ms median / max 215.8 / 228.8; drain reported bytes in 20/20
+typeahead starts at 0 ms           ran 0/20  gap ms med 120.08 max 135.22  prompt ms median / max 135.8 / 278.3; drain reported bytes in 20/20
+typeahead starts at 30 ms          ran 18/20  gap ms med 120.11 max 131.77  prompt ms median / max 39.5 / 294.6; drain reported bytes in 2/20
+typeahead starts at 300 ms         ran 20/20  gap ms med 120.10 max 300.25  prompt ms median / max 29.1 / 75.1; drain reported bytes in 0/20
+UTF-8 tail, invalid                ran 0/20  prompt ms median / max 138.1 / 228.9; drain reported bytes in 20/20
+UTF-8 tail, partial                ran 0/20  prompt ms median / max 133.4 / 382.9; drain reported bytes in 20/20
+UTF-8 tail, valid                  ran 0/20  prompt ms median / max 126.7 / 210.8; drain reported bytes in 20/20
+interrupt with empty               ran 0/20  prompt ms median / max 34.4 / 71.2; drain reported bytes in 0/20
+interrupt with complete lines      ran 0/20  prompt ms median / max 126.1 / 162.2; drain reported bytes in 20/20
+interrupt with partial line        ran 0/20  prompt ms median / max 131.1 / 187.7; drain reported bytes in 20/20
+second Ctrl+C during drain         ran 0/20  gap ms med 40.09 max 42.56  prompt ms median / max 195.3 / 229.3; drain reported bytes in 20/20
+loadavg at end: 30.97 25.81 21.10 20/1334 78765
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu); 20 runs per row; jobs 6
+sourced: paste/evidence/drain-variants/cat.bash
+loadavg at start: 30.97 25.81 21.10 13/1336 78773
+cat ^C then ^C, 0 bytes between    ran 0/20  prompt ms median / max 155.8 / 182.4; drain reported bytes in 0/20
+cat ^C then ^C, 1000 bytes between ran 0/20  prompt ms median / max 147.2 / 213.9; drain reported bytes in 0/20
+cat ^C then ^C, 2000 bytes between ran 0/20  prompt ms median / max 144.9 / 186.5; drain reported bytes in 0/20
+cat ^C then ^C, 4000 bytes between ran 0/20  prompt ms median / max 146.3 / 213.9; drain reported bytes in 0/20
+cat ^Z then ^C, 0 bytes between    ran 0/20  prompt ms median / max 144.0 / 183.7; drain reported bytes in 0/20
+cat ^Z then ^C, 1000 bytes between ran 0/20  prompt ms median / max 154.3 / 209.3; drain reported bytes in 0/20
+cat ^Z then ^C, 2000 bytes between ran 0/20  prompt ms median / max 164.2 / 195.8; drain reported bytes in 0/20
+cat ^Z then ^C, 4000 bytes between ran 0/20  prompt ms median / max 160.8 / 271.8; drain reported bytes in 0/20
+cat 16384 bytes                    ran 0/20  kernel took a chunk in up to 3 write() calls over up to 16.8 ms  prompt ms median / max 147.2 / 243.0; drain reported bytes in 0/20
+cat 32768 bytes                    ran 0/20  kernel took a chunk in up to 7 write() calls over up to 79.9 ms  prompt ms median / max 147.0 / 200.9; drain reported bytes in 0/20
+cat 65536 bytes                    ran 0/20  kernel took a chunk in up to 14 write() calls over up to 49.5 ms  prompt ms median / max 140.9 / 170.3; drain reported bytes in 0/20
+prompt split 5 ms                  ran 0/20  gap ms med 5.10 max 8.03  
+cat split 5 ms                     ran 0/20  gap ms med 6.14 max 24.90  prompt ms median / max 153.5 / 245.8; drain reported bytes in 0/20
+cat split with lines queued 5 ms   ran 0/20  gap ms med 5.19 max 7.66  prompt ms median / max 161.8 / 230.6; drain reported bytes in 0/20
+prompt split 40 ms                 ran 0/20  gap ms med 40.12 max 44.72  
+cat split 40 ms                    ran 0/20  gap ms med 40.26 max 49.06  prompt ms median / max 162.7 / 192.8; drain reported bytes in 0/20
+cat split with lines queued 40 ms  ran 0/20  gap ms med 41.22 max 56.26  prompt ms median / max 165.7 / 188.8; drain reported bytes in 0/20
+prompt split 100 ms                ran 0/20  gap ms med 100.17 max 102.08  
+cat split 100 ms                   ran 0/20  gap ms med 100.21 max 106.05  prompt ms median / max 219.4 / 245.7; drain reported bytes in 0/20
+cat split with lines queued 100 ms ran 0/20  gap ms med 100.40 max 115.30  prompt ms median / max 219.2 / 232.3; drain reported bytes in 0/20
+typeahead starts at 0 ms           ran 0/20  gap ms med 120.11 max 130.09  prompt ms median / max 240.3 / 501.0; drain reported bytes in 0/20
+typeahead starts at 30 ms          ran 0/20  gap ms med 120.10 max 134.68  prompt ms median / max 154.3 / 275.3; drain reported bytes in 0/20
+typeahead starts at 300 ms         ran 20/20  gap ms med 120.11 max 301.51  prompt ms median / max 155.2 / 230.2; drain reported bytes in 0/20
+UTF-8 tail, invalid                ran 0/20  prompt ms median / max 170.6 / 282.0; drain reported bytes in 0/20
+UTF-8 tail, partial                ran 0/20  prompt ms median / max 165.9 / 242.8; drain reported bytes in 0/20
+UTF-8 tail, valid                  ran 0/20  prompt ms median / max 155.3 / 308.6; drain reported bytes in 0/20
+interrupt with empty               ran 0/20  prompt ms median / max 165.1 / 255.9; drain reported bytes in 0/20
+interrupt with complete lines      ran 0/20  prompt ms median / max 156.3 / 228.5; drain reported bytes in 0/20
+interrupt with partial line        ran 0/20  prompt ms median / max 154.8 / 196.7; drain reported bytes in 0/20
+second Ctrl+C during drain         ran 0/20  gap ms med 40.21 max 49.81  prompt ms median / max 197.2 / 235.3; drain reported bytes in 0/20
+loadavg at end: 26.66 25.93 21.64 23/1312 87369
+zsh 5.9 (x86_64-ubuntu-linux-gnu); 20 runs per row; jobs 6
+sourced: paste/evidence/drain-variants/cat.zsh
+loadavg at start: 26.66 25.93 21.64 19/1314 87377
+cat ^C then ^C, 0 bytes between    ran 0/20  prompt ms median / max 168.0 / 246.0; drain reported bytes in 0/20
+cat ^C then ^C, 1000 bytes between ran 0/20  prompt ms median / max 191.4 / 290.1; drain reported bytes in 0/20
+cat ^C then ^C, 2000 bytes between ran 0/20  prompt ms median / max 149.4 / 204.0; drain reported bytes in 0/20
+cat ^C then ^C, 4000 bytes between ran 0/20  prompt ms median / max 161.6 / 354.6; drain reported bytes in 0/20
+cat ^Z then ^C, 0 bytes between    ran 0/20  prompt ms median / max 152.5 / 247.8; drain reported bytes in 0/20
+cat ^Z then ^C, 1000 bytes between ran 0/20  prompt ms median / max 143.0 / 184.3; drain reported bytes in 0/20
+cat ^Z then ^C, 2000 bytes between ran 0/20  prompt ms median / max 158.3 / 201.6; drain reported bytes in 0/20
+cat ^Z then ^C, 4000 bytes between ran 0/20  prompt ms median / max 9.1 / 179.6; drain reported bytes in 0/20
+cat 16384 bytes                    ran 0/20  kernel took a chunk in up to 3 write() calls over up to 3.8 ms  prompt ms median / max 157.4 / 246.9; drain reported bytes in 0/20
+cat 32768 bytes                    ran 0/20  kernel took a chunk in up to 6 write() calls over up to 68.1 ms  prompt ms median / max 155.4 / 199.4; drain reported bytes in 0/20
+cat 65536 bytes                    ran 0/20  kernel took a chunk in up to 13 write() calls over up to 74.0 ms  prompt ms median / max 159.9 / 195.1; drain reported bytes in 0/20
+prompt split 5 ms                  ran 0/20  gap ms med 5.10 max 8.91  
+cat split 5 ms                     ran 0/20  gap ms med 5.12 max 14.14  prompt ms median / max 153.0 / 219.9; drain reported bytes in 0/20
+cat split with lines queued 5 ms   ran 0/20  gap ms med 5.12 max 6.70  prompt ms median / max 143.8 / 196.1; drain reported bytes in 0/20
+prompt split 40 ms                 ran 0/20  gap ms med 40.08 max 41.07  
+cat split 40 ms                    ran 0/20  gap ms med 40.48 max 48.33  prompt ms median / max 158.8 / 176.6; drain reported bytes in 0/20
+cat split with lines queued 40 ms  ran 0/20  gap ms med 40.25 max 45.95  prompt ms median / max 166.3 / 239.4; drain reported bytes in 0/20
+prompt split 100 ms                ran 0/20  gap ms med 100.10 max 102.17  
+cat split 100 ms                   ran 1/20  gap ms med 100.26 max 151.92  prompt ms median / max 232.6 / 317.5; drain reported bytes in 0/20
+cat split with lines queued 100 ms ran 0/20  gap ms med 100.46 max 103.55  prompt ms median / max 229.2 / 266.4; drain reported bytes in 0/20
+typeahead starts at 0 ms           ran 0/20  gap ms med 120.10 max 129.09  prompt ms median / max 244.0 / 365.3; drain reported bytes in 0/20
+typeahead starts at 30 ms          ran 0/20  gap ms med 120.11 max 140.00  prompt ms median / max 162.5 / 281.2; drain reported bytes in 0/20
+typeahead starts at 300 ms         ran 20/20  gap ms med 120.10 max 301.78  prompt ms median / max 154.0 / 200.3; drain reported bytes in 0/20
+UTF-8 tail, invalid                ran 0/20  prompt ms median / max 156.8 / 197.3; drain reported bytes in 0/20
+UTF-8 tail, partial                ran 0/20  prompt ms median / max 148.6 / 173.7; drain reported bytes in 0/20
+UTF-8 tail, valid                  ran 0/20  prompt ms median / max 146.0 / 173.0; drain reported bytes in 0/20
+interrupt with empty               ran 0/20  prompt ms median / max 148.0 / 177.2; drain reported bytes in 0/20
+interrupt with complete lines      ran 0/20  prompt ms median / max 144.8 / 174.2; drain reported bytes in 0/20
+interrupt with partial line        ran 0/20  prompt ms median / max 165.5 / 237.1; drain reported bytes in 0/20
+second Ctrl+C during drain         ran 4/20  gap ms med 40.21 max 44.70  prompt ms median / max 205.6 / 238.0; drain reported bytes in 0/20
+loadavg at end: 25.41 25.57 21.94 13/1281 97057

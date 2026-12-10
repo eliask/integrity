@@ -1,0 +1,22 @@
+[package]
+name = "text-policy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "Byte-preserving Unicode inspection and versioned publication profiles."
+repository = "https://github.com/eliask/integrity"
+readme = "README.md"
+# The Unicode license also applies to the data shipped with the crate.
+license = "MIT AND Unicode-3.0 AND Apache-2.0"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+unicode-normalization = "=0.1.26"
+
+# Require the regeneration test even if Cargo's test discovery would omit it.
+[[test]]
+name = "generated_reproducibility"
+path = "tests/generated_reproducibility.rs"

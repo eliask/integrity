@@ -1,0 +1,2 @@
+terminal: attention needed
+  terminal bytes 8..9  If the byte reaches a tty with its usual VINTR assignment and ISIG enabled, the tty sends SIGINT to the foreground process group. This interrupts the reader by default. Unless NOFLSH is set, the tty can flush queued input, including an unread opening paste marker. Later lines can reach the shell after the reader exits or stops.

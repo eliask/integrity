@@ -1,0 +1,93 @@
+[editors]
+configuration = "Line editor active at the prompt"
+
+[[editors.rows]]
+subject = "Readline"
+revision = "`5263c0d`"
+evidence = "[Tty setup][rl-tty]"
+[editors.rows.results]
+settings = "Keeps the tty’s interrupt, quit and suspend assignments and inherits `NOFLSH`. Enables tty signals in builds with Readline signal handling."
+
+[[editors.rows]]
+subject = "zsh / ZLE"
+revision = "`232f9e5f`"
+evidence = "[Tty setup][zle-tty]"
+[editors.rows.results]
+settings = "Disables the tty’s quit and suspend characters while editing. Keeps the interrupt assignment and inherits `ISIG` and `NOFLSH`."
+
+[signals]
+subject = "Bash and zsh"
+revision = "Bash 5.3.9 and zsh 5.9"
+evidence = "[Baseline results][guard-record] · [Results with `stty noflsh`](../evidence/2026-12-10-guard-configurations.md#noflsh-without-the-prompt-guard)"
+
+[[signals.rows]]
+configuration = "`^C` (U+0003, interrupt)"
+[signals.rows.results]
+bash = { ran = 20, valid = 20 }
+bash_noflsh = { ran = 0, valid = 20 }
+zsh = { ran = 20, valid = 20 }
+zsh_noflsh = { ran = 0, valid = 20 }
+
+[[signals.rows]]
+configuration = "`^\\` (U+001C, quit)"
+[signals.rows.results]
+bash = { ran = 20, valid = 20 }
+bash_noflsh = { ran = 0, valid = 20 }
+zsh = { ran = 0, valid = 20 }
+zsh_noflsh = { ran = 0, valid = 20 }
+
+[[signals.rows]]
+configuration = "`^Z` (U+001A, suspend)"
+[signals.rows.results]
+bash = { ran = 20, valid = 20 }
+bash_noflsh = { ran = 0, valid = 20 }
+zsh = { ran = 0, valid = 20 }
+zsh_noflsh = { ran = 0, valid = 20 }
+
+[guards]
+subject = "Bash and zsh"
+revision = "Bash 5.3.9 and zsh 5.9"
+evidence = "[Default guard results](../evidence/2026-12-10-default-guard.md#short-pastes-and-two-controls)"
+
+[[guards.rows]]
+configuration = "Bash guard with `read`"
+[guards.rows.results]
+runs = 20
+prompt = { ran = 0, valid = 20 }
+cat = { ran = 0, valid = 20 }
+
+[[guards.rows]]
+configuration = "zsh guard with `sysread`"
+[guards.rows.results]
+runs = 20
+prompt = { ran = 0, valid = 20 }
+cat = { ran = 0, valid = 20 }
+
+[timing]
+subject = "Bash and zsh"
+revision = "Bash 5.3.9 and zsh 5.9"
+evidence = "[Default guard results][defaults]"
+
+[[timing.rows]]
+configuration = "Bash default and zsh default"
+case = "Paste submitted in one chunk with `^C`, at prompt or into `cat`, directly (16, 32, 64 KiB) or through tmux (16, 64 KiB)"
+[timing.rows.results]
+ran = { text = "Bash {} overall, with all six in the tmux `cat` case at 64 KiB ({}). zsh {} overall.", trials = [{ ran = 6, valid = 200 }, { ran = 6, valid = 20 }, { ran = 0, valid = 200 }] }
+
+[[timing.rows]]
+configuration = "Bash default, zsh default, session-wide zsh"
+case = "Unmarked paste into `cat` with `^C` then `^C` or `^Z` then `^C`, at several padding lengths"
+[timing.rows.results]
+ran = { text = "Bash {}. zsh {} by default and {} with `NOFLSH` kept on.", trials = [{ ran = 0, valid = 160 }, { ran = 0, valid = 320 }, { ran = 156, valid = 320 }] }
+
+[[timing.rows]]
+configuration = "Bash default, zsh default, session-wide zsh"
+case = "Marked paste with `^C`, `^\\` or `^Z` around command exit or as `sleep` gave up the terminal"
+[timing.rows.results]
+ran = { text = "Bash {}. zsh {} by default and {} with `NOFLSH` kept on.", trials = [{ ran = 0, valid = 480 }, { ran = 539, valid = 960 }, { ran = 0, valid = 960 }] }
+
+[[timing.rows]]
+configuration = "Bash default and zsh default"
+case = "Unmarked paste into `cat`, with `^C` in the first part and the next part 40 ms later, with no extra lines queued"
+[timing.rows.results]
+ran = { text = "Bash {}. zsh {}.", trials = [{ ran = 20, valid = 20 }, { ran = 19, valid = 20 }] }

@@ -1,0 +1,4 @@
+#cloud-config
+ssh_pwauth: false
+disable_root: true
+ssh_authorized_keys:

@@ -1,0 +1,4 @@
+echo 'paste demo: first line'
+
+date
+

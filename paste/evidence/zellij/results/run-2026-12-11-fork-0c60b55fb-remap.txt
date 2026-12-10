@@ -1,0 +1,7 @@
+loadavg at start: 1.98 2.55 7.92 2/1091 3575281
+refuse: zellij-refuse (zellij 0.46.0, SHA-256 03ebae63a9c184e66a7a159fb2b3d51e0de2f5570e47ac17c472aee6dfa0a319)
+refuse bash cat, no guard, stty intr ^G, paste ^G          ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, no guard, stty intr %, paste %            ran 0/20  fg after paste {'cat': 20}  reader ended by harness 20  dump/accept-log disagree 0
+refuse zsh cat, no guard, stty intr ^G, paste ^G           ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, no guard, stty intr %, paste %             ran 0/20  fg after paste {'cat': 20}  reader ended by harness 20  dump/accept-log disagree 0
+loadavg at end: 1.70 2.35 7.49 4/1056 3582503

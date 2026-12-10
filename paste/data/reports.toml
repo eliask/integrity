@@ -1,0 +1,95 @@
+[[reports]]
+page = "newtxmath-latex.md"
+component = "newtxmath and LaTeX"
+status = "Standard math-extension mappings [shipped for pdfLaTeX][latex-pr] in LaTeX 2026-06-01. NewTX-specific mappings are pending."
+next = "[Review the missing NewTX mappings][newtx]"
+
+[[reports]]
+page = "pdfjs.md"
+component = "pdf.js"
+status = "[PR #22721][pdfjs-pr] merged. Release 6.5.438 predates the fix."
+next = "[Verify Firefox clipboard output](pdfjs.md#verify-firefox-copy)"
+
+[[reports]]
+page = "poppler.md"
+component = "Poppler"
+status = "[Poppler 26.12.90][extraction] still lacks the 16 sized-delimiter names."
+next = "[Review the mappings in #1892][poppler-1892]"
+
+[[reports]]
+page = "ghostscript.md"
+component = "Ghostscript"
+status = "Two [tested patches for Ghostscript 10.08.1][gs-test] are attached to the `txtwrite` bug reports."
+next = "[Review the two patches](ghostscript.md#what-each-patch-corrects)"
+
+[[reports]]
+page = "mupdf-pymupdf.md"
+component = "MuPDF and PyMuPDF"
+status = "PyMuPDF [kept its raw-code default][pymupdf]. Callers can request replacement characters."
+next = "[Clear the PyMuPDF raw-code flag][pymu-flag]"
+
+[[reports]]
+page = "pdfium.md"
+component = "PDFium"
+status = "Replacing unresolved controls in page text is a feature request."
+next = "[Follow Chromium issue 594838299][pdfium]"
+
+[[reports]]
+page = "wezterm.md"
+component = "WezTerm"
+status = "Signal-character substitution in ordinary pastes is pending."
+next = "[Follow WezTerm issue #8455][wezterm-8455]"
+
+[[reports]]
+page = "xtermjs.md"
+component = "xterm.js"
+status = "[Merged PR #5716][xtermjs-pr] substitutes ESC in bracketed paste on [master at `196f7bca`][xtermjs-master]. The tested [6.0.0 release][xtermjs-results] predates the change. Both forward the usual interrupt, quit and suspend characters."
+next = "[Follow xterm.js issue #6402][xtermjs-6402]"
+
+[[reports]]
+page = "alacritty.md"
+component = "Alacritty"
+status = "Bracketed paste strips ESC and interrupt. Quit and suspend still pass through."
+next = "[Extend the bracketed-paste filter][alacritty-paste]"
+
+[[reports]]
+page = "kitty.md"
+component = "kitty"
+status = "Sanitized paste displays DEL as `⑿`."
+next = "[Update both replacement functions][kitty-replace]"
+
+[[reports]]
+page = "st.md"
+component = "st"
+status = "Selection paste forwards ESC and the usual interrupt, quit and suspend characters."
+next = "[Filter in the selection handler][st-selection]"
+
+[[reports]]
+page = "ghostty-web.md"
+component = "ghostty-web"
+status = "The change to replace controls with spaces in web pastes, with bracketed paste on or off, is open."
+next = "[Review PR #193][ghostty-web]"
+
+[[reports]]
+page = "zellij.md"
+component = "Zellij"
+status = "The Zellij fork [filters recognized pastes][filter-results]. The upstream change is pending."
+next = "[Follow Zellij issue #6114][zellij-6114]"
+
+[[reports]]
+page = "tmux.md"
+component = "tmux"
+status = "[tmux 3.7][tmux-37] escapes controls in stored buffers. Outer-terminal pastes still pass them through."
+next = "[Follow tmux issue #6003][tmux-6003]"
+
+[[reports]]
+page = "readline-bash.md"
+component = "Readline and Bash"
+status = "A [signal can clear queued input][prompt-results] while Readline is editing."
+next = "[Install the Bash guard](../mitigations/bash/README.md)"
+
+[[reports]]
+page = "zsh.md"
+component = "zsh"
+status = "The local prompt guard has a [gap at command handoff][zsh-handoff]."
+next = "[Install the zsh guard](../mitigations/zsh/README.md)"

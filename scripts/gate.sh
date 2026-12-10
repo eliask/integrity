@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+export CARGO_HOME="$PWD/target/gate/cargo"
+export CARGO_TARGET_DIR="$PWD/target"
+export TMPDIR="$PWD/target/gate/tmp"
+export CARGO_NET_OFFLINE=true
+export RUSTUP_AUTO_INSTALL=0
+mkdir -p -- "$TMPDIR"
+
+# cargo-deny 0.20.2 uses this directory name for the default RustSec URL.
+advisory_db=target/gate/advisory-dbs/advisory-db-3157b0e258782691
+
+if [[ ! -d "$CARGO_HOME/registry" || ! -d "$advisory_db/.git" ]]; then
+    echo "Prepare the offline gate caches as described in text-policy/tools/README.md." >&2
+    exit 1
+fi
+
+require_tool() {
+    local subcommand=$1 version=$2 banner=$3 actual
+    if ! actual=$(cargo "$subcommand" --version 2>/dev/null); then
+        printf 'cargo-%s %s is required (missing or failed to report its version).\n' "$subcommand" "$version" >&2
+        exit 1
+    fi
+    if [[ "$actual" != "$banner $version" ]]; then
+        printf "cargo-%s %s is required (found '%s').\n" "$subcommand" "$version" "${actual//$'\n'/ }" >&2
+        exit 1
+    fi
+}
+
+require_tool deny 0.20.2 cargo-deny
+require_tool vet 0.10.2 cargo-vet
+# The pinned cargo audit reports its nested subcommand in the banner.
+require_tool audit 0.22.2 cargo-audit-audit
+
+# The dependency policy and the Markdown checks run Python through uv. The policy needs
+# Python 3.11 or newer for tomllib.
+if ! command -v uv >/dev/null; then
+    echo "uv is required for the dependency policy and the Markdown checks." >&2
+    exit 1
+fi
+run_python=(uv run --offline --no-cache --no-project --no-python-downloads --python '>=3.11' python -I)
+if ! "${run_python[@]}" -c '' 2>/dev/null; then
+    echo "uv found no local Python 3.11 or newer, which the dependency policy needs." >&2
+    exit 1
+fi
+
+echo "== Paste conformance self-test =="
+"${run_python[@]}" paste/tests/conformance.py --self-test
+
+echo "== Unicode input checksums =="
+if ! command -v sha256sum >/dev/null; then
+    echo "sha256sum is required to verify the Unicode inputs and paste evidence." >&2
+    exit 1
+fi
+(
+    cd text-policy/tools/ucd-18.0.0
+    sha256sum --strict -c SHA256SUMS.sha256
+    sha256sum --strict -c SHA256SUMS
+)
+
+echo "== Destination vector checksums =="
+(
+    cd text-policy/tests/fixtures/presets
+    sha256sum --strict -c SHA256SUMS
+)
+
+echo "== Paste evidence checksums =="
+# Paste evidence manifests list paths relative to the repository root.
+find paste/evidence -type f -name SHA256SUMS -exec sha256sum --strict -c -- {} +
+
+evidence=paste/evidence/2026-12-10-default-guard.md
+recorded=$(awk '/^```sha256sum$/ { block=1; next } /^```$/ { block=0 } block' "$evidence")
+actual=$(sha256sum -- paste/mitigations/bash/paste-guard.bash paste/mitigations/zsh/paste-guard.zsh)
+if [[ $recorded != "$actual" ]]; then
+    printf 'Paste guard checksums differ from %s. Update the measurements and their checksums.\n' "$evidence" >&2
+    exit 1
+fi
+
+echo "== Dependency policy =="
+ignored_advisories=$(
+    "${run_python[@]}" - <<'PY'
+import json
+import subprocess
+import tomllib
+
+with open("supply-chain/config.toml", "rb") as file:
+    if tomllib.load(file).get("exemptions"):
+        raise SystemExit("supply-chain/config.toml: cargo-vet exemptions are forbidden")
+
+with open("ALLOWED_DIRECT_DEPS.toml", "rb") as file:
+    allowed = tomllib.load(file)["allowed"]
+
+metadata = json.loads(subprocess.check_output([
+    "cargo", "metadata", "--locked", "--offline", "--all-features",
+    "--format-version", "1",
+]))
+members = set(metadata["workspace_members"])
+for package in metadata["packages"]:
+    if package["id"] not in members:
+        continue
+    for dependency in package["dependencies"]:
+        name = dependency["name"]
+        context = f"{package['name']}: {name}"
+        if dependency["kind"] != "dev":
+            raise SystemExit(f"{context}: all direct dependencies must be test-only")
+        if name not in allowed:
+            raise SystemExit(f"{context}: missing from ALLOWED_DIRECT_DEPS.toml")
+        if dependency["source"] != "registry+https://github.com/rust-lang/crates.io-index":
+            raise SystemExit(f"{context}: direct dependencies must come from crates.io")
+
+with open("deny.toml", "rb") as file:
+    for advisory in tomllib.load(file)["advisories"]["ignore"]:
+        print(advisory if isinstance(advisory, str) else advisory["id"])
+PY
+)
+echo "Direct dependency allowlist and zero-exemption policy passed."
+
+echo "== cargo-deny =="
+cargo deny --locked --offline check
+
+echo "== cargo-vet =="
+cargo vet --locked --frozen --no-minimize-exemptions --cache-dir target/gate/cargo-vet
+
+echo "== cargo-audit =="
+audit_args=(--db "$advisory_db" --no-fetch --no-yanked)
+if [[ -n "$ignored_advisories" ]]; then
+    while IFS= read -r advisory; do
+        audit_args+=(--ignore "$advisory")
+    done <<< "$ignored_advisories"
+fi
+cargo audit "${audit_args[@]}"
+
+echo "== Formatting =="
+cargo fmt --all -- --check
+
+echo "== Clippy =="
+cargo clippy --workspace --locked --offline --all-targets --all-features -- -D warnings
+
+echo "== Tests (including byte-for-byte Unicode table regeneration) =="
+cargo test --workspace --locked --offline
+
+echo "== Markdown checks =="
+"${run_python[@]}" scripts/check-paste-tables.py
+"${run_python[@]}" scripts/check-md-links.py
+for test_script in scripts/test-*.py; do
+    "${run_python[@]}" "$test_script"
+done
+
+echo "Gate passed."

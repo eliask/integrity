@@ -1,0 +1,375 @@
+use std::ops::Range;
+
+use crate::{
+    Classes, Completeness, Effect, Error, Finding, Kind, Limit, Policy, Refusal, Scan, Utf8, Work,
+    emoji,
+    generated_properties::FLAG_IDS,
+    normalization,
+    profile::{Meter, Policies},
+    push,
+};
+
+pub(super) struct Findings {
+    observations: Vec<Finding>,
+    priority: Vec<Finding>,
+    cap: usize,
+    omitted: usize,
+    pub(super) refused: Option<(Policy, Finding)>,
+}
+
+impl Findings {
+    pub(super) fn new(cap: usize) -> Self {
+        Self {
+            observations: Vec::new(),
+            priority: Vec::new(),
+            cap,
+            omitted: 0,
+            refused: None,
+        }
+    }
+
+    pub(super) fn add(
+        &mut self,
+        source: Range<usize>,
+        kind: Kind,
+        refusal: bool,
+    ) -> Result<(), Error> {
+        let full = self.observations.len() + self.priority.len() == self.cap;
+        let finding = Finding {
+            source,
+            kind,
+            effect: if refusal {
+                Effect::Refusal
+            } else {
+                Effect::Observation
+            },
+        };
+        if refusal || kind == Kind::MalformedUtf8 {
+            if full {
+                self.omitted += 1;
+                if self.observations.pop().is_none() {
+                    return Ok(());
+                }
+            }
+            push(&mut self.priority, finding)?;
+        } else if full {
+            self.omitted += 1;
+        } else {
+            push(&mut self.observations, finding)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self, scan: &mut Scan) -> Result<(), Error> {
+        self.priority
+            .try_reserve(self.observations.len())
+            .map_err(|_| Error::Internal)?;
+        self.priority.append(&mut self.observations);
+        scan.findings = self.priority;
+        scan.omitted_findings = self.omitted;
+        Ok(())
+    }
+}
+
+struct Scanner<'a> {
+    at: usize,
+    invalid: bool,
+    meter: &'a mut Meter,
+    findings: &'a mut Findings,
+    policies: Option<Policies>,
+    work: &'a mut Work,
+}
+
+impl Scanner<'_> {
+    fn run<'a>(&mut self, input: &'a [u8], input_limit: usize) -> Result<Option<&'a str>, Error> {
+        let len = input.len().min(input_limit);
+        while self.at < len {
+            // Validate only bytes covered by the remaining work budget.
+            let start = self.at;
+            let end = len.min(start.saturating_add(self.work.0));
+            let bytes = input.get(start..end).ok_or(Error::Internal)?;
+            self.work.charge(bytes.len())?;
+            let chunk = bytes
+                .utf8_chunks()
+                .next()
+                .ok_or(Error::Exhausted(Limit::Work))?;
+            let text = chunk.valid();
+            let malformed = chunk.invalid();
+            self.work.0 += bytes.len() - text.len() - malformed.len();
+            for (offset, scalar) in text.char_indices() {
+                let at = start + offset;
+                let classes = Classes::of(scalar);
+                if classes.0 != 0 {
+                    self.findings.add(
+                        at..at + scalar.len_utf8(),
+                        Kind::Scalar { scalar, classes },
+                        false,
+                    )?;
+                }
+                self.meter.scalar(at, scalar);
+            }
+            self.at = start + text.len();
+            let next = self.at + malformed.len();
+            let cut = next == end
+                && end < input.len()
+                && std::str::from_utf8(malformed).is_err_and(|error| error.error_len().is_none());
+            if !malformed.is_empty() && !cut {
+                self.invalid = true;
+                self.findings
+                    .add(self.at..next, Kind::MalformedUtf8, false)?;
+                self.at = next;
+                self.run_rules(text, start, true)?;
+                self.meter.reset_boundary();
+            } else {
+                self.run_rules(text, start, end == input.len())?;
+                if end < len {
+                    return Err(Error::Exhausted(Limit::Work));
+                }
+                return Ok((!self.invalid).then_some(text));
+            }
+        }
+        Ok((!self.invalid).then_some(""))
+    }
+
+    fn run_rules(&mut self, text: &str, start: usize, closed: bool) -> Result<(), Error> {
+        rules(
+            text,
+            closed,
+            self.policies,
+            self.work,
+            |range, kind, refusal, _| {
+                self.findings
+                    .record(start + range.start..start + range.end, kind, refusal)
+            },
+        )
+    }
+}
+
+impl Findings {
+    pub(super) fn record(
+        &mut self,
+        source: Range<usize>,
+        kind: Kind,
+        refusal: Option<Policy>,
+    ) -> Result<(), Error> {
+        if let Some(policy) = refusal
+            && self
+                .refused
+                .as_ref()
+                .is_none_or(|(current, _)| Policies::bit(policy) < Policies::bit(*current))
+        {
+            self.refused = Some((
+                policy,
+                Finding {
+                    source: source.clone(),
+                    kind,
+                    effect: Effect::Refusal,
+                },
+            ));
+        }
+        self.add(source, kind, refusal.is_some())
+    }
+
+    pub(super) fn take_refusal(&mut self) -> Option<Refusal> {
+        self.refused
+            .take()
+            .map(|(policy, finding)| Refusal::Check { policy, finding })
+    }
+}
+
+pub(super) fn rules(
+    text: &str,
+    closed: bool,
+    policies: Option<Policies>,
+    work: &mut Work,
+    mut emit: impl FnMut(Range<usize>, Kind, Option<Policy>, &mut Work) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let selected = |policy| {
+        policies
+            .is_some_and(|set| set.has(policy))
+            .then_some(policy)
+    };
+    if policies.is_none() || selected(Policy::HiddenContent).is_some() {
+        tags(text, closed, work, |span, kind, unexplained, work| {
+            emit(
+                span,
+                kind,
+                selected(Policy::HiddenContent).filter(|_| unexplained),
+                work,
+            )
+        })?;
+    }
+    if policies.is_none() || selected(Policy::NoEmoji).is_some() {
+        emoji::matches(text, closed, work, |_, matched, work| {
+            emit(matched, Kind::Emoji, selected(Policy::NoEmoji), work)
+        })?;
+    }
+    if let Some(policy) = selected(Policy::Nfc) {
+        normalization::segments(text, closed, work, |offset, original, nfc, work| {
+            if nfc != original {
+                emit(
+                    offset..offset + original.len(),
+                    Kind::NonNfc,
+                    Some(policy),
+                    work,
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    let line_policy = selected(Policy::SingleLine).or(selected(Policy::Lf));
+    if policies.is_none() || line_policy.is_some() {
+        line_breaks(text, closed, work, |span, kind, work| {
+            if line_policy != Some(Policy::Lf) || kind != Kind::HardBreak {
+                emit(span, kind, line_policy, work)?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+pub(super) fn source<'a>(
+    input: &'a [u8],
+    input_limit: usize,
+    work: &mut Work,
+    findings: &mut Findings,
+    meter: &mut Meter,
+    policies: Option<Policies>,
+) -> Result<(Scan, Option<&'a str>), Error> {
+    let mut scanner = Scanner {
+        at: 0,
+        invalid: false,
+        meter,
+        findings,
+        policies,
+        work,
+    };
+    let (completeness, text) = match scanner.run(input, input_limit) {
+        Ok(text) if input.len() <= input_limit => (Completeness::Complete, text),
+        Ok(_) => (Completeness::Incomplete(Limit::InputBytes), None),
+        Err(Error::Exhausted(limit)) => (Completeness::Incomplete(limit), None),
+        Err(error) => return Err(error),
+    };
+    let utf8 = if scanner.invalid {
+        Utf8::Invalid
+    } else if scanner.at == input.len() {
+        Utf8::Valid
+    } else {
+        Utf8::Undecided
+    };
+    Ok((
+        Scan {
+            scanned: 0..scanner.at,
+            utf8,
+            completeness,
+            counts: (utf8 == Utf8::Valid).then_some(scanner.meter.counts),
+            findings: Vec::new(),
+            omitted_findings: 0,
+        },
+        text,
+    ))
+}
+
+fn payload(c: char) -> Option<u8> {
+    u32::from(c)
+        .checked_sub(0xE0000)
+        .and_then(|cp| u8::try_from(cp).ok())
+        .filter(|b| (0x20..=0x7E).contains(b))
+}
+
+fn tags(
+    text: &str,
+    closed: bool,
+    work: &mut Work,
+    mut emit: impl FnMut(Range<usize>, Kind, bool, &mut Work) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut previous = None;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        work.charge(1)?;
+        let Some(first) = payload(c) else {
+            previous = Some((at, c));
+            continue;
+        };
+        let mut ascii = [0; 30];
+        let mut len = 0;
+        let mut language_valid = true;
+        let mut primary = true;
+        let mut part_len = 0;
+        for b in std::iter::once(first).chain(std::iter::from_fn(|| {
+            let b = payload(chars.peek()?.1)?;
+            chars.next();
+            Some(b)
+        })) {
+            work.charge(1)?;
+            if let Some(slot) = ascii.get_mut(len) {
+                *slot = b;
+            }
+            len += 1;
+            if b == b'-' {
+                language_valid &= (1..=8).contains(&part_len);
+                part_len = 0;
+                primary = false;
+            } else {
+                language_valid &= if primary {
+                    b.is_ascii_alphabetic()
+                } else {
+                    b.is_ascii_alphanumeric()
+                };
+                part_len += 1;
+            }
+        }
+        let next = chars.peek().copied();
+        if next.is_none() && !closed {
+            break;
+        }
+        let end = next.map_or(text.len(), |(offset, _)| offset);
+        let legacy = matches!(previous, Some((_, '\u{E0001}')))
+            && language_valid
+            && (1..=8).contains(&part_len);
+        let flag = matches!(previous, Some((_, '🏴')))
+            && matches!(next, Some((_, '\u{E007F}')))
+            && ascii
+                .get(..len)
+                .and_then(|id| std::str::from_utf8(id).ok())
+                .is_some_and(|id| FLAG_IDS.binary_search(&id).is_ok());
+        emit(at..end, Kind::TagPayload, !flag && !legacy, work)?;
+        if let Some((before, _)) = previous {
+            if flag {
+                emit(before..end + 4, Kind::FlagTagSequence, false, work)?;
+            }
+            if legacy {
+                emit(before..end, Kind::LegacyLanguageTag, false, work)?;
+            }
+        }
+        previous = Some((at, c));
+    }
+    Ok(())
+}
+
+pub(super) fn line_breaks(
+    text: &str,
+    closed: bool,
+    work: &mut Work,
+    mut visit: impl FnMut(Range<usize>, Kind, &mut Work) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        work.charge(1)?;
+        let (end, kind) = match c {
+            '\r' if chars.next_if(|&(_, next)| next == '\n').is_some() => {
+                work.charge(1)?;
+                (at + 2, Kind::CrLf)
+            }
+            '\r' if chars.peek().is_none() && !closed => break,
+            '\r' => (at + 1, Kind::Cr),
+            '\n'..='\x0C' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
+                (at + c.len_utf8(), Kind::HardBreak)
+            }
+            _ => continue,
+        };
+        visit(at..end, kind, work)?;
+    }
+    Ok(())
+}

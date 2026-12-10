@@ -1,0 +1,35 @@
+loadavg at start: 7.27 10.07 16.59 3/1335 3485271
+refuse: zellij-refuse (zellij 0.46.0, SHA-256 03ebae63a9c184e66a7a159fb2b3d51e0de2f5570e47ac17c472aee6dfa0a319)
+refuse bash prompt, no guard, C at byte 100 of 164         ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+refuse bash prompt, no guard, Q at byte 100 of 164         ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+refuse bash prompt, no guard, Z at byte 100 of 164         ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+refuse bash prompt, no guard, C at byte 100 of 16064       ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+refuse bash prompt, no guard, C at byte 100 of 64064       ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+refuse bash cat, no guard, C                               ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, no guard, Q                               ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, no guard, Z                               ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, guard+discard, C then 16000 filler        ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, guard+discard, C then 24000 filler        ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, guard+discard, C then 32000 filler        ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, guard+discard, C then 64000 filler        ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, no guard, ^D at line start                ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, no guard, stty intr ^G, paste ^G          ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse bash cat, no guard, stty intr %, paste %            ran 0/0  fg after paste {}  invalid 20
+    invalid x20: shell did not reach the foreground (have cat)
+refuse bash cat, no guard, C, host sends no paste markers  ran 20/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+refuse zsh prompt, no guard, C at byte 100 of 164          ran 0/20  fg after paste {'shell': 20}
+refuse zsh prompt, no guard, C at byte 100 of 16064        ran 0/20  fg after paste {'shell': 20}
+refuse zsh prompt, no guard, C at byte 100 of 64064        ran 0/20  fg after paste {'shell': 20}
+refuse zsh cat, no guard, C                                ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, no guard, Q                                ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, no guard, Z                                ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, guard+discard, C then 16000 filler         ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, guard+discard, C then 24000 filler         ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, guard+discard, C then 32000 filler         ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, guard+discard, C then 64000 filler         ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, no guard, ^D at line start                 ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, no guard, stty intr ^G, paste ^G           ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+refuse zsh cat, no guard, stty intr %, paste %             ran 0/0  fg after paste {}  invalid 20
+    invalid x20: shell did not reach the foreground (have cat)
+refuse zsh cat, no guard, C, host sends no paste markers   ran 20/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+loadavg at end: 2.06 4.13 10.41 2/1051 3554226

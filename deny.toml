@@ -1,0 +1,28 @@
+[graph]
+# Check dependencies selected by any feature, including test dependencies.
+all-features = true
+
+[advisories]
+db-path = "target/gate/advisory-dbs"
+yanked = "deny"      # A pulled release should fail the gate even for test tooling.
+unmaintained = "all" # Surface abandoned crates in direct and transitive dependencies.
+unsound = "all"      # Surface unsound code that can run during testing.
+ignore = []          # Apply every advisory to the test dependency graph.
+
+[licenses]
+# Permit the license terms used by the crate, its Unicode data, and its test graph.
+allow = ["MIT", "Unicode-3.0"]
+
+# The X preset derives its URL rules and suffix table from twitter-text.
+[[licenses.exceptions]]
+allow = ["Apache-2.0"]
+name = "text-policy"
+
+[bans]
+multiple-versions = "deny" # Keep the test graph small and each crate version auditable.
+wildcards = "warn"         # Flag dependency declarations without a version bound.
+
+[sources]
+unknown-registry = "deny" # Every registry source must be explicitly permitted.
+unknown-git = "deny"      # Test dependencies use checksummed registry releases.
+allow-registry = ["https://github.com/rust-lang/crates.io-index"] # The gate's allowlist uses crates.io.

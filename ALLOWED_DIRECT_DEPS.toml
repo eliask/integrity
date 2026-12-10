@@ -1,0 +1,3 @@
+# Every workspace member may declare only these direct dependencies, all from crates.io and test-only.
+[allowed]
+unicode-normalization = { reason = "Independent NFC and NFD oracle" }
