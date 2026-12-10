@@ -1,0 +1,3 @@
+hn/title: destination behavior uncertain | 83 bytes, 80 scalars, 81 UTF-16 units, 80 grapheme clusters
+  submission bytes 79..83  Only the UTF-16 count exceeds 80. The site's counting unit is unknown.
+  text-policy/docs/consumers/hacker-news.md#hn-title-limit

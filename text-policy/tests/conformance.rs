@@ -1,0 +1,661 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::single_range_in_vec_init
+)]
+
+use std::collections::BTreeSet;
+
+use text_policy::{
+    Budget, Class, Completeness, Counts, Edit, EditConflictCause, Effect, Finding, Kind, Limit,
+    Policy, Profile, ProfileResult, Refusal, UNICODE_VERSION, Utf8, Verdict, escape, inspect,
+    measure,
+};
+use unicode_normalization::UnicodeNormalization;
+
+const FULL: Budget = Budget {
+    input_bytes: 10_000_000,
+    work: 100_000_000,
+    findings: 100_000,
+    output_bytes: 10_000_000,
+};
+
+macro_rules! data {
+    ($name:literal) => {
+        include_str!(concat!("../tools/ucd-18.0.0/", $name))
+    };
+}
+
+fn rows(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(|line| line.split('#').next().unwrap().trim())
+        .filter(|line| !line.is_empty())
+}
+
+fn scalar(hex: &str) -> char {
+    char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap()
+}
+
+fn spelling(hex: &str) -> String {
+    hex.split_ascii_whitespace().map(scalar).collect()
+}
+
+fn tag(text: &str) -> String {
+    text.bytes()
+        .map(|b| char::from_u32(0xE0000 + u32::from(b)).unwrap())
+        .collect()
+}
+
+fn checked(input: &[u8], policy: Policy, budget: Budget) -> ProfileResult<'_> {
+    Profile::builder()
+        .check(policy)
+        .build()
+        .unwrap()
+        .apply(input, budget)
+        .unwrap()
+}
+
+fn edited(input: &str, edit: Edit, budget: Budget) -> ProfileResult<'_> {
+    Profile::builder()
+        .edit(edit)
+        .build()
+        .unwrap()
+        .apply(input, budget)
+        .unwrap()
+}
+
+fn hidden(text: &str) -> Verdict {
+    checked(text.as_bytes(), Policy::HiddenContent, FULL).verdict
+}
+
+fn emoji(text: &str) -> Vec<std::ops::Range<usize>> {
+    checked(text.as_bytes(), Policy::NoEmoji, FULL)
+        .scan
+        .findings
+        .into_iter()
+        .filter(|f| f.effect == Effect::Refusal)
+        .map(|f| f.source)
+        .collect()
+}
+
+#[test]
+fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
+    for s in [
+        "",
+        "سه\u{200C}شنبه",
+        "\u{202B}%A %d %B %Y\u{202C}",
+        "ഞായര്\u{200D}",
+        "ថ្ងៃ\u{200B}អាទិត្យ",
+        "ภาษา\u{200B}ไทย",
+        "नमस्ते",
+        "שלום",
+        "سلام",
+        "සිංහල",
+        "Հայերեն",
+        "አማርኛ",
+        "漢字かな한글",
+        "f\u{200C}i",
+        " \u{200D}ب \u{200F} \u{200F} \u{061C} ",
+        "\u{FEFF} a\u{FEFF}b\t\r\n\x0C \u{00AD}\u{034F}\u{2060}\u{2062}",
+        "\u{2066}\u{2069} \u{2066}\u{2067}a\u{2069}b\n\u{2069} \u{202E}",
+        "\u{115F}\u{1160}\u{13430}\u{1343C}",
+        "\u{FFFD}",
+        &format!("é{}", "\u{301}\u{308}".repeat(8192)),
+    ] {
+        let report = inspect(s.as_bytes(), FULL).unwrap();
+        assert_eq!(report.input, s.as_bytes());
+        assert_eq!(report.scan.utf8, Utf8::Valid, "{s:?}");
+        assert_eq!(hidden(s), Verdict::Pass, "{s:?}");
+    }
+    let report = inspect("é\u{202E}x".as_bytes(), FULL).unwrap();
+    let finding = report
+        .scan
+        .findings
+        .iter()
+        .find(|f| f.source == (2..5))
+        .unwrap();
+    let Kind::Scalar { classes, .. } = finding.kind else {
+        panic!("expected scalar")
+    };
+    assert_eq!(finding.kind.name(), "RIGHT-TO-LEFT OVERRIDE");
+    for class in [Class::Format, Class::BidiControl, Class::DefaultIgnorable] {
+        assert!(classes.contains(class));
+    }
+}
+
+#[test]
+fn every_unicode_scalar_has_the_independently_parsed_classes() {
+    const UNASSIGNED: u16 = 1 << 3;
+    let classes = [
+        Class::Control,
+        Class::Format,
+        Class::PrivateUse,
+        Class::Unassigned,
+        Class::Noncharacter,
+        Class::WhiteSpace,
+        Class::BidiControl,
+        Class::JoinControl,
+        Class::VariationSelector,
+        Class::DefaultIgnorable,
+        Class::TagPayload,
+        Class::LanguageTag,
+        Class::CancelTag,
+    ];
+    let mut expected = vec![UNASSIGNED; 0x110000];
+    let mut first = None;
+    for row in rows(data!("UnicodeData.txt")) {
+        let fields: Vec<_> = row.split(';').collect();
+        let cp = usize::from_str_radix(fields[0], 16).unwrap();
+        if fields[1].ends_with(", First>") {
+            first = Some(cp);
+            continue;
+        }
+        let bit = classes
+            .iter()
+            .position(|class| class.name() == fields[2])
+            .map_or(0, |i| 1 << i);
+        expected[first.take().unwrap_or(cp)..=cp].fill(bit);
+    }
+    for source in [data!("PropList.txt"), data!("DerivedCoreProperties.txt")] {
+        for row in rows(source) {
+            let (field, property) = row.split_once(';').unwrap();
+            let Some(bit) = classes.iter().position(|c| c.name() == property.trim()) else {
+                continue;
+            };
+            let field = field.trim();
+            let (from, to) = field.split_once("..").unwrap_or((field, field));
+            let (from, to) = (
+                usize::from_str_radix(from, 16).unwrap(),
+                usize::from_str_radix(to, 16).unwrap(),
+            );
+            for value in &mut expected[from..=to] {
+                if classes[bit] == Class::Noncharacter {
+                    *value &= !UNASSIGNED;
+                }
+                *value |= 1 << bit;
+            }
+        }
+    }
+    for slot in &mut expected[0xE0020..=0xE007E] {
+        *slot |= 1 << 10;
+    }
+    expected[0xE0001] |= 1 << 11;
+    expected[0xE007F] |= 1 << 12;
+
+    for start in (0..0x110000).step_by(4096) {
+        let text: String = (start..start + 4096).filter_map(char::from_u32).collect();
+        let report = inspect(text.as_bytes(), FULL).unwrap();
+        let mut findings = report
+            .scan
+            .findings
+            .iter()
+            .filter_map(|f| match f.kind {
+                Kind::Scalar { scalar, classes } => Some((f.source.clone(), scalar, classes)),
+                _ => None,
+            })
+            .peekable();
+        for (start, c) in text.char_indices() {
+            let wanted = expected[c as usize];
+            if wanted == 0 {
+                assert!(findings.peek().is_none_or(|&(_, cp, _)| cp != c), "{c:?}");
+            } else {
+                let (range, reported, actual) = findings.next().unwrap();
+                assert_eq!((range, reported), (start..start + c.len_utf8(), c));
+                for (i, &class) in classes.iter().enumerate() {
+                    assert_eq!(
+                        actual.contains(class),
+                        wanted & (1 << i) != 0,
+                        "{c:?} {class:?}"
+                    );
+                }
+            }
+        }
+        assert!(findings.next().is_none());
+    }
+}
+
+fn flag_ids() -> BTreeSet<String> {
+    let mut result = BTreeSet::new();
+    for doc in [data!("subdivision.xml"), data!("region.xml")] {
+        for status in ["regular", "deprecated", "macroregion"] {
+            let Some((_, block)) = doc.split_once(&format!("idStatus='{status}'>")) else {
+                continue;
+            };
+            let (block, _) = block.split_once("</id>").unwrap();
+            let (_, codes) = block.split_once("-->").unwrap();
+            for code in codes.split_ascii_whitespace() {
+                let mut insert = |id: String| {
+                    if id.chars().any(|c| c.is_ascii_lowercase())
+                        || id.bytes().all(|b| b.is_ascii_digit())
+                    {
+                        result.insert(id);
+                    }
+                };
+                if let Some((start, end)) = code.split_once('~') {
+                    let (rest, first) = start.split_at(start.len() - 1);
+                    for b in first.as_bytes()[0]..=end.as_bytes()[0] {
+                        insert(format!("{rest}{}", char::from(b)));
+                    }
+                } else {
+                    insert(code.to_owned());
+                }
+            }
+        }
+    }
+    result
+}
+
+#[test]
+fn complete_flag_and_legacy_tag_contexts() {
+    let codes = flag_ids();
+    assert_eq!(codes.len(), 5684);
+    for id in codes {
+        let flag = format!("🏴{}\u{E007F}", tag(&id));
+        assert_eq!(hidden(&flag), Verdict::Pass, "{id}");
+        assert_eq!(emoji(&flag), [0..flag.len()], "{id}");
+    }
+    for s in [
+        format!("\u{E0001}{}日本語", tag("ja-JP")),
+        format!("\u{E0001}{}x", tag("a-12-bCd")),
+        "\u{E007F}".into(),
+        "\u{E0001}".into(),
+        "\u{E002}".into(),
+        "\u{E0002}".into(),
+    ] {
+        assert_eq!(hidden(&s), Verdict::Pass);
+    }
+    for (before, payload, after) in [
+        ("ok", "secret", ""),
+        ("🏴", "gbeng", ""),
+        ("X", "gbeng", "\u{E007F}"),
+        ("🏴", "gbeng", "\u{E007E}"),
+        ("🏴", "gbzzz", "\u{E007F}"),
+        ("🏴", "USCA", "\u{E007F}"),
+        ("\u{E0001}", "ja--JP", ""),
+        ("\u{E0001}", "123", ""),
+        ("\u{E0001}", "abcdefghi", ""),
+        ("\u{E0001}", "ja-abcdefghi", ""),
+        (&format!("🏴{}\u{E007F}", tag("gbeng")), "x", ""),
+    ] {
+        let encoded = tag(payload);
+        let input = format!("{before}{encoded}{after}");
+        let decision = checked(input.as_bytes(), Policy::HiddenContent, FULL);
+        let extra = usize::from(after == "\u{E007E}") * after.len();
+        let finding = Finding {
+            source: before.len()..before.len() + encoded.len() + extra,
+            kind: Kind::TagPayload,
+            effect: Effect::Refusal,
+        };
+        assert_eq!(
+            decision.verdict,
+            Verdict::Refuse(Refusal::Check {
+                policy: Policy::HiddenContent,
+                finding: finding.clone(),
+            }),
+            "{input:?}"
+        );
+        let causes: Vec<_> = decision
+            .scan
+            .findings
+            .iter()
+            .filter(|f| f.effect == Effect::Refusal)
+            .collect();
+        assert_eq!(causes, [&finding]);
+    }
+}
+
+#[test]
+fn every_registered_variation_pair_and_unlisted_selectors_pass_hidden_content() {
+    for corpus in [
+        data!("StandardizedVariants.txt"),
+        data!("emoji-variation-sequences.txt"),
+        data!("IVD_Sequences.txt"),
+    ] {
+        for row in rows(corpus) {
+            let input = spelling(row.split_once(';').unwrap().0);
+            assert_eq!(hidden(&input), Verdict::Pass, "{row}");
+        }
+    }
+    for input in [
+        "A\u{FE0F}\u{FE0E}",
+        "\u{1820}\u{180B}",
+        "\u{3402}\u{E0100}",
+        "A\u{180F}",
+    ] {
+        assert_eq!(hidden(input), Verdict::Pass);
+    }
+}
+
+#[test]
+fn emoji_18_rows_and_presentation_pairs() {
+    let mut total = 0;
+    let mut plain_singletons = 0;
+    for row in rows(data!("emoji-test.txt")) {
+        let (hex, status) = row.split_once(';').unwrap();
+        let s = spelling(hex);
+        assert_eq!(hidden(&s), Verdict::Pass, "{row}");
+        let matches = emoji(&s);
+        if status.trim() == "unqualified" && s.chars().count() == 1 {
+            assert_eq!(matches, [], "{row}");
+            plain_singletons += 1;
+        } else {
+            assert_eq!(matches, [0..s.len()], "{row}");
+        }
+        total += 1;
+    }
+    assert_eq!((total, plain_singletons), (5244, 207));
+    for row in rows(data!("emoji-variation-sequences.txt")) {
+        let (hex, style) = row.split_once(';').unwrap();
+        let s = spelling(hex);
+        if style.trim_start().starts_with("text style") {
+            assert_eq!(emoji(&s), [], "{row}");
+        } else {
+            assert_eq!(emoji(&s), [0..s.len()], "{row}");
+        }
+    }
+    for plain in ["0", "0123456789#*©", "🇫"] {
+        assert_eq!(emoji(plain), []);
+    }
+    for whole in ["#\u{20E3}", "#\u{FE0F}\u{20E3}", "👩\u{200D}🐈"] {
+        assert_eq!(emoji(whole), [0..whole.len()]);
+    }
+    assert_eq!(emoji("🇫🇮🇸"), [0..8]);
+    assert_eq!(emoji("👩\u{200D}⚕\u{FE0E}"), [0..4]);
+}
+
+#[test]
+fn emoji_removal_preserves_other_bytes_and_reports_conflicts() {
+    let input = "\u{FEFF} é\r\n👩\u{200D}🔬A\u{301} سلام\t";
+    let removal = edited(input, Edit::RemoveEmoji, FULL).output.unwrap();
+    assert_eq!(removal, "\u{FEFF} é\r\nA\u{301} سلام\t");
+    assert!(emoji(&removal).is_empty());
+    assert_eq!(
+        edited(&removal, Edit::RemoveEmoji, FULL).output.unwrap(),
+        removal
+    );
+    for (input, cause, sources) in [
+        (
+            "👩\u{200D}⚕\u{FE0E}",
+            EditConflictCause::SplitsGrapheme,
+            vec![0..13],
+        ),
+        ("😀\u{301}", EditConflictCause::SplitsGrapheme, vec![0..6]),
+        ("🇫😀🇮", EditConflictCause::CreatesEmoji, vec![0..4, 8..12]),
+    ] {
+        assert_eq!(
+            edited(input, Edit::RemoveEmoji, FULL).verdict,
+            Verdict::Refuse(Refusal::EditConflict {
+                edit: Edit::RemoveEmoji,
+                cause,
+                sources,
+            }),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn nfc_lines_and_count_units() {
+    let input = "\u{1100}\u{1161} e\u{301} \u{16D63}\u{16D68} \u{0344}";
+    let normalized = edited(input, Edit::ToNfc, FULL).output.unwrap();
+    assert_eq!(normalized, "가 é \u{16D6A} \u{0308}\u{0301}");
+    assert_eq!(normalized, input.nfc().collect::<String>());
+    assert_eq!(
+        edited(&normalized, Edit::ToNfc, FULL).output.unwrap(),
+        normalized
+    );
+    let decision = checked(input.as_bytes(), Policy::Nfc, FULL);
+    let refused: Vec<_> = decision
+        .scan
+        .findings
+        .iter()
+        .filter(|f| f.effect == Effect::Refusal)
+        .map(|f| &input[f.source.clone()])
+        .collect();
+    assert_eq!(
+        refused,
+        [
+            "\u{1100}\u{1161}",
+            "e\u{301}",
+            "\u{16D63}\u{16D68}",
+            " \u{0344}"
+        ]
+    );
+    assert_eq!(
+        checked(normalized.as_bytes(), Policy::Nfc, FULL).verdict,
+        Verdict::Pass
+    );
+    assert_eq!(
+        checked("\u{0301}".as_bytes(), Policy::Nfc, FULL).verdict,
+        Verdict::Pass
+    );
+
+    let input = "\r\n\ra\n\x0B\x0C\u{0085}\u{2028}\u{2029}";
+    for (policy, expected) in [
+        (Policy::Lf, vec![0..2, 2..3]),
+        (
+            Policy::SingleLine,
+            vec![0..2, 2..3, 4..5, 5..6, 6..7, 7..9, 9..12, 12..15],
+        ),
+    ] {
+        let decision = checked(input.as_bytes(), policy, FULL);
+        let breaks: Vec<_> = decision
+            .scan
+            .findings
+            .into_iter()
+            .filter(|f| f.effect == Effect::Refusal)
+            .map(|f| f.source)
+            .collect();
+        assert_eq!(breaks, expected);
+    }
+    let lf = edited(input, Edit::ToLf, FULL).output.unwrap();
+    assert_eq!(lf, "\n\na\n\x0B\x0C\u{0085}\u{2028}\u{2029}");
+    assert_eq!(edited(&lf, Edit::ToLf, FULL).output.unwrap(), lf);
+    assert_eq!(
+        checked(lf.as_bytes(), Policy::Lf, FULL).verdict,
+        Verdict::Pass
+    );
+    let text = "👩\u{200D}🔬";
+    let counts = measure(text, FULL).unwrap();
+    assert_eq!(
+        (
+            counts.bytes,
+            counts.scalars,
+            counts.utf16_units,
+            counts.graphemes
+        ),
+        (11, 3, 5, 1)
+    );
+    assert_eq!(counts.unicode_version, UNICODE_VERSION);
+    let report = inspect(text.as_bytes(), FULL).unwrap();
+    assert_eq!(report.unicode_version, UNICODE_VERSION);
+    assert_eq!(report.scan.counts, Some(counts));
+    assert_eq!(
+        inspect(b"\xff", FULL).unwrap().unicode_version,
+        UNICODE_VERSION
+    );
+    assert_eq!(measure("", FULL).unwrap(), Counts::default());
+}
+
+fn unescape(ascii: &str) -> Vec<u8> {
+    let mut rest = ascii.as_bytes();
+    let mut bytes = Vec::new();
+    while let Some((&first, tail)) = rest.split_first() {
+        rest = tail;
+        if first != b'\\' {
+            bytes.push(first);
+        } else if let Some(tail) = rest.strip_prefix(b"\\") {
+            bytes.push(b'\\');
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix(b"x") {
+            let (hex, tail) = tail.split_at(2);
+            bytes.push(u8::from_str_radix(std::str::from_utf8(hex).unwrap(), 16).unwrap());
+            rest = tail;
+        } else {
+            let tail = rest.strip_prefix(b"u{").unwrap();
+            let end = tail.iter().position(|&b| b == b'}').unwrap();
+            let c = scalar(std::str::from_utf8(&tail[..end]).unwrap());
+            bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            rest = &tail[end + 1..];
+        }
+    }
+    bytes
+}
+
+#[test]
+fn lossless_recovery_and_budgets_at_every_input_boundary() {
+    let mut random = 0xA123_B456_u32;
+    for size in 0..256 {
+        let bytes: Vec<_> = (0..size)
+            .map(|_| {
+                random ^= random << 13;
+                random ^= random >> 17;
+                random ^= random << 5;
+                random.to_le_bytes()[0]
+            })
+            .collect();
+        let report = inspect(&bytes, FULL).unwrap();
+        assert_eq!(report.input, bytes);
+        assert_eq!(
+            report.scan.utf8 == Utf8::Valid,
+            std::str::from_utf8(&bytes).is_ok()
+        );
+        let ascii = escape(report.input).to_string();
+        assert!(ascii.bytes().all(|b| (0x20..=0x7E).contains(&b)));
+        assert_eq!(unescape(&ascii), bytes);
+    }
+    let fixtures = [
+        "é\u{202E}x".to_owned(),
+        "👩\u{200D}⚕\u{FE0E}".into(),
+        "🇫😀🇮".into(),
+        "a\r\nb".into(),
+        format!("🏴{}\u{E007F}", tag("usca")),
+        format!("\u{E0001}{}日本", tag("ja-JP")),
+        format!("word{}", tag("secret")),
+        "\u{16D63}\u{16D68}".into(),
+    ];
+    for text in fixtures {
+        for cut in 0..text.len() {
+            let budget = Budget {
+                input_bytes: cut,
+                ..FULL
+            };
+            let report = inspect(text.as_bytes(), budget).unwrap();
+            assert_eq!(report.input, text.as_bytes());
+            assert_eq!(
+                report.scan.completeness,
+                Completeness::Incomplete(Limit::InputBytes)
+            );
+            assert_eq!(report.scan.utf8, Utf8::Undecided);
+            assert!(report.scan.counts.is_none());
+            assert!(text.is_char_boundary(report.scan.scanned.end));
+            for policy in [
+                Policy::HiddenContent,
+                Policy::NoEmoji,
+                Policy::Nfc,
+                Policy::Lf,
+                Policy::SingleLine,
+            ] {
+                assert_eq!(
+                    checked(text.as_bytes(), policy, budget).verdict,
+                    Verdict::Incomplete(Limit::InputBytes)
+                );
+            }
+            if !text.is_char_boundary(cut) {
+                let eof = inspect(&text.as_bytes()[..cut], FULL).unwrap();
+                assert_eq!(eof.scan.utf8, Utf8::Invalid);
+            }
+        }
+    }
+    let raw = b"e\xF0\x9F\x92\xe2\x80\xae\xFF";
+    let report = inspect(raw, FULL).unwrap();
+    assert!(
+        report
+            .scan
+            .findings
+            .iter()
+            .any(|f| f.source == (4..7) && f.kind.name() == "RIGHT-TO-LEFT OVERRIDE")
+    );
+    let separated = format!("🇫{}🇮", char::REPLACEMENT_CHARACTER);
+    let mut split = "🇫".as_bytes().to_vec();
+    split.push(0xFF);
+    split.extend_from_slice("🇮".as_bytes());
+    assert!(emoji(&separated).is_empty());
+    assert!(
+        !checked(&split, Policy::NoEmoji, FULL)
+            .scan
+            .findings
+            .iter()
+            .any(|f| f.kind == Kind::Emoji)
+    );
+
+    let encoded = tag("secret");
+    let zero = Budget {
+        findings: 0,
+        ..FULL
+    };
+    let observed = checked(encoded.as_bytes(), Policy::HiddenContent, FULL);
+    let dropped = checked(encoded.as_bytes(), Policy::HiddenContent, zero);
+    assert_eq!(dropped.verdict, observed.verdict);
+    assert_eq!(dropped.scan.omitted_findings, observed.scan.findings.len());
+    assert!(dropped.scan.findings.is_empty());
+
+    let short = Budget { work: 2, ..FULL };
+    let cut = inspect(raw, short).unwrap();
+    assert_eq!(cut.scan.utf8, Utf8::Undecided);
+    assert_eq!(cut.scan.scanned, 0..1);
+    let early = inspect(raw, Budget { work: 5, ..FULL }).unwrap();
+    assert_eq!(early.scan.utf8, Utf8::Invalid);
+    assert_eq!(
+        early.scan.completeness,
+        Completeness::Incomplete(Limit::Work)
+    );
+    assert!(matches!(
+        edited(
+            "é",
+            Edit::ToNfc,
+            Budget {
+                output_bytes: 0,
+                ..FULL
+            }
+        )
+        .verdict,
+        Verdict::Incomplete(Limit::OutputBytes)
+    ));
+    assert!(matches!(
+        edited(
+            "\u{0344}",
+            Edit::ToNfc,
+            Budget {
+                output_bytes: 3,
+                ..FULL
+            }
+        )
+        .verdict,
+        Verdict::Incomplete(Limit::OutputBytes)
+    ));
+    assert!(matches!(
+        edited("😀text", Edit::RemoveEmoji, short).verdict,
+        Verdict::Incomplete(Limit::Work)
+    ));
+}
+
+#[test]
+fn arbitrary_text_without_tag_payload_passes_hidden_content() {
+    let mut random = 0xBAFE_9876_u32;
+    for size in 0..256 {
+        let text: String = (0..size)
+            .filter_map(|_| {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                char::from_u32(random % 0x110000)
+                    .filter(|c| !('\u{E0020}'..='\u{E007E}').contains(c))
+            })
+            .collect();
+        assert_eq!(hidden(&text), Verdict::Pass);
+        assert_eq!(
+            inspect(text.as_bytes(), FULL).unwrap().input,
+            text.as_bytes()
+        );
+    }
+}

@@ -1,0 +1,1 @@
+profile: refused (hidden-content@1 check failed for tag payload outside a flag or legacy language tag at source bytes 7..31) | 31 bytes, 13 scalars, 19 UTF-16 units, 7 grapheme clusters | Unicode 18.0.0

@@ -1,0 +1,230 @@
+[terminal_defaults]
+matrix = "gui-terminals/results/matrix-2026-12-11/captures.jsonl"
+settings = "gui-terminals/results/settings-2026-12-11/captures.jsonl"
+
+[[terminal_defaults.rows]]
+terminal = "xterm"
+subject = "xterm"
+filter_setting = "xterm-explicit"
+settings_section = "xterm"
+
+[[terminal_defaults.rows]]
+terminal = "gnome-terminal"
+subject = "GNOME Terminal"
+setting = "Built-in filter"
+settings_section = "terminals-with-no-setting-available"
+
+[[terminal_defaults.rows]]
+terminal = "xfce4-terminal"
+subject = "Xfce Terminal"
+setting = "No setting for drops"
+settings_section = "xfce-terminal"
+
+[[terminal_defaults.rows]]
+terminal = "konsole"
+subject = "Konsole"
+prompt = { clipboard = "Prompt, default Cancel; removed or kept by choice", primary = "Prompt, default Cancel; removed or kept by choice", drop = "Prompt, default Cancel; removed or kept by choice" }
+filter_setting = "konsole-auto"
+settings_section = "konsole"
+
+[[terminal_defaults.rows]]
+terminal = "alacritty"
+subject = "Alacritty"
+setting = "No setting"
+settings_section = "terminals-with-no-setting-available"
+
+[[terminal_defaults.rows]]
+terminal = "kitty"
+subject = "kitty"
+prompt = { clipboard = "Prompt, default {filtered}; **Paste anyway** keeps them", primary = "Prompt, default {filtered}; **Paste anyway** keeps them" }
+filter_setting = "kitty-replace"
+settings_section = "kitty"
+
+[[terminal_defaults.rows]]
+terminal = "foot"
+subject = "foot"
+setting = "Built-in filter"
+settings_section = "terminals-with-no-setting-available"
+
+[[terminal_defaults.rows]]
+terminal = "stterm"
+subject = "st"
+setting = "No setting"
+settings_section = "terminals-with-no-setting-available"
+
+[[terminal_defaults.rows]]
+terminal = "rxvt-unicode"
+subject = "rxvt-unicode"
+prompt = { clipboard = "Prompt, no default; `y` {filtered}, `p` kept", primary = "Prompt, no default; `y` {filtered}, `p` kept" }
+filter_setting = "rxvt-sanitize"
+setting = "Choose `y`"
+settings_section = "rxvt-unicode"
+
+[[terminal_defaults.rows]]
+terminal = "sakura"
+subject = "Sakura"
+setting = "Built-in filter"
+settings_section = "terminals-with-no-setting-available"
+
+[[terminal_defaults.rows]]
+terminal = "lxterminal"
+subject = "LXTerminal"
+setting = "Built-in filter"
+settings_section = "terminals-with-no-setting-available"
+
+[[terminal_defaults.rows]]
+terminal = "wezterm"
+subject = "WezTerm"
+setting = "No setting"
+settings_section = "terminals-with-no-setting-available"
+
+[[terminal_defaults.rows]]
+subject = "Ghostty 1.3.0 (advisory and source, unmeasured)"
+result = "Spaces"
+setting = "Built-in since 1.3.0"
+
+[multiplexer_faults]
+attempts = [
+    "conformance/2026-12-11-attempts.jsonl",
+    "conformance/2026-12-11-follow-up-attempts.jsonl",
+    "conformance/2026-12-11-herdr-bash-queue.jsonl",
+]
+runs = 20
+races = "2026-12-10-races.md"
+
+[[multiplexer_faults.rows]]
+route = "zellij:upstream_main"
+subject = "Zellij upstream main"
+native = true
+later = "zellij/results/results-2026-12-11-upstream-main.jsonl"
+note = "Host paste forwards the control bytes."
+note_source = "sender-bytes"
+
+[[multiplexer_faults.rows]]
+route = "zellij:fork"
+subject = "Zellij filtering fork"
+native = true
+later = "zellij/results/results-2026-12-11-fork-0c60b55fb.jsonl"
+remap = "zellij/results/results-2026-12-11-fork-0c60b55fb-remap.jsonl"
+note = "The filter requires host paste markers."
+note_source = "sender-bytes"
+
+[[multiplexer_faults.rows]]
+route = "tmux"
+subject = "tmux 3.6"
+native = true
+note = "One zsh queue trial delivered zero bytes to the ready reader."
+note_source = "conformance-checks"
+
+[[multiplexer_faults.rows]]
+route = "herdr"
+subject = "herdr 0.9.5"
+native = false
+note = "The attached client was the paste entry point."
+note_source = "conformance-checks"
+
+[[multiplexer_faults.rows]]
+route = "dvtm"
+subject = "dvtm 0.15"
+native = true
+note = "The native paste delivered no frame."
+note_source = "conformance-checks"
+
+[[multiplexer_faults.rows]]
+route = "screen"
+subject = "GNU Screen 5.0.3"
+native = true
+note_source = "conformance-checks"
+
+[[multiplexer_faults.rows]]
+route = "tuios"
+subject = "TUIOS 0.13.3"
+native = true
+note = "Host paste removed the cursor-move sequence."
+note_source = "conformance-checks"
+
+[terminals]
+configuration = "Clipboard or primary selection paste"
+
+[[terminals.rows]]
+subject = "ghostty-web"
+revision = "(`835eb274`)"
+evidence = "[Browser paste][ghostty-web-browser] · [API paste][ghostty-web-api] · [Open PR #193][ghostty-web]"
+[terminals.rows.results]
+bracketed_on = "Emits all three through browser paste and `Terminal.paste()`, with markers."
+bracketed_off = "Emits all three through both paths without markers."
+
+[[terminals.rows]]
+subject = "Windows Terminal"
+revision = "(`5f3c142d`)"
+evidence = "[Filter][windows-filter] · [Caller][windows-caller]"
+[terminals.rows.results]
+bracketed_on = "Removes all three."
+bracketed_off = "Same."
+
+[[terminals.rows]]
+subject = "iTerm2"
+revision = "(`0827dc94`)"
+evidence = "[Character set][iterm-set] · [Default flags][iterm-default] · [Encoding][iterm-encoding]"
+[terminals.rows.results]
+bracketed_on = "Removes all three."
+bracketed_off = "Same."
+
+[[terminals.rows]]
+subject = "xterm.js"
+revision = "6.0.0 (`f447274f`)"
+evidence = "[6.0.0 paste code][xtermjs-6]"
+[terminals.rows.results]
+bracketed_on = "Emits all three between paste markers."
+bracketed_off = "Emits all three."
+
+[[terminals.rows]]
+subject = "xterm.js"
+revision = "master (`196f7bca`)"
+evidence = "[Master paste code][xtermjs-master]"
+[terminals.rows.results]
+bracketed_on = "Emits all three. Replaces Escape with `␛`."
+bracketed_off = "Emits all three."
+
+[[multiplexers.rows]]
+subject = "tmux"
+revision = "3.6 and 3.8a"
+configuration = "host terminal paste"
+evidence = "[3.6 forwarding][tmux-pane] · [3.8a forwarding][tmux-38a] · [tmux report](../reports/tmux.md)"
+[multiplexers.rows.results]
+bracketed_on = "Forwards the body with all three controls and sends the markers."
+bracketed_off = "Forwards the body and drops the markers."
+
+[[multiplexers.rows]]
+subject = "Zellij"
+revision = "upstream main (`34193e275`, reports 0.47.0)"
+configuration = "recognized host paste"
+evidence = "[Interactive dispatch][zellij-input] · [Pane write][zellij-pane]"
+[multiplexers.rows.results]
+bracketed_on = "Forwards all three and sends the markers."
+bracketed_off = "Forwards all three and drops the markers."
+
+[[multiplexers.rows]]
+subject = "Zellij"
+revision = "filtering fork (`c4b878f1f`)"
+configuration = "recognized host paste"
+evidence = "[Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt)"
+[multiplexers.rows.results]
+bracketed_on = "Removes all three and sends both markers. Refuses the paste on Linux and macOS if the pane’s settings would let pasted input trigger a signal, including through the ESC in the markers or when the terminal strips input to seven bits."
+bracketed_off = "Same filter and refusal check. No markers are sent, so their ESC is not counted."
+
+[[tests.rows]]
+subject = "xterm.js"
+revision = "6.0.0 npm package"
+configuration = "bracketed browser paste into Bash 5.3.9"
+evidence = "[Browser-to-Bash results](../evidence/xtermjs-e2e/README.md#bash-behind-xtermjs)"
+[tests.rows.results]
+result = { text = "A later line ran in {} valid attempts with Ctrl+C and {} without it. Each case had zero invalid attempts.", trials = [{ ran = 5, valid = 5 }, { ran = 0, valid = 5 }] }
+
+[[tests.rows]]
+subject = "Zellij"
+revision = "upstream main and filtering fork"
+configuration = "pastes into unguarded `cat` in Bash and zsh"
+evidence = "[Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)"
+[tests.rows.results]
+result = { text = "With interrupt reassigned to `%`, a later line ran in {} marked pastes on upstream main and {} on the fork, which refused every paste in that case. A later line ran in {} unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell.", trials = [{ ran = 40, valid = 40 }, { ran = 0, valid = 40 }, { ran = 40, valid = 40 }] }

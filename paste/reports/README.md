@@ -1,0 +1,51 @@
+# Paste fixes and upstream reports
+
+Check your component’s status and follow its next step to use a fix, review a patch or verify a merge.
+
+<!-- BEGIN TABLE: report-index -->
+
+| Component | Status | Next step |
+| --- | --- | --- |
+| [newtxmath and LaTeX](newtxmath-latex.md) | Standard math-extension mappings [shipped for pdfLaTeX][latex-pr] in LaTeX 2026-06-01. NewTX-specific mappings are pending. | [Review the missing NewTX mappings][newtx] |
+| [pdf.js](pdfjs.md) | [PR #22721][pdfjs-pr] merged. Release 6.5.438 predates the fix. | [Verify Firefox clipboard output](pdfjs.md#verify-firefox-copy) |
+| [Poppler](poppler.md) | [Poppler 26.12.90][extraction] still lacks the 16 sized-delimiter names. | [Review the mappings in #1892][poppler-1892] |
+| [Ghostscript](ghostscript.md) | Two [tested patches for Ghostscript 10.08.1][gs-test] are attached to the `txtwrite` bug reports. | [Review the two patches](ghostscript.md#what-each-patch-corrects) |
+| [MuPDF and PyMuPDF](mupdf-pymupdf.md) | PyMuPDF [kept its raw-code default][pymupdf]. Callers can request replacement characters. | [Clear the PyMuPDF raw-code flag][pymu-flag] |
+| [PDFium](pdfium.md) | Replacing unresolved controls in page text is a feature request. | [Follow Chromium issue 594838299][pdfium] |
+| [WezTerm](wezterm.md) | Signal-character substitution in ordinary pastes is pending. | [Follow WezTerm issue #8455][wezterm-8455] |
+| [xterm.js](xtermjs.md) | [Merged PR #5716][xtermjs-pr] substitutes ESC in bracketed paste on [master at `196f7bca`][xtermjs-master]. The tested [6.0.0 release][xtermjs-results] predates the change. Both forward the usual interrupt, quit and suspend characters. | [Follow xterm.js issue #6402][xtermjs-6402] |
+| [Alacritty](alacritty.md) | Bracketed paste strips ESC and interrupt. Quit and suspend still pass through. | [Extend the bracketed-paste filter][alacritty-paste] |
+| [kitty](kitty.md) | Sanitized paste displays DEL as `⑿`. | [Update both replacement functions][kitty-replace] |
+| [st](st.md) | Selection paste forwards ESC and the usual interrupt, quit and suspend characters. | [Filter in the selection handler][st-selection] |
+| [ghostty-web](ghostty-web.md) | The change to replace controls with spaces in web pastes, with bracketed paste on or off, is open. | [Review PR #193][ghostty-web] |
+| [Zellij](zellij.md) | The Zellij fork [filters recognized pastes][filter-results]. The upstream change is pending. | [Follow Zellij issue #6114][zellij-6114] |
+| [tmux](tmux.md) | [tmux 3.7][tmux-37] escapes controls in stored buffers. Outer-terminal pastes still pass them through. | [Follow tmux issue #6003][tmux-6003] |
+| [Readline and Bash](readline-bash.md) | A [signal can clear queued input][prompt-results] while Readline is editing. | [Install the Bash guard](../mitigations/bash/README.md) |
+| [zsh](zsh.md) | The local prompt guard has a [gap at command handoff][zsh-handoff]. | [Install the zsh guard](../mitigations/zsh/README.md) |
+
+<!-- END TABLE: report-index -->
+
+[latex-pr]: https://github.com/latex3/latex2e/pull/2010
+[newtx]: https://github.com/LaTeX-Package-Repositories/msharpe/issues/7
+[pdfjs-pr]: https://github.com/mozilla/pdf.js/pull/22721
+[extraction]: ../comparisons/text-extraction.md#extracted-text
+[poppler-1892]: https://gitlab.freedesktop.org/poppler/poppler/-/work_items/1892
+[gs-test]: ../evidence/ghostscript/2026-12-10-patch-test.md
+[pymupdf]: https://github.com/pymupdf/PyMuPDF/issues/5350
+[pymu-flag]: https://github.com/pymupdf/PyMuPDF/blob/ac3ad01a923b647d7f963d288126259ca8a8fdbc/docs/vars.rst#L248-L250
+[pdfium]: https://issues.chromium.org/issues/594838299
+[wezterm-8455]: https://github.com/wezterm/wezterm/issues/8455
+[xtermjs-master]: https://github.com/xtermjs/xterm.js/blob/196f7bca6f8c60137c8ee7dbfdbb7859c5b2fe7b/src/browser/Clipboard.ts#L9-L58
+[xtermjs-results]: ../evidence/xtermjs-e2e/README.md
+[xtermjs-pr]: https://github.com/xtermjs/xterm.js/pull/5716
+[xtermjs-6402]: https://github.com/xtermjs/xterm.js/issues/6402
+[alacritty-paste]: https://github.com/alacritty/alacritty/blob/966f93a352aefc06ab26de9f34a5e85ab0e77a8a/alacritty/src/event.rs#L1377-L1419
+[kitty-replace]: https://github.com/kovidgoyal/kitty/blob/b1e13cb6bb214a3290f31d1aff86bdbea2d2c7e9/kitty/data-types.c#L605-L647
+[st-selection]: https://repo.or.cz/st.mirror.git/blob/fdaadd5b1e1bc900769b3c38031c0a658e5cd4da:/x.c
+[ghostty-web]: https://github.com/coder/ghostty-web/pull/193
+[filter-results]: ../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line
+[zellij-6114]: https://github.com/zellij-org/zellij/issues/6114
+[tmux-37]: https://github.com/tmux/tmux/releases/tag/3.7
+[tmux-6003]: https://github.com/tmux/tmux/issues/6003
+[prompt-results]: ../evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line
+[zsh-handoff]: ../evidence/2026-12-10-default-guard.md#command-end

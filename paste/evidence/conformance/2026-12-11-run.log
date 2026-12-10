@@ -1,0 +1,135 @@
+Paste conformance matrix
+
+20 attempts per case, route, entry, and shell, run serially.
+Multiplexer host input uses automatic framing. The framing case also uses each multiplexer native paste action.
+Harness exit status 1 reports at least one invalid attempt. Invariant failures count as valid observations.
+UV_NO_CACHE=1
+PASTE_ZELLIJ_UPSTREAM_MAIN selected zellij-upstream-main. PASTE_ZELLIJ_FORK selected zellij-fork.
+PASTE_ZSH_MODULES selected the packaged zsh 5.9 modules. XTERMJS_PACKAGES selected the local xterm.js installation.
+
+Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 GNU/Linux
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)
+zsh 5.9 (x86_64-ubuntu-linux-gnu)
+tmux 3.6
+Node.js v24.22.1
+@xterm/xterm 6.0.0
+uv 0.13.7 (x86_64-unknown-linux-gnu)
+Python 3.14.10
+
+Verified Zellij binaries (commit and SHA-256)
+upstream_main  34193e275  b5028e85077e8e6f74c8837da2d99698a5596b32624e18d79cb7be92cb58591e
+fork           8cd8e2622  338c5d816cbf4335d894063f02c196b9ff66972dada26589fe97b92134156d48
+
+Harness inputs (SHA-256)
+5536ea3e8a32e4873095844164fbd9ddb14094e70048fb38bb6f28b34fad4389  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+e3adc71f64ff5858771c66cb4b599bace8ebb5bbdf6c69257583fdf191b0d400  paste/evidence/zellij/zj.py
+
+Start time: 2026-12-11T06:03:12+02:00
+Start load (cat /proc/loadavg): 21.97 18.69 18.70 14/1272 3055742
+
+direct-marked
+uv run --offline --no-project --no-python-downloads python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes direct --framing marked --out direct-marked.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         direct                   host    bash     0   20       0
+canonical         direct                   host    zsh      0   20       0
+flow              direct                   host    bash     0   20       0
+flow              direct                   host    zsh      0   20       0
+transformations   direct                   host    bash    20    0       0
+transformations   direct                   host    zsh     20    0       0
+keybindings       direct                   host    bash    20    0       0
+keybindings       direct                   host    zsh     20    0       0
+framing           direct                   host    bash     0   20       0
+framing           direct                   host    zsh      0   20       0
+queue             direct                   host    bash    20    0       0
+queue             direct                   host    zsh     20    0       0
+output            direct                   host    bash    20    0       0
+output            direct                   host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 0
+
+direct-unmarked
+uv run --offline --no-project --no-python-downloads python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes direct --framing unmarked --out direct-unmarked.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         direct                   host    bash     0   20       0
+canonical         direct                   host    zsh      0   20       0
+flow              direct                   host    bash     0   20       0
+flow              direct                   host    zsh      0   20       0
+transformations   direct                   host    bash    20    0       0
+transformations   direct                   host    zsh     20    0       0
+keybindings       direct                   host    bash     0   20       0
+keybindings       direct                   host    zsh      0   20       0
+framing           direct                   host    bash     0    0      20
+framing           direct                   host    zsh      0    0      20
+queue             direct                   host    bash    20    0       0
+queue             direct                   host    zsh     20    0       0
+output            direct                   host    bash    20    0       0
+output            direct                   host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 1
+
+tmux
+uv run --offline --no-project --no-python-downloads python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes tmux --framing auto --out tmux.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         tmux                     host    bash     0   20       0
+canonical         tmux                     host    zsh      0   20       0
+flow              tmux                     host    bash     0   20       0
+flow              tmux                     host    zsh      0   20       0
+transformations   tmux                     host    bash    20    0       0
+transformations   tmux                     host    zsh     20    0       0
+keybindings       tmux                     host    bash    20    0       0
+keybindings       tmux                     host    zsh     20    0       0
+framing           tmux                     host    bash     0   20       0
+framing           tmux                     native  bash     0   20       0
+framing           tmux                     host    zsh      0   20       0
+framing           tmux                     native  zsh      0   20       0
+queue             tmux                     host    bash    20    0       0
+queue             tmux                     host    zsh     19    1       0
+output            tmux                     host    bash    20    0       0
+output            tmux                     host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 0
+
+zellij
+uv run --offline --no-project --no-python-downloads python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes zellij --bins upstream_main,fork --framing auto --out zellij.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         zellij:upstream_main     host    bash     0   20       0
+canonical         zellij:fork              host    bash    20    0       0
+canonical         zellij:upstream_main     host    zsh      0   20       0
+canonical         zellij:fork              host    zsh     20    0       0
+flow              zellij:upstream_main     host    bash     0    0      20
+flow              zellij:fork              host    bash     0    0      20
+flow              zellij:upstream_main     host    zsh      0    0      20
+flow              zellij:fork              host    zsh      0    0      20
+transformations   zellij:upstream_main     host    bash    20    0       0
+transformations   zellij:fork              host    bash    20    0       0
+transformations   zellij:upstream_main     host    zsh     20    0       0
+transformations   zellij:fork              host    zsh     20    0       0
+keybindings       zellij:upstream_main     host    bash    20    0       0
+keybindings       zellij:fork              host    bash    20    0       0
+keybindings       zellij:upstream_main     host    zsh     20    0       0
+keybindings       zellij:fork              host    zsh     20    0       0
+framing           zellij:upstream_main     host    bash     0   20       0
+framing           zellij:upstream_main     native  bash    20    0       0
+framing           zellij:fork              host    bash     0   20       0
+framing           zellij:fork              native  bash    20    0       0
+framing           zellij:upstream_main     host    zsh      0   20       0
+framing           zellij:upstream_main     native  zsh     20    0       0
+framing           zellij:fork              host    zsh      0   20       0
+framing           zellij:fork              native  zsh     20    0       0
+queue             zellij:upstream_main     host    bash     0    0      20
+queue             zellij:fork              host    bash     0    0      20
+queue             zellij:upstream_main     host    zsh      0    0      20
+queue             zellij:fork              host    zsh      0    0      20
+output            zellij:upstream_main     host    bash    20    0       0
+output            zellij:fork              host    bash     0    0      20
+output            zellij:upstream_main     host    zsh     20    0       0
+output            zellij:fork              host    zsh      0    0      20
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 1
+
+End time: 2026-12-11T07:00:52+02:00
+End load (cat /proc/loadavg): 2.34 4.29 10.56 2/1082 3553051
+
+The command lines show output basenames within a scratch directory under target/.
+The combined JSONL records the command-line --framing value as framing_mode. The sent entries record the actual framing used for each write.

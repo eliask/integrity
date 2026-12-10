@@ -1,0 +1,33 @@
+loadavg at start: 24.45 21.43 21.23 28/1010 2560776
+fork: zellij-fork (zellij 0.46.0, SHA-256 338c5d816cbf4335d894063f02c196b9ff66972dada26589fe97b92134156d48)
+fork bash prompt, no guard, C at byte 100 of 164           ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+fork bash prompt, no guard, Q at byte 100 of 164           ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+fork bash prompt, no guard, Z at byte 100 of 164           ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+fork bash prompt, no guard, C at byte 100 of 16064         ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+fork bash prompt, no guard, C at byte 100 of 64064         ran 0/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+fork bash cat, no guard, C                                 ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, no guard, Q                                 ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, no guard, Z                                 ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, guard+discard, C then 16000 filler          ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, guard+discard, C then 24000 filler          ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, guard+discard, C then 32000 filler          ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, guard+discard, C then 64000 filler          ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, no guard, ^D at line start                  ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, no guard, stty intr ^G, paste ^G            ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork bash cat, no guard, stty intr %, paste %              ran 20/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+fork bash cat, no guard, C, host sends no paste markers    ran 20/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+fork zsh prompt, no guard, C at byte 100 of 164            ran 0/20  fg after paste {'shell': 20}
+fork zsh prompt, no guard, C at byte 100 of 16064          ran 0/20  fg after paste {'shell': 20}
+fork zsh prompt, no guard, C at byte 100 of 64064          ran 0/20  fg after paste {'shell': 20}
+fork zsh cat, no guard, C                                  ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, no guard, Q                                  ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, no guard, Z                                  ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, guard+discard, C then 16000 filler           ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, guard+discard, C then 24000 filler           ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, guard+discard, C then 32000 filler           ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, guard+discard, C then 64000 filler           ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, no guard, ^D at line start                   ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, no guard, stty intr ^G, paste ^G             ran 0/20  fg after paste {'cat': 20}  dump/accept-log disagree 0
+fork zsh cat, no guard, stty intr %, paste %               ran 20/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+fork zsh cat, no guard, C, host sends no paste markers     ran 20/20  fg after paste {'shell': 20}  dump/accept-log disagree 0
+loadavg at end: 25.87 24.01 22.97 25/1048 2632963

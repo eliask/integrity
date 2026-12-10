@@ -1,0 +1,45 @@
+# Check paste routes and the shell guards
+
+To measure the fault classes along a route, run the conformance suite. After changing a guard, run its installation and input-discard checks. On Linux, use the handoff probe to see whether a later pasted line runs as a foreground command ends.
+
+## Measure a route
+
+`conformance.py` sends the same pastes into Bash and zsh directly or through tmux, Zellij, GNU Screen, dvtm, herdr or TUIOS on Linux, and reports pass, fail and invalid counts per fault class. Run `uv run --offline --no-project python -I paste/tests/conformance.py --help` for routes, cases and the environment each multiplexer needs. [Rerun one published cell](../evidence/2026-12-11-conformance.md#rerun-one-cell) · [Conformance results](../evidence/2026-12-11-conformance.md)
+
+## Run the checks
+
+From the repository root, run this in Bash on Linux or macOS. You need uv with a local Python 3.11 or newer, `stty` and the shell on `PATH`. For zsh, set `shell=zsh` in the block and make sure its `zsh/system` module is installed. With a custom module directory, append `--zsh-modules /path/to/modules` to the zsh command.
+
+```bash
+(
+    set -e
+    shell=bash
+    mkdir -p target
+    scratch=$(mktemp -d "$PWD/target/paste-check.XXXXXX")
+    trap 'rm -r -- "$scratch"' EXIT
+    export TMPDIR="$scratch" UV_NO_CACHE=1
+    uv run --offline --no-project python -I paste/tests/test-paste-guard.py checks "$shell" \
+        --guard "paste/mitigations/$shell/paste-guard.$shell"
+)
+```
+
+Each check starts an interactive shell with a fresh home under the scratch directory. It prints `ok` or `FAIL`, gives the reason for a failure and exits nonzero if any check fails. For Bash older than 5.1, the check expects the shell to refuse the guard.
+
+## Check a paste at command handoff
+
+From the repository root on Linux, this checks a bracketed paste containing Ctrl+C just after the foreground job releases the terminal. The Bash handoff check requires Bash 5.1 or newer. To check the default zsh guard, set `shell=zsh` and make sure `zsh/system` is installed. If you use a custom module directory, pass its path with `--zsh-modules`.
+
+```bash
+(
+    set -e
+    shell=bash
+    mkdir -p target
+    scratch=$(mktemp -d "$PWD/target/paste-handoff.XXXXXX")
+    trap 'rm -r -- "$scratch"' EXIT
+    export TMPDIR="$scratch" UV_NO_CACHE=1
+    uv run --offline --no-project python -I paste/tests/race-probes.py matrix "$shell" \
+        --guard "paste/mitigations/$shell/paste-guard.$shell" --match 'observed handoff ^C'
+)
+```
+
+For the Bash default at handoff with Ctrl+C, `ran 0/20` means the later line ran without Enter in zero of 20 valid trials. The probe reports invalid attempts separately and exits nonzero if it cannot complete the requested number of valid trials. [Full timing matrix](../evidence/2026-12-10-default-guard.md#command-end)

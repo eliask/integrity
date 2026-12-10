@@ -1,0 +1,17 @@
+loadavg at start: 15.58 17.44 17.46 21/1293 21
+fork: zellij 0.46.0
+prefilter: zellij 0.46.0
+upstream: zellij 0.45.1
+fork      paste body 104 bytes run 1: client socket writes [117]; server writes to the pane master [116]; pane read 116 bytes, opener True, closer True
+fork      paste body 104 bytes run 2: client socket writes [117]; server writes to the pane master [116]; pane read 116 bytes, opener True, closer True
+fork      paste body 64004 bytes run 1: client socket writes [4, 64021]; server writes to the pane master [11776, 7680, -1, -1, -1, 9728, 5632, -1, -1, -1, 9728, -1, 3584, 7680, -1, 3584, -1, 4624]; pane read 64016 bytes, opener True, closer True
+fork      paste body 64004 bytes run 2: client socket writes [4, 64021]; server writes to the pane master [11776, 7680, -1, 5632, 5632, 3584, 3584, 5632, 3584, 3584, 9728, 3584, 16]; pane read 64016 bytes, opener True, closer True
+prefilter paste body 104 bytes run 1: client socket writes [117]; server writes to the pane master [116]; pane read 116 bytes, opener True, closer True
+prefilter paste body 104 bytes run 2: client socket writes [117]; server writes to the pane master [116]; pane read 116 bytes, opener True, closer True
+prefilter paste body 64004 bytes run 1: client socket writes [4, 64021]; server writes to the pane master [11776, 3584, 7680, -1, -1, -1, 9728, 5632, 5632, -1, -1, -1, 9728, 9728, -1, 528]; pane read 64016 bytes, opener True, closer True
+prefilter paste body 64004 bytes run 2: client socket writes [4, 64021]; server writes to the pane master [11776, 3584, -1, 5632, -1, -1, -1, 9728, 5632, -1, 5632, -1, 5632, 3584, 3584, -1, 5632, -1, 3600]; pane read 64016 bytes, opener True, closer True
+upstream  paste body 104 bytes run 1: client socket writes [18, 116, 18]; server writes to the pane master [6, 104, 6]; pane read 116 bytes, opener True, closer True
+upstream  paste body 104 bytes run 2: client socket writes [18, 116, 18]; server writes to the pane master [6, 104, 6]; pane read 116 bytes, opener True, closer True
+upstream  paste body 64004 bytes run 1: client socket writes [18, 4, 64020, 18]; server writes to the pane master [6, 11776, 7680, 5632, 7680, 3584, 5632, 3584, 5632, -1, 3584, 7680, -1, 1540, 6]; pane read 64016 bytes, opener True, closer True
+upstream  paste body 64004 bytes run 2: client socket writes [18, 4, 64020, 18]; server writes to the pane master [6, 11776, 3584, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 9728, 5632, -1, -1, 9728, 9728, 5632, 5632, 2564, 6]; pane read 64016 bytes, opener True, closer True
+loadavg at end: 14.87 17.13 17.36 12/1159 648

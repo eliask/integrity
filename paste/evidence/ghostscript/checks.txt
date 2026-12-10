@@ -1,0 +1,152 @@
+cm-local and att-29245 byte-identical: True
+cm-local format 0 (changed bytes)
+  orig    C0=10 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=10 XML=reference to invalid character number: line 8, column 32 astral=0
+    literal C0=0 pages=1
+    C0: U+0000×1 U+0001×1 U+0002×1 U+0003×1 U+0010×1 U+0011×1 U+0012×1 U+0013×1 U+0014×1 U+0015×1
+    invalid references by type: {'C0': 10}
+    delimiter projection: '\x00\x01\x10\x11\x12\x13\x02\x03\x14\x15' variation selectors: none
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=0 XML=pass astral=0
+    literal C0=0 pages=1
+    delimiter projection: '()()()[][]' variation selectors: none
+  after folding surrogate pairs and mapping the ten codes: exact character match
+  XML after expected substitutions and pair merges matches byte for byte: True
+cm-local format 1 (changed bytes)
+  orig    C0=10 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=10 XML=reference to invalid character number: line 5, column 32 astral=0
+    literal C0=0 pages=1
+    C0: U+0000×1 U+0001×1 U+0002×1 U+0003×1 U+0010×1 U+0011×1 U+0012×1 U+0013×1 U+0014×1 U+0015×1
+    invalid references by type: {'C0': 10}
+    delimiter projection: '\x00\x01\x10\x11\x12\x13\x02\x03\x14\x15' variation selectors: none
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=0 XML=pass astral=0
+    literal C0=0 pages=1
+    delimiter projection: '()()()[][]' variation selectors: none
+  after folding surrogate pairs and mapping the ten codes: exact character match
+  XML after expected substitutions and pair merges matches byte for byte: True
+cm-local format 2 (changed bytes)
+  orig    C0=10 U+FFFD=0 strict UTF-8=fail@0 native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=0
+    C0: U+0000×1 U+0001×1 U+0002×1 U+0003×1 U+0010×1 U+0011×1 U+0012×1 U+0013×1 U+0014×1 U+0015×1
+    delimiter projection: '\x00\x01\x10\x11\x12\x13\x02\x03\x14\x15' variation selectors: none
+  patched C0=0 U+FFFD=0 strict UTF-8=fail@0 native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=0
+    delimiter projection: '()()()[][]' variation selectors: none
+  after folding surrogate pairs and mapping the ten codes: exact character match
+cm-local format 3 (changed bytes)
+  orig    C0=10 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=0
+    C0: U+0000×1 U+0001×1 U+0002×1 U+0003×1 U+0010×1 U+0011×1 U+0012×1 U+0013×1 U+0014×1 U+0015×1
+    delimiter projection: '\x00\x01\x10\x11\x12\x13\x02\x03\x14\x15' variation selectors: none
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=0
+    delimiter projection: '()()()[][]' variation selectors: none
+  after folding surrogate pairs and mapping the ten codes: exact character match
+cm-local default matches explicit 3 on both builds
+att-29245 format 0 (changed bytes)
+  orig    C0=10 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=10 XML=reference to invalid character number: line 8, column 32 astral=0
+    literal C0=0 pages=1
+    C0: U+0000×1 U+0001×1 U+0002×1 U+0003×1 U+0010×1 U+0011×1 U+0012×1 U+0013×1 U+0014×1 U+0015×1
+    invalid references by type: {'C0': 10}
+    delimiter projection: '\x00\x01\x10\x11\x12\x13\x02\x03\x14\x15' variation selectors: none
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=0 XML=pass astral=0
+    literal C0=0 pages=1
+    delimiter projection: '()()()[][]' variation selectors: none
+  after folding surrogate pairs and mapping the ten codes: exact character match
+  XML after expected substitutions and pair merges matches byte for byte: True
+att-29245 format 1 (changed bytes)
+  orig    C0=10 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=10 XML=reference to invalid character number: line 5, column 32 astral=0
+    literal C0=0 pages=1
+    C0: U+0000×1 U+0001×1 U+0002×1 U+0003×1 U+0010×1 U+0011×1 U+0012×1 U+0013×1 U+0014×1 U+0015×1
+    invalid references by type: {'C0': 10}
+    delimiter projection: '\x00\x01\x10\x11\x12\x13\x02\x03\x14\x15' variation selectors: none
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=0 XML=pass astral=0
+    literal C0=0 pages=1
+    delimiter projection: '()()()[][]' variation selectors: none
+  after folding surrogate pairs and mapping the ten codes: exact character match
+  XML after expected substitutions and pair merges matches byte for byte: True
+att-29245 format 2 (changed bytes)
+  orig    C0=10 U+FFFD=0 strict UTF-8=fail@0 native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=0
+    C0: U+0000×1 U+0001×1 U+0002×1 U+0003×1 U+0010×1 U+0011×1 U+0012×1 U+0013×1 U+0014×1 U+0015×1
+    delimiter projection: '\x00\x01\x10\x11\x12\x13\x02\x03\x14\x15' variation selectors: none
+  patched C0=0 U+FFFD=0 strict UTF-8=fail@0 native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=0
+    delimiter projection: '()()()[][]' variation selectors: none
+  after folding surrogate pairs and mapping the ten codes: exact character match
+att-29245 format 3 (changed bytes)
+  orig    C0=10 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=0
+    C0: U+0000×1 U+0001×1 U+0002×1 U+0003×1 U+0010×1 U+0011×1 U+0012×1 U+0013×1 U+0014×1 U+0015×1
+    delimiter projection: '\x00\x01\x10\x11\x12\x13\x02\x03\x14\x15' variation selectors: none
+    output with spaces collapsed: b' \x00 \x01 \x10 \x11 \x12 \x13 \x02 \x03 \x14 \x15\r\n exp q,k x y z w\r\n 1\r\n'
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=0
+    delimiter projection: '()()()[][]' variation selectors: none
+    output with spaces collapsed: b' ( ) ( ) ( ) [ ] [ ]\r\n exp q,k x y z w\r\n 1\r\n'
+  after folding surrogate pairs and mapping the ten codes: exact character match
+att-29245 default matches explicit 3 on both builds
+att-29246 format 0 (changed bytes)
+  orig    C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=12 XML=reference to invalid character number: line 14, column 32 astral=6
+    literal C0=0 pages=1
+    invalid references by type: {'surrogate': 12}
+    delimiter projection: '()()()[][]' variation selectors: U+FE01×4 U+FE02×2 U+FE03×4
+    XML q: ['<char bbox="256 150 261 150" c="&#xd835;"/>', '<char bbox="261 150 261 150" c="&#xdc5e;"/>']
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=0 XML=pass astral=6
+    literal C0=0 pages=1
+    delimiter projection: '()()()[][]' variation selectors: U+FE01×4 U+FE02×2 U+FE03×4
+    XML q: ['<char bbox="256 150 261 150" c="&#x1d45e;"/>']
+  after folding surrogate pairs and mapping the ten codes: exact character match
+  XML after expected substitutions and pair merges matches byte for byte: True
+att-29246 format 1 (changed bytes)
+  orig    C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=12 XML=reference to invalid character number: line 10, column 32 astral=6
+    literal C0=0 pages=1
+    invalid references by type: {'surrogate': 12}
+    delimiter projection: '()()()[][]' variation selectors: U+FE01×4 U+FE02×2 U+FE03×4
+    XML q: ['<char bbox="255 150 260 143" c="&#xd835;"/>', '<char bbox="260 150 260 143" c="&#xdc5e;"/>']
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=0 XML=pass astral=6
+    literal C0=0 pages=1
+    delimiter projection: '()()()[][]' variation selectors: U+FE01×4 U+FE02×2 U+FE03×4
+    XML q: ['<char bbox="255 150 260 143" c="&#x1d45e;"/>']
+  after folding surrogate pairs and mapping the ten codes: exact character match
+  XML after expected substitutions and pair merges matches byte for byte: True
+att-29246 format 2 (identical bytes)
+  orig    C0=0 U+FFFD=0 strict UTF-8=fail@0 native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=6
+    delimiter projection: '()()()[][]' variation selectors: U+FE01×4 U+FE02×2 U+FE03×4
+    UTF-16 q count: 1
+  patched C0=0 U+FFFD=0 strict UTF-8=fail@0 native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=6
+    delimiter projection: '()()()[][]' variation selectors: U+FE01×4 U+FE02×2 U+FE03×4
+    UTF-16 q count: 1
+  after folding surrogate pairs and mapping the ten codes: exact character match
+att-29246 format 3 (changed bytes)
+  orig    C0=0 U+FFFD=0 strict UTF-8=fail@93 native=fail@93 surrogate byte triples=12 invalid refs=n/a XML=n/a astral=6
+    delimiter projection: '()()()[][]' variation selectors: U+FE01×4 U+FE02×2 U+FE03×4
+    q byte offset and bytes: 93 ed a0 b5 ed b1 9e
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=6
+    delimiter projection: '()()()[][]' variation selectors: U+FE01×4 U+FE02×2 U+FE03×4
+    q byte offset and bytes: 93 f0 9d 91 9e
+  after folding surrogate pairs and mapping the ten codes: exact character match
+att-29246 default matches explicit 3 on both builds
+arxiv format 0 (changed bytes)
+  orig    C0=156 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=5300 XML=reference to invalid character number: line 5188, column 28 astral=2572
+    literal C0=0 pages=37
+    C0: U+0000×62 U+0001×62 U+0002×2 U+0003×2 U+0010×8 U+0011×8 U+0012×5 U+0013×5 U+0014×1 U+0015×1
+    invalid references by type: {'C0': 156, 'surrogate': 5144}
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=0 XML=pass astral=2572
+    literal C0=0 pages=37
+  after folding surrogate pairs and mapping the ten codes: additional changes
+    (text offset, expected, actual): [(103085, '\'"\'', "'['"), (103120, "'#'", "']'")]
+  XML after expected substitutions and pair merges matches byte for byte: True
+  original txexs C0: U+0000×62 U+0001×62 U+0002×2 U+0003×2 U+0010×8 U+0011×8 U+0012×5 U+0013×5 U+0014×1 U+0015×1
+arxiv format 1 (changed bytes)
+  orig    C0=218 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=8852 XML=reference to invalid character number: line 4125, column 28 astral=4317
+    literal C0=0 pages=37
+    C0: U+0000×98 U+0001×89 U+0002×2 U+0003×2 U+0010×7 U+0011×8 U+0012×5 U+0013×5 U+0014×1 U+0015×1
+    invalid references by type: {'C0': 218, 'surrogate': 8634}
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=0 XML=pass astral=4317
+    literal C0=0 pages=37
+  after folding surrogate pairs and mapping the ten codes: additional changes
+    (text offset, expected, actual): [(125249, '\'"\'', "'['"), (125298, "'#'", "']'")]
+  XML after expected substitutions and pair merges matches byte for byte: True
+arxiv format 2 (changed bytes)
+  orig    C0=156 U+FFFD=0 strict UTF-8=fail@0 native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=2572
+    C0: U+0000×62 U+0001×62 U+0002×2 U+0003×2 U+0010×8 U+0011×8 U+0012×5 U+0013×5 U+0014×1 U+0015×1
+  patched C0=0 U+FFFD=0 strict UTF-8=fail@0 native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=2572
+  after folding surrogate pairs and mapping the ten codes: additional changes
+    (text offset, expected, actual): [(300574, '\'"\'', "'['"), (300633, "'#'", "']'")]
+arxiv format 3 (changed bytes)
+  orig    C0=156 U+FFFD=0 strict UTF-8=fail@5235 native=fail@5235 surrogate byte triples=5144 invalid refs=n/a XML=n/a astral=2572
+    C0: U+0000×62 U+0001×62 U+0002×2 U+0003×2 U+0010×8 U+0011×8 U+0012×5 U+0013×5 U+0014×1 U+0015×1
+  patched C0=0 U+FFFD=0 strict UTF-8=pass native=pass surrogate byte triples=0 invalid refs=n/a XML=n/a astral=2572
+  after folding surrogate pairs and mapping the ten codes: additional changes
+    (text offset, expected, actual): [(300538, '\'"\'', "'['"), (300597, "'#'", "']'")]
+arxiv default matches explicit 3 on both builds

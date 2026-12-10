@@ -1,0 +1,11 @@
+[package]
+name = "unicode-oracle"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace]
+
+[dependencies]
+icu_properties = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }

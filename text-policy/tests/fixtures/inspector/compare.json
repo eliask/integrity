@@ -1,0 +1,1 @@
+{"schema_version":1,"operation":"compare","status":"different","before":"compare-before.input","after":"compare-after.input","first_difference":3,"before_source":"Cafe\\u{0301}\\u{000D}\\u{000A}Price:  10 EUR\\u{000A}","after_source":"Caf\\u{00E9}\\u{000A}Price: 10 EUR!\\u{000A}"}

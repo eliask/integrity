@@ -1,0 +1,214 @@
+Paste conformance follow-up
+
+20 attempts per case, route, entry and shell. Six route batches ran concurrently, with attempts serial within each batch.
+The prior upstream binary and the requested filtering fork are pinned below. The entire fork row was rerun because the first run used 8cd8e2622.
+Zellij flow used the standard Ctrl+S/Ctrl+Q tty characters with the client shortcuts unbound. Queue pressure for the added routes and Zellij was observed at the pane tty or host PTY.
+New-route host framing followed the host terminal mode. TUIOS ran in terminal input mode with agent integration disabled. The dvtm copy editor fixture supplied the selected bytes for its native paste register.
+Harness exit status 1 reports at least one invalid attempt. Invariant failures count as valid observations.
+UV_NO_CACHE=1. PATH selected Bash and the unpacked zsh 5.9. PASTE_ZSH_MODULES selected its matching 5.9 modules.
+XTERMJS_PACKAGES selected the repository scratch installation of xterm.js 6.0.0. All multiplexer builds, releases and session scratch were under target or supplied as pinned binaries.
+
+Linux 6.18.58.1-microsoft-standard-WSL2 x86_64
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)
+zsh 5.9 (x86_64-ubuntu-linux-gnu)
+tmux 3.6
+zellij 0.47.0
+zellij 0.46.0
+Screen version 5.0.3 (build on 2026-12-11 07:35:00) 
+dvtm-0.15 © 2007-2016 Marc André Tanner
+herdr 0.9.5
+tuios version 0.13.3 [pure-Go backend]
+Commit: 135eb82908f14b9d28362602ba9887077e4ee767
+Built: 2026-11-16T18:24:54Z
+By: goreleaser
+v24.22.1
+@xterm/xterm 6.0.0
+uv 0.13.7 (x86_64-unknown-linux-gnu)
+Python 3.14.10
+gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+
+Install sources and commands
+GNU Screen 5.0.3 source: https://ftp.gnu.org/gnu/screen/screen-5.0.3.tar.gz
+./configure --prefix=<scratch>/screen-install --disable-pam --disable-socket-dir; make -j4 (executed screen in the build tree)
+dvtm v0.15 source: https://codeload.github.com/martanne/dvtm/tar.gz/refs/tags/v0.15
+make -C dvtm-0.15 -j4; tic -x -o <scratch>/terminfo dvtm-0.15/dvtm.info (executed dvtm in the build tree and set TERMINFO)
+herdr v0.9.5 Linux x86_64 binary: https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-x86_64
+TUIOS v0.13.3 Linux x86_64 archive: https://github.com/Gaurav-Gosain/tuios/releases/download/v0.13.3/tuios_0.13.3_Linux_x86_64.tar.gz
+
+Artifact SHA-256
+b5028e85077e8e6f74c8837da2d99698a5596b32624e18d79cb7be92cb58591e  zellij-upstream-main (34193e275)
+03ebae63a9c184e66a7a159fb2b3d51e0de2f5570e47ac17c472aee6dfa0a319  zellij-refuse (0c60b55fb)
+941c98ffecdca4bff4bbd1cd6f08fbd18967353affc46521040a999dafbd39a2  screen-5.0.3.tar.gz
+bf065396e459b42b763c3d39c7d2d44db48de71aafb9a9c58ae164d9d13ee57c  screen
+496eada13d8abaa8d772279746f78b0c6fed11b560599490f3e70ebc21197bf0  dvtm-v0.15.tar.gz
+3a9fbb94dffa2d86f881d84c2f9681d41ea88c49f888f15440dd31ae74ca810a  dvtm
+14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d  herdr-linux-x86_64
+7bf679bf35c5585f4f4a21aa3f9e9a270c5143f19c6c0c15c851e4cb149e724c  tuios_0.13.3_Linux_x86_64.tar.gz
+c1d97aca7460f766b39c452f9c1017fc12b5962f342242c9c2b275a1d2bef543  tuios
+
+Harness input SHA-256
+0ee712ea94ed510cda6b3c0475c04127df2959b5bdb6b342ff5d91df431c45e7  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+8dc25a69f1c3fa3471802c233daf1757d7726021bcb14472dc3ac2eec3bc62be  paste/evidence/zellij/zj.py
+
+Saved verdict replay
+Replayed 1280 valid rows: 759 pass, 521 fail, 0 changed. Skipped 240 invalid rows.
+
+upstream
+Start time: 2026-12-11T07:43:07+02:00
+Start load (/proc/loadavg): 5.68 6.49 6.34 10/1080 28
+uv run --offline --no-project python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes zellij --bins upstream_main --cases flow,queue --out upstream.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+flow              zellij:upstream_main     host    bash     0   20       0
+flow              zellij:upstream_main     host    zsh      0   20       0
+queue             zellij:upstream_main     host    bash    20    0       0
+queue             zellij:upstream_main     host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 0
+End time: 2026-12-11T07:48:06+02:00
+End load (/proc/loadavg): 10.22 6.78 6.36 10/1235 29358
+
+fork
+Start time: 2026-12-11T07:43:07+02:00
+Start load (/proc/loadavg): 5.68 6.49 6.34 8/1086 42
+uv run --offline --no-project python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes zellij --bins fork --out fork.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         zellij:fork              host    bash    20    0       0
+canonical         zellij:fork              host    zsh     20    0       0
+flow              zellij:fork              host    bash    20    0       0
+flow              zellij:fork              host    zsh     20    0       0
+transformations   zellij:fork              host    bash    20    0       0
+transformations   zellij:fork              host    zsh     20    0       0
+keybindings       zellij:fork              host    bash    20    0       0
+keybindings       zellij:fork              host    zsh     20    0       0
+framing           zellij:fork              host    bash     0   20       0
+framing           zellij:fork              native  bash    20    0       0
+framing           zellij:fork              host    zsh      0   20       0
+framing           zellij:fork              native  zsh     20    0       0
+queue             zellij:fork              host    bash    20    0       0
+queue             zellij:fork              host    zsh     20    0       0
+output            zellij:fork              host    bash    20    0       0
+output            zellij:fork              host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 0
+End time: 2026-12-11T07:56:49+02:00
+End load (/proc/loadavg): 5.68 7.82 7.41 4/1144 67506
+
+screen
+Start time: 2026-12-11T07:43:07+02:00
+Start load (/proc/loadavg): 5.68 6.49 6.34 12/1079 28
+uv run --offline --no-project python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes screen --out screen.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         screen                   host    bash     0   20       0
+canonical         screen                   host    zsh      0   20       0
+flow              screen                   host    bash     0   20       0
+flow              screen                   host    zsh      0   20       0
+transformations   screen                   host    bash    20    0       0
+transformations   screen                   host    zsh     20    0       0
+keybindings       screen                   host    bash    20    0       0
+keybindings       screen                   host    zsh     20    0       0
+framing           screen                   host    bash     0   20       0
+framing           screen                   native  bash     0    0      20
+framing           screen                   host    zsh      0   20       0
+framing           screen                   native  zsh      0    0      20
+queue             screen                   host    bash     0   20       0
+queue             screen                   host    zsh      0   20       0
+output            screen                   host    bash    20    0       0
+output            screen                   host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 1
+End time: 2026-12-11T07:50:19+02:00
+End load (/proc/loadavg): 9.85 7.96 6.86 12/1289 44304
+
+dvtm
+Start time: 2026-12-11T07:43:07+02:00
+Start load (/proc/loadavg): 5.68 6.49 6.34 11/1081 29
+uv run --offline --no-project python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes dvtm --out dvtm.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         dvtm                     host    bash     0   20       0
+canonical         dvtm                     host    zsh      0   20       0
+flow              dvtm                     host    bash     0   20       0
+flow              dvtm                     host    zsh      0   20       0
+transformations   dvtm                     host    bash    20    0       0
+transformations   dvtm                     host    zsh     20    0       0
+keybindings       dvtm                     host    bash     0   20       0
+keybindings       dvtm                     host    zsh      0   20       0
+framing           dvtm                     host    bash     0    0      20
+framing           dvtm                     native  bash     0    0      20
+framing           dvtm                     host    zsh      0    0      20
+framing           dvtm                     native  zsh      0    0      20
+queue             dvtm                     host    bash    20    0       0
+queue             dvtm                     host    zsh     20    0       0
+output            dvtm                     host    bash    20    0       0
+output            dvtm                     host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 1
+End time: 2026-12-11T07:53:39+02:00
+End load (/proc/loadavg): 8.71 9.17 7.64 9/1137 59659
+
+herdr
+Start time: 2026-12-11T07:43:07+02:00
+Start load (/proc/loadavg): 5.68 6.49 6.34 9/1079 33
+uv run --offline --no-project python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes herdr --out herdr.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         herdr                    host    bash     0   20       0
+canonical         herdr                    host    zsh      0   20       0
+flow              herdr                    host    bash     0   20       0
+flow              herdr                    host    zsh      0   20       0
+transformations   herdr                    host    bash    20    0       0
+transformations   herdr                    host    zsh     20    0       0
+keybindings       herdr                    host    bash    20    0       0
+keybindings       herdr                    host    zsh     20    0       0
+framing           herdr                    host    bash     0   20       0
+framing           herdr                    host    zsh      0   20       0
+queue             herdr                    host    bash    19    1       0
+queue             herdr                    host    zsh     20    0       0
+output            herdr                    host    bash    20    0       0
+output            herdr                    host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 0
+End time: 2026-12-11T07:55:30+02:00
+End load (/proc/loadavg): 7.80 8.67 7.63 4/1183 64735
+
+tuios
+Start time: 2026-12-11T07:43:07+02:00
+Start load (/proc/loadavg): 5.68 6.49 6.34 9/1080 33
+uv run --offline --no-project python -I paste/tests/conformance.py --runs 20 --shells bash,zsh --routes tuios --out tuios.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+canonical         tuios                    host    bash    20    0       0
+canonical         tuios                    host    zsh     20    0       0
+flow              tuios                    host    bash    20    0       0
+flow              tuios                    host    zsh     20    0       0
+transformations   tuios                    host    bash    20    0       0
+transformations   tuios                    host    zsh     20    0       0
+keybindings       tuios                    host    bash    20    0       0
+keybindings       tuios                    host    zsh     20    0       0
+framing           tuios                    host    bash     0   20       0
+framing           tuios                    native  bash    20    0       0
+framing           tuios                    host    zsh      0   20       0
+framing           tuios                    native  zsh     20    0       0
+queue             tuios                    host    bash    20    0       0
+queue             tuios                    host    zsh     20    0       0
+output            tuios                    host    bash    20    0       0
+output            tuios                    host    zsh     20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 0
+End time: 2026-12-11T07:52:25+02:00
+End load (/proc/loadavg): 11.11 9.53 7.62 11/1169 54905
+
+Each command wrote to a file under target. The published follow-up JSONL concatenates the batches in the order above.
+
+herdr Bash queue retest
+In the concurrent batch, Bash queue run 16 read zero bytes from the first paste and then read both frames in its second sample. The 294,962-byte read had the SHA-256 of the concatenated 98,329- and 196,633-byte frames.
+This was the only trial in that batch that found zero queued pane bytes after a completed, full host write. The revised probe waits for the paste to reach the pane in this condition and checks that a non-qualifying sample drains before trying the next size.
+Start time: 2026-12-11T07:57:49+02:00
+Start load (/proc/loadavg): 4.54 7.12 7.20 5/997 15
+c0bc13db4453f5a5762f6f47794a376f1b964e479221bcfa02f50f384d72b5d5  paste/tests/conformance.py
+uv run --offline --no-project python -I paste/tests/conformance.py --runs 20 --shells bash --routes herdr --cases queue --out herdr-bash-queue.jsonl
+Case              Route                    Entry   Shell Pass Fail Invalid
+queue             herdr                    host    bash    20    0       0
+Omitted: GUI paste sources and change notices, sender cancellation, interleaving.
+Harness exit status: 0
+End time: 2026-12-11T07:58:40+02:00
+End load (/proc/loadavg): 3.45 6.42 6.95 3/1005 984
+The report uses this full-cell retest. Both sets of observations are saved.

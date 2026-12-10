@@ -1,0 +1,64 @@
+# What terminal paste must guarantee
+
+Pasted text, keystrokes and control actions share a byte stream, so the next program can inherit whatever the first leaves unread. Send paste as a distinct operation bound to the program selected when the user pastes. Keep unread text with that reader or discard it before another program takes over. [PDF-to-terminal case](../cases/pdf-to-terminal.md)
+
+When `head -n1` reads a line and exits, the shell must receive none of the remaining paste. It waits for fresh input.
+
+The sender recognizes the paste action and attaches the intended reader’s identity. Each forwarder preserves that binding. The shell or session broker that controls which program receives input must expire the identity when the reader leaves the foreground or is replaced, and keep queued paste bytes from reaching its successor.
+
+## Repair specification
+
+| | |
+| --- | --- |
+| **Failure mechanism** | Paste, keystrokes and control actions travel in one byte stream with no origin or recipient. A byte’s meaning depends on settings the receiver can change at any time: after `stty intr p`, a pasted `p` interrupts. Each terminal, multiplexer and shell fixes only its own slice, and no one owns the chain. |
+| **Missing primitive** | A paste operation bound to a live receiver, and one conformance suite that measures every route against the rules below. |
+| **Owner** | This repository maintains the rules and the conformance suite, and each project owns its implementation. A cross-terminal group can take the rules over later. |
+| **Trigger** | The paste action. |
+| **Limits of local fixes** | Filtering control characters, checking the terminal’s settings and draining queues each prevent some failures. None of them makes a paste reach only the program it was meant for, arrive unchanged, and run only when the user submits it. A confirmation prompt helps only if it shows what is dangerous and defaults to a safe form. [Drain limits](../evidence/2026-12-10-default-guard.md) · [Line-at-a-time delivery](../evidence/2026-12-11-recipient-bound.md) |
+| **Movement test** | Cells in the [conformance results](../evidence/2026-12-11-conformance.md) turn from fail to pass across routes, and a reader that takes one line and exits leaves nothing for the shell. |
+
+## Input and editing
+
+The kernel’s terminal device (tty) processes input before the application reads it. Bracketed paste puts start and end markers around the text so an editor can distinguish it from typing. For a tty that receives only bytes, apply the paste policy before writing, using the destination tty’s settings. [Terminal input processing][tty] · [Bracketed paste][markers]
+
+| Fault class | Invariant | Layer that can enforce it | Results |
+| --- | --- | --- | --- |
+| Signals | Paste cannot trigger interrupt, quit or suspend under the active key assignments. | The paste-aware sender before the tty write, or the tty if it receives paste identity. | For each of Ctrl+C, Ctrl+backslash and Ctrl+Z in marked pastes to `cat`, a later line ran in 20/20 trials per shell on Zellij upstream main and 0/20 on the filtering fork. With interrupt assigned to `%`, it ran in 20/20 per shell on upstream main. The fork refused the paste in 20/20 per shell. [Bash and zsh trials][zellij-controls] |
+| End of input (EOF) | Pasted data cannot make a reader see an end-of-input action. | The paste-aware sender or the tty’s line-by-line input processing. The receiving editor owns its own EOF binding. | Pasted Ctrl+D at the start of a line ended `cat` in 20/20 trials per shell on Zellij upstream main and 0/20 on the filtering fork. [Bash and zsh trials][zellij-controls] |
+| Canonical line editing | Pasted data cannot erase queued text or change how the tty treats the next key. | The tty’s canonical mode, which edits input one line at a time, or the paste-aware sender before that processing. | The Zellij filtering fork and TUIOS kept queued text intact when the configured erase character was pasted. [Canonical editing by route][conformance] |
+| Flow control | Pasted data cannot pause or resume terminal output. | The tty that acts on the configured software stop and start characters, or the paste-aware sender before that processing. | The Zellij filtering fork and TUIOS passed. The upstream Zellij build failed after the client shortcuts for the stop and start keys were unbound on both builds. [Flow control by route][conformance] |
+| Input transformations | Delivered line endings and encoding follow the agreed input rules. | The sender and each forwarding layer that transforms text, including the tty. | Every tested route preserved UTF-8 and followed the configured carriage-return mapping. xterm.js 6.0.0 converted line feeds to carriage returns with bracketed paste off and on. [Input mappings by route][conformance] · [Browser byte check][browser-bytes] |
+| Application keybindings | A paste inserts data without invoking shortcuts or submitting an editor buffer. | The receiving application or shell line editor that dispatches keybindings. | The tested host routes using markers passed at the shell prompt. Direct unmarked input and dvtm host input failed. Unmarked pasted keys moved the `less` pager after Ctrl+C. [Shell editor results][conformance] · [Foreground application trials][readers] |
+
+## Framing, handoff and queues
+
+| Fault class | Invariant | Layer that can enforce it | Results |
+| --- | --- | --- | --- |
+| Framing injection | Text inside a paste cannot open or close its own frame. | Each sender or forwarder that encodes a paste and each receiver that parses the frame. | With an embedded end marker, sending marked input from the host gave 0/20 passes per route in each shell. In the native paste actions, tmux had 0/20 and both Zellij builds and TUIOS had 20/20 per shell. Direct unmarked input, the dvtm host route and native pastes in GNU Screen and dvtm supplied plain text without a frame. [Framing by route and paste action][conformance] |
+| Stale mode | A paste uses the mode of its intended recipient at delivery. | The terminal or multiplexer choosing the framing, with the recipient that sets the mode. | In an earlier trial, the Zellij filtering fork used the old mode in 13/210 pastes sent after a pane mode switch. Its opening and closing marker choices agreed in all 300 pastes. [Mode switch trials][mode] |
+| Recipient transition | Unread paste stays with its original recipient or is discarded, including bytes still on the way. Verify by capturing the next reader’s input, including partial text that never executes. | The shell or session broker invalidates the paste’s binding before handing input to the next reader. A pane or foreground process group can survive replacement of the reader, so Linux process checks only reduce the risk. [Limits of process checks][read-limits] | With line-by-line delivery and both Linux `/proc` checks, a later command ran in 0/320 unmarked pastes across Bash and zsh where the reader exited after one full line. The remainder of a partly read line sometimes ran in the shell. [Handoff execution results][recipient-bound] |
+| Cancellation | Canceling a paste invalidates its pending fragments. | The component accepting cancellation must propagate it to every queue holding that paste and to the active editor. | When the tty preserved queued input and the editor had read the opening marker, Bash kept the interrupted paste editable and zsh read through the closing marker and discarded the line. Canceling fragments still queued at the sender needs a test. [Split prompt trials][split-prompt] |
+| Interleaving | Fresh keystrokes keep their order and identity while a paste is pending. | The terminal and forwarders must keep keys distinct from paste fragments through to the editor. | The shell guard dropped some keys typed around a discard. Keys typed between paste fragments still need a test. [Typeahead trials][typeahead] |
+| Queue exhaustion | A full queue leads to complete delivery or a reported refusal or partial result with a clean input boundary. | Every layer that queues or retries paste writes, including the terminal, multiplexer and tty. | Both Zellij builds delivered complete pastes after the stalled pane’s input queue filled, followed by a separate new key. In GNU Screen, the recorder captured shorter payloads. tmux failed once with zsh when a ready reader got no bytes. [Queue results by route][conformance] |
+
+## Paste sources, fidelity and display
+
+| Fault class | Invariant | Layer that can enforce it | Results |
+| --- | --- | --- | --- |
+| Alternative paste entry points | Every ordinary paste entry point applies the same safety and delivery policy. | The terminal or multiplexer that accepts clipboard, selection, text drop, API or stored-buffer paste. | Xfce Terminal’s clipboard paste replaced the three tested signal characters with visible symbols. Its text drop kept them. [Results by action][gui-paste] |
+| Silent data change | Text outside the stated transformation policy stays intact, and the user can inspect which text changed. | Each layer that changes text reports its changes to the component that accepts the paste. That component shows what will change, substitutes visible symbols for controls by default and requires explicit consent to send the original bytes. | The Zellij filtering fork removed the ASCII controls other than tabs and line endings, and kept the printable ASCII and UTF-8 samples. The display of those changes to the user still needs a test. [Pane byte inventory][inventory] |
+| Output-side interpretation | Displaying pasted text as data cannot invoke terminal operations. | The application or multiplexer that encodes the text for display, or a terminal interface that accepts text separately from controls. | A reader that rendered controls as text passed the display check across the tested routes. The Zellij filtering fork and TUIOS changed the incoming sample, so the reader also received the original through its control FIFO to test display. [Display results by route][conformance] |
+
+[recipient-bound]: ../evidence/2026-12-11-recipient-bound.md#what-reached-the-next-reader
+[read-limits]: ../evidence/2026-12-11-recipient-bound.md#what-remains-exposed
+[gui-paste]: ../evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action
+[tty]: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap11.html
+[markers]: https://github.com/ThomasDickey/xterm-snapshots/blob/fe8ad111b0c8da7193a055341890a4703d49cd2f/ctlseqs.ms#L3753-L3763
+[zellij-controls]: ../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line
+[conformance]: ../evidence/2026-12-11-conformance.md#passes-by-route
+[browser-bytes]: ../evidence/xtermjs-e2e/README.md#run-the-browser-checks
+[readers]: ../evidence/2026-12-10-guard-configurations.md#programs-that-catch-c-and-keep-reading
+[inventory]: ../evidence/zellij/results/inventory.txt
+[mode]: ../evidence/2026-12-10-filtering-sender.md#framing-at-job-handoff
+[split-prompt]: ../evidence/2026-12-10-races.md#a-paste-in-two-parts-at-the-prompt
+[typeahead]: ../evidence/2026-12-10-guard-configurations.md#keys-typed-around-a-discard

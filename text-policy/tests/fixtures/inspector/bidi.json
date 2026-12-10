@@ -1,0 +1,1 @@
+{"schema_version":1,"operation":"code-bidi","status":"refused","path":"bidi.input","unicode":"18.0.0","scanned":[0,6],"counts":null,"omitted_findings":0,"findings":[{"rule":"bidi_control","stage":"source","source":[2,5],"message":"Escape literal U+202E RIGHT-TO-LEFT OVERRIDE."}],"source":"\\u{00E9}\\u{202E}x"}

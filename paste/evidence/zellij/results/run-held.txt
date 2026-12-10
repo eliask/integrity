@@ -1,0 +1,64 @@
+loadavg at start: 14.43 18.56 18.77 9/1177 1722442
+fork: zellij 0.46.0
+fork      exited, held           paste CR    run 1: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste CR    run 2: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste CR    run 3: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste space run 1: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste space run 2: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste space run 3: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste LF    run 1: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste LF    run 2: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste LF    run 3: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste ^C    run 1: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste ^C    run 2: command ran 1 -> 1 times; client running; refusal logged True
+fork      exited, held           paste ^C    run 3: command ran 1 -> 1 times; client running; refusal logged True
+fork      waiting for first run  paste CR    run 1: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste CR    run 2: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste CR    run 3: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste space run 1: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste space run 2: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste space run 3: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste LF    run 1: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste LF    run 2: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste LF    run 3: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste ^C    run 1: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste ^C    run 2: command ran 0 -> 0 times; client running; refusal logged True
+fork      waiting for first run  paste ^C    run 3: command ran 0 -> 0 times; client running; refusal logged True
+loadavg at end: 10.25 16.04 17.85 17/1029 1743270
+loadavg at start: 10.25 16.04 17.85 22/1076 1743334
+prefilter: zellij 0.46.0
+upstream: zellij 0.45.1
+prefilter exited, held           paste CR    run 1: command ran 1 -> 2 times; client running; refusal logged False
+prefilter exited, held           paste CR    run 2: command ran 1 -> 2 times; client running; refusal logged False
+prefilter exited, held           paste space run 1: command ran 1 -> 2 times; client running; refusal logged False
+prefilter exited, held           paste space run 2: command ran 1 -> 2 times; client running; refusal logged False
+prefilter exited, held           paste LF    run 1: command ran 1 -> 2 times; client running; refusal logged False
+prefilter exited, held           paste LF    run 2: command ran 1 -> 2 times; client running; refusal logged False
+prefilter exited, held           paste ^C    run 1: command ran 1 -> 1 times; client exited; refusal logged False
+prefilter exited, held           paste ^C    run 2: command ran 1 -> 1 times; client exited; refusal logged False
+prefilter waiting for first run  paste CR    run 1: command ran 0 -> 1 times; client running; refusal logged False
+prefilter waiting for first run  paste CR    run 2: command ran 0 -> 1 times; client running; refusal logged False
+prefilter waiting for first run  paste space run 1: command ran 0 -> 1 times; client running; refusal logged False
+prefilter waiting for first run  paste space run 2: command ran 0 -> 1 times; client running; refusal logged False
+prefilter waiting for first run  paste LF    run 1: command ran 0 -> 1 times; client running; refusal logged False
+prefilter waiting for first run  paste LF    run 2: command ran 0 -> 1 times; client running; refusal logged False
+prefilter waiting for first run  paste ^C    run 1: command ran 0 -> 0 times; client exited; refusal logged False
+prefilter waiting for first run  paste ^C    run 2: command ran 0 -> 0 times; client exited; refusal logged False
+upstream  exited, held           paste CR    run 1: command ran 1 -> 2 times; client running; refusal logged False
+upstream  exited, held           paste CR    run 2: command ran 1 -> 2 times; client running; refusal logged False
+upstream  exited, held           paste space run 1: command ran 1 -> 2 times; client running; refusal logged False
+upstream  exited, held           paste space run 2: command ran 1 -> 2 times; client running; refusal logged False
+upstream  exited, held           paste LF    run 1: command ran 1 -> 2 times; client running; refusal logged False
+upstream  exited, held           paste LF    run 2: command ran 1 -> 2 times; client running; refusal logged False
+upstream  exited, held           paste ^C    run 1: command ran 1 -> 1 times; client exited; refusal logged False
+upstream  exited, held           paste ^C    run 2: command ran 1 -> 1 times; client exited; refusal logged False
+upstream  waiting for first run  paste CR    run 1: command ran 0 -> 1 times; client running; refusal logged False
+upstream  waiting for first run  paste CR    run 2: command ran 0 -> 1 times; client running; refusal logged False
+upstream  waiting for first run  paste space run 1: command ran 0 -> 1 times; client running; refusal logged False
+upstream  waiting for first run  paste space run 2: command ran 0 -> 1 times; client running; refusal logged False
+upstream  waiting for first run  paste LF    run 1: command ran 0 -> 1 times; client running; refusal logged False
+upstream  waiting for first run  paste LF    run 2: command ran 0 -> 1 times; client running; refusal logged False
+upstream  waiting for first run  paste ^C    run 1: command ran 0 -> 0 times; client exited; refusal logged False
+upstream  waiting for first run  paste ^C    run 2: command ran 0 -> 0 times; client exited; refusal logged False
+loadavg at end: 10.56 14.49 17.11 13/1094 1765188
+exit 0
