@@ -1,6 +1,6 @@
-# Why a bracket copied from a PDF likely interrupted `cat`
+# How a bracket copied from a PDF interrupted `cat`
 
-Firefox copied a printed `]` as U+0003, the usual Ctrl+C interrupt character. Bash ran later lines from a paste intended for `cat >> file` in the reported session. An interrupt is the probable reason Bash got the rest, so fix the missing Unicode mapping and filter signal characters before sending ordinary paste. [Firefox report][firefox] · [Session report][session]
+Firefox copied a printed `]` as U+0003, the usual Ctrl+C interrupt character. Pasted into `cat >> file`, that byte interrupted `cat`, and Bash ran the later lines of the paste as commands. Fix the missing Unicode mapping, and filter signal characters before sending ordinary paste. [Firefox report][firefox] · [Session report][session]
 
 ## Where to fix it
 
@@ -17,9 +17,9 @@ At pdf.js development revision `c1e4e22a`, the Type 1 lookup skipped built-in gl
 
 ## From `cat` back to Bash
 
-The reported Ctrl+Shift+V paste went from WezTerm `20240203-110809-5046fc22` on Windows 11 through ConPTY, Windows’ pseudoterminal, to a Zellij pane. WezTerm at `b3ad8bfe` and Zellij at `34193e2` both forward U+0003. [Session report][session] · [WezTerm paste][wezterm-paste] · [Zellij input][zellij-input] · [Pane write][zellij-pane]
+The reported Ctrl+Shift+V paste went from WezTerm `20240203-110809-5046fc22` on Windows 11 through ConPTY, Windows’ pseudoterminal, to a pane of Zellij 0.46.0, built from the fork at `78f82c29` before its paste filter. WezTerm at `b3ad8bfe` forwards U+0003, and that Zellij build removed only the paste markers before writing to the pane. [Session report][session] · [WezTerm paste][wezterm-paste] · [Zellij paste write][zellij-paste]
 
-With signal processing enabled, the kernel’s terminal device (tty) takes U+0003 as an interrupt when it is assigned to Ctrl+C. If that stopped the foreground `cat`, Bash could then read the remaining lines as commands. That happened in 20/20 short, unmarked U+0003 pastes into `cat` with unguarded Bash 5.3.9. The original pane input and tty state were never captured, so the exact interrupt and handoff remain unverified. [POSIX terminal interface][posix] · [Foreground results][foreground]
+A saved copy of the copied text has its first U+0003 at the end of equation (7), on line 369 of 2,355. Under default settings, the kernel’s terminal device (tty) treats that byte as Ctrl+C the moment it arrives, whatever the timing: it sends an interrupt to the foreground `cat` and discards the input `cat` has not yet read. Bash then reads the rest of the paste as typed input and runs its lines as commands. In 20/20 short, unmarked U+0003 pastes into `cat`, unguarded Bash 5.3.9 ran the next line. [POSIX terminal interface][posix] · [Foreground results][foreground]
 
 [session]: https://github.com/wezterm/wezterm/issues/8455
 [firefox]: https://github.com/mozilla/pdf.js/issues/22718
@@ -30,8 +30,7 @@ With signal processing enabled, the kernel’s terminal device (tty) takes U+000
 [pdfjs-old]: https://github.com/mozilla/pdf.js/blob/c1e4e22a2c4e63c7215c2fab4ce43421f28179a4/src/core/fonts.js#L193-L196
 [pdfjs-fallback]: https://github.com/mozilla/pdf.js/blob/c1e4e22a2c4e63c7215c2fab4ce43421f28179a4/src/core/fonts.js#L3775-L3778
 [wezterm-paste]: https://github.com/wezterm/wezterm/blob/b3ad8bfe8d733c12059e79cb1788d9debc0802ec/term/src/terminalstate/mod.rs#L942-L970
-[zellij-input]: https://github.com/zellij-org/zellij/blob/34193e2753feaa30971fa67b1953683d7bf83788/zellij-client/src/input_handler.rs#L199-L224
-[zellij-pane]: https://github.com/zellij-org/zellij/blob/34193e2753feaa30971fa67b1953683d7bf83788/zellij-server/src/panes/terminal_pane.rs#L372-L399
+[zellij-paste]: https://github.com/eliask/zellij/blob/78f82c294d1eb3fd865ba84ed41015ca46d988ca/zellij-server/src/tab/mod.rs#L6151-L6172
 [posix]: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap11.html
 [foreground]: ../evidence/2026-12-10-guards.md#baseline-prompt-guard-and-one-shot-flush
 [font-evidence]: https://github.com/mozilla/pdf.js/issues/22718#issuecomment-7547780020

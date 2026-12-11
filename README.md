@@ -4,7 +4,7 @@
 
 Text passes through many programs between where you copy it and where it lands: a PDF viewer extracts it, a terminal delivers it, a multiplexer forwards it, the kernel's terminal device and a shell read it. Each one can change it or act on it, and each one assumes another handles the rest. Small gaps, none of them anyone's job, add up to a wrong result. This repository takes one such chain end to end: it measures where it breaks, fixes what it can, reports the rest to each project, and provides tools to check text before you trust it.
 
-The chain it started from: text copied from an arXiv PDF in Firefox carried the invisible character U+0003 in place of a `]`. Pasted into `cat > file`, that character likely interrupted `cat` like Ctrl+C, and the shell then ran the rest of the paste as commands. The defect is old: xterm began filtering pasted control characters in 2013, and GNOME's terminal in 2015 after a report describing the same risk. It still reaches people because each fix stops at one program. [The incident](paste/cases/pdf-to-terminal.md) · [History of reports and fixes](paste/docs/prior-art.md)
+The chain it started from: text copied from an arXiv PDF in Firefox carried the invisible character U+0003 in place of a `]`. Pasted into `cat >> file`, that character interrupted `cat` just as Ctrl+C would, and the shell then ran the rest of the paste as commands. The defect is old: xterm began filtering pasted control characters in 2013, and GNOME's terminal in 2015 after a report describing the same risk. It still reaches people because each fix stops at one program. [The incident](paste/cases/pdf-to-terminal.md) · [History of reports and fixes](paste/docs/prior-art.md)
 
 ## Try it
 
