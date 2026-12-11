@@ -7,10 +7,14 @@ use crate::{
     UnknownId, Utf8, Work, grapheme, push, require, scan,
 };
 
+mod destinations;
 mod rewrite;
 mod x;
 
+use destinations::{Definition, Rule};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum Unit {
     Bytes,
     Scalars,
@@ -59,10 +63,11 @@ impl std::str::FromStr for Unit {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Assurance {
-    PublishedSpec,
-    PinnedReferenceImplementation,
-    AuthoritativeApi,
-    Empirical,
+    PublishedSpec = 0,
+    PinnedReferenceImplementation = 1,
+    AuthoritativeApi = 2,
+    Empirical = 3,
+    ReferenceApproximation = 4,
 }
 
 impl Assurance {
@@ -70,6 +75,7 @@ impl Assurance {
         match self {
             Self::PublishedSpec => "published-spec",
             Self::PinnedReferenceImplementation => "pinned-reference-implementation",
+            Self::ReferenceApproximation => "reference-approximation",
             Self::AuthoritativeApi => "authoritative-api",
             Self::Empirical => "empirical",
         }
@@ -81,6 +87,7 @@ impl fmt::Display for Assurance {
         out.write_str(match self {
             Self::PublishedSpec => "published specification",
             Self::PinnedReferenceImplementation => "pinned reference implementation",
+            Self::ReferenceApproximation => "reference approximation",
             Self::AuthoritativeApi => "authoritative API",
             Self::Empirical => "empirical",
         })
@@ -93,21 +100,15 @@ pub struct Preset {
     pub assurance: Assurance,
 }
 
-const X: Preset = Preset {
-    id: "x-post@2026-12",
-    assurance: Assurance::PinnedReferenceImplementation,
-};
-const BLUESKY: Preset = Preset {
-    id: "bluesky-post@2026-12",
-    assurance: Assurance::PublishedSpec,
-};
-
 /// An ordinary counting unit or a length defined by a specific destination.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Length {
     Unit(Unit),
     XWeighted,
+    MastodonWeighted,
+    TelegramText,
+    YouTubeTags,
 }
 
 impl Length {
@@ -115,6 +116,9 @@ impl Length {
         match self {
             Self::Unit(unit) => unit.id(),
             Self::XWeighted => "x-weighted",
+            Self::MastodonWeighted => "mastodon-weighted",
+            Self::TelegramText => "telegram-text",
+            Self::YouTubeTags => "youtube-tags",
         }
     }
 }
@@ -124,26 +128,59 @@ pub struct LimitExceeded {
     pub length: Length,
     pub max: usize,
     pub over_by: usize,
-    /// Exclusive byte offset of the fitting prefix, in the output.
+    /// Exclusive byte offset of the fitting prefix in the output.
     /// For X, this is the longest fitting prefix ending at a counted boundary.
+    /// When no prefix fits, this is zero. Use `ProfileResult::fitting_boundary`
+    /// to distinguish that case from a fitting empty prefix.
     pub last_boundary: usize,
 }
 
-/// A draft and, for Bluesky, optional facet ranges on the submitted text.
+/// A draft and any additional fields or entry ranges for its destination.
 #[derive(Clone, Copy, Debug)]
 pub struct ProfileInput<'a> {
     text: &'a [u8],
     facets: Option<&'a [Range<usize>]>,
+    warning: Option<&'a str>,
+    quote: bool,
+    tags: Option<&'a [Range<usize>]>,
 }
 
 impl<'a> ProfileInput<'a> {
     pub fn new(text: &'a [u8]) -> Self {
-        Self { text, facets: None }
+        Self {
+            text,
+            facets: None,
+            warning: None,
+            quote: false,
+            tags: None,
+        }
     }
 
     /// Ranges are half-open UTF-8 byte offsets, with one range per facet.
     pub fn bluesky_facets(mut self, ranges: &'a [Range<usize>]) -> Self {
         self.facets = Some(ranges);
+        self
+    }
+
+    /// Include the content warning in a Mastodon status's combined count.
+    /// The result's text and source offsets still describe the status body.
+    pub fn mastodon_warning(mut self, warning: &'a str) -> Self {
+        self.warning = Some(warning);
+        self
+    }
+
+    /// Check a quote post, which keeps its warning in a separate field
+    /// even when the body is blank.
+    pub fn mastodon_quote(mut self) -> Self {
+        self.quote = true;
+        self
+    }
+
+    /// Supply the original tag boundaries instead of LF-delimited lines.
+    /// The ranges must partition the draft in order at UTF-8 boundaries.
+    /// An empty tag uses an empty range. Offsets refer to the unmodified draft.
+    pub fn youtube_tag_ranges(mut self, ranges: &'a [Range<usize>]) -> Self {
+        self.tags = Some(ranges);
         self
     }
 }
@@ -203,6 +240,15 @@ pub enum Refusal {
     EmptyXPost,
     InvalidXCharacter {
         scalar: char,
+        source: Range<usize>,
+    },
+    DestinationMinimum {
+        length: Length,
+        min: usize,
+        actual: usize,
+    },
+    DestinationText {
+        reason: &'static str,
         source: Range<usize>,
     },
 }
@@ -269,6 +315,23 @@ impl fmt::Display for Refusal {
                 source.start,
                 source.end
             ),
+            Self::DestinationMinimum {
+                length,
+                min,
+                actual,
+            } => {
+                let unit = match length {
+                    Length::Unit(Unit::Scalars) => "Unicode scalars",
+                    Length::TelegramText => "Unicode scalars after Telegram cleanup",
+                    _ => length.id(),
+                };
+                write!(out, "requires {min} or more {unit}, found {actual}")
+            }
+            Self::DestinationText { reason, source } => write!(
+                out,
+                "{reason} at source bytes {}..{}",
+                source.start, source.end
+            ),
         }
     }
 }
@@ -304,6 +367,16 @@ pub struct ProfileResult<'a> {
     pub preset: Option<Preset>,
     pub x_weighted_length: Option<usize>,
     pub bluesky_facet_count: Option<usize>,
+    /// The count when a destination uses its own unit or a counting copy.
+    pub destination_length: Option<(Length, usize)>,
+    no_fitting_boundary: Option<Length>,
+}
+
+impl ProfileResult<'_> {
+    /// Exclusive output byte offset for one of this result's exceeded limits.
+    pub fn fitting_boundary(&self, limit: &LimitExceeded) -> Option<usize> {
+        (self.no_fitting_boundary != Some(limit.length)).then_some(limit.last_boundary)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -462,7 +535,7 @@ pub struct Profile {
     late: Policies,
     edits: [bool; 3],
     limits: [Option<usize>; 4],
-    preset: Option<Preset>,
+    preset: Option<Definition>,
 }
 
 #[allow(clippy::indexing_slicing)] // Unit and Edit select fixed array slots.
@@ -473,13 +546,7 @@ impl Profile {
 
     /// Resolve a permanent ID or an alias for the latest preset.
     pub fn preset(id: &str) -> Result<Self, UnknownId> {
-        let preset = match id {
-            "x" => X,
-            "bluesky" => BLUESKY,
-            id if id == X.id => X,
-            id if id == BLUESKY.id => BLUESKY,
-            _ => return Err(UnknownId),
-        };
+        let preset = destinations::resolve(destinations::ALL, id).ok_or(UnknownId)?;
         let mut profile = Self {
             early: Policies::default(),
             late: Policies::default(),
@@ -487,13 +554,23 @@ impl Profile {
             limits: [None; 4],
             preset: Some(preset),
         };
-        if preset == X {
-            profile.edits[edit_slot(Edit::ToNfc)] = true;
-        } else {
-            profile.limits[Unit::Bytes as usize] = Some(3_000);
-            profile.limits[Unit::Graphemes as usize] = Some(300);
+        match preset.rule {
+            Rule::X => profile.edits[edit_slot(Edit::ToNfc)] = true,
+            Rule::Bluesky => {
+                profile.limits[Unit::Bytes as usize] = Some(3_000);
+                profile.limits[Unit::Graphemes as usize] = Some(300);
+            }
+            Rule::Telegram(_) => profile.limits[Unit::Bytes as usize] = Some(32_768),
+            Rule::DiscourseBody(_) => profile.limits[Unit::Scalars as usize] = Some(32_000),
+            Rule::Limit(unit, max, _) => profile.limits[unit as usize] = Some(max),
+            _ => {}
         }
         Ok(profile)
+    }
+
+    /// List the latest aliases with their permanent IDs and assurance.
+    pub fn presets() -> impl Iterator<Item = (&'static str, Preset)> {
+        destinations::latest(destinations::ALL)
     }
 
     pub fn apply<'a>(
@@ -534,15 +611,24 @@ impl Profile {
         output: &mut String,
         budget: Budget,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
-        if input.facets.is_some() && self.preset != Some(BLUESKY) {
+        let rule = self.preset.map(|preset| preset.rule);
+        if input.facets.is_some() && !matches!(rule, Some(Rule::Bluesky)) {
             return Err(Error::FacetsRequireBluesky);
+        }
+        if (input.warning.is_some() || input.quote) && !matches!(rule, Some(Rule::Mastodon)) {
+            return Err(Error::WarningRequiresMastodon);
+        }
+        if input.tags.is_some() && !matches!(rule, Some(Rule::YouTubeTags)) {
+            return Err(Error::TagRangesRequireYouTube);
         }
         let mut work = Work(budget.work);
         let mut findings = scan::Findings::new(budget.findings);
         let mut meter = Meter::new(self.limits);
         let (source, original) = scan::source(
             input.text,
-            budget.input_bytes,
+            budget
+                .input_bytes
+                .saturating_sub(input.warning.map_or(0, str::len)),
             &mut work,
             &mut findings,
             &mut meter,
@@ -556,9 +642,11 @@ impl Profile {
             edits: Vec::new(),
             exceeded_limits: Vec::new(),
             unicode_version: UNICODE_VERSION,
-            preset: self.preset,
+            preset: self.preset.map(|preset| preset.info),
             x_weighted_length: None,
             bluesky_facet_count: None,
+            destination_length: None,
+            no_fitting_boundary: None,
         };
         let mut candidate = Candidate::None;
         let can_refuse_early = findings
@@ -566,6 +654,12 @@ impl Profile {
             .as_ref()
             .is_some_and(|(policy, _)| self.late.0 & (Policies::bit(*policy) - 1) == 0);
         result.verdict = match (result.scan.completeness, result.scan.utf8) {
+            _ if input
+                .warning
+                .is_some_and(|warning| warning.len() > budget.input_bytes) =>
+            {
+                Verdict::Incomplete(Limit::InputBytes)
+            }
             (Completeness::Incomplete(limit), _) => Verdict::Incomplete(limit),
             (_, Utf8::Invalid) => Verdict::InvalidUtf8,
             _ if can_refuse_early => {
@@ -574,7 +668,7 @@ impl Profile {
             _ => {
                 match self.prepare(
                     original.ok_or(Error::Internal)?,
-                    input.facets,
+                    input,
                     output,
                     &mut meter,
                     &mut findings,
@@ -617,7 +711,7 @@ impl Profile {
     fn prepare<'a>(
         &self,
         original: &'a str,
-        facets: Option<&[Range<usize>]>,
+        input: ProfileInput<'a>,
         output: &mut String,
         meter: &mut Meter,
         findings: &mut scan::Findings,
@@ -669,7 +763,11 @@ impl Profile {
         }
         meter.limits(&mut result.exceeded_limits, work)?;
         let mut refusal = None;
-        if self.preset == Some(X) {
+        if let Some(preset) = self.preset {
+            refusal =
+                destinations::check(preset.rule, candidate, input, meter.counts, result, work)?;
+        }
+        if matches!(self.preset.map(|preset| preset.rule), Some(Rule::X)) {
             let weighted = x::measure(candidate, work)?;
             result.x_weighted_length = Some(weighted.total);
             if let Some(over_by) = weighted.total.checked_sub(x::MAX).filter(|&over| over != 0) {
@@ -692,7 +790,7 @@ impl Profile {
                 refusal = Some(Refusal::EmptyXPost);
             }
         }
-        if let Some(ranges) = facets {
+        if let Some(ranges) = input.facets {
             refusal = check_facets(original, ranges, work)?;
             result.bluesky_facet_count = Some(ranges.len());
         }

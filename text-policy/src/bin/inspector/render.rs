@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::io::{self, Write};
 
 use text_policy::{
-    Counts, Effect, Kind, Limit, ProfileResult, Refusal, Scan, Utf8, Verdict, escape,
+    Counts, Effect, Kind, Length, Limit, ProfileResult, Refusal, Scan, Unit, Utf8, Verdict, escape,
 };
 
 use super::{Args, Check, Detail, Status, Target, hn, terminal};
@@ -165,14 +165,15 @@ fn show_complete_source(args: &Args, status: Status) -> bool {
 }
 
 fn length_name(length: text_policy::Length) -> &'static str {
-    use text_policy::{Length, Unit};
-
     match length {
         Length::Unit(Unit::Bytes) => "UTF-8 byte limit",
         Length::Unit(Unit::Scalars) => "Unicode scalar limit",
         Length::Unit(Unit::Utf16Units) => "UTF-16 unit limit",
         Length::Unit(Unit::Graphemes) => "grapheme cluster limit",
         Length::XWeighted => "weighted character limit",
+        Length::MastodonWeighted => "Mastodon weighted grapheme limit",
+        Length::TelegramText => "Telegram cleaned scalar limit",
+        Length::YouTubeTags => "YouTube tag list character limit",
         _ => "length limit",
     }
 }
@@ -199,6 +200,14 @@ fn json_profile(out: &mut impl Write, result: &ProfileResult<'_>) -> io::Result<
     if let Some(weighted) = result.x_weighted_length {
         write!(out, ",\"x_weighted_length\":{weighted}")?;
     }
+    if let Some((length, count)) = result.destination_length {
+        write!(
+            out,
+            ",\"destination_length\":{{\"unit\":\"{}\",\"count\":{count}",
+            length.id()
+        )?;
+        write!(out, "}}")?;
+    }
     write!(out, ",\"output_counts\":")?;
     json_counts(out, result.counts)?;
     write!(out, ",\"edits\":[")?;
@@ -217,12 +226,17 @@ fn json_profile(out: &mut impl Write, result: &ProfileResult<'_>) -> io::Result<
         comma(out, i)?;
         write!(
             out,
-            "{{\"unit\":\"{}\",\"max\":{},\"over_by\":{},\"last_boundary\":{}}}",
+            "{{\"unit\":\"{}\",\"max\":{},\"over_by\":{},\"last_boundary\":",
             limit.length.id(),
             limit.max,
-            limit.over_by,
-            limit.last_boundary
+            limit.over_by
         )?;
+        if let Some(end) = result.fitting_boundary(limit) {
+            write!(out, "{end}")?;
+        } else {
+            write!(out, "null")?;
+        }
+        write!(out, "}}")?;
     }
     write!(out, "]")
 }
@@ -318,20 +332,34 @@ pub(super) fn scan(
         if let Some(count) = result.x_weighted_length {
             write!(out, " | {count} weighted characters")?;
         }
+        if let Some((length, count)) = result.destination_length {
+            let unit = match length {
+                Length::MastodonWeighted => "weighted graphemes",
+                Length::TelegramText => "scalars after Telegram cleanup",
+                Length::YouTubeTags => "YouTube tag list characters",
+                Length::Unit(Unit::Scalars) => "scalars after Zulip trimming",
+                _ => length.id(),
+            };
+            write!(out, " | {count} {unit}")?;
+        }
         write!(out, " | Unicode {}", result.unicode_version)?;
         if let Some(preset) = result.preset {
             write!(out, " | {}", preset.assurance)?;
         }
         writeln!(out)?;
         for limit in &result.exceeded_limits {
-            writeln!(
+            write!(
                 out,
-                "  {} of {} exceeded by {}. The fitting prefix ends at output byte offset {}.",
+                "  {} of {} exceeded by {}.",
                 length_name(limit.length),
                 limit.max,
                 limit.over_by,
-                limit.last_boundary,
             )?;
+            if let Some(end) = result.fitting_boundary(limit) {
+                writeln!(out, " The fitting prefix ends at output byte offset {end}.")?;
+            } else {
+                writeln!(out, " No output prefix fits this limit.")?;
+            }
         }
         for edit in &result.edits {
             writeln!(

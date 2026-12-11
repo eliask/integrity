@@ -40,7 +40,7 @@ Use `measure` when you already have a Rust string and only need counts. Match th
 | `Utf16Units` | 16-bit pieces of a UTF-16 encoding | 5 |
 | `Graphemes` | Extended grapheme clusters, such as a base letter plus its accents | 1 |
 
-A limit failure reports the maximum, the amount over and the end byte of a fitting prefix in the candidate. For ordinary units this is the longest prefix ending at a complete grapheme cluster for grapheme limits or a complete Unicode scalar for byte, scalar and UTF-16 limits. A destination can define its own unit and boundaries. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
+A limit failure reports the maximum, the amount over and the end byte of a fitting prefix in the candidate. Use `result.fitting_boundary(limit)` for a destination limit whose fitting prefix may be absent, such as a Mastodon body with an overlong warning. `limit.last_boundary` is a byte offset and is zero when no prefix fits. Ordinary limits cut at a complete grapheme cluster for grapheme counts and at a complete Unicode scalar for byte, scalar and UTF-16 counts. Destinations can define their own boundaries, such as a complete X URL or a complete YouTube tag. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
 ## Set processing budgets
 

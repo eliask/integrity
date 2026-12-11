@@ -1,10 +1,23 @@
 # Count and format Telegram Bot API messages
 
+```rust
+use text_policy::{Profile, Verdict};
+
+let result = Profile::preset("telegram-message@2026-12")?.apply(literal_text, budget)?;
+if result.verdict == Verdict::Pass {
+    // Send literal_text with parse_mode unset.
+}
+```
+
+Use the message preset and `telegram-caption@2026-12` for literal Bot API text with `parse_mode` unset and no explicit entities. Each reports its UTF-8 byte limit and the Unicode scalar count after literal cleanup. For formatted requests, check the text after entity parsing and check the raw byte limit on the original field. [10.5 byte guard](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L12550-L12559) · [TDLib 1.8.71 cleanup](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/misc.cpp#L80-L152)
+
 Leave `parse_mode` unset for literal `sendMessage` text. Count the result after parsing and cleanup, with **1–4,096 Unicode scalars** for a text message and **0–1,024** for a photo caption. A scalar is one Unicode character value. [Sending text](https://core.telegram.org/bots/api#sendmessage) · [Bot API caption limit](https://core.telegram.org/bots/api#sendphoto) · [Service configuration](https://core.telegram.org/constructor/config)
+
+Telegram refuses a message made only of nonbreaking spaces. A bot caption retains those spaces, so 1,025 copies of U+00A0 exceed the caption limit. [TDLib empty-text check](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageEntity.cpp#L4658-L4666) · [Bot formatting options](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageEntity.cpp#L4745-L4751) · [Caption check](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageContent.cpp#L5868-L5873)
 
 ## Apply the two length checks
 
-A Bot API 10.5 reference server checks the decoded field against 32,768 UTF-8 bytes before it parses markup or explicit entities. Above that it returns HTTP 400, `Text is too long`. The later scalar limit applies to the remaining text, including link labels and emoji fallback text. For example, 4,096 copies of `😀` use 16,384 UTF-8 bytes and 4,096 scalars. `editMessageText.text` has the same 1–4,096 post-parse limit. [Bot API server byte guard](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L11800-L11839) · [Bot API limit](https://core.telegram.org/bots/api#sendmessage) · [Bot API edit limit](https://core.telegram.org/bots/api#editmessagetext) · [TDLib scalar counting](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/tdutils/td/utils/utf8.h#L18-L29)
+A Bot API 10.5 reference server checks the decoded field against 32,768 UTF-8 bytes before it parses markup or explicit entities. Above that it returns HTTP 400, `Text is too long`. The later scalar limit applies to the remaining text, including link labels and emoji fallback text. For example, 4,096 copies of `😀` use 16,384 UTF-8 bytes and 4,096 scalars. `editMessageText.text` has the same 1–4,096 post-parse limit. [Bot API server byte guard](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L12550-L12589) · [Bot API limit](https://core.telegram.org/bots/api#sendmessage) · [Bot API edit limit](https://core.telegram.org/bots/api#editmessagetext) · [TDLib scalar counting](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/tdutils/td/utils/utf8.h#L18-L29)
 
 TDLib 1.8.71 turns `a\tb\r\nc` into `a b\nc` before sending. It keeps LF, removes CR, replaces the other U+0000–U+001F controls with spaces and strips certain other characters, including U+2028–U+202E, U+030A, U+0333 and U+033F. Space and LF trimming can shift or shorten spans. For a run of U+200E and U+200F direction marks, all but the last become U+200C. Check the minimum length for your field after cleanup. [TDLib `clean_input_string` and `replace_offending_characters`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/misc.cpp#L57-L152) · [TDLib cleanup with entities](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageEntity.cpp#L3998-L4130) · [TDLib trimming](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageEntity.cpp#L4354-L4424) · [TDLib blank-text check](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/misc.cpp#L153-L244)
 

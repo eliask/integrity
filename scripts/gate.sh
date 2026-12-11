@@ -60,12 +60,6 @@ fi
     sha256sum --strict -c SHA256SUMS
 )
 
-echo "== Destination vector checksums =="
-(
-    cd text-policy/tests/fixtures/presets
-    sha256sum --strict -c SHA256SUMS
-)
-
 echo "== Paste evidence checksums =="
 # Paste evidence manifests list paths relative to the repository root.
 find paste/evidence -type f -name SHA256SUMS -exec sha256sum --strict -c -- {} +

@@ -1,6 +1,17 @@
 # Encode LinkedIn API posts and comments
 
-Send post `commentary` in LinkedIn's `little` syntax, which combines text and inline mentions or hashtags. Send comments as plain `message.text` with separate mention attributes. Use 3,000 characters as a draft post budget. The modern Posts API leaves its exact limit and counting unit unspecified. [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-10#mentions-and-hashtags-using-posts-commentary) · [Comments API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/comments-api?view=li-lms-2026-10#comment-mentioning) · [Post composer](https://www.linkedin.com/help/linkedin/answer/a527226) · [Posts API errors](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-10#api-error-details)
+```rust
+use text_policy::{Profile, Verdict};
+
+let result = Profile::preset("linkedin-post@2026-12")?.apply(commentary, budget)?;
+if result.verdict == Verdict::Pass {
+    // Use the checked commentary in the post request.
+}
+```
+
+Use the post preset for a 3,000-UTF-16-unit draft budget on the supplied commentary. Use `linkedin-comment@2026-12` to check UTF-8 and count comment text. Verify limits and non-ASCII mention offsets with the endpoint you use. [Legacy UGC Post API](https://learn.microsoft.com/en-us/linkedin/compliance/integrations/shares/ugc-post-api#create-ugc-posts) · [2026-10 Comments API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/comments-api?view=li-lms-2026-10#common-creation-errors)
+
+Send post `commentary` in LinkedIn's `little` syntax, which combines text and inline mentions or hashtags. Send comments as plain `message.text` with separate mention attributes. The modern Posts API leaves its exact limit and counting unit unspecified. [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-10#mentions-and-hashtags-using-posts-commentary) · [Comments API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/comments-api?view=li-lms-2026-10#comment-mentioning) · [Post composer](https://www.linkedin.com/help/linkedin/answer/a527226) · [Posts API errors](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-10#api-error-details)
 
 ## Escape post commentary
 

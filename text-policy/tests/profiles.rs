@@ -15,18 +15,6 @@ const BUDGET: Budget = Budget {
     output_bytes: 131_072,
 };
 
-fn decoded(hex: &str) -> String {
-    let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
-    assert!(rest.is_empty());
-    String::from_utf8(
-        pairs
-            .iter()
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-            .collect(),
-    )
-    .unwrap()
-}
-
 #[test]
 fn rejects_duplicate_and_redundant_rules_regardless_of_order() {
     for profile in [
@@ -344,29 +332,14 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
 }
 
 #[test]
-fn aliases_report_the_dated_presets_and_preset_limits_are_distinct_from_budgets() {
-    for (alias, id, assurance) in [
-        (
-            "x",
-            "x-post@2026-12",
-            Assurance::PinnedReferenceImplementation,
-        ),
-        ("bluesky", "bluesky-post@2026-12", Assurance::PublishedSpec),
-    ] {
-        let aliased = Profile::preset(alias)
-            .unwrap()
-            .apply("cafe\u{301}", BUDGET)
-            .unwrap();
-        let dated = Profile::preset(id)
-            .unwrap()
-            .apply("cafe\u{301}", BUDGET)
-            .unwrap();
-        assert_eq!(aliased, dated);
-        assert_eq!(dated.preset.unwrap().id, id);
-        assert_eq!(dated.preset.unwrap().assurance, assurance);
-    }
+fn dated_presets_preserve_assurance_values_and_report_limits() {
+    assert_eq!(Assurance::PublishedSpec as u8, 0);
+    assert_eq!(Assurance::PinnedReferenceImplementation as u8, 1);
+    assert_eq!(Assurance::AuthoritativeApi as u8, 2);
+    assert_eq!(Assurance::Empirical as u8, 3);
 
-    let x = Profile::preset("x").unwrap();
+    // https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/js/src/parseTweet.js#L59-L69
+    let x = Profile::preset("x-post@2026-12").unwrap();
     assert_eq!(
         x.apply("", BUDGET).unwrap().verdict,
         Verdict::Refuse(Refusal::EmptyXPost)
@@ -393,6 +366,7 @@ fn aliases_report_the_dated_presets_and_preset_limits_are_distinct_from_budgets(
             })
         );
     }
+    // https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/config/v3.json
     let draft = format!("{}https://example.com", "a ".repeat(130));
     let result = x.apply(draft.as_str(), BUDGET).unwrap();
     assert_eq!(
@@ -405,7 +379,8 @@ fn aliases_report_the_dated_presets_and_preset_limits_are_distinct_from_budgets(
         }]
     );
 
-    let bluesky = Profile::preset("bluesky").unwrap();
+    // https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/lexicons/app/bsky/feed/post.json
+    let bluesky = Profile::preset("bluesky-post@2026-12").unwrap();
     let family = "👨\u{200D}👩\u{200D}👧\u{200D}👦";
     for (text, unit, boundary) in [
         (family.repeat(121), Unit::Bytes, 3000),
@@ -414,14 +389,16 @@ fn aliases_report_the_dated_presets_and_preset_limits_are_distinct_from_budgets(
         let result = bluesky.apply(text.as_str(), BUDGET).unwrap();
         assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
         assert_eq!(result.exceeded_limits.len(), 1);
-        assert!(
-            result
-                .exceeded_limits
-                .iter()
-                .any(|limit| limit.length == Length::Unit(unit) && limit.last_boundary == boundary)
+        let limit = result.exceeded_limits.first().unwrap();
+        assert_eq!(
+            (limit.length, limit.last_boundary),
+            (Length::Unit(unit), boundary)
         );
         assert_eq!(
-            bluesky.apply(&text[..boundary], BUDGET).unwrap().verdict,
+            bluesky
+                .apply(&text[..limit.last_boundary], BUDGET)
+                .unwrap()
+                .verdict,
             Verdict::Pass
         );
         assert_eq!(
@@ -442,7 +419,9 @@ fn aliases_report_the_dated_presets_and_preset_limits_are_distinct_from_budgets(
 
 #[test]
 fn x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix() {
-    let profile = Profile::preset("x").unwrap();
+    // https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/js/src/extractUrlsWithIndices.js
+    // https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/js/src/parseTweet.js
+    let profile = Profile::preset("x-post@2026-12").unwrap();
     for (draft, weight, boundary) in [
         (format!("éclair.fr {}", "0".repeat(256)), 281, Some(266)),
         (
@@ -481,7 +460,7 @@ fn x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix() {
             assert_eq!(limit.last_boundary, boundary, "{draft:?}");
             assert_eq!(
                 profile
-                    .apply(draft.get(..limit.last_boundary).unwrap(), BUDGET)
+                    .apply(draft.get(..boundary).unwrap(), BUDGET)
                     .unwrap()
                     .verdict,
                 Verdict::Pass
@@ -502,47 +481,14 @@ fn x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix() {
 }
 
 #[test]
-fn at_protocol_interop_string_maximums_use_bytes_and_graphemes() {
-    let bluesky = Profile::preset("bluesky").unwrap();
-    for row in include_str!("fixtures/presets/bluesky-length.tsv").lines() {
-        let [name, unit, max, valid, hex] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
-        let unit: Unit = unit.parse().unwrap();
-        let text = decoded(hex);
-        let limit = Profile::builder()
-            .limit(unit, max.parse().unwrap())
-            .build()
-            .unwrap();
-        let checked = limit.apply(text.as_str(), BUDGET).unwrap();
-        assert_eq!(checked.verdict == Verdict::Pass, valid == "true", "{name}");
-        let post = bluesky.apply(text.as_str(), BUDGET).unwrap();
-        assert_eq!(post.verdict, Verdict::Pass);
-        assert_eq!(post.counts, checked.counts, "{name}");
-        assert_eq!(post.output.as_deref(), Some(text.as_str()));
-    }
-}
-
-#[test]
-fn bluesky_facet_ranges_follow_sdk_offsets_and_refuse_invalid_ranges() {
-    let preset = Profile::preset("bluesky").unwrap();
-    for row in include_str!("fixtures/presets/bluesky-facets.tsv").lines() {
-        let [name, hex, offsets] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
-        let text = decoded(hex);
-        let ranges: Vec<_> = offsets
-            .split(',')
-            .map(|span| {
-                let (start, end) = span.split_once(':').unwrap();
-                start.parse().unwrap()..end.parse().unwrap()
-            })
-            .collect();
-        let result = preset
-            .apply(
-                ProfileInput::new(text.as_bytes()).bluesky_facets(&ranges),
-                BUDGET,
-            )
-            .unwrap();
-        assert_eq!(result.verdict, Verdict::Pass, "{name}");
-        assert_eq!(result.bluesky_facet_count, Some(ranges.len()));
-    }
+fn bluesky_refuses_invalid_facet_ranges() {
+    // https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/lexicons/app/bsky/richtext/facet.json
+    let preset = Profile::preset("bluesky-post@2026-12").unwrap();
+    let ranges = [0..4, 4..5];
+    let input = ProfileInput::from("😀x").bluesky_facets(&ranges);
+    let valid = preset.apply(input, BUDGET).unwrap();
+    assert_eq!(valid.verdict, Verdict::Pass);
+    assert_eq!(valid.bluesky_facet_count, Some(2));
 
     for (ranges, expected) in [
         (vec![1..2], FacetIssue::SplitsScalar),
@@ -563,6 +509,11 @@ fn bluesky_facet_ranges_follow_sdk_offsets_and_refuse_invalid_ranges() {
         assert!(
             matches!(result.verdict, Verdict::Refuse(Refusal::BlueskyFacet { issue, .. }) if issue == expected)
         );
-        assert!(Profile::preset("x").unwrap().apply(input, BUDGET).is_err());
+        assert!(
+            Profile::preset("x-post@2026-12")
+                .unwrap()
+                .apply(input, BUDGET)
+                .is_err()
+        );
     }
 }

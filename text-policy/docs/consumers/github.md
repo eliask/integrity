@@ -1,5 +1,16 @@
 # Check GitHub titles, descriptions and comments
 
+```rust
+use text_policy::{Profile, Verdict};
+
+let result = Profile::preset("github-issue-title@2026-12")?.apply(title, budget)?;
+if result.verdict == Verdict::Pass {
+    // Use the checked title in the issue request.
+}
+```
+
+Choose the preset for the operation you will use. The pull request title and comment presets check UTF-8 and report counts because the REST schema leaves their content limits unspecified. Issue and pull request budgets that depend on reports are empirical. [Preset IDs](../policies.md#destination-presets) · [PR create schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L96060-L96108) · [Conversation comment schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L90660-L90673) · [Review comment schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L97044-L97110)
+
 Keep issue titles on one line and use 256 UTF-8 bytes as a conservative budget while the service's counting unit is unknown. Select **Preview** in the composer to check descriptions and comments before submitting. Show control characters as escapes, for example `a\x03b` for Ctrl+C between `a` and `b`, even inside code. [Issue-title boundary](https://github.com/dead-claudia/github-limits/blob/99e6a1929a3b369b436e81051c4af049e0455064/README.md#issue-title)
 
 ## Check the surface and operation
