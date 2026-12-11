@@ -381,8 +381,9 @@ fn unsafe_path_names_are_escaped_in_errors() {
 
 #[test]
 fn destination_and_custom_profiles_report_candidate_limits() {
+    // https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/js/src/parseTweet.js#L26-L48
     let output = pipe(
-        &["--json", "--detail", "--dest", "x"],
+        &["--json", "--detail", "--dest", "x-post@2026-12"],
         "cafe\u{301} https://example.com.".as_bytes(),
     );
     assert_eq!(output.status.code(), Some(0));
@@ -400,6 +401,7 @@ fn destination_and_custom_profiles_report_candidate_limits() {
         r"caf\u{00E9} https://example.com."
     );
 
+    // https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/lexicons/app/bsky/feed/post.json
     let too_long = "x".repeat(301);
     let output = pipe(
         &["--json", "--dest", "bluesky-post@2026-12"],
@@ -412,6 +414,54 @@ fn destination_and_custom_profiles_report_candidate_limits() {
     assert_eq!(limit.field("unit").text(), "graphemes");
     assert_eq!(limit.field("over_by").num(), 1);
     assert_eq!(limit.field("last_boundary").num(), 300);
+
+    // https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L16-L43
+    let output = pipe(
+        &[
+            "--json",
+            "--dest",
+            "mastodon-status@2026-12",
+            "--content-warning",
+            "news",
+        ],
+        b"https://example.com/post",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("preset").text(), "mastodon-status@2026-12");
+    assert_eq!(report.field("assurance").text(), "reference-approximation");
+    let count = report.field("destination_length");
+    assert_eq!(count.field("unit").text(), "mastodon-weighted");
+    assert_eq!(count.field("count").num(), 27);
+    assert_eq!(report.field("unicode").text(), text_policy::UNICODE_VERSION);
+
+    // https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/services/post_status_service.rb#L82-L85
+    let warning = format!("https://example.com/{}", "a".repeat(482));
+    let output = pipe(
+        &[
+            "--json",
+            "--dest",
+            "mastodon-status@2026-12",
+            "--content-warning",
+            &warning,
+            "--mastodon-quote",
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report = Json::parse(&output.stdout);
+    let limit = report.field("exceeded_limits").list().first().unwrap();
+    assert_eq!(limit.field("last_boundary"), &Json::Null);
+
+    let output = pipe(&["--help"], b"");
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8(output.stdout).unwrap();
+    for (alias, preset) in text_policy::Profile::presets() {
+        assert!(
+            help.lines()
+                .any(|line| { line.split_whitespace().eq([alias, preset.id]) })
+        );
+    }
 
     let output = pipe(
         &[

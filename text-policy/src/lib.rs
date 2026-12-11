@@ -305,6 +305,9 @@ pub struct Report<'a> {
 pub enum Error {
     Exhausted(Limit),
     FacetsRequireBluesky,
+    WarningRequiresMastodon,
+    TagRangesRequireYouTube,
+    InvalidTagRanges,
     Internal,
 }
 
@@ -313,6 +316,14 @@ impl fmt::Display for Error {
         match self {
             Self::Exhausted(limit) => write!(out, "incomplete ({limit} budget exhausted)"),
             Self::FacetsRequireBluesky => out.write_str("facet ranges require the Bluesky preset"),
+            Self::WarningRequiresMastodon => out
+                .write_str("content warning and quote options require the Mastodon status preset"),
+            Self::TagRangesRequireYouTube => {
+                out.write_str("tag ranges require the YouTube tags preset")
+            }
+            Self::InvalidTagRanges => {
+                out.write_str("tag ranges must partition the draft at UTF-8 boundaries")
+            }
             Self::Internal => out.write_str("internal text processing failure"),
         }
     }

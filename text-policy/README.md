@@ -1,6 +1,21 @@
 # Inspect and check text in Rust
 
-Use `text_policy::inspect` to locate unusual characters and malformed UTF-8 in the original bytes. Before publishing, apply a `Profile` for the destination and use its output only when the verdict is `Pass`. Presets are available for [Bluesky posts](docs/consumers/bluesky.md) and [standard X posts](docs/consumers/x.md).
+Use `text_policy::inspect` to locate unusual characters and malformed UTF-8 in the original bytes. Before publishing, apply a `Profile` for the destination and use its output only when the verdict is `Pass`.
+
+## Choose a preset
+
+- [Bluesky](docs/consumers/bluesky.md) and [X](docs/consumers/x.md) posts.
+- [Mastodon](docs/consumers/mastodon.md) statuses and content warnings.
+- [Discourse](docs/consumers/discourse.md) topic and private message titles, opening posts, replies and private message bodies.
+- [Zulip](docs/consumers/zulip.md) messages and topics.
+- [MediaWiki](docs/consumers/mediawiki.md) page titles.
+- [Telegram](docs/consumers/telegram.md) messages and photo captions.
+- [YouTube](docs/consumers/youtube.md) video titles, descriptions and tag lists.
+- [GitHub](docs/consumers/github.md) issue and pull request titles and bodies, conversation comments and review comments.
+- [Hacker News](docs/consumers/hacker-news.md) story titles, bodies, URLs, comments and profile about text.
+- [LinkedIn](docs/consumers/linkedin.md) posts and comments.
+
+Use the dated ID for a stable rule. The preset table gives each field's ID, alias, rule and assurance. [Preset table](docs/policies.md#destination-presets)
 
 ## Inspect text in Rust
 

@@ -28,6 +28,8 @@ For `compare`, use `-` for at most one side. For example, `compare - saved.txt` 
 | --- | --- |
 | `FILE` | UTF-8 validity, counts and findings |
 | `--dest bluesky FILE` | Check a Bluesky post's byte and grapheme limits |
+| `--dest mastodon --content-warning 'Spoilers' FILE` | Check a status and its warning together. Add `--mastodon-quote` for quote posts. |
+| `--dest youtube-tags FILE` | Check a list with one tag per LF-delimited line |
 | `--dest x FILE` | Check a standard X post's weighted length after normalization |
 | `--profile hidden-content@1 FILE` | Refuse an unexplained Unicode tag payload |
 | `--profile to-nfc@1 --limit bytes=4096 --write FILE > normalized.txt` | Write normalized text if it fits |
@@ -36,7 +38,7 @@ For `compare`, use `-` for at most one side. For example, `compare - saved.txt` 
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
 | `target hn title FILE` | Changes or uncertainties to review before posting a Hacker News title |
 
-Repeat `--profile ID` to select more checks or edits. Set limits with `--limit UNIT=MAX`, using `bytes`, `scalars`, `utf16` or `graphemes`. A `--dest` selection uses the preset's fixed rules. Pass a dated ID such as `--dest x-post@2026-12` to keep the rules fixed across upgrades. [Preset, policy and edit IDs](policies.md) · [Hacker News fields](consumers/hacker-news.md)
+Repeat `--profile ID` to select more checks or edits. Set limits with `--limit UNIT=MAX`, using `bytes`, `scalars`, `utf16` or `graphemes`. Run `text-inspect --help` for the available `--dest` IDs and aliases. Each preset applies its field's fixed rule. Pass a dated ID such as `--dest x-post@2026-12` to keep the rules fixed across upgrades. [Preset, policy and edit IDs](policies.md) · [Hacker News fields](consumers/hacker-news.md)
 
 ## Exit codes
 
@@ -62,13 +64,13 @@ Each object has `schema_version` set to `1`, an `operation` such as `inspect`, `
 
 Inspection, profile and destination reports include `scanned` as a half-open byte range, `counts` or `null`, `findings` and `omitted_findings`. Findings carry source byte ranges where available. In an incomplete report, the ranges and findings cover only the scanned prefix. Decode a detailed JSON source string to get the printable source view shown above. [Report fixtures](../tests/fixtures/inspector)
 
-Profile reports add `output_counts` when a candidate was built, and `reason` on refusal. Each `edits` entry contains an edit ID and a source byte range. Each `exceeded_limits` entry gives `unit`, `max`, `over_by` and `last_boundary`, an exclusive byte offset into the candidate. With `--detail`, changed output is shown as an escaped `output` string. Preset reports include the dated `preset` ID and its `assurance`. X reports also give `x_weighted_length` when counting completed.
+Profile reports add `output_counts` when a candidate was built, and `reason` on refusal. Each `edits` entry contains an edit ID and a source byte range. Each `exceeded_limits` entry gives `unit`, `max`, `over_by` and `last_boundary`, an exclusive byte offset into the candidate or `null` when no prefix fits that limit. With `--detail`, changed output is shown as an escaped `output` string. Preset reports include the dated `preset` ID and its `assurance`. X reports also give `x_weighted_length` when counting completed. Mastodon, Zulip, Telegram and YouTube tags report a `destination_length` with its unit and count when the preset measures a field differently from `output_counts`.
 
 ## Budgets
 
 | Flag | Default | Scope |
 | --- | ---: | --- |
-| `--input-bytes` | 131,072 | Input bytes per invocation, shared by both files in a comparison |
+| `--input-bytes` | 131,072 | Input bytes per invocation, shared by both files in a comparison or both Mastodon fields |
 | `--work` | 8,388,608 | Processing across all passes |
 | `--findings` | 100 | Retained findings, with the same verdict at any cap. Use `--detail` to show all retained findings in the text report. |
 | `--output-bytes` | 2,097,152 | Report or profile output bytes |
@@ -77,11 +79,12 @@ If the output budget cannot fit the report, exit 3 leaves standard output empty 
 
 ## Destination references
 
-The CLI provides X and Bluesky presets and a [Hacker News check](consumers/hacker-news.md). The guides give field rules and validators for other destinations.
+Choose a preset by field. The guides explain the input each rule expects. [Preset table](policies.md#destination-presets)
 
 - Posts on [Bluesky](consumers/bluesky.md), [LinkedIn](consumers/linkedin.md), [Mastodon](consumers/mastodon.md) and [X](consumers/x.md).
 - Messages on [Telegram](consumers/telegram.md) and [Zulip](consumers/zulip.md).
 - [Discourse topic titles and post bodies](consumers/discourse.md).
 - [GitHub titles, descriptions and comments](consumers/github.md).
+- [Hacker News fields and posting checks](consumers/hacker-news.md).
 - [MediaWiki page titles](consumers/mediawiki.md).
 - [YouTube video titles, descriptions and tags](consumers/youtube.md).

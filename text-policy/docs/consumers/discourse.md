@@ -1,5 +1,16 @@
 # Check Discourse titles and post bodies
 
+```rust
+use text_policy::{Profile, Verdict};
+
+let result = Profile::preset("discourse-reply@2026-12")?.apply(cleaned_body, budget)?;
+if result.verdict == Verdict::Pass {
+    // Submit the original reply body.
+}
+```
+
+Choose the preset for the field and give it the title or raw Markdown after Discourse's input cleanup. The presets use English defaults for regular accounts, opening posts without a featured link, and messages between people. Use the forum's validator when those conditions differ. [Preset IDs](../policies.md#destination-presets) · [Title length validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb#L18-L32) · [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb#L4-L63)
+
 Read the destination forum's settings and check the title and body separately. Discourse v2026.11.0 measures server lengths in Unicode scalars, the individual Unicode values in the text. The composer measures 16-bit UTF-16 units on differently cleaned text. Preview the final formatting before submitting. [Core settings](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/config/site_settings.yml) · [Title length check](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb) · [Body minimum length](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/stripped_length_validator.rb) · [Composer checks](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/frontend/discourse/app/models/composer.ts)
 
 ## Get the site's limits
@@ -14,6 +25,8 @@ Read `GET /site/settings.json` for client-facing settings including the locale a
 | Public reply | 20, `min_post_length` | 32,000, `max_post_length` |
 | Personal message body | 10, `min_personal_message_post_length` | 32,000, `max_post_length` |
 
+Administrators have a one-scalar title minimum, including for personal messages. An opening post with a featured link or a personal message with a nonhuman participant has a zero-scalar body minimum. The post validator exempts staged users and administrators editing static documentation topics. [Title length validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb#L18-L32) · [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb#L4-L63)
+
 ## Check the cleaned title
 
 For example, with English defaults, `PLEASE CHECK THE LOGS !!!` becomes `Please check the logs!` before its length, quality and emoji checks. Creation drops U+0000. Title cleanup turns a fixed set of Unicode spaces into ASCII spaces, strips edges, and deletes U+200B ZERO WIDTH SPACE. Prettification can recase text, squeeze `!` and `?`, remove final periods and remove space before final `!` or `?`. The site locale and the `title_prettify`, `allow_uppercase_posts` and `title_remove_extraneous_space` settings govern those changes. The composer collapses JavaScript whitespace and uses UTF-16, so a title that clears its minimum can still fail after server cleanup. [Title cleanup](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/text_cleaner.rb) · [Post creation](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/post_creator.rb) · [Locale defaults](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/site_settings/defaults_provider.rb) · [Composer checks](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/frontend/discourse/app/models/composer.ts) · [Topic model](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/app/models/topic.rb)
@@ -22,7 +35,7 @@ Public titles must also meet the server's text-quality rules. The default `title
 
 ## Check the body minimum and maximum
 
-After cleanup the maximum counts raw Markdown, including punctuation and links. The minimum uses a temporary copy that drops single-line comments, counts each matching emoji shortcode as one, squeezes ASCII period and comma runs, and strips edge whitespace. With `prevent_uploads_only_posts` enabled, it also removes matching image markup. The browser handles quotes and whitespace differently. A featured link can lower the server's opening-post minimum to zero. [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb) · [Body minimum length](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/stripped_length_validator.rb) · [Composer checks](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/frontend/discourse/app/models/composer.ts) · [Featured link test](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/spec/lib/post_creator_spec.rb)
+After cleanup the maximum counts raw Markdown, including punctuation and links. The minimum uses a temporary copy that drops single-line comments, counts each matching emoji shortcode as one, squeezes ASCII period and comma runs, and strips edge whitespace. With `prevent_uploads_only_posts` enabled, it also removes matching image markup. The browser handles quotes and whitespace differently. [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb) · [Body minimum length](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/stripped_length_validator.rb) · [Composer checks](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/frontend/discourse/app/models/composer.ts)
 
 Body quality uses the distinct-byte score with `body_min_entropy` (default 7), checks for an alphanumeric character and applies the casing rule. If the threshold exceeds the public reply minimum, it becomes that minimum times 0.7 rounded down. Personal message bodies scale the threshold to their minimum first. [Text quality rules](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/text_sentinel.rb) · [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb)
 

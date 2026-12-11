@@ -5,7 +5,6 @@
 - Keep the separate [Unicode 18 notice](#bundled-unicode-18-data) with the bundled data and the tables generated from it.
 
 - Keep the [twitter-text Apache-2.0 notice](../profile/x/licenses/twitter-text.txt) and the [twemoji-parser MIT notice](../profile/x/licenses/twemoji-parser.txt) with the X preset.
-- Keep the [vector notices](../../tests/fixtures/presets/README.md#notices) when redistributing the destination tests.
 
 ## text-policy MIT notice
 

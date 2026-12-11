@@ -214,93 +214,25 @@ fn emoji_match<'a>(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
-
-    use super::*;
-    use crate::{Budget, Profile, Verdict};
-
-    fn text(hex: &str) -> String {
-        let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
-        assert!(rest.is_empty());
-        String::from_utf8(
-            pairs
-                .iter()
-                .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-                .collect(),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn weighted_length_and_validity_match_twitter_text_v3_vectors() {
-        let profile = Profile::preset("x-post@2026-12").unwrap();
-        let budget = Budget {
-            input_bytes: 131_072,
-            work: 8_388_608,
-            findings: 100,
-            output_bytes: 131_072,
-        };
-        let mut errors = Vec::new();
-        for row in include_str!("../../tests/fixtures/presets/x-weighted.tsv").lines() {
-            let [name, weight, valid, hex] =
-                row.split('\t').collect::<Vec<_>>().try_into().unwrap();
-            let input = text(hex);
-            let result = profile.apply(input.as_str(), budget).unwrap();
-            let expected = (Some(weight.parse().unwrap()), valid == "true");
-            let actual = (result.x_weighted_length, result.verdict == Verdict::Pass);
-            if actual != expected {
-                errors.push(format!(
-                    "{name}: {actual:?} expected {expected:?}; {:?}",
-                    result.verdict
-                ));
-            }
+pub(super) fn known_suffix(suffix: &str, work: &mut Work) -> Result<bool, Error> {
+    let Some(first) = suffix.chars().next().map(|c| c.to_ascii_lowercase()) else {
+        return Ok(false);
+    };
+    let from = data::SUFFIXES.partition_point(|s| s.chars().next().is_some_and(|c| c < first));
+    for label in data::SUFFIXES
+        .get(from..)
+        .ok_or(Error::Internal)?
+        .iter()
+        .take_while(|label| label.starts_with(first))
+    {
+        work.charge(label.len())?;
+        if label.eq_ignore_ascii_case(suffix) {
+            return Ok(true);
         }
-        assert!(errors.is_empty(), "{}", errors.join("\n"));
     }
-
-    #[test]
-    fn url_spans_match_twitter_text_extraction_vectors() {
-        let mut errors = Vec::new();
-        for row in include_str!("../../tests/fixtures/presets/x-url.tsv").lines() {
-            let [name, hex, expected] = row.split('\t').collect::<Vec<_>>().try_into().unwrap();
-            let input = text(hex);
-            let urls = url::extract(&input, &mut Work(8_388_608)).unwrap();
-            let ranges: Vec<_> = urls.into_iter().map(|url| url.source).collect();
-            let actual: Vec<_> = ranges.iter().map(|range| &input[range.clone()]).collect();
-            let expected: Vec<_> = expected
-                .split(',')
-                .filter(|s| !s.is_empty())
-                .map(|value| {
-                    if let Some((from, rest)) = value.split_once(':') {
-                        let (to, hex) = rest.split_once(':').unwrap();
-                        (
-                            Some((from.parse::<usize>().unwrap(), to.parse::<usize>().unwrap())),
-                            text(hex),
-                        )
-                    } else {
-                        (None, text(value))
-                    }
-                })
-                .collect();
-            let urls: Vec<_> = expected.iter().map(|(_, url)| url.as_str()).collect();
-            if actual != urls {
-                errors.push(format!("{name}: {actual:?} expected {urls:?}"));
-                continue;
-            }
-            for (range, (indices, _)) in ranges.iter().zip(&expected) {
-                if let Some((start, end)) = indices {
-                    let from = input[..range.start].chars().count();
-                    let to = input[..range.end].chars().count();
-                    if (from, to) != (*start, *end) {
-                        errors.push(format!(
-                            "{name}: indices {from}..{to} expected {start}..{end}"
-                        ));
-                    }
-                }
-            }
-        }
-        assert!(errors.is_empty(), "{}", errors.join("\n"));
-    }
+    Ok(false)
 }
+
+#[cfg(test)]
+#[path = "../../tools/conformance/x-vectors.rs"]
+mod conformance;

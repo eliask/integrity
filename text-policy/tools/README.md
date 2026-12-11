@@ -88,9 +88,19 @@ mkdir -p target
 
 The gate compares all four regenerated files byte for byte. It checks normalization and grapheme boundaries against the pinned test data and exercises normalization, line breaks and counts through the public API.
 
-## Verify destination inputs
+## Compare destination presets
 
-The gate checks the [destination vector manifest](../tests/fixtures/presets/SHA256SUMS). To verify the X runtime tables, download the two pinned npm archives to scratch under `target/`, then run the generator. It verifies both SHA-256 digests before reading either archive. Compare its output with `data.rs` and remove the scratch directory. A change to counting behavior requires a new preset ID. [Vector sources and notices](../tests/fixtures/presets/README.md) · [X tables in data.rs](../src/profile/x/data.rs)
+From the repository root, run the comparisons with `uv`, local Python 3.11 or newer, Ruby 4.0.10 with RubyGems and YAML support, and the pinned Rust toolchain. Prepare the Cargo build cache first. The runner needs network access to fetch checksum-verified source snapshots and vectors. It checks dated preset IDs locally and removes its downloads from `target/` when done. [Offline gate preparation](#prepare-the-offline-gate) · [Preset rules and results](../docs/policies.md#destination-conformance)
+
+```sh
+UV_NO_CACHE=1 uv run --offline --no-project python -I text-policy/tools/conformance/check.py
+```
+
+Append destination names such as `mastodon x` to run a subset. The runner reports each comparison count and exits nonzero for disagreements or missing inputs. A full run exits 1 because the Mastodon count differs in the recorded cases. The GitHub comparison checks the published request schema, including issue edits. Hacker News and LinkedIn have no locally runnable oracle for their modern write limits. The repository gate runs the hand-written preset tests.
+
+## Verify the X runtime tables
+
+Download the two pinned npm archives to scratch under `target/` and run the generator. It verifies both SHA-256 digests before reading either archive. Compare its output with `data.rs`. A counting change requires a new preset ID. [X tables in data.rs](../src/profile/x/data.rs)
 
 ```sh
 (

@@ -8,7 +8,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use text_policy::{
-    Budget, Class, Classes, Completeness, Edit, Error, Limit, Policy, Profile, Unit, Utf8, Verdict,
+    Budget, Class, Classes, Completeness, Edit, Error, Limit, Policy, Profile, ProfileInput, Unit,
+    Utf8, Verdict,
 };
 
 #[path = "inspector/hn.rs"]
@@ -45,6 +46,9 @@ Report options: --detail, --json (schema 1).
 Incomplete JSON reports give the limit and omit detailed source strings.
 Budgets: --input-bytes 131072, --work 8388608, --findings 100, --output-bytes 2097152.
 Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
+--content-warning TEXT includes the warning in a Mastodon status check.
+--mastodon-quote checks a Mastodon status that quotes another post.
+The YouTube tags preset reads one tag per LF-delimited line.
 --write writes passing profile output to stdout and a status headline to stderr.
 Exit status: 0 success, 1 invalid, refused, different, or needs review, 2 usage or system error, 3 incomplete.
 ";
@@ -59,7 +63,7 @@ struct Args {
 
 enum Operation {
     Inspect(OsString),
-    Profile(Profile, OsString),
+    Profile(Profile, OsString, Option<String>, bool),
     Compare(OsString, OsString),
     Target(Target, OsString),
     Help,
@@ -97,6 +101,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let mut builder = Profile::builder();
     let mut custom = false;
     let mut preset = None;
+    let mut warning = None;
+    let mut mastodon_quote = false;
     let mut positional = false;
     let mut words = Vec::new();
     while let Some(arg) = args.next() {
@@ -109,6 +115,17 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             Some("--json") => options.json = true,
             Some("--detail") => options.detail = true,
             Some("--write") => options.write = true,
+            Some("--mastodon-quote") => mastodon_quote = true,
+            Some("--content-warning") => {
+                if warning.is_some() {
+                    return Err("select one content warning".into());
+                }
+                warning = Some(
+                    args.next()
+                        .and_then(|value| value.into_string().ok())
+                        .ok_or("--content-warning requires UTF-8 text")?,
+                );
+            }
             Some("--profile" | "--dest" | "--limit") => {
                 let value = args
                     .next()
@@ -133,7 +150,8 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                     if preset.is_some() {
                         return Err("select one destination preset".into());
                     }
-                    preset = Some(Profile::preset(id).map_err(|_| invalid())?);
+                    let profile = Profile::preset(id).map_err(|_| invalid())?;
+                    preset = Some(profile);
                 }
             }
             Some("--help" | "--version") => {
@@ -173,6 +191,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             "--dest selects a fixed preset. Use --profile and --limit for custom rules.".into(),
         );
     }
+    if (warning.is_some() || mastodon_quote) && preset.is_none() {
+        return Err("content warning and quote options require the Mastodon status preset".into());
+    }
     if custom || preset.is_some() {
         let path = match words.as_slice() {
             [] => "-".into(),
@@ -183,7 +204,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             Some(profile) => profile,
             None => builder.build().map_err(|error| error.to_string())?,
         };
-        options.operation = Operation::Profile(profile, path);
+        options.operation = Operation::Profile(profile, path, warning, mastodon_quote);
         return Ok(options);
     }
     if options.write {
@@ -367,11 +388,14 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             let mut stdout = io::stdout().lock();
             write!(
                 stdout,
-                "{HELP}Policies: {}.\nEdits: {}.\nPresets: x (x-post@2026-12), bluesky (bluesky-post@2026-12).\n",
+                "{HELP}Policies: {}.\nEdits: {}.\nPresets (alias and dated ID)\n",
                 Policy::IDS.join(", "),
                 Edit::IDS.join(", ")
             )
             .map_err(output_error)?;
+            for (alias, preset) in Profile::presets() {
+                writeln!(stdout, "  {alias:<25} {}", preset.id).map_err(output_error)?;
+            }
             return Ok(0);
         }
         Operation::Version => {
@@ -402,11 +426,16 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             })?;
             status
         }
-        Operation::Profile(ref profile, ref file) => {
+        Operation::Profile(ref profile, ref file, ref warning, quote) => {
             let input = read(file, budget.input_bytes)?;
-            let result = profile
-                .apply(input.as_slice(), budget)
-                .map_err(library_error)?;
+            let mut draft = ProfileInput::new(&input);
+            if let Some(warning) = warning.as_deref() {
+                draft = draft.mastodon_warning(warning);
+            }
+            if quote {
+                draft = draft.mastodon_quote();
+            }
+            let result = profile.apply(draft, budget).map_err(library_error)?;
             let status = match result.verdict {
                 Verdict::Pass => Status::Clear,
                 Verdict::Refuse(_) => Status::Refused,

@@ -1,5 +1,16 @@
 # Check Zulip message and topic text before sending
 
+```rust
+use text_policy::{Profile, Verdict};
+
+let result = Profile::preset("zulip-message@2026-12")?.apply(message, budget)?;
+if result.verdict == Verdict::Pass {
+    // Send the checked message body.
+}
+```
+
+Use the message preset and `zulip-topic@2026-12` before sending through the API. They count trimmed text and refuse drafts that would be truncated by the default limits. Check organization limits and use the composer when targeting the web route. [13.4 body rules](https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/zerver/lib/message.py#L213-L225) · [13.4 topic rules](https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/zerver/lib/string_validation.py#L8-L27)
+
 Read your organization's message and topic limits, then apply the count for the route you use. Zulip 13.4 defaults to 10,000 for a message and 60 for a topic. The web composer counts UTF-16 units and the send API counts Unicode scalars. Use the organization's Markdown preview to check the rendered message before publishing. [Server limits](https://zulip.com/api/register-queue#response) · [Web message check](https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/web/src/compose_validate.ts#L1139-L1158) · [Web topic check](https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/web/src/compose_setup.ts#L752-L776) · [Render a message](https://zulip.com/api/render-message)
 
 ## Get the limits

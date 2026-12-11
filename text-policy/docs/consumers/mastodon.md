@@ -1,5 +1,17 @@
 # Check a Mastodon status against your instance's limit
 
+```rust
+use text_policy::{Profile, ProfileInput, Verdict};
+
+let draft = ProfileInput::from(body).mastodon_warning(warning);
+let result = Profile::preset("mastodon-status@2026-12")?.apply(draft, budget)?;
+if result.verdict == Verdict::Pass {
+    // Check the target instance, then submit the body and warning.
+}
+```
+
+Check the body and warning together against the stock 500-grapheme limit. Confirm close calls on the target instance because grapheme and entity parsing differences can change the verdict. Use `mastodon-content-warning@2026-12` to count a warning in isolation, and add `.mastodon_quote()` to the input for a quote post. [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L3-L43) · [Preset comparisons](../policies.md#destination-conformance)
+
 Fetch the posting server's limits and count the body together with its content warning. Stock Mastodon 5.0.1 allows 500 weighted characters and charges 23 for each recognized web URL in the body. A recognized remote mention such as `@alice@example.com` counts as `@alice`, or six characters. [Instance settings](https://docs.joinmastodon.org/entities/Instance/#statuses) · [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb)
 
 ## Count the body and content warning
@@ -8,7 +20,7 @@ Read `configuration.statuses.max_characters` and `configuration.statuses.charact
 
 1. The model strips U+0000, U+0009–U+000D and U+0020 from both field edges before validation. With a blank body, a nonblank warning and no quote, the posting service moves the warning into the body. A post with media or a quote can have a blank body. [Status model](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/models/status.rb) · [Posting service](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/services/post_status_service.rb)
 2. In the counting copy of the body, replace each extracted HTTP(S) URL with its fixed weight and retain the local `@name` from each recognized remote mention. Bare domains count as typed. The stock extractor caps URL spans at 4,096 Unicode scalars and mention domains at 253. A scalar is one Unicode character value. Resolved addresses can be rewritten before validation, and even an unresolved mention can receive the syntax-based discount. [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb) · [5.0.1 extractor](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/lib/extractor.rb) · [Mention resolution](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/services/process_mentions_service.rb)
-3. Append the rewritten body directly to the warning and count extended grapheme clusters, groups such as a base letter plus its accents. A warning still in its own field gets ordinary counting. A leading combining mark in the body can join the warning's last character. `:party_parrot:` counts as 14 graphemes in isolation in either field. The limit is inclusive. Overflow returns HTTP 422 and leaves the submitted text untruncated. [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb) · [API validation response](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/controllers/concerns/api/error_handling.rb)
+3. Append the rewritten body directly to the warning and count Unicode 17 extended grapheme clusters, groups such as a base letter plus its accents. A warning still in its own field gets ordinary counting. A leading combining mark in the body can join the warning's last character. `:party_parrot:` counts as 14 graphemes in isolation in either field. The limit is inclusive. Overflow returns HTTP 422 and leaves the submitted text untruncated. [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb) · [API validation response](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/controllers/concerns/api/error_handling.rb)
 
 The web counter is an estimate. For example, the 5.0.1 web counter leaves `@arnt@invalid` at 13, while the server's syntax counts it as `@arnt`, or five. The web counter hard-codes the URL weight to 23. [Web counter](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/javascript/mastodon/features/compose/util/counter.ts) · [Validator tests](https://github.com/mastodon/mastodon/blob/v5.0.1/spec/validators/status_length_validator_spec.rb)
 
