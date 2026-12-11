@@ -29,6 +29,12 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
 
 The lasting fix is to keep paste, keystrokes and control actions distinct all the way to the program, and to deliver a paste only to the program it was meant for. [Paste model](paste/docs/model.md) · [Design and verify a text interface](docs/framework.md)
 
+## Check text before you pass it on
+
+The incident began with a character nobody could see: on screen, U+0003 looked like nothing at all. Text carries many such characters, among them control characters, direction overrides that reorder what you read, and invisible tag characters that can hide instructions. Each destination also has its own rules for what it accepts and how it counts length: X counts every link as 23 characters, and Bluesky limits both bytes and grapheme clusters. Usually you find out when a site silently changes your text or refuses it.
+
+`text-policy` is a Rust library and command, with no runtime dependencies, that makes this checking explicit. It shows the original bytes and names every unusual character without changing anything. It applies versioned rules for where the text is going: checks that refuse with a reason, edits that report what they changed, and dated presets for destinations such as X and Bluesky posts. [text-policy](text-policy/README.md) · [Inspector guide](text-policy/docs/inspector.md) · [Rules and presets](text-policy/docs/policies.md)
+
 ## License
 
 Project code is MIT-licensed. When redistributing `text-policy`, include the notices listed for the components and tests you ship. [License](LICENSE) · [text-policy redistribution notices](text-policy/src/normalization/LICENSES.md)
