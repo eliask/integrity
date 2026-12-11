@@ -210,7 +210,7 @@ revision = "filtering fork (`c4b878f1f`)"
 configuration = "recognized host paste"
 evidence = "[Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt)"
 [multiplexers.rows.results]
-bracketed_on = "Removes all three and sends both markers. Refuses the paste on Linux and macOS if the pane’s settings would let pasted input trigger a signal, including through the ESC in the markers or when the terminal strips input to seven bits."
+bracketed_on = "Removes all three and sends both markers. Refuses the paste on Linux and macOS when the pane’s current settings put an interrupt, quit or suspend key on a byte the paste can send, including the ESC in the markers, or strip input to seven bits."
 bracketed_off = "Same filter and refusal check. No markers are sent, so their ESC is not counted."
 
 [[tests.rows]]

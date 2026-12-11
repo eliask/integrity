@@ -78,7 +78,7 @@ A multiplexer forwards terminal input into panes. Host terminal markers let it r
 | --- | --- | --- | --- |
 | tmux 3.6 and 3.8a, host terminal paste | Forwards the body with all three controls and sends the markers. | Forwards the body and drops the markers. | [3.6 forwarding][tmux-pane] · [3.8a forwarding][tmux-38a] · [tmux report](../reports/tmux.md) |
 | Zellij upstream main (`34193e275`, reports 0.47.0), recognized host paste | Forwards all three and sends the markers. | Forwards all three and drops the markers. | [Interactive dispatch][zellij-input] · [Pane write][zellij-pane] |
-| Zellij filtering fork (`c4b878f1f`), recognized host paste | Removes all three and sends both markers. Refuses the paste on Linux and macOS if the pane’s settings would let pasted input trigger a signal, including through the ESC in the markers or when the terminal strips input to seven bits. | Same filter and refusal check. No markers are sent, so their ESC is not counted. | [Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt) |
+| Zellij filtering fork (`c4b878f1f`), recognized host paste | Removes all three and sends both markers. Refuses the paste on Linux and macOS when the pane’s current settings put an interrupt, quit or suspend key on a byte the paste can send, including the ESC in the markers, or strip input to seven bits. | Same filter and refusal check. No markers are sent, so their ESC is not counted. | [Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt) |
 
 <!-- END TABLE: multiplexers -->
 
