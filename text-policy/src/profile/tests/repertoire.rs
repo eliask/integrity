@@ -47,6 +47,7 @@ static IDENTIFIER_ALLOWED: LazyLock<BTreeSet<u32>> = LazyLock::new(|| {
 
 struct Reference {
     members: [Vec<bool>; 4],
+    cjk_letters: Vec<bool>,
     categories: Vec<u8>,
     marks: Vec<bool>,
     admitted_marks: [BTreeSet<char>; 4],
@@ -241,6 +242,7 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
     }
     let mut reference = Reference {
         members,
+        cjk_letters: letters[3].clone(),
         categories,
         marks,
         admitted_marks: std::array::from_fn(|_| BTreeSet::new()),
@@ -306,8 +308,8 @@ pub(super) fn matches(packs: PackSet, input: &str) -> Vec<(Range<usize>, Kind)> 
             .last()
     };
     let cjk_scalar = |scalar: char| {
-        REFERENCE.members[3][scalar as usize]
-            && (REFERENCE.categories[scalar as usize] == b'L' || CJK_PUNCTUATION.contains(scalar))
+        // The derived CJK letters include admitted Han letter numbers such as 〇.
+        REFERENCE.cjk_letters[scalar as usize] || CJK_PUNCTUATION.contains(scalar)
     };
     let mut previous_cjk = false;
     for cluster in super::clusters(input) {
@@ -502,6 +504,48 @@ fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
                 REFERENCE.members[i][scalar as usize],
                 "{pack:?}: {scalar:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
+    let profile = Profile::field("prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+    let builder = profile.clone().into_builder();
+    for input in ["〇\u{3000}x", "x\u{3000}〇"] {
+        let (_, expected) =
+            super::multi_field::reference_field(&builder, input, SourceText::Input).unwrap();
+        let result = profile.apply(input, FULL).unwrap();
+        assert_eq!(result.verdict, Verdict::Pass, "{input:?}");
+        assert_eq!(expected, input);
+        assert_eq!(result.output.as_deref(), Some(expected.as_str()));
+    }
+}
+
+#[test]
+fn ideographic_space_context_agrees_for_every_admitted_scalar() {
+    for (i, pack) in PACKS.into_iter().enumerate() {
+        // Enable the contextual rule even when the neighbour comes from another pack.
+        let packs = PackSet::from(pack).union(Pack::CjkLimited.into());
+        let scalars = (0..=0x10FFFF)
+            .filter_map(char::from_u32)
+            .filter(|&ch| REFERENCE.members[i][ch as usize]);
+        for ch in scalars {
+            for input in [format!("{ch}\u{3000}!"), format!("!\u{3000}{ch}")] {
+                let expected = matches(packs, &input);
+                let mut actual = Vec::new();
+                super::super::repertoire::matches(
+                    packs,
+                    &input,
+                    &mut Work::new(usize::MAX),
+                    |span, kind, _| {
+                        actual.push((span.unwrap(), kind));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                assert_eq!(actual, expected, "{pack:?}: {input:?}");
+            }
         }
     }
 }

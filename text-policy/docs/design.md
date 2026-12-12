@@ -66,3 +66,7 @@ Each work unit pays for a bounded amount of processing. The inspector reads stdi
 | `output_bytes` | Bytes in the assembled candidate, including the Mastodon warning, and in each intermediate repair result for an individual field |
 
 Each field has the full `output_bytes` allowance for repair scratch and all fields share the work budget. Any text returned with a refusal fits within the output cap.
+
+## Why the crate builds its own Unicode tables
+
+The budgets above need control over every step of decoding, segmentation and normalization. A general-purpose normalizer buffers a whole run of combining marks before it yields anything, so one long run would escape both the work and the output caps. The tables also come from one pinned Unicode release, which every result reports. Normalization, grapheme breaks, scripts and emoji therefore always agree. With no runtime dependencies, `#![forbid(unsafe_code)]` covers all the code that processes input, and nothing else needs auditing. The tables are not trusted on their own. A test regenerates them byte for byte from the checksummed inputs. Separate comparisons check them against ICU4X properties and the `unicode-normalization` crate for the same release. [Unicode inputs and regeneration](../tools/README.md)

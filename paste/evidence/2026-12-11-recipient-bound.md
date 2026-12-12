@@ -44,6 +44,10 @@ With the slave open, both ends share a tty. The master reports the foreground gr
 - Another reader in the same process group, including a replacement program after `exec`, can inherit the paste. An empty queue also gives the writer no indication of whether the reader applied the text.
 - `TCIFLUSH` clears unread keystrokes as well as paste bytes. Hold fresh keys at the writer while the paste is active. If waiting times out, tell the user what was dropped. Bracketed paste still depends on the writer tracking the recipient’s current mode. [Stale mode and interleaving](../docs/model.md#framing-handoff-and-queues)
 
+## Broker used for these results
+
+The published trials used the checksummed broker, which could miss a bracketed-paste mode change split across PTY reads. All 2,880 delivery records show the expected mode at paste time, enabled in the 240 raw-reader trials and disabled in the other 2,640. The records omit the PTY read boundaries and startup mode, and the throughput and handoff timing rows omit the mode. They cannot establish whether the broker missed any toggle. Use the corrected broker for new runs. [Recorded broker](recipient-bound/scripts/broker.py) · [Initial trials](recipient-bound/results/trials.jsonl) · [Additional exit trials](recipient-bound/results/trials-exit-race-60.jsonl) · [Corrected broker](../experiments/recipient-bound/broker.py)
+
 ## Rerun the Bash `head -n1` case
 
 From the repository root on Linux, use Bash, uv and local Python 3.13 or newer. The summary should show 20 attempts, zero later lines and zero errors, with each paste stopped by the foreground group change. A read-wait timeout means the probe failed to establish that the job was ready. [Trial in `trial` in `run_trials.py`](recipient-bound/scripts/run_trials.py) · [Evidence checksums](recipient-bound/SHA256SUMS)
@@ -55,7 +59,9 @@ From the repository root on Linux, use Bash, uv and local Python 3.13 or newer. 
     scratch=$(mktemp -d "$PWD/target/recipient-bound.XXXXXX")
     trap 'rm -rf -- "$scratch"' EXIT
     export TMPDIR="$scratch"
-    scripts=paste/evidence/recipient-bound/scripts
+    cp -R paste/evidence/recipient-bound/scripts "$scratch/scripts"
+    scripts="$scratch/scripts"
+    cp paste/experiments/recipient-bound/broker.py "$scripts/broker.py"
     run_python=(uv run --offline --no-cache --no-project --python '>=3.13' python -I -B)
     "${run_python[@]}" "$scripts/run_trials.py" --shells bash --cases head-n1 \
         --modes gated+proc --runs 20 --jobs 4 --out "$scratch/trials.jsonl"

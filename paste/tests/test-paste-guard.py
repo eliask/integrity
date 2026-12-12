@@ -57,6 +57,10 @@ class Invalid(Exception):
     """A run whose result cannot count."""
 
 
+class MissedDrain(Invalid):
+    """The observer could not deliver a second write within the active drain window."""
+
+
 class Failure(Exception):
     """A check that did not hold."""
 
@@ -113,6 +117,8 @@ class Session:
             path.chmod(0o755)
 
         self.pid, self.fd = pty.fork()
+        # forkpty makes the child the leader of its session and process group.
+        self.pgrp = self.pid
         if self.pid == 0:
             try:
                 for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP):
@@ -184,20 +190,41 @@ class Session:
         except OSError:
             return None, None
 
-    def wait_foreground(self, name, timeout=5.0, flags_off=0):
-        """Wait for a command by name, or for the shell itself when name is None."""
-        deadline = time.monotonic() + timeout
-        while True:
-            pgrp, command = self.foreground()
-            foreground = pgrp == self.pid if name is None else command == name
-            if foreground and not termios.tcgetattr(self.fd)[3] & flags_off:
-                return
-            if time.monotonic() > deadline:
-                raise Invalid(f"{name or 'shell'} did not reach the foreground with the expected terminal settings")
+    def terminal_state(self, started):
+        pgrp = os.tcgetpgrp(self.fd)
+        iflag, oflag, cflag, lflag = termios.tcgetattr(self.fd)[:4]
+        return (f"foreground group {pgrp}, shell PID {self.pid}, shell group {self.pgrp}, "
+                f"terminal flags iflag={iflag:#x} oflag={oflag:#x} cflag={cflag:#x} lflag={lflag:#x}, "
+                f"elapsed {time.monotonic() - started:.3f} s")
+
+    def wait_foreground(self, name, timeout=5.0, flags_off=0, *, interrupted=None):
+        """Wait for a foreground job by name, or for the main shell when name is None.
+
+        When observing the drain after an interrupt, stop at the returning prompt.
+        """
+        started = time.monotonic() if interrupted is None else interrupted
+        while time.monotonic() - started <= timeout:
+            if interrupted is not None and PROMPT in self.output:
+                break
+            pgrp = os.tcgetpgrp(self.fd)
+            try:
+                # For Bash the drain subshell leads a separate foreground job. Skip
+                # the name lookup at the main prompt, where Readline can clear ICANON.
+                foreground = (pgrp == self.pgrp if name is None else
+                              pgrp > 0 and pgrp != self.pgrp and command_name(pgrp) == name)
+            except OSError:
+                foreground = False  # the job exited during the lookup
+            if (foreground and not termios.tcgetattr(self.fd)[3] & flags_off
+                    and os.tcgetpgrp(self.fd) == pgrp):
+                return pgrp
             self._read(0.001)
+        state = self.terminal_state(started)
+        if interrupted is not None:
+            raise MissedDrain(f"missed the active drain window: {state}")
+        raise Invalid(f"{name or 'shell'} did not reach the foreground: {state}")
 
     def shell_in_foreground(self):
-        return self.foreground()[0] == self.pid
+        return self.foreground()[0] == self.pgrp
 
     def wait_exit(self, timeout=5.0):
         """Read until the shell closes the terminal, then reap it."""
@@ -509,48 +536,98 @@ def check_queued(args, command, keys, kept, rc=()):
     require(read == kept, "the queued input was " + ("discarded" if kept else "read"))
 
 
-def check_drain(args, sustained=False):
-    """Check byte counts and terminal restoration after quiet or sustained input."""
-    snapshot = "snapshot() { printf 'tty-settings %s\\n' \"$(stty -g)\"; }"
-    hook = "PROMPT_COMMAND=(snapshot)" if args.shell == "bash" else "precmd_functions=(snapshot)"
-    rc = ["stty noflsh ixoff erase '^H' min 6 time 3", snapshot, hook, *sourced(args.guard)]
-    with session(args, rc) as shell:
+@contextmanager
+def interruptible_sleep(args, rc=()):
+    with session(args, ["stty noflsh", *rc, *sourced(args.guard)]) as shell:
         before = shell.prompt()
         # The reader stays alive without consuming stdin until the terminal interrupts it.
         shell.send(b"sleep 30")
         shell.wait_foreground("sleep")
-        interrupted = time.monotonic()
-        os.write(shell.fd, b"\x03\xf0\x9f\x92")
-        if args.shell == "bash":
-            # The Bash drain runs in a foreground subshell that ignores signals.
-            shell.wait_foreground(Path(args.executable).name, flags_off=termios.ICANON)
-        else:
-            shell.wait_foreground(None, flags_off=termios.ICANON | termios.ISIG)
-        if sustained:
-            deadline = time.monotonic() + 4
-            while PROMPT not in shell.output and time.monotonic() < deadline:
-                os.write(shell.fd, b" ")
-                shell._read(0.01)
-            require(PROMPT in shell.output, "the drain did not stop while input continued")
-            require(time.monotonic() - interrupted >= 1.8, "the drain stopped too early")
-        else:
-            tail = b"\xff\xfe\0\r" + SECOND + b"\r"
-            os.write(shell.fd, tail)
+        yield shell, before
+
+
+def check_drain(args):
+    """Check exact byte discard and terminal restoration with one PTY write."""
+    snapshot = "snapshot() { printf 'tty-settings %s\\n' \"$(stty -g)\"; }"
+    hook = "PROMPT_COMMAND=(snapshot)" if args.shell == "bash" else "precmd_functions=(snapshot)"
+    rc = ["stty ixoff erase '^H' min 6 time 3", snapshot, hook]
+    with interruptible_sleep(args, rc) as (shell, before):
+        started = time.monotonic()
+        data = b"\xf0\x9f\x92\xff\xfe\0\r" + SECOND + b"\r"
+        os.write(shell.fd, b"\x03" + data)
         output = shell.prompt()
         shell.send(PROBE)
         output += shell.read_through(SYNC)
-        require(not ran(output), "a line from the second write ran")
-        if sustained:
-            notice = rb"paste-guard: discarded [1-9][0-9]* bytes of terminal input \(2-second limit reached\)"
-            require(len(re.findall(notice, output)) == 1, f"expected one time-limit notice: {output!r}")
-        else:
-            count = f"paste-guard: discarded {3 + len(tail)} bytes".encode()
-            require(count in output, f"expected {count!r}: {output!r}")
+        state = shell.terminal_state(started)
+        require(not ran(output), f"a queued line ran: {state}")
+        count = f"paste-guard: discarded {len(data)} bytes of terminal input".encode()
+        require(count in output, f"expected {count!r}: {output!r}; {state}")
         settings = rb"tty-settings ([^\r\n]+)"
         saved = [without_state_bits(s) for s in re.findall(settings, before)]
         after = [without_state_bits(s) for s in re.findall(settings, output)]
         require(len(saved) == 1 and after == saved,
-                f"terminal settings changed: {before!r} -> {output!r}")
+                f"terminal settings changed: {before!r} -> {output!r}; {state}")
+
+
+def drain_trial(args, sustained=False, observer_delay=0):
+    """Deliver a second write only after observing the active drain."""
+    with interruptible_sleep(args) as (shell, _):
+        interrupted = time.monotonic()
+        os.write(shell.fd, b"\x03\xf0\x9f\x92")
+        if observer_delay:
+            time.sleep(observer_delay)
+        if args.shell == "bash":
+            name, flags_off = Path(args.executable).name, termios.ICANON
+        else:
+            # zsh drains in the main shell with canonical input and signals off.
+            name, flags_off = None, termios.ICANON | termios.ISIG
+        pgrp = shell.wait_foreground(name, flags_off=flags_off, interrupted=interrupted)
+        tail = b" " if sustained else b"\xff\xfe\0\r" + SECOND + b"\r"
+        os.write(shell.fd, tail)
+        # Recheck after the write in case the drain handed the terminal back
+        # between the observation and the write.
+        if (os.tcgetpgrp(shell.fd) != pgrp
+                or termios.tcgetattr(shell.fd)[3] & flags_off):
+            raise MissedDrain(f"drain ended around the second write: {shell.terminal_state(interrupted)}")
+        observed = shell.terminal_state(interrupted)
+        if sustained:
+            deadline = interrupted + 4
+            while PROMPT not in shell.output and time.monotonic() < deadline:
+                os.write(shell.fd, b" ")
+                shell._read(0.01)
+            state = shell.terminal_state(interrupted)
+            require(PROMPT in shell.output, f"the drain did not stop while input continued: {state}")
+            require(time.monotonic() - interrupted >= 1.8, f"the drain stopped too early: {state}")
+        output = shell.prompt()
+        if sustained:
+            notice = rb"paste-guard: discarded [1-9][0-9]* bytes of terminal input \(2-second limit reached\)"
+            require(len(re.findall(notice, output)) == 1, f"expected one time-limit notice: {output!r}; {state}")
+        else:
+            shell.send(PROBE)
+            output += shell.read_through(SYNC)
+            require(not ran(output), f"a line from the second write ran; after the write: {observed}")
+        return observed
+
+
+def check_split_drain(args, sustained=False):
+    attempts = 3
+    for attempt in range(1, attempts + 1):
+        try:
+            drain_trial(args, sustained)
+            return
+        except MissedDrain as error:
+            if attempt == attempts:
+                raise
+            print(f"      invalid drain trial {attempt}/{attempts}: {error}")
+
+
+def check_delayed_drain(args):
+    try:
+        observed = drain_trial(args, observer_delay=0.2)
+    except MissedDrain as error:
+        print(f"      expected invalid trial: {error}")
+        return
+    raise Failure(f"the 200 ms observer delay did not miss the drain window: {observed}")
 
 
 # The kernel sets these local-mode bits to record pending work, not as settings.
@@ -629,8 +706,12 @@ def check_plan(args):
     plan += [
         ("the drain discarded malformed UTF-8 and NUL and restored the terminal settings",
          lambda: check_drain(args)),
-        ("with sustained input, the drain stopped, reported its time limit and restored the terminal settings",
-         lambda: check_drain(args, sustained=True)),
+        ("a second write during the drain did not run a line",
+         lambda: check_split_drain(args)),
+        ("a 200 ms observer delay made the split-write trial invalid",
+         lambda: check_delayed_drain(args)),
+        ("with sustained input, the drain stopped and reported its time limit",
+         lambda: check_split_drain(args, sustained=True)),
         ("lines queued after cat ends at ^D with status 0 were read",
          lambda: check_queued(args, b"cat > /dev/null", EOF, kept=True)),
         ("lines queued after status 1 were read",
@@ -648,6 +729,9 @@ def run_checks(args):
         try:
             run()
             print(f"ok    {description}")
+        except MissedDrain as error:
+            failed += 1
+            print(f"INVALID  {description}: {error}")
         except (Failure, Invalid, OSError) as error:
             failed += 1
             print(f"FAIL  {description}: {error}")

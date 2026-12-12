@@ -79,8 +79,8 @@ next = "[Follow Zellij issue #6114][zellij-6114]"
 [[reports]]
 page = "tmux.md"
 component = "tmux"
-status = "[tmux 3.7][tmux-37] escapes controls in stored buffers. Outer-terminal pastes still pass them through."
-next = "[Follow tmux issue #6003][tmux-6003]"
+status = "The proposal to treat outer-terminal bracketed pastes as text and keep their original target is open and unmerged."
+next = "[Review tmux PR #6006][tmux-6006]"
 
 [[reports]]
 page = "readline-bash.md"
