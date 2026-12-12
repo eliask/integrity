@@ -1,4 +1,4 @@
-"""Generate the inspection, segmentation and emoji tables from pinned inputs."""
+"""Generate the inspection, repertoire, segmentation and emoji tables."""
 
 from array import array
 from pathlib import Path
@@ -59,14 +59,11 @@ def unicode_ranges(data):
         yield start, value, name, category, fields
 
 
-def scalar_tables(data, out, unicode_data):
+def scalar_tables(data, out, unicode_data, names):
     masks = array("H", [CLASSES["Cn"]]) * LIMIT
-    names = {}
-    for start, end, name, category, fields in unicode_data:
+    for start, end, _, category, _ in unicode_data:
         for scalar in range(start, end + 1):
             masks[scalar] = CLASSES.get(category, 0)
-        if not name.startswith("<") or fields[7]:
-            names[end] = fields[7] or name if name.startswith("<") else name
     for filename in ("PropList.txt", "DerivedCoreProperties.txt"):
         for field, prop, *_ in rows(data, filename):
             if prop in PROPERTIES:
@@ -85,9 +82,33 @@ def scalar_tables(data, out, unicode_data):
     table(out, "SCALAR_CLASSES", "(u32, u32, u16)", (
         f"(0x{start:X}, 0x{end:X}, {mask})" for start, end, mask in contiguous(masks)
     ))
-    table(out, "SCALAR_NAMES", "(u32, &str)", (
-        f'(0x{cp:X}, "{name}")' for cp, name in names.items()
+    scalar_names(out, (
+        (cp, name) for cp, name in names
         if masks[cp] or cp in (0x2010, 0x2011)  # hyphen-variants@1 findings
+    ))
+
+
+def scalar_names(out, names):
+    table(out, "SCALAR_NAMES", "(u32, &str)", (
+        f'(0x{cp:X}, "{name}")' for cp, name in names
+    ))
+
+
+def inspector_names(out, unicode_data, names):
+    scalar_names(out, names)
+    name_prefixes = []
+    # Unicode 18, section 4.8, Table 4-8 gives the names omitted from UnicodeData.txt.
+    for start, end, name, _, _ in unicode_data:
+        if name.startswith("<CJK Ideograph"):
+            name_prefixes.append((start, end, "CJK UNIFIED IDEOGRAPH-"))
+        elif name.startswith("<Tangut Ideograph"):
+            name_prefixes.append((start, end, "TANGUT IDEOGRAPH-"))
+        elif name == "<Jurchen Character, Last>":
+            name_prefixes.append((start, end, "JURCHEN CHARACTER-"))
+        elif name == "<Seal Character, Last>":
+            name_prefixes.append((start, end, "SMALL SEAL CHARACTER-"))
+    table(out, "SCALAR_NAME_PREFIXES", "(u32, u32, &str)", (
+        f'(0x{start:X}, 0x{end:X}, "{prefix}")' for start, end, prefix in name_prefixes
     ))
 
 
@@ -129,6 +150,79 @@ def check_tables(data, out, unicode_data):
             (*span(field), value) for field, value in rows(data, "DerivedJoiningType.txt")
         )
     ))
+
+
+def repertoire_tables(data, out, unicode_data):
+    latin = bytearray(LIMIT)
+    inherited_or_common = bytearray(LIMIT)
+    latin_extensions = {}
+    for field, script in rows(data, "Scripts.txt"):
+        start, end = span(field)
+        if script == "Latin":
+            latin[start:end + 1] = b"\1" * (end + 1 - start)
+        elif script in ("Common", "Inherited"):
+            inherited_or_common[start:end + 1] = b"\1" * (end + 1 - start)
+    for field, scripts in rows(data, "ScriptExtensions.txt"):
+        start, end = span(field)
+        for cp in range(start, end + 1):
+            latin_extensions[cp] = "Latn" in scripts.split()
+    ignored = set()
+    for field, prop, *_ in rows(data, "DerivedCoreProperties.txt"):
+        if prop == "Default_Ignorable_Code_Point":
+            start, end = span(field)
+            ignored.update(range(start, end + 1))
+
+    marks = bytearray(LIMIT)
+    letters = bytearray(LIMIT)
+    combining = {}
+    canonical = {}
+    excluded = {"<font>", "<super>", "<sub>", "<circle>", "<square>", "<wide>", "<narrow>"}
+    for start, end, _, category, fields in unicode_data:
+        mapping = fields[2].split()
+        if fields[0] != "0":
+            combining[end] = int(fields[0])
+        if mapping and not mapping[0].startswith("<"):
+            canonical[end] = tuple(int(cp, 16) for cp in mapping)
+        if category.startswith("M"):
+            marks[start:end + 1] = b"\1" * (end + 1 - start)
+        if category.startswith("L") and (not mapping or mapping[0] not in excluded
+                                         or end in (0xAA, 0xBA)):
+            for cp in range(start, end + 1):
+                letters[cp] = latin[cp] and cp not in ignored
+
+    def decompose(cp):
+        if cp not in canonical:
+            yield cp
+        else:
+            for part in canonical[cp]:
+                yield from decompose(part)
+
+    spellings = set()
+    for cp in canonical:
+        if not letters[cp]:
+            continue
+        base, *run = decompose(cp)
+        if run and letters[base] and all(
+            marks[mark] and mark not in ignored
+            and latin_extensions.get(mark, latin[mark] or inherited_or_common[mark])
+            for mark in run
+        ):
+            # Canonical ordering is stable and a class-zero mark starts a new run.
+            start = 0
+            for end in range(len(run) + 1):
+                if end == len(run) or combining.get(run[end], 0) == 0:
+                    run[start:end] = sorted(run[start:end], key=lambda mark: combining[mark])
+                    start = end + 1
+            spellings.add((base, *run))
+
+    for name, values in (("REPERTOIRE_MARKS", marks), ("LATIN_LETTERS", letters)):
+        table(out, name, "(u32, u32, bool)", (
+            f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(values)
+        ))
+    table(out, "LATIN_MARKED", "&str", (
+        '"' + "".join(f"\\u{{{cp:x}}}" for cp in spelling) + '"' for spelling in sorted(spellings)
+    ))
+    out.write(f"\npub(super) const LATIN_MAX_MARKED_SCALARS: usize = {max(map(len, spellings))};\n")
 
 
 def annex_c(data):
@@ -197,12 +291,21 @@ def table(out, name, type_, values):
     out.write("];\n")
 
 
-def generate(data, out):
-    out.write("// Generated by tools/generate_properties.py.\n\n")
+def generate(data, out, inspector_out):
+    for output in (out, inspector_out):
+        output.write("// Generated by tools/generate_properties.py.\n")
+    out.write("\n")
     out.write("use crate::{DecompositionTag, checks::JoiningType};\n\n")
     unicode_data = list(unicode_ranges(data))
-    scalar_tables(data, out, unicode_data)
+    names = [
+        (end, fields[7] if name.startswith("<") else name)
+        for _, end, name, _, fields in unicode_data
+        if not name.startswith("<") or fields[7]
+    ]
+    scalar_tables(data, out, unicode_data, names)
+    inspector_names(inspector_out, unicode_data, names)
     check_tables(data, out, unicode_data)
+    repertoire_tables(data, out, unicode_data)
     property_table(out, "GRAPHEME_BREAK", [
         (*span(field), prop) for field, prop, *_ in rows(data, "GraphemeBreakProperty.txt")
     ], ("CR", "LF", "Control", "L", "V", "LV", "LVT", "T", "Extend", "ZWJ",
@@ -223,6 +326,9 @@ def generate(data, out):
 
 
 if __name__ == "__main__":
-    data, output = map(Path, sys.argv[1:])
-    with output.open("w", encoding="utf-8", newline="\n") as out:
-        generate(data, out)
+    data, properties, names = map(Path, sys.argv[1:])
+    with (
+        properties.open("w", encoding="utf-8", newline="\n") as out,
+        names.open("w", encoding="utf-8", newline="\n") as inspector_out,
+    ):
+        generate(data, out, inspector_out)

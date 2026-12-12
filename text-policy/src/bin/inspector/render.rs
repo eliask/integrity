@@ -8,7 +8,7 @@ use text_policy::{
     SourceText, Unit, Utf8, Verdict, escape,
 };
 
-use super::{Args, Check, Detail, Status, Target, hn, repaired_warning, terminal};
+use super::{Args, Check, Detail, Status, Target, hn, names, repaired_warning, terminal};
 
 pub(super) struct Output {
     bytes: Vec<u8>,
@@ -171,6 +171,7 @@ pub(super) enum Decision<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum Reason<'a> {
     Rule(&'a str),
+    TargetCharacter(&'a str, Kind),
     Refusal(&'a Refusal),
 }
 
@@ -178,7 +179,21 @@ impl fmt::Display for Reason<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Rule(id) => out.write_str(id),
-            Self::Refusal(reason) => write!(out, "{reason}"),
+            Self::TargetCharacter(id, kind) => {
+                out.write_str(id)?;
+                if let Some(scalar) = kind.scalar() {
+                    write!(
+                        out,
+                        " matched {} (U+{:04X})",
+                        names::name(scalar),
+                        u32::from(scalar)
+                    )?;
+                }
+                Ok(())
+            }
+            Self::Refusal(reason) => {
+                reason.fmt_with_scalar_names(out, |scalar| Some(names::name(scalar)))
+            }
         }
     }
 }
@@ -203,9 +218,11 @@ impl<'a> Decision<'a> {
     }
 
     pub(super) fn target(check: &'a Check) -> Option<Self> {
-        let (rule, span) = check.deciding.as_ref()?;
+        let (rule, span, character) = check.deciding.as_ref()?;
         Some(Self::Reason(
-            Reason::Rule(rule),
+            character.map_or(Reason::Rule(rule), |kind| {
+                Reason::TargetCharacter(rule, kind)
+            }),
             Some((SourceText::Input, span.as_slice())),
         ))
     }
@@ -216,6 +233,17 @@ impl<'a> Decision<'a> {
                 Reason::Refusal(Refusal::Rule { rule, .. } | Refusal::RepairConflict { rule, .. }),
                 location,
             ) => Self::Reason(Reason::Rule(rule.id()), location),
+            Self::Reason(Reason::TargetCharacter(rule, _), location) => {
+                Self::Reason(Reason::Rule(rule), location)
+            }
+            Self::Reason(
+                Reason::Refusal(Refusal::DestinationText {
+                    reason: rule,
+                    scalar: Some(_),
+                    ..
+                }),
+                location,
+            ) => Self::Reason(Reason::Rule(rule), location),
             _ => self,
         }
     }
@@ -811,6 +839,17 @@ pub(super) fn scan(
                     }
                 }
                 write!(out, "]")?;
+                if let Some((profile, _)) = profile {
+                    let mut packs = profile.packs().peekable();
+                    if packs.peek().is_some() {
+                        write!(out, ",\"packs\":[")?;
+                        for (i, id) in packs.enumerate() {
+                            comma(out, i)?;
+                            json_string(out, id)?;
+                        }
+                        write!(out, "]")?;
+                    }
+                }
                 write!(
                     out,
                     ",\"omitted_findings\":{},\"findings\":[",
@@ -831,21 +870,22 @@ pub(super) fn scan(
                         write!(out, "null")?;
                     }
                     write!(out, ",\"name\":")?;
-                    json_string(out, finding.kind.name())?;
-                    if let Kind::Scalar { scalar, classes } = finding.kind {
-                        write!(out, ",\"scalar\":{},\"classes\":[", u32::from(scalar))?;
+                    if let Some(scalar) = finding.kind.scalar() {
+                        json_string(out, &names::name(scalar))?;
+                        write!(out, ",\"scalar\":{}", u32::from(scalar))?;
+                    } else {
+                        json_string(out, finding.kind.name())?;
+                    }
+                    if let Kind::Scalar { classes, .. } = finding.kind {
+                        write!(out, ",\"classes\":[")?;
                         for (i, class) in classes.iter().enumerate() {
                             comma(out, i)?;
                             json_string(out, class.name())?;
                         }
                         write!(out, "]")?;
                     }
-                    if let Kind::StyledCompatibility { scalar, tag } = finding.kind {
-                        write!(
-                            out,
-                            ",\"scalar\":{},\"decomposition_tag\":",
-                            u32::from(scalar)
-                        )?;
+                    if let Kind::StyledCompatibility { tag, .. } = finding.kind {
+                        write!(out, ",\"decomposition_tag\":")?;
                         json_string(out, tag.name())?;
                     }
                     write!(out, "}}")?;
@@ -1008,22 +1048,23 @@ fn human_scan_details(
     for finding in selected {
         write!(out, "  ")?;
         field_bytes(out, finding.text)?;
-        write!(
-            out,
-            " {}..{}  {}",
-            finding.source.start,
-            finding.source.end,
-            finding.kind.name()
-        )?;
-        if let Kind::Scalar { scalar, classes } = finding.kind {
-            write!(out, " (U+{:04X}", u32::from(scalar))?;
-            for class in classes.iter() {
-                write!(out, ", {}", class.name())?;
+        write!(out, " {}..{}  ", finding.source.start, finding.source.end)?;
+        if let Some(scalar) = finding.kind.scalar() {
+            write!(out, "{} (U+{:04X}", names::name(scalar), u32::from(scalar))?;
+            if let Kind::Scalar { classes, .. } = finding.kind {
+                for class in classes.iter() {
+                    write!(out, ", {}", class.name())?;
+                }
+            }
+            if let Kind::StyledCompatibility { tag, .. } = finding.kind {
+                write!(out, ", {}", tag.name())?;
+            }
+            if matches!(finding.kind, Kind::XInvalidCharacter { .. }) {
+                write!(out, ", {}", finding.kind.name())?;
             }
             write!(out, ")")?;
-        }
-        if let Kind::StyledCompatibility { scalar, tag } = finding.kind {
-            write!(out, " (U+{:04X}, {})", u32::from(scalar), tag.name())?;
+        } else {
+            write!(out, "{}", finding.kind.name())?;
         }
         if let Some(rule) = finding.rule {
             write!(out, " ({})", rule.id())?;

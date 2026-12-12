@@ -2,7 +2,7 @@
 
 use super::*;
 
-const PRECEDENCE: [Rule; 18] = [
+const PRECEDENCE: [Rule; 19] = [
     Rule::TagPayloads,
     Rule::Emoji,
     Rule::BidiControls,
@@ -21,6 +21,7 @@ const PRECEDENCE: [Rule; 18] = [
     Rule::LineEndWhitespace,
     Rule::OuterWhitespace,
     Rule::RepeatedSpaces,
+    Rule::Repertoire,
 ];
 
 const LINE_BREAKS: &[char] = &[
@@ -107,12 +108,28 @@ fn matches(rule: Rule, input: &str) -> Vec<(Range<usize>, Kind)> {
         | Rule::NonNfc
         | Rule::Cr
         | Rule::LineBreaks => super::matches(rule, input),
+        Rule::Repertoire => panic!("repertoire requires packs"),
     }
 }
 
 pub(super) struct ReferenceField {
     pub(super) candidate: String,
     boundaries: Vec<Option<usize>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct FieldRefusal {
+    pub(super) reason: Refusal,
+    pub(super) source: Option<Range<usize>>,
+}
+
+impl From<Refusal> for FieldRefusal {
+    fn from(reason: Refusal) -> Self {
+        Self {
+            reason,
+            source: None,
+        }
+    }
 }
 
 impl ReferenceField {
@@ -154,26 +171,32 @@ impl ReferenceField {
                 | Rule::PrivateUse
                 | Rule::Unassigned
                 | Rule::LineBreaks
-                | Rule::RepeatedSpaces => panic!("unexpected repair: {rule:?}"),
+                | Rule::RepeatedSpaces
+                | Rule::Repertoire => panic!("unexpected repair: {rule:?}"),
             };
             unchanged.push((original_end..span.start, revised_end));
             revised_end += span.start - original_end + replacement.len();
             original_end = span.end;
-            let old = &input[span.clone()];
-            // Keep byte coordinates inside equal scalar edges of a replacement.
-            let prefix: usize = old
-                .chars()
-                .zip(replacement.chars())
-                .take_while(|(a, b)| a == b)
-                .map(|(c, _)| c.len_utf8())
-                .sum();
-            let suffix: usize = old[prefix..]
-                .chars()
-                .rev()
-                .zip(replacement[prefix..].chars().rev())
-                .take_while(|(a, b)| a == b)
-                .map(|(c, _)| c.len_utf8())
-                .sum();
+            let (prefix, suffix) = if rule == Rule::NonNfc {
+                let old = &input[span.clone()];
+                // NFC keeps the byte coordinates of unchanged scalar edges.
+                let prefix = old
+                    .chars()
+                    .zip(replacement.chars())
+                    .take_while(|(a, b)| a == b)
+                    .map(|(c, _)| c.len_utf8())
+                    .sum();
+                let suffix = old[prefix..]
+                    .chars()
+                    .rev()
+                    .zip(replacement[prefix..].chars().rev())
+                    .take_while(|(a, b)| a == b)
+                    .map(|(c, _)| c.len_utf8())
+                    .sum();
+                (prefix, suffix)
+            } else {
+                (0, 0)
+            };
             let changed = span.start + prefix..span.end - suffix;
             copy_unchanged(self, end..changed.start, &mut candidate, &mut offsets);
             offsets[changed.start] = Some(candidate.len());
@@ -207,19 +230,43 @@ impl ReferenceField {
         Ok(())
     }
 
-    fn check(&self, selected: Rules, repairs: Rules, text: SourceText) -> Result<(), Refusal> {
+    fn check(
+        &self,
+        selected: Rules,
+        builder: &ProfileBuilder,
+        text: SourceText,
+    ) -> Result<(), FieldRefusal> {
         for rule in PRECEDENCE.into_iter().filter(|&rule| selected.has(rule)) {
-            let Some((_, kind)) = matches(rule, &self.candidate).into_iter().next() else {
+            let matches = if rule == Rule::Repertoire {
+                super::repertoire::matches(builder.packs, &self.candidate)
+            } else {
+                matches(rule, &self.candidate)
+            };
+            let Some((span, kind)) = matches.into_iter().next() else {
                 continue;
             };
-            return Err(if repairs.has(rule) {
+            return Err(if builder.repairs.has(rule) {
                 Refusal::RepairConflict {
                     rule,
                     cause: RepairConflictCause::StillMatches,
                     text,
                 }
+                .into()
             } else {
-                Refusal::Rule { rule, text, kind }
+                let start = self
+                    .boundaries
+                    .iter()
+                    .rposition(|at| at.is_some_and(|at| at <= span.start))
+                    .unwrap();
+                let end = self
+                    .boundaries
+                    .iter()
+                    .position(|at| at.is_some_and(|at| at >= span.end))
+                    .unwrap();
+                FieldRefusal {
+                    reason: Refusal::Rule { rule, text, kind },
+                    source: Some(start..end),
+                }
             });
         }
         Ok(())
@@ -320,7 +367,7 @@ pub(super) fn reference_field(
     builder: &ProfileBuilder,
     input: &str,
     text: SourceText,
-) -> Result<(String, String), Refusal> {
+) -> Result<(String, String), FieldRefusal> {
     let (guarded, field) = checked_field(builder, input, text).map_err(|(reason, _)| reason)?;
     Ok((guarded, field.candidate))
 }
@@ -329,9 +376,9 @@ fn checked_field(
     builder: &ProfileBuilder,
     input: &str,
     text: SourceText,
-) -> Result<(String, ReferenceField), (Refusal, Option<String>)> {
-    let mut field = before_nfc(builder, input, text).map_err(|reason| (reason, None))?;
-    if let Err(reason) = field.check(builder.rejects, builder.repairs, text) {
+) -> Result<(String, ReferenceField), (FieldRefusal, Option<String>)> {
+    let mut field = before_nfc(builder, input, text).map_err(|reason| (reason.into(), None))?;
+    if let Err(reason) = field.check(builder.rejects, builder, text) {
         return Err((
             reason,
             (!builder.repairs.has(Rule::NonNfc)).then_some(field.candidate),
@@ -341,13 +388,9 @@ fn checked_field(
     if builder.repairs.has(Rule::NonNfc) {
         field
             .repair(Rule::NonNfc, text)
-            .map_err(|reason| (reason, None))?;
+            .map_err(|reason| (reason.into(), None))?;
     }
-    if let Err(reason) = field.check(
-        Rules(builder.rejects.0 | builder.repairs.0),
-        builder.repairs,
-        text,
-    ) {
+    if let Err(reason) = field.check(Rules(builder.rejects.0 | builder.repairs.0), builder, text) {
         return Err((reason, Some(field.candidate)));
     }
     Ok((guarded, field))
@@ -365,7 +408,10 @@ fn rejected_hyphen_variant_precedes_outer_whitespace() {
     };
     assert_eq!(
         reference_field(&builder, input, SourceText::Input),
-        Err(refusal.clone())
+        Err(FieldRefusal {
+            reason: refusal.clone(),
+            source: Some(1..4),
+        })
     );
     let result = builder.build().unwrap().apply(input, FULL).unwrap();
     assert_eq!(result.verdict, Verdict::Refuse(refusal));
@@ -381,18 +427,27 @@ enum Failure {
 #[derive(Debug, PartialEq, Eq)]
 struct ExpectedReport {
     verdict: Verdict,
+    refusal_source: Option<Range<usize>>,
     text: Option<String>,
     context: Option<OutputContext<'static>>,
 }
 
 impl ExpectedReport {
     fn new(
-        decision: Result<(), Refusal>,
+        decision: Result<(), impl Into<FieldRefusal>>,
         text: Option<String>,
         context: Option<OutputContext<'static>>,
     ) -> Self {
+        let (verdict, refusal_source) = match decision {
+            Ok(()) => (Verdict::Pass, None),
+            Err(refusal) => {
+                let refusal = refusal.into();
+                (Verdict::Refuse(refusal.reason), refusal.source)
+            }
+        };
         Self {
-            verdict: decision.map_or_else(Verdict::Refuse, |()| Verdict::Pass),
+            verdict,
+            refusal_source,
             text,
             context,
         }
@@ -472,6 +527,7 @@ fn reference(
     let Ok(input) = std::str::from_utf8(draft.text) else {
         return Ok(ExpectedReport {
             verdict: Verdict::InvalidUtf8,
+            refusal_source: None,
             text: None,
             context: None,
         });
@@ -513,7 +569,9 @@ fn reference(
                 let original = &input[span.clone()];
                 let tag = match checked_field(builder, original, SourceText::YouTubeTag(index)) {
                     Ok((_, tag)) => tag.candidate,
-                    Err((reason, _)) => return Ok(ExpectedReport::new(Err(reason), None, None)),
+                    Err((refusal, _)) => {
+                        return Ok(ExpectedReport::new(Err(refusal), None, None));
+                    }
                 };
                 edited |= tag != original;
                 let start = output.len();
@@ -543,7 +601,9 @@ fn reference(
             }
             let body = match checked_field(builder, input, SourceText::Input) {
                 Ok((_, body)) => body,
-                Err((reason, text)) => return Ok(ExpectedReport::new(Err(reason), text, None)),
+                Err((refusal, text)) => {
+                    return Ok(ExpectedReport::new(Err(refusal), text, None));
+                }
             };
             let mapped = check_ordinary_limits(destination, builder, &body.candidate)
                 .and_then(|()| map_facets(ranges, &body));
@@ -559,17 +619,18 @@ fn reference(
         Destination::Mastodon => {
             let (body_decision, body) = match checked_field(builder, input, SourceText::Input) {
                 Ok((_, body)) => (
-                    check_ordinary_limits(destination, builder, &body.candidate),
+                    check_ordinary_limits(destination, builder, &body.candidate)
+                        .map_err(FieldRefusal::from),
                     Some(body.candidate),
                 ),
-                Err((reason, text)) => (Err(reason), text),
+                Err((refusal, text)) => (Err(refusal), text),
             };
             let (warning_decision, candidate_warning) = match warning
                 .map(|text| checked_field(builder, text, SourceText::MastodonWarning))
                 .transpose()
             {
                 Ok(field) => (Ok(()), field.map(|(_, field)| field.candidate)),
-                Err((reason, text)) => (Err(reason), text),
+                Err((refusal, text)) => (Err(refusal), text),
             };
             let decision = body_decision.and(warning_decision).and_then(|()| {
                 check_status(
@@ -577,6 +638,7 @@ fn reference(
                     candidate_warning.as_deref().unwrap_or_default(),
                     quote,
                 )
+                .map_err(FieldRefusal::from)
             });
             ExpectedReport::new(
                 decision,
@@ -609,6 +671,7 @@ fn check_tags(tags: Vec<(String, usize)>) -> Result<(), Refusal> {
             return Err(Refusal::DestinationText {
                 reason: "YouTube drops tags longer than 100 characters and single Latin-1 characters",
                 text: SourceText::YouTubeTag(*index),
+                scalar: None,
             });
         }
     }
@@ -623,6 +686,7 @@ fn check_tags(tags: Vec<(String, usize)>) -> Result<(), Refusal> {
         return Err(Refusal::DestinationText {
             reason: "YouTube drops duplicate tags",
             text: SourceText::YouTubeTag(*index),
+            scalar: None,
         });
     }
     Ok(())
@@ -643,6 +707,7 @@ fn map_facets(
             Err(Refusal::DestinationText {
                 reason,
                 text: SourceText::Input,
+                scalar: None,
             })
         })
         .collect()
@@ -751,6 +816,14 @@ fn compare(
         )
     });
     assert_eq!(result.verdict, expected.verdict, "{draft:?} at {budget:?}");
+    if expected.refusal_source.is_some()
+        && (result.refusal_source.is_some() || result.findings_complete())
+    {
+        assert_eq!(
+            result.refusal_source, expected.refusal_source,
+            "{draft:?} at {budget:?}"
+        );
+    }
     if result.verdict == Verdict::Pass || result.output.is_some() {
         assert_eq!(
             result.output.as_deref(),
@@ -787,6 +860,13 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
         "\u{2003}",
         "é",
         "e\u{301}",
+        "ệ",
+        "e\u{323}\u{302}",
+        "e\u{301}\u{301}",
+        "\u{301}",
+        "\u{1FEF}",
+        "\u{037E}",
+        "а",
         "\u{0958}",
         "😀",
         "\u{202E}",
@@ -843,6 +923,9 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
             }
             if trial % 7 < 3 {
                 builder = builder.reject(Rule::RepeatedSpaces);
+            }
+            if (trial / 5).is_multiple_of(2) {
+                builder = builder.allow(Pack::Latin);
             }
             if trial % 4 == 0 {
                 let unit = Unit::ALL[(trial / 4) % Unit::ALL.len()];
@@ -1452,6 +1535,7 @@ fn bluesky_facet_coordinates_follow_repairs_at_the_output_boundary() {
         expected,
         Ok(ExpectedReport {
             verdict: Verdict::Pass,
+            refusal_source: None,
             text: Some("ésky".to_owned()),
             context: Some(OutputContext::BlueskyFacets(Cow::Owned(vec![2..5]))),
         })
@@ -1665,6 +1749,7 @@ fn round_five_oracle_compares_repaired_tag_ranges_and_ruby_strip() {
             expected,
             Ok(ExpectedReport {
                 verdict,
+                refusal_source: None,
                 text: Some("ab\ncd".to_owned()),
                 context: Some(OutputContext::YouTubeTagRanges(Cow::Owned(vec![
                     0..2,
@@ -1702,6 +1787,7 @@ fn oracle_requires_repaired_explicit_tag_ranges_for_a_refused_candidate() {
         expected,
         Ok(ExpectedReport {
             verdict: Verdict::Refuse(Refusal::Limits),
+            refusal_source: None,
             text: Some("abcd".to_owned()),
             context: Some(OutputContext::YouTubeTagRanges(Cow::Owned(vec![
                 0..2,
@@ -1764,20 +1850,37 @@ fn round_six_decisions_survive_exhaustion_inside_checks() {
 }
 
 #[test]
-fn layout_refusals_decide_before_the_rest_of_a_run_is_read() {
+fn run_refusals_decide_before_the_rest_of_the_run_is_read() {
     let tail = " ".repeat(1000);
-    for (rule, input, limit, kind) in [
+    let marks = "\u{0301}".repeat(1000);
+    for (rule, packs, input, limit, kind) in [
         (
             Rule::OuterWhitespace,
+            PackSet::default(),
             format!("{tail}a"),
             1,
             Kind::OuterWhitespace,
         ),
         (
             Rule::RepeatedSpaces,
+            PackSet::default(),
             format!("a{tail}b"),
             3,
             Kind::RepeatedSpaces,
+        ),
+        (
+            Rule::Repertoire,
+            Pack::Latin.into(),
+            format!("{marks}a"),
+            1,
+            Kind::InvalidMarkSequence,
+        ),
+        (
+            Rule::Repertoire,
+            Pack::Latin.into(),
+            format!("a{marks}b"),
+            4,
+            Kind::InvalidMarkSequence,
         ),
     ] {
         let mut work = Work::new(limit);
@@ -1785,6 +1888,7 @@ fn layout_refusals_decide_before_the_rest_of_a_run_is_read() {
         let result = check_candidate(
             rule.into(),
             Rules::default(),
+            packs,
             &input,
             &Default::default(),
             &mut findings,

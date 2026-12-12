@@ -159,7 +159,7 @@ pub(super) fn apply(
     };
     match rule {
         Rule::Cr => scan::line_breaks(input, true, work, |span, kind, work| {
-            if kind != Kind::HardBreak {
+            if !matches!(kind, Kind::HardBreak { .. }) {
                 rewrite.replace(span, ['\n'], 1, work)?;
             }
             Ok(())

@@ -639,9 +639,10 @@ fn check_text(
             let mut nonblank = false;
             for (at, c) in text.char_indices() {
                 if matches!(c, '\r' | '\n') {
-                    return Ok(Some(refused(
+                    return Ok(Some(refused_character(
                         "GitHub issue titles must be on one line",
-                        at..at + 1,
+                        at,
+                        c,
                     )));
                 }
                 nonblank |= !c.is_whitespace();
@@ -682,6 +683,7 @@ struct TextRefusal {
     reason: &'static str,
     text: SourceText,
     source: Range<usize>,
+    scalar: Option<char>,
 }
 
 impl TextRefusal {
@@ -689,6 +691,7 @@ impl TextRefusal {
         if work.refuse(Refusal::DestinationText {
             reason: self.reason,
             text: self.text,
+            scalar: self.scalar,
         }) {
             work.refusal_source = Some(rewrite::original_span(self.source, maps, work)?);
         }
@@ -701,6 +704,14 @@ fn refused(reason: &'static str, source: Range<usize>) -> TextRefusal {
         reason,
         text: SourceText::Input,
         source,
+        scalar: None,
+    }
+}
+
+fn refused_character(reason: &'static str, at: usize, scalar: char) -> TextRefusal {
+    TextRefusal {
+        scalar: Some(scalar),
+        ..refused(reason, at..at + scalar.len_utf8())
     }
 }
 
@@ -711,7 +722,7 @@ fn character(
 ) -> Option<TextRefusal> {
     text.char_indices()
         .find(|&(_, c)| predicate(c))
-        .map(|(at, c)| refused(reason, at..at + c.len_utf8()))
+        .map(|(at, c)| refused_character(reason, at, c))
 }
 
 fn blank(text: &str) -> Option<TextRefusal> {
@@ -784,7 +795,7 @@ fn check_zulip(
             scalar == '\0'
         };
         if forbidden {
-            pending.get_or_insert(pos..pos + scalar.len_utf8());
+            pending.get_or_insert((pos, scalar));
         }
         if !edge {
             // Cutting before this scalar trims the intervening whitespace.
@@ -808,14 +819,15 @@ fn check_zulip(
         result.destination_length = Some((length, 0));
         return Ok(None);
     }
-    let failure = invalid.map(|source| {
-        refused(
+    let failure = invalid.map(|(at, scalar)| {
+        refused_character(
             if topic {
                 "Zulip topics cannot contain controls or Unicode noncharacters"
             } else {
                 "Zulip messages cannot contain U+0000"
             },
-            source,
+            at,
+            scalar,
         )
     });
     if failure.is_none() && trimmed_total > max {
@@ -1014,6 +1026,7 @@ impl Tag<'_> {
             reason,
             text: SourceText::YouTubeTag(self.index),
             source: 0..self.original.len(),
+            scalar: None,
         }
     }
 }
@@ -1211,9 +1224,10 @@ fn wiki_title(text: &str) -> Option<TextRefusal> {
                 | '}'
                 | '#'
         ) {
-            return Some(refused(
+            return Some(refused_character(
                 "this character is forbidden in a MediaWiki local page name",
-                at..at + scalar.len_utf8(),
+                at,
+                scalar,
             ));
         }
         match scalar {
@@ -1251,7 +1265,11 @@ fn wiki_title(text: &str) -> Option<TextRefusal> {
         return Some(refused("a local page name cannot be empty", 0..0));
     }
     if text.starts_with(':') {
-        return Some(refused("a local page name cannot start with a colon", 0..1));
+        return Some(refused_character(
+            "a local page name cannot start with a colon",
+            0,
+            ':',
+        ));
     }
     if relative.is_none() && matches!(text.get(part_start..), Some("." | "..")) {
         relative = Some(part_start..text.len());

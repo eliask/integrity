@@ -1,2 +1,2 @@
-code-bidi: refused (bidi_control at source bytes 2..5)
+code-bidi: refused (bidi_control matched RIGHT-TO-LEFT OVERRIDE (U+202E) at source bytes 2..5)
   source bytes 2..5  Escape literal U+202E RIGHT-TO-LEFT OVERRIDE.

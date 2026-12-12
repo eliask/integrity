@@ -100,7 +100,10 @@ fn visit_segment(
     visit(start, segment, &nfc, bytes, work)
 }
 
-fn nfc_scalars(input: &str, work: &mut Work) -> Result<Vec<char>, Error> {
+pub(super) fn ordered_decomposition(
+    input: &str,
+    work: &mut Work,
+) -> Result<Vec<(u8, usize, char)>, Error> {
     let mut decomposed = Vec::new();
     let mut chars = input.char_indices();
     while let Some((_, c)) = work.next_char_index(&mut chars)? {
@@ -126,10 +129,14 @@ fn nfc_scalars(input: &str, work: &mut Work) -> Result<Vec<char>, Error> {
         }
     }
 
+    Ok(decomposed)
+}
+
+fn nfc_scalars(input: &str, work: &mut Work) -> Result<Vec<char>, Error> {
     let mut composed = Vec::new();
     let mut starter = None;
     let mut last_class = 0;
-    let mut decomposed = decomposed.into_iter();
+    let mut decomposed = ordered_decomposition(input, work)?.into_iter();
     while !decomposed.as_slice().is_empty() {
         work.charge(1)?;
         let (class, _, ch) = decomposed.next().ok_or(Error::Internal)?;
@@ -215,7 +222,8 @@ mod tests {
     fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
         let reject_only: Vec<_> = Rule::ALL
             .into_iter()
-            .filter(|rule| !rule.repairable())
+            // NFC maps U+037E to `;`, so it can change repertoire membership.
+            .filter(|rule| !rule.repairable() && *rule != Rule::Repertoire)
             .collect();
         let selected = Rules::from(reject_only.as_slice());
         let matches = |text: &str| {

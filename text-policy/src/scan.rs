@@ -241,7 +241,7 @@ pub(super) fn rules(
     let line_breaks_rule = selected(Rule::LineBreaks);
     if selected_rules.is_none() || cr.is_some() || line_breaks_rule.is_some() {
         line_breaks(text, closed, work, |span, kind, work| {
-            if let Some(rule) = cr.filter(|_| kind != Kind::HardBreak) {
+            if let Some(rule) = cr.filter(|_| !matches!(kind, Kind::HardBreak { .. })) {
                 emit(Some(span.clone()), kind, Some(rule), work)?;
             }
             if selected_rules.is_none() || line_breaks_rule.is_some() {
@@ -536,7 +536,7 @@ pub(super) fn line_breaks(
                     (at + 1, Kind::Cr)
                 }
             }
-            _ if is_line_break(c) => (at + c.len_utf8(), Kind::HardBreak),
+            _ if is_line_break(c) => (at + c.len_utf8(), Kind::HardBreak { scalar: c }),
             _ => continue,
         };
         visit(at..end, kind, work)?;

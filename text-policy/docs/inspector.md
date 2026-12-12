@@ -27,6 +27,9 @@ For `compare`, use `-` for at most one side. For example, `compare - saved.txt` 
 | Arguments | Result |
 | --- | --- |
 | `FILE` | UTF-8 validity, counts and findings |
+| `--field prose@1 --allow latin@1 FILE` | Check multiline prose and report paste repairs |
+| `--field label@1 --allow latin@1 FILE` | Check a single-line name or title |
+| `--allow latin@1 FILE` | Check the Latin repertoire on its own |
 | `--dest bluesky FILE` | Check a Bluesky post's byte and grapheme limits |
 | `--dest mastodon --content-warning 'Spoilers' FILE` | Check the combined length of a status body and its warning. Add `--mastodon-quote` for quote posts. |
 | `--dest youtube-tags FILE` | Check a list with one tag per LF-delimited line |
@@ -38,7 +41,7 @@ For `compare`, use `-` for at most one side. For example, `compare - saved.txt` 
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
 | `target hn title FILE` | Changes or uncertainties to review before posting a Hacker News title |
 
-Repeat `--reject ID` or `--repair ID` to select rules, with or without a destination. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16` or `graphemes`. Pass a dated ID such as `--dest x-post@2026-12` to keep that preset across upgrades. Run `text-inspect --help` for rule IDs, repair order and destination aliases. [Rules and presets](policies.md)
+Repeat `--reject ID` or `--repair ID` to select rules, with or without a destination. Repeat `--allow PACK` to allow a union of writing-system packs. Field profiles require at least one pack selection and allow length limits. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16` or `graphemes`. Pass a dated ID such as `--dest x-post@2026-12` to keep that preset across upgrades. Run `text-inspect --help` for rule IDs, repair order and destination aliases. [Rules and presets](policies.md)
 
 Added rules check both Mastodon fields and each YouTube tag. A refusal names the content warning or tag when the match is there. Its byte range starts at the beginning of that field.
 
@@ -59,16 +62,16 @@ Add `--json` to write one report object. For raw profile output, use `--write` b
 
 Check the exit code and standard output before parsing. If the report exceeds `--output-bytes`, the inspector keeps the exit code and emits a shorter object with the schema version, operation, status and any exhausted limit. It tries to include the reason, the deciding field and its spans, then any notices about incomplete findings or unavailable detail and limit information. A short rule refusal gives the rule ID in `reason` and can give `spans: null` if only the field fits. A comparison keeps the differing offset when it fits. If even the status object exceeds the cap, read the status on standard error.
 
-Each object has `schema_version` set to `3`, an `operation` such as `inspect`, `profile`, `x-post@2026-12`, `hn/title` or `compare`, and a `status`. Use `operation` to identify the report and `status` to decide which fields to read.
+Each object has `schema_version` set to `3`, an `operation` such as `inspect`, `profile`, `prose@1`, `x-post@2026-12`, `hn/title` or `compare`, and a `status`. Use `operation` to identify the report and `status` to decide which fields to read.
 
 - `incomplete` gives `limit` as `input_bytes`, `work` or `output_bytes`. Inspection, profile and destination reports keep available findings and their `scanned` range, which is empty if no bytes were examined. A comparison gives the `before` and `after` paths. Detailed source strings require a completed operation.
 - `pass`, `invalid_utf8`, `refused`, `attention`, `unknown` and `different` give the operation's decision. `different` gives `first_difference`, the zero-based byte offset. With `--detail`, inspection, profile and destination reports can include `source` for the scanned range, and comparisons can include `before_source` and `after_source`. The report gives `detail_unavailable: true` if the requested text was unexamined or the remaining work could not cover rendering it.
 
 Inspection, profile and destination reports include `scanned` as a half-open byte range in the main input, `counts` or `null`, `findings` and `omitted_findings`. Reports include `findings_complete: false` if processing budgets interrupted the collection of findings. In inspection and profile reports, each finding gives `source` as a half-open byte range relative to its `text`. The text is `input`, `mastodon_warning` or `youtube_tag`. In the last case, `tag_index` is the zero-based tag index. The `rule` field gives the matching rule ID or `null` for an inspection fact. Decode a detailed JSON source string to get the printable source view shown above. [Report fixtures](../tests/fixtures/inspector)
 
-A full report gives the deciding rule or explanation in `reason` even with `--findings 0`. When the decision identifies a source field, `refusal_location` gives its `text` and `spans`, an array of half-open byte ranges or `null` if a range is unavailable. A malformed UTF-8 report points to the first malformed sequence.
+A full report gives the deciding rule or explanation in `reason` even with `--findings 0`. A refusal for a single character includes its Unicode name or category label and code point. When the decision identifies a source field, `refusal_location` gives its `text` and `spans`, an array of half-open byte ranges or `null` if a range is unavailable. A malformed UTF-8 report points to the first malformed sequence.
 
-The `rules` array lists each selected `id` and its `action` (`reject` or `repair`). Each `repairs` entry gives a rule ID and the original location using the same fields as a finding. Each `exceeded_limits` entry gives `unit`, `max`, `over_by` and `last_boundary`, an exclusive byte offset into the candidate or `null` when a fitting prefix is absent. If the candidate was withheld or the work budget ran out during the prefix calculation, the entry includes `fitting_boundary_unavailable: true`. If work stopped after crossing a limit but before its count finished, `unavailable_limit_count` gives the `unit` and `max`. The `youtube-tags` limit gives `fitting_tags` when available, since empty tags can share a byte offset.
+The `rules` array lists each selected `id` and its `action` (`reject` or `repair`). A repertoire report includes `packs` with the selected versioned IDs in sorted order. Each `repairs` entry gives a rule ID and the original location using the same fields as a finding. Each `exceeded_limits` entry gives `unit`, `max`, `over_by` and `last_boundary`, an exclusive byte offset into the candidate or `null` when a fitting prefix is absent. If the candidate was withheld or the work budget ran out during the prefix calculation, the entry includes `fitting_boundary_unavailable: true`. If work stopped after crossing a limit but before its count finished, `unavailable_limit_count` gives the `unit` and `max`. The `youtube-tags` limit gives `fitting_tags` when available, since empty tags can share a byte offset.
 
 Preset reports include the dated `preset` ID and its `destination_assurance`. X, Mastodon, Zulip, Telegram and YouTube tag reports include a `destination_length` with its unit and count when the preset completes a separate measurement. The X count uses unit `x-weighted`. The main candidate's `output_counts` is `null` until candidate counting completes.
 

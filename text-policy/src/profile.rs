@@ -3,15 +3,17 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::{
-    Budget, Completeness, Counts, Error, Kind, Resource, Rule, Scan, SourceText, UNICODE_VERSION,
-    UnknownId, Utf8, Work, append, grapheme, push, scan,
+    Budget, Completeness, Counts, DecompositionTag, Error, Kind, Resource, Rule, Scan, SourceText,
+    UNICODE_VERSION, UnknownId, Utf8, Work, append, grapheme, push, scan,
 };
 
 mod destinations;
+mod repertoire;
 mod rewrite;
 mod x;
 
 use destinations::{Definition, Destination};
+pub use repertoire::{Pack, PackSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -257,13 +259,26 @@ pub enum Refusal {
     DestinationText {
         reason: &'static str,
         text: SourceText,
+        scalar: Option<char>,
     },
 }
 
 impl fmt::Display for Refusal {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.fmt_with_scalar_names(out, |scalar| crate::scalar_name(scalar).map(Cow::Borrowed))
+    }
+}
+
+impl Refusal {
+    /// Format the refusal with names from the caller. Return `None` from `name`
+    /// to display a scalar by code point.
+    pub fn fmt_with_scalar_names(
+        &self,
+        out: &mut fmt::Formatter<'_>,
+        name: impl FnOnce(char) -> Option<Cow<'static, str>>,
+    ) -> fmt::Result {
         match self {
-            Self::Rule { rule, kind, .. } => rule_reason(out, *rule, *kind),
+            Self::Rule { rule, kind, .. } => rule_reason(out, *rule, *kind, name),
             Self::Limits => out.write_str("length limit exceeded"),
             Self::RepairConflict { rule, cause, .. } => {
                 let reason = match cause {
@@ -294,7 +309,8 @@ impl fmt::Display for Refusal {
             }
             Self::EmptyXPost => out.write_str("an X post requires text"),
             Self::InvalidXCharacter { scalar } => {
-                write!(out, "X refuses U+{:04X}", u32::from(*scalar))
+                out.write_str("X refuses ")?;
+                scalar_reason(out, *scalar, None, name)
             }
             Self::DestinationMinimum {
                 length,
@@ -308,24 +324,42 @@ impl fmt::Display for Refusal {
                 };
                 write!(out, "requires {min} or more {unit}, found {actual}")
             }
-            Self::DestinationText { reason, .. } => out.write_str(reason),
+            Self::DestinationText { reason, scalar, .. } => {
+                if let Some(scalar) = scalar {
+                    scalar_reason(out, *scalar, None, name)?;
+                    out.write_str(". ")?;
+                }
+                out.write_str(reason)
+            }
         }
     }
 }
 
-fn rule_reason(out: &mut fmt::Formatter<'_>, rule: Rule, kind: Kind) -> fmt::Result {
-    let reason = match kind {
-        Kind::TagPayload if rule == Rule::Invisibles => {
+fn rule_reason(
+    out: &mut fmt::Formatter<'_>,
+    rule: Rule,
+    kind: Kind,
+    name: impl FnOnce(char) -> Option<Cow<'static, str>>,
+) -> fmt::Result {
+    write!(out, "{} matched ", rule.id())?;
+    if kind == Kind::TagPayload {
+        return out.write_str(if rule == Rule::Invisibles {
             "tag payload outside a valid flag that covers the whole grapheme cluster"
-        }
-        Kind::TagPayload => "tag payload outside a flag or legacy language tag",
-        kind => kind.name(),
-    };
-    write!(out, "{} matched {reason}", rule.id())?;
+        } else {
+            "tag payload outside a flag or legacy language tag"
+        });
+    }
+    if let Some(scalar) = kind.scalar() {
+        let tag = match kind {
+            Kind::StyledCompatibility { tag, .. } => Some(tag),
+            _ => None,
+        };
+        scalar_reason(out, scalar, tag, name)?;
+    } else {
+        out.write_str(kind.name())?;
+    }
     match kind {
-        Kind::StyledCompatibility { scalar, tag } => {
-            write!(out, " (U+{:04X}, {})", u32::from(scalar), tag.name())?;
-        }
+        Kind::OutsideRepertoire { .. } => out.write_str(" outside the selected repertoire")?,
         Kind::Scalar {
             scalar: scalar @ ('\u{200C}' | '\u{200D}'),
             ..
@@ -342,6 +376,21 @@ fn rule_reason(out: &mut fmt::Formatter<'_>, rule: Rule, kind: Kind) -> fmt::Res
         _ => {}
     }
     Ok(())
+}
+
+fn scalar_reason(
+    out: &mut fmt::Formatter<'_>,
+    scalar: char,
+    tag: Option<DecompositionTag>,
+    name: impl FnOnce(char) -> Option<Cow<'static, str>>,
+) -> fmt::Result {
+    let cp = u32::from(scalar);
+    match (name(scalar), tag) {
+        (Some(name), Some(tag)) => write!(out, "{name} (U+{cp:04X}, {})", tag.name()),
+        (Some(name), None) => write!(out, "{name} (U+{cp:04X})"),
+        (None, Some(tag)) => write!(out, "U+{cp:04X} ({})", tag.name()),
+        (None, None) => write!(out, "U+{cp:04X}"),
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -604,6 +653,7 @@ const REPAIR_ORDER: [Rule; 8] = [
 pub struct ProfileBuilder {
     rejects: Rules,
     repairs: Rules,
+    packs: PackSet,
     limits: [Option<usize>; 4],
     duplicate_limits: u8,
     preset: Option<Result<&'static Definition, UnknownId>>,
@@ -615,6 +665,8 @@ pub enum BuildError {
     ConflictingActions(Rule),
     NoRepair(Rule),
     DuplicateLimit(Unit),
+    EmptyPacks,
+    UnknownPack,
     UnknownId,
 }
 
@@ -626,7 +678,9 @@ impl fmt::Display for BuildError {
             }
             Self::NoRepair(rule) => write!(out, "{} has no repair", rule.id()),
             Self::DuplicateLimit(unit) => write!(out, "repeated {} limit", unit.id()),
-            Self::UnknownId => out.write_str("expected a single known destination ID"),
+            Self::EmptyPacks => out.write_str("select at least one repertoire pack"),
+            Self::UnknownPack => out.write_str("unknown repertoire pack ID"),
+            Self::UnknownId => out.write_str("expected a single known profile ID"),
         }
     }
 }
@@ -645,8 +699,19 @@ impl ProfileBuilder {
         self
     }
 
+    /// Reject text outside the union of the selected packs.
+    pub fn allow(mut self, packs: impl Into<PackSet>) -> Self {
+        self.rejects.set(Rule::Repertoire);
+        self.packs = self.packs.union(packs.into());
+        self
+    }
+
     pub fn limit(mut self, unit: Unit, max: usize) -> Self {
-        if self.limits[unit as usize].replace(max).is_some() {
+        if self.limits[unit as usize].replace(max).is_some()
+            || self.preset.is_some_and(|preset| {
+                preset.is_ok_and(|preset| preset.limits.iter().any(|&(used, _)| used == unit))
+            })
+        {
             self.duplicate_limits |= 1 << (unit as u8);
         }
         self
@@ -655,11 +720,19 @@ impl ProfileBuilder {
     /// Select one dated preset or an alias for the latest preset.
     /// An unknown ID or a second selection makes `build` return `BuildError::UnknownId`.
     pub fn destination(mut self, id: &str) -> Self {
-        self.preset = Some(if self.preset.is_none() {
+        let preset = if self.preset.is_none() {
             destinations::resolve(destinations::ALL, id).ok_or(UnknownId)
         } else {
             Err(UnknownId)
-        });
+        };
+        if let Ok(preset) = preset {
+            for &(unit, _) in preset.limits {
+                if self.limits[unit as usize].is_some() {
+                    self.duplicate_limits |= 1 << (unit as u8);
+                }
+            }
+        }
+        self.preset = Some(preset);
         self
     }
 
@@ -677,6 +750,12 @@ impl ProfileBuilder {
                 return Err(BuildError::ConflictingActions(rule));
             }
         }
+        if self.packs.has_unknown() {
+            return Err(BuildError::UnknownPack);
+        }
+        if self.rejects.has(Rule::Repertoire) && self.packs.is_empty() {
+            return Err(BuildError::EmptyPacks);
+        }
         let mut limits = self.limits;
         for unit in Unit::ALL {
             if self.duplicate_limits & (1 << unit as u8) != 0 {
@@ -684,28 +763,33 @@ impl ProfileBuilder {
             }
         }
         for &(unit, max) in preset.map_or(&[][..], |preset| preset.limits) {
-            if limits[unit as usize].replace(max).is_some() {
-                return Err(BuildError::DuplicateLimit(unit));
-            }
+            let limit = &mut limits[unit as usize];
+            *limit = Some(limit.map_or(max, |added| max.min(added)));
         }
 
         Ok(Profile {
-            rejects: self.rejects,
             repairs,
             limits,
             preset,
+            field: None,
             builder: self,
         })
     }
 }
 
-/// A reusable set of publication rules, optionally with a dated destination preset.
+#[derive(Clone, Copy, Debug)]
+enum FieldProfile {
+    Prose,
+    Label,
+}
+
+/// A reusable set of publication rules with an optional field or destination ID.
 #[derive(Clone, Debug)]
 pub struct Profile {
-    rejects: Rules,
     repairs: Rules,
     limits: [Option<usize>; 4],
     preset: Option<&'static Definition>,
+    field: Option<FieldProfile>,
     builder: ProfileBuilder,
 }
 
@@ -714,12 +798,57 @@ impl Profile {
         ProfileBuilder::default()
     }
 
-    /// Resolve a named profile by its permanent ID or an alias for its latest version.
+    /// Resolve a dated destination preset or an alias for its latest version.
     pub fn named(id: &str) -> Result<Self, BuildError> {
         Self::builder().destination(id).build()
     }
 
-    /// Extend this profile with rules or limits.
+    /// Resolve a frozen field profile with a non-empty set of writing-system packs.
+    pub fn field(id: &str, packs: impl Into<PackSet>) -> Result<Self, BuildError> {
+        let field = match id {
+            "prose@1" => FieldProfile::Prose,
+            "label@1" => FieldProfile::Label,
+            _ => return Err(BuildError::UnknownId),
+        };
+        let builder = Self::builder()
+            .allow(packs)
+            .reject(&[
+                Rule::BidiControls,
+                Rule::Invisibles,
+                Rule::ControlsExceptTabLf,
+                Rule::TagPayloads,
+                Rule::PrivateUse,
+                Rule::Unassigned,
+                Rule::StyledAlphanumerics,
+            ])
+            .repair(Rule::Cr)
+            .repair(Rule::PasteDebris)
+            .repair(Rule::SpaceVariants)
+            .repair(Rule::HyphenVariants)
+            .repair(Rule::NonNfc);
+        let builder = match field {
+            FieldProfile::Prose => builder.repair(Rule::LineEndWhitespace),
+            FieldProfile::Label => builder
+                .repair(Rule::OuterWhitespace)
+                .reject(&[Rule::LineBreaks, Rule::RepeatedSpaces]),
+        };
+        let mut profile = builder.build()?;
+        profile.field = Some(field);
+        Ok(profile)
+    }
+
+    /// Add a length cap while keeping the profile ID. The lowest cap for each unit applies.
+    #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
+    pub fn limit(mut self, unit: Unit, max: usize) -> Self {
+        let limit = &mut self.limits[unit as usize];
+        if limit.is_none_or(|current| max < current) {
+            *limit = Some(max);
+            self.builder.limits[unit as usize] = *limit;
+        }
+        self
+    }
+
+    /// Extend this profile with rules or limits. A frozen field becomes ad hoc.
     pub fn into_builder(self) -> ProfileBuilder {
         self.builder
     }
@@ -729,9 +858,24 @@ impl Profile {
             if self.repairs.has(rule) {
                 Some((rule, Action::Repair))
             } else {
-                self.rejects.has(rule).then_some((rule, Action::Reject))
+                self.builder
+                    .rejects
+                    .has(rule)
+                    .then_some((rule, Action::Reject))
             }
         })
+    }
+
+    pub fn packs(&self) -> impl Iterator<Item = &'static str> {
+        self.builder.packs.iter().map(Pack::id)
+    }
+
+    pub const fn field_id(&self) -> Option<&'static str> {
+        match self.field {
+            Some(FieldProfile::Prose) => Some("prose@1"),
+            Some(FieldProfile::Label) => Some("label@1"),
+            None => None,
+        }
     }
 
     /// List the latest aliases with their permanent IDs and destination assurance.
@@ -844,7 +988,7 @@ impl Profile {
         ]);
         let mut findings = scan::Findings::new(
             budget.findings,
-            (self.rejects.0 | self.repairs.0) & whitespace_rules.0 != 0,
+            (self.builder.rejects.0 | self.repairs.0) & whitespace_rules.0 != 0,
         );
         let mut meter = Meter::new(self.limits);
         let source = budget
@@ -1190,8 +1334,9 @@ impl Profile {
         for (index, rule) in REPAIR_ORDER.into_iter().enumerate() {
             if rule == Rule::NonNfc {
                 let matched = check_candidate(
-                    self.rejects,
+                    self.builder.rejects,
                     self.repairs,
+                    self.builder.packs,
                     candidate,
                     &maps,
                     findings,
@@ -1232,7 +1377,7 @@ impl Profile {
             }
         }
         let mut selected = if maps.last().is_some_and(|map| !map.is_empty()) {
-            self.rejects
+            self.builder.rejects
         } else {
             Rules::default()
         };
@@ -1247,6 +1392,7 @@ impl Profile {
         check_candidate(
             selected,
             self.repairs,
+            self.builder.packs,
             candidate,
             &maps,
             findings,
@@ -1254,7 +1400,7 @@ impl Profile {
             work,
         )?;
         let body = finish_repair(original, output, &maps, &mut temporary);
-        Ok((body, maps, self.rejects.0 | self.repairs.0 != 0))
+        Ok((body, maps, self.builder.rejects.0 | self.repairs.0 != 0))
     }
 }
 
@@ -1277,6 +1423,7 @@ fn finish_repair<'a>(
 fn check_candidate(
     selected: Rules,
     repairs: Rules,
+    packs: PackSet,
     candidate: &str,
     maps: &RepairMaps,
     findings: &mut scan::Findings,
@@ -1287,12 +1434,8 @@ fn check_candidate(
     let mut matched = false;
     for rule in selected.iter() {
         let mut deciding = false;
-        scan::rules(
-            candidate,
-            true,
-            Some(rule.into()),
-            work,
-            |span, kind, selected, work| {
+        let emit =
+            |span: Option<Range<usize>>, kind: Kind, selected: Option<Rule>, work: &mut Work| {
                 let text = findings.text;
                 let conflict = repairs.has(rule);
                 if selected.is_some() && !matched {
@@ -1320,8 +1463,15 @@ fn check_candidate(
                     findings.add(source, kind, selected, work)?;
                 }
                 Ok(())
-            },
-        )?;
+            };
+        if rule == Rule::Repertoire {
+            let mut emit = emit;
+            repertoire::matches(packs, candidate, work, |span, kind, work| {
+                emit(span, kind, Some(rule), work)
+            })?;
+        } else {
+            scan::rules(candidate, true, Some(rule.into()), work, emit)?;
+        }
     }
     Ok(matched)
 }
@@ -1750,12 +1900,6 @@ mod tests {
         output_bytes: 4096,
     };
 
-    #[derive(Debug, PartialEq, Eq)]
-    enum StagedRefusal {
-        Rule(Rule, Kind),
-        Repair(Rule, RepairConflictCause),
-    }
-
     fn matches(rule: Rule, text: &str) -> Vec<(Range<usize>, Kind)> {
         let mut matches = Vec::new();
         scan::rules(
@@ -1793,21 +1937,14 @@ mod tests {
         Ok(multi_field::before_nfc(builder, input, SourceText::Input)?.candidate)
     }
 
-    fn staged(builder: &ProfileBuilder, input: &str) -> Result<(String, String), StagedRefusal> {
-        multi_field::reference_field(builder, input, SourceText::Input).map_err(|refusal| {
-            match refusal {
-                Refusal::Rule { rule, kind, .. } => StagedRefusal::Rule(rule, kind),
-                Refusal::RepairConflict { rule, cause, .. } => StagedRefusal::Repair(rule, cause),
-                _ => panic!("unexpected field refusal: {refusal:?}"),
-            }
-        })
-    }
-
     fn repair_inputs() -> Vec<String> {
         let pieces = [
             "a",
             "é",
             "e\u{301}",
+            "e\u{323}\u{302}",
+            "\u{1FEF}",
+            "\u{037E}",
             "\u{0344}",
             "\u{2126}",
             "\r",
@@ -1866,6 +2003,11 @@ mod tests {
             String::new(),
             "plain text".into(),
             "a😀b".into(),
+            "a\n\u{0301}x".into(),
+            "a\r\u{0301}x".into(),
+            "a\u{0085}\u{0301}x".into(),
+            "a\u{2028}\u{0301}x".into(),
+            "a\u{2029}\u{0301}x".into(),
             "a\r\nb😀ce\u{301}d".into(),
             "\r\n\u{1100}😀\u{1161} e\u{301}".into(),
             "\r😀\n".into(),
@@ -1968,31 +2110,30 @@ mod tests {
                 .chain(reject_only.iter().map(std::slice::from_ref))
                 .chain(std::iter::once(reject_only.as_slice()))
             {
-                let selected = builder.clone().reject(extra);
+                let mut selected = builder.clone().reject(extra);
+                if selected.rejects.has(Rule::Repertoire) {
+                    selected = selected.allow(Pack::Latin);
+                }
                 let optimized = selected.clone().build().unwrap();
-                let guard = Profile::builder().reject(selected.rejects).build().unwrap();
-                let reject_all = Profile::builder()
-                    .reject(Rules(selected.rejects.0 | selected.repairs.0))
-                    .build()
-                    .unwrap();
+                let mut guard = selected.clone();
+                guard.repairs = Rules::default();
+                let reject_all = guard.clone().reject(selected.repairs).build().unwrap();
+                let guard = guard.build().unwrap();
                 // Rotate through the corpus as the number of action combinations grows.
                 let start = (selection * 29 + extra.first().map_or(0, |rule| *rule as usize))
                     % inputs.len();
                 for input in inputs.iter().cycle().skip(start).take(16) {
                     let result = optimized.apply(input.as_str(), FULL).unwrap();
-                    // Source coordinates are covered by the focused refusal
-                    // tests. Compare the deciding rule and the spelling here.
                     let refusal = match result.verdict {
                         Verdict::Pass => None,
-                        Verdict::Refuse(Refusal::Rule { rule, kind, .. }) => {
-                            Some(StagedRefusal::Rule(rule, kind))
-                        }
-                        Verdict::Refuse(Refusal::RepairConflict { rule, cause, .. }) => {
-                            Some(StagedRefusal::Repair(rule, cause))
-                        }
+                        Verdict::Refuse(reason) => Some(multi_field::FieldRefusal {
+                            reason,
+                            source: result.refusal_source,
+                        }),
                         verdict => panic!("{input:?}: {verdict:?}"),
                     };
-                    let expected = staged(&selected, input);
+                    let expected =
+                        multi_field::reference_field(&selected, input, SourceText::Input);
                     assert_eq!(
                         refusal.as_ref(),
                         expected.as_ref().err(),
@@ -2058,6 +2199,7 @@ mod tests {
             let mut builder = Profile::builder();
             for rule in Rule::ALL.into_iter().filter(|&rule| rule != Rule::NonNfc) {
                 builder = match next(5) {
+                    0 if rule == Rule::Repertoire => builder.allow(Pack::Latin),
                     0 => builder.reject(rule),
                     1 | 2 if rule.repairable() => builder.repair(rule),
                     _ => builder,
@@ -2162,6 +2304,7 @@ mod tests {
     }
 
     mod multi_field;
+    mod repertoire;
 
     #[test]
     fn a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings() {
@@ -2173,6 +2316,7 @@ mod tests {
             check_candidate(
                 selected,
                 selected,
+                PackSet::default(),
                 "a😀",
                 &Default::default(),
                 &mut findings,

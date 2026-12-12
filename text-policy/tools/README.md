@@ -26,6 +26,8 @@ Run `./scripts/gate.sh` after preparation.
 
 `SHA256SUMS` pins the Unicode 18.0.0 and Emoji 18.0 files, the CLDR 49 locale data, the variation registry and the Unicode notice. `SHA256SUMS.sha256` pins the manifest itself. The gate checks both before building. The local `DerivedJoiningType.txt` comes from the UCD release's `extracted/` directory. [Input manifest](ucd-18.0.0/SHA256SUMS) · [Unicode 18 data](https://www.unicode.org/Public/18.0.0/) · [CLDR 49](https://cldr.unicode.org/downloads/cldr-49)
 
+The writing-system tables use `Scripts.txt` for primary scripts and `ScriptExtensions.txt` for the additional scripts that can use a mark. `UnicodeData.txt` provides letter and mark categories and decompositions, and `DerivedCoreProperties.txt` provides default ignorables. The independent repertoire test also reads the ASCII whitespace property from `PropList.txt`. [Scripts.txt](ucd-18.0.0/Scripts.txt) · [ScriptExtensions.txt](ucd-18.0.0/ScriptExtensions.txt) · [Repertoire test](../src/profile/tests/repertoire.rs)
+
 From the repository root, set `ucd` from `UNICODE_VERSION` and verify the inputs. Keep the same shell for the commands below.
 
 ```sh
@@ -79,14 +81,14 @@ mkdir -p target
   scratch=$(mktemp -d target/unicode-tables.XXXXXXXX)
   trap 'rm -rf -- "$scratch"' EXIT
   uv run --offline --no-project python -I text-policy/tools/generate_properties.py \
-    "$ucd" text-policy/src/generated_properties.rs
+    "$ucd" text-policy/src/generated_properties.rs text-policy/src/bin/inspector/generated_names.rs
   rustc --edition 2024 -O -D warnings text-policy/src/normalization/generate.rs -o "$scratch/generate-normalization"
   "$scratch/generate-normalization" "$ucd" text-policy/src/normalization
   ./scripts/gate.sh
 )
 ```
 
-The gate compares all four regenerated files byte for byte. It checks normalization and grapheme boundaries against the pinned test data and exercises normalization, line breaks and counts through the public API.
+The gate compares all five regenerated files byte for byte, including the inspector's Unicode names. It checks pack membership for every Unicode scalar, checks normalization and grapheme boundaries against the pinned test data, and exercises field profiles, line breaks and counts through the public API.
 
 ## Compare destination presets
 

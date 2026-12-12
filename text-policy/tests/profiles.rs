@@ -910,7 +910,7 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
         .unwrap();
     assert_eq!(
         refusal_report(&result),
-        check_refusal(Rule::LineBreaks, 11..12, Kind::HardBreak)
+        check_refusal(Rule::LineBreaks, 11..12, Kind::HardBreak { scalar: '\n' })
     );
     assert!(result.repairs.is_empty());
 }

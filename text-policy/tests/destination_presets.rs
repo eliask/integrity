@@ -488,6 +488,7 @@ fn youtube_assembly_overflow_keeps_checking_later_tags() {
         Verdict::Refuse(Refusal::DestinationText {
             reason: "YouTube drops duplicate tags",
             text: SourceText::YouTubeTag(2),
+            scalar: None,
         })
     ));
     assert!(result.output.is_none());

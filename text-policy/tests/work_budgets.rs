@@ -37,6 +37,12 @@ impl fmt::Debug for FixtureFinding<'_> {
         } else {
             "Observation"
         };
+        if matches!(kind, Kind::HardBreak { .. }) {
+            return write!(
+                out,
+                "Finding {{ source: {source:?}, kind: HardBreak, effect: {effect} }}"
+            );
+        }
         write!(
             out,
             "Finding {{ source: {source:?}, kind: {kind:?}, effect: {effect} }}"
@@ -57,7 +63,7 @@ impl fmt::Debug for FixtureVerdict<'_> {
                     "Refuse(InvalidXCharacter {{ scalar: {scalar:?}, source: {source:?} }})"
                 )
             }
-            (Verdict::Refuse(Refusal::DestinationText { reason, text }), Some(source)) => {
+            (Verdict::Refuse(Refusal::DestinationText { reason, text, .. }), Some(source)) => {
                 let offset = match text {
                     SourceText::Input => 0,
                     SourceText::YouTubeTag(index) => {

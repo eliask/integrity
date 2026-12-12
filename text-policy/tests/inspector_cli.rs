@@ -11,6 +11,116 @@ use support::inspector::{Json, command, pipe};
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/inspector");
 
 #[test]
+fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
+    let args = [
+        "--allow", "latin@1", "--field", "prose@1", "--allow", "latin@1", "--json",
+    ];
+    let output = pipe(&args, "Hyvää päivää!".as_bytes());
+    assert_eq!(output.status.code(), Some(0));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("operation").text(), "prose@1");
+    let packs = report.field("packs").list();
+    assert!(packs.iter().map(Json::text).eq(["latin@1"]));
+
+    let output = pipe(&[&args[..], &["--limit", "scalars=2"]].concat(), b"abc");
+    assert_eq!(output.status.code(), Some(1));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("operation").text(), "prose@1");
+    assert_eq!(report.field("reason").text(), "length limit exceeded");
+
+    let output = pipe(&["--allow", "latin@1", "--json"], "pаri".as_bytes());
+    assert_eq!(output.status.code(), Some(1));
+    let report = Json::parse(&output.stdout);
+    let finding = report.field("findings").list().first().unwrap();
+    assert_eq!(finding.field("rule").text(), "repertoire@1");
+    assert_eq!(finding.field("source").span(), 1..3);
+    assert_eq!(finding.field("name").text(), "CYRILLIC SMALL LETTER A");
+    assert_eq!(
+        report.field("reason").text(),
+        "repertoire@1 matched CYRILLIC SMALL LETTER A (U+0430) outside the selected repertoire"
+    );
+
+    for (args, reason) in [
+        (
+            &["--field", "label@1"][..],
+            "select at least one repertoire pack",
+        ),
+        (&["--allow", "latin"][..], "invalid value"),
+        (
+            &["--field", "label@1", "--repair", "non-nfc@1"][..],
+            "--field accepts only",
+        ),
+    ] {
+        let output = pipe(args, b"");
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            std::str::from_utf8(&output.stderr)
+                .unwrap()
+                .contains(reason)
+        );
+    }
+}
+
+#[test]
+fn scalar_refusal_headlines_share_the_finding_names() {
+    for (args, input, name, code) in [
+        (
+            &["--reject", "styled-alphanumerics@1"][..],
+            '𝐀',
+            "MATHEMATICAL BOLD CAPITAL A",
+            "U+1D400",
+        ),
+        (
+            &["--reject", "line-breaks@1"][..],
+            '\u{2028}',
+            "LINE SEPARATOR",
+            "U+2028",
+        ),
+        (
+            &["--dest", "x"][..],
+            '\u{FEFF}',
+            "ZERO WIDTH NO-BREAK SPACE",
+            "U+FEFF",
+        ),
+        (
+            &["--allow", "latin@1"][..],
+            '一',
+            "CJK UNIFIED IDEOGRAPH-4E00",
+            "U+4E00",
+        ),
+        (
+            &["--allow", "latin@1"][..],
+            '\u{D4DB}',
+            "HANGUL SYLLABLE PWILH",
+            "U+D4DB",
+        ),
+    ] {
+        let output = pipe(
+            &[args, &["--json", "--detail"]].concat(),
+            input.to_string().as_bytes(),
+        );
+        assert_eq!(output.status.code(), Some(1), "{input:?}");
+        let report = Json::parse(&output.stdout);
+        assert!(
+            report
+                .field("reason")
+                .text()
+                .contains(&format!("{name} ({code}"))
+        );
+        assert_eq!(
+            report
+                .field("findings")
+                .list()
+                .first()
+                .unwrap()
+                .field("name")
+                .text(),
+            name
+        );
+    }
+}
+
+#[test]
 fn repaired_pass_reports_unavailable_counts_and_can_write_output() {
     let args = [
         "--repair",
@@ -103,7 +213,7 @@ fn whitespace_rule_details_show_only_matching_ranges() {
     let report = Json::parse(&output.stdout);
     assert_eq!(
         report.field("reason").text(),
-        "space-variants@1 matched NO-BREAK SPACE"
+        "space-variants@1 matched NO-BREAK SPACE (U+00A0)"
     );
     let entries = report.field("findings").list();
     let rule_spans: Vec<_> = entries
@@ -887,8 +997,15 @@ fn full_reports_keep_the_decision_at_zero_findings() {
             &["target", "code-bidi"],
             "\u{202E}".as_bytes(),
             "refused",
-            "bidi_control",
+            "bidi_control matched RIGHT-TO-LEFT OVERRIDE (U+202E)",
             0..3,
+        ),
+        (
+            &["--dest", "youtube-title"],
+            b"a<\0",
+            "refused",
+            "LESS-THAN SIGN (U+003C). YouTube video metadata cannot contain angle brackets",
+            1..2,
         ),
         (&["target", "terminal"], b"a\x03", "attention", "etx", 1..2),
         (
@@ -1017,7 +1134,10 @@ fn profile_refusal_describes_the_edited_line_or_explains_the_edit_conflict() {
     assert_eq!(line.status.code(), Some(1));
     let report = Json::parse(&line.stdout);
     assert_eq!(report.field("output").text(), "\\u{000D}x");
-    assert_eq!(report.field("reason").text(), "cr@1 matched CR");
+    assert_eq!(
+        report.field("reason").text(),
+        "cr@1 matched CARRIAGE RETURN (CR) (U+000D)"
+    );
 
     for (text, reason, spans) in [
         (
@@ -1060,7 +1180,6 @@ fn the_cli_requires_one_current_operation() {
     let help = command().arg("--help").output().unwrap();
     let text = std::str::from_utf8(&help.stdout).unwrap();
     for legacy in [
-        "--field",
         "--packs",
         "--profile",
         "--hn",
@@ -1183,7 +1302,7 @@ fn mastodon_warning_reports_its_own_findings_and_repaired_output() {
     assert!(
         String::from_utf8(text.stdout)
             .unwrap()
-            .contains("RIGHT-TO-LEFT OVERRIDE at content warning bytes 2..5")
+            .contains("RIGHT-TO-LEFT OVERRIDE (U+202E) at content warning bytes 2..5")
     );
     let json = pipe(
         &[&options[..], &reject[..], &["--json", "--detail"]].concat(),

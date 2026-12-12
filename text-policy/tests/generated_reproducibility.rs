@@ -109,7 +109,8 @@ fn generate_tables(input: &Path, working: &Path) -> io::Result<()> {
         .args(["run", "--offline", "--no-project", "python", "-I"])
         .arg(root.join("tools/generate_properties.py"))
         .arg(input)
-        .arg(working.join("generated_properties.rs")))?;
+        .arg(working.join("generated_properties.rs"))
+        .arg(working.join("generated_names.rs")))?;
     run(Command::new(normalization_generator)
         .arg(input)
         .arg(working.join("generated_normalization")))?;
@@ -146,6 +147,10 @@ fn pinned_unicode_18_inputs_reproduce_checked_in_tables() -> io::Result<()> {
     same_bytes(
         &root.join("src/generated_properties.rs"),
         &temp.path().join("generated_properties.rs"),
+    )?;
+    same_bytes(
+        &root.join("src/bin/inspector/generated_names.rs"),
+        &temp.path().join("generated_names.rs"),
     )?;
     for name in ["combining_class.rs", "decomposition.rs", "composition.rs"] {
         same_bytes(

@@ -1,6 +1,59 @@
-# Text profile rules and destination presets
+# Text field profiles, rules and destination presets
 
-Use a dated preset for a supported destination. Add the rules and length limits the field needs. With `non-nfc@1`, reject refuses `e\u{0301}` and repair produces `é`. [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
+Use `prose@1` for multiline body text and `label@1` for single-line titles and names. Select the writing-system packs your field needs. Use a dated preset when a destination defines its own submission requirements. [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
+
+## Field profiles
+
+Resolve a field with `Profile::field("prose@1", Pack::Latin)` or `Profile::field("label@1", Pack::Latin)`. Pass a non-empty set of packs. To cap length at runtime, call `profile.limit(unit, max)`. The field keeps its frozen ID and the lowest cap for each unit applies. Calling `into_builder()` gives an ad hoc profile builder with the selected rules, packs and limits.
+
+`prose@1` assumes each LF produces a line break and intra-line spacing and indentation are visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
+
+| Rule | Action and reason for inclusion |
+| --- | --- |
+| `cr@1` | Both repair CRLF and lone CR to LF so a copied line ending has one spelling. |
+| `paste-debris@1` | Both remove four enumerated paste artifacts whose formatting effects these fields give up. |
+| `space-variants@1` | Both use ordinary spaces where variable widths and non-breaking spacing are dispensable. |
+| `hyphen-variants@1` | Both use ASCII hyphens where retaining non-breaking hyphens is unnecessary. |
+| `non-nfc@1` | Both normalize after the guard so canonically equivalent allowed spellings give the same output. |
+| `repertoire@1` | Both reject characters and mark sequences beyond the selected writing systems. |
+| `bidi-controls@1` | Both reject author-supplied direction overrides, isolates and marks. Direction handling belongs to the renderer. |
+| `invisibles@1` | Both reject invisible format and default-ignorable characters outside the rule's reviewed contexts. |
+| `controls-except-tab-lf@1` | Both reject other C0 and C1 control functions after line-ending repair. The repertoire rejects any remaining TAB. |
+| `tag-payloads@1` | Both reject unexplained invisible tag runs and identify the payload as a unit. |
+| `private-use@1` | Both reject glyph assignments whose meaning depends on a local font or agreement. |
+| `unassigned@1` | Both reject unassigned scalars and reserved noncharacters, since their use as text is undefined. |
+| `styled-alphanumerics@1` | Both reject encoded typographic styles where ordinary letter and digit spellings suffice. |
+| `line-end-whitespace@1` | Prose trims whitespace at line ends where the renderer discards it. Leading indentation and interior spacing remain available. Markdown uses trailing spaces as syntax and needs a separate policy. |
+| `outer-whitespace@1` | Labels trim edge whitespace, including edge line breaks, where the renderer discards the padding. |
+| `line-breaks@1` | Labels reject remaining hard breaks because the field occupies one line. |
+| `repeated-spaces@1` | Labels reject repeated interior spaces where collapsing them would hide additional spellings. |
+
+## Writing-system packs
+
+`repertoire@1` rejects text outside the union of the selected packs. Use `Profile::builder().allow(Pack::Latin)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. Pack IDs are reported in sorted order. The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
+
+| Shared by every pack | Reason |
+| --- | --- |
+| ASCII space and digits | Ordinary word spacing and decimal numbers. |
+| ASCII punctuation and symbols | Basic punctuation, operators and literal syntax. |
+| LF | One spelling for a multiline break. |
+| Curly quotes `‘ ’ ‚ “ ” „` and guillemets `« » ‹ ›` | Quotation and apostrophe conventions across languages. |
+| En and em dash and ellipsis `…` | Ranges, interruptions and omitted text. |
+| Inverted `¿ ¡` | Opening marks in Spanish. |
+| `€ £ ° § ·` | Currency, degrees, section references and middle-dot orthography. |
+
+TAB is outside the shared set because HTML collapses it like a space. CR is outside the shared set because `cr@1` repairs CRLF and lone CR to LF. Other digits, emoji and additional Common symbols are candidates for later packs. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
+
+| Additional members of `latin@1` | Reason |
+| --- | --- |
+| Unicode letters (`L*`) with primary script Latin | Covers Latin orthographies while keeping Common and Inherited closed by default. |
+| Ordinals `ª º` | Keep the letters used in conventional ordinal abbreviations. |
+| Ordinary compatibility letters such as Dutch `Ĳ` | Preserve orthographic letters with established uses. |
+| Generated base-and-mark spellings | Admit accents and stacks that are the canonical decompositions of admitted letters. |
+
+The letter set excludes default ignorables and letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`, with the ordinal exceptions above. Hawaiian ʻokina (U+02BB, Script=Common) is a known gap. [UnicodeData.txt](../tools/ucd-18.0.0/UnicodeData.txt) · [Scripts.txt](../tools/ucd-18.0.0/Scripts.txt) · [DerivedCoreProperties.txt](../tools/ucd-18.0.0/DerivedCoreProperties.txt)
+
+An admitted base followed by marks in the same grapheme cluster must match a generated spelling in canonical decomposition (NFD). Each mark must have a script compatible with the base, using `Script_Extensions` where present. Common and Inherited marks without explicit extensions still require an exact generated spelling. Both `é` and `e\u{0301}` pass. An invalid stack is reported over the base and its entire mark run. A detached run, such as marks immediately after a line break, is refused at the first mark and reported over the marks when the full range is available. An outside scalar is reported at its own byte range. [ScriptExtensions.txt](../tools/ucd-18.0.0/ScriptExtensions.txt)
 
 ## Destination presets
 
@@ -68,7 +121,7 @@ Choose one action per rule. Repeating the same action has no effect, and overlap
 
 After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `emoji@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before emoji removal and lets trimming see any whitespace exposed by deletion. The guard checks every rejected rule on that text before NFC. The output must pass every rule. [Pipeline and result](design.md)
 
-At each check, the first matching rule in the table supplies the deciding finding. Control, invisible and line-break rules precede the paste rules. Paste character matches take precedence over layout so a specific character can explain the refusal. Line-end whitespace comes before outer whitespace so a trailing run is identified by its line position. Both come before repeated spaces so a run to trim is identified first.
+At each check, the first matching rule in the table supplies the deciding finding. Control, invisible and line-break rules precede the paste rules. Paste character matches take precedence over layout so a specific character can explain the refusal. Line-end whitespace comes before outer whitespace so a trailing run is identified by its line position. Both come before repeated spaces so a run to trim is identified first. Repertoire comes last so a more specific rule can explain the refusal.
 
 CLDR is Unicode's Common Locale Data Repository. Its region and subdivision codes validate flag tag sequences.
 
@@ -92,6 +145,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `line-end-whitespace@1` | Horizontal whitespace immediately before a hard line break or at field end | Delete each run | Unicode 18.0.0 |
 | `outer-whitespace@1` | Leading and trailing `White_Space` | Trim each edge run | Unicode 18.0.0 |
 | `repeated-spaces@1` | A run of two or more horizontal whitespace characters | | Unicode 18.0.0 |
+| `repertoire@1` | Scalars and combining sequences outside the selected pack union | | [Writing-system packs](#writing-system-packs) |
 
 A change to accepted spellings, finding boundaries or repaired output requires a new rule ID. [Unicode input digests](../tools/ucd-18.0.0/SHA256SUMS)
 
@@ -128,9 +182,11 @@ Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085,
 
 `repeated-spaces@1` rejects runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Enable it for single-spaced fields such as compact labels.
 
-A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs like spaces, so reject `controls@1` and use `controls-except-tab-lf@1` only where tabs render distinctly. Repair `space-variants@1` as well, while recognizing that visible choices such as wording or a wider U+3000 can still carry information. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
-
 A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries outside the repaired span. This can happen when deleting the zero-width space from `e\u{200B}\u{0301}`, attempting to trim the space with an attached accent in `"a \u{0301}\n"`, or removing 😀 from `🇫😀🇮`. The conflict gives the original byte ranges involved. [`check_segmentation` in rewrite.rs](../src/profile/rewrite.rs)
+
+### Hidden channels in whitespace
+
+A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. Visible choices such as wording or a wider U+3000 can still carry information. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
 
 ## Bidirectional controls
 

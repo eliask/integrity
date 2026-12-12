@@ -9,12 +9,14 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use text_policy::{
-    Budget, BuildError, Class, Classes, Completeness, Context, Error, OutputContext, Profile,
-    ProfileInput, ProfileResult, Resource, Rule, Unit, Utf8, Verdict,
+    Budget, BuildError, Class, Classes, Completeness, Context, Error, Kind, OutputContext, Pack,
+    PackSet, Profile, ProfileInput, ProfileResult, Resource, Rule, Unit, Utf8, Verdict,
 };
 
 #[path = "inspector/hn.rs"]
 mod hn;
+#[path = "inspector/names.rs"]
+mod names;
 #[path = "inspector/render.rs"]
 mod render;
 #[path = "inspector/terminal.rs"]
@@ -34,7 +36,8 @@ Inspect source bytes or run one named operation.
 
 Usage:
   text-inspect [FILE|-]
-  text-inspect [--reject ID]... [--repair ID]... [--limit UNIT=MAX] [--dest ID] [FILE|-]
+  text-inspect --field ID --allow PACK [--limit UNIT=MAX] [FILE|-]
+  text-inspect [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=MAX] [--dest ID] [FILE|-]
   text-inspect compare BEFORE AFTER
   text-inspect target hn SURFACE FILE
   text-inspect target code-bidi FILE
@@ -48,6 +51,8 @@ Incomplete JSON reports give the limit and omit detailed source strings.
 Budgets: --input-bytes 131072 (intake to EOF or cap), --work 8388608 (processing),
          --findings 100, --output-bytes 2097152.
 Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
+--field ID selects prose@1 or label@1 and requires --allow latin@1.
+Repeat --allow to select a union of writing-system packs.
 --dest ID accepts a dated destination ID or its latest alias.
 Repairs run in order from CR through paste debris, space variants, hyphen variants,
 emoji, line-end whitespace and outer whitespace. Rejected rules are checked before NFC.
@@ -119,9 +124,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         detail: false,
         write: false,
     };
-    let mut custom_profile = false;
+    let mut custom_rules = false;
     let mut builder = Profile::builder();
     let mut destination = None;
+    let mut field = None;
+    let mut packs: Option<PackSet> = None;
+    let mut limits = Vec::new();
     let mut warning = None;
     let mut mastodon_quote = false;
     let mut positional = false;
@@ -143,36 +151,48 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                 }
                 warning = Some(args.next().ok_or("--content-warning requires UTF-8 text")?);
             }
-            Some("--reject" | "--repair" | "--dest" | "--limit") => {
+            Some("--reject" | "--repair" | "--dest" | "--field" | "--allow" | "--limit") => {
                 let value = args
                     .next()
                     .ok_or_else(|| format!("{} requires a value", quote(&arg)))?;
                 let invalid = || format!("invalid value {} for {}", quote(&value), quote(&arg));
                 let id = value.to_str().ok_or_else(invalid)?;
-                builder = if arg == "--dest" {
-                    if destination.is_some() {
-                        return Err("select one destination preset".into());
+                match arg.to_str() {
+                    Some("--dest") => {
+                        if destination.is_some() {
+                            return Err("select one destination preset".into());
+                        }
+                        builder = builder.destination(id);
+                        destination = Some(value);
                     }
-                    let builder = builder.destination(id);
-                    destination = Some(value);
-                    builder
-                } else {
-                    custom_profile = true;
-                    if arg == "--limit" {
+                    Some("--field") => {
+                        if field.replace(value).is_some() {
+                            return Err("select one field profile".into());
+                        }
+                    }
+                    Some("--allow") => {
+                        let pack = id.parse::<Pack>().map_err(|_| invalid())?;
+                        packs = Some(packs.unwrap_or_default().union(pack.into()));
+                    }
+                    Some("--limit") => {
                         let (unit, max) = id.split_once('=').ok_or_else(invalid)?;
-                        builder.limit(
-                            unit.parse::<Unit>().map_err(|_| invalid())?,
-                            max.parse::<usize>().map_err(|_| invalid())?,
-                        )
-                    } else {
+                        let unit = unit.parse::<Unit>().map_err(|_| invalid())?;
+                        let max = max.parse::<usize>().map_err(|_| invalid())?;
+                        if limits.iter().any(|&(used, _)| used == unit) {
+                            return Err(BuildError::DuplicateLimit(unit).to_string());
+                        }
+                        limits.push((unit, max));
+                    }
+                    _ => {
+                        custom_rules = true;
                         let rule = id.parse::<Rule>().map_err(|_| invalid())?;
-                        if arg == "--reject" {
+                        builder = if arg == "--reject" {
                             builder.reject(rule)
                         } else {
                             builder.repair(rule)
-                        }
+                        };
                     }
-                };
+                }
             }
             Some("--help" | "--version") => {
                 options.operation = if arg == "--help" {
@@ -207,19 +227,47 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         return Err("--write requires stdout for the result bytes".into());
     }
     let context = mastodon_context(warning.as_deref(), mastodon_quote);
-    if custom_profile || destination.is_some() || context.is_some() {
+    if custom_rules
+        || destination.is_some()
+        || context.is_some()
+        || field.is_some()
+        || packs.is_some()
+        || !limits.is_empty()
+    {
         let path = match words.as_slice() {
             [] => "-".into(),
             [(path, _)] => path.clone(),
             _ => return Err("a profile takes one input path".into()),
         };
-        let profile = builder.build().map_err(|error| {
-            if let (BuildError::UnknownId, Some(id)) = (error, destination) {
-                format!("invalid value {} for \"--dest\"", quote(&id))
-            } else {
-                error.to_string()
+        let profile = if let Some(field) = field {
+            if custom_rules || destination.is_some() {
+                return Err("--field accepts only --allow and --limit profile options".into());
             }
-        })?;
+            let invalid = || format!("invalid value {} for \"--field\"", quote(&field));
+            let id = field.to_str().ok_or_else(invalid)?;
+            let profile =
+                Profile::field(id, packs.unwrap_or_default()).map_err(|error| match error {
+                    BuildError::UnknownId => invalid(),
+                    _ => error.to_string(),
+                })?;
+            limits
+                .into_iter()
+                .fold(profile, |profile, (unit, max)| profile.limit(unit, max))
+        } else {
+            if let Some(packs) = packs {
+                builder = builder.allow(packs);
+            }
+            for (unit, max) in limits {
+                builder = builder.limit(unit, max);
+            }
+            builder.build().map_err(|error| {
+                if let (BuildError::UnknownId, Some(id)) = (error, destination) {
+                    format!("invalid value {} for \"--dest\"", quote(&id))
+                } else {
+                    error.to_string()
+                }
+            })?
+        };
         profile
             .validate_context(context)
             .map_err(|error| error.to_string())?;
@@ -227,7 +275,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         return Ok(options);
     }
     if options.write {
-        return Err("--write requires --reject, --repair, --limit or --dest".into());
+        return Err(
+            "--write requires --field, --allow, --reject, --repair, --limit or --dest".into(),
+        );
     }
     options.operation = match words.as_slice() {
         [(op, false), rest @ ..] if op == "compare" => {
@@ -329,6 +379,7 @@ struct Finding {
     source: Option<Span>,
     message: String,
     detail: Detail,
+    character: Option<Kind>,
 }
 
 enum Detail {
@@ -353,13 +404,14 @@ impl Finding {
             source,
             message: message.into(),
             detail: Detail::None,
+            character: None,
         }
     }
 }
 
 struct Check {
     status: Status,
-    deciding: Option<(String, Option<Span>)>,
+    deciding: Option<(String, Option<Span>, Option<Kind>)>,
     findings: Vec<Finding>,
     omitted: usize,
     cap: usize,
@@ -379,7 +431,11 @@ impl Check {
     fn push(&mut self, finding: Finding, status: Status) {
         if status != self.status {
             self.status = status;
-            self.deciding = Some((finding.rule.clone(), finding.source.clone()));
+            self.deciding = Some((
+                finding.rule.clone(),
+                finding.source.clone(),
+                finding.character,
+            ));
         }
         if self.findings.len() < self.cap {
             self.findings.push(finding);
@@ -489,7 +545,11 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 Verdict::Incomplete(limit) => Status::Incomplete(limit),
                 _ => return Err((2, "unknown profile verdict".into())),
             };
-            let id = result.preset.map_or("profile", |preset| preset.id);
+            let id = result
+                .preset
+                .map(|preset| preset.id)
+                .or(profile.field_id())
+                .unwrap_or("profile");
             if args.write && status == Status::Clear {
                 let output = result
                     .output
@@ -679,19 +739,17 @@ fn target_check(
     for (i, c) in text.char_indices() {
         let classes = Classes::of(c);
         if classes.contains(Class::BidiControl) {
-            check.push(
-                Finding::new(
+            let kind = Kind::Scalar { scalar: c, classes };
+            let finding = Finding {
+                character: Some(kind),
+                ..Finding::new(
                     "bidi_control",
                     Stage::Source,
                     Some(i..i + c.len_utf8()),
-                    format!(
-                        "Escape literal U+{:04X} {}.",
-                        u32::from(c),
-                        text_policy::Kind::Scalar { scalar: c, classes }.name()
-                    ),
-                ),
-                Status::Refused,
-            );
+                    format!("Escape literal U+{:04X} {}.", u32::from(c), names::name(c)),
+                )
+            };
+            check.push(finding, Status::Refused);
         }
     }
     Ok((check, None, examined))

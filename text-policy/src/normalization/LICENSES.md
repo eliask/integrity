@@ -107,3 +107,5 @@ authorization of the copyright holder.
 ## Bundled Unicode 18 data
 
 Keep the [Unicode 18 license and copyright notice](../../tools/ucd-18.0.0/UNICODE-LICENSE.txt) with the bundled data and tables generated from it.
+
+The notice covers `Scripts.txt` and `ScriptExtensions.txt` and the writing-system tables derived from them. [Scripts.txt](../../tools/ucd-18.0.0/Scripts.txt) · [ScriptExtensions.txt](../../tools/ucd-18.0.0/ScriptExtensions.txt) · [Generated tables](../generated_properties.rs)

@@ -120,7 +120,7 @@ pub struct UnknownId;
 
 impl fmt::Display for UnknownId {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("unknown rule, unit or destination ID")
+        out.write_str("unknown rule, unit, pack or profile ID")
     }
 }
 
@@ -145,6 +145,7 @@ choices!(Rule {
     LineEndWhitespace => "line-end-whitespace@1",
     OuterWhitespace => "outer-whitespace@1",
     RepeatedSpaces => "repeated-spaces@1",
+    Repertoire => "repertoire@1",
 });
 
 impl Rule {
@@ -276,37 +277,42 @@ pub enum Kind {
     NonNfc,
     CrLf,
     Cr,
-    HardBreak,
+    HardBreak { scalar: char },
     LineEndWhitespace,
     OuterWhitespace,
     RepeatedSpaces,
+    OutsideRepertoire { scalar: char },
+    InvalidMarkSequence,
     XInvalidCharacter { scalar: char },
 }
 
 impl Kind {
+    /// The scalar for a single-character finding.
+    pub fn scalar(self) -> Option<char> {
+        match self {
+            Self::Scalar { scalar, .. }
+            | Self::StyledCompatibility { scalar, .. }
+            | Self::HardBreak { scalar }
+            | Self::OutsideRepertoire { scalar }
+            | Self::XInvalidCharacter { scalar } => Some(scalar),
+            Self::Cr => Some('\r'),
+            _ => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
-            Self::Scalar { scalar, classes } => {
-                let cp = u32::from(scalar);
-                SCALAR_NAMES
-                    .binary_search_by_key(&cp, |&(value, _)| value)
-                    .ok()
-                    .and_then(|index| SCALAR_NAMES.get(index))
-                    .map_or_else(
-                        || {
-                            if classes.contains(Class::PrivateUse) {
-                                "PRIVATE USE"
-                            } else if classes.contains(Class::Noncharacter) {
-                                "NONCHARACTER"
-                            } else if classes.contains(Class::Unassigned) {
-                                "UNASSIGNED"
-                            } else {
-                                "CONTROL"
-                            }
-                        },
-                        |&(_, name)| name,
-                    )
-            }
+            Self::Scalar { scalar, classes } => scalar_name(scalar).unwrap_or_else(|| {
+                if classes.contains(Class::PrivateUse) {
+                    "PRIVATE USE"
+                } else if classes.contains(Class::Noncharacter) {
+                    "NONCHARACTER"
+                } else if classes.contains(Class::Unassigned) {
+                    "UNASSIGNED"
+                } else {
+                    "CONTROL"
+                }
+            }),
             Self::StyledCompatibility { .. } => "styled compatibility character",
             Self::MalformedUtf8 => "malformed UTF-8",
             Self::TagPayload => "tag payload",
@@ -316,13 +322,23 @@ impl Kind {
             Self::NonNfc => "non-NFC segment",
             Self::CrLf => "CRLF",
             Self::Cr => "CR",
-            Self::HardBreak => "hard break",
+            Self::HardBreak { .. } => "hard break",
             Self::LineEndWhitespace => "line-end whitespace",
             Self::OuterWhitespace => "outer whitespace",
             Self::RepeatedSpaces => "repeated spaces",
+            Self::OutsideRepertoire { .. } => "character outside the selected repertoire",
+            Self::InvalidMarkSequence => "invalid combining mark sequence",
             Self::XInvalidCharacter { .. } => "invalid X post character",
         }
     }
+}
+
+fn scalar_name(scalar: char) -> Option<&'static str> {
+    SCALAR_NAMES
+        .binary_search_by_key(&u32::from(scalar), |&(value, _)| value)
+        .ok()
+        .and_then(|index| SCALAR_NAMES.get(index))
+        .map(|&(_, name)| name)
 }
 
 /// The original text a finding or repair is relative to.
