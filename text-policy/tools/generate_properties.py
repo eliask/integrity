@@ -1,6 +1,7 @@
 """Generate the inspection, repertoire, segmentation and emoji tables."""
 
 from array import array
+from itertools import permutations
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -15,6 +16,27 @@ PROPERTIES = (
 TAGS = ("Tag_Payload", "Language_Tag", "Cancel_Tag")
 CLASSES = {name: 1 << i for i, name in enumerate(CATEGORIES + PROPERTIES + TAGS)}
 
+ORTHOGRAPHY_ADDITIONS = {
+    # ѝ and Ѝ, Bulgarian pronoun distinguished from и 'and'.
+    # https://ibl.bas.bg/pishi_pravilno/bukva-i-s-udarenie-v-balgarskiya-ezik/
+    0x045D, 0x040D,
+    # ѐ and Ѐ, Macedonian grave accent in words such as сѐ (2017 orthography, §325).
+    # https://pravopis.mk/sites/default/files/Pravopis-2017.PDF
+    0x0450, 0x0400,
+    # Modern standalone Hangul for letter names, shapes and grammar descriptions.
+    # https://www.law.go.kr/%ED%96%89%EC%A0%95%EA%B7%9C%EC%B9%99/%ED%95%9C%EA%B8%80%EB%A7%9E%EC%B6%A4%EB%B2%95/%282017-12%2C20170328%29
+    # https://www.unicode.org/Public/18.0.0/charts/PDF/U3130.pdf
+    *range(0x3131, 0x3164),
+    # Standardized element names absent from Allowed, Core 2020 and JIS X 0213.
+    # https://www.chemsoc.org.cn/a2613.html
+    # https://data.gov.tw/en/datasets/14843
+    0x9FD4,  # 112 鿔
+    0x9FED,  # 113 鿭
+    0x2B7F7,  # 116 𫟷
+    0x9FEC,  # 117 鿬
+    0x9FEB,  # 118 鿫
+}
+
 
 def rows(data, filename):
     for line in (data / filename).read_text(encoding="utf-8").splitlines():
@@ -26,6 +48,15 @@ def rows(data, filename):
 def span(field):
     start, _, end = field.partition("..")
     return int(start, 16), int(end or start, 16)
+
+
+def unihan_points(data, filename, property_name):
+    with (data / filename).open(encoding="utf-8") as unihan:
+        for line in unihan:
+            if line.startswith("U+"):
+                code_point, prop, _ = line.split("\t")
+                if prop == property_name:
+                    yield int(code_point[2:], 16)
 
 
 def points(field):
@@ -153,31 +184,68 @@ def check_tables(data, out, unicode_data):
 
 
 def repertoire_tables(data, out, unicode_data):
-    latin = bytearray(LIMIT)
-    inherited_or_common = bytearray(LIMIT)
-    latin_extensions = {}
-    for field, script in rows(data, "Scripts.txt"):
+    aliases = {
+        long: short for prop, short, long, *_ in rows(data, "PropertyValueAliases.txt")
+        if prop == "sc"
+    }
+    primary = ["Zzzz"] * LIMIT
+    for field, name in rows(data, "Scripts.txt"):
         start, end = span(field)
-        if script == "Latin":
-            latin[start:end + 1] = b"\1" * (end + 1 - start)
-        elif script in ("Common", "Inherited"):
-            inherited_or_common[start:end + 1] = b"\1" * (end + 1 - start)
+        primary[start:end + 1] = [aliases[name]] * (end + 1 - start)
+    extensions = {}
     for field, scripts in rows(data, "ScriptExtensions.txt"):
         start, end = span(field)
-        for cp in range(start, end + 1):
-            latin_extensions[cp] = "Latn" in scripts.split()
+        extensions.update(dict.fromkeys(range(start, end + 1), frozenset(scripts.split())))
+    neutral = {"Zyyy", "Zinh"}
+    allowed = bytearray(LIMIT)
+    for field, status in rows(data, "IdentifierStatus.txt"):
+        if status == "Allowed":
+            start, end = span(field)
+            allowed[start:end + 1] = b"\1" * (end + 1 - start)
+    unified = set()
+    for field, prop in rows(data, "PropList.txt"):
+        if prop == "Unified_Ideograph":
+            start, end = span(field)
+            unified.update(range(start, end + 1))
+    han = set(unihan_points(data, "Unihan_DictionaryLikeData.txt", "kUnihanCore2020"))
+    han.update(unihan_points(data, "Unihan_OtherMappings.txt", "kJIS0213"))
+    composition_excluded = set()
+    for field, prop, *_ in rows(data, "DerivedNormalizationProps.txt"):
+        if prop == "Full_Composition_Exclusion":
+            start, end = span(field)
+            composition_excluded.update(range(start, end + 1))
     ignored = set()
     for field, prop, *_ in rows(data, "DerivedCoreProperties.txt"):
         if prop == "Default_Ignorable_Code_Point":
             start, end = span(field)
             ignored.update(range(start, end + 1))
 
+    identifier_scripts = {
+        "GREEK_LIMITED": {"Grek"},
+        "CYRILLIC_LIMITED": {"Cyrl"},
+        "CJK_LIMITED": {"Hani", "Hira", "Kana", "Hang"},
+    }
+    letters = {name: bytearray(LIMIT) for name in ("LATIN", *identifier_scripts)}
+    membership_changes = {name: [] for name in letters}
+    word_scripts = [0] * LIMIT
     marks = bytearray(LIMIT)
-    letters = bytearray(LIMIT)
     combining = {}
     canonical = {}
     excluded = {"<font>", "<super>", "<sub>", "<circle>", "<square>", "<wide>", "<narrow>"}
-    for start, end, _, category, fields in unicode_data:
+
+    # Give each permitted combination its own bit. It survives the word's
+    # intersection exactly when every letter can be written within that group.
+    groups = (
+        {"Latn", "Hani", "Hira", "Kana"},
+        {"Latn", "Hani", "Bopo"},
+        {"Latn", "Hani", "Hang"},
+    )
+    scripts = sorted((set(aliases.values()) - neutral))
+    bits = {script: 1 << (i + len(groups)) for i, script in enumerate(scripts)}
+    assert len(bits) + len(groups) <= 192
+    script_masks = {}
+
+    for start, end, unicode_name, category, fields in unicode_data:
         mapping = fields[2].split()
         if fields[0] != "0":
             combining[end] = int(fields[0])
@@ -185,10 +253,52 @@ def repertoire_tables(data, out, unicode_data):
             canonical[end] = tuple(int(cp, 16) for cp in mapping)
         if category.startswith("M"):
             marks[start:end + 1] = b"\1" * (end + 1 - start)
-        if category.startswith("L") and (not mapping or mapping[0] not in excluded
-                                         or end in (0xAA, 0xBA)):
-            for cp in range(start, end + 1):
-                letters[cp] = latin[cp] and cp not in ignored
+        is_letter = category.startswith("L")
+        if not is_letter and category != "Nl":
+            continue
+        compatible = not mapping or mapping[0] not in excluded
+        for cp in range(start, end + 1):
+            script = primary[cp]
+            options = extensions.get(cp, frozenset((script,)))
+            if is_letter:
+                if options not in script_masks:
+                    concrete = options - neutral
+                    script_masks[options] = (
+                        sum(bits[s] for s in concrete)
+                        | sum(1 << i for i, group in enumerate(groups) if concrete & group)
+                    ) if concrete else (1 << 192) - 1
+                word_scripts[cp] = script_masks[options]
+            elif script != "Hani" or cp in unified or not allowed[cp]:
+                continue
+            if cp in ignored or cp in composition_excluded:
+                continue
+            if script == "Latn" and (compatible or cp in (0xAA, 0xBA)):
+                assert "Latn" in options, hex(cp)
+                letters["LATIN"][cp] = 1
+            if not compatible:
+                continue
+            membership = options if script in neutral else {script}
+            for name, pack_scripts in identifier_scripts.items():
+                if membership.isdisjoint(pack_scripts):
+                    continue
+                default = is_letter and bool(allowed[cp])
+                admitted = bool(allowed[cp]) or (cp in unified and cp in han)
+                if cp in ORTHOGRAPHY_ADDITIONS:
+                    assert not admitted, (name, f"redundant orthography addition U+{cp:04X}")
+                    admitted = True
+                letters[name][cp] = admitted
+                if admitted != default:
+                    label = unicode_name
+                    if start != end and cp in unified:
+                        label = f"CJK UNIFIED IDEOGRAPH-{cp:X}"
+                    membership_changes[name].append((admitted, cp, label))
+
+    print("Repertoire changes from the default L* and Identifier_Status=Allowed selector with decomposition exclusions")
+    for name, changes in membership_changes.items():
+        added = sum(admitted for admitted, _, _ in changes)
+        print(f"{name.lower().replace('_', '-')}@1  +{added} -{len(changes) - added}")
+        for admitted, cp, unicode_name in changes:
+            print(f"  {'+' if admitted else '-'} U+{cp:04X} {chr(cp)} {unicode_name}")
 
     def decompose(cp):
         if cp not in canonical:
@@ -197,32 +307,56 @@ def repertoire_tables(data, out, unicode_data):
             for part in canonical[cp]:
                 yield from decompose(part)
 
-    spellings = set()
-    for cp in canonical:
-        if not letters[cp]:
-            continue
-        base, *run = decompose(cp)
-        if run and letters[base] and all(
-            marks[mark] and mark not in ignored
-            and latin_extensions.get(mark, latin[mark] or inherited_or_common[mark])
-            for mark in run
-        ):
-            # Canonical ordering is stable and a class-zero mark starts a new run.
-            start = 0
-            for end in range(len(run) + 1):
-                if end == len(run) or combining.get(run[end], 0) == 0:
-                    run[start:end] = sorted(run[start:end], key=lambda mark: combining[mark])
-                    start = end + 1
-            spellings.add((base, *run))
+    def canonical_order(marks):
+        run = list(marks)
+        # A class-zero mark starts a new run. Sorting is stable within a class.
+        start = 0
+        for end in range(len(run) + 1):
+            if end == len(run) or combining.get(run[end], 0) == 0:
+                run[start:end] = sorted(run[start:end], key=lambda mark: combining.get(mark, 0))
+                start = end + 1
+        return tuple(run)
 
-    for name, values in (("REPERTOIRE_MARKS", marks), ("LATIN_LETTERS", letters)):
-        table(out, name, "(u32, u32, bool)", (
-            f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(values)
-        ))
-    table(out, "LATIN_MARKED", "&str", (
-        '"' + "".join(f"\\u{{{cp:x}}}" for cp in spelling) + '"' for spelling in sorted(spellings)
+    table(out, "REPERTOIRE_MARKS", "(u32, u32, bool)", (
+        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(marks)
     ))
-    out.write(f"\npub(super) const LATIN_MAX_MARKED_SCALARS: usize = {max(map(len, spellings))};\n")
+
+    def script_words(mask):
+        return ", ".join(f"0x{(mask >> shift) & ((1 << 64) - 1):X}" for shift in (0, 64, 128))
+
+    table(out, "LETTER_SCRIPTS", "(u32, u32, [u64; 3])", (
+        f"(0x{start:X}, 0x{end:X}, [{script_words(mask)}])"
+        for start, end, mask in contiguous(word_scripts)
+    ))
+    for name, members in letters.items():
+        composed = {}
+        for cp in canonical:
+            if not members[cp]:
+                continue
+            base, *run = decompose(cp)
+            assert members[base] and run and all(marks[mark] for mark in run), (name, hex(cp))
+            composed[(base, *canonical_order(run))] = cp
+
+        # Only the literal NFD marks are admitted. A prefix of a reordered
+        # spelling can also be supplied as an admitted precomposed letter.
+        spellings = set()
+        for base, *run in composed:
+            nfd_marks = tuple(run)
+            for order in set(permutations(run)):
+                if canonical_order(order) != nfd_marks:
+                    continue
+                spellings.add((base, *order))
+                for end in range(1, len(order)):
+                    partial = composed.get((base, *order[:end]))
+                    if partial is not None:
+                        spellings.add((partial, *order[end:]))
+
+        table(out, f"{name}_LETTERS", "(u32, u32, bool)", (
+            f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(members)
+        ))
+        table(out, f"{name}_MARKED", "&str", (
+            '"' + "".join(f"\\u{{{cp:x}}}" for cp in spelling) + '"' for spelling in sorted(spellings)
+        ))
 
 
 def annex_c(data):

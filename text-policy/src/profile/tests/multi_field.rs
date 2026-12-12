@@ -2,7 +2,7 @@
 
 use super::*;
 
-const PRECEDENCE: [Rule; 19] = [
+const PRECEDENCE: [Rule; 20] = [
     Rule::TagPayloads,
     Rule::Emoji,
     Rule::BidiControls,
@@ -22,6 +22,7 @@ const PRECEDENCE: [Rule; 19] = [
     Rule::OuterWhitespace,
     Rule::RepeatedSpaces,
     Rule::Repertoire,
+    Rule::MixedScriptWords,
 ];
 
 const LINE_BREAKS: &[char] = &[
@@ -109,6 +110,7 @@ fn matches(rule: Rule, input: &str) -> Vec<(Range<usize>, Kind)> {
         | Rule::Cr
         | Rule::LineBreaks => super::matches(rule, input),
         Rule::Repertoire => panic!("repertoire requires packs"),
+        Rule::MixedScriptWords => super::repertoire::mixed_script_words(input),
     }
 }
 
@@ -172,7 +174,8 @@ impl ReferenceField {
                 | Rule::Unassigned
                 | Rule::LineBreaks
                 | Rule::RepeatedSpaces
-                | Rule::Repertoire => panic!("unexpected repair: {rule:?}"),
+                | Rule::Repertoire
+                | Rule::MixedScriptWords => panic!("unexpected repair: {rule:?}"),
             };
             unchanged.push((original_end..span.start, revised_end));
             revised_end += span.start - original_end + replacement.len();
@@ -867,6 +870,18 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
         "\u{1FEF}",
         "\u{037E}",
         "а",
+        "pаypal",
+        "тї",
+        "δός",
+        "ι\u{0308}\u{0301}",
+        "Tシャツ",
+        "漢한",
+        "한カ",
+        "や\u{3099}　",
+        "か\u{3099}　",
+        "　각",
+        "각",
+        "ᆨ",
         "\u{0958}",
         "😀",
         "\u{202E}",
@@ -924,8 +939,17 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
             if trial % 7 < 3 {
                 builder = builder.reject(Rule::RepeatedSpaces);
             }
-            if (trial / 5).is_multiple_of(2) {
-                builder = builder.allow(Pack::Latin);
+            match (trial / 5) % 7 {
+                0 => builder = builder.allow(Pack::Latin),
+                1 => builder = builder.allow(Pack::GreekLimited),
+                2 => builder = builder.allow(Pack::CyrillicLimited),
+                3 => builder = builder.allow(Pack::CjkLimited),
+                4 => builder = builder.allow(PackSet::EUROPEAN_LIMITED),
+                5 => builder = builder.allow(PackSet::MULTILINGUAL_LIMITED),
+                _ => {}
+            }
+            if trial % 8 < 6 {
+                builder = builder.reject(Rule::MixedScriptWords);
             }
             if trial % 4 == 0 {
                 let unit = Unit::ALL[(trial / 4) % Unit::ALL.len()];
@@ -1094,6 +1118,33 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
         }
     }
     assert!(passes > 100 && refusals > 100 && exhausted > 100);
+}
+
+#[test]
+fn writing_system_examples_keep_the_same_decision_as_budgets_grow() {
+    for (packs, input, passes) in [
+        (Pack::GreekLimited.into(), "Καλημε\u{301}ρα σας", true),
+        (Pack::CyrillicLimited.into(), "Украі\u{308}нська", true),
+        (Pack::CjkLimited.into(), "　か\u{3099}　각。", true),
+        (PackSet::EUROPEAN_LIMITED, "A pаypal", false),
+        (PackSet::MULTILINGUAL_LIMITED, "Latin　text", false),
+        (PackSet::MULTILINGUAL_LIMITED, "Tシャツ iPhone用 K팝", true),
+        (PackSet::MULTILINGUAL_LIMITED, "한カ", false),
+    ] {
+        let builder = Profile::builder()
+            .destination("mastodon")
+            .allow(packs)
+            .reject(Rule::MixedScriptWords)
+            .repair(Rule::NonNfc);
+        let draft = ProfileInput::from(input);
+        let expected = reference(Destination::Mastodon, &builder, draft);
+        assert_eq!(
+            expected.as_ref().unwrap().verdict == Verdict::Pass,
+            passes,
+            "{input:?}"
+        );
+        sweep(&builder.build().unwrap(), draft, &expected);
+    }
 }
 
 #[test]
@@ -1881,6 +1932,13 @@ fn run_refusals_decide_before_the_rest_of_the_run_is_read() {
             format!("a{marks}b"),
             4,
             Kind::InvalidMarkSequence,
+        ),
+        (
+            Rule::MixedScriptWords,
+            PackSet::default(),
+            format!("pа{marks}b"),
+            2,
+            Kind::MixedScriptWord,
         ),
     ] {
         let mut work = Work::new(limit);

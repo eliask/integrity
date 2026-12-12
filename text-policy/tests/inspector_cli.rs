@@ -40,6 +40,36 @@ fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
         "repertoire@1 matched CYRILLIC SMALL LETTER A (U+0430) outside the selected repertoire"
     );
 
+    let output = pipe(
+        &[
+            "--field",
+            "prose@1",
+            "--allow",
+            "latin@1",
+            "--allow",
+            "cjk-limited@1",
+            "--json",
+        ],
+        "Latin　text".as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report = Json::parse(&output.stdout);
+    assert!(
+        report
+            .field("packs")
+            .list()
+            .iter()
+            .map(Json::text)
+            .eq(["cjk-limited@1", "latin@1"])
+    );
+    let finding = report.field("findings").list().first().unwrap();
+    assert_eq!(finding.field("source").span(), 5..8);
+    assert_eq!(finding.field("name").text(), "IDEOGRAPHIC SPACE");
+    assert_eq!(
+        finding.field("kind").text(),
+        "ideographic space without CJK context"
+    );
+
     for (args, reason) in [
         (
             &["--field", "label@1"][..],

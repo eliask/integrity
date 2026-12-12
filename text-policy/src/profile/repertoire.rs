@@ -1,46 +1,81 @@
 use std::ops::Range;
 
 use crate::{
-    Error, Kind, UnknownId, Work,
-    generated_properties::{
-        LATIN_LETTERS, LATIN_MARKED, LATIN_MAX_MARKED_SCALARS, REPERTOIRE_MARKS,
-    },
-    grapheme, normalization, range_value,
+    Error, Kind, UnknownId, Work, generated_properties::*, grapheme, normalization, range_value,
 };
+
+const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
+const IDEOGRAPHIC_SPACE: char = '\u{3000}';
+
+struct Repertoire {
+    letters: &'static [(u32, u32, bool)],
+    marked: &'static [&'static str],
+}
 
 /// A versioned writing-system repertoire.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Pack {
     Latin,
+    GreekLimited,
+    CyrillicLimited,
+    CjkLimited,
 }
 
 impl Pack {
     // Keep this array in ID order, including when adding versions.
-    const ALL: [Self; 1] = [Self::Latin];
+    const ALL: [Self; 4] = [
+        Self::CjkLimited,
+        Self::CyrillicLimited,
+        Self::GreekLimited,
+        Self::Latin,
+    ];
 
     pub const fn id(self) -> &'static str {
         match self {
             Self::Latin => "latin@1",
+            Self::GreekLimited => "greek-limited@1",
+            Self::CyrillicLimited => "cyrillic-limited@1",
+            Self::CjkLimited => "cjk-limited@1",
         }
     }
 
     pub(super) fn contains(self, scalar: char) -> bool {
         shared(scalar)
-            || match self {
-                Self::Latin => range_value(LATIN_LETTERS, scalar),
-            }
+            || (self == Self::CjkLimited && CJK_PUNCTUATION.contains(scalar))
+            || range_value(self.repertoire().letters, scalar)
     }
 
     pub(super) const fn marked_spellings(self) -> &'static [&'static str] {
-        match self {
-            Self::Latin => LATIN_MARKED,
-        }
+        self.repertoire().marked
     }
 
-    const fn max_marked_scalars(self) -> usize {
+    fn marked_prefix(self, prefix: &str) -> Option<&'static str> {
+        let spellings = self.marked_spellings();
+        spellings
+            .get(spellings.partition_point(|&spelling| spelling < prefix))
+            .copied()
+            .filter(|spelling| spelling.starts_with(prefix))
+    }
+
+    const fn repertoire(self) -> Repertoire {
         match self {
-            Self::Latin => LATIN_MAX_MARKED_SCALARS,
+            Self::Latin => Repertoire {
+                letters: LATIN_LETTERS,
+                marked: LATIN_MARKED,
+            },
+            Self::GreekLimited => Repertoire {
+                letters: GREEK_LIMITED_LETTERS,
+                marked: GREEK_LIMITED_MARKED,
+            },
+            Self::CyrillicLimited => Repertoire {
+                letters: CYRILLIC_LIMITED_LETTERS,
+                marked: CYRILLIC_LIMITED_MARKED,
+            },
+            Self::CjkLimited => Repertoire {
+                letters: CJK_LIMITED_LETTERS,
+                marked: CJK_LIMITED_MARKED,
+            },
         }
     }
 }
@@ -65,10 +100,7 @@ pub struct PackSet {
 
 impl From<Pack> for PackSet {
     fn from(pack: Pack) -> Self {
-        Self {
-            bits: 1 << (pack as u32),
-            unknown: false,
-        }
+        Self::singleton(pack)
     }
 }
 
@@ -85,6 +117,22 @@ impl From<&str> for PackSet {
 }
 
 impl PackSet {
+    /// Latin, Greek and Cyrillic.
+    pub const EUROPEAN_LIMITED: Self = Self::singleton(Pack::Latin)
+        .union(Self::singleton(Pack::GreekLimited))
+        .union(Self::singleton(Pack::CyrillicLimited));
+
+    /// Latin, Greek, Cyrillic and CJK.
+    pub const MULTILINGUAL_LIMITED: Self =
+        Self::EUROPEAN_LIMITED.union(Self::singleton(Pack::CjkLimited));
+
+    const fn singleton(pack: Pack) -> Self {
+        Self {
+            bits: 1 << (pack as u32),
+            unknown: false,
+        }
+    }
+
     pub const fn union(self, other: Self) -> Self {
         Self {
             bits: self.bits | other.bits,
@@ -93,9 +141,11 @@ impl PackSet {
     }
 
     pub fn iter(self) -> impl Iterator<Item = Pack> {
-        Pack::ALL
-            .into_iter()
-            .filter(move |&pack| self.bits & Self::from(pack).bits != 0)
+        Pack::ALL.into_iter().filter(move |&pack| self.has(pack))
+    }
+
+    const fn has(self, pack: Pack) -> bool {
+        self.bits & Self::singleton(pack).bits != 0
     }
 
     pub(super) const fn is_empty(self) -> bool {
@@ -116,27 +166,52 @@ pub(super) fn is_mark(scalar: char) -> bool {
     range_value(REPERTOIRE_MARKS, scalar)
 }
 
+fn cjk_neighbor(scalar: char) -> bool {
+    range_value(CJK_LIMITED_LETTERS, scalar) || CJK_PUNCTUATION.contains(scalar)
+}
+
+fn admitted_hangul_pair(first: char, next: Option<(usize, char)>) -> Result<Option<char>, Error> {
+    let Some((_, second)) = next else {
+        return Ok(None);
+    };
+    Ok(normalization::compose_hangul(first, second)?
+        .filter(|&ch| range_value(CJK_LIMITED_LETTERS, ch)))
+}
+
+fn cjk_on_right(
+    next: Option<(usize, char)>,
+    chars: &std::str::CharIndices<'_>,
+    work: &mut Work,
+) -> Result<bool, Error> {
+    let Some((_, scalar)) = next else {
+        return Ok(false);
+    };
+    Ok(cjk_neighbor(scalar)
+        || (normalization::modern_hangul_lead(scalar)
+            && admitted_hangul_pair(scalar, work.next_char_index(&mut chars.clone())?)?.is_some()))
+}
+
 pub(super) fn matches(
     packs: PackSet,
     text: &str,
     work: &mut Work,
     mut emit: impl FnMut(Option<Range<usize>>, Kind, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let max = packs
-        .iter()
-        .map(Pack::max_marked_scalars)
-        .max()
-        .ok_or(Error::Internal)?;
+    let cjk = packs.has(Pack::CjkLimited);
+    let mut previous_cjk = false;
     let mut chars = text.char_indices();
     let mut next = work.next_char_index(&mut chars)?;
     while let Some((start, scalar)) = next {
         let detached = is_mark(scalar);
-        if !detached && !packs.iter().any(|pack| pack.contains(scalar)) {
+        let space = cjk && scalar == IDEOGRAPHIC_SPACE;
+        let hangul_lead = cjk && normalization::modern_hangul_lead(scalar);
+        if !detached && !space && !hangul_lead && !packs.iter().any(|pack| pack.contains(scalar)) {
             emit(
                 Some(start..start + scalar.len_utf8()),
                 Kind::OutsideRepertoire { scalar },
                 work,
             )?;
+            previous_cjk = false;
             next = work.next_char_index(&mut chars)?;
             continue;
         }
@@ -145,33 +220,70 @@ pub(super) fn matches(
             emit(None, Kind::InvalidMarkSequence, work)?;
         }
         next = work.next_char_index(&mut chars)?;
+        let mut last_base = scalar;
+        let mut current_cjk = cjk && cjk_neighbor(scalar);
+        if cjk && let Some(syllable) = admitted_hangul_pair(scalar, next)? {
+            last_base = syllable;
+            current_cjk = true;
+            next = work.next_char_index(&mut chars)?;
+            if hangul_lead && let Some(syllable) = admitted_hangul_pair(syllable, next)? {
+                last_base = syllable;
+                next = work.next_char_index(&mut chars)?;
+            }
+        } else if hangul_lead {
+            emit(
+                Some(start..start + scalar.len_utf8()),
+                Kind::OutsideRepertoire { scalar },
+                work,
+            )?;
+            previous_cjk = false;
+            continue;
+        }
+        if space && !previous_cjk && !cjk_on_right(next, &chars, work)? {
+            emit(
+                Some(start..start + scalar.len_utf8()),
+                Kind::IdeographicSpaceContext,
+                work,
+            )?;
+            previous_cjk = false;
+            continue;
+        }
         if !detached && !next.is_some_and(|(_, ch)| is_mark(ch)) {
+            previous_cjk = current_cjk;
             continue;
         }
 
         let mut boundaries = grapheme::Boundaries::default();
-        boundaries.starts_cluster(scalar);
-        let mut length = 1;
-        while next.is_some_and(|(_, ch)| is_mark(ch) && !boundaries.starts_cluster(ch)) {
-            length += 1;
-            // Canonical decomposition never shortens a sequence.
-            if length > max && !invalid {
-                emit(None, Kind::InvalidMarkSequence, work)?;
+        boundaries.starts_cluster(last_base);
+        let mut accepted = !detached;
+        while let Some((at, mark)) =
+            next.filter(|&(_, ch)| is_mark(ch) && !boundaries.starts_cluster(ch))
+        {
+            if !invalid {
+                let prefix = text
+                    .get(start..at + mark.len_utf8())
+                    .ok_or(Error::Internal)?;
+                accepted = false;
+                current_cjk = false;
                 invalid = true;
+                for pack in packs.iter() {
+                    if let Some(spelling) = pack.marked_prefix(prefix) {
+                        invalid = false;
+                        if spelling == prefix {
+                            accepted = true;
+                            current_cjk |= pack == Pack::CjkLimited;
+                        }
+                    }
+                }
+                // Once no spelling can extend this prefix, only the range needs lookahead.
+                if invalid {
+                    emit(None, Kind::InvalidMarkSequence, work)?;
+                }
             }
             next = work.next_char_index(&mut chars)?;
         }
-        if length > 1 && !invalid {
-            let end = next.map_or(text.len(), |(at, _)| at);
-            let spelling = text.get(start..end).ok_or(Error::Internal)?;
-            let nfd = normalization::ordered_decomposition(spelling, work)?;
-            invalid = !packs.iter().any(|pack| {
-                pack.marked_spellings()
-                    .binary_search_by(|known| known.chars().cmp(nfd.iter().map(|&(_, _, ch)| ch)))
-                    .is_ok()
-            });
-        }
-        if invalid {
+        previous_cjk = accepted && current_cjk;
+        if !accepted {
             let end = next.map_or(text.len(), |(at, _)| at);
             emit(Some(start..end), Kind::InvalidMarkSequence, work)?;
         }

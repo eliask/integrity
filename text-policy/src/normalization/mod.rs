@@ -6,7 +6,11 @@
 use crate::{Error, Work, generated_properties::NFC_NOT_YES, push, range_value};
 
 mod tables;
-pub(super) use tables::canonical_combining_class as combining_class;
+pub(super) use tables::{canonical_combining_class as combining_class, modern_hangul_lead};
+
+pub(super) fn compose_hangul(first: char, second: char) -> Result<Option<char>, Error> {
+    Ok(tables::compose_hangul(first, second)?)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum NormalizationError {
@@ -100,10 +104,7 @@ fn visit_segment(
     visit(start, segment, &nfc, bytes, work)
 }
 
-pub(super) fn ordered_decomposition(
-    input: &str,
-    work: &mut Work,
-) -> Result<Vec<(u8, usize, char)>, Error> {
+fn ordered_decomposition(input: &str, work: &mut Work) -> Result<Vec<(u8, usize, char)>, Error> {
     let mut decomposed = Vec::new();
     let mut chars = input.char_indices();
     while let Some((_, c)) = work.next_char_index(&mut chars)? {

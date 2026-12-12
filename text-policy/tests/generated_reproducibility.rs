@@ -6,7 +6,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -72,7 +72,7 @@ impl Drop for TempDir {
     }
 }
 
-fn run(command: &mut Command) -> io::Result<()> {
+fn run(command: &mut Command) -> io::Result<Output> {
     let label = format!("{command:?}");
     let output = command.output()?;
     if !output.status.success() {
@@ -82,7 +82,7 @@ fn run(command: &mut Command) -> io::Result<()> {
             String::from_utf8_lossy(&output.stderr)
         )));
     }
-    Ok(())
+    Ok(output)
 }
 
 fn compile_generator(source: &Path, executable: &Path) -> io::Result<()> {
@@ -95,6 +95,7 @@ fn compile_generator(source: &Path, executable: &Path) -> io::Result<()> {
         .arg(source)
         .arg("-o")
         .arg(executable))
+    .map(|_| ())
 }
 
 fn generate_tables(input: &Path, working: &Path) -> io::Result<()> {
@@ -105,12 +106,30 @@ fn generate_tables(input: &Path, working: &Path) -> io::Result<()> {
         &root.join("src/normalization/generate.rs"),
         &normalization_generator,
     )?;
-    run(Command::new("uv")
+    let properties = run(Command::new("uv")
         .args(["run", "--offline", "--no-project", "python", "-I"])
         .arg(root.join("tools/generate_properties.py"))
         .arg(input)
         .arg(working.join("generated_properties.rs"))
         .arg(working.join("generated_names.rs")))?;
+    let audit = String::from_utf8_lossy(&properties.stdout);
+    assert_eq!(
+        audit
+            .lines()
+            .filter(|line| line.contains("@1  "))
+            .collect::<Vec<_>>(),
+        [
+            "latin@1  +0 -0",
+            "greek-limited@1  +0 -0",
+            "cyrillic-limited@1  +4 -0",
+            "cjk-limited@1  +3484 -0",
+        ]
+    );
+    assert!(
+        audit
+            .lines()
+            .any(|line| line == "  + U+3007 〇 IDEOGRAPHIC NUMBER ZERO")
+    );
     run(Command::new(normalization_generator)
         .arg(input)
         .arg(working.join("generated_normalization")))?;

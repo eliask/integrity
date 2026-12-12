@@ -96,29 +96,36 @@ pub(crate) fn decomposition_values(
     Ok(values)
 }
 
-#[inline]
-pub(crate) fn compose(first: char, second: char) -> Result<Option<char>, NormalizationError> {
-    let first = first as u32;
-    let second = second as u32;
+const L_BASE: u32 = 0x1100;
+const L_COUNT: u32 = 19;
 
+pub(crate) fn modern_hangul_lead(ch: char) -> bool {
+    (L_BASE..L_BASE + L_COUNT).contains(&(ch as u32))
+}
+
+#[inline]
+pub(super) fn compose_hangul(
+    first: char,
+    second: char,
+) -> Result<Option<char>, NormalizationError> {
     // Hangul syllable composition is algorithmic and therefore does not
     // appear in the generated pair table.
     const S_BASE: u32 = 0xAC00;
-    const L_BASE: u32 = 0x1100;
     const V_BASE: u32 = 0x1161;
     const T_BASE: u32 = 0x11A7;
-    const L_COUNT: u32 = 19;
     const V_COUNT: u32 = 21;
     const T_COUNT: u32 = 28;
     const T_FIRST: u32 = T_BASE + 1;
     const N_COUNT: u32 = V_COUNT * T_COUNT;
     const S_COUNT: u32 = L_COUNT * N_COUNT;
     const S_LAST: u32 = S_BASE + S_COUNT - 1;
-    const L_LAST: u32 = L_BASE + L_COUNT - 1;
     const V_LAST: u32 = V_BASE + V_COUNT - 1;
     const T_LAST: u32 = T_BASE + T_COUNT - 1;
 
-    if (L_BASE..=L_LAST).contains(&first) && (V_BASE..=V_LAST).contains(&second) {
+    let leading = modern_hangul_lead(first);
+    let first = first as u32;
+    let second = second as u32;
+    if leading && (V_BASE..=V_LAST).contains(&second) {
         let value = (first - L_BASE)
             .checked_mul(N_COUNT)
             .and_then(|value| value.checked_add((second - V_BASE) * T_COUNT))
@@ -140,8 +147,15 @@ pub(crate) fn compose(first: char, second: char) -> Result<Option<char>, Normali
             })?;
         return Ok(Some(scalar(value, "Hangul composition", 0)?));
     }
+    Ok(None)
+}
 
-    match COMPOSITION.binary_search_by(|(a, b, _)| (*a, *b).cmp(&(first, second))) {
+#[inline]
+pub(crate) fn compose(first: char, second: char) -> Result<Option<char>, NormalizationError> {
+    if let Some(syllable) = compose_hangul(first, second)? {
+        return Ok(Some(syllable));
+    }
+    match COMPOSITION.binary_search_by(|(a, b, _)| (*a, *b).cmp(&(first as u32, second as u32))) {
         Ok(index) => {
             let (_, _, value) =
                 COMPOSITION

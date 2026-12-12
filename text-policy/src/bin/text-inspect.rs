@@ -51,7 +51,8 @@ Incomplete JSON reports give the limit and omit detailed source strings.
 Budgets: --input-bytes 131072 (intake to EOF or cap), --work 8388608 (processing),
          --findings 100, --output-bytes 2097152.
 Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
---field ID selects prose@1 or label@1 and requires --allow latin@1.
+--field ID selects prose@1 or label@1 and requires at least one --allow PACK.
+Packs: latin@1, greek-limited@1, cyrillic-limited@1, cjk-limited@1.
 Repeat --allow to select a union of writing-system packs.
 --dest ID accepts a dated destination ID or its latest alias.
 Repairs run in order from CR through paste debris, space variants, hyphen variants,

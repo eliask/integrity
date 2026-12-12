@@ -16,6 +16,7 @@ Resolve a field with `Profile::field("prose@1", Pack::Latin)` or `Profile::field
 | `hyphen-variants@1` | Both use ASCII hyphens where retaining non-breaking hyphens is unnecessary. |
 | `non-nfc@1` | Both normalize after the guard so canonically equivalent allowed spellings give the same output. |
 | `repertoire@1` | Both reject characters and mark sequences beyond the selected writing systems. |
+| `mixed-script-words@1` | Both reject words that combine incompatible scripts. |
 | `bidi-controls@1` | Both reject author-supplied direction overrides, isolates and marks. Direction handling belongs to the renderer. |
 | `invisibles@1` | Both reject invisible format and default-ignorable characters outside the rule's reviewed contexts. |
 | `controls-except-tab-lf@1` | Both reject other C0 and C1 control functions after line-ending repair. The repertoire rejects any remaining TAB. |
@@ -31,6 +32,8 @@ Resolve a field with `Profile::field("prose@1", Pack::Latin)` or `Profile::field
 ## Writing-system packs
 
 `repertoire@1` rejects text outside the union of the selected packs. Use `Profile::builder().allow(Pack::Latin)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. Pack IDs are reported in sorted order. The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
+
+`PackSet::EUROPEAN_LIMITED` selects Latin, Greek and Cyrillic. `PackSet::MULTILINGUAL_LIMITED` also selects CJK. Use either with `Profile::field` to apply the mixed-script word rule alongside the repertoire.
 
 | Shared by every pack | Reason |
 | --- | --- |
@@ -49,11 +52,37 @@ TAB is outside the shared set because HTML collapses it like a space. CR is outs
 | Unicode letters (`L*`) with primary script Latin | Covers Latin orthographies while keeping Common and Inherited closed by default. |
 | Ordinals `ª º` | Keep the letters used in conventional ordinal abbreviations. |
 | Ordinary compatibility letters such as Dutch `Ĳ` | Preserve orthographic letters with established uses. |
-| Generated base-and-mark spellings | Admit accents and stacks that are the canonical decompositions of admitted letters. |
 
-The letter set excludes default ignorables and letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`, with the ordinal exceptions above. Hawaiian ʻokina (U+02BB, Script=Common) is a known gap. [UnicodeData.txt](../tools/ucd-18.0.0/UnicodeData.txt) · [Scripts.txt](../tools/ucd-18.0.0/Scripts.txt) · [DerivedCoreProperties.txt](../tools/ucd-18.0.0/DerivedCoreProperties.txt)
+All packs exclude default ignorables, letters that change under NFC, and letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`, with the Latin ordinal exceptions above. Hawaiian ʻokina (U+02BB, Script=Common) is a known gap in `latin@1`. [UnicodeData.txt](../tools/ucd-18.0.0/UnicodeData.txt) · [Scripts.txt](../tools/ucd-18.0.0/Scripts.txt) · [DerivedCoreProperties.txt](../tools/ucd-18.0.0/DerivedCoreProperties.txt) · [DerivedNormalizationProps.txt](../tools/ucd-18.0.0/DerivedNormalizationProps.txt)
 
-An admitted base followed by marks in the same grapheme cluster must match a generated spelling in canonical decomposition (NFD). Each mark must have a script compatible with the base, using `Script_Extensions` where present. Common and Inherited marks without explicit extensions still require an exact generated spelling. Both `é` and `e\u{0301}` pass. An invalid stack is reported over the base and its entire mark run. A detached run, such as marks immediately after a line break, is refused at the first mark and reported over the marks when the full range is available. An outside scalar is reported at its own byte range. [ScriptExtensions.txt](../tools/ucd-18.0.0/ScriptExtensions.txt)
+`greek-limited@1` covers Greek, `cyrillic-limited@1` covers Cyrillic, and `cjk-limited@1` covers Han, Hiragana, Katakana and Hangul. Each selects letters (`L*`) by primary script, or by `Script_Extensions` for Common and Inherited letters. Bopomofo is reserved for a later pack revision.
+
+The default for limited packs requires UTS #39 `Identifier_Status=Allowed` along with the exclusions above. This admits `々` in `佐々木` and `〆` in `〆切`. It excludes obsolete letters such as polytonic Greek `ἀ` and forms classified as `Not_NFKC` such as Greek `ϐ`, kana digraph `ゟ` and archaic Hangul `ㅥ`. [UTS #39 18.0.0 identifier profile](https://www.unicode.org/reports/tr39/tr39-34.html#General_Security_Profile) · [IdentifierStatus.txt](../tools/ucd-18.0.0/IdentifierStatus.txt)
+
+For Han-script characters outside the unified ideographs, `cjk-limited@1` also admits letter numbers (`Nl`) marked `Allowed`, subject to the same exclusions. In the pinned data, this admits only `〇` (U+3007), as in `二〇二六年`. All 12 Hangzhou numerals are `Restricted`. [UnicodeData.txt](../tools/ucd-18.0.0/UnicodeData.txt) · [IdentifierStatus.txt](../tools/ucd-18.0.0/IdentifierStatus.txt)
+
+For unified ideographs, `cjk-limited@1` admits letters marked `Allowed` or listed in `kUnihanCore2020` or `kJIS0213`, subject to the same exclusions. Core 2020 covers common-use ideographs such as `㶲` in `㶲分析` and `𠮟` in `𠮟る`. The JIS X 0213 mapping adds characters such as `﨑` in `山﨑`. Unicode classifies U+FA11 as unified and it has no canonical decomposition. The NFC rule excludes compatibility ideographs whose canonical decomposition is a single unified ideograph. [Unicode 18.0.0 Han repertoire](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-18/) · [PropList.txt](../tools/ucd-18.0.0/PropList.txt) · [Unihan_DictionaryLikeData.txt](../tools/ucd-18.0.0/Unihan_DictionaryLikeData.txt) · [Unihan_OtherMappings.txt](../tools/ucd-18.0.0/Unihan_OtherMappings.txt)
+
+`𠮷` (U+20BB7), as in `𠮷田`, is a known gap. It falls outside all three sources above. It is in Japan's family-register repertoire as Moji Joho glyph MJ032129, which a later names pack could cover. [MJ032129 family-register entry](https://moji.or.jp/mojikibansearch/info?MJ%E6%96%87%E5%AD%97%E5%9B%B3%E5%BD%A2%E5%90%8D=MJ032129)
+
+The limited packs also admit these letters required by modern orthographies, together with their NFD spellings. [Pinned Unicode categories and decompositions](../tools/ucd-18.0.0/UnicodeData.txt)
+
+- Bulgarian `ѝ` and `Ѝ` (U+045D and U+040D, NFD `и\u{0300}` and `И\u{0300}`). The grave accent distinguishes the pronoun `ѝ` “her” from the conjunction `и` “and”. [Institute for Bulgarian Language](https://ibl.bas.bg/pishi_pravilno/bukva-i-s-udarenie-v-balgarskiya-ezik/)
+- Macedonian `ѐ` and `Ѐ` (U+0450 and U+0400, NFD `е\u{0300}` and `Е\u{0300}`). The grave accent distinguishes forms such as `сѐ` “everything” and `се` “oneself”. [Macedonian orthography, 2nd edition, §325](https://pravopis.mk/sites/default/files/Pravopis-2017.PDF)
+- Modern standalone Hangul letters U+3131–U+3163 for letter names, shapes such as `ㄱ자`, grammar descriptions such as `ㄷ 불규칙 활용`, and informal expressions such as `ㅋㅋㅋ`. [Korean orthography, 2017](https://www.law.go.kr/%ED%96%89%EC%A0%95%EA%B7%9C%EC%B9%99/%ED%95%9C%EA%B8%80%EB%A7%9E%EC%B6%A4%EB%B2%95/%282017-12%2C20170328%29) · [Unicode 18.0.0 Hangul Compatibility Jamo chart](https://www.unicode.org/Public/18.0.0/charts/PDF/U3130.pdf)
+- Chinese `鿔` (112), `鿭` (113), `𫟷` (116), `鿬` (117), and `鿫` (118). These standardized element names fall outside all three Han sources above. [Chinese Chemical Society periodic table](https://www.chemsoc.org.cn/a2613.html) · [Taiwan's National Academy for Educational Research element names](https://data.gov.tw/en/datasets/14843) · [2017 encoding proposal](https://www.unicode.org/L2/L2017/17156r-wg2n4830-chem-term.pdf)
+
+`cjk-limited@1` also admits `、 。 「 」 『 』 【 】 ・ 〜` and full-width `！ ？ （ ） ， ： ；`. It admits U+3000 IDEOGRAPHIC SPACE beside a CJK pack letter or one of these punctuation marks. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
+
+In every pack, a grapheme spelling of a letter must have the same canonical decomposition (NFD) as an admitted letter in that pack. Each source scalar must also be admitted by the same pack. Admitted scalars are the pack's letters, listed punctuation and shared characters, and combining marks that occur in the NFD of its letters. This allows reordered marks such as `α\u{0345}\u{0301}` and partial compositions such as `ϊ\u{0301}`. NFC yields `ᾴ` and `ΐ` respectively. The OHM, ANGSTROM and KELVIN signs (U+2126, U+212B and U+212A) and GREEK QUESTION MARK (U+037E) are outside the admitted scalars.
+
+The combining marks U+0340, U+0341 and U+0343 have canonical singleton decompositions. U+0344 decomposes canonically to U+0308 followed by U+0301. All four are outside the admitted scalars and never occur in NFC text. [UnicodeData.txt](../tools/ucd-18.0.0/UnicodeData.txt) · [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
+
+Hangul admits the conjoining jamo that spell an admitted syllable, including a partially composed syllable followed by its trailing-consonant jamo. An invalid stack is reported over the base and its entire mark run. A detached run is refused at the first mark and reported over the marks when the full range is available. An outside scalar is reported at its own byte range.
+
+### Mixed-script words
+
+`mixed-script-words@1` protects multi-pack fields against lookalike letters from different scripts in one word. It rejects `pаypal` with Cyrillic `а` and reports the entire word. A word is a maximal run of Unicode letters and marks. An intersection of the letters’ `Script_Extensions` passes if it contains a script after ignoring Common and Inherited. A word also passes if every letter with a concrete script can use a script from the same UTS #39 Highly Restrictive combination. The combinations are Latin + Han + Hiragana + Katakana, Latin + Han + Bopomofo, and Latin + Han + Hangul. This allows `Tシャツ`, `iPhone用` and `K팝`. Add the rule explicitly to custom profiles that select multiple packs. [UTS #39 18.0.0 restriction levels](https://www.unicode.org/reports/tr39/tr39-34.html#Restriction_Level_Detection)
 
 ## Destination presets
 
@@ -121,7 +150,7 @@ Choose one action per rule. Repeating the same action has no effect, and overlap
 
 After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `emoji@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before emoji removal and lets trimming see any whitespace exposed by deletion. The guard checks every rejected rule on that text before NFC. The output must pass every rule. [Pipeline and result](design.md)
 
-At each check, the first matching rule in the table supplies the deciding finding. Control, invisible and line-break rules precede the paste rules. Paste character matches take precedence over layout so a specific character can explain the refusal. Line-end whitespace comes before outer whitespace so a trailing run is identified by its line position. Both come before repeated spaces so a run to trim is identified first. Repertoire comes last so a more specific rule can explain the refusal.
+At each check, the first matching rule in the table supplies the deciding finding. Control, invisible and line-break rules precede the paste rules. Paste character matches take precedence over layout so a specific character can explain the refusal. Line-end whitespace comes before outer whitespace so a trailing run is identified by its line position. Both come before repeated spaces so a run to trim is identified first. Repertoire follows these rules and precedes mixed-script words so a refused character or mark sequence can explain the refusal before a whole word is flagged.
 
 CLDR is Unicode's Common Locale Data Repository. Its region and subdivision codes validate flag tag sequences.
 
@@ -146,6 +175,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `outer-whitespace@1` | Leading and trailing `White_Space` | Trim each edge run | Unicode 18.0.0 |
 | `repeated-spaces@1` | A run of two or more horizontal whitespace characters | | Unicode 18.0.0 |
 | `repertoire@1` | Scalars and combining sequences outside the selected pack union | | [Writing-system packs](#writing-system-packs) |
+| `mixed-script-words@1` | Letter and mark runs with incompatible scripts | | [Mixed-script words](#mixed-script-words) |
 
 A change to accepted spellings, finding boundaries or repaired output requires a new rule ID. [Unicode input digests](../tools/ucd-18.0.0/SHA256SUMS)
 
@@ -186,7 +216,7 @@ A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries o
 
 ### Hidden channels in whitespace
 
-A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. Visible choices such as wording or a wider U+3000 can still carry information. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
+A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. The CJK pack keeps U+3000 for uses such as a Japanese paragraph indent. A U+3000 with neither a CJK pack letter nor listed CJK punctuation immediately before or after it produces its own context finding. This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
 
 ## Bidirectional controls
 

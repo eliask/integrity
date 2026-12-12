@@ -360,6 +360,9 @@ fn rule_reason(
     }
     match kind {
         Kind::OutsideRepertoire { .. } => out.write_str(" outside the selected repertoire")?,
+        Kind::IdeographicSpaceContext => {
+            out.write_str(" without an adjacent CJK letter or listed CJK punctuation")?;
+        }
         Kind::Scalar {
             scalar: scalar @ ('\u{200C}' | '\u{200D}'),
             ..
@@ -820,6 +823,7 @@ impl Profile {
                 Rule::PrivateUse,
                 Rule::Unassigned,
                 Rule::StyledAlphanumerics,
+                Rule::MixedScriptWords,
             ])
             .repair(Rule::Cr)
             .repair(Rule::PasteDebris)

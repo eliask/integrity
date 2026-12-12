@@ -1,6 +1,6 @@
 # Inspect and check text in Rust
 
-Use `prose@1` for multiline body text and `label@1` for single-line names and titles. Choose a writing-system pack for either field. `latin@1` admits Latin letters, their reviewed combining spellings and common prose punctuation. Submit `result.output` only on `Verdict::Pass`. [Field profiles and packs](docs/policies.md#field-profiles)
+Use `prose@1` for multiline body text and `label@1` for single-line names and titles. Choose from `latin@1`, `greek-limited@1`, `cyrillic-limited@1` and `cjk-limited@1`, or combine packs for multilingual fields. Submit `result.output` only on `Verdict::Pass`. [Field profiles and packs](docs/policies.md#field-profiles)
 
 ## Use it in Rust
 

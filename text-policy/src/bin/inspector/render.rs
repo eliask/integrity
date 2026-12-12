@@ -888,6 +888,10 @@ pub(super) fn scan(
                         write!(out, ",\"decomposition_tag\":")?;
                         json_string(out, tag.name())?;
                     }
+                    if finding.kind == Kind::IdeographicSpaceContext {
+                        write!(out, ",\"kind\":")?;
+                        json_string(out, finding.kind.name())?;
+                    }
                     write!(out, "}}")?;
                 }
                 write!(out, "]")?;
@@ -1059,7 +1063,10 @@ fn human_scan_details(
             if let Kind::StyledCompatibility { tag, .. } = finding.kind {
                 write!(out, ", {}", tag.name())?;
             }
-            if matches!(finding.kind, Kind::XInvalidCharacter { .. }) {
+            if matches!(
+                finding.kind,
+                Kind::XInvalidCharacter { .. } | Kind::IdeographicSpaceContext
+            ) {
                 write!(out, ", {}", finding.kind.name())?;
             }
             write!(out, ")")?;

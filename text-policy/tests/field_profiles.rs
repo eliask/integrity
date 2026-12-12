@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use text_policy::{
-    Action, Budget, BuildError, Classes, Kind, Pack, PackSet, Profile, Refusal, Resource, Rule,
-    SourceText, Unit, Verdict,
+    Action, Budget, BuildError, Classes, DecompositionTag, Kind, Pack, PackSet, Profile, Refusal,
+    Resource, Rule, SourceText, Unit, Verdict,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -57,6 +57,28 @@ fn pack_configuration_and_frozen_identity() {
         profile.rules().collect::<Vec<_>>(),
         [(Rule::Repertoire, Action::Reject)]
     );
+    for (packs, ids) in [
+        (
+            PackSet::EUROPEAN_LIMITED,
+            &["cyrillic-limited@1", "greek-limited@1", "latin@1"][..],
+        ),
+        (
+            PackSet::MULTILINGUAL_LIMITED,
+            &[
+                "cjk-limited@1",
+                "cyrillic-limited@1",
+                "greek-limited@1",
+                "latin@1",
+            ][..],
+        ),
+    ] {
+        let profile = Profile::field("prose@1", packs).unwrap();
+        assert_eq!(profile.packs().collect::<Vec<_>>(), ids);
+        let ids = ids
+            .iter()
+            .fold(PackSet::default(), |set, &id| set.union(id.into()));
+        assert_eq!(packs, ids);
+    }
     for (builder, error) in [
         (
             Profile::builder().allow(PackSet::default()),
@@ -75,6 +97,10 @@ fn pack_configuration_and_frozen_identity() {
                 .allow(Pack::Latin)
                 .repair(Rule::Repertoire),
             BuildError::NoRepair(Rule::Repertoire),
+        ),
+        (
+            Profile::builder().repair(Rule::MixedScriptWords),
+            BuildError::NoRepair(Rule::MixedScriptWords),
         ),
     ] {
         assert_eq!(builder.build().unwrap_err(), error);
@@ -143,7 +169,14 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
         .unwrap();
     assert_eq!(result.verdict, Verdict::Pass);
     assert_eq!(result.output.as_deref(), Some("hyphen é"));
-    for (scalar, nfc) in [('\u{1FEF}', '`'), ('\u{037E}', ';')] {
+    for (pack, scalar, nfc) in [
+        (Pack::Latin, '\u{1FEF}', '`'),
+        (Pack::Latin, '\u{037E}', ';'),
+        (Pack::GreekLimited, '\u{037E}', ';'),
+        (Pack::CyrillicLimited, '\u{037E}', ';'),
+        (Pack::CjkLimited, '\u{037E}', ';'),
+    ] {
+        let profile = Profile::field("prose@1", pack).unwrap();
         let input = format!("\u{FEFF}{scalar}");
         assert_eq!(
             scalar.to_string().nfc().collect::<String>(),
@@ -172,7 +205,278 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
 }
 
 #[test]
-fn mark_runs_have_exact_spellings_and_original_byte_ranges() {
+fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
+    for (packs, sample) in [
+        (Pack::GreekLimited.into(), "Καλημέρα σας, πώς είστε;"),
+        (Pack::CyrillicLimited.into(), "Всё хорошо, ещё увидимся."),
+        (
+            Pack::CyrillicLimited.into(),
+            "Українська мова єднає, ґанок біля хати.",
+        ),
+        (
+            Pack::CyrillicLimited.into(),
+            "Добро јутро, људи! Ђорђе чита књигу.",
+        ),
+        (
+            Pack::CyrillicLimited.into(),
+            "Казах ѝ новината. КАЗАХ Ѝ НОВИНАТА.",
+        ),
+        (Pack::CyrillicLimited.into(), "Сѐ е добро. СЀ Е ДОБРО."),
+        (
+            Pack::CjkLimited.into(),
+            "　「おはよう」、みんなで学校へ行こう。",
+        ),
+        (Pack::CjkLimited.into(), "二〇二六年に会いましょう。"),
+        (Pack::CjkLimited.into(), "今天我们一起学习中文。"),
+        (Pack::CjkLimited.into(), "我们二〇二六年见。"),
+        (Pack::CjkLimited.into(), "今天我們一起學習中文。"),
+        (Pack::CjkLimited.into(), "𠮟る"),
+        (Pack::CjkLimited.into(), "鿏和鿔都是化学元素。"),
+        (Pack::CjkLimited.into(), "㶲分析"),
+        (Pack::CjkLimited.into(), "𨧀和䥑都是化學元素。"),
+        (Pack::CjkLimited.into(), "안녕하세요! 같이 한글을 읽어요."),
+        (Pack::CjkLimited.into(), "ㄱ자 모양"),
+        (Pack::CjkLimited.into(), "ㄷ 불규칙 활용"),
+        (Pack::CjkLimited.into(), "ㅋㅋㅋ"),
+        (Pack::CjkLimited.into(), "　「」"),
+        (PackSet::MULTILINGUAL_LIMITED, "が　text"),
+        (PackSet::MULTILINGUAL_LIMITED, "Tシャツ iPhone用 K팝"),
+    ] {
+        let profile = Profile::field("prose@1", packs).unwrap();
+        let nfc: String = sample.nfc().collect();
+        let nfd: String = sample.nfd().collect();
+        for input in [&nfc, &nfd] {
+            let result = profile.apply(input.as_str(), BUDGET).unwrap();
+            assert_eq!(result.verdict, Verdict::Pass, "{input:?}");
+            assert_eq!(result.output.as_deref(), Some(nfc.as_str()));
+            let again = profile
+                .apply(result.output.as_deref().unwrap(), BUDGET)
+                .unwrap();
+            assert_eq!(again.verdict, Verdict::Pass);
+            assert_eq!(again.output.as_deref(), Some(nfc.as_str()));
+            assert!(again.repairs.is_empty());
+        }
+    }
+}
+
+#[test]
+fn cjk_labels_accept_japanese_marks_and_name_spellings() {
+    let profile = Profile::field("label@1", Pack::CjkLimited).unwrap();
+    for input in [
+        "時々",
+        "人々",
+        "佐々木",
+        "〆切",
+        "山﨑",
+        "々\u{3000}!",
+        "!\u{3000}々",
+    ] {
+        let result = profile.apply(input, BUDGET).unwrap();
+        assert_eq!(result.verdict, Verdict::Pass, "{input:?}");
+        assert_eq!(result.output.as_deref(), Some(input));
+    }
+}
+
+#[test]
+fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
+    let cjk = Pack::CjkLimited;
+    let multi = PackSet::MULTILINGUAL_LIMITED;
+    for (packs, input, source, kind) in [
+        (multi, "Latin　text", 5..8, Kind::IdeographicSpaceContext),
+        (multi, "á　text", 2..5, Kind::IdeographicSpaceContext),
+        (cjk.into(), "　!", 0..3, Kind::IdeographicSpaceContext),
+        (cjk.into(), "　ᄀ!", 0..3, Kind::IdeographicSpaceContext),
+        (
+            Pack::GreekLimited.into(),
+            "ἀ",
+            0..3,
+            Kind::OutsideRepertoire { scalar: 'ἀ' },
+        ),
+        (
+            Pack::GreekLimited.into(),
+            "ά",
+            0..3,
+            Kind::OutsideRepertoire { scalar: 'ά' },
+        ),
+        (
+            Pack::GreekLimited.into(),
+            "ϐ",
+            0..2,
+            Kind::OutsideRepertoire { scalar: 'ϐ' },
+        ),
+        (
+            Pack::GreekLimited.into(),
+            "α\u{0341}",
+            0..4,
+            Kind::InvalidMarkSequence,
+        ),
+        (
+            cjk.into(),
+            "ｱ",
+            0..3,
+            Kind::OutsideRepertoire { scalar: 'ｱ' },
+        ),
+        (
+            cjk.into(),
+            "ゟ",
+            0..3,
+            Kind::OutsideRepertoire { scalar: 'ゟ' },
+        ),
+        (
+            cjk.into(),
+            "ㅥ",
+            0..3,
+            Kind::OutsideRepertoire { scalar: 'ㅥ' },
+        ),
+        (
+            cjk.into(),
+            "〡",
+            0..3,
+            Kind::OutsideRepertoire { scalar: '〡' },
+        ),
+        (
+            cjk.into(),
+            "〸",
+            0..3,
+            Kind::OutsideRepertoire { scalar: '〸' },
+        ),
+        (multi, "Ａ", 0..3, Kind::OutsideRepertoire { scalar: 'Ａ' }),
+        (
+            cjk.into(),
+            "𠀀",
+            0..4,
+            Kind::OutsideRepertoire { scalar: '𠀀' },
+        ),
+        (
+            cjk.into(),
+            "𠮷",
+            0..4,
+            Kind::OutsideRepertoire { scalar: '𠮷' },
+        ),
+        (
+            cjk.into(),
+            "ㄅ",
+            0..3,
+            Kind::OutsideRepertoire { scalar: 'ㄅ' },
+        ),
+        (
+            cjk.into(),
+            "ᄀ",
+            0..3,
+            Kind::OutsideRepertoire { scalar: 'ᄀ' },
+        ),
+        (cjk.into(), "ᅡ", 0..3, Kind::OutsideRepertoire { scalar: 'ᅡ' }),
+        (
+            cjk.into(),
+            "각ᆨ",
+            3..6,
+            Kind::OutsideRepertoire { scalar: 'ᆨ' },
+        ),
+    ] {
+        let result = Profile::field("prose@1", packs)
+            .unwrap()
+            .apply(input, BUDGET)
+            .unwrap();
+        assert_eq!(
+            result.verdict,
+            Verdict::Refuse(Refusal::Rule {
+                rule: Rule::Repertoire,
+                text: SourceText::Input,
+                kind,
+            }),
+            "{input:?}"
+        );
+        assert_eq!(result.refusal_source, Some(source));
+        assert!(result.output.is_none());
+    }
+}
+
+#[test]
+fn cjk_fields_refuse_circled_kana() {
+    let input = "㋐";
+    for id in ["prose@1", "label@1"] {
+        let result = Profile::field(id, Pack::CjkLimited)
+            .unwrap()
+            .apply(input, BUDGET)
+            .unwrap();
+        assert_eq!(
+            result.verdict,
+            Verdict::Refuse(Refusal::Rule {
+                rule: Rule::StyledAlphanumerics,
+                text: SourceText::Input,
+                kind: Kind::StyledCompatibility {
+                    scalar: '㋐',
+                    tag: DecompositionTag::Circle,
+                },
+            })
+        );
+        assert_eq!(result.refusal_source, Some(0..input.len()));
+        assert!(result.output.is_none());
+    }
+}
+
+#[test]
+fn mixed_script_checks_maximal_letter_and_mark_runs() {
+    let expected = Verdict::Refuse(Refusal::Rule {
+        rule: Rule::MixedScriptWords,
+        text: SourceText::Input,
+        kind: Kind::MixedScriptWord,
+    });
+    for id in ["prose@1", "label@1"] {
+        let profile = Profile::field(id, PackSet::EUROPEAN_LIMITED).unwrap();
+        let result = profile
+            .apply(
+                "A pаypal",
+                Budget {
+                    findings: 0,
+                    ..BUDGET
+                },
+            )
+            .unwrap();
+        assert_eq!(result.verdict, expected);
+        assert_eq!(result.refusal_source, Some(2..9));
+        assert!(result.output.is_none());
+        let input = "x\u{FEFF}éа";
+        let result = profile.apply(input, BUDGET).unwrap();
+        assert_eq!(result.verdict, expected);
+        assert_eq!(result.refusal_source, Some(0..input.len()));
+    }
+    let standalone = Profile::builder()
+        .reject(Rule::MixedScriptWords)
+        .build()
+        .unwrap();
+    for input in [
+        "Tシャツ",
+        "iPhone用",
+        "K팝",
+        "A漢ㄅ",
+        "A漢한",
+        "aʼ",
+        "ʼа",
+        "a1а",
+        "a-α",
+        "aʻ",
+    ] {
+        assert_eq!(
+            standalone.apply(input, BUDGET).unwrap().verdict,
+            Verdict::Pass,
+            "{input:?}"
+        );
+    }
+    for (input, span) in [
+        ("!\u{0301}a\u{0301}а\u{0301}1", 1..10),
+        ("aʼа", 0..5),
+        ("한カ", 0..6),
+        ("aλ", 0..3),
+    ] {
+        let result = standalone.apply(input, BUDGET).unwrap();
+        assert_eq!(result.verdict, expected, "{input:?}");
+        assert_eq!(result.refusal_source, Some(span));
+    }
+}
+
+#[test]
+fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
     let profile = field("prose@1");
     for text in ["é", "e\u{0301}", "ế", "ê\u{0301}", "e\u{0302}\u{0301}"] {
         assert_eq!(
@@ -237,6 +541,29 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
 }
 
 #[test]
+fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
+    for (packs, input, work, source) in [
+        (Pack::GreekLimited.into(), "α\u{0341}β", 8, 0..4),
+        (PackSet::EUROPEAN_LIMITED, "α\u{0341}β", 8, 0..4),
+        (Pack::Latin.into(), "x\u{0301}y", 6, 0..3),
+        (Pack::GreekLimited.into(), "ι\u{0301}\u{0308}β", 11, 0..6),
+    ] {
+        let profile = Profile::builder().allow(packs).build().unwrap();
+        let verdict = Verdict::Refuse(Refusal::Rule {
+            rule: Rule::Repertoire,
+            text: SourceText::Input,
+            kind: Kind::InvalidMarkSequence,
+        });
+        let short = profile.apply(input, Budget { work, ..BUDGET }).unwrap();
+        assert_eq!(short.verdict, verdict, "{input:?}");
+        assert_eq!(short.refusal_source, None);
+        let full = profile.apply(input, BUDGET).unwrap();
+        assert_eq!(full.verdict, verdict, "{input:?}");
+        assert_eq!(full.refusal_source, Some(source));
+    }
+}
+
+#[test]
 fn frozen_profiles_accept_real_latin_orthographies_in_nfc_and_nfd() {
     let samples = [
         "Hyvää päivää, ystävä!",
@@ -296,6 +623,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
             (Rule::HyphenVariants, Repair),
             (Rule::LineEndWhitespace, Repair),
             (Rule::Repertoire, Reject),
+            (Rule::MixedScriptWords, Reject),
         ],
         "prose@1"
     );
@@ -318,6 +646,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
             (Rule::OuterWhitespace, Repair),
             (Rule::RepeatedSpaces, Reject),
             (Rule::Repertoire, Reject),
+            (Rule::MixedScriptWords, Reject),
         ],
         "label@1"
     );

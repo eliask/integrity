@@ -276,6 +276,11 @@ pub(super) fn rules(
             emit(span, Kind::RepeatedSpaces, Some(rule), work)
         })?;
     }
+    if let Some(rule) = selected(Rule::MixedScriptWords) {
+        checks::mixed_script_words(text, closed, work, |span, work| {
+            emit(span, Kind::MixedScriptWord, Some(rule), work)
+        })?;
+    }
     Ok(())
 }
 

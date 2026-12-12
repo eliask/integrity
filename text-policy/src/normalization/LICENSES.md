@@ -108,4 +108,8 @@ authorization of the copyright holder.
 
 Keep the [Unicode 18 license and copyright notice](../../tools/ucd-18.0.0/UNICODE-LICENSE.txt) with the bundled data and tables generated from it.
 
-The notice covers `Scripts.txt` and `ScriptExtensions.txt` and the writing-system tables derived from them. [Scripts.txt](../../tools/ucd-18.0.0/Scripts.txt) · [ScriptExtensions.txt](../../tools/ucd-18.0.0/ScriptExtensions.txt) · [Generated tables](../generated_properties.rs)
+The notice covers `Scripts.txt`, `ScriptExtensions.txt`, `PropertyValueAliases.txt` and the writing-system tables derived from them. [Scripts.txt](../../tools/ucd-18.0.0/Scripts.txt) · [ScriptExtensions.txt](../../tools/ucd-18.0.0/ScriptExtensions.txt) · [PropertyValueAliases.txt](../../tools/ucd-18.0.0/PropertyValueAliases.txt) · [Generated tables](../generated_properties.rs)
+
+It also covers the UTS #39 18.0.0 input `IdentifierStatus.txt` and the limited pack tables derived from it. The input came from Unicode Security's `latest/` directory on 2026-12-12 because the versioned 18.0.0 path returned HTTP 404. [Unicode Security download](https://www.unicode.org/Public/security/latest/) · [IdentifierStatus.txt](../../tools/ucd-18.0.0/IdentifierStatus.txt)
+
+The same notice covers `Unihan_DictionaryLikeData.txt`, `Unihan_OtherMappings.txt` and the Han repertoire derived from their `kUnihanCore2020` and `kJIS0213` properties. Both files came from Unicode 18.0.0 `Unihan.zip` with SHA-256 `4c93ea9c1f636451729a840978f1667a53886af37ba854fdcce109721c63d43e`. [Unicode 18.0.0 Unihan.zip](https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip) · [Unihan_DictionaryLikeData.txt](../../tools/ucd-18.0.0/Unihan_DictionaryLikeData.txt) · [Unihan_OtherMappings.txt](../../tools/ucd-18.0.0/Unihan_OtherMappings.txt)

@@ -146,6 +146,7 @@ choices!(Rule {
     OuterWhitespace => "outer-whitespace@1",
     RepeatedSpaces => "repeated-spaces@1",
     Repertoire => "repertoire@1",
+    MixedScriptWords => "mixed-script-words@1",
 });
 
 impl Rule {
@@ -283,6 +284,8 @@ pub enum Kind {
     RepeatedSpaces,
     OutsideRepertoire { scalar: char },
     InvalidMarkSequence,
+    IdeographicSpaceContext,
+    MixedScriptWord,
     XInvalidCharacter { scalar: char },
 }
 
@@ -296,6 +299,7 @@ impl Kind {
             | Self::OutsideRepertoire { scalar }
             | Self::XInvalidCharacter { scalar } => Some(scalar),
             Self::Cr => Some('\r'),
+            Self::IdeographicSpaceContext => Some('\u{3000}'),
             _ => None,
         }
     }
@@ -328,6 +332,8 @@ impl Kind {
             Self::RepeatedSpaces => "repeated spaces",
             Self::OutsideRepertoire { .. } => "character outside the selected repertoire",
             Self::InvalidMarkSequence => "invalid combining mark sequence",
+            Self::IdeographicSpaceContext => "ideographic space without CJK context",
+            Self::MixedScriptWord => "word with incompatible scripts",
             Self::XInvalidCharacter { .. } => "invalid X post character",
         }
     }
