@@ -263,6 +263,34 @@ fn edits_check_before_writing_and_report_budgets_are_visible() {
 }
 
 #[test]
+fn incomplete_text_marks_retained_refusals() {
+    let args = ["--profile", "hidden-content@1", "--work", "7", "-"];
+    let input = "\u{E0061}x".as_bytes();
+    let expected = concat!(
+        "profile: incomplete (work budget exhausted) | 5 bytes, 2 scalars, ",
+        "3 UTF-16 units, 2 grapheme clusters | Unicode 18.0.0\n",
+        "  bytes 0..4  tag payload (refusal)\n",
+    );
+    let output = pipe(&args, input);
+    assert_eq!(output.status.code(), Some(3));
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.stdout, expected.as_bytes());
+
+    let detail = pipe(&[&["--detail"], args.as_slice()].concat(), input);
+    assert_eq!(detail.status.code(), Some(3));
+    assert!(detail.stderr.is_empty());
+    assert_eq!(
+        std::str::from_utf8(&detail.stdout)
+            .unwrap()
+            .strip_prefix(expected),
+        Some(concat!(
+            "  bytes 0..4  TAG LATIN SMALL LETTER A (U+E0061, Cf, Default_Ignorable_Code_Point, Tag_Payload)\n",
+            "  Source \"-\"  \\u{E0061}x\n",
+        ))
+    );
+}
+
+#[test]
 fn check_refusal_explains_the_source_with_no_retained_findings() {
     let args = ["--profile", "hidden-content@1", "--findings", "0", "-"];
     let draft = "\u{E0061}".as_bytes();

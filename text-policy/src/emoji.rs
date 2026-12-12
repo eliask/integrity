@@ -19,8 +19,8 @@ fn terminal(node: usize) -> bool {
 
 fn element(text: &str, work: &mut Work) -> Result<bool, Error> {
     let mut node = 0;
-    for c in text.chars() {
-        work.charge(1)?;
+    let mut chars = text.char_indices();
+    while let Some((_, c)) = work.next_char_index(&mut chars)? {
         let Some(next) = edge(node, c) else {
             return Ok(false);
         };
@@ -35,8 +35,8 @@ fn joined(cluster: &str, work: &mut Work) -> Result<bool, Error> {
     loop {
         // Find the next separator without ever rescanning a processed element.
         let mut end = rest.len();
-        for (at, c) in rest.char_indices() {
-            work.charge(1)?;
+        let mut chars = rest.char_indices();
+        while let Some((at, c)) = work.next_char_index(&mut chars)? {
             if c == '\u{200D}' {
                 end = at;
                 break;
@@ -56,17 +56,28 @@ fn joined(cluster: &str, work: &mut Work) -> Result<bool, Error> {
     }
 }
 
-fn protected(c: char, next: Option<char>) -> bool {
-    next == Some('\u{FE0E}') && TEXT_PRESENTATION.binary_search(&u32::from(c)).is_ok()
+fn text_presentation_base(c: char) -> bool {
+    TEXT_PRESENTATION.binary_search(&u32::from(c)).is_ok()
+}
+
+pub(super) fn listed_cluster(cluster: &str, work: &mut Work) -> Result<bool, Error> {
+    work.charge(1)?;
+    let mut chars = cluster.chars();
+    if let Some(scalar) = chars.next()
+        && chars.as_str() == "\u{FE0E}"
+        && text_presentation_base(scalar)
+    {
+        return Ok(true);
+    }
+    element(cluster, work)
 }
 
 fn longest(text: &str, work: &mut Work) -> Result<usize, Error> {
-    let mut chars = text.char_indices().peekable();
+    let mut chars = text.char_indices();
     let mut node = 0;
     let mut end = 0;
-    while let Some((i, c)) = chars.next() {
-        work.charge(1)?;
-        if protected(c, chars.peek().map(|&(_, next)| next)) {
+    while let Some((i, c)) = work.next_char_index(&mut chars)? {
+        if chars.as_str().starts_with("\u{FE0E}") && text_presentation_base(c) {
             break;
         }
         let Some(next) = edge(node, c) else {
@@ -92,12 +103,12 @@ pub(super) fn matches<E: From<Error>>(
             return visit(span.clone(), span, work);
         }
         let mut i = 0;
-        while let Some((tail, first)) = cluster
-            .get(i..)
-            .and_then(|tail| tail.chars().next().map(|c| (tail, c)))
-        {
+        while i < cluster.len() {
             work.charge(1)?;
-            if protected(first, tail.chars().nth(1)) {
+            let tail = cluster.get(i..).ok_or(Error::Internal)?;
+            let mut chars = tail.chars();
+            let first = chars.next().ok_or(Error::Internal)?;
+            if chars.as_str().starts_with("\u{FE0E}") && text_presentation_base(first) {
                 i += first.len_utf8() + '\u{FE0E}'.len_utf8();
                 continue;
             }

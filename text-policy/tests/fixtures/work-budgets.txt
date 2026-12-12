@@ -1,0 +1,378 @@
+x-post@2026-12
+0 Incomplete(Work) []
+99 Pass []
+
+bluesky-post@2026-12
+0 Incomplete(Work) []
+13 Pass []
+
+mastodon-status@2026-12
+0 Incomplete(Work) []
+52 Pass []
+
+mastodon-content-warning@2026-12
+0 Incomplete(Work) []
+1 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+2 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+3 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+7 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 6..7, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+14 Pass [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 6..7, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+discourse-topic-title@2026-12
+0 Incomplete(Work) []
+6 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+11 Refuse(DestinationMinimum { length: Unit(Scalars), min: 15, actual: 11 }) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+discourse-pm-title@2026-12
+0 Incomplete(Work) []
+8 Incomplete(Work) [Finding { source: 7..8, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+13 Pass [Finding { source: 7..8, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+discourse-first-post@2026-12
+0 Incomplete(Work) []
+3 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+12 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 11..12, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+26 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 11..12, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 25..26, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+86 Refuse(DestinationMinimum { length: Unit(Scalars), min: 20, actual: 12 }) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 11..12, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 25..26, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+discourse-reply@2026-12
+0 Incomplete(Work) []
+3 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+15 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 14..15, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+29 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 14..15, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+34 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 14..15, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 33..34, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+41 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 14..15, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 33..34, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 40..41, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+133 Pass [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 14..15, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 33..34, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 40..41, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+discourse-pm-body@2026-12
+0 Incomplete(Work) []
+3 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+10 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..10, kind: Scalar { scalar: '\t', classes: Classes(33) }, effect: Observation }]
+57 Pass [Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..10, kind: Scalar { scalar: '\t', classes: Classes(33) }, effect: Observation }]
+
+zulip-message@2026-12
+0 Incomplete(Work) []
+1 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+7 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 6..7, kind: Scalar { scalar: '\0', classes: Classes(1) }, effect: Observation }]
+8 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 6..7, kind: Scalar { scalar: '\0', classes: Classes(1) }, effect: Observation }, Finding { source: 7..8, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+14 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 6..7, kind: Scalar { scalar: '\0', classes: Classes(1) }, effect: Observation }, Finding { source: 7..8, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 13..14, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+28 Refuse(DestinationText { reason: "Zulip messages cannot contain U+0000", source: 6..7 }) [Finding { source: 0..1, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 6..7, kind: Scalar { scalar: '\0', classes: Classes(1) }, effect: Observation }, Finding { source: 7..8, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 13..14, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+zulip-topic@2026-12
+0 Incomplete(Work) []
+6 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: '\t', classes: Classes(33) }, effect: Observation }]
+22 Refuse(DestinationText { reason: "Zulip topics cannot contain controls or Unicode noncharacters", source: 5..6 }) [Finding { source: 5..6, kind: Scalar { scalar: '\t', classes: Classes(33) }, effect: Observation }]
+
+mediawiki-title@2026-12
+0 Incomplete(Work) []
+18 Refuse(DestinationText { reason: "this character is forbidden in a MediaWiki local page name", source: 3..4 }) []
+
+telegram-message@2026-12
+0 Incomplete(Work) []
+1 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+4 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 1..4, kind: Scalar { scalar: '\u{200b}', classes: Classes(514) }, effect: Observation }]
+8 Refuse(DestinationMinimum { length: TelegramText, min: 1, actual: 0 }) [Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 1..4, kind: Scalar { scalar: '\u{200b}', classes: Classes(514) }, effect: Observation }]
+
+telegram-caption@2026-12
+0 Incomplete(Work) []
+5 Incomplete(Work) [Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+14 Pass [Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+
+youtube-title@2026-12
+0 Incomplete(Work) []
+2 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+4 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+10 Refuse(DestinationText { reason: "YouTube video metadata cannot contain angle brackets", source: 2..3 }) [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+youtube-description@2026-12
+0 Incomplete(Work) []
+10 Incomplete(Work) [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+20 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+youtube-tags@2026-12
+0 Incomplete(Work) []
+6 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+10 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+16 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 15..16, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+230 Pass [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 15..16, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+github-issue-title@2026-12
+0 Incomplete(Work) []
+1 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+2 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\t', classes: Classes(33) }, effect: Observation }]
+3 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\t', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+6 Refuse(DestinationText { reason: "this field requires nonblank text", source: 0..3 }) [Finding { source: 0..1, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\t', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+github-issue-body@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+github-issue-edit-body@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+github-pr-title@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+github-pr-body@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+github-comment@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+github-review-comment@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+hacker-news-title@2026-12
+0 Incomplete(Work) []
+5 Incomplete(Work) [Finding { source: 4..5, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+9 Incomplete(Work) [Finding { source: 4..5, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 8..9, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+14 Incomplete(Work) [Finding { source: 4..5, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 8..9, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 13..14, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+38 Pass [Finding { source: 4..5, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 8..9, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 13..14, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+hacker-news-show-body@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+hacker-news-ask-body@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+hacker-news-tell-body@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+hacker-news-comment@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+hacker-news-about@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+hacker-news-url@2026-12
+0 Incomplete(Work) []
+46 Pass []
+
+linkedin-post@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+linkedin-comment@2026-12
+0 Incomplete(Work) []
+10 Pass [Finding { source: 9..10, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+X long URL
+0 Incomplete(Work) []
+1211 Pass []
+
+X bare URL
+0 Incomplete(Work) []
+821 Pass []
+
+X Unicode suffix
+0 Incomplete(Work) []
+449 Pass []
+
+X Unicode label
+0 Incomplete(Work) []
+278 Pass []
+
+X overlong first label
+0 Incomplete(Work) []
+849 Pass []
+
+X earlier suffix
+0 Incomplete(Work) []
+224 Pass []
+
+X invalid scalar after NFC
+0 Incomplete(Work) []
+6 Incomplete(Work) [Finding { source: 3..6, kind: Scalar { scalar: '\u{feff}', classes: Classes(514) }, effect: Observation }]
+373 Refuse(InvalidXCharacter { scalar: '\u{feff}', source: 3..6 }) [Finding { source: 3..6, kind: XInvalidCharacter { scalar: '\u{feff}' }, effect: Refusal }, Finding { source: 3..6, kind: Scalar { scalar: '\u{feff}', classes: Classes(514) }, effect: Observation }]
+
+Mastodon long URL
+0 Incomplete(Work) []
+181 Pass []
+
+Mastodon mention with warning
+0 Incomplete(Work) []
+6 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+76 Pass [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+Bluesky facet splitting a scalar
+0 Incomplete(Work) []
+8 Refuse(BlueskyFacet { index: 0, range: 1..2, issue: SplitsScalar }) []
+
+YouTube tag range splitting a scalar
+0 Incomplete(Work) []
+4 Err(InvalidTagRanges)
+
+YouTube duplicate explicit tags
+0 Incomplete(Work) []
+206 Refuse(DestinationText { reason: "YouTube drops duplicate tags", source: 7..14 }) []
+
+Accepted topic title
+0 Incomplete(Work) []
+2 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+9 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 8..9, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+15 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 8..9, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 14..15, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+20 Pass [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 8..9, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 14..15, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+Accepted first post
+0 Incomplete(Work) []
+6 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+13 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+17 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 16..17, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+25 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 16..17, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 24..25, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+28 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 16..17, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 24..25, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 27..28, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+32 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 16..17, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 24..25, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 27..28, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 31..32, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+117 Pass [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 16..17, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 24..25, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 27..28, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 31..32, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+Accepted Zulip message
+0 Incomplete(Work) []
+7 Incomplete(Work) [Finding { source: 6..7, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+14 Pass [Finding { source: 6..7, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+Accepted Zulip topic
+0 Incomplete(Work) []
+8 Incomplete(Work) [Finding { source: 7..8, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+24 Pass [Finding { source: 7..8, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+Accepted MediaWiki title
+0 Incomplete(Work) []
+10 Pass []
+
+Accepted Telegram message
+0 Incomplete(Work) []
+5 Incomplete(Work) [Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+14 Pass [Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+
+Accepted YouTube title
+0 Incomplete(Work) []
+18 Pass []
+
+Accepted GitHub issue title
+0 Incomplete(Work) []
+10 Pass []
+
+X overlength draft with a recounted prefix
+0 Incomplete(Work) []
+2 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+3164 Refuse(Limits) [Finding { source: 1..2, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+Tag followed by text
+0 Incomplete(Work) []
+4 Incomplete(Work) [Finding { source: 0..4, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }]
+7 Incomplete(Work) [Finding { source: 0..4, kind: TagPayload, effect: Refusal }, Finding { source: 0..4, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }]
+8 Refuse(Check { policy: HiddenContent, finding: Finding { source: 0..4, kind: TagPayload, effect: Refusal } }) [Finding { source: 0..4, kind: TagPayload, effect: Refusal }, Finding { source: 0..4, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }]
+
+Flag, legacy tag and unexplained payload
+0 Incomplete(Work) []
+8 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }]
+12 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }]
+16 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }]
+20 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }]
+24 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }]
+28 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }]
+29 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+33 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }]
+37 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }]
+41 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 37..41, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }]
+42 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 37..41, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 41..42, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+46 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 37..41, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 41..42, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 42..46, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }]
+50 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 37..41, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 41..42, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 42..46, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }, Finding { source: 46..50, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }]
+58 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 37..41, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 41..42, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 42..46, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }, Finding { source: 46..50, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 4..24, kind: TagPayload, effect: Observation }, Finding { source: 0..28, kind: FlagTagSequence, effect: Observation }]
+64 Incomplete(Work) [Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 37..41, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 41..42, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 42..46, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }, Finding { source: 46..50, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 4..24, kind: TagPayload, effect: Observation }, Finding { source: 0..28, kind: FlagTagSequence, effect: Observation }, Finding { source: 33..41, kind: TagPayload, effect: Observation }, Finding { source: 29..41, kind: LegacyLanguageTag, effect: Observation }]
+68 Incomplete(Work) [Finding { source: 42..50, kind: TagPayload, effect: Refusal }, Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 37..41, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 41..42, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 42..46, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }, Finding { source: 46..50, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 4..24, kind: TagPayload, effect: Observation }, Finding { source: 0..28, kind: FlagTagSequence, effect: Observation }, Finding { source: 33..41, kind: TagPayload, effect: Observation }, Finding { source: 29..41, kind: LegacyLanguageTag, effect: Observation }]
+69 Refuse(Check { policy: HiddenContent, finding: Finding { source: 42..50, kind: TagPayload, effect: Refusal } }) [Finding { source: 42..50, kind: TagPayload, effect: Refusal }, Finding { source: 4..8, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 12..16, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 16..20, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 20..24, kind: Scalar { scalar: '\u{e0067}', classes: Classes(1538) }, effect: Observation }, Finding { source: 24..28, kind: Scalar { scalar: '\u{e007f}', classes: Classes(4610) }, effect: Observation }, Finding { source: 28..29, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 29..33, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 33..37, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 37..41, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 41..42, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 42..46, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }, Finding { source: 46..50, kind: Scalar { scalar: '\u{e0062}', classes: Classes(1538) }, effect: Observation }, Finding { source: 4..24, kind: TagPayload, effect: Observation }, Finding { source: 0..28, kind: FlagTagSequence, effect: Observation }, Finding { source: 33..41, kind: TagPayload, effect: Observation }, Finding { source: 29..41, kind: LegacyLanguageTag, effect: Observation }]
+
+Emoji and text presentation
+0 Incomplete(Work) []
+6 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+12 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..12, kind: Scalar { scalar: '\u{fe0e}', classes: Classes(768) }, effect: Observation }]
+13 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..12, kind: Scalar { scalar: '\u{fe0e}', classes: Classes(768) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+20 Incomplete(Work) [Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..12, kind: Scalar { scalar: '\u{fe0e}', classes: Classes(768) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 17..20, kind: Scalar { scalar: '\u{200d}', classes: Classes(642) }, effect: Observation }]
+34 Incomplete(Work) [Finding { source: 1..5, kind: Emoji, effect: Refusal }, Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..12, kind: Scalar { scalar: '\u{fe0e}', classes: Classes(768) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 17..20, kind: Scalar { scalar: '\u{200d}', classes: Classes(642) }, effect: Observation }]
+55 Incomplete(Work) [Finding { source: 1..5, kind: Emoji, effect: Refusal }, Finding { source: 13..24, kind: Emoji, effect: Refusal }, Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..12, kind: Scalar { scalar: '\u{fe0e}', classes: Classes(768) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 17..20, kind: Scalar { scalar: '\u{200d}', classes: Classes(642) }, effect: Observation }]
+58 Refuse(Check { policy: NoEmoji, finding: Finding { source: 1..5, kind: Emoji, effect: Refusal } }) [Finding { source: 1..5, kind: Emoji, effect: Refusal }, Finding { source: 13..24, kind: Emoji, effect: Refusal }, Finding { source: 5..6, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 9..12, kind: Scalar { scalar: '\u{fe0e}', classes: Classes(768) }, effect: Observation }, Finding { source: 12..13, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 17..20, kind: Scalar { scalar: '\u{200d}', classes: Classes(642) }, effect: Observation }]
+
+NFC with Hangul and accents
+0 Incomplete(Work) []
+7 Incomplete(Work) [Finding { source: 6..7, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+11 Incomplete(Work) [Finding { source: 6..7, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 10..11, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+28 Incomplete(Work) [Finding { source: 0..6, kind: NonNfc, effect: Refusal }, Finding { source: 6..7, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 10..11, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+40 Incomplete(Work) [Finding { source: 0..6, kind: NonNfc, effect: Refusal }, Finding { source: 7..10, kind: NonNfc, effect: Refusal }, Finding { source: 6..7, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 10..11, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+53 Refuse(Check { policy: Nfc, finding: Finding { source: 0..6, kind: NonNfc, effect: Refusal } }) [Finding { source: 0..6, kind: NonNfc, effect: Refusal }, Finding { source: 7..10, kind: NonNfc, effect: Refusal }, Finding { source: 10..14, kind: NonNfc, effect: Refusal }, Finding { source: 6..7, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }, Finding { source: 10..11, kind: Scalar { scalar: ' ', classes: Classes(32) }, effect: Observation }]
+
+LF check
+0 Incomplete(Work) []
+2 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+3 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+5 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+8 Incomplete(Work) [Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 5..8, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }]
+11 Incomplete(Work) [Finding { source: 1..3, kind: CrLf, effect: Refusal }, Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 5..8, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }]
+13 Incomplete(Work) [Finding { source: 1..3, kind: CrLf, effect: Refusal }, Finding { source: 4..5, kind: Cr, effect: Refusal }, Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 5..8, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }]
+14 Refuse(Check { policy: Lf, finding: Finding { source: 1..3, kind: CrLf, effect: Refusal } }) [Finding { source: 1..3, kind: CrLf, effect: Refusal }, Finding { source: 4..5, kind: Cr, effect: Refusal }, Finding { source: 1..2, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 2..3, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..5, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 5..8, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }]
+
+Single-line check
+0 Incomplete(Work) []
+3 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+4 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+7 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..7, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }]
+8 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..7, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }, Finding { source: 7..8, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+12 Incomplete(Work) [Finding { source: 2..4, kind: CrLf, effect: Refusal }, Finding { source: 2..3, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..7, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }, Finding { source: 7..8, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+13 Incomplete(Work) [Finding { source: 2..4, kind: CrLf, effect: Refusal }, Finding { source: 4..7, kind: HardBreak, effect: Refusal }, Finding { source: 2..3, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..7, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }, Finding { source: 7..8, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+14 Incomplete(Work) [Finding { source: 2..4, kind: CrLf, effect: Refusal }, Finding { source: 4..7, kind: HardBreak, effect: Refusal }, Finding { source: 7..8, kind: HardBreak, effect: Refusal }, Finding { source: 2..3, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..7, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }, Finding { source: 7..8, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+15 Refuse(Check { policy: SingleLine, finding: Finding { source: 2..4, kind: CrLf, effect: Refusal } }) [Finding { source: 2..4, kind: CrLf, effect: Refusal }, Finding { source: 4..7, kind: HardBreak, effect: Refusal }, Finding { source: 7..8, kind: HardBreak, effect: Refusal }, Finding { source: 2..3, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 3..4, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 4..7, kind: Scalar { scalar: '\u{2028}', classes: Classes(32) }, effect: Observation }, Finding { source: 7..8, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+Valid legacy language tag
+0 Incomplete(Work) []
+4 Incomplete(Work) [Finding { source: 0..4, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }]
+8 Incomplete(Work) [Finding { source: 0..4, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 4..8, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }]
+12 Incomplete(Work) [Finding { source: 0..4, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 4..8, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }]
+17 Incomplete(Work) [Finding { source: 0..4, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 4..8, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 4..12, kind: TagPayload, effect: Observation }, Finding { source: 0..12, kind: LegacyLanguageTag, effect: Observation }]
+18 Pass [Finding { source: 0..4, kind: Scalar { scalar: '\u{e0001}', classes: Classes(2562) }, effect: Observation }, Finding { source: 4..8, kind: Scalar { scalar: '\u{e0065}', classes: Classes(1538) }, effect: Observation }, Finding { source: 8..12, kind: Scalar { scalar: '\u{e006e}', classes: Classes(1538) }, effect: Observation }, Finding { source: 4..12, kind: TagPayload, effect: Observation }, Finding { source: 0..12, kind: LegacyLanguageTag, effect: Observation }]
+
+Text presentation only
+0 Incomplete(Work) []
+6 Incomplete(Work) [Finding { source: 3..6, kind: Scalar { scalar: '\u{fe0e}', classes: Classes(768) }, effect: Observation }]
+11 Pass [Finding { source: 3..6, kind: Scalar { scalar: '\u{fe0e}', classes: Classes(768) }, effect: Observation }]
+
+Already NFC
+0 Incomplete(Work) []
+7 Pass []
+
+LF only
+0 Incomplete(Work) []
+3 Incomplete(Work) [Finding { source: 2..3, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+7 Pass [Finding { source: 2..3, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+
+Single line
+0 Incomplete(Work) []
+3 Pass []
+
+Emoji removal would split a grapheme
+0 Incomplete(Work) []
+38 Refuse(EditConflict { edit: RemoveEmoji, cause: SplitsGrapheme, sources: [1..7] }) []
+
+Emoji removal would create an emoji
+0 Incomplete(Work) []
+44 Refuse(EditConflict { edit: RemoveEmoji, cause: CreatesEmoji, sources: [0..4, 8..12] }) []
+
+Line and emoji edits followed by NFC
+0 Incomplete(Work) []
+1 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+2 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }]
+13 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 9..13, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }]
+65 Incomplete(Work) [Finding { source: 9..13, kind: TagPayload, effect: Refusal }, Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 9..13, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }]
+66 Refuse(Check { policy: HiddenContent, finding: Finding { source: 9..13, kind: TagPayload, effect: Refusal } }) [Finding { source: 9..13, kind: TagPayload, effect: Refusal }, Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }, Finding { source: 1..2, kind: Scalar { scalar: '\n', classes: Classes(33) }, effect: Observation }, Finding { source: 9..13, kind: Scalar { scalar: '\u{e0061}', classes: Classes(1538) }, effect: Observation }]
+
+CRLF cut at the input byte limit
+0 Incomplete(Work) []
+1 Incomplete(Work) [Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]
+2 Incomplete(InputBytes) [Finding { source: 0..1, kind: Scalar { scalar: '\r', classes: Classes(33) }, effect: Observation }]

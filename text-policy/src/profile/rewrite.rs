@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{ops::Range, str::Chars};
 
 use crate::{Edit, EditConflictCause, Error, Kind, Work, append, emoji, normalization, push, scan};
 
@@ -66,10 +66,11 @@ impl Rewrite<'_> {
         let change = self.changes.last_mut().ok_or(Error::Internal)?;
         // Keep the edit's segment range while mapping unchanged edges
         // directly to their original bytes.
-        let prefix = common_edge(original.chars(), nfc.chars(), work)?;
+        let prefix = common_edge(original.chars(), nfc.chars(), |chars| chars.next(), work)?;
         let suffix = common_edge(
-            original.get(prefix..).ok_or(Error::Internal)?.chars().rev(),
-            nfc.get(prefix..).ok_or(Error::Internal)?.chars().rev(),
+            original.get(prefix..).ok_or(Error::Internal)?.chars(),
+            nfc.get(prefix..).ok_or(Error::Internal)?.chars(),
+            |chars| chars.next_back(),
             work,
         )?;
         change.before.start += prefix;
@@ -89,13 +90,16 @@ impl Rewrite<'_> {
 }
 
 fn common_edge(
-    before: impl Iterator<Item = char>,
-    after: impl Iterator<Item = char>,
+    mut before: Chars<'_>,
+    mut after: Chars<'_>,
+    next: impl Fn(&mut Chars<'_>) -> Option<char>,
     work: &mut Work,
 ) -> Result<usize, Error> {
     let mut bytes = 0;
-    for (from, to) in before.zip(after) {
+    while !before.as_str().is_empty() && !after.as_str().is_empty() {
         work.charge(1)?;
+        let from = next(&mut before).ok_or(Error::Internal)?;
+        let to = next(&mut after).ok_or(Error::Internal)?;
         if from != to {
             break;
         }
@@ -240,12 +244,13 @@ fn visit_sources(
     let index = change_index(span.start, true, changes, work)?;
     let mut start = span.start;
     let mut source = source_edge(start, true, changes, work)?;
-    for change in changes
-        .iter()
-        .skip(index)
-        .take_while(|c| c.after.start < span.end)
-    {
+    let mut remaining = changes.get(index..).ok_or(Error::Internal)?;
+    while let Some((change, rest)) = remaining.split_first() {
+        if change.after.start >= span.end {
+            break;
+        }
         work.charge(1)?;
+        remaining = rest;
         if start < change.after.start {
             emit(source..change.before.start)?;
         }

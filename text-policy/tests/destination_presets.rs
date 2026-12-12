@@ -437,7 +437,10 @@ fn youtube_tag_list_budget_counts_spaces_and_gaps_before_filtering() {
             Verdict::Refuse(Refusal::DestinationText { source, .. }) if source == (0..1)));
     }
     assert!(matches!(
-        tags.apply(ProfileInput::from("é").youtube_tag_ranges(&ranges), BUDGET),
+        tags.apply(
+            ProfileInput::from("é").youtube_tag_ranges(std::slice::from_ref(&(0..1))),
+            Budget { work: 4, ..BUDGET }
+        ),
         Err(Error::InvalidTagRanges)
     ));
     assert!(matches!(tags.apply("dup\ndup", BUDGET).unwrap().verdict,

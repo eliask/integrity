@@ -299,6 +299,14 @@ pub(super) fn scan(
                 }
                 write!(out, "]")?;
             }
+            if let Kind::StyledCompatibility { scalar, tag } = finding.kind {
+                write!(
+                    out,
+                    ",\"scalar\":{},\"decomposition_tag\":",
+                    u32::from(scalar)
+                )?;
+                json_string(out, tag.name())?;
+            }
             write!(out, "}}")?;
         }
         write!(out, "]")?;
@@ -406,8 +414,11 @@ pub(super) fn scan(
             }
             write!(out, ")")?;
         }
-        if finding.effect == Effect::Refusal && finding.kind == Kind::TagPayload {
-            write!(out, " outside a flag or legacy language tag")?;
+        if let Kind::StyledCompatibility { scalar, tag } = finding.kind {
+            write!(out, " (U+{:04X}, {})", u32::from(scalar), tag.name())?;
+        }
+        if matches!(status, Status::Incomplete(_)) && finding.effect == Effect::Refusal {
+            write!(out, " (refusal)")?;
         }
         writeln!(out)?;
     }

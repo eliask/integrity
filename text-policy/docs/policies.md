@@ -68,10 +68,18 @@ A check carries no length limit. Set length independently with `limit(Unit, max)
 
 CLDR is Unicode's Common Locale Data Repository. These checks use it for region and subdivision codes in tag sequences.
 
+When several checks refuse, the first one in this table supplies the reason.
+
 | Check | Refuses | Explicit edit | Data |
 | --- | --- | --- | --- |
 | `hidden-content@1` | Unexplained tag payloads | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `no-emoji@1` | Emoji spellings defined below | `remove-emoji@1` | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `no-bidi-controls@1` | Unicode direction controls | | Unicode 18.0.0 |
+| `no-invisible@1` | Format and default-ignorable characters outside the allowed contexts below | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `no-controls@1` | All Unicode control characters (`Cc`) | | Unicode 18.0.0 |
+| `text-controls@1` | Unicode control characters except TAB, LF and CRLF | | Unicode 18.0.0 |
+| `no-styled-alphanumerics@1` | Letters and digits encoded using selected compatibility styles | | Unicode 18.0.0 |
+| `assigned-text@1` | Private-use scalars, unassigned scalars and noncharacters | | Unicode 18.0.0 |
 | `nfc@1` | Text that differs from its Unicode Normalization Form C (NFC) spelling | `to-nfc@1` | Unicode 18.0.0 |
 | `lf@1` | Carriage return (CR), alone or followed by line feed (LF) | `to-lf@1` | Fixed scalar set |
 | `single-line@1` | Hard line breaks | | Fixed scalar set |
@@ -94,6 +102,33 @@ The language and cancellation markers themselves pass. So do controls that affec
 Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
 `remove-emoji@1` deletes a cluster only if one match covers it in full. An attached combining mark can leave a partial match and cause a `SplitsGrapheme` conflict at the source cluster. A deletion can also create a match across the gap, as when removing 😀 from `🇫😀🇮`. The `CreatesEmoji` conflict gives the source ranges contributing to the new match. A successful edit keeps every other byte in order and passes `no-emoji@1`. [`matches` in emoji.rs](../src/emoji.rs) · [`apply` in rewrite.rs](../src/profile/rewrite.rs)
+
+## Bidirectional controls
+
+`no-bidi-controls@1` refuses each Unicode `Bidi_Control`, including directional marks, embeddings, overrides and isolates. Arabic and Hebrew letters pass. A renderer can supply isolation around the field. [Unicode property list](../tools/ucd-18.0.0/PropList.txt) · [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters)
+
+## Invisibles and format characters
+
+`no-invisible@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, soft hyphen, byte-order marks and combining grapheme joiner. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../tools/ucd-18.0.0/DerivedCoreProperties.txt)
+
+- Listed Emoji 18 spellings, registered emoji variation pairs (including text presentation) and valid flag tag sequences must each cover the whole grapheme cluster to qualify. The check refuses bare selectors, unlisted emoji chains and legacy language tags. Each refused tag payload has one finding over its full run. [Emoji test data](../tools/ucd-18.0.0/emoji-test.txt) · [Variation pairs](../tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Flag criteria](#hidden-tag-payloads)
+- U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between a left- or dual-joining character and a right- or dual-joining character, skipping characters of joining type `Transparent`, such as Arabic vowel marks, on either side. For example, Persian `می\u{200C}خواهم` passes. [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../tools/ucd-18.0.0/DerivedJoiningType.txt)
+
+This check already covers `hidden-content@1` and `no-bidi-controls@1`. Add `no-emoji@1` if the field also refuses emoji.
+
+## Control characters
+
+`no-controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `text-controls@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt)
+
+Choose one variant. With `text-controls@1`, use `lf@1` to require LF line endings or `to-lf@1` to convert CR and CRLF to LF before checking. `no-controls@1` implies `lf@1` and rejects the combination with `to-lf@1`. `single-line@1` also forbids Unicode line and paragraph separators.
+
+## Styled alphanumerics
+
+`no-styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. Use this check for fields that can give up styled characters used in mathematics or phonetic text. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt)
+
+## Assigned text
+
+`assigned-text@1` refuses private-use scalars (`Co`) and unassigned scalars (`Cn`), including reserved noncharacters. Findings distinguish private use, unassigned scalars and noncharacters. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt) · [Noncharacter property](../tools/ucd-18.0.0/PropList.txt)
 
 ## Normalization and lines
 

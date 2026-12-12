@@ -24,7 +24,7 @@ Run `./scripts/gate.sh` after preparation.
 
 ## Verify the pinned inputs
 
-`SHA256SUMS` pins the Unicode 18.0.0 and Emoji 18.0 files, the CLDR 49 locale data, the variation registry and the Unicode notice. `SHA256SUMS.sha256` pins the manifest itself. The gate checks both before building. [Input manifest](ucd-18.0.0/SHA256SUMS) · [Unicode 18 data](https://www.unicode.org/Public/18.0.0/) · [CLDR 49](https://cldr.unicode.org/downloads/cldr-49)
+`SHA256SUMS` pins the Unicode 18.0.0 and Emoji 18.0 files, the CLDR 49 locale data, the variation registry and the Unicode notice. `SHA256SUMS.sha256` pins the manifest itself. The gate checks both before building. The local `DerivedJoiningType.txt` comes from the UCD release's `extracted/` directory. [Input manifest](ucd-18.0.0/SHA256SUMS) · [Unicode 18 data](https://www.unicode.org/Public/18.0.0/) · [CLDR 49](https://cldr.unicode.org/downloads/cldr-49)
 
 From the repository root, set `ucd` from `UNICODE_VERSION` and verify the inputs. Keep the same shell for the commands below.
 

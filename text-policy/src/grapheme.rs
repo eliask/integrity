@@ -96,8 +96,8 @@ pub(super) fn clusters<E: From<Error>>(
 ) -> Result<(), E> {
     let mut boundaries = Boundaries::default();
     let mut start = 0;
-    for (offset, c) in text.char_indices() {
-        work.charge(1)?;
+    let mut chars = text.char_indices();
+    while let Some((offset, c)) = work.next_char_index(&mut chars)? {
         if boundaries.starts_cluster(c) && offset > start {
             visit(start, text.get(start..offset).ok_or(Error::Internal)?, work)?;
             start = offset;

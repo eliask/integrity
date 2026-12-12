@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::{
     Classes, Completeness, Effect, Error, Finding, Kind, Limit, Policy, Refusal, Scan, Utf8, Work,
-    emoji,
+    checks, emoji,
     generated_properties::FLAG_IDS,
     normalization,
     profile::{Meter, Policies},
@@ -204,6 +204,16 @@ pub(super) fn rules(
             emit(matched, Kind::Emoji, selected(Policy::NoEmoji), work)
         })?;
     }
+    if let Some(policies) = policies {
+        checks::scalars(text, closed, policies, work, |span, kind, policy, work| {
+            emit(span, kind, Some(policy), work)
+        })?;
+    }
+    if let Some(policy) = selected(Policy::NoInvisible) {
+        checks::invisible(text, closed, work, |span, kind, work| {
+            emit(span, kind, Some(policy), work)
+        })?;
+    }
     if let Some(policy) = selected(Policy::Nfc) {
         normalization::segments(text, closed, work, |offset, original, nfc, work| {
             if nfc != original {
@@ -285,10 +295,9 @@ fn tags(
     mut emit: impl FnMut(Range<usize>, Kind, bool, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut previous = None;
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        work.charge(1)?;
-        let Some(first) = payload(c) else {
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = work.next_char_index(&mut chars)? {
+        let Some(mut byte) = payload(c) else {
             previous = Some((at, c));
             continue;
         };
@@ -297,39 +306,47 @@ fn tags(
         let mut language_valid = true;
         let mut primary = true;
         let mut part_len = 0;
-        for b in std::iter::once(first).chain(std::iter::from_fn(|| {
-            let b = payload(chars.peek()?.1)?;
-            chars.next();
-            Some(b)
-        })) {
-            work.charge(1)?;
+        work.charge(1)?;
+        loop {
             if let Some(slot) = ascii.get_mut(len) {
-                *slot = b;
+                *slot = byte;
             }
             len += 1;
-            if b == b'-' {
+            if byte == b'-' {
                 language_valid &= (1..=8).contains(&part_len);
                 part_len = 0;
                 primary = false;
             } else {
                 language_valid &= if primary {
-                    b.is_ascii_alphabetic()
+                    byte.is_ascii_alphabetic()
                 } else {
-                    b.is_ascii_alphanumeric()
+                    byte.is_ascii_alphanumeric()
                 };
                 part_len += 1;
             }
+            // UTF-8 byte order lets us recognize another payload scalar
+            // without advancing past the run's boundary.
+            if !chars.as_str().as_bytes().get(..4).is_some_and(|bytes| {
+                ("\u{E0020}".as_bytes()..="\u{E007E}".as_bytes()).contains(&bytes)
+            }) {
+                break;
+            }
+            work.charge(1)?;
+            byte = chars
+                .next()
+                .and_then(|(_, c)| payload(c))
+                .ok_or(Error::Internal)?;
         }
-        let next = chars.peek().copied();
-        if next.is_none() && !closed {
+        let rest = chars.as_str();
+        if rest.is_empty() && !closed {
             break;
         }
-        let end = next.map_or(text.len(), |(offset, _)| offset);
+        let end = text.len() - rest.len();
         let legacy = matches!(previous, Some((_, '\u{E0001}')))
             && language_valid
             && (1..=8).contains(&part_len);
         let flag = matches!(previous, Some((_, '🏴')))
-            && matches!(next, Some((_, '\u{E007F}')))
+            && rest.starts_with("\u{E007F}")
             && ascii
                 .get(..len)
                 .and_then(|id| std::str::from_utf8(id).ok())
@@ -354,15 +371,14 @@ pub(super) fn line_breaks(
     work: &mut Work,
     mut visit: impl FnMut(Range<usize>, Kind, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut chars = text.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        work.charge(1)?;
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = work.next_char_index(&mut chars)? {
         let (end, kind) = match c {
-            '\r' if chars.next_if(|&(_, next)| next == '\n').is_some() => {
-                work.charge(1)?;
+            '\r' if chars.as_str().as_bytes().first() == Some(&b'\n') => {
+                work.next_char_index(&mut chars)?;
                 (at + 2, Kind::CrLf)
             }
-            '\r' if chars.peek().is_none() && !closed => break,
+            '\r' if chars.as_str().is_empty() && !closed => break,
             '\r' => (at + 1, Kind::Cr),
             '\n'..='\x0C' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
                 (at + c.len_utf8(), Kind::HardBreak)

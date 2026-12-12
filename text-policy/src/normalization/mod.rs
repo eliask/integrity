@@ -3,10 +3,10 @@
 
 //! Dependency-free canonical normalization using the pinned UCD.
 
-use crate::{Error, Work, append, generated_properties::NFC_NOT_YES, push, range_value};
+use crate::{Error, Work, generated_properties::NFC_NOT_YES, push, range_value};
 
 mod tables;
-use tables::canonical_combining_class as combining_class;
+pub(super) use tables::canonical_combining_class as combining_class;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum NormalizationError {
@@ -41,23 +41,28 @@ pub(super) fn segments(
     work: &mut Work,
     mut visit: impl FnMut(usize, &str, &str, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let mut start = 0;
-    for (offset, c) in text.char_indices() {
-        work.charge(1)?;
-        if offset > start && combining_class(c) == 0 && range_value(NFC_NOT_YES, c) == 0 {
+    let mut chars = text.char_indices();
+    let Some((mut start, mut first)) = work.next_char_index(&mut chars)? else {
+        return Ok(());
+    };
+    while let Some((offset, c)) = work.next_char_index(&mut chars)? {
+        if combining_class(c) == 0 && range_value(NFC_NOT_YES, c) == 0 {
             visit_segment(
                 text.get(start..offset).ok_or(Error::Internal)?,
                 start,
+                first,
                 work,
                 &mut visit,
             )?;
             start = offset;
+            first = c;
         }
     }
-    if closed && start < text.len() {
+    if closed {
         visit_segment(
             text.get(start..).ok_or(Error::Internal)?,
             start,
+            first,
             work,
             &mut visit,
         )?;
@@ -68,14 +73,11 @@ pub(super) fn segments(
 fn visit_segment(
     segment: &str,
     start: usize,
+    first: char,
     work: &mut Work,
     visit: &mut impl FnMut(usize, &str, &str, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    if segment
-        .chars()
-        .next()
-        .is_some_and(|c| c.len_utf8() == segment.len() && range_value(NFC_NOT_YES, c) == 0)
-    {
+    if first.len_utf8() == segment.len() && range_value(NFC_NOT_YES, first) == 0 {
         visit(start, segment, segment, work)
     } else {
         visit(start, segment, &nfc(segment, work)?, work)
@@ -84,7 +86,8 @@ fn visit_segment(
 
 fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
     let mut decomposed = Vec::new();
-    for c in input.chars() {
+    let mut chars = input.char_indices();
+    while let Some((_, c)) = work.next_char_index(&mut chars)? {
         decompose(c, work, &mut decomposed, 0)?;
     }
 
@@ -110,8 +113,10 @@ fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
     let mut composed = Vec::new();
     let mut starter = None;
     let mut last_class = 0;
-    for (class, _, ch) in decomposed {
+    let mut decomposed = decomposed.into_iter();
+    while !decomposed.as_slice().is_empty() {
         work.charge(1)?;
+        let (class, _, ch) = decomposed.next().ok_or(Error::Internal)?;
         if let Some(index) = starter
             && (last_class == 0 || last_class < class)
         {
@@ -129,8 +134,13 @@ fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
     }
 
     let mut output = String::new();
-    for c in composed {
-        append(&mut output, c.encode_utf8(&mut [0; 4]), work, usize::MAX)?;
+    let mut composed = composed.into_iter();
+    while let Some(c) = composed.as_slice().first() {
+        work.charge(c.len_utf8())?;
+        output
+            .try_reserve(c.len_utf8())
+            .map_err(|_| Error::Internal)?;
+        output.push(composed.next().ok_or(Error::Internal)?);
     }
     Ok(output)
 }
@@ -141,7 +151,6 @@ fn decompose(
     output: &mut Vec<(u8, usize, char)>,
     depth: u8,
 ) -> Result<(), Error> {
-    work.charge(1)?;
     if depth > 32 {
         return Err(Error::Internal);
     }
@@ -158,14 +167,19 @@ fn decompose(
         let l = L_BASE + index / N_COUNT;
         let v = V_BASE + (index % N_COUNT) / T_COUNT;
         let t = T_BASE + index % T_COUNT;
-        for value in [l, v, t].into_iter().filter(|&value| value != T_BASE) {
-            work.charge(1)?;
+        let values = [l, v, t];
+        let len = if t == T_BASE { 2 } else { 3 };
+        work.charge(len)?;
+        for &value in values.get(..len).ok_or(Error::Internal)? {
             let scalar = char::from_u32(value).ok_or(Error::Internal)?;
             let order = output.len();
             push(output, (0, order, scalar))?;
         }
     } else if let Some((start, len)) = tables::decomposition(ch)? {
-        for &value in tables::decomposition_values(start, len)? {
+        let mut values = tables::decomposition_values(start, len)?.iter();
+        while !values.as_slice().is_empty() {
+            work.charge(1)?;
+            let &value = values.next().ok_or(Error::Internal)?;
             decompose(
                 char::from_u32(value).ok_or(Error::Internal)?,
                 work,
