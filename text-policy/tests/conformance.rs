@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use text_policy::{
-    Budget, Class, Classes, Completeness, Counts, DecompositionTag, Edit, EditConflictCause,
-    Effect, Finding, Kind, Limit, Policy, Profile, ProfileResult, Refusal, UNICODE_VERSION, Utf8,
-    Verdict, escape, inspect, measure,
+    Budget, Class, Classes, Completeness, Counts, DecompositionTag, Finding, Kind, Profile,
+    ProfileResult, Refusal, RepairConflictCause, Resource, Rule, UNICODE_VERSION, Utf8, Verdict,
+    escape, inspect, measure,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -47,28 +47,28 @@ fn tag(text: &str) -> String {
         .collect()
 }
 
-fn checked(input: &[u8], policy: Policy, budget: Budget) -> ProfileResult<'_> {
+fn checked(input: &[u8], rule: Rule, budget: Budget) -> ProfileResult<'_> {
     Profile::builder()
-        .check(policy)
+        .reject(rule)
         .build()
         .unwrap()
         .apply(input, budget)
         .unwrap()
 }
 
-fn refusals(text: &str, policy: Policy) -> impl Iterator<Item = Finding> {
-    let result = checked(text.as_bytes(), policy, FULL);
+fn refusals(text: &str, rule: Rule) -> impl Iterator<Item = Finding> {
+    let result = checked(text.as_bytes(), rule, FULL);
     assert!(matches!(result.verdict, Verdict::Pass | Verdict::Refuse(_)));
     result
         .scan
         .findings
         .into_iter()
-        .filter(|finding| finding.effect == Effect::Refusal)
+        .filter(|finding| finding.rule.is_some())
 }
 
-fn edited(input: &str, edit: Edit, budget: Budget) -> ProfileResult<'_> {
+fn edited(input: &str, edit: Rule, budget: Budget) -> ProfileResult<'_> {
     Profile::builder()
-        .edit(edit)
+        .repair(edit)
         .build()
         .unwrap()
         .apply(input, budget)
@@ -76,15 +76,15 @@ fn edited(input: &str, edit: Edit, budget: Budget) -> ProfileResult<'_> {
 }
 
 fn hidden(text: &str) -> Verdict {
-    checked(text.as_bytes(), Policy::HiddenContent, FULL).verdict
+    checked(text.as_bytes(), Rule::TagPayloads, FULL).verdict
 }
 
 fn emoji(text: &str) -> Vec<std::ops::Range<usize>> {
-    checked(text.as_bytes(), Policy::NoEmoji, FULL)
+    checked(text.as_bytes(), Rule::Emoji, FULL)
         .scan
         .findings
         .into_iter()
-        .filter(|f| f.effect == Effect::Refusal)
+        .filter(|f| f.rule.is_some())
         .map(|f| f.source)
         .collect()
 }
@@ -258,39 +258,39 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
 
         // Space separates adjacent code points so none can supply an exception.
         let isolated: String = text.chars().flat_map(|c| [c, ' ']).collect();
-        for policy in [
-            Policy::NoBidiControls,
-            Policy::NoInvisible,
-            Policy::NoControls,
-            Policy::TextControls,
-            Policy::NoStyledAlphanumerics,
-            Policy::AssignedText,
+        for rule in [
+            Rule::BidiControls,
+            Rule::Invisibles,
+            Rule::Controls,
+            Rule::ControlsExceptTabLf,
+            Rule::StyledAlphanumerics,
+            Rule::PrivateUse,
+            Rule::Unassigned,
         ] {
-            let mut actual = refusals(&isolated, policy);
+            let mut actual = refusals(&isolated, rule);
             for (at, c) in isolated.char_indices().step_by(2) {
                 let mask = expected[c as usize];
                 let has = |class| {
                     let i = classes.iter().position(|&value| value == class).unwrap();
                     mask & (1 << i) != 0
                 };
-                let refuses = match policy {
-                    Policy::NoBidiControls => has(Class::BidiControl),
-                    Policy::NoInvisible => has(Class::Format) || has(Class::DefaultIgnorable),
-                    Policy::NoControls => has(Class::Control),
-                    Policy::TextControls => has(Class::Control) && !matches!(c, '\t' | '\n'),
-                    Policy::AssignedText => {
-                        has(Class::PrivateUse) || has(Class::Unassigned) || has(Class::Noncharacter)
-                    }
-                    Policy::NoStyledAlphanumerics => styles.contains_key(&(c as usize)),
-                    _ => panic!("unexpected policy {}", policy.id()),
+                let refuses = match rule {
+                    Rule::BidiControls => has(Class::BidiControl),
+                    Rule::Invisibles => has(Class::Format) || has(Class::DefaultIgnorable),
+                    Rule::Controls => has(Class::Control),
+                    Rule::ControlsExceptTabLf => has(Class::Control) && !matches!(c, '\t' | '\n'),
+                    Rule::PrivateUse => has(Class::PrivateUse),
+                    Rule::Unassigned => has(Class::Unassigned) || has(Class::Noncharacter),
+                    Rule::StyledAlphanumerics => styles.contains_key(&(c as usize)),
+                    _ => panic!("unexpected rule {}", rule.id()),
                 };
                 if refuses {
-                    let kind = if policy == Policy::NoStyledAlphanumerics {
+                    let kind = if rule == Rule::StyledAlphanumerics {
                         Kind::StyledCompatibility {
                             scalar: c,
                             tag: styles[&(c as usize)],
                         }
-                    } else if policy == Policy::NoInvisible && has(Class::TagPayload) {
+                    } else if rule == Rule::Invisibles && has(Class::TagPayload) {
                         Kind::TagPayload
                     } else {
                         Kind::Scalar {
@@ -303,14 +303,14 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                         Some(Finding {
                             source: at..at + c.len_utf8(),
                             kind,
-                            effect: Effect::Refusal
+                            rule: Some(rule)
                         }),
                         "{} {c:?}",
-                        policy.id(),
+                        rule.id(),
                     );
                 }
             }
-            assert!(actual.next().is_none(), "{} {start:X}", policy.id());
+            assert!(actual.next().is_none(), "{} {start:X}", rule.id());
         }
     }
     assert_eq!(tested, 1_112_064);
@@ -368,7 +368,7 @@ fn contextj_scalar_predicates_match_unicode_data() {
                 text.push(' ');
             }
         }
-        let refused: BTreeSet<_> = refusals(&text, Policy::NoInvisible)
+        let refused: BTreeSet<_> = refusals(&text, Rule::Invisibles)
             .map(|finding| finding.source.start)
             .collect();
         for (at, c, allowed) in positions {
@@ -421,12 +421,9 @@ fn complete_flag_and_legacy_tag_contexts() {
         let flag = format!("🏴{}\u{E007F}", tag(&id));
         assert_eq!(hidden(&flag), Verdict::Pass, "{id}");
         assert_eq!(emoji(&flag), [0..flag.len()], "{id}");
-        assert!(
-            refusals(&flag, Policy::NoInvisible).next().is_none(),
-            "{id}"
-        );
+        assert!(refusals(&flag, Rule::Invisibles).next().is_none(), "{id}");
         let extended = format!("{flag}\u{0301}");
-        let payload = refusals(&extended, Policy::NoInvisible).next().unwrap();
+        let payload = refusals(&extended, Rule::Invisibles).next().unwrap();
         assert_eq!(
             (payload.source, payload.kind),
             (4..flag.len() - 4, Kind::TagPayload),
@@ -458,17 +455,17 @@ fn complete_flag_and_legacy_tag_contexts() {
     ] {
         let encoded = tag(payload);
         let input = format!("{before}{encoded}{after}");
-        let decision = checked(input.as_bytes(), Policy::HiddenContent, FULL);
+        let decision = checked(input.as_bytes(), Rule::TagPayloads, FULL);
         let extra = usize::from(after == "\u{E007E}") * after.len();
         let finding = Finding {
             source: before.len()..before.len() + encoded.len() + extra,
             kind: Kind::TagPayload,
-            effect: Effect::Refusal,
+            rule: Some(Rule::TagPayloads),
         };
         assert_eq!(
             decision.verdict,
-            Verdict::Refuse(Refusal::Check {
-                policy: Policy::HiddenContent,
+            Verdict::Refuse(Refusal::Rule {
+                rule: Rule::TagPayloads,
                 finding: finding.clone(),
             }),
             "{input:?}"
@@ -477,7 +474,7 @@ fn complete_flag_and_legacy_tag_contexts() {
             .scan
             .findings
             .iter()
-            .filter(|f| f.effect == Effect::Refusal)
+            .filter(|f| f.rule.is_some())
             .collect();
         assert_eq!(causes, [&finding]);
     }
@@ -513,7 +510,7 @@ fn emoji_18_rows_and_presentation_pairs() {
         let (hex, status) = row.split_once(';').unwrap();
         let s = spelling(hex);
         assert_eq!(hidden(&s), Verdict::Pass, "{row}");
-        assert!(refusals(&s, Policy::NoInvisible).next().is_none(), "{row}");
+        assert!(refusals(&s, Rule::Invisibles).next().is_none(), "{row}");
         let joiners_and_selectors: Vec<_> = s
             .char_indices()
             .filter(|&(_, c)| matches!(c, '\u{200D}' | '\u{FE0E}' | '\u{FE0F}'))
@@ -521,7 +518,7 @@ fn emoji_18_rows_and_presentation_pairs() {
             .collect();
         if !joiners_and_selectors.is_empty() {
             let extended = format!("{s}\u{0301}");
-            let refused: Vec<_> = refusals(&extended, Policy::NoInvisible)
+            let refused: Vec<_> = refusals(&extended, Rule::Invisibles)
                 .map(|finding| finding.source)
                 .collect();
             assert_eq!(refused, joiners_and_selectors, "{row}");
@@ -539,9 +536,9 @@ fn emoji_18_rows_and_presentation_pairs() {
     for row in rows(data!("emoji-variation-sequences.txt")) {
         let (hex, style) = row.split_once(';').unwrap();
         let s = spelling(hex);
-        assert!(refusals(&s, Policy::NoInvisible).next().is_none(), "{row}");
+        assert!(refusals(&s, Rule::Invisibles).next().is_none(), "{row}");
         let extended = format!("{s}\u{0301}");
-        let refused: Vec<_> = refusals(&extended, Policy::NoInvisible)
+        let refused: Vec<_> = refusals(&extended, Rule::Invisibles)
             .map(|finding| finding.source)
             .collect();
         assert_eq!(refused, [s.len() - 3..s.len()], "{row}");
@@ -564,26 +561,38 @@ fn emoji_18_rows_and_presentation_pairs() {
 #[test]
 fn emoji_removal_preserves_other_bytes_and_reports_conflicts() {
     let input = "\u{FEFF} é\r\n👩\u{200D}🔬A\u{301} سلام\t";
-    let removal = edited(input, Edit::RemoveEmoji, FULL).output.unwrap();
+    let removal = edited(input, Rule::Emoji, FULL).output.unwrap();
     assert_eq!(removal, "\u{FEFF} é\r\nA\u{301} سلام\t");
     assert!(emoji(&removal).is_empty());
-    assert_eq!(
-        edited(&removal, Edit::RemoveEmoji, FULL).output.unwrap(),
-        removal
-    );
+    assert_eq!(edited(&removal, Rule::Emoji, FULL).output.unwrap(), removal);
     for (input, cause, sources) in [
         (
             "👩\u{200D}⚕\u{FE0E}",
-            EditConflictCause::SplitsGrapheme,
+            RepairConflictCause::SplitsGrapheme,
             vec![0..13],
         ),
-        ("😀\u{301}", EditConflictCause::SplitsGrapheme, vec![0..6]),
-        ("🇫😀🇮", EditConflictCause::CreatesEmoji, vec![0..4, 8..12]),
+        ("😀\u{301}", RepairConflictCause::SplitsGrapheme, vec![0..6]),
+        ("🇫😀🇮", RepairConflictCause::CreatesEmoji, vec![0..4, 8..12]),
+        (
+            "🇦😀🇦",
+            RepairConflictCause::ChangesGraphemeSegmentation,
+            vec![0..4, 8..12],
+        ),
+        (
+            "\r😀\n",
+            RepairConflictCause::ChangesGraphemeSegmentation,
+            vec![0..1, 5..6],
+        ),
+        (
+            "\u{1100}😀\u{1161}",
+            RepairConflictCause::ChangesGraphemeSegmentation,
+            vec![0..3, 7..10],
+        ),
     ] {
         assert_eq!(
-            edited(input, Edit::RemoveEmoji, FULL).verdict,
-            Verdict::Refuse(Refusal::EditConflict {
-                edit: Edit::RemoveEmoji,
+            edited(input, Rule::Emoji, FULL).verdict,
+            Verdict::Refuse(Refusal::RepairConflict {
+                rule: Rule::Emoji,
                 cause,
                 sources,
             }),
@@ -595,19 +604,19 @@ fn emoji_removal_preserves_other_bytes_and_reports_conflicts() {
 #[test]
 fn nfc_lines_and_count_units() {
     let input = "\u{1100}\u{1161} e\u{301} \u{16D63}\u{16D68} \u{0344}";
-    let normalized = edited(input, Edit::ToNfc, FULL).output.unwrap();
+    let normalized = edited(input, Rule::NonNfc, FULL).output.unwrap();
     assert_eq!(normalized, "가 é \u{16D6A} \u{0308}\u{0301}");
     assert_eq!(normalized, input.nfc().collect::<String>());
     assert_eq!(
-        edited(&normalized, Edit::ToNfc, FULL).output.unwrap(),
+        edited(&normalized, Rule::NonNfc, FULL).output.unwrap(),
         normalized
     );
-    let decision = checked(input.as_bytes(), Policy::Nfc, FULL);
+    let decision = checked(input.as_bytes(), Rule::NonNfc, FULL);
     let refused: Vec<_> = decision
         .scan
         .findings
         .iter()
-        .filter(|f| f.effect == Effect::Refusal)
+        .filter(|f| f.rule.is_some())
         .map(|f| &input[f.source.clone()])
         .collect();
     assert_eq!(
@@ -620,37 +629,37 @@ fn nfc_lines_and_count_units() {
         ]
     );
     assert_eq!(
-        checked(normalized.as_bytes(), Policy::Nfc, FULL).verdict,
+        checked(normalized.as_bytes(), Rule::NonNfc, FULL).verdict,
         Verdict::Pass
     );
     assert_eq!(
-        checked("\u{0301}".as_bytes(), Policy::Nfc, FULL).verdict,
+        checked("\u{0301}".as_bytes(), Rule::NonNfc, FULL).verdict,
         Verdict::Pass
     );
 
     let input = "\r\n\ra\n\x0B\x0C\u{0085}\u{2028}\u{2029}";
-    for (policy, expected) in [
-        (Policy::Lf, vec![0..2, 2..3]),
+    for (rule, expected) in [
+        (Rule::Cr, vec![0..2, 2..3]),
         (
-            Policy::SingleLine,
+            Rule::LineBreaks,
             vec![0..2, 2..3, 4..5, 5..6, 6..7, 7..9, 9..12, 12..15],
         ),
     ] {
-        let decision = checked(input.as_bytes(), policy, FULL);
+        let decision = checked(input.as_bytes(), rule, FULL);
         let breaks: Vec<_> = decision
             .scan
             .findings
             .into_iter()
-            .filter(|f| f.effect == Effect::Refusal)
+            .filter(|f| f.rule.is_some())
             .map(|f| f.source)
             .collect();
         assert_eq!(breaks, expected);
     }
-    let lf = edited(input, Edit::ToLf, FULL).output.unwrap();
+    let lf = edited(input, Rule::Cr, FULL).output.unwrap();
     assert_eq!(lf, "\n\na\n\x0B\x0C\u{0085}\u{2028}\u{2029}");
-    assert_eq!(edited(&lf, Edit::ToLf, FULL).output.unwrap(), lf);
+    assert_eq!(edited(&lf, Rule::Cr, FULL).output.unwrap(), lf);
     assert_eq!(
-        checked(lf.as_bytes(), Policy::Lf, FULL).verdict,
+        checked(lf.as_bytes(), Rule::Cr, FULL).verdict,
         Verdict::Pass
     );
     let text = "👩\u{200D}🔬";
@@ -742,21 +751,21 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
             assert_eq!(report.input, text.as_bytes());
             assert_eq!(
                 report.scan.completeness,
-                Completeness::Incomplete(Limit::InputBytes)
+                Completeness::Incomplete(Resource::InputBytes)
             );
             assert_eq!(report.scan.utf8, Utf8::Undecided);
             assert!(report.scan.counts.is_none());
             assert!(text.is_char_boundary(report.scan.scanned.end));
-            for policy in [
-                Policy::HiddenContent,
-                Policy::NoEmoji,
-                Policy::Nfc,
-                Policy::Lf,
-                Policy::SingleLine,
+            for rule in [
+                Rule::TagPayloads,
+                Rule::Emoji,
+                Rule::NonNfc,
+                Rule::Cr,
+                Rule::LineBreaks,
             ] {
                 assert_eq!(
-                    checked(text.as_bytes(), policy, budget).verdict,
-                    Verdict::Incomplete(Limit::InputBytes)
+                    checked(text.as_bytes(), rule, budget).verdict,
+                    Verdict::Incomplete(Resource::InputBytes)
                 );
             }
             if !text.is_char_boundary(cut) {
@@ -780,7 +789,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     split.extend_from_slice("🇮".as_bytes());
     assert!(emoji(&separated).is_empty());
     assert!(
-        !checked(&split, Policy::NoEmoji, FULL)
+        !checked(&split, Rule::Emoji, FULL)
             .scan
             .findings
             .iter()
@@ -792,8 +801,8 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
         findings: 0,
         ..FULL
     };
-    let observed = checked(encoded.as_bytes(), Policy::HiddenContent, FULL);
-    let dropped = checked(encoded.as_bytes(), Policy::HiddenContent, zero);
+    let observed = checked(encoded.as_bytes(), Rule::TagPayloads, FULL);
+    let dropped = checked(encoded.as_bytes(), Rule::TagPayloads, zero);
     assert_eq!(dropped.verdict, observed.verdict);
     assert_eq!(dropped.scan.omitted_findings, observed.scan.findings.len());
     assert!(dropped.scan.findings.is_empty());
@@ -806,35 +815,35 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     assert_eq!(early.scan.utf8, Utf8::Invalid);
     assert_eq!(
         early.scan.completeness,
-        Completeness::Incomplete(Limit::Work)
+        Completeness::Incomplete(Resource::Work)
     );
     assert!(matches!(
         edited(
             "é",
-            Edit::ToNfc,
+            Rule::NonNfc,
             Budget {
                 output_bytes: 0,
                 ..FULL
             }
         )
         .verdict,
-        Verdict::Incomplete(Limit::OutputBytes)
+        Verdict::Incomplete(Resource::OutputBytes)
     ));
     assert!(matches!(
         edited(
             "\u{0344}",
-            Edit::ToNfc,
+            Rule::NonNfc,
             Budget {
                 output_bytes: 3,
                 ..FULL
             }
         )
         .verdict,
-        Verdict::Incomplete(Limit::OutputBytes)
+        Verdict::Incomplete(Resource::OutputBytes)
     ));
     assert!(matches!(
-        edited("😀text", Edit::RemoveEmoji, short).verdict,
-        Verdict::Incomplete(Limit::Work)
+        edited("😀text", Rule::Emoji, short).verdict,
+        Verdict::Incomplete(Resource::Work)
     ));
 }
 

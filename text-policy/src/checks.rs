@@ -1,27 +1,28 @@
 use std::ops::Range;
 
 use crate::{
-    Class, Classes, Error, Kind, Policy, Work, emoji,
+    Class, Classes, Error, Kind, Rule, Work, emoji,
     generated_properties::{JOINING_TYPE, STYLED_COMPATIBILITY},
     grapheme,
     normalization::combining_class,
-    profile::Policies,
+    profile::Rules,
     range_value,
 };
 
 pub(super) fn scalars(
     text: &str,
     closed: bool,
-    policies: Policies,
+    rules: Rules,
     work: &mut Work,
-    mut emit: impl FnMut(Range<usize>, Kind, Policy, &mut Work) -> Result<(), Error>,
+    mut emit: impl FnMut(Range<usize>, Kind, Rule, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let bidi = policies.has(Policy::NoBidiControls);
-    let strict_controls = policies.has(Policy::NoControls);
-    let text_controls = policies.has(Policy::TextControls);
-    let styled = policies.has(Policy::NoStyledAlphanumerics);
-    let assigned = policies.has(Policy::AssignedText);
-    if !(bidi || strict_controls || text_controls || styled || assigned) {
+    let bidi = rules.has(Rule::BidiControls);
+    let strict_controls = rules.has(Rule::Controls);
+    let text_controls = rules.has(Rule::ControlsExceptTabLf);
+    let styled = rules.has(Rule::StyledAlphanumerics);
+    let private = rules.has(Rule::PrivateUse);
+    let unassigned = rules.has(Rule::Unassigned);
+    if !(bidi || strict_controls || text_controls || styled || private || unassigned) {
         return Ok(());
     }
 
@@ -31,12 +32,13 @@ pub(super) fn scalars(
         let classes = Classes::of(scalar);
         let kind = Kind::Scalar { scalar, classes };
         if bidi && classes.contains(Class::BidiControl) {
-            emit(at..end, kind, Policy::NoBidiControls, work)?;
+            emit(at..end, kind, Rule::BidiControls, work)?;
         }
         if classes.contains(Class::Control) {
             if strict_controls {
-                emit(at..end, kind, Policy::NoControls, work)?;
-            } else if text_controls && !matches!(scalar, '\t' | '\n') {
+                emit(at..end, kind, Rule::Controls, work)?;
+            }
+            if text_controls && !matches!(scalar, '\t' | '\n') {
                 if scalar == '\r' {
                     let rest = chars.as_str();
                     let in_crlf = if rest.is_empty() {
@@ -49,23 +51,24 @@ pub(super) fn scalars(
                         continue;
                     }
                 }
-                emit(at..end, kind, Policy::TextControls, work)?;
+                emit(at..end, kind, Rule::ControlsExceptTabLf, work)?;
             }
         }
         if styled && let Some(tag) = range_value(STYLED_COMPATIBILITY, scalar) {
             emit(
                 at..end,
                 Kind::StyledCompatibility { scalar, tag },
-                Policy::NoStyledAlphanumerics,
+                Rule::StyledAlphanumerics,
                 work,
             )?;
         }
-        if assigned
-            && (classes.contains(Class::PrivateUse)
-                || classes.contains(Class::Unassigned)
-                || classes.contains(Class::Noncharacter))
+        if private && classes.contains(Class::PrivateUse) {
+            emit(at..end, kind, Rule::PrivateUse, work)?;
+        }
+        if unassigned
+            && (classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter))
         {
-            emit(at..end, kind, Policy::AssignedText, work)?;
+            emit(at..end, kind, Rule::Unassigned, work)?;
         }
     }
     Ok(())

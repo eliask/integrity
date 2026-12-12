@@ -4,7 +4,7 @@ use std::io::{self, BufRead};
 use text_policy::{Budget, Profile, ProfileInput, Verdict};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let preset = Profile::preset("bluesky-post@2026-12")?;
+    let preset = Profile::named("bluesky-post@2026-12")?;
     for line in io::stdin().lock().lines() {
         let line = line?;
         let (text, ranges) = line.split_once('\t').ok_or("missing facet ranges")?;

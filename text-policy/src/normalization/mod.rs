@@ -198,7 +198,85 @@ fn decompose(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use crate::{Budget, Edit, Profile};
+    use crate::{Budget, Profile, Rule, profile::Rules, scan};
+
+    #[test]
+    fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
+        let reject_only: Vec<_> = Rule::ALL
+            .into_iter()
+            .filter(|rule| !rule.repairable())
+            .collect();
+        let selected = Rules::from(reject_only.as_slice());
+        let matches = |text: &str| {
+            let mut matched = Vec::new();
+            scan::rules(
+                text,
+                true,
+                Some(selected),
+                &mut Work(usize::MAX),
+                |_, _, rule, _| {
+                    matched.extend(rule);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            matched.sort_unstable_by_key(|&rule| rule as u16);
+            matched
+        };
+        let compare = |before: &str, after: &str| {
+            if before != after {
+                assert_eq!(matches(before), matches(after), "{before:?} -> {after:?}");
+            }
+        };
+
+        let scalar = |cp| char::from_u32(cp).unwrap();
+        let mut singletons = 0;
+        for ch in char::MIN..=char::MAX {
+            segments(
+                ch.encode_utf8(&mut [0; 4]),
+                true,
+                &mut Work(usize::MAX),
+                |_, before, after, _| {
+                    compare(before, after);
+                    Ok(())
+                },
+            )
+            .unwrap();
+            singletons += 1;
+        }
+        assert_eq!(singletons, 1_112_064);
+
+        // Include raw decomposition spellings, including excluded pairs that
+        // NFC never composes to the scalar listed in the decomposition table.
+        for &(_, start, len) in tables::CANONICAL_DECOMPOSITION {
+            let input: String = tables::decomposition_values(start, len)
+                .unwrap()
+                .iter()
+                .map(|&cp| scalar(cp))
+                .collect();
+            compare(&input, &nfc(&input, &mut Work(usize::MAX)).unwrap());
+        }
+
+        let hangul = (0x1100..=0x1112)
+            .flat_map(|l| (0x1161..=0x1175).map(move |v| (l, v)))
+            .chain(
+                (0xAC00..=0xD7A3)
+                    .step_by(28)
+                    .flat_map(|lv| (0x11A8..=0x11C2).map(move |t| (lv, t))),
+            );
+        let mut pairs = 0;
+        for (a, b) in tables::COMPOSITION
+            .iter()
+            .map(|&(a, b, _)| (a, b))
+            .chain(hangul)
+        {
+            let input: String = [scalar(a), scalar(b)].into_iter().collect();
+            let normalized = nfc(&input, &mut Work(usize::MAX)).unwrap();
+            compare(&input, &normalized);
+            pairs += 1;
+        }
+        assert_eq!(pairs, 961 + 11_172);
+    }
 
     #[test]
     fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
@@ -208,7 +286,7 @@ mod tests {
             findings: 0,
             output_bytes: usize::MAX,
         };
-        let profile = Profile::builder().edit(Edit::ToNfc).build().unwrap();
+        let profile = Profile::builder().repair(Rule::NonNfc).build().unwrap();
         let mut rows = 0;
         for line in include_str!("../../tools/ucd-18.0.0/NormalizationTest.txt").lines() {
             let row = line.split('#').next().unwrap_or_default().trim();

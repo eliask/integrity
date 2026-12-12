@@ -14,7 +14,7 @@ mod composition;
 mod decomposition;
 
 pub(crate) use combining_class::CANONICAL_COMBINING_CLASS;
-use composition::COMPOSITION;
+pub(super) use composition::COMPOSITION;
 pub(crate) use decomposition::{CANONICAL_DECOMPOSITION, CANONICAL_DECOMPOSITION_CHARS};
 
 fn checked_scalar(table: &'static str, index: usize, value: u32) -> Result<(), NormalizationError> {

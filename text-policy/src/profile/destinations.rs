@@ -1,31 +1,29 @@
 use std::ops::Range;
 
-use crate::{Counts, Error, Work, push};
+use crate::{Counts, Error, Kind, Rule, Work, push, scan};
 
-use super::{Assurance, Length, LimitExceeded, Preset, ProfileInput, ProfileResult, Refusal, Unit};
+use super::{
+    Assurance, FacetIssue, Length, LimitExceeded, Preset, ProfileInput, ProfileResult, Refusal,
+    Unit, rewrite, x,
+};
 
 mod mastodon;
 
 const YOUTUBE_TAG_LIMIT: usize = 500;
+const DISCOURSE_BODY_MAX: usize = 32_000;
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Rule {
+pub(super) enum Destination {
     X,
     Bluesky,
     Mastodon,
     MastodonWarning,
-    Limit(Unit, usize, Check),
     DiscourseBody(usize),
     ZulipMessage,
     ZulipTopic,
     Telegram(bool),
     YouTubeTags,
     Counts,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Check {
-    None,
     Minimum(usize),
     WikiTitle,
     VideoTitle,
@@ -38,231 +36,260 @@ pub(super) enum Check {
 pub(super) struct Definition {
     pub(super) info: Preset,
     pub(super) alias: &'static str,
-    pub(super) rule: Rule,
+    pub(super) destination: Destination,
+    pub(super) limits: &'static [(Unit, usize)],
+    pub(super) repairs: &'static [Rule],
 }
 
 macro_rules! preset {
-    ($field:literal, $alias:literal, $assurance:ident, $rule:expr) => {
+    (
+        $field:literal, $alias:literal, $assurance:ident, $destination:expr
+        $(, limits [$($limit:expr),*])?
+        $(, repair $repair:expr)?
+    ) => {
         Definition {
             info: Preset {
                 id: $field,
                 assurance: Assurance::$assurance,
             },
             alias: $alias,
-            rule: $rule,
+            destination: $destination,
+            limits: &[$($($limit),*)?],
+            repairs: &[$($repair)?],
         }
     };
 }
 
-use Rule::Limit;
-use Unit::{Bytes, Scalars, Utf16Units};
+use Unit::{Bytes, Graphemes, Scalars, Utf16Units};
 
 pub(super) const ALL: &[Definition] = &[
     preset!(
         "x-post@2026-12",
         "x",
         PinnedReferenceImplementation,
-        Rule::X
+        Destination::X,
+        repair Rule::NonNfc
     ),
     preset!(
         "bluesky-post@2026-12",
         "bluesky",
         PublishedSpec,
-        Rule::Bluesky
+        Destination::Bluesky,
+        limits [(Bytes, 3_000), (Graphemes, 300)]
     ),
     preset!(
         "mastodon-status@2026-12",
         "mastodon",
         ReferenceApproximation,
-        Rule::Mastodon
+        Destination::Mastodon
     ),
     preset!(
         "mastodon-content-warning@2026-12",
         "mastodon-content-warning",
         ReferenceApproximation,
-        Rule::MastodonWarning
+        Destination::MastodonWarning
     ),
     preset!(
         "discourse-topic-title@2026-12",
         "discourse-topic-title",
         PinnedReferenceImplementation,
-        Limit(Scalars, 255, Check::Minimum(15))
+        Destination::Minimum(15),
+        limits[(Scalars, 255)]
     ),
     preset!(
         "discourse-pm-title@2026-12",
         "discourse-pm-title",
         PinnedReferenceImplementation,
-        Limit(Scalars, 255, Check::Minimum(2))
+        Destination::Minimum(2),
+        limits[(Scalars, 255)]
     ),
     preset!(
         "discourse-first-post@2026-12",
         "discourse-first-post",
         PinnedReferenceImplementation,
-        Rule::DiscourseBody(20)
+        Destination::DiscourseBody(20),
+        limits[(Scalars, DISCOURSE_BODY_MAX)]
     ),
     preset!(
         "discourse-reply@2026-12",
         "discourse-reply",
         PinnedReferenceImplementation,
-        Rule::DiscourseBody(20)
+        Destination::DiscourseBody(20),
+        limits[(Scalars, DISCOURSE_BODY_MAX)]
     ),
     preset!(
         "discourse-pm-body@2026-12",
         "discourse-pm-body",
         PinnedReferenceImplementation,
-        Rule::DiscourseBody(10)
+        Destination::DiscourseBody(10),
+        limits[(Scalars, DISCOURSE_BODY_MAX)]
     ),
     preset!(
         "zulip-message@2026-12",
         "zulip-message",
         PinnedReferenceImplementation,
-        Rule::ZulipMessage
+        Destination::ZulipMessage
     ),
     preset!(
         "zulip-topic@2026-12",
         "zulip-topic",
         PinnedReferenceImplementation,
-        Rule::ZulipTopic
+        Destination::ZulipTopic
     ),
     preset!(
         "mediawiki-title@2026-12",
         "mediawiki-title",
         PinnedReferenceImplementation,
-        Limit(Bytes, 255, Check::WikiTitle)
+        Destination::WikiTitle,
+        limits[(Bytes, 255)]
     ),
     preset!(
         "telegram-message@2026-12",
         "telegram-message",
         AuthoritativeApi,
-        Rule::Telegram(true)
+        Destination::Telegram(true),
+        limits[(Bytes, 32_768)]
     ),
     preset!(
         "telegram-caption@2026-12",
         "telegram-caption",
         AuthoritativeApi,
-        Rule::Telegram(false)
+        Destination::Telegram(false),
+        limits[(Bytes, 32_768)]
     ),
     preset!(
         "youtube-title@2026-12",
         "youtube-title",
         AuthoritativeApi,
-        Limit(Scalars, 100, Check::VideoTitle)
+        Destination::VideoTitle,
+        limits[(Scalars, 100)]
     ),
     preset!(
         "youtube-description@2026-12",
         "youtube-description",
         AuthoritativeApi,
-        Limit(Bytes, 5_000, Check::VideoDescription)
+        Destination::VideoDescription,
+        limits[(Bytes, 5_000)]
     ),
     preset!(
         "youtube-tags@2026-12",
         "youtube-tags",
         AuthoritativeApi,
-        Rule::YouTubeTags
+        Destination::YouTubeTags
     ),
     preset!(
         "github-issue-title@2026-12",
         "github-issue-title",
         Empirical,
-        Limit(Bytes, 256, Check::IssueTitle)
+        Destination::IssueTitle,
+        limits[(Bytes, 256)]
     ),
     preset!(
         "github-issue-body@2026-12",
         "github-issue-body",
         Empirical,
-        Limit(Scalars, 65_536, Check::None)
+        Destination::Counts,
+        limits[(Scalars, 65_536)]
     ),
     preset!(
         "github-issue-edit-body@2026-12",
         "github-issue-edit-body",
         Empirical,
-        Limit(Bytes, 262_144, Check::None)
+        Destination::Counts,
+        limits[(Bytes, 262_144)]
     ),
     preset!(
         "github-pr-title@2026-12",
         "github-pr-title",
         AuthoritativeApi,
-        Rule::Counts
+        Destination::Counts
     ),
     preset!(
         "github-pr-body@2026-12",
         "github-pr-body",
         Empirical,
-        Limit(Scalars, 65_536, Check::None)
+        Destination::Counts,
+        limits[(Scalars, 65_536)]
     ),
     preset!(
         "github-comment@2026-12",
         "github-comment",
         AuthoritativeApi,
-        Rule::Counts
+        Destination::Counts
     ),
     preset!(
         "github-review-comment@2026-12",
         "github-review-comment",
         AuthoritativeApi,
-        Rule::Counts
+        Destination::Counts
     ),
     preset!(
         "hacker-news-title@2026-12",
         "hn-title",
         Empirical,
-        Limit(Utf16Units, 80, Check::HnTitle)
+        Destination::HnTitle,
+        limits[(Utf16Units, 80)]
     ),
     preset!(
         "hacker-news-show-body@2026-12",
         "hn-show-body",
         Empirical,
-        Limit(Bytes, 3_799, Check::None)
+        Destination::Counts,
+        limits[(Bytes, 3_799)]
     ),
     preset!(
         "hacker-news-ask-body@2026-12",
         "hn-ask-body",
         Empirical,
-        Limit(Bytes, 3_799, Check::None)
+        Destination::Counts,
+        limits[(Bytes, 3_799)]
     ),
     preset!(
         "hacker-news-tell-body@2026-12",
         "hn-tell-body",
         Empirical,
-        Limit(Bytes, 3_799, Check::None)
+        Destination::Counts,
+        limits[(Bytes, 3_799)]
     ),
     preset!(
         "hacker-news-comment@2026-12",
         "hn-comment",
         Empirical,
-        Rule::Counts
+        Destination::Counts
     ),
     preset!(
         "hacker-news-about@2026-12",
         "hn-about",
         Empirical,
-        Rule::Counts
+        Destination::Counts
     ),
-    preset!("hacker-news-url@2026-12", "hn-url", Empirical, Rule::Counts),
+    preset!(
+        "hacker-news-url@2026-12",
+        "hn-url",
+        Empirical,
+        Destination::Counts
+    ),
     preset!(
         "linkedin-post@2026-12",
         "linkedin-post",
         Empirical,
-        Limit(Utf16Units, 3_000, Check::None)
+        Destination::Counts,
+        limits[(Utf16Units, 3_000)]
     ),
     preset!(
         "linkedin-comment@2026-12",
         "linkedin-comment",
         Empirical,
-        Rule::Counts
+        Destination::Counts
     ),
 ];
 
-pub(super) fn resolve(definitions: &[Definition], id: &str) -> Option<Definition> {
+pub(super) fn resolve<'a>(definitions: &'a [Definition], id: &str) -> Option<&'a Definition> {
     if id.contains('@') {
-        definitions
-            .iter()
-            .copied()
-            .find(|preset| preset.info.id == id)
+        definitions.iter().find(|preset| preset.info.id == id)
     } else {
         definitions
             .iter()
-            .copied()
             .filter(|preset| preset.alias == id)
             // IDs use sortable YYYY-MM dates.
             .max_by_key(|preset| preset.info.id.rsplit_once('@').map(|(_, date)| date))
@@ -277,7 +304,158 @@ pub(super) fn latest(definitions: &[Definition]) -> impl Iterator<Item = (&'stat
 }
 
 pub(super) fn check(
-    rule: Rule,
+    destination: Destination,
+    original: &str,
+    text: &str,
+    input: ProfileInput<'_>,
+    counts: Counts,
+    maps: &[Vec<rewrite::Change>],
+    findings: &mut scan::Findings,
+    result: &mut ProfileResult<'_>,
+    work: &mut Work,
+) -> Result<Option<Refusal>, Error> {
+    let changed = !result.repairs.is_empty();
+    let mut tag_ranges = Vec::new();
+    let mut input = input;
+    match destination {
+        Destination::X => return check_x(text, maps, findings, result, work),
+        Destination::Bluesky => {
+            if let Some(ranges) = input.facets {
+                let refusal = check_facets(original, ranges, work)?;
+                result.bluesky_facet_count = Some(ranges.len());
+                if !changed || refusal.is_some() {
+                    return Ok(refusal);
+                }
+                for range in ranges {
+                    work.charge(1)?;
+                    match rewrite::candidate_range(range.clone(), maps, work)? {
+                        Some(mapped) if !mapped.is_empty() => {}
+                        Some(_) => {
+                            return Ok(Some(refused(
+                                "a repair removed the Bluesky facet text",
+                                range.clone(),
+                            )));
+                        }
+                        None => {
+                            return Ok(Some(refused(
+                                "a repair crosses a Bluesky facet boundary",
+                                range.clone(),
+                            )));
+                        }
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        Destination::YouTubeTags if changed => {
+            if let Some(ranges) = input.tags {
+                let mut end = 0;
+                for range in ranges {
+                    work.charge(1)?;
+                    if range.start != end || original.get(range.clone()).is_none() {
+                        return Err(Error::InvalidTagRanges);
+                    }
+                    end = range.end;
+                    let Some(mapped) = rewrite::candidate_range(range.clone(), maps, work)? else {
+                        return Ok(Some(refused(
+                            "a repair crosses a YouTube tag boundary",
+                            range.clone(),
+                        )));
+                    };
+                    push(&mut tag_ranges, mapped)?;
+                }
+                if end != original.len() {
+                    return Err(Error::InvalidTagRanges);
+                }
+                input.tags = Some(&tag_ranges);
+            }
+        }
+        _ => {}
+    }
+    let failure = check_text(destination, text, input, counts, result, work)?;
+    if changed && let Some(Refusal::DestinationText { reason, source }) = failure {
+        return Ok(Some(refused(
+            reason,
+            rewrite::original_span(source, maps, work)?,
+        )));
+    }
+    Ok(failure)
+}
+
+fn check_x(
+    text: &str,
+    maps: &[Vec<rewrite::Change>],
+    findings: &mut scan::Findings,
+    result: &mut ProfileResult<'_>,
+    work: &mut Work,
+) -> Result<Option<Refusal>, Error> {
+    let weighted = x::measure(text, work)?;
+    result.x_weighted_length = Some(weighted.total);
+    excess(
+        result,
+        Length::XWeighted,
+        weighted.total,
+        x::MAX,
+        Some(weighted.boundary),
+        work,
+    )?;
+    if let Some((span, scalar)) = weighted.invalid {
+        let source = rewrite::original_span(span, maps, work)?;
+        findings.record(source.clone(), Kind::XInvalidCharacter { scalar }, None)?;
+        Ok(Some(Refusal::InvalidXCharacter { scalar, source }))
+    } else {
+        Ok((weighted.total == 0).then_some(Refusal::EmptyXPost))
+    }
+}
+
+fn check_facets(
+    text: &str,
+    ranges: &[Range<usize>],
+    work: &mut Work,
+) -> Result<Option<Refusal>, Error> {
+    let refusal = |index, range: &Range<usize>, issue| {
+        Some(Refusal::BlueskyFacet {
+            index,
+            range: range.clone(),
+            issue,
+        })
+    };
+    let mut sorted = Vec::new();
+    let mut ranges = ranges.iter();
+    while !ranges.as_slice().is_empty() {
+        work.charge(1)?;
+        let index = sorted.len();
+        let range = ranges.next().ok_or(Error::Internal)?;
+        if range.is_empty() {
+            return Ok(refusal(index, range, FacetIssue::EmptyOrReversed));
+        }
+        if range.end > text.len() {
+            return Ok(refusal(index, range, FacetIssue::OutOfBounds));
+        }
+        if !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
+            return Ok(refusal(index, range, FacetIssue::SplitsScalar));
+        }
+        push(&mut sorted, (range, index))?;
+    }
+    let passes = sorted.len().checked_ilog2().unwrap_or(0) + 1;
+    work.charge(
+        sorted
+            .len()
+            .saturating_mul(usize::try_from(passes).map_err(|_| Error::Internal)?),
+    )?;
+    sorted.sort_unstable_by_key(|(range, index)| (range.start, *index));
+    let mut end = 0;
+    for (range, index) in sorted {
+        if range.start < end {
+            return Ok(refusal(index, range, FacetIssue::Overlap));
+        }
+        end = range.end;
+    }
+    Ok(None)
+}
+
+fn check_text(
+    rule: Destination,
     text: &str,
     input: ProfileInput<'_>,
     counts: Counts,
@@ -285,15 +463,17 @@ pub(super) fn check(
     work: &mut Work,
 ) -> Result<Option<Refusal>, Error> {
     match rule {
-        Rule::X | Rule::Bluesky | Rule::Counts | Rule::Limit(_, _, Check::None) => return Ok(None),
-        Rule::Limit(_, _, Check::Minimum(min)) => {
+        Destination::X | Destination::Bluesky | Destination::Counts => {
+            return Ok(None);
+        }
+        Destination::Minimum(min) => {
             return Ok(minimum(Length::Unit(Scalars), counts.scalars, min));
         }
         _ => work.charge(text.len())?,
     }
     let failure = match rule {
-        Rule::Mastodon | Rule::MastodonWarning => {
-            let (total, boundary) = if matches!(rule, Rule::Mastodon) {
+        Destination::Mastodon | Destination::MastodonWarning => {
+            let (total, boundary) = if matches!(rule, Destination::Mastodon) {
                 mastodon::measure(text, input.warning.unwrap_or_default(), input.quote, work)?
             } else {
                 mastodon::warning(text)
@@ -303,10 +483,10 @@ pub(super) fn check(
             excess(result, length, total, mastodon::MAX, boundary, work)?;
             None
         }
-        Rule::DiscourseBody(min) => {
+        Destination::DiscourseBody(min) => {
             if ruby_blank(text) {
                 minimum(Length::Unit(Scalars), 0, min)
-            } else if !result.exceeded_limits.is_empty() {
+            } else if counts.scalars > DISCOURSE_BODY_MAX {
                 None
             } else {
                 minimum(
@@ -316,7 +496,7 @@ pub(super) fn check(
                 )
             }
         }
-        Rule::ZulipMessage => {
+        Destination::ZulipMessage => {
             let body = text
                 .trim_end_matches(python_whitespace)
                 .trim_start_matches('\n');
@@ -333,7 +513,7 @@ pub(super) fn check(
             )?;
             failure.or_else(|| minimum(Length::Unit(Scalars), total, 1))
         }
-        Rule::ZulipTopic => {
+        Destination::ZulipTopic => {
             let topic = text.trim_matches(python_whitespace);
             if matches!(topic, "general chat" | "(no topic)" | "") {
                 result.destination_length = Some((Length::Unit(Scalars), 0));
@@ -356,14 +536,14 @@ pub(super) fn check(
             scalar_limit(topic, start, 60, result, work)?;
             failure
         }
-        Rule::Telegram(message) => {
+        Destination::Telegram(message) => {
             let max = if message { 4_096 } else { 1_024 };
             let (total, boundary) = telegram_length(text, max, message);
             result.destination_length = Some((Length::TelegramText, total));
             excess(result, Length::TelegramText, total, max, boundary, work)?;
             minimum(Length::TelegramText, total, usize::from(message))
         }
-        Rule::YouTubeTags => {
+        Destination::YouTubeTags => {
             let (total, boundary, refusal) = youtube_tags(text, input.tags, work)?;
             result.destination_length = Some((Length::YouTubeTags, total));
             excess(
@@ -376,9 +556,9 @@ pub(super) fn check(
             )?;
             refusal
         }
-        Rule::Limit(_, _, Check::WikiTitle) => wiki_title(text),
-        Rule::Limit(_, _, Check::VideoTitle | Check::VideoDescription) => {
-            let required = matches!(rule, Rule::Limit(_, _, Check::VideoTitle));
+        Destination::WikiTitle => wiki_title(text),
+        Destination::VideoTitle | Destination::VideoDescription => {
+            let required = matches!(rule, Destination::VideoTitle);
             character(
                 text,
                 |c| matches!(c, '<' | '>'),
@@ -386,13 +566,13 @@ pub(super) fn check(
             )
             .or_else(|| minimum(Length::Unit(Scalars), counts.scalars, usize::from(required)))
         }
-        Rule::Limit(_, _, Check::IssueTitle) => character(
+        Destination::IssueTitle => character(
             text,
             |c| matches!(c, '\r' | '\n'),
             "GitHub issue titles must be on one line",
         )
         .or_else(|| blank(text)),
-        Rule::Limit(_, _, Check::HnTitle) => blank(text),
+        Destination::HnTitle => blank(text),
         _ => None,
     };
     Ok(failure)
@@ -691,13 +871,13 @@ mod tests {
             "example-post@2026-12",
             "example",
             PublishedSpec,
-            Rule::Counts
+            Destination::Counts
         );
         let later = preset!(
             "example-post@2027-01",
             "example",
             PublishedSpec,
-            Rule::Counts
+            Destination::Counts
         );
         for definitions in [[earlier, later], [later, earlier]] {
             assert_eq!(

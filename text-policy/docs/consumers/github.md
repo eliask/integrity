@@ -3,7 +3,7 @@
 ```rust
 use text_policy::{Profile, Verdict};
 
-let result = Profile::preset("github-issue-title@2026-12")?.apply(title, budget)?;
+let result = Profile::named("github-issue-title@2026-12")?.apply(title, budget)?;
 if result.verdict == Verdict::Pass {
     // Use the checked title in the issue request.
 }

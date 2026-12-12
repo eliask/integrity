@@ -4,7 +4,7 @@
 use text_policy::{Profile, ProfileInput, Verdict};
 
 let draft = ProfileInput::from(body).mastodon_warning(warning);
-let result = Profile::preset("mastodon-status@2026-12")?.apply(draft, budget)?;
+let result = Profile::named("mastodon-status@2026-12")?.apply(draft, budget)?;
 if result.verdict == Verdict::Pass {
     // Check the target instance, then submit the body and warning.
 }

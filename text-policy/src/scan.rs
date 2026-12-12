@@ -1,11 +1,11 @@
 use std::ops::Range;
 
 use crate::{
-    Classes, Completeness, Effect, Error, Finding, Kind, Limit, Policy, Refusal, Scan, Utf8, Work,
-    checks, emoji,
+    Classes, Completeness, Error, Finding, Kind, Refusal, RepairConflictCause, Resource, Rule,
+    Scan, Utf8, Work, checks, emoji,
     generated_properties::FLAG_IDS,
     normalization,
-    profile::{Meter, Policies},
+    profile::{Meter, Rules},
     push,
 };
 
@@ -14,7 +14,7 @@ pub(super) struct Findings {
     priority: Vec<Finding>,
     cap: usize,
     omitted: usize,
-    pub(super) refused: Option<(Policy, Finding)>,
+    pub(super) refused: Option<(Rule, Finding)>,
 }
 
 impl Findings {
@@ -32,19 +32,11 @@ impl Findings {
         &mut self,
         source: Range<usize>,
         kind: Kind,
-        refusal: bool,
+        rule: Option<Rule>,
     ) -> Result<(), Error> {
         let full = self.observations.len() + self.priority.len() == self.cap;
-        let finding = Finding {
-            source,
-            kind,
-            effect: if refusal {
-                Effect::Refusal
-            } else {
-                Effect::Observation
-            },
-        };
-        if refusal || kind == Kind::MalformedUtf8 {
+        let finding = Finding { source, kind, rule };
+        if rule.is_some() || matches!(kind, Kind::MalformedUtf8 | Kind::XInvalidCharacter { .. }) {
             if full {
                 self.omitted += 1;
                 if self.observations.pop().is_none() {
@@ -76,7 +68,7 @@ struct Scanner<'a> {
     invalid: bool,
     meter: &'a mut Meter,
     findings: &'a mut Findings,
-    policies: Option<Policies>,
+    selected_rules: Option<Rules>,
     work: &'a mut Work,
 }
 
@@ -92,7 +84,7 @@ impl Scanner<'_> {
             let chunk = bytes
                 .utf8_chunks()
                 .next()
-                .ok_or(Error::Exhausted(Limit::Work))?;
+                .ok_or(Error::Exhausted(Resource::Work))?;
             let text = chunk.valid();
             let malformed = chunk.invalid();
             self.work.0 += bytes.len() - text.len() - malformed.len();
@@ -103,7 +95,7 @@ impl Scanner<'_> {
                     self.findings.add(
                         at..at + scalar.len_utf8(),
                         Kind::Scalar { scalar, classes },
-                        false,
+                        None,
                     )?;
                 }
                 self.meter.scalar(at, scalar);
@@ -116,14 +108,14 @@ impl Scanner<'_> {
             if !malformed.is_empty() && !cut {
                 self.invalid = true;
                 self.findings
-                    .add(self.at..next, Kind::MalformedUtf8, false)?;
+                    .add(self.at..next, Kind::MalformedUtf8, None)?;
                 self.at = next;
                 self.run_rules(text, start, true)?;
                 self.meter.reset_boundary();
             } else {
                 self.run_rules(text, start, end == input.len())?;
                 if end < len {
-                    return Err(Error::Exhausted(Limit::Work));
+                    return Err(Error::Exhausted(Resource::Work));
                 }
                 return Ok((!self.invalid).then_some(text));
             }
@@ -135,7 +127,7 @@ impl Scanner<'_> {
         rules(
             text,
             closed,
-            self.policies,
+            self.selected_rules,
             self.work,
             |range, kind, refusal, _| {
                 self.findings
@@ -150,71 +142,87 @@ impl Findings {
         &mut self,
         source: Range<usize>,
         kind: Kind,
-        refusal: Option<Policy>,
+        rule: Option<Rule>,
     ) -> Result<(), Error> {
-        if let Some(policy) = refusal
+        if let Some(rule) = rule
             && self
                 .refused
                 .as_ref()
-                .is_none_or(|(current, _)| Policies::bit(policy) < Policies::bit(*current))
+                .is_none_or(|(current, _)| (rule as u16) < (*current as u16))
         {
             self.refused = Some((
-                policy,
+                rule,
                 Finding {
                     source: source.clone(),
                     kind,
-                    effect: Effect::Refusal,
+                    rule: Some(rule),
                 },
             ));
         }
-        self.add(source, kind, refusal.is_some())
+        self.add(source, kind, rule)
     }
 
-    pub(super) fn take_refusal(&mut self) -> Option<Refusal> {
-        self.refused
-            .take()
-            .map(|(policy, finding)| Refusal::Check { policy, finding })
+    pub(super) fn take_refusal(&mut self, repairs: Rules) -> Result<Option<Refusal>, Error> {
+        let Some((rule, finding)) = self.refused.take() else {
+            return Ok(None);
+        };
+        let reason = if repairs.has(rule) {
+            let mut sources = Vec::new();
+            push(&mut sources, finding.source)?;
+            Refusal::RepairConflict {
+                rule,
+                cause: RepairConflictCause::StillMatches,
+                sources,
+            }
+        } else {
+            Refusal::Rule { rule, finding }
+        };
+        Ok(Some(reason))
     }
 }
 
 pub(super) fn rules(
     text: &str,
     closed: bool,
-    policies: Option<Policies>,
+    selected_rules: Option<Rules>,
     work: &mut Work,
-    mut emit: impl FnMut(Range<usize>, Kind, Option<Policy>, &mut Work) -> Result<(), Error>,
+    mut emit: impl FnMut(Range<usize>, Kind, Option<Rule>, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let selected = |policy| {
-        policies
+        selected_rules
             .is_some_and(|set| set.has(policy))
             .then_some(policy)
     };
-    if policies.is_none() || selected(Policy::HiddenContent).is_some() {
+    if selected_rules.is_none() || selected(Rule::TagPayloads).is_some() {
         tags(text, closed, work, |span, kind, unexplained, work| {
             emit(
                 span,
                 kind,
-                selected(Policy::HiddenContent).filter(|_| unexplained),
+                selected(Rule::TagPayloads).filter(|_| unexplained),
                 work,
             )
         })?;
     }
-    if policies.is_none() || selected(Policy::NoEmoji).is_some() {
+    if selected_rules.is_none() || selected(Rule::Emoji).is_some() {
         emoji::matches(text, closed, work, |_, matched, work| {
-            emit(matched, Kind::Emoji, selected(Policy::NoEmoji), work)
+            emit(matched, Kind::Emoji, selected(Rule::Emoji), work)
         })?;
     }
-    if let Some(policies) = policies {
-        checks::scalars(text, closed, policies, work, |span, kind, policy, work| {
-            emit(span, kind, Some(policy), work)
-        })?;
+    if let Some(selected_rules) = selected_rules {
+        checks::scalars(
+            text,
+            closed,
+            selected_rules,
+            work,
+            |span, kind, policy, work| emit(span, kind, Some(policy), work),
+        )?;
     }
-    if let Some(policy) = selected(Policy::NoInvisible) {
+    if let Some(policy) = selected(Rule::Invisibles) {
         checks::invisible(text, closed, work, |span, kind, work| {
             emit(span, kind, Some(policy), work)
         })?;
     }
-    if let Some(policy) = selected(Policy::Nfc) {
+    if let Some(policy) = selected(Rule::NonNfc) {
         normalization::segments(text, closed, work, |offset, original, nfc, work| {
             if nfc != original {
                 emit(
@@ -227,11 +235,15 @@ pub(super) fn rules(
             Ok(())
         })?;
     }
-    let line_policy = selected(Policy::SingleLine).or(selected(Policy::Lf));
-    if policies.is_none() || line_policy.is_some() {
+    let cr = selected(Rule::Cr);
+    let line_breaks_rule = selected(Rule::LineBreaks);
+    if selected_rules.is_none() || cr.is_some() || line_breaks_rule.is_some() {
         line_breaks(text, closed, work, |span, kind, work| {
-            if line_policy != Some(Policy::Lf) || kind != Kind::HardBreak {
-                emit(span, kind, line_policy, work)?;
+            if let Some(rule) = cr.filter(|_| kind != Kind::HardBreak) {
+                emit(span.clone(), kind, Some(rule), work)?;
+            }
+            if selected_rules.is_none() || line_breaks_rule.is_some() {
+                emit(span, kind, line_breaks_rule, work)?;
             }
             Ok(())
         })?;
@@ -245,19 +257,19 @@ pub(super) fn source<'a>(
     work: &mut Work,
     findings: &mut Findings,
     meter: &mut Meter,
-    policies: Option<Policies>,
+    selected_rules: Option<Rules>,
 ) -> Result<(Scan, Option<&'a str>), Error> {
     let mut scanner = Scanner {
         at: 0,
         invalid: false,
         meter,
         findings,
-        policies,
+        selected_rules,
         work,
     };
     let (completeness, text) = match scanner.run(input, input_limit) {
         Ok(text) if input.len() <= input_limit => (Completeness::Complete, text),
-        Ok(_) => (Completeness::Incomplete(Limit::InputBytes), None),
+        Ok(_) => (Completeness::Incomplete(Resource::InputBytes), None),
         Err(Error::Exhausted(limit)) => (Completeness::Incomplete(limit), None),
         Err(error) => return Err(error),
     };

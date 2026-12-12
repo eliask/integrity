@@ -3,9 +3,9 @@
 use std::borrow::Cow;
 
 use text_policy::{
-    AppliedEdit, Assurance, Budget, BuildError, Class, Classes, DecompositionTag, Edit,
-    EditConflictCause, Effect, FacetIssue, Finding, Kind, Length, Limit, LimitExceeded, Policy,
-    Profile, ProfileInput, Refusal, UNICODE_VERSION, Unit, Verdict,
+    Action, Assurance, Budget, BuildError, Class, Classes, DecompositionTag, FacetIssue, Finding,
+    Kind, Length, LimitExceeded, Profile, ProfileInput, Refusal, Repair, RepairConflictCause,
+    Resource, Rule, UNICODE_VERSION, Unit, Verdict,
 };
 
 const BUDGET: Budget = Budget {
@@ -16,80 +16,128 @@ const BUDGET: Budget = Budget {
 };
 
 #[test]
-fn rejects_duplicate_and_redundant_rules_regardless_of_order() {
-    for profile in [
-        Profile::builder()
-            .check(Policy::HiddenContent)
-            .check(Policy::HiddenContent),
-        Profile::builder().edit(Edit::ToNfc).edit(Edit::ToNfc),
+fn repeated_actions_and_overlapping_rules_are_sets() {
+    let rules = &[Rule::Invisibles, Rule::BidiControls, Rule::Invisibles];
+    let profile = Profile::builder()
+        .reject(rules)
+        .reject(Rule::BidiControls)
+        .repair(Rule::NonNfc)
+        .repair(Rule::NonNfc)
+        .build()
+        .unwrap();
+    assert!(profile.rules().eq([
+        (Rule::BidiControls, Action::Reject),
+        (Rule::Invisibles, Action::Reject),
+        (Rule::NonNfc, Action::Repair),
+    ]));
+    let result = profile.apply("\u{2067}", BUDGET).unwrap();
+    assert_eq!(
+        result.verdict,
+        check_refusal(Rule::BidiControls, 0..3, scalar_kind('\u{2067}'))
+    );
+    assert!(
+        result
+            .scan
+            .findings
+            .iter()
+            .filter_map(|finding| finding.rule)
+            .eq([Rule::BidiControls, Rule::Invisibles])
+    );
+
+    let result = Profile::builder()
+        .reject(&[
+            Rule::LineBreaks,
+            Rule::Cr,
+            Rule::Controls,
+            Rule::ControlsExceptTabLf,
+        ])
+        .build()
+        .unwrap()
+        .apply("\r", BUDGET)
+        .unwrap();
+    assert_eq!(
+        result.verdict,
+        check_refusal(Rule::Controls, 0..1, scalar_kind('\r'))
+    );
+    assert!(
+        result
+            .scan
+            .findings
+            .iter()
+            .filter_map(|finding| finding.rule)
+            .eq([
+                Rule::Controls,
+                Rule::ControlsExceptTabLf,
+                Rule::Cr,
+                Rule::LineBreaks,
+            ])
+    );
+}
+
+#[test]
+fn build_errors_are_independent_of_call_order() {
+    for rule in Rule::ALL {
+        let builder = Profile::builder();
+        if rule.repairable() {
+            for conflicting in [
+                builder.clone().repair(rule).reject(rule),
+                builder.reject(rule).repair(rule),
+            ] {
+                assert_eq!(
+                    conflicting.build().unwrap_err(),
+                    BuildError::ConflictingActions(rule)
+                );
+            }
+        } else {
+            assert_eq!(
+                builder.repair(rule).build().unwrap_err(),
+                BuildError::NoRepair(rule)
+            );
+        }
+    }
+    for builder in [
         Profile::builder()
             .limit(Unit::Bytes, 1)
             .limit(Unit::Bytes, 2),
         Profile::builder()
-            .check(Policy::Lf)
-            .check(Policy::SingleLine),
-        Profile::builder()
-            .check(Policy::SingleLine)
-            .check(Policy::Lf),
-        Profile::builder().edit(Edit::ToLf).check(Policy::Lf),
-        Profile::builder()
-            .check(Policy::SingleLine)
-            .edit(Edit::ToLf),
-        Profile::builder()
-            .check(Policy::NoEmoji)
-            .edit(Edit::RemoveEmoji),
-        Profile::builder().edit(Edit::ToNfc).check(Policy::Nfc),
-    ] {
-        assert!(profile.build().is_err());
-    }
-    assert!(matches!(
+            .destination("bluesky")
+            .limit(Unit::Bytes, 1),
         Profile::builder()
             .limit(Unit::Bytes, 1)
-            .limit(Unit::Bytes, 2)
-            .build(),
-        Err(BuildError::DuplicateLimit(Unit::Bytes))
-    ));
-    for (implied, by) in [
-        (Policy::HiddenContent, Policy::NoInvisible),
-        (Policy::NoBidiControls, Policy::NoInvisible),
-        (Policy::TextControls, Policy::NoControls),
-        (Policy::Lf, Policy::NoControls),
+            .destination("bluesky"),
     ] {
-        for (first, second) in [(implied, by), (by, implied)] {
-            assert_eq!(
-                Profile::builder()
-                    .check(first)
-                    .check(second)
-                    .build()
-                    .unwrap_err(),
-                BuildError::RedundantChecks { implied, by },
-            );
-        }
-    }
-    assert_eq!(
-        Profile::builder()
-            .check(Policy::NoControls)
-            .edit(Edit::ToLf)
-            .build()
-            .unwrap_err(),
-        BuildError::RedundantCheck {
-            check: Policy::NoControls,
-            edit: Edit::ToLf
-        },
-    );
-    for (first, second) in [
-        (Policy::NoInvisible, Policy::NoEmoji),
-        (Policy::TextControls, Policy::Lf),
-        (Policy::NoControls, Policy::SingleLine),
-        (Policy::TextControls, Policy::SingleLine),
-    ] {
-        assert!(
-            Profile::builder()
-                .check(first)
-                .check(second)
-                .build()
-                .is_ok()
+        assert_eq!(
+            builder.build().unwrap_err(),
+            BuildError::DuplicateLimit(Unit::Bytes)
         );
+    }
+    for builder in [
+        Profile::builder().destination("x").reject(Rule::NonNfc),
+        Profile::builder().reject(Rule::NonNfc).destination("x"),
+        Profile::named("x")
+            .unwrap()
+            .into_builder()
+            .reject(Rule::NonNfc),
+    ] {
+        assert_eq!(
+            builder.build().unwrap_err(),
+            BuildError::ConflictingActions(Rule::NonNfc)
+        );
+    }
+    for builder in [
+        Profile::builder().destination("unknown"),
+        Profile::builder()
+            .destination("x")
+            .destination("github-comment"),
+        Profile::builder()
+            .destination("github-comment")
+            .destination("x"),
+        Profile::builder().destination("unknown").destination("x"),
+        Profile::builder().destination("x").destination("unknown"),
+        Profile::builder().destination("x").destination("x"),
+        Profile::named("x").unwrap().into_builder().destination("x"),
+    ] {
+        assert_eq!(builder.build().unwrap_err(), BuildError::UnknownId);
     }
 }
 
@@ -100,22 +148,22 @@ fn scalar_kind(scalar: char) -> Kind {
     }
 }
 
-fn check_refusal(policy: Policy, source: std::ops::Range<usize>, kind: Kind) -> Verdict {
-    Verdict::Refuse(Refusal::Check {
-        policy,
+fn check_refusal(rule: Rule, source: std::ops::Range<usize>, kind: Kind) -> Verdict {
+    Verdict::Refuse(Refusal::Rule {
+        rule,
         finding: Finding {
             source,
             kind,
-            effect: Effect::Refusal,
+            rule: Some(rule),
         },
     })
 }
 
 #[test]
-fn direction_controls_text_controls_and_assigned_text_have_distinct_findings() {
-    let check = |policy, text| {
+fn scalar_rules_report_distinct_findings() {
+    let check = |rule, text| {
         Profile::builder()
-            .check(policy)
+            .reject(rule)
             .build()
             .unwrap()
             .apply(
@@ -128,62 +176,79 @@ fn direction_controls_text_controls_and_assigned_text_have_distinct_findings() {
             .unwrap()
             .verdict
     };
-    assert_eq!(check(Policy::NoBidiControls, "שלום سلام"), Verdict::Pass);
+    assert_eq!(check(Rule::BidiControls, "שלום سلام"), Verdict::Pass);
     assert_eq!(
-        check(Policy::NoBidiControls, "é\u{2067}سلام"),
-        check_refusal(Policy::NoBidiControls, 2..5, scalar_kind('\u{2067}')),
+        check(Rule::BidiControls, "é\u{2067}سلام"),
+        check_refusal(Rule::BidiControls, 2..5, scalar_kind('\u{2067}')),
     );
-    assert_eq!(check(Policy::TextControls, "\té\n\r\n"), Verdict::Pass);
-    for (policy, text, span, scalar) in [
-        (Policy::TextControls, "é\r", 2..3, '\r'),
-        (Policy::TextControls, "é\rX\n", 2..3, '\r'),
-        (Policy::TextControls, "é\u{0085}", 2..4, '\u{0085}'),
-        (Policy::NoControls, "é\r\n", 2..3, '\r'),
-        (Policy::NoControls, "\t", 0..1, '\t'),
-        (Policy::NoControls, "\n", 0..1, '\n'),
+    assert_eq!(check(Rule::ControlsExceptTabLf, "\té\n\r\n"), Verdict::Pass);
+    for (rule, text, span, scalar) in [
+        (Rule::ControlsExceptTabLf, "é\r", 2..3, '\r'),
+        (Rule::ControlsExceptTabLf, "é\rX\n", 2..3, '\r'),
+        (Rule::ControlsExceptTabLf, "é\u{0085}", 2..4, '\u{0085}'),
+        (Rule::Controls, "é\r\n", 2..3, '\r'),
+        (Rule::Controls, "\t", 0..1, '\t'),
+        (Rule::Controls, "\n", 0..1, '\n'),
     ] {
         assert_eq!(
-            check(policy, text),
-            check_refusal(policy, span, scalar_kind(scalar))
+            check(rule, text),
+            check_refusal(rule, span, scalar_kind(scalar))
         );
     }
-    for (text, scalar, class) in [
-        ("é\u{E000}", '\u{E000}', Class::PrivateUse),
-        ("é\u{0378}", '\u{0378}', Class::Unassigned),
-        ("é\u{FDD0}", '\u{FDD0}', Class::Noncharacter),
-        ("é\u{10FFFF}", '\u{10FFFF}', Class::Noncharacter),
+    for (text, scalar, class, rule, other) in [
+        (
+            "é\u{E000}",
+            '\u{E000}',
+            Class::PrivateUse,
+            Rule::PrivateUse,
+            Rule::Unassigned,
+        ),
+        (
+            "é\u{0378}",
+            '\u{0378}',
+            Class::Unassigned,
+            Rule::Unassigned,
+            Rule::PrivateUse,
+        ),
+        (
+            "é\u{FDD0}",
+            '\u{FDD0}',
+            Class::Noncharacter,
+            Rule::Unassigned,
+            Rule::PrivateUse,
+        ),
+        (
+            "é\u{10FFFF}",
+            '\u{10FFFF}',
+            Class::Noncharacter,
+            Rule::Unassigned,
+            Rule::PrivateUse,
+        ),
     ] {
         let classes = Classes::of(scalar);
         assert!(classes.contains(class));
         assert_eq!(
-            check(Policy::AssignedText, text),
-            check_refusal(
-                Policy::AssignedText,
-                2..text.len(),
-                Kind::Scalar { scalar, classes }
-            ),
+            check(rule, text),
+            check_refusal(rule, 2..text.len(), Kind::Scalar { scalar, classes }),
         );
+        assert_eq!(check(other, text), Verdict::Pass);
     }
-    assert_eq!(
-        check(Policy::AssignedText, "שלום سلام\u{FFFD}"),
-        Verdict::Pass
-    );
+    for rule in [Rule::PrivateUse, Rule::Unassigned] {
+        assert_eq!(check(rule, "שלום سلام\u{FFFD}"), Verdict::Pass);
+    }
 }
 
 #[test]
 fn text_controls_do_not_charge_for_lookahead_past_a_cr_at_the_input_boundary() {
-    let policy = Policy::TextControls;
-    let profile = Profile::builder().check(policy).build().unwrap();
+    let rule = Rule::ControlsExceptTabLf;
+    let profile = Profile::builder().reject(rule).build().unwrap();
     let budget = Budget { work: 2, ..BUDGET };
     let lone_cr = profile.apply("\r", budget).unwrap();
     assert_eq!(
         lone_cr.verdict,
-        check_refusal(policy, 0..1, scalar_kind('\r'))
+        check_refusal(rule, 0..1, scalar_kind('\r'))
     );
-    assert_eq!(
-        lone_cr.scan.findings.first().unwrap().effect,
-        Effect::Refusal
-    );
+    assert_eq!(lone_cr.scan.findings.first().unwrap().rule, Some(rule));
 
     let prefix = profile
         .apply(
@@ -194,21 +259,21 @@ fn text_controls_do_not_charge_for_lookahead_past_a_cr_at_the_input_boundary() {
             },
         )
         .unwrap();
-    assert_eq!(prefix.verdict, Verdict::Incomplete(Limit::InputBytes));
+    assert_eq!(prefix.verdict, Verdict::Incomplete(Resource::InputBytes));
     assert_eq!(
         prefix.scan.findings,
         [Finding {
             source: 0..1,
             kind: scalar_kind('\r'),
-            effect: Effect::Observation,
+            rule: None,
         }]
     );
 }
 
 #[test]
 fn styled_alphanumerics_report_the_original_scalar_and_decomposition_tag() {
-    let policy = Policy::NoStyledAlphanumerics;
-    let profile = Profile::builder().check(policy).build().unwrap();
+    let rule = Rule::StyledAlphanumerics;
+    let profile = Profile::builder().reject(rule).build().unwrap();
     assert_eq!(
         profile.apply("ª º ™ ℹ Ĳ ﬁ Ａ", BUDGET).unwrap().verdict,
         Verdict::Pass
@@ -234,7 +299,7 @@ fn styled_alphanumerics_report_the_original_scalar_and_decomposition_tag() {
         assert_eq!(
             result.verdict,
             check_refusal(
-                policy,
+                rule,
                 2..draft.len(),
                 Kind::StyledCompatibility { scalar, tag }
             )
@@ -244,10 +309,10 @@ fn styled_alphanumerics_report_the_original_scalar_and_decomposition_tag() {
 
 #[test]
 fn styled_alphanumerics_are_checked_after_emoji_removal() {
-    let policy = Policy::NoStyledAlphanumerics;
+    let rule = Rule::StyledAlphanumerics;
     let profile = Profile::builder()
-        .edit(Edit::RemoveEmoji)
-        .check(policy)
+        .repair(Rule::Emoji)
+        .reject(rule)
         .build()
         .unwrap();
     let result = profile.apply("Ⓜ\u{FE0F}", BUDGET).unwrap();
@@ -259,7 +324,7 @@ fn styled_alphanumerics_are_checked_after_emoji_removal() {
     assert_eq!(
         result.verdict,
         check_refusal(
-            policy,
+            rule,
             6..10,
             Kind::StyledCompatibility {
                 scalar: '𝐀',
@@ -270,22 +335,28 @@ fn styled_alphanumerics_are_checked_after_emoji_removal() {
 }
 
 #[test]
-fn styled_alphanumerics_keep_their_source_range_after_emoji_removal_and_nfc() {
-    let policy = Policy::NoStyledAlphanumerics;
+fn the_guard_maps_a_refusal_after_emoji_removal_and_before_nfc() {
+    let rule = Rule::StyledAlphanumerics;
     let result = Profile::builder()
-        .edit(Edit::RemoveEmoji)
-        .edit(Edit::ToNfc)
-        .check(policy)
+        .repair(Rule::Emoji)
+        .repair(Rule::NonNfc)
+        .reject(rule)
         .build()
         .unwrap()
         .apply("Ⓜ\u{FE0F}e\u{0301}𝐀", BUDGET)
         .unwrap();
 
-    assert_eq!(result.output.as_deref(), Some("é𝐀"));
+    assert!(result.output.is_none());
+    assert!(
+        !result
+            .repairs
+            .iter()
+            .any(|repair| repair.rule == Rule::NonNfc)
+    );
     assert_eq!(
         result.verdict,
         check_refusal(
-            policy,
+            rule,
             9..13,
             Kind::StyledCompatibility {
                 scalar: '𝐀',
@@ -297,8 +368,8 @@ fn styled_alphanumerics_keep_their_source_range_after_emoji_removal_and_nfc() {
 
 #[test]
 fn only_listed_emoji_and_contextj_explain_invisible_scalars() {
-    let policy = Policy::NoInvisible;
-    let profile = Profile::builder().check(policy).build().unwrap();
+    let rule = Rule::Invisibles;
+    let profile = Profile::builder().reject(rule).build().unwrap();
     let flag = "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
     for draft in [
         flag,
@@ -320,71 +391,71 @@ fn only_listed_emoji_and_contextj_explain_invisible_scalars() {
     for (draft, expected) in [
         (
             "a\u{200C}b",
-            check_refusal(policy, 1..4, scalar_kind('\u{200C}')),
+            check_refusal(rule, 1..4, scalar_kind('\u{200C}')),
         ),
         (
             "ب\u{200C}\u{0650}",
-            check_refusal(policy, 2..5, scalar_kind('\u{200C}')),
+            check_refusal(rule, 2..5, scalar_kind('\u{200C}')),
         ),
         (
             "ا\u{200C}ب",
-            check_refusal(policy, 2..5, scalar_kind('\u{200C}')),
+            check_refusal(rule, 2..5, scalar_kind('\u{200C}')),
         ),
         (
             "ب\u{200C}\u{0640}ب",
-            check_refusal(policy, 2..5, scalar_kind('\u{200C}')),
+            check_refusal(rule, 2..5, scalar_kind('\u{200C}')),
         ),
         (
             "ब्\u{0301}\u{200D}",
-            check_refusal(policy, 8..11, scalar_kind('\u{200D}')),
+            check_refusal(rule, 8..11, scalar_kind('\u{200D}')),
         ),
         (
             "\u{16D6B}\u{200D}",
-            check_refusal(policy, 4..7, scalar_kind('\u{200D}')),
+            check_refusal(rule, 4..7, scalar_kind('\u{200D}')),
         ),
         (
             "\u{FE0F}",
-            check_refusal(policy, 0..3, scalar_kind('\u{FE0F}')),
+            check_refusal(rule, 0..3, scalar_kind('\u{FE0F}')),
         ),
         (
             "A\u{FE0E}",
-            check_refusal(policy, 1..4, scalar_kind('\u{FE0E}')),
+            check_refusal(rule, 1..4, scalar_kind('\u{FE0E}')),
         ),
         (
             "☺\u{FE0E}\u{0301}",
-            check_refusal(policy, 3..6, scalar_kind('\u{FE0E}')),
+            check_refusal(rule, 3..6, scalar_kind('\u{FE0E}')),
         ),
         (
             "👩\u{200D}🍏",
-            check_refusal(policy, 4..7, scalar_kind('\u{200D}')),
+            check_refusal(rule, 4..7, scalar_kind('\u{200D}')),
         ),
         (
             "👩\u{200D}🔬\u{0301}",
-            check_refusal(policy, 4..7, scalar_kind('\u{200D}')),
+            check_refusal(rule, 4..7, scalar_kind('\u{200D}')),
         ),
         (
             "\u{0600}1",
-            check_refusal(policy, 0..2, scalar_kind('\u{0600}')),
+            check_refusal(rule, 0..2, scalar_kind('\u{0600}')),
         ),
         (
             "\u{206A}",
-            check_refusal(policy, 0..3, scalar_kind('\u{206A}')),
+            check_refusal(rule, 0..3, scalar_kind('\u{206A}')),
         ),
         (
             "\u{E0001}\u{E0061}",
-            check_refusal(policy, 0..4, scalar_kind('\u{E0001}')),
+            check_refusal(rule, 0..4, scalar_kind('\u{E0001}')),
         ),
         (
             "\u{E007F}",
-            check_refusal(policy, 0..4, scalar_kind('\u{E007F}')),
+            check_refusal(rule, 0..4, scalar_kind('\u{E007F}')),
         ),
         (
             &flag[..flag.len() - 4],
-            check_refusal(policy, 4..24, Kind::TagPayload),
+            check_refusal(rule, 4..24, Kind::TagPayload),
         ),
         (
             "🏴\u{E007A}\u{E007A}\u{E007F}",
-            check_refusal(policy, 4..12, Kind::TagPayload),
+            check_refusal(rule, 4..12, Kind::TagPayload),
         ),
     ] {
         let result = profile
@@ -403,17 +474,17 @@ fn only_listed_emoji_and_contextj_explain_invisible_scalars() {
 
 #[test]
 fn unicode_checks_follow_table_precedence_and_check_changed_context() {
-    let policy = Policy::NoInvisible;
+    let rule = Rule::Invisibles;
     let budget = Budget {
         findings: 0,
         ..BUDGET
     };
     let profile = Profile::builder()
-        .check(Policy::TextControls)
-        .check(Policy::AssignedText)
-        .check(policy)
-        .edit(Edit::ToLf)
-        .edit(Edit::RemoveEmoji)
+        .reject(Rule::ControlsExceptTabLf)
+        .reject(&[Rule::PrivateUse, Rule::Unassigned])
+        .reject(rule)
+        .repair(Rule::Cr)
+        .repair(Rule::Emoji)
         .build()
         .unwrap();
     let result = profile
@@ -425,7 +496,7 @@ fn unicode_checks_follow_table_precedence_and_check_changed_context() {
     );
     assert_eq!(
         result.verdict,
-        check_refusal(policy, 9..12, scalar_kind('\u{200C}'))
+        check_refusal(rule, 9..12, scalar_kind('\u{200C}'))
     );
 
     let result = profile.apply("ب\u{200C}\u{064E}😀خ\r😀\n", budget).unwrap();
@@ -433,44 +504,102 @@ fn unicode_checks_follow_table_precedence_and_check_changed_context() {
     assert_eq!(result.verdict, Verdict::Pass);
 
     let after_deletion = Profile::builder()
-        .check(Policy::TextControls)
-        .edit(Edit::RemoveEmoji)
+        .reject(Rule::ControlsExceptTabLf)
+        .repair(Rule::Emoji)
         .build()
         .unwrap();
-    assert_eq!(
-        after_deletion.apply("\r😀\n", budget).unwrap().verdict,
-        Verdict::Pass
-    );
-    let after_nfc = Profile::builder()
-        .check(policy)
-        .edit(Edit::ToNfc)
-        .build()
-        .unwrap();
-    let draft = "क\u{0301}\u{094D}\u{200D}ष";
-    let result = after_nfc.apply(draft, budget).unwrap();
-    assert_eq!(result.output.as_deref(), Some("क\u{094D}\u{0301}\u{200D}ष"));
+    let result = after_deletion.apply("\r😀\n", budget).unwrap();
     assert_eq!(
         result.verdict,
-        check_refusal(policy, 8..11, scalar_kind('\u{200D}'))
+        Verdict::Refuse(Refusal::RepairConflict {
+            rule: Rule::Emoji,
+            cause: RepairConflictCause::ChangesGraphemeSegmentation,
+            sources: vec![0..1, 5..6],
+        })
     );
+    assert!(result.output.is_none());
 
     let profile = Profile::builder()
-        .check(Policy::NoStyledAlphanumerics)
-        .check(Policy::AssignedText)
-        .check(Policy::NoControls)
+        .reject(Rule::StyledAlphanumerics)
+        .reject(&[Rule::PrivateUse, Rule::Unassigned])
+        .reject(Rule::Controls)
         .build()
         .unwrap();
     assert_eq!(
         profile.apply("\u{0378}𝐀\t", budget).unwrap().verdict,
-        check_refusal(Policy::NoControls, 6..7, scalar_kind('\t'))
+        check_refusal(Rule::Controls, 6..7, scalar_kind('\t'))
     );
+}
+
+#[test]
+fn nfc_can_create_or_remove_an_invisibles_match() {
+    let rule = Rule::Invisibles;
+    let builder = Profile::builder().reject(rule);
+    let check = builder.clone().build().unwrap();
+    let profile = builder.repair(Rule::NonNfc).build().unwrap();
+    let nfc = Profile::builder().repair(Rule::NonNfc).build().unwrap();
+    for (created, draft, normalized, source) in [
+        (
+            true,
+            "क\u{0301}\u{094D}\u{200D}ष",
+            "क\u{094D}\u{0301}\u{200D}ष",
+            8..11,
+        ),
+        (
+            false,
+            "a\u{094D}\u{0301}\u{200D}",
+            "á\u{094D}\u{200D}",
+            6..9,
+        ),
+    ] {
+        assert_eq!(
+            nfc.apply(draft, BUDGET).unwrap().output.as_deref(),
+            Some(normalized)
+        );
+        assert_eq!(
+            check.apply(draft, BUDGET).unwrap().verdict == Verdict::Pass,
+            created
+        );
+        assert_eq!(
+            check.apply(normalized, BUDGET).unwrap().verdict == Verdict::Pass,
+            !created
+        );
+        let result = profile
+            .apply(
+                draft,
+                Budget {
+                    findings: 0,
+                    ..BUDGET
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            result.verdict,
+            check_refusal(rule, source, scalar_kind('\u{200D}'))
+        );
+        assert_eq!(result.output.as_deref(), created.then_some(normalized));
+        assert_eq!(result.repairs.is_empty(), !created);
+    }
+
+    let result = profile
+        .into_builder()
+        .reject(Rule::LineBreaks)
+        .build()
+        .unwrap()
+        .apply("क\u{0301}\u{094D}\u{200D}\n", BUDGET)
+        .unwrap();
+    assert_eq!(
+        result.verdict,
+        check_refusal(Rule::LineBreaks, 11..12, Kind::HardBreak)
+    );
+    assert!(result.repairs.is_empty());
 }
 
 #[test]
 fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
     // Soft hyphen closes the joiner's cluster and is transparent for joining.
     let result = Profile::builder()
-        .check(Policy::NoInvisible)
+        .reject(Rule::Invisibles)
         .build()
         .unwrap()
         .apply(
@@ -481,27 +610,27 @@ fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
             },
         )
         .unwrap();
-    assert_eq!(result.verdict, Verdict::Incomplete(Limit::InputBytes));
+    assert_eq!(result.verdict, Verdict::Incomplete(Resource::InputBytes));
     assert!(
         !result
             .scan
             .findings
             .iter()
-            .any(|finding| { finding.effect == Effect::Refusal && finding.source == (2..5) })
+            .any(|finding| { finding.rule.is_some() && finding.source == (2..5) })
     );
 
-    for (policy, input) in [
-        (Policy::TextControls, "é\r\nβ"),
-        (Policy::NoInvisible, "☺\u{FE0E}"),
-        (Policy::NoInvisible, "क्\u{200D}"),
-        (Policy::NoInvisible, "ب\u{064E}\u{200C}\u{0650}ا"),
+    for (rule, input) in [
+        (Rule::ControlsExceptTabLf, "é\r\nβ"),
+        (Rule::Invisibles, "☺\u{FE0E}"),
+        (Rule::Invisibles, "क्\u{200D}"),
+        (Rule::Invisibles, "ب\u{064E}\u{200C}\u{0650}ا"),
         (
-            Policy::NoInvisible,
+            Rule::Invisibles,
             "🏴\u{E0075}\u{E0073}\u{E0063}\u{E0061}\u{E007F}",
         ),
-        (Policy::NoInvisible, "é\u{200C}a"),
+        (Rule::Invisibles, "é\u{200C}a"),
     ] {
-        let profile = Profile::builder().check(policy).build().unwrap();
+        let profile = Profile::builder().reject(rule).build().unwrap();
         let expected = profile.apply(input, BUDGET).unwrap();
         for cut in 0..input.len() {
             let result = profile
@@ -515,7 +644,7 @@ fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
                 .unwrap();
             assert_eq!(
                 result.verdict,
-                Verdict::Incomplete(Limit::InputBytes),
+                Verdict::Incomplete(Resource::InputBytes),
                 "{input:?} {cut}"
             );
             assert!(result.output.is_none());
@@ -526,7 +655,7 @@ fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
                         .scan
                         .findings
                         .iter()
-                        .all(|finding| finding.effect != Effect::Refusal)
+                        .all(|finding| finding.rule.is_none())
                 );
             }
         }
@@ -540,7 +669,7 @@ fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
             }
             assert_eq!(
                 result.verdict,
-                Verdict::Incomplete(Limit::Work),
+                Verdict::Incomplete(Resource::Work),
                 "{input:?} {work}"
             );
             assert!(result.output.is_none());
@@ -552,33 +681,33 @@ fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
 #[test]
 fn edits_run_in_fixed_order_and_report_original_coordinates() {
     let profile = Profile::builder()
-        .edit(Edit::ToNfc)
-        .edit(Edit::RemoveEmoji)
-        .edit(Edit::ToLf)
+        .repair(Rule::NonNfc)
+        .repair(Rule::Emoji)
+        .repair(Rule::Cr)
         .build()
         .unwrap();
-    // Hangul composes across the emoji's former position after removal.
-    let input = "\r\n\u{1100}😀\u{1161}\u{0958}";
+    // The NFC segment spans the gap without joining grapheme clusters.
+    let input = "\r\nx😀\u{2126}\u{0958}";
     let mut buffer = String::with_capacity(128);
     let allocation = buffer.as_ptr();
     let result = profile.apply_to(input, &mut buffer, BUDGET).unwrap();
     assert_eq!(result.verdict, Verdict::Pass);
-    assert_eq!(result.output.as_deref(), Some("\n가\u{0915}\u{093C}"));
+    assert_eq!(result.output.as_deref(), Some("\nxΩ\u{0915}\u{093C}"));
     assert!(matches!(result.output, Some(Cow::Borrowed(text)) if text.as_ptr() == allocation));
     assert_eq!(
-        result.edits,
+        result.repairs,
         [
-            AppliedEdit {
-                edit: Edit::ToLf,
+            Repair {
+                rule: Rule::Cr,
                 source: 0..2
             },
-            AppliedEdit {
-                edit: Edit::RemoveEmoji,
-                source: 5..9
+            Repair {
+                rule: Rule::Emoji,
+                source: 3..7
             },
-            AppliedEdit {
-                edit: Edit::ToNfc,
-                source: 2..15
+            Repair {
+                rule: Rule::NonNfc,
+                source: 2..13
             },
         ]
     );
@@ -596,8 +725,8 @@ fn edits_run_in_fixed_order_and_report_original_coordinates() {
 #[test]
 fn independent_checks_refuse_before_editing_and_dependent_checks_see_output() {
     let profile = Profile::builder()
-        .check(Policy::SingleLine)
-        .edit(Edit::ToNfc)
+        .reject(Rule::LineBreaks)
+        .repair(Rule::NonNfc)
         .build()
         .unwrap();
     let result = profile
@@ -612,51 +741,51 @@ fn independent_checks_refuse_before_editing_and_dependent_checks_see_output() {
         .unwrap();
     assert_eq!(
         result.verdict,
-        Verdict::Refuse(Refusal::Check {
-            policy: Policy::SingleLine,
+        Verdict::Refuse(Refusal::Rule {
+            rule: Rule::LineBreaks,
             finding: Finding {
                 source: 0..1,
                 kind: Kind::Cr,
-                effect: Effect::Refusal,
+                rule: Some(Rule::LineBreaks),
             },
         })
     );
     assert!(result.output.is_none());
-    assert!(result.edits.is_empty());
+    assert!(result.repairs.is_empty());
 
     let profile = Profile::builder()
-        .check(Policy::Nfc)
-        .edit(Edit::RemoveEmoji)
+        .reject(Rule::NonNfc)
+        .repair(Rule::Emoji)
         .build()
         .unwrap();
-    let input = "\u{1100}😀\u{1161}";
+    let input = "x😀\u{2126}";
     let result = profile.apply(input, BUDGET).unwrap();
     let finding = Finding {
         source: 0..input.len(),
         kind: Kind::NonNfc,
-        effect: Effect::Refusal,
+        rule: Some(Rule::NonNfc),
     };
     assert_eq!(
         result.verdict,
-        Verdict::Refuse(Refusal::Check {
-            policy: Policy::Nfc,
+        Verdict::Refuse(Refusal::Rule {
+            rule: Rule::NonNfc,
             finding: finding.clone(),
         })
     );
-    assert_eq!(result.output.as_deref(), Some("\u{1100}\u{1161}"));
+    assert_eq!(result.output.as_deref(), Some("x\u{2126}"));
     assert!(result.scan.findings.contains(&finding));
 
     let profile = Profile::builder()
-        .edit(Edit::ToLf)
-        .edit(Edit::RemoveEmoji)
+        .repair(Rule::Cr)
+        .repair(Rule::Emoji)
         .build()
         .unwrap();
     let result = profile.apply("\r\n😀\u{0301}", BUDGET).unwrap();
     assert_eq!(
         result.verdict,
-        Verdict::Refuse(Refusal::EditConflict {
-            edit: Edit::RemoveEmoji,
-            cause: EditConflictCause::SplitsGrapheme,
+        Verdict::Refuse(Refusal::RepairConflict {
+            rule: Rule::Emoji,
+            cause: RepairConflictCause::SplitsGrapheme,
             sources: vec![2..8],
         })
     );
@@ -665,18 +794,18 @@ fn independent_checks_refuse_before_editing_and_dependent_checks_see_output() {
 #[test]
 fn check_refusal_precedence_is_independent_of_edits_and_findings_cap() {
     let draft = "\re\u{0301}";
-    let builder = Profile::builder().check(Policy::Lf).check(Policy::Nfc);
-    let expected = Verdict::Refuse(Refusal::Check {
-        policy: Policy::Nfc,
+    let builder = Profile::builder().reject(Rule::Cr).reject(Rule::NonNfc);
+    let expected = Verdict::Refuse(Refusal::Rule {
+        rule: Rule::NonNfc,
         finding: Finding {
             source: 1..draft.len(),
             kind: Kind::NonNfc,
-            effect: Effect::Refusal,
+            rule: Some(Rule::NonNfc),
         },
     });
     for profile in [
         builder.clone().build().unwrap(),
-        builder.edit(Edit::RemoveEmoji).build().unwrap(),
+        builder.repair(Rule::Emoji).build().unwrap(),
     ] {
         for findings in [0, 1, 100] {
             let result = profile.apply(draft, Budget { findings, ..BUDGET }).unwrap();
@@ -686,9 +815,70 @@ fn check_refusal_precedence_is_independent_of_edits_and_findings_cap() {
 }
 
 #[test]
-fn check_refusals_describe_the_candidate_or_the_input_to_a_conflicting_edit() {
+fn guard_refusal_decides_at_exact_work_with_or_without_nfc() {
+    let builder = Profile::builder()
+        .repair(Rule::Cr)
+        .reject(Rule::ControlsExceptTabLf);
+    let expected = check_refusal(Rule::ControlsExceptTabLf, 1..2, scalar_kind('\0'));
+    for (builder, work) in [(builder.clone(), 12), (builder.repair(Rule::Emoji), 20)] {
+        for (builder, nfc) in [
+            (builder.clone(), false),
+            (builder.repair(Rule::NonNfc), true),
+        ] {
+            let profile = builder.build().unwrap();
+            let budget = Budget {
+                work,
+                findings: 0,
+                ..BUDGET
+            };
+            let mut buffer = String::from("scratch");
+            let result = profile.apply_to("\r\0", &mut buffer, budget).unwrap();
+            assert_eq!(result.verdict, expected);
+            assert_eq!(result.output.as_deref(), (!nfc).then_some("\n\0"));
+            assert_eq!(
+                profile
+                    .apply(
+                        "\r\0",
+                        Budget {
+                            work: work - 1,
+                            ..budget
+                        }
+                    )
+                    .unwrap()
+                    .verdict,
+                Verdict::Incomplete(Resource::Work)
+            );
+        }
+    }
+}
+
+#[test]
+fn guard_refusal_precedes_the_output_cap_with_or_without_nfc() {
+    let builder = Profile::builder()
+        .repair(Rule::Cr)
+        .reject(Rule::ControlsExceptTabLf);
+    let expected = check_refusal(Rule::ControlsExceptTabLf, 0..1, scalar_kind('\0'));
+    for builder in [builder.clone(), builder.repair(Rule::NonNfc)] {
+        let profile = builder.build().unwrap();
+        let budget = Budget {
+            output_bytes: 0,
+            ..BUDGET
+        };
+        let result = profile.apply("\0", budget).unwrap();
+        assert_eq!(result.verdict, expected);
+        assert!(result.output.is_none());
+        assert!(result.counts.is_none());
+
+        let result = profile.apply("a", budget).unwrap();
+        assert_eq!(result.verdict, Verdict::Incomplete(Resource::OutputBytes));
+        assert!(result.output.is_none());
+    }
+}
+
+#[test]
+fn check_refusals_describe_the_candidate_after_successful_repairs() {
     let assert_refusal =
-        |builder: text_policy::ProfileBuilder, draft, output, policy, source, kind| {
+        |builder: text_policy::ProfileBuilder, draft, output, rule, source, kind| {
             let result = builder
                 .build()
                 .unwrap()
@@ -703,41 +893,67 @@ fn check_refusals_describe_the_candidate_or_the_input_to_a_conflicting_edit() {
             assert_eq!(result.output.as_deref(), output);
             assert_eq!(
                 result.verdict,
-                Verdict::Refuse(Refusal::Check {
-                    policy,
+                Verdict::Refuse(Refusal::Rule {
+                    rule,
                     finding: Finding {
                         source,
                         kind,
-                        effect: Effect::Refusal,
+                        rule: Some(rule),
                     },
                 })
             );
         };
 
-    let nfc = Profile::builder().check(Policy::Nfc).edit(Edit::ToLf);
-    for builder in [nfc.clone(), nfc.edit(Edit::RemoveEmoji)] {
+    let nfc = Profile::builder().reject(Rule::NonNfc).repair(Rule::Cr);
+    for builder in [nfc.clone(), nfc.repair(Rule::Emoji)] {
         assert_refusal(
             builder,
             "\r\n\u{0340}",
             Some("\n\u{0340}"),
-            Policy::Nfc,
+            Rule::NonNfc,
             0..4,
             Kind::NonNfc,
         );
     }
 
-    for policy in [Policy::Lf, Policy::SingleLine] {
-        let lines = Profile::builder().check(policy).edit(Edit::RemoveEmoji);
-        for builder in [lines.clone(), lines.check(Policy::Nfc)] {
-            assert_refusal(
-                builder.clone(),
-                "\r😀\n",
-                Some("\r\n"),
-                policy,
-                0..6,
-                Kind::CrLf,
+    for rule in [Rule::Cr, Rule::LineBreaks] {
+        let lines = Profile::builder().reject(rule).repair(Rule::Emoji);
+        for builder in [lines.clone(), lines.reject(Rule::NonNfc)] {
+            assert_refusal(builder.clone(), "\r😀x", Some("\rx"), rule, 0..1, Kind::Cr);
+        }
+    }
+}
+
+#[test]
+fn deletion_conflicts_decide_before_rejected_rules() {
+    for rule in [Rule::Cr, Rule::LineBreaks, Rule::BidiControls] {
+        let profile = Profile::builder()
+            .reject(rule)
+            .repair(Rule::Emoji)
+            .build()
+            .unwrap();
+        for (draft, cause, sources) in [
+            (
+                "\u{202e}\r😀\n",
+                RepairConflictCause::ChangesGraphemeSegmentation,
+                vec![3..4, 8..9],
+            ),
+            (
+                "\u{202e}\r😀\u{0301}",
+                RepairConflictCause::SplitsGrapheme,
+                vec![4..10],
+            ),
+        ] {
+            let result = profile.apply(draft, BUDGET).unwrap();
+            assert_eq!(
+                result.verdict,
+                Verdict::Refuse(Refusal::RepairConflict {
+                    rule: Rule::Emoji,
+                    cause,
+                    sources,
+                })
             );
-            assert_refusal(builder, "\r😀\u{0301}", None, policy, 0..1, Kind::Cr);
+            assert!(result.output.is_none());
         }
     }
 }
@@ -774,7 +990,7 @@ fn limit_only_profile_reuses_validated_text_and_source_counts() {
 #[test]
 fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
     let profile = Profile::builder()
-        .edit(Edit::ToLf)
+        .repair(Rule::Cr)
         .limit(Unit::Bytes, 7)
         .limit(Unit::Scalars, 2)
         .limit(Unit::Utf16Units, 4)
@@ -837,7 +1053,7 @@ fn dated_presets_preserve_assurance_values_and_report_limits() {
     assert_eq!(Assurance::Empirical as u8, 3);
 
     // https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/js/src/parseTweet.js#L59-L69
-    let x = Profile::preset("x-post@2026-12").unwrap();
+    let x = Profile::named("x-post@2026-12").unwrap();
     assert_eq!(
         x.apply("", BUDGET).unwrap().verdict,
         Verdict::Refuse(Refusal::EmptyXPost)
@@ -878,7 +1094,7 @@ fn dated_presets_preserve_assurance_values_and_report_limits() {
     );
 
     // https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/lexicons/app/bsky/feed/post.json
-    let bluesky = Profile::preset("bluesky-post@2026-12").unwrap();
+    let bluesky = Profile::named("bluesky-post@2026-12").unwrap();
     let family = "👨\u{200D}👩\u{200D}👧\u{200D}👦";
     for (text, unit, boundary) in [
         (family.repeat(121), Unit::Bytes, 3000),
@@ -910,7 +1126,7 @@ fn dated_presets_preserve_assurance_values_and_report_limits() {
                 )
                 .unwrap()
                 .verdict,
-            Verdict::Incomplete(Limit::InputBytes)
+            Verdict::Incomplete(Resource::InputBytes)
         );
     }
 }
@@ -919,7 +1135,7 @@ fn dated_presets_preserve_assurance_values_and_report_limits() {
 fn x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix() {
     // https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/js/src/extractUrlsWithIndices.js
     // https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/js/src/parseTweet.js
-    let profile = Profile::preset("x-post@2026-12").unwrap();
+    let profile = Profile::named("x-post@2026-12").unwrap();
     for (draft, weight, boundary) in [
         (format!("éclair.fr {}", "0".repeat(256)), 281, Some(266)),
         (
@@ -981,7 +1197,7 @@ fn x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix() {
 #[test]
 fn bluesky_refuses_invalid_facet_ranges() {
     // https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/lexicons/app/bsky/richtext/facet.json
-    let preset = Profile::preset("bluesky-post@2026-12").unwrap();
+    let preset = Profile::named("bluesky-post@2026-12").unwrap();
     let ranges = [0..4, 4..5];
     let input = ProfileInput::from("😀x").bluesky_facets(&ranges);
     let valid = preset.apply(input, BUDGET).unwrap();
@@ -1008,7 +1224,7 @@ fn bluesky_refuses_invalid_facet_ranges() {
             matches!(result.verdict, Verdict::Refuse(Refusal::BlueskyFacet { issue, .. }) if issue == expected)
         );
         assert!(
-            Profile::preset("x-post@2026-12")
+            Profile::named("x-post@2026-12")
                 .unwrap()
                 .apply(input, BUDGET)
                 .is_err()

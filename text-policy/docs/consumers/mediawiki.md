@@ -3,7 +3,7 @@
 ```rust
 use text_policy::{Profile, Verdict};
 
-let result = Profile::preset("mediawiki-title@2026-12")?.apply(local_key, budget)?;
+let result = Profile::named("mediawiki-title@2026-12")?.apply(local_key, budget)?;
 if result.verdict == Verdict::Pass {
     // Resolve the checked key on the target wiki before writing.
 }

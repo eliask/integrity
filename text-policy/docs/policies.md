@@ -1,14 +1,14 @@
 # Text profile rules and destination presets
 
-Use a dated preset for a supported destination. For a field you control, build a profile from the checks, edits and length limits it needs. For example, `nfc@1` refuses `e\u{0301}`, and `to-nfc@1` produces `é`. [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
+Use a dated preset for a supported destination. Add the rules and length limits the field needs. With `non-nfc@1`, reject refuses `e\u{0301}` and repair produces `é`. [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
 
 ## Destination presets
 
-Choose the dated ID to keep the rule fixed. The alias follows the latest preset. The assurance describes the rule's source. A pass for a draft budget or a counts-only preset establishes the stated local check. Use the field guide for settings, formatting and write-path limits. [Run destination conformance](../tools/README.md#compare-destination-presets)
+Use `Profile::named(id)` with a dated ID to keep the preset fixed. An alias follows the latest preset. The assurance describes the source for the destination checks. Use the field guide for settings, formatting and write-path limits. [Run destination conformance](../tools/README.md#compare-destination-presets)
 
 | Dated ID | Latest alias | Rule | Assurance | Source |
 | --- | --- | --- | --- | --- |
-| `x-post@2026-12` | `x` | NFC, 280 weighted characters and the standard post text checks | Pinned reference implementation | [twitter-text 3.1.0 v3](https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/config/v3.json) |
+| `x-post@2026-12` | `x` | `non-nfc@1` repair, 280 weighted characters and the standard post text checks | Pinned reference implementation | [twitter-text 3.1.0 v3](https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/config/v3.json) |
 | `bluesky-post@2026-12` | `bluesky` | 3,000 UTF-8 bytes and 300 grapheme clusters. Checks supplied facet ranges | Published specification | [Post lexicon](https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/lexicons/app/bsky/feed/post.json) |
 | `mastodon-status@2026-12` | `mastodon` | Stock 500 weighted graphemes for body plus warning. Uses Unicode 18 with the stock server's promotion rule and approximates body entity parsing. | Reference approximation | [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L3-L43) · [5.0.1 extractor](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/lib/extractor.rb#L3-L39) |
 | `mastodon-content-warning@2026-12` | `mastodon-content-warning` | Stock 500 graphemes after trimming, using Unicode 18. Use the status preset for the combined count. | Reference approximation | [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L3-L43) · [Ruby 4.0.10 Unicode tables](https://github.com/ruby/ruby/tree/v4.0.10/enc/unicode/17.0.0) |
@@ -62,76 +62,77 @@ Comparisons on 2026-12-11 used verified upstream code, test vectors or API docum
 
 Check close Mastodon results on the target instance. The presets use Unicode 18, while Mastodon 5.0.1 uses Ruby's Unicode 17 segmentation. For example, 251 copies of a Hebrew alef followed by U+05C8 pass locally at 251 and fail on the server at 502. The status preset discounts mentions at the start of the body or after whitespace or known ASCII separators. After an em dash it can refuse a status the server accepts. The preset counts `https://co.uk/example` as 23 and Mastodon counts it as 21. After 477 ASCII letters and a space, that changes the verdict from a local refusal at 501 to a server pass at 499. [Mastodon guide](consumers/mastodon.md)
 
-## Custom checks and edits
+## First-principles rules
 
-A check carries no length limit. Set length independently with `limit(Unit, max)`. The builder rejects duplicate rules and limits, `lf@1` with `single-line@1`, and combinations where a check or edit is redundant. For example, `single-line@1` refuses the same breaks before and after `to-lf@1`. [`build` in profile.rs](../src/profile.rs)
+Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Use `limit(Unit, max)` to set a length limit. Build errors identify conflicting actions, rules without repairs, duplicate limits and invalid destination selections. Select at most one known destination ID. [`build` in profile.rs](../src/profile.rs)
 
-CLDR is Unicode's Common Locale Data Repository. These checks use it for region and subdivision codes in tag sequences.
+After bounding the input, the profile runs the selected CR and emoji repairs. The guard checks every rejected rule on that text before NFC. The candidate after any NFC repair must pass every rule. At each check, the first matching rule in this table supplies the deciding finding. [Pipeline and result](design.md)
 
-When several checks refuse, the first one in this table supplies the reason.
+CLDR is Unicode's Common Locale Data Repository. Its region and subdivision codes validate flag tag sequences.
 
-| Check | Refuses | Explicit edit | Data |
+| Rule | Matches | Repair | Data |
 | --- | --- | --- | --- |
-| `hidden-content@1` | Unexplained tag payloads | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
-| `no-emoji@1` | Emoji spellings defined below | `remove-emoji@1` | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
-| `no-bidi-controls@1` | Unicode direction controls | | Unicode 18.0.0 |
-| `no-invisible@1` | Format and default-ignorable characters outside the allowed contexts below | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
-| `no-controls@1` | All Unicode control characters (`Cc`) | | Unicode 18.0.0 |
-| `text-controls@1` | Unicode control characters except TAB, LF and CRLF | | Unicode 18.0.0 |
-| `no-styled-alphanumerics@1` | Letters and digits encoded using selected compatibility styles | | Unicode 18.0.0 |
-| `assigned-text@1` | Private-use scalars, unassigned scalars and noncharacters | | Unicode 18.0.0 |
-| `nfc@1` | Text that differs from its Unicode Normalization Form C (NFC) spelling | `to-nfc@1` | Unicode 18.0.0 |
-| `lf@1` | Carriage return (CR), alone or followed by line feed (LF) | `to-lf@1` | Fixed scalar set |
-| `single-line@1` | Hard line breaks | | Fixed scalar set |
+| `tag-payloads@1` | Unexplained tag payloads | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `emoji@1` | Emoji spellings defined below | Remove matched grapheme clusters | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `bidi-controls@1` | Unicode direction controls | | Unicode 18.0.0 |
+| `invisibles@1` | Format and default-ignorable characters outside the allowed contexts below | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `controls@1` | All Unicode control characters (`Cc`) | | Unicode 18.0.0 |
+| `controls-except-tab-lf@1` | Unicode control characters other than TAB, LF and CRLF | | Unicode 18.0.0 |
+| `styled-alphanumerics@1` | Letters and digits encoded using selected compatibility styles | | Unicode 18.0.0 |
+| `private-use@1` | Private-use scalars (`Co`) | | Unicode 18.0.0 |
+| `unassigned@1` | Unassigned scalars (`Cn`), including noncharacters | | Unicode 18.0.0 |
+| `non-nfc@1` | Text that differs from its Unicode Normalization Form C (NFC) spelling | Normalize to NFC | Unicode 18.0.0 |
+| `cr@1` | Carriage return (CR), alone or followed by line feed (LF) | Replace with one LF | Fixed scalar set |
+| `line-breaks@1` | Hard line breaks | | Fixed scalar set |
 
-Use the same ID to keep the same rule. A change to accepted spellings, finding boundaries or edit output requires a new ID. [Unicode input digests](../tools/ucd-18.0.0/SHA256SUMS)
+A change to accepted spellings, finding boundaries or repaired output requires a new rule ID. [Unicode input digests](../tools/ucd-18.0.0/SHA256SUMS)
 
 ## Hidden tag payloads
 
-Unicode tag characters encode ASCII and usually stay invisible. A payload is a maximal run of U+E0020–U+E007E. `hidden-content@1` refuses the run at its original byte range except in two contexts.
+Unicode tag characters encode ASCII and usually stay invisible. A payload is a maximal run of U+E0020–U+E007E. `tag-payloads@1` refuses the run at its original byte range except in two contexts.
 
 - A black flag U+1F3F4 immediately followed by the payload and U+E007F CANCEL TAG. Subtract U+E0000 from each payload scalar to get ASCII. The result must be a lowercase subdivision ID such as `usca` or a three-digit region code with CLDR status `regular`, `deprecated` or `macroregion`. The sequence has at most 32 scalars including its base and terminator. [Emoji Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences)
-- U+E0001 LANGUAGE TAG immediately before a payload whose entire ASCII spelling matches `[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*`. For example, a legacy tag spelling `ja-JP` can precede Japanese text. [Unicode 18 §23.9](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
+- U+E0001 LANGUAGE TAG immediately before a payload whose entire ASCII spelling matches `[A-Za-z]{1,8}(-[A-Za-z0-9]{1,8})*`. For example, a legacy tag spelling `ja-JP` can precede Japanese text. [Unicode 18 `23.9](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
 The language and cancellation markers themselves pass. So do controls that affect text direction or join letters, variation selectors that choose a glyph form, and other format characters such as zero-width break hints and byte-order marks. Use inspection when the supplied text is a fragment or deliberately quotes a bare payload. [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters) · [Special characters](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
 ## Emoji matching and removal
 
-`no-emoji@1` matches the Unicode repertoire recommended for general interchange (RGI), valid flag tag sequences, registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../tools/ucd-18.0.0/emoji-test.txt)
+`emoji@1` matches the Unicode repertoire recommended for general interchange (RGI), valid flag tag sequences, registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../tools/ucd-18.0.0/emoji-test.txt)
 
 Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
-`remove-emoji@1` deletes a cluster only if one match covers it in full. An attached combining mark can leave a partial match and cause a `SplitsGrapheme` conflict at the source cluster. A deletion can also create a match across the gap, as when removing 😀 from `🇫😀🇮`. The `CreatesEmoji` conflict gives the source ranges contributing to the new match. A successful edit keeps every other byte in order and passes `no-emoji@1`. [`matches` in emoji.rs](../src/emoji.rs) · [`apply` in rewrite.rs](../src/profile/rewrite.rs)
+Repairing `emoji@1` deletes a cluster only if one match covers it in full. An attached combining mark can leave a partial match and cause `SplitsGrapheme`. A deletion that joins text from different grapheme clusters gives `ChangesGraphemeSegmentation`, as when removing 😀 from `🇦😀🇦`. When the deletion also creates an emoji match, as in `🇫😀🇮`, the cause is `CreatesEmoji`. The conflict gives the original byte ranges involved. [`matches` in emoji.rs](../src/emoji.rs) · [`apply` in rewrite.rs](../src/profile/rewrite.rs)
 
 ## Bidirectional controls
 
-`no-bidi-controls@1` refuses each Unicode `Bidi_Control`, including directional marks, embeddings, overrides and isolates. Arabic and Hebrew letters pass. A renderer can supply isolation around the field. [Unicode property list](../tools/ucd-18.0.0/PropList.txt) · [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters)
+`bidi-controls@1` refuses each Unicode `Bidi_Control`, including directional marks, embeddings, overrides and isolates. Arabic and Hebrew letters pass. A renderer can supply isolation around the field. [Unicode property list](../tools/ucd-18.0.0/PropList.txt) · [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters)
 
 ## Invisibles and format characters
 
-`no-invisible@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, soft hyphen, byte-order marks and combining grapheme joiner. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../tools/ucd-18.0.0/DerivedCoreProperties.txt)
+`invisibles@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, soft hyphen, byte-order marks and combining grapheme joiner. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../tools/ucd-18.0.0/DerivedCoreProperties.txt)
 
 - Listed Emoji 18 spellings, registered emoji variation pairs (including text presentation) and valid flag tag sequences must each cover the whole grapheme cluster to qualify. The check refuses bare selectors, unlisted emoji chains and legacy language tags. Each refused tag payload has one finding over its full run. [Emoji test data](../tools/ucd-18.0.0/emoji-test.txt) · [Variation pairs](../tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Flag criteria](#hidden-tag-payloads)
 - U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between a left- or dual-joining character and a right- or dual-joining character, skipping characters of joining type `Transparent`, such as Arabic vowel marks, on either side. For example, Persian `می\u{200C}خواهم` passes. [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../tools/ucd-18.0.0/DerivedJoiningType.txt)
 
-This check already covers `hidden-content@1` and `no-bidi-controls@1`. Add `no-emoji@1` if the field also refuses emoji.
+Reject `emoji@1` if the field also refuses emoji.
 
 ## Control characters
 
-`no-controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `text-controls@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt)
+`controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt)
 
-Choose one variant. With `text-controls@1`, use `lf@1` to require LF line endings or `to-lf@1` to convert CR and CRLF to LF before checking. `no-controls@1` implies `lf@1` and rejects the combination with `to-lf@1`. `single-line@1` also forbids Unicode line and paragraph separators.
+Use `cr@1` with `controls-except-tab-lf@1` to require LF line endings. Repairing `cr@1` converts CR and CRLF before the control rule checks the candidate.
 
 ## Styled alphanumerics
 
-`no-styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. Use this check for fields that can give up styled characters used in mathematics or phonetic text. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt)
+`styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. Use this check for fields that can give up styled characters used in mathematics or phonetic text. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt)
 
-## Assigned text
+## Private-use and unassigned scalars
 
-`assigned-text@1` refuses private-use scalars (`Co`) and unassigned scalars (`Cn`), including reserved noncharacters. Findings distinguish private use, unassigned scalars and noncharacters. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt) · [Noncharacter property](../tools/ucd-18.0.0/PropList.txt)
+`private-use@1` matches private-use scalars (`Co`). `unassigned@1` matches category `Cn`, including reserved noncharacters. Inspection names the two categories and identifies noncharacters separately. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt) · [Noncharacter property](../tools/ucd-18.0.0/PropList.txt)
 
 ## Normalization and lines
 
-NFC gives canonically equivalent spellings the same representation. An `nfc@1` finding covers the original segment whose NFC differs. Segments split before a scalar with combining class zero and `NFC_Quick_Check=Yes`. `to-nfc@1` performs canonical decomposition, ordering and composition, including Hangul. [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
+NFC gives canonically equivalent spellings the same representation. A `non-nfc@1` finding covers the original segment whose NFC differs. Segments split before a scalar with combining class zero and `NFC_Quick_Check=Yes`. The repair performs canonical decomposition, ordering and composition, including Hangul. Reordering or composing marks can change which character precedes a joiner. The guard and the final check preserve the `invisibles@1` requirement on both spellings. [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
-`lf@1` reports a CR followed by an LF (CRLF) or a lone CR as one span. `to-lf@1` replaces each with a single LF. `single-line@1` counts CRLF once and also refuses LF, vertical tab, form feed, CR, NEXT LINE (U+0085), line separator and paragraph separator. Decide how to join lines in the caller. [Unicode line-break data](../tools/ucd-18.0.0/LineBreak.txt)
+`cr@1` reports a CR followed by an LF (CRLF) or a lone CR as one span. The repair replaces each with a single LF. `line-breaks@1` matches CRLF once and also matches LF, vertical tab, form feed, CR, NEXT LINE (U+0085), line separator and paragraph separator. Decide how to join lines in the caller. [Unicode line-break data](../tools/ucd-18.0.0/LineBreak.txt)

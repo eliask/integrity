@@ -21,13 +21,13 @@ Unicode Normalization Form C (NFC) gives `e\u{0301}` and `é` the same spelling.
 
 ## State the contract
 
-Name the input encoding, intended use, allowed changes, and result on invalid or incomplete input. Give each check an ID that changes when its rules change, and keep that ID with any result you need to reproduce. For example, `text-policy` inspects the original bytes by default. Opt into `hidden-content@1` to check for unexplained tag payloads, runs of Unicode characters that encode ASCII and usually stay invisible. Request an explicit edit when you need to change the text. [Rust API](../text-policy/docs/design.md) · [Versioned checks and edits](../text-policy/docs/policies.md)
+Name the input encoding, intended use, allowed changes, and result on invalid or incomplete input. Give each rule an ID that changes when its behavior changes. For example, `text-policy` inspects the original bytes by default. Reject `tag-payloads@1` to refuse unexplained tag payloads, runs of Unicode characters that encode ASCII and usually stay invisible. Request a repair when you need to change the text. [Rust API](../text-policy/docs/design.md) · [Versioned rules and presets](../text-policy/docs/policies.md)
 
 Define how values are compared as well as which values pass. The IETF’s PRECIS framework defines separate rules for preparing, enforcing and comparing Unicode strings in protocol fields such as usernames. [RFC 8264](https://www.rfc-editor.org/rfc/rfc8264.html#section-3)
 
 ## Test what the receiver can rely on
 
-- **Check the record.** A stored decision should carry the policy ID and distinguish a pass, refusal and incomplete result.
+- **Check the record.** Record each rule ID with its action and distinguish a pass, refusal and incomplete result. For example, `non-nfc@1` can refuse a decomposed spelling or repair it, depending on the action.
 - **Compare the input and result.** For a claim of byte preservation, compare the recovered bytes with the original input. For an edit, test both the expected change and what should survive it. [`lossless_recovery_and_budgets_at_every_input_boundary` in conformance.rs](../text-policy/tests/conformance.rs)
 - **Exercise the action.** If the application promises to refuse a value, send it through the real entry point and verify that it cannot reach the action. Test ordinary input that should still succeed.
 
