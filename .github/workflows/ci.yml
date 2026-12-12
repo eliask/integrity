@@ -32,6 +32,7 @@ jobs:
           mkdir -p target/gate/cargo-vet target/gate/tmp
           export TMPDIR="$PWD/target/gate/tmp"
           CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked
+          CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
           cargo deny --locked fetch db
       - name: Run the offline gate
         run: ./scripts/gate.sh

@@ -135,6 +135,15 @@ cargo clippy --workspace --locked --offline --all-targets --all-features -- -D w
 echo "== Tests (including byte-for-byte Unicode table regeneration) =="
 cargo test --workspace --locked --offline
 
+echo "== ICU4X property comparison =="
+oracle=text-policy/tools/unicode-oracle
+icu_version=$(sed -n '/^name = "icu_properties"$/{n;s/^version = "\(.*\)"$/\1/p;}' "$oracle/Cargo.lock")
+if compgen -G "$CARGO_HOME/registry/cache/*/icu_properties-$icu_version.crate" >/dev/null; then
+    cargo run --release --locked --offline --manifest-path "$oracle/Cargo.toml"
+else
+    echo "Skipped the ICU4X comparison because icu_properties $icu_version is missing from the offline Cargo cache."
+fi
+
 echo "== Markdown checks =="
 "${run_python[@]}" scripts/check-paste-tables.py
 "${run_python[@]}" scripts/check-md-links.py

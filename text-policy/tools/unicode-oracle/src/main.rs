@@ -6,6 +6,27 @@ use icu_properties::props::{
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 
+// The included file also declares tables this comparison does not use.
+#[allow(dead_code)]
+enum DecompositionTag {
+    Font,
+    Super,
+    Sub,
+    Circle,
+    Square,
+}
+
+#[allow(dead_code)]
+mod checks {
+    pub(super) enum JoiningType {
+        JoinCausing,
+        Dual,
+        Left,
+        Right,
+        Transparent,
+    }
+}
+
 #[allow(dead_code)]
 #[path = "../../../src/generated_properties.rs"]
 mod properties;
@@ -53,5 +74,7 @@ fn main() {
         assert_eq!(actual & !tags, expected, "U+{cp:04X}");
         count += 1;
     }
-    println!("Inspection categories and Unicode properties match ICU4X for {count} scalars.");
+    println!(
+        "ICU4X comparison checked four categories and six binary properties for {count} scalars with 0 disagreements."
+    );
 }

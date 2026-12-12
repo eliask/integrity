@@ -1,0 +1,7 @@
+# Preserve the bytes covered by the gate's checksum checks.
+/text-policy/tools/ucd-*/** -text
+/paste/evidence/** -text
+/paste/mitigations/bash/paste-guard.bash -text
+/paste/mitigations/zsh/paste-guard.zsh -text
+/paste/tests/race-probes.py -text
+/paste/try/demo.txt -text

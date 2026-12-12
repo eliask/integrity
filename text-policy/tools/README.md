@@ -12,13 +12,14 @@ cargo install --locked --version 0.20.2 cargo-deny
 cargo install --locked --version 0.10.2 cargo-vet
 cargo install --locked --version 0.22.2 cargo-audit
 CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked
+CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
 cargo deny --locked fetch db
 mkdir -p target/gate/cargo-vet
 ```
 
 The cargo-vet cache can start empty because the gate uses the checked-in audits and imports in locked mode. Refresh the advisory database with `cargo deny --locked fetch db` while connected. [Audit imports](../../supply-chain/imports.lock)
 
-For an offline machine, copy `target/gate/` from a prepared checkout with the same `Cargo.lock` and a current advisory database. Put the same tools on `PATH`.
+For an offline machine, copy `target/gate/` from a checkout prepared with the same workspace and oracle lockfiles and a current advisory database. Put the same tools on `PATH`.
 
 Run `./scripts/gate.sh` after preparation.
 
@@ -58,7 +59,7 @@ cargo update -p unicode-normalization
 cargo update --manifest-path text-policy/tools/unicode-oracle/Cargo.toml -p icu_properties
 ```
 
-Run the locked fetch for each updated lockfile before going offline. [Offline gate fetch](#prepare-the-offline-gate) · [ICU4X comparison fetch](#independent-property-comparison)
+Run the locked fetch for each updated lockfile before going offline. [Offline gate fetches](#prepare-the-offline-gate)
 
 After changing inputs, reset `ucd` from the version constant and rebuild both manifests. Add any new input file types to the first `sha256sum` command. Then rerun the checksum verification above.
 
@@ -124,11 +125,13 @@ Download the two pinned npm archives to scratch under `target/` and run the gene
 
 ## Independent property comparison
 
-Fetch the separately locked ICU4X dependencies while connected. Run the independent comparison with the data bundled in ICU4X.
+The gate builds and runs the comparison offline when its Cargo cache contains the locked `icu_properties` crate. If that crate is absent, the gate prints that the comparison was skipped. If the crate is present and the build or comparison fails, the gate fails. Fetch the separately locked dependencies during gate preparation. [Offline gate fetches](#prepare-the-offline-gate)
+
+To run just the comparison from the repository root with the prepared cache, use the data bundled in ICU4X.
 
 ```sh
-cargo fetch --locked --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
-cargo run --release --locked --offline --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
+CARGO_HOME="$PWD/target/gate/cargo" CARGO_TARGET_DIR="$PWD/target" \
+  cargo run --release --locked --offline --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
 ```
 
 For every Unicode scalar, the oracle compares four general-category classifications (`Cc`, `Cf`, `Co` and `Cn`, with noncharacters excluded from `Cn`) and six binary properties against ICU4X. It excludes the crate's `Tag_Payload`, `Language_Tag` and `Cancel_Tag` flags from the comparison. [`main` in main.rs](unicode-oracle/src/main.rs)
