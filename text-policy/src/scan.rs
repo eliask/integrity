@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use crate::{
-    Classes, Completeness, Error, Finding, Kind, Refusal, RepairConflictCause, Resource, Rule,
-    Scan, Utf8, Work, checks, emoji,
+    Classes, Completeness, Error, Finding, Kind, Resource, Rule, Scan, SourceText, Utf8, Work,
+    checks, emoji,
     generated_properties::FLAG_IDS,
     normalization,
     profile::{Meter, Rules},
@@ -14,7 +14,7 @@ pub(super) struct Findings {
     priority: Vec<Finding>,
     cap: usize,
     omitted: usize,
-    pub(super) refused: Option<(Rule, Finding)>,
+    pub(super) text: SourceText,
 }
 
 impl Findings {
@@ -24,7 +24,7 @@ impl Findings {
             priority: Vec::new(),
             cap,
             omitted: 0,
-            refused: None,
+            text: SourceText::Input,
         }
     }
 
@@ -33,33 +33,56 @@ impl Findings {
         source: Range<usize>,
         kind: Kind,
         rule: Option<Rule>,
+        work: &mut Work,
     ) -> Result<(), Error> {
+        let priority =
+            rule.is_some() || matches!(kind, Kind::MalformedUtf8 | Kind::XInvalidCharacter { .. });
+        if !priority {
+            // The step that found the observation also pays for one move
+            // to put it after the priority findings, regardless of the cap.
+            work.record_reads(1);
+        }
         let full = self.observations.len() + self.priority.len() == self.cap;
-        let finding = Finding { source, kind, rule };
-        if rule.is_some() || matches!(kind, Kind::MalformedUtf8 | Kind::XInvalidCharacter { .. }) {
+        let finding = Finding {
+            text: self.text,
+            source,
+            kind,
+            rule,
+        };
+        if priority {
             if full {
                 self.omitted += 1;
                 if self.observations.pop().is_none() {
                     return Ok(());
                 }
             }
-            push(&mut self.priority, finding)?;
+            self.reserve_priority()?;
+            self.priority.push(finding);
         } else if full {
             self.omitted += 1;
         } else {
+            if !self.priority.is_empty() {
+                self.reserve_priority()?;
+            }
             push(&mut self.observations, finding)?;
         }
         Ok(())
     }
 
-    pub(super) fn finish(mut self, scan: &mut Scan) -> Result<(), Error> {
+    fn reserve_priority(&mut self) -> Result<(), Error> {
         self.priority
-            .try_reserve(self.observations.len())
-            .map_err(|_| Error::Internal)?;
-        self.priority.append(&mut self.observations);
-        scan.findings = self.priority;
+            .try_reserve(self.observations.len() + 1)
+            .map_err(|_| Error::Internal)
+    }
+
+    pub(super) fn finish(mut self, scan: &mut Scan) {
+        scan.findings = if self.priority.is_empty() {
+            self.observations
+        } else {
+            self.priority.append(&mut self.observations);
+            self.priority
+        };
         scan.omitted_findings = self.omitted;
-        Ok(())
     }
 }
 
@@ -78,7 +101,7 @@ impl Scanner<'_> {
         while self.at < len {
             // Validate only bytes covered by the remaining work budget.
             let start = self.at;
-            let end = len.min(start.saturating_add(self.work.0));
+            let end = len.min(start.saturating_add(self.work.remaining));
             let bytes = input.get(start..end).ok_or(Error::Internal)?;
             self.work.charge(bytes.len())?;
             let chunk = bytes
@@ -87,7 +110,24 @@ impl Scanner<'_> {
                 .ok_or(Error::Exhausted(Resource::Work))?;
             let text = chunk.valid();
             let malformed = chunk.invalid();
-            self.work.0 += bytes.len() - text.len() - malformed.len();
+            let used = text.len() + malformed.len();
+            let next = start + used;
+            let scalar_prefix = malformed
+                .first()
+                .is_some_and(|byte| (0xC2..=0xF4).contains(byte));
+            let cut = scalar_prefix && next == end && end < input.len();
+            // The validator checks one more byte when a scalar has an invalid continuation.
+            let lookahead = usize::from(scalar_prefix && next < end);
+            self.work.remaining += bytes.len() - used - lookahead;
+            self.work.record_reads(used + lookahead);
+            if !malformed.is_empty() && !cut {
+                self.invalid = true;
+                if self.work.decide(crate::Verdict::InvalidUtf8) {
+                    self.work.refusal_source = Some(start + text.len()..next);
+                }
+            }
+            // The validation charge also covers one scalar pass over these bytes.
+            self.work.record_reads(text.len());
             for (offset, scalar) in text.char_indices() {
                 let at = start + offset;
                 let classes = Classes::of(scalar);
@@ -96,19 +136,15 @@ impl Scanner<'_> {
                         at..at + scalar.len_utf8(),
                         Kind::Scalar { scalar, classes },
                         None,
+                        self.work,
                     )?;
                 }
                 self.meter.scalar(at, scalar);
             }
             self.at = start + text.len();
-            let next = self.at + malformed.len();
-            let cut = next == end
-                && end < input.len()
-                && std::str::from_utf8(malformed).is_err_and(|error| error.error_len().is_none());
             if !malformed.is_empty() && !cut {
-                self.invalid = true;
                 self.findings
-                    .add(self.at..next, Kind::MalformedUtf8, None)?;
+                    .add(self.at..next, Kind::MalformedUtf8, None, self.work)?;
                 self.at = next;
                 self.run_rules(text, start, true)?;
                 self.meter.reset_boundary();
@@ -129,55 +165,11 @@ impl Scanner<'_> {
             closed,
             self.selected_rules,
             self.work,
-            |range, kind, refusal, _| {
+            |range, kind, refusal, work| {
                 self.findings
-                    .record(start + range.start..start + range.end, kind, refusal)
+                    .add(start + range.start..start + range.end, kind, refusal, work)
             },
         )
-    }
-}
-
-impl Findings {
-    pub(super) fn record(
-        &mut self,
-        source: Range<usize>,
-        kind: Kind,
-        rule: Option<Rule>,
-    ) -> Result<(), Error> {
-        if let Some(rule) = rule
-            && self
-                .refused
-                .as_ref()
-                .is_none_or(|(current, _)| (rule as u16) < (*current as u16))
-        {
-            self.refused = Some((
-                rule,
-                Finding {
-                    source: source.clone(),
-                    kind,
-                    rule: Some(rule),
-                },
-            ));
-        }
-        self.add(source, kind, rule)
-    }
-
-    pub(super) fn take_refusal(&mut self, repairs: Rules) -> Result<Option<Refusal>, Error> {
-        let Some((rule, finding)) = self.refused.take() else {
-            return Ok(None);
-        };
-        let reason = if repairs.has(rule) {
-            let mut sources = Vec::new();
-            push(&mut sources, finding.source)?;
-            Refusal::RepairConflict {
-                rule,
-                cause: RepairConflictCause::StillMatches,
-                sources,
-            }
-        } else {
-            Refusal::Rule { rule, finding }
-        };
-        Ok(Some(reason))
     }
 }
 
@@ -223,16 +215,13 @@ pub(super) fn rules(
         })?;
     }
     if let Some(policy) = selected(Rule::NonNfc) {
-        normalization::segments(text, closed, work, |offset, original, nfc, work| {
-            if nfc != original {
-                emit(
-                    offset..offset + original.len(),
-                    Kind::NonNfc,
-                    Some(policy),
-                    work,
-                )?;
-            }
-            Ok(())
+        normalization::changes(text, closed, work, |offset, original, _, _, work| {
+            emit(
+                offset..offset + original.len(),
+                Kind::NonNfc,
+                Some(policy),
+                work,
+            )
         })?;
     }
     let cr = selected(Rule::Cr);
@@ -338,7 +327,9 @@ fn tags(
             }
             // UTF-8 byte order lets us recognize another payload scalar
             // without advancing past the run's boundary.
-            if !chars.as_str().as_bytes().get(..4).is_some_and(|bytes| {
+            let lookahead = chars.as_str().as_bytes().get(..4);
+            work.record_reads(lookahead.map_or(0, <[u8]>::len));
+            if !lookahead.is_some_and(|bytes| {
                 ("\u{E0020}".as_bytes()..="\u{E007E}".as_bytes()).contains(&bytes)
             }) {
                 break;
@@ -358,7 +349,10 @@ fn tags(
             && language_valid
             && (1..=8).contains(&part_len);
         let flag = matches!(previous, Some((_, '🏴')))
-            && rest.starts_with("\u{E007F}")
+            && {
+                work.record_reads(rest.len().min(4));
+                rest.starts_with("\u{E007F}")
+            }
             && ascii
                 .get(..len)
                 .and_then(|id| std::str::from_utf8(id).ok())
@@ -386,12 +380,18 @@ pub(super) fn line_breaks(
     let mut chars = text.char_indices();
     while let Some((at, c)) = work.next_char_index(&mut chars)? {
         let (end, kind) = match c {
-            '\r' if chars.as_str().as_bytes().first() == Some(&b'\n') => {
-                work.next_char_index(&mut chars)?;
-                (at + 2, Kind::CrLf)
+            '\r' => {
+                let next = chars.as_str().as_bytes().first();
+                work.record_reads(usize::from(next.is_some()));
+                if next == Some(&b'\n') {
+                    work.next_char_index(&mut chars)?;
+                    (at + 2, Kind::CrLf)
+                } else if next.is_none() && !closed {
+                    break;
+                } else {
+                    (at + 1, Kind::Cr)
+                }
             }
-            '\r' if chars.as_str().is_empty() && !closed => break,
-            '\r' => (at + 1, Kind::Cr),
             '\n'..='\x0C' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
                 (at + c.len_utf8(), Kind::HardBreak)
             }
@@ -400,4 +400,41 @@ pub(super) fn line_breaks(
         visit(at..end, kind, work)?;
     }
     Ok(())
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+#[allow(clippy::unwrap_used)]
+fn malformed_source_prepays_findings_consolidation_at_any_retention_cap() {
+    let mut input = vec![0; 100_001];
+    if let Some(first) = input.first_mut() {
+        *first = 0xFF;
+    }
+    for cap in [0, 1, input.len()] {
+        let mut work = Work::new(input.len());
+        let mut findings = Findings::new(cap);
+        let (mut scan, _) = source(
+            &input,
+            input.len(),
+            &mut work,
+            &mut findings,
+            &mut Meter::default(),
+            Some(Rules::default()),
+        )
+        .unwrap();
+        assert_eq!(scan.utf8, Utf8::Invalid);
+        assert_eq!(work.remaining, 0);
+        assert_eq!(work.reads, input.len() * 3 - 2);
+        let allocation = findings.priority.as_ptr();
+        findings.finish(&mut scan);
+        assert_eq!(scan.findings.len(), cap);
+        assert_eq!(scan.omitted_findings, input.len() - cap);
+        if cap > 0 {
+            assert_eq!(scan.findings.as_ptr(), allocation);
+            assert_eq!(
+                scan.findings.first().map(|finding| finding.kind),
+                Some(Kind::MalformedUtf8)
+            );
+        }
+    }
 }

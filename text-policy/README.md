@@ -59,7 +59,7 @@ Run it from the repository root with `cargo run --locked -p text-policy --exampl
 
 - Inspection preserves the original bytes and resumes after malformed UTF-8. Findings and repairs point to the original input. Use `escape` to read source order, including `\u{202E}` for a direction override and `\xFF` for a malformed byte.
 - A refusal gives its deciding reason even when the findings cap is zero.
-- Budgets bound input, work and output. Exhaustion gives `Incomplete`. An exceeded length limit names its unit and the end of a fitting prefix when one exists.
+- Budgets bound input, work and output. Exhaustion gives `Incomplete`. An exceeded length limit names its unit and, when available, the end of a fitting prefix.
 
 The crate has no runtime dependencies. Results identify the Unicode version used for counts. [Rust API guide](docs/design.md) · [Unicode inputs](tools/README.md)
 

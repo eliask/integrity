@@ -1,23 +1,19 @@
 use std::{ops::Range, str::Chars};
 
 use crate::{
-    Error, Kind, RepairConflictCause, Rule, Work, append, emoji, grapheme, normalization, push,
-    scan,
+    Error, Kind, Refusal, RepairConflictCause, Resource, Rule, SourceText, Work, append, emoji,
+    grapheme, normalization, push, require, scan,
 };
 
 pub(super) struct Change {
     pub(super) edited: Range<usize>,
-    before: Range<usize>,
-    after: Range<usize>,
+    pub(super) before: Range<usize>,
+    pub(super) after: Range<usize>,
 }
 
 pub(super) enum Failure {
     Error(Error),
-    Conflict {
-        rule: Rule,
-        cause: RepairConflictCause,
-        sources: Vec<Range<usize>>,
-    },
+    Conflict(Vec<Range<usize>>),
 }
 
 impl From<Error> for Failure {
@@ -35,7 +31,13 @@ struct Rewrite<'a> {
 }
 
 impl Rewrite<'_> {
-    fn replace(&mut self, before: Range<usize>, value: &str, work: &mut Work) -> Result<(), Error> {
+    fn replace(
+        &mut self,
+        before: Range<usize>,
+        replacement: impl IntoIterator<Item = char>,
+        bytes: usize,
+        work: &mut Work,
+    ) -> Result<usize, Error> {
         work.charge(1)?;
         if self.changes.is_empty() {
             self.output.clear();
@@ -44,9 +46,23 @@ impl Rewrite<'_> {
             .input
             .get(self.cursor..before.start)
             .ok_or(Error::Internal)?;
+        require(
+            self.output
+                .len()
+                .saturating_add(prefix.len())
+                .saturating_add(bytes),
+            self.limit,
+            Resource::OutputBytes,
+        )?;
         append(self.output, prefix, work, self.limit)?;
         let start = self.output.len();
-        append(self.output, value, work, self.limit)?;
+        work.read(bytes)?;
+        self.output
+            .try_reserve(bytes)
+            .map_err(|_| Error::Internal)?;
+        self.output.extend(replacement);
+        work.record_scratch_bytes(self.output.len());
+        debug_assert_eq!(self.output.len() - start, bytes);
         self.cursor = before.end;
         push(
             &mut self.changes,
@@ -55,17 +71,25 @@ impl Rewrite<'_> {
                 before,
                 after: start..self.output.len(),
             },
-        )
+        )?;
+        Ok(start)
     }
 
     fn normalize(
         &mut self,
         start: usize,
         original: &str,
-        nfc: &str,
+        scalars: &[char],
+        bytes: usize,
         work: &mut Work,
     ) -> Result<(), Error> {
-        self.replace(start..start + original.len(), nfc, work)?;
+        let at = self.replace(
+            start..start + original.len(),
+            scalars.iter().copied(),
+            bytes,
+            work,
+        )?;
+        let nfc = self.output.get(at..).ok_or(Error::Internal)?;
         let change = self.changes.last_mut().ok_or(Error::Internal)?;
         // Keep the edit's segment range while mapping unchanged edges
         // directly to their original bytes.
@@ -83,12 +107,12 @@ impl Rewrite<'_> {
         Ok(())
     }
 
-    fn finish(self, work: &mut Work) -> Result<Vec<Change>, Error> {
+    fn finish(&mut self, work: &mut Work) -> Result<(), Error> {
         if !self.changes.is_empty() {
             let suffix = self.input.get(self.cursor..).ok_or(Error::Internal)?;
             append(self.output, suffix, work, self.limit)?;
         }
-        Ok(self.changes)
+        Ok(())
     }
 }
 
@@ -103,6 +127,7 @@ fn common_edge(
         work.charge(1)?;
         let from = next(&mut before).ok_or(Error::Internal)?;
         let to = next(&mut after).ok_or(Error::Internal)?;
+        work.record_reads(from.len_utf8() + to.len_utf8());
         if from != to {
             break;
         }
@@ -116,6 +141,7 @@ pub(super) fn apply(
     input: &str,
     output: &mut String,
     limit: usize,
+    text: SourceText,
     work: &mut Work,
 ) -> Result<Vec<Change>, Failure> {
     let mut rewrite = Rewrite {
@@ -125,10 +151,13 @@ pub(super) fn apply(
         cursor: 0,
         limit,
     };
+    let decide_conflict = |cause, work: &mut Work| {
+        work.refuse(Refusal::RepairConflict { rule, cause, text });
+    };
     match rule {
         Rule::Cr => scan::line_breaks(input, true, work, |span, kind, work| {
             if kind != Kind::HardBreak {
-                rewrite.replace(span, "\n", work)?;
+                rewrite.replace(span, ['\n'], 1, work)?;
             }
             Ok(())
         })?,
@@ -136,42 +165,39 @@ pub(super) fn apply(
             // Validate every original cluster before constructing the output.
             let mut deleted = Vec::new();
             emoji::matches(input, true, work, |cluster, matched, work| {
-                work.charge(1)?;
                 if cluster == matched {
+                    work.charge(1)?;
                     push(&mut deleted, cluster)?;
                     Ok(())
                 } else {
+                    decide_conflict(RepairConflictCause::SplitsGrapheme, work);
                     let mut sources = Vec::new();
                     push(&mut sources, cluster)?;
-                    Err(Failure::Conflict {
-                        rule,
-                        cause: RepairConflictCause::SplitsGrapheme,
-                        sources,
-                    })
+                    Err(Failure::Conflict(sources))
                 }
             })?;
-            for span in deleted {
-                rewrite.replace(span, "", work)?;
+            let mut deleted = deleted.into_iter();
+            while !deleted.as_slice().is_empty() {
+                work.read(1)?;
+                let span = deleted.next().ok_or(Error::Internal)?;
+                rewrite.replace(span, [], 0, work)?;
             }
         }
-        Rule::NonNfc => normalization::segments(input, true, work, |at, original, nfc, work| {
-            if nfc != original {
-                rewrite.normalize(at, original, nfc, work)?;
-            }
-            Ok(())
-        })?,
+        Rule::NonNfc => {
+            normalization::changes(input, true, work, |at, original, nfc, bytes, work| {
+                rewrite.normalize(at, original, nfc, bytes, work)
+            })?
+        }
         _ => return Err(Error::Internal.into()),
     }
-    let changes = rewrite.finish(work)?;
+    rewrite.finish(work)?;
+    let changes = rewrite.changes;
     if rule == Rule::Emoji && !changes.is_empty() {
         let conflict = |span, cause, work: &mut Work| {
+            decide_conflict(cause, work);
             let mut sources = Vec::new();
             visit_sources(span, &changes, work, |source| push(&mut sources, source))?;
-            Err(Failure::Conflict {
-                rule,
-                cause,
-                sources,
-            })
+            Err(Failure::Conflict(sources))
         };
         let mut gaps = changes.as_slice();
         grapheme::clusters(output, true, work, |base, cluster, work| {
@@ -181,8 +207,9 @@ pub(super) fn apply(
             let end = base + cluster.len();
             // Whole source clusters were deleted. A surviving cluster that
             // spans a gap joins text that was in different source clusters.
-            while let Some((gap, rest)) = gaps.split_first() {
-                work.charge(1)?;
+            while !gaps.is_empty() {
+                work.read(1)?;
+                let (gap, rest) = gaps.split_first().ok_or(Error::Internal)?;
                 if gap.after.start > base {
                     if gap.after.start < end {
                         return conflict(
@@ -209,31 +236,45 @@ fn source_edge(
     start: bool,
     changes: &[Change],
     work: &mut Work,
-) -> Result<usize, Error> {
-    let index = change_index(offset, start, changes, work)?;
-    if let Some(change) = changes.get(index).filter(|c| c.after.start <= offset) {
-        return Ok(if start || offset == change.after.start {
+) -> Result<(usize, usize), Error> {
+    let (index, previous, next) = adjacent_changes(changes, work, |change| {
+        change.after.end < offset || (start && change.after.end == offset)
+    })?;
+    let mapped = if let Some(change) = next.filter(|change| change.after.start <= offset) {
+        if start || offset == change.after.start {
             change.before.start
         } else {
             change.before.end
-        });
-    }
-    Ok(index
-        .checked_sub(1)
-        .and_then(|i| changes.get(i))
-        .map_or(offset, |change| {
+        }
+    } else {
+        previous.map_or(offset, |change| {
             change.before.end + (offset - change.after.end)
-        }))
+        })
+    };
+    Ok((index, mapped))
 }
 
-fn change_index(
-    offset: usize,
-    start: bool,
-    changes: &[Change],
+// Keep the neighbours from the search so mapping needs no second lookup.
+fn adjacent_changes<'a>(
+    changes: &'a [Change],
     work: &mut Work,
-) -> Result<usize, Error> {
-    work.charge(usize::try_from(changes.len().ilog2() + 1).map_err(|_| Error::Internal)?)?;
-    Ok(changes.partition_point(|c| c.after.end < offset || (start && c.after.end == offset)))
+    mut before: impl FnMut(&Change) -> bool,
+) -> Result<(usize, Option<&'a Change>, Option<&'a Change>), Error> {
+    let (mut lo, mut hi) = (0, changes.len());
+    let (mut previous, mut next) = (None, None);
+    while lo < hi {
+        let middle = lo + (hi - lo) / 2;
+        work.read(1)?;
+        let change = changes.get(middle).ok_or(Error::Internal)?;
+        if before(change) {
+            previous = Some(change);
+            lo = middle + 1;
+        } else {
+            next = Some(change);
+            hi = middle;
+        }
+    }
+    Ok((lo, previous, next))
 }
 
 // A boundary strictly inside replaced bytes has no corresponding offset.
@@ -243,22 +284,14 @@ pub(super) fn candidate_range(
     work: &mut Work,
 ) -> Result<Option<Range<usize>>, Error> {
     fn edge(offset: usize, changes: &[Change], work: &mut Work) -> Result<Option<usize>, Error> {
-        work.charge(usize::try_from(changes.len().ilog2() + 1).map_err(|_| Error::Internal)?)?;
-        let index = changes.partition_point(|change| change.before.end <= offset);
-        if let Some(change) = changes
-            .get(index)
-            .filter(|change| change.before.start <= offset)
-        {
+        let (_, previous, next) =
+            adjacent_changes(changes, work, |change| change.before.end <= offset)?;
+        if let Some(change) = next.filter(|change| change.before.start <= offset) {
             return Ok((offset == change.before.start).then_some(change.after.start));
         }
-        Ok(Some(
-            index
-                .checked_sub(1)
-                .and_then(|i| changes.get(i))
-                .map_or(offset, |change| {
-                    change.after.end + (offset - change.before.end)
-                }),
-        ))
+        Ok(Some(previous.map_or(offset, |change| {
+            change.after.end + (offset - change.before.end)
+        })))
     }
 
     for changes in maps.iter().filter(|changes| !changes.is_empty()) {
@@ -279,11 +312,11 @@ pub(super) fn original_span(
     work: &mut Work,
 ) -> Result<Range<usize>, Error> {
     for changes in maps.iter().rev().filter(|changes| !changes.is_empty()) {
-        let start = source_edge(span.start, true, changes, work)?;
+        let (_, start) = source_edge(span.start, true, changes, work)?;
         let end = if span.is_empty() {
             start
         } else {
-            source_edge(span.end, false, changes, work)?
+            source_edge(span.end, false, changes, work)?.1
         };
         span = start..end;
     }
@@ -297,7 +330,10 @@ pub(super) fn original_sources(
 ) -> Result<Vec<Range<usize>>, Error> {
     for changes in maps.iter().rev().filter(|changes| !changes.is_empty()) {
         let mut previous = Vec::new();
-        for span in sources {
+        let mut spans = sources.into_iter();
+        while !spans.as_slice().is_empty() {
+            work.read(1)?;
+            let span = spans.next().ok_or(Error::Internal)?;
             visit_sources(span, changes, work, |source| push(&mut previous, source))?;
         }
         sources = previous;
@@ -311,15 +347,15 @@ fn visit_sources(
     work: &mut Work,
     mut emit: impl FnMut(Range<usize>) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let index = change_index(span.start, true, changes, work)?;
     let mut start = span.start;
-    let mut source = source_edge(start, true, changes, work)?;
+    let (index, mut source) = source_edge(start, true, changes, work)?;
     let mut remaining = changes.get(index..).ok_or(Error::Internal)?;
-    while let Some((change, rest)) = remaining.split_first() {
+    while !remaining.is_empty() {
+        work.read(1)?;
+        let (change, rest) = remaining.split_first().ok_or(Error::Internal)?;
         if change.after.start >= span.end {
             break;
         }
-        work.charge(1)?;
         remaining = rest;
         if start < change.after.start {
             emit(source..change.before.start)?;

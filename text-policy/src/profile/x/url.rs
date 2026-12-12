@@ -29,7 +29,7 @@ impl Url {
         work: &mut Work,
     ) -> Result<(), Error> {
         let suffix = matched.get(domain_end..).ok_or(Error::Internal)?;
-        work.charge(suffix.len())?;
+        work.read(suffix.len())?;
         let mut units = suffix.encode_utf16().count();
         let rest = matched
             .get(self.counted_end - base..)
@@ -54,14 +54,14 @@ impl Url {
 }
 
 pub(super) fn extract(text: &str, work: &mut Work) -> Result<Vec<Url>, Error> {
-    work.charge(text.len())?;
+    work.read(text.len())?;
     let mut spans = Vec::new();
     if !text.contains('.') {
         return Ok(spans);
     }
     let mut offset = 0;
     while offset < text.len() {
-        work.charge(1)?;
+        work.read(1)?;
         let tail = text.get(offset..).ok_or(Error::Internal)?;
         let c = tail.chars().next().ok_or(Error::Internal)?;
         let next = offset + c.len_utf8();
@@ -117,7 +117,7 @@ fn candidate(
     let query_len = query(tail.get(path_len..).ok_or(Error::Internal)?, work)?;
     let end = protocol + domain_end + port + path_len + query_len;
     let url = text.get(..end).ok_or(Error::Internal)?;
-    work.charge(url.len())?;
+    work.read(url.len())?;
     let extra_scheme = if protocol == 0 { 8 } else { protocol };
     if url.encode_utf16().count() + extra_scheme > 4096 || !valid_host(host, &dots, work)? {
         return Ok(Some(end));
@@ -163,7 +163,7 @@ fn candidate(
 fn ascii_domain(text: &str, work: &mut Work) -> Result<Option<Range<usize>>, Error> {
     let mut offset = 0;
     while offset < text.len() {
-        work.charge(1)?;
+        work.read(1)?;
         let tail = text.get(offset..).ok_or(Error::Internal)?;
         let c = tail.chars().next().ok_or(Error::Internal)?;
         if ascii_label_char(c) {
@@ -293,7 +293,7 @@ fn suffix(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
         .split_first()
         .filter(|(ending, _)| ending.starts_with(first))
     {
-        work.charge(1)?;
+        work.read(1)?;
         group = rest;
         let mut rest = text;
         let mut matched = true;
@@ -338,7 +338,7 @@ fn valid_host(host: &str, dots: &[usize], work: &mut Work) -> Result<bool, Error
         .take_while(|&dot| dot < host.len())
         .chain(std::iter::once(host.len()));
     for end in ends {
-        work.charge(end - start)?;
+        work.read(end - start)?;
         let label = host.get(start..end).ok_or(Error::Internal)?;
         if label.is_ascii() {
             if label.is_empty() || label.len() > 63 {
@@ -355,19 +355,23 @@ fn valid_host(host: &str, dots: &[usize], work: &mut Work) -> Result<bool, Error
 // RFC 3492 bootstring encoding, keeping only the number of encoded bytes.
 // A label over 63 scalars already cannot fit within 63 encoded bytes.
 fn punycode_fits(label: &str, work: &mut Work) -> Result<bool, Error> {
-    work.charge(label.len())?;
-    let count = label.chars().count();
+    work.read(label.len())?;
+    let mut count = 0;
+    let mut handled = 0;
+    for c in label.chars() {
+        count += 1;
+        handled += usize::from(c.is_ascii());
+    }
     if count > 63 {
         return Ok(false);
     }
-    let mut handled = label.bytes().filter(u8::is_ascii).count();
     let mut length = 4 + handled + usize::from(handled > 0);
     let mut n = 0x80;
     let mut delta = 0;
     let mut bias = 72;
     let mut first = true;
     while handled < count {
-        work.charge(2 * label.len())?;
+        work.read(2 * label.len())?;
         let Some(next) = label.chars().map(u32::from).filter(|&c| c >= n).min() else {
             return Ok(false);
         };
@@ -442,7 +446,7 @@ fn path(text: &str, work: &mut Work) -> Result<usize, Error> {
     let mut offset = 1;
     let mut end = 1;
     while offset < text.len() {
-        work.charge(1)?;
+        work.read(1)?;
         let c = text
             .get(offset..)
             .and_then(|s| s.chars().next())

@@ -12,7 +12,7 @@ if post.verdict == Verdict::Pass {
 
 Apply `x-post@2026-12` to a standard post draft and submit the returned text on `Pass`. The preset repairs `non-nfc@1` to Unicode Normalization Form C (NFC) and checks the **280 weighted-character** limit using twitter-text 3.1.0 with its v3 configuration. [X character counting](https://docs.x.com/fundamentals/counting-characters) · [v3 configuration](https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/config/v3.json)
 
-Use `--dest x` in the inspector to follow the latest preset. Add `--reject bidi-controls@1` if you also want to refuse direction controls. For a post that is too long, the inspector reports the longest fitting prefix ending at a counted boundary in the output. It rechecks the prefix because cutting can change whether text counts as a URL or emoji. [Inspector commands](../inspector.md#choose-an-operation) · [Rust budgets and results](../design.md)
+Use `--dest x` in the inspector to follow the latest preset. Add `--reject bidi-controls@1` if you also want to refuse direction controls. For a post that is too long, the inspector can report a fitting prefix ending at a counted boundary in the output. Check that prefix again before posting. [Inspector commands](../inspector.md#choose-an-operation) · [Rust budgets and results](../design.md)
 
 ## Read the weighted length
 

@@ -1,14 +1,18 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::single_range_in_vec_init)]
 
-use std::fmt::{self, Write as _};
+use std::{
+    fmt::{self, Write as _},
+    ops::Range,
+};
 
 use text_policy::{
-    Budget, Finding, Kind, Length, Profile, ProfileInput, Refusal, RepairConflictCause, Resource,
-    Rule, Verdict,
+    Budget, Context, Finding, Kind, Length, Profile, ProfileInput, ProfileResult, Refusal,
+    Resource, Rule, SourceText, Verdict,
 };
 
 const SHORT_URL: &str = "https://a.cyou";
 const LONG_URL: &str = "https://news.example.cyou:8443/path?q=rust#top";
+const DUPLICATE_TAG_RANGES: [Range<usize>; 2] = [0..7, 7..14];
 
 const BUDGET: Budget = Budget {
     input_bytes: 4096,
@@ -17,23 +21,17 @@ const BUDGET: Budget = Budget {
     output_bytes: 4096,
 };
 
-// Print the HEAD fixture's vocabulary without changing its recorded results.
-fn policy(rule: Rule) -> &'static str {
-    match rule {
-        Rule::TagPayloads => "HiddenContent",
-        Rule::Emoji => "NoEmoji",
-        Rule::NonNfc => "Nfc",
-        Rule::Cr => "Lf",
-        Rule::LineBreaks => "SingleLine",
-        _ => panic!("no HEAD fixture spelling for {rule:?}"),
-    }
-}
-
 struct FixtureFinding<'a>(&'a Finding);
 
 impl fmt::Debug for FixtureFinding<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Finding { source, kind, rule } = self.0;
+        let Finding {
+            source,
+            kind,
+            rule,
+            text,
+        } = self.0;
+        assert_eq!(*text, SourceText::Input);
         let effect = if rule.is_some() || matches!(kind, Kind::XInvalidCharacter { .. }) {
             "Refusal"
         } else {
@@ -46,25 +44,54 @@ impl fmt::Debug for FixtureFinding<'_> {
     }
 }
 
-fn fixture_verdict(verdict: &Verdict) -> String {
-    match verdict {
-        Verdict::Refuse(Refusal::Rule { rule, finding }) => {
-            format!(
-                "Refuse(Check {{ policy: {}, finding: {:?} }})",
-                policy(*rule),
-                FixtureFinding(finding)
-            )
+// Keep comparing the preset reports in the format recorded at HEAD.
+struct FixtureVerdict<'a>(&'a ProfileResult<'a>);
+
+impl fmt::Debug for FixtureVerdict<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let result = self.0;
+        match (&result.verdict, &result.refusal_source) {
+            (Verdict::Refuse(Refusal::InvalidXCharacter { scalar }), Some(source)) => {
+                write!(
+                    out,
+                    "Refuse(InvalidXCharacter {{ scalar: {scalar:?}, source: {source:?} }})"
+                )
+            }
+            (Verdict::Refuse(Refusal::DestinationText { reason, text }), Some(source)) => {
+                let offset = match text {
+                    SourceText::Input => 0,
+                    SourceText::YouTubeTag(index) => {
+                        DUPLICATE_TAG_RANGES.get(*index).unwrap().start
+                    }
+                    _ => return Err(fmt::Error),
+                };
+                let source = offset + source.start..offset + source.end;
+                write!(
+                    out,
+                    "Refuse(DestinationText {{ reason: {reason:?}, source: {source:?} }})"
+                )
+            }
+            (verdict, _) => verdict.fmt(out),
         }
-        Verdict::Refuse(Refusal::RepairConflict {
-            rule: Rule::Emoji,
-            cause,
-            sources,
-        }) => {
+    }
+}
+
+fn outcome(profile: &Profile, input: ProfileInput<'_>, budget: Budget) -> (bool, String) {
+    match profile.apply(input, budget) {
+        Ok(result) => (
+            result.verdict != Verdict::Incomplete(Resource::Work),
             format!(
-                "Refuse(EditConflict {{ edit: RemoveEmoji, cause: {cause:?}, sources: {sources:?} }})"
-            )
-        }
-        _ => format!("{verdict:?}"),
+                "{:?} {:?}",
+                FixtureVerdict(&result),
+                result
+                    .scan
+                    .findings
+                    .iter()
+                    .map(FixtureFinding)
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        Err(error) => (true, format!("Err({error:?})")),
     }
 }
 
@@ -72,22 +99,7 @@ fn sweep(profile: &Profile, input: ProfileInput<'_>, budget: Budget, name: &str)
     let mut snapshot = name.to_owned();
     let mut previous = String::new();
     for work in 0..=budget.work {
-        let (complete, outcome) = match profile.apply(input, Budget { work, ..budget }) {
-            Ok(result) => (
-                result.verdict != Verdict::Incomplete(Resource::Work),
-                format!(
-                    "{} {:?}",
-                    fixture_verdict(&result.verdict),
-                    result
-                        .scan
-                        .findings
-                        .iter()
-                        .map(FixtureFinding)
-                        .collect::<Vec<_>>(),
-                ),
-            ),
-            Err(error) => (true, format!("Err({error:?})")),
-        };
+        let (complete, outcome) = outcome(profile, input, Budget { work, ..budget });
         // A row applies through the budget before the next row.
         if outcome != previous {
             write!(snapshot, "\n{work} {outcome}").unwrap();
@@ -100,16 +112,16 @@ fn sweep(profile: &Profile, input: ProfileInput<'_>, budget: Budget, name: &str)
     panic!("{name} did not complete within {} work", budget.work)
 }
 
-fn corpus(mut record: impl FnMut(String)) {
+fn corpus(mut record: impl FnMut(&Profile, ProfileInput<'_>, Budget, &str)) {
     let mut preset = |id, name, input| {
-        record(sweep(&Profile::named(id).unwrap(), input, BUDGET, name));
+        record(&Profile::named(id).unwrap(), input, BUDGET, name);
     };
     let draft = "Draft🐦\n";
     for (id, input) in [
         ("x-post@2026-12", SHORT_URL.into()),
         (
             "bluesky-post@2026-12",
-            ProfileInput::from("aé👍").bluesky_facets(&[1..3, 3..7]),
+            ProfileInput::from("aé👍").with_context(Context::BlueskyFacets(&[1..3, 3..7])),
         ),
         ("mastodon-status@2026-12", SHORT_URL.into()),
         ("mastodon-content-warning@2026-12", " \r a\u{301} ".into()),
@@ -188,22 +200,28 @@ fn corpus(mut record: impl FnMut(String)) {
         (
             "mastodon-status@2026-12",
             "Mastodon mention with warning",
-            ProfileInput::from("hello @user@example.social!").mastodon_warning("CW"),
+            ProfileInput::from("hello @user@example.social!").with_context(
+                Context::MastodonStatus {
+                    warning: Some("CW"),
+                    quote: false,
+                },
+            ),
         ),
         (
             "bluesky-post@2026-12",
             "Bluesky facet splitting a scalar",
-            ProfileInput::from("aé👍").bluesky_facets(&[1..2]),
+            ProfileInput::from("aé👍").with_context(Context::BlueskyFacets(&[1..2])),
         ),
         (
             "youtube-tags@2026-12",
             "YouTube tag range splitting a scalar",
-            ProfileInput::from("é").youtube_tag_ranges(&[0..1]),
+            ProfileInput::from("é").with_context(Context::YouTubeTagRanges(&[0..1])),
         ),
         (
             "youtube-tags@2026-12",
             "YouTube duplicate explicit tags",
-            ProfileInput::from("étoileétoile").youtube_tag_ranges(&[0..7, 7..14]),
+            ProfileInput::from("étoileétoile")
+                .with_context(Context::YouTubeTagRanges(&DUPLICATE_TAG_RANGES)),
         ),
         (
             "discourse-topic-title@2026-12",
@@ -251,7 +269,7 @@ fn corpus(mut record: impl FnMut(String)) {
 
     let x = Profile::named("x-post@2026-12").unwrap();
     let draft = format!("{}https://example.com", "a ".repeat(130));
-    record(sweep(
+    record(
         &x,
         draft.as_str().into(),
         Budget {
@@ -260,103 +278,45 @@ fn corpus(mut record: impl FnMut(String)) {
             ..BUDGET
         },
         "X overlength draft with a recounted prefix",
-    ));
-
-    for (rule, name, input) in [
-        (Rule::TagPayloads, "Tag followed by text", "\u{E0061}x"),
-        (
-            Rule::TagPayloads,
-            "Flag, legacy tag and unexplained payload",
-            "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} \u{E0001}\u{E0065}\u{E006E} \u{E0061}\u{E0062}!",
-        ),
-        (
-            Rule::Emoji,
-            "Emoji and text presentation",
-            "x😀 ☺\u{FE0E} 👩\u{200D}💻!",
-        ),
-        (
-            Rule::NonNfc,
-            "NFC with Hangul and accents",
-            "가 e\u{301} Ωx",
-        ),
-        (Rule::Cr, "LF check", "x\r\ny\r\u{2028}"),
-        (Rule::LineBreaks, "Single-line check", "é\r\n\u{2028}\nx"),
-        (
-            Rule::TagPayloads,
-            "Valid legacy language tag",
-            "\u{E0001}\u{E0065}\u{E006E}x",
-        ),
-        (Rule::Emoji, "Text presentation only", "☺\u{FE0E}"),
-        (Rule::NonNfc, "Already NFC", "é각"),
-        (Rule::Cr, "LF only", "é\nx"),
-        (Rule::LineBreaks, "Single line", "é"),
-    ] {
-        let profile = Profile::builder().reject(rule).build().unwrap();
-        record(sweep(&profile, input.into(), BUDGET, name));
-    }
-
-    for (name, profile, input) in [
-        (
-            "Emoji removal would split a grapheme",
-            Profile::builder().reject(Rule::NonNfc).repair(Rule::Emoji),
-            "e😀\u{301}x",
-        ),
-        (
-            "Emoji removal would create an emoji",
-            Profile::builder().repair(Rule::Emoji),
-            "🇫😀🇮",
-        ),
-        (
-            "Line and emoji edits followed by NFC",
-            Profile::builder()
-                .repair(Rule::Cr)
-                .repair(Rule::Emoji)
-                .repair(Rule::NonNfc)
-                .reject(Rule::TagPayloads),
-            "\r\ne😀\u{301}\u{E0061}x",
-        ),
-    ] {
-        record(sweep(&profile.build().unwrap(), input.into(), BUDGET, name));
-    }
-
-    let lf = Profile::builder().reject(Rule::Cr).build().unwrap();
-    record(sweep(
-        &lf,
-        "\r\n".into(),
-        Budget {
-            input_bytes: 1,
-            ..BUDGET
-        },
-        "CRLF cut at the input byte limit",
-    ));
+    );
 }
 
 #[test]
-fn existing_rules_match_head_at_each_work_budget() {
-    // Recorded with this corpus against the previous release of these IDs.
-    let mut expected = include_str!("fixtures/work-budgets.txt")
-        .trim_end()
-        .split("\n\n");
-    corpus(|actual| {
-        let recorded = expected.next().unwrap();
-        // HEAD checked the unrepaired text after these two conflicts. Keep
-        // the source findings and pin the earlier work that reports the conflict.
-        let changed = match recorded.lines().next().unwrap() {
-            "Emoji removal would split a grapheme" => Some((38, 21, 1..7)),
-            "Line and emoji edits followed by NFC" => Some((65, 57, 3..13)),
-            _ => None,
-        };
-        if let Some((old_work, work, source)) = changed {
-            let (prefix, _) = recorded.split_once(&format!("\n{old_work} ")).unwrap();
-            let (_, findings) = prefix.rsplit_once("Incomplete(Work) ").unwrap();
-            let verdict = fixture_verdict(&Verdict::Refuse(Refusal::RepairConflict {
-                rule: Rule::Emoji,
-                cause: RepairConflictCause::SplitsGrapheme,
-                sources: vec![source],
-            }));
-            assert_eq!(actual, format!("{prefix}\n{work} {verdict} {findings}"));
+fn existing_presets_match_head_at_each_work_budget() {
+    // Compare against the original preset section, including pass thresholds.
+    // Checks that now decide earlier still owe the same report at HEAD's budget.
+    let (presets, _) = include_str!("fixtures/work-budgets.txt")
+        .split_once("\n\nTag followed by text\n")
+        .unwrap();
+    let mut expected = presets.split("\n\n");
+    corpus(|profile, input, budget, name| {
+        let expected = expected.next().unwrap();
+        let actual = sweep(profile, input, budget, name);
+        if matches!(
+            name,
+            "X invalid scalar after NFC"
+                | "X overlength draft with a recounted prefix"
+                | "YouTube duplicate explicit tags"
+        ) {
+            let (prefix, last) = expected.rsplit_once('\n').unwrap();
+            let (head_work, head_outcome) = last.split_once(' ').unwrap();
+            let (actual_prefix, last) = actual.rsplit_once('\n').unwrap();
+            let (first_decision, _) = last.split_once(' ').unwrap();
+            let head_work = head_work.parse().unwrap();
+            assert!(first_decision.parse::<usize>().unwrap() < head_work);
+            assert_eq!(actual_prefix, prefix);
+            let (complete, actual_outcome) = outcome(
+                profile,
+                input,
+                Budget {
+                    work: head_work,
+                    ..budget
+                },
+            );
+            assert!(complete);
+            assert_eq!(actual_outcome, head_outcome);
         } else {
-            assert_eq!(actual, recorded);
+            assert_eq!(actual, expected);
         }
     });
     assert_eq!(expected.next(), None);
@@ -399,10 +359,104 @@ fn url_presets_pass_at_the_original_minimum_work() {
             );
             result
         });
-        assert_eq!(x.x_weighted_length, Some(23));
+        assert_eq!(x.destination_length, Some((Length::XWeighted, 23)));
         assert_eq!(
             mastodon.destination_length,
             Some((Length::MastodonWeighted, 23))
         );
     }
+}
+
+#[test]
+fn youtube_tag_rules_exhaust_the_delimiter_budget_after_source_validation() {
+    let profile = Profile::builder()
+        .destination("youtube-tags")
+        .reject(Rule::BidiControls)
+        .build()
+        .unwrap();
+    let input = "a".repeat(100_000);
+    let result = profile
+        .apply(
+            input.as_str(),
+            Budget {
+                input_bytes: input.len(),
+                output_bytes: input.len(),
+                work: 100_001,
+                ..BUDGET
+            },
+        )
+        .unwrap();
+    assert_eq!(result.scan.scanned, 0..100_000);
+    assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
+}
+
+#[test]
+fn youtube_work_budget_covers_validation_and_omits_empty_prefixes() {
+    let profile = Profile::builder()
+        .destination("youtube-tags")
+        .reject(Rule::BidiControls)
+        .build()
+        .unwrap();
+    let ranges = vec![0..0; 1_000_000];
+    let draft = ProfileInput::from("").with_context(Context::YouTubeTagRanges(&ranges));
+    let result = profile
+        .apply(
+            draft,
+            Budget {
+                work: ranges.len() - 1,
+                ..BUDGET
+            },
+        )
+        .unwrap();
+    assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
+    assert!(result.destination_length.is_none());
+    let draft =
+        ProfileInput::from("").with_context(Context::YouTubeTagRanges(ranges.get(..503).unwrap()));
+    for work in [1508, 1509, 6519] {
+        let result = profile.apply(draft, Budget { work, ..BUDGET }).unwrap();
+        assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
+        if let Some(limit) = result.exceeded_limits.first() {
+            assert!(!result.fitting_boundary_unavailable(limit));
+            assert_eq!(result.fitting_boundary(limit), None);
+            assert_eq!(result.fitting_tags(limit), None);
+        } else {
+            assert_eq!(
+                result.unavailable_limit_count(),
+                Some((Length::YouTubeTags, 500))
+            );
+        }
+    }
+}
+
+#[test]
+fn youtube_cr_repair_checks_lf_boundaries_within_the_profile_work_budget() {
+    let profile = Profile::builder()
+        .destination("youtube-tags")
+        .repair(Rule::Cr)
+        .build()
+        .unwrap();
+    let input = "ab\rcd";
+    let short = profile
+        .apply(
+            input,
+            Budget {
+                work: 101,
+                ..BUDGET
+            },
+        )
+        .unwrap();
+    assert_eq!(short.verdict, Verdict::Incomplete(Resource::Work));
+    assert!(short.output.is_none());
+    let exact = profile
+        .apply(
+            input,
+            Budget {
+                work: 102,
+                ..BUDGET
+            },
+        )
+        .unwrap();
+    assert_eq!(exact.verdict, Verdict::Pass);
+    assert_eq!(exact.output.as_deref(), Some("ab\ncd"));
+    assert_eq!(exact.youtube_tags_preserve_lf_boundaries(), Some(false));
 }

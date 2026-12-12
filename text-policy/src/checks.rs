@@ -44,7 +44,7 @@ pub(super) fn scalars(
                     let in_crlf = if rest.is_empty() {
                         !closed
                     } else {
-                        work.charge(1)?;
+                        work.read(1)?;
                         rest.as_bytes().first() == Some(&b'\n')
                     };
                     if in_crlf {

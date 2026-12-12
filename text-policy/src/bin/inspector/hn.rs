@@ -186,14 +186,12 @@ impl Hn {
             evidence,
             outcome,
         };
-        self.check.push(finding);
-        match outcome {
-            Outcome::Attention => self.check.status = Status::Attention,
-            Outcome::Unknown if self.check.status == Status::Clear => {
-                self.check.status = Status::Unknown;
-            }
-            _ => {}
-        }
+        let status = match outcome {
+            Outcome::Attention => Status::Attention,
+            Outcome::Unknown if self.check.status == Status::Clear => Status::Unknown,
+            _ => self.check.status,
+        };
+        self.check.push(finding, status);
     }
 
     fn whole(&mut self, text: &str, counts: &Counts) {

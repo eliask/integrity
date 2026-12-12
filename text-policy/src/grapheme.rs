@@ -49,7 +49,7 @@ impl Break {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Boundaries {
     previous: Option<Break>,
     odd_ri: bool,

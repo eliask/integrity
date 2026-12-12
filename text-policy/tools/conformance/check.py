@@ -90,7 +90,7 @@ def x(run):
     for row in weights:
         result = run.cli("x-post@2026-12", row["text"])
         expected = row["expected"]
-        run.compare(row["description"], (result["x_weighted_length"], result["status"] == "pass"),
+        run.compare(row["description"], (result["destination_length"]["count"], result["status"] == "pass"),
                     (expected["weightedLength"], expected["valid"]))
 
     def span(field):
@@ -180,6 +180,8 @@ def mastodon(run):
         gem = run.fetch(f"{GEMS}/{name}.gem", digest)
         command("gem", "unpack", gem, "--target", run.scratch, stdout=subprocess.DEVNULL)
         includes.append(f"-I{run.scratch}/{name}/lib")
+    long_url = "https://example.com/" + "a" * 482
+    w500 = "w" * 500
     cases = [
         ("empty", "", "", False),
         ("500 clusters", "é" * 500, "", False),
@@ -207,8 +209,13 @@ def mastodon(run):
         ("unbalanced path opener", "https://example.com/(unfinished", "", False),
         ("Unicode 18 combining mark", "א\u05c8" * 251, "", True),
         ("Unicode 17 pictographic range", "\U0001f7f1\u200d😀", "", True),
-        ("promoted warning URL", "", "https://example.com/" + "a" * 482, False),
-        ("quote keeps warning separate", "", "https://example.com/" + "a" * 482, False, True),
+        ("promoted warning URL", "", long_url, False),
+        ("quote keeps warning separate", "", long_url, False, True),
+        ("NUL body suppresses promotion before strip", "\0", long_url, False),
+        ("Unicode blank body promotes warning", "\u2003", w500, False),
+        ("Unicode blank body promotes warning URL", "\u2003", long_url, False),
+        ("Unicode blank quote body counts as empty", "\u2003", w500, False, True),
+        ("Unicode blank warning counts in its own field", "", "\u2003", False),
     ]
     graphemes = run.fetch(
         "https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakTest.txt",

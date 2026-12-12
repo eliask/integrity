@@ -1,7 +1,7 @@
 //! Exercise the public facet API on the SDK examples extracted by check.py.
 use std::io::{self, BufRead};
 
-use text_policy::{Budget, Profile, ProfileInput, Verdict};
+use text_policy::{Budget, Context, OutputContext, Profile, ProfileInput, Verdict};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let preset = Profile::named("bluesky-post@2026-12")?;
@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok::<_, Box<dyn std::error::Error>>(start.parse()?..end.parse()?)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let draft = ProfileInput::from(text).bluesky_facets(&ranges);
+        let draft = ProfileInput::from(text).with_context(Context::BlueskyFacets(&ranges));
         let result = preset.apply(
             draft,
             Budget {
@@ -27,7 +27,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         println!(
             "{}",
-            result.verdict == Verdict::Pass && result.bluesky_facet_count == Some(ranges.len())
+            result.verdict == Verdict::Pass
+                && matches!(result.output_context, Some(OutputContext::BlueskyFacets(actual)) if actual.as_ref() == ranges)
         );
     }
     Ok(())

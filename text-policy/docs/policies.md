@@ -4,9 +4,9 @@ Use a dated preset for a supported destination. Add the rules and length limits 
 
 ## Destination presets
 
-Use `Profile::named(id)` with a dated ID to keep the preset fixed. An alias follows the latest preset. The assurance describes the source for the destination checks. Use the field guide for settings, formatting and write-path limits. [Run destination conformance](../tools/README.md#compare-destination-presets)
+Use `Profile::named(id)` with a dated ID to keep the preset fixed. An alias follows the latest preset. Destination assurance describes the source for the destination checks. Use the field guide for settings, formatting and write-path limits. [Run destination conformance](../tools/README.md#compare-destination-presets)
 
-| Dated ID | Latest alias | Rule | Assurance | Source |
+| Dated ID | Latest alias | Rule | Destination assurance | Source |
 | --- | --- | --- | --- | --- |
 | `x-post@2026-12` | `x` | `non-nfc@1` repair, 280 weighted characters and the standard post text checks | Pinned reference implementation | [twitter-text 3.1.0 v3](https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/config/v3.json) |
 | `bluesky-post@2026-12` | `bluesky` | 3,000 UTF-8 bytes and 300 grapheme clusters. Checks supplied facet ranges | Published specification | [Post lexicon](https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/lexicons/app/bsky/feed/post.json) |

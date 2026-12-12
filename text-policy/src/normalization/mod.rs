@@ -35,11 +35,13 @@ impl From<NormalizationError> for Error {
     }
 }
 
-pub(super) fn segments(
+type VisitChange<'a> = dyn FnMut(usize, &str, &[char], usize, &mut Work) -> Result<(), Error> + 'a;
+
+pub(super) fn changes(
     text: &str,
     closed: bool,
     work: &mut Work,
-    mut visit: impl FnMut(usize, &str, &str, &mut Work) -> Result<(), Error>,
+    mut visit: impl FnMut(usize, &str, &[char], usize, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut chars = text.char_indices();
     let Some((mut start, mut first)) = work.next_char_index(&mut chars)? else {
@@ -75,16 +77,30 @@ fn visit_segment(
     start: usize,
     first: char,
     work: &mut Work,
-    visit: &mut impl FnMut(usize, &str, &str, &mut Work) -> Result<(), Error>,
+    visit: &mut VisitChange<'_>,
 ) -> Result<(), Error> {
     if first.len_utf8() == segment.len() && range_value(NFC_NOT_YES, first) == 0 {
-        visit(start, segment, segment, work)
-    } else {
-        visit(start, segment, &nfc(segment, work)?, work)
+        return Ok(());
     }
+    // Keep normalization state as scalars until the caller can check the UTF-8 cap.
+    let nfc = nfc_scalars(segment, work)?;
+    let mut bytes = 0;
+    let mut scalars = nfc.iter();
+    while let Some(c) = work.next_entry(&mut scalars)? {
+        work.charge(c.len_utf8() - 1)?;
+        bytes += c.len_utf8();
+    }
+    if bytes == segment.len() {
+        work.charge(bytes)?;
+        work.record_reads(bytes.saturating_mul(2));
+        if segment.chars().eq(nfc.iter().copied()) {
+            return Ok(());
+        }
+    }
+    visit(start, segment, &nfc, bytes, work)
 }
 
-fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
+fn nfc_scalars(input: &str, work: &mut Work) -> Result<Vec<char>, Error> {
     let mut decomposed = Vec::new();
     let mut chars = input.char_indices();
     while let Some((_, c)) = work.next_char_index(&mut chars)? {
@@ -133,16 +149,7 @@ fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
         last_class = class;
     }
 
-    let mut output = String::new();
-    let mut composed = composed.into_iter();
-    while let Some(c) = composed.as_slice().first() {
-        work.charge(c.len_utf8())?;
-        output
-            .try_reserve(c.len_utf8())
-            .map_err(|_| Error::Internal)?;
-        output.push(composed.next().ok_or(Error::Internal)?);
-    }
-    Ok(output)
+    Ok(composed)
 }
 
 fn decompose(
@@ -200,6 +207,10 @@ mod tests {
     use super::*;
     use crate::{Budget, Profile, Rule, profile::Rules, scan};
 
+    fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
+        Ok(nfc_scalars(input, work)?.into_iter().collect())
+    }
+
     #[test]
     fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
         let reject_only: Vec<_> = Rule::ALL
@@ -213,7 +224,7 @@ mod tests {
                 text,
                 true,
                 Some(selected),
-                &mut Work(usize::MAX),
+                &mut Work::new(usize::MAX),
                 |_, _, rule, _| {
                     matched.extend(rule);
                     Ok(())
@@ -232,12 +243,12 @@ mod tests {
         let scalar = |cp| char::from_u32(cp).unwrap();
         let mut singletons = 0;
         for ch in char::MIN..=char::MAX {
-            segments(
+            changes(
                 ch.encode_utf8(&mut [0; 4]),
                 true,
-                &mut Work(usize::MAX),
-                |_, before, after, _| {
-                    compare(before, after);
+                &mut Work::new(usize::MAX),
+                |_, before, after, _, _| {
+                    compare(before, &after.iter().copied().collect::<String>());
                     Ok(())
                 },
             )
@@ -254,7 +265,7 @@ mod tests {
                 .iter()
                 .map(|&cp| scalar(cp))
                 .collect();
-            compare(&input, &nfc(&input, &mut Work(usize::MAX)).unwrap());
+            compare(&input, &nfc(&input, &mut Work::new(usize::MAX)).unwrap());
         }
 
         let hangul = (0x1100..=0x1112)
@@ -271,7 +282,7 @@ mod tests {
             .chain(hangul)
         {
             let input: String = [scalar(a), scalar(b)].into_iter().collect();
-            let normalized = nfc(&input, &mut Work(usize::MAX)).unwrap();
+            let normalized = nfc(&input, &mut Work::new(usize::MAX)).unwrap();
             compare(&input, &normalized);
             pairs += 1;
         }
@@ -307,7 +318,7 @@ mod tests {
             let [c1, c2, c3, c4, c5] = &cols;
             for (input, expected) in [(c1, c2), (c2, c2), (c3, c2), (c4, c4), (c5, c4)] {
                 assert_eq!(
-                    &nfc(input, &mut Work(usize::MAX)).unwrap(),
+                    &nfc(input, &mut Work::new(usize::MAX)).unwrap(),
                     expected,
                     "{row}"
                 );

@@ -14,7 +14,7 @@ fn twitter_text_url_vectors() {
     for row in input.lines() {
         let (draft, expected) = row.split_once('\t').unwrap();
         let draft = decode(draft);
-        let urls = url::extract(&draft, &mut Work(8_388_608)).unwrap();
+        let urls = url::extract(&draft, &mut Work::new(8_388_608)).unwrap();
         let actual: Vec<_> = urls.iter().map(|url| &draft[url.source.clone()]).collect();
         let expected: Vec<_> = expected
             .split(',')

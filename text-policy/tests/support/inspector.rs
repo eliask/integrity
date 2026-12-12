@@ -32,6 +32,7 @@ pub enum Json {
     Array(Vec<Self>),
     String(String),
     Number(usize),
+    Bool(bool),
     Null,
 }
 
@@ -126,6 +127,14 @@ impl Parser<'_> {
                 Json::Array(array)
             }
             Some(b'"') => Json::String(self.string()),
+            Some(b't') => {
+                assert!(self.take(b"true"));
+                Json::Bool(true)
+            }
+            Some(b'f') => {
+                assert!(self.take(b"false"));
+                Json::Bool(false)
+            }
             Some(b'n') => {
                 assert!(self.take(b"null"));
                 Json::Null

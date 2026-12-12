@@ -1,126 +1,148 @@
 use crate::{Error, Work, grapheme, push};
 
-use super::{ruby_blank, ruby_edge};
+use super::ruby_strip_edge;
 
 pub(super) const MAX: usize = 500;
 const URL_WEIGHT: usize = 23;
 
 #[derive(Default)]
-struct Count {
+pub(super) struct Count {
     graphemes: grapheme::Boundaries,
-    total: usize,
+    pub(super) total: usize,
     trimmed_total: usize,
-    fitting: Option<usize>,
+    pub(super) cap: usize,
 }
 
 impl Count {
-    fn scalar(&mut self, c: char, start: Option<usize>) {
+    fn scalar(&mut self, c: char, start: usize) {
         if self.graphemes.starts_cluster(c) {
             if self.trimmed_total <= MAX {
-                self.fitting = start;
+                self.cap = start;
             }
             self.total += 1;
         }
         // Whitespace at a cut becomes trailing whitespace and is stripped.
-        if !ruby_edge(c) {
+        if !ruby_strip_edge(c) {
             self.trimmed_total = self.total;
         }
     }
 }
 
-pub(super) fn warning(text: &str) -> (usize, Option<usize>) {
-    let leading = text.trim_start_matches(ruby_edge);
-    let offset = text.len() - leading.len();
-    let trimmed = leading.trim_end_matches(ruby_edge);
+fn plain(text: &str, offset: usize, mut measured: impl FnMut(usize)) -> Count {
     let mut count = Count::default();
-    for (pos, c) in trimmed.char_indices() {
-        count.scalar(c, Some(offset + pos));
+    for (pos, scalar) in text.char_indices() {
+        count.scalar(scalar, offset + pos);
+        measured(count.trimmed_total);
     }
-    (count.total, count.fitting)
+    count
 }
 
-pub(super) fn measure(
+pub(super) fn warning(text: &str, work: &mut Work) -> (usize, usize) {
+    let (text, offset) = prepare_contents(text);
+    let count = plain(text, offset, |total| {
+        if total > MAX {
+            work.exceed(crate::Length::MastodonWeighted, MAX);
+        }
+    });
+    (count.total, count.cap)
+}
+
+pub(super) fn count(
     body: &str,
     warning: &str,
     quote: bool,
     work: &mut Work,
-) -> Result<(usize, Option<usize>), Error> {
-    let full = count(body, warning, quote, work)?;
-    if full.total <= MAX || ruby_blank(body) {
-        return Ok((full.total, None));
+    mut measured: impl FnMut(usize, &mut Work),
+) -> Result<Count, Error> {
+    // Cover the bounded field passes before inspecting either field. Entity
+    // extraction charges separately for its lookahead.
+    work.read(body.len())?;
+    work.read(warning.len())?;
+    let (body, warning, promoted) = preprocess_attributes(body, warning, quote);
+    if promoted {
+        work.read(body.len())?;
     }
+    let (body, offset) = prepare_contents(body);
+    let (warning, _) = prepare_contents(warning);
+    let mut count = countable_length(body, offset, warning, work, &mut measured)?;
+    if promoted {
+        count.cap = 0;
+    }
+    Ok(count)
+}
 
-    // A cut can expose a shorter valid URL or change which field is counted as the body.
-    // Start at the counted boundary, then recheck cuts against the same rule.
-    let leading_blank = body.len() - body.trim_start_matches(char::is_whitespace).len();
-    let mut end = full.fitting.unwrap_or(leading_blank).max(leading_blank);
-    loop {
-        let prefix = body.get(..end).ok_or(Error::Internal)?;
-        work.charge(prefix.len())?;
-        if count(prefix, warning, quote, work)?.total <= MAX {
-            return Ok((full.total, Some(end)));
-        }
-        if end <= leading_blank {
-            return Ok((full.total, None));
-        }
-        let (previous, _) = prefix.char_indices().next_back().ok_or(Error::Internal)?;
-        end = previous;
+fn preprocess_attributes<'a>(
+    body: &'a str,
+    warning: &'a str,
+    quote: bool,
+) -> (&'a str, &'a str, bool) {
+    if !quote
+        && !warning.is_empty()
+        && body.chars().all(char::is_whitespace)
+        && warning.chars().any(|c| !c.is_whitespace())
+    {
+        (warning, "", true)
+    } else {
+        (body, warning, false)
     }
 }
 
-fn count(body: &str, warning: &str, quote: bool, work: &mut Work) -> Result<Count, Error> {
-    work.charge(warning.len())?;
-    let (body, warning) = if !quote && ruby_blank(body) && !ruby_blank(warning) {
-        (warning, "")
-    } else {
-        (body, warning)
-    };
-    let mut count = Count::default();
-    for c in warning.trim_matches(ruby_edge).chars() {
-        count.scalar(c, None);
-    }
-    let leading = body.trim_start_matches(ruby_edge);
-    let offset = body.len() - leading.len();
-    let text = leading.trim_end_matches(ruby_edge);
-    if ruby_blank(text) {
+fn prepare_contents(text: &str) -> (&str, usize) {
+    let leading = text.trim_start_matches(ruby_strip_edge);
+    let offset = text.len() - leading.len();
+    (leading.trim_end_matches(ruby_strip_edge), offset)
+}
+
+fn countable_length(
+    text: &str,
+    offset: usize,
+    warning: &str,
+    work: &mut Work,
+    measured: &mut impl FnMut(usize, &mut Work),
+) -> Result<Count, Error> {
+    // Promotion is settled, so the warning's ordinary count is a lower bound.
+    let mut count = plain(warning, 0, |total| measured(total, work));
+    count.cap = 0;
+    if text.chars().all(char::is_whitespace) {
         return Ok(count);
     }
-
-    let mut chars = text.char_indices().peekable();
+    let mut chars = text.char_indices();
     let mut previous = None;
     let mut unspaced_prefix = false;
     while let Some((pos, c)) = chars.next() {
         let tail = text.get(pos..).ok_or(Error::Internal)?;
-        let at = offset + pos;
         if matches!(c, 'h' | 'H')
             && (previous.is_none_or(url_boundary) || unspaced_prefix)
             && let Some(size) = url(tail, work)?
         {
             for _ in 0..URL_WEIGHT {
-                count.scalar('x', Some(at));
+                count.scalar('x', offset + pos);
             }
-            while let Some((_, c)) = chars.next_if(|&(next, _)| next < pos + size) {
-                previous = Some(c);
+            while chars.offset() < pos + size {
+                previous = chars.next().map(|(_, c)| c);
             }
             unspaced_prefix = false;
         } else if c == '@'
             && previous.is_none_or(mention_boundary)
             && let Some((local_end, end)) = mention(tail, work)?
         {
-            count.scalar('@', Some(at));
-            while let Some((next, c)) = chars.next_if(|&(next, _)| next < pos + end) {
+            count.scalar('@', offset + pos);
+            while chars.offset() < pos + end {
+                let (next, c) = chars.next().ok_or(Error::Internal)?;
                 if next < pos + local_end {
-                    count.scalar(c, Some(offset + next));
+                    count.scalar(c, offset + next);
+                    measured(count.total, work);
                 }
                 previous = Some(c);
             }
             unspaced_prefix = false;
         } else {
-            count.scalar(c, Some(at));
+            count.scalar(c, offset + pos);
             unspaced_prefix =
                 unspaced_script(c) && (unspaced_prefix || previous.is_none_or(url_boundary));
             previous = Some(c);
         }
+        measured(count.trimmed_total, work);
     }
     Ok(count)
 }
@@ -149,13 +171,15 @@ fn labels(
     text: &str,
     char_in_label: impl Fn(char) -> bool,
     work: &mut Work,
-) -> Result<usize, Error> {
-    let mut endpoint = 0;
+) -> Result<(usize, usize), Error> {
+    let mut endpoint = (0, 0);
     let mut chars = text.char_indices();
+    let mut scalars = 0;
     while let Some((pos, c)) = work.next_char_index(&mut chars)? {
+        scalars += 1;
         if char_in_label(c) {
-            endpoint = pos + c.len_utf8();
-        } else if !matches!(c, '.' | '-') {
+            endpoint = (pos + c.len_utf8(), scalars);
+        } else if pos == 0 || !matches!(c, '.' | '-') {
             break;
         }
     }
@@ -166,22 +190,20 @@ fn mention(text: &str, work: &mut Work) -> Result<Option<(usize, usize)>, Error>
     let local = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let host = |c: char| word(c) || matches!(c, '۽' | '۾' | '་');
     let after_at = text.strip_prefix('@').ok_or(Error::Internal)?;
-    if !after_at.starts_with(local) {
+    let (local_size, _) = labels(after_at, local, work)?;
+    if local_size == 0 {
         return Ok(None);
     }
-    let end = 1 + labels(after_at, local, work)?;
+    let end = 1 + local_size;
     let Some(domain) = text.get(end..).and_then(|tail| tail.strip_prefix('@')) else {
         return Ok(None);
     };
-    if !domain.starts_with(host) {
+    let (span, scalars) = labels(domain, host, work)?;
+    if span == 0 {
         return Ok(None);
     }
-    let span = labels(domain, host, work)?;
     let tail = domain.get(span..).ok_or(Error::Internal)?;
-    if domain.get(..span).ok_or(Error::Internal)?.chars().count() > 253
-        || tail.starts_with(['@', '＠'])
-        || tail.starts_with("://")
-    {
+    if scalars > 253 || tail.starts_with(['@', '＠']) || tail.starts_with("://") {
         return Ok(None);
     }
     Ok(Some((end, end + 1 + span)))
@@ -198,6 +220,12 @@ fn url(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
     let after = text.get(scheme.len()..).ok_or(Error::Internal)?;
     let mut host_end = 0;
     let mut host_scalars = 0;
+    let mut label_start = 0;
+    let mut labels = 1;
+    let mut invalid = false;
+    let mut starts_with_dash = false;
+    let mut last = '-';
+    let mut before_dot = None;
     let mut chars = after.char_indices();
     while let Some((pos, c)) = work.next_char_index(&mut chars)? {
         if !c.is_alphanumeric() && !matches!(c, '-' | '.' | '。' | '\u{0300}'..='\u{036F}') {
@@ -208,41 +236,59 @@ fn url(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
         if host_scalars > 254 {
             return Ok(None);
         }
+        if matches!(c, '.' | '。') {
+            invalid |= pos == label_start || starts_with_dash || last == '-';
+            before_dot = Some((pos, label_start, labels, invalid));
+            label_start = host_end;
+            labels += 1;
+        } else if pos == label_start {
+            starts_with_dash = c == '-';
+        }
+        last = c;
     }
-    let raw = after.get(..host_end).ok_or(Error::Internal)?;
-    let host = raw.strip_suffix(['.', '。']).unwrap_or(raw);
-    let Some((_, suffix)) = host.rsplit_once(['.', '。']) else {
-        return Ok(None);
+    let (host_end, suffix_start, labels, invalid) = if label_start == host_end {
+        let Some(host) = before_dot else {
+            return Ok(None);
+        };
+        host
+    } else {
+        (
+            host_end,
+            label_start,
+            labels,
+            invalid || starts_with_dash || last == '-',
+        )
     };
-    if host.split(['.', '。']).count() > 5
-        || host
-            .split(['.', '。'])
-            .any(|label| label.is_empty() || label.starts_with('-') || label.ends_with('-'))
-        || !super::super::x::known_suffix(suffix, work)?
+    if suffix_start == 0
+        || labels > 5
+        || invalid
+        || !super::super::x::known_suffix(
+            after.get(suffix_start..host_end).ok_or(Error::Internal)?,
+            work,
+        )?
     {
         return Ok(None);
     }
-    let after_host = after.get(host.len()..).ok_or(Error::Internal)?;
+    let after_host = after.get(host_end..).ok_or(Error::Internal)?;
     let mut rest = after_host
         .strip_prefix(['.', '。'])
         .filter(|text| text.starts_with(['/', '?', '#']))
         .unwrap_or(after_host);
     if let Some(port) = rest.strip_prefix(':') {
         let mut size = 0;
+        let mut value = Some(0_u16);
         while size < port.len() {
-            work.charge(1)?;
+            work.read(1)?;
             let &c = port.as_bytes().get(size).ok_or(Error::Internal)?;
             if !c.is_ascii_digit() {
                 break;
             }
+            value =
+                value.and_then(|number| number.checked_mul(10)?.checked_add(u16::from(c - b'0')));
             size += 1;
         }
         if size != 0 {
-            if port
-                .get(..size)
-                .and_then(|s| s.parse::<u16>().ok())
-                .is_none_or(|n| n == 0)
-            {
+            if value.is_none_or(|number| number == 0) {
                 return Ok(None);
             }
             rest = port.get(size..).ok_or(Error::Internal)?;
@@ -271,6 +317,6 @@ fn url(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
         }
     }
     let selected = text.get(..end).ok_or(Error::Internal)?;
-    work.charge(selected.len())?;
+    work.read(selected.len())?;
     Ok((selected.chars().count() <= 4_096).then_some(end))
 }

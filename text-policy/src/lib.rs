@@ -303,8 +303,31 @@ impl Kind {
     }
 }
 
+/// The original text a finding or repair is relative to.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum SourceText {
+    #[default]
+    Input,
+    MastodonWarning,
+    /// Zero-based index in the submitted tag list.
+    YouTubeTag(usize),
+}
+
+impl fmt::Display for SourceText {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input => out.write_str("source"),
+            Self::MastodonWarning => out.write_str("content warning"),
+            Self::YouTubeTag(index) => write!(out, "YouTube tag {}", index.saturating_add(1)),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Finding {
+    pub text: SourceText,
+    /// Half-open byte range in `text`.
     pub source: Range<usize>,
     pub kind: Kind,
     /// The matching rule, or `None` for an inspection fact.
@@ -327,16 +350,29 @@ pub struct Report<'a> {
     pub input: &'a [u8],
     pub scan: Scan,
     pub unicode_version: &'static str,
+    malformed_source: Option<Range<usize>>,
+    work_remaining: usize,
+}
+
+impl Report<'_> {
+    /// Byte range of the first malformed UTF-8 sequence, independent of the findings cap.
+    pub fn malformed_source(&self) -> Option<&Range<usize>> {
+        self.malformed_source.as_ref()
+    }
+
+    /// Work units left after inspection, available for processing the report.
+    pub fn work_remaining(&self) -> usize {
+        self.work_remaining
+    }
 }
 
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
     Exhausted(Resource),
-    FacetsRequireBluesky,
-    WarningRequiresMastodon,
-    TagRangesRequireYouTube,
+    ContextMismatch { required: &'static str },
     InvalidTagRanges,
+    InvalidMastodonWarning,
     Internal,
 }
 
@@ -344,14 +380,14 @@ impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Exhausted(limit) => write!(out, "incomplete ({limit} budget exhausted)"),
-            Self::FacetsRequireBluesky => out.write_str("facet ranges require the Bluesky preset"),
-            Self::WarningRequiresMastodon => out
-                .write_str("content warning and quote options require the Mastodon status preset"),
-            Self::TagRangesRequireYouTube => {
-                out.write_str("tag ranges require the YouTube tags preset")
+            Self::ContextMismatch { required } => {
+                write!(out, "this context requires the {required} preset")
             }
             Self::InvalidTagRanges => {
                 out.write_str("tag ranges must partition the draft at UTF-8 boundaries")
+            }
+            Self::InvalidMastodonWarning => {
+                out.write_str("the Mastodon content warning requires UTF-8 text")
             }
             Self::Internal => out.write_str("internal text processing failure"),
         }
@@ -362,7 +398,7 @@ impl std::error::Error for Error {}
 
 /// Inspect input without changing its bytes or applying a destination rule.
 pub fn inspect(input: &[u8], budget: Budget) -> Result<Report<'_>, Error> {
-    let mut work = Work(budget.work);
+    let mut work = Work::new(budget.work);
     let mut findings = scan::Findings::new(budget.findings);
     let mut meter = profile::Meter::default();
     let (mut scan, _) = scan::source(
@@ -373,11 +409,13 @@ pub fn inspect(input: &[u8], budget: Budget) -> Result<Report<'_>, Error> {
         &mut meter,
         None,
     )?;
-    findings.finish(&mut scan)?;
+    findings.finish(&mut scan);
     Ok(Report {
         input,
         scan,
         unicode_version: UNICODE_VERSION,
+        malformed_source: work.refusal_source,
+        work_remaining: work.remaining,
     })
 }
 
@@ -385,7 +423,7 @@ pub fn inspect(input: &[u8], budget: Budget) -> Result<Report<'_>, Error> {
 pub fn measure(input: &str, budget: Budget) -> Result<Counts, Error> {
     require(input.len(), budget.input_bytes, Resource::InputBytes)?;
     let mut meter = profile::Meter::default();
-    meter.run(input, &mut Work(budget.work))?;
+    meter.run(input, &mut Work::new(budget.work))?;
     Ok(meter.counts)
 }
 
@@ -413,12 +451,95 @@ pub fn escape(input: &[u8]) -> impl fmt::Display + '_ {
     Escaped(input)
 }
 
-struct Work(usize);
+struct Work {
+    remaining: usize,
+    decision: Option<Verdict>,
+    refusal_source: Option<Range<usize>>,
+    repair_conflict_sources: Vec<Range<usize>>,
+    exceeded: Option<(Length, usize)>,
+    #[cfg(debug_assertions)]
+    initial: usize,
+    #[cfg(debug_assertions)]
+    decided_at: Option<usize>,
+    #[cfg(debug_assertions)]
+    // Source bytes and entries pulled from input or intermediate iterators.
+    reads: usize,
+    #[cfg(debug_assertions)]
+    // Largest materialized UTF-8 repair buffer, measured in used bytes.
+    peak_scratch_bytes: usize,
+}
 
 impl Work {
+    fn new(work: usize) -> Self {
+        Self {
+            remaining: work,
+            decision: None,
+            refusal_source: None,
+            repair_conflict_sources: Vec::new(),
+            exceeded: None,
+            #[cfg(debug_assertions)]
+            initial: work,
+            #[cfg(debug_assertions)]
+            decided_at: None,
+            #[cfg(debug_assertions)]
+            reads: 0,
+            #[cfg(debug_assertions)]
+            peak_scratch_bytes: 0,
+        }
+    }
+
+    fn decide(&mut self, verdict: Verdict) -> bool {
+        if self.decision.is_some() {
+            return false;
+        }
+        self.decision = Some(verdict);
+        #[cfg(debug_assertions)]
+        {
+            self.decided_at = Some(self.initial - self.remaining);
+        }
+        true
+    }
+
+    fn refuse(&mut self, refusal: Refusal) -> bool {
+        self.decide(Verdict::Refuse(refusal))
+    }
+
+    fn exceed(&mut self, length: Length, max: usize) {
+        if self.refuse(Refusal::Limits) {
+            self.exceeded = Some((length, max));
+        }
+    }
+
+    fn read(&mut self, units: usize) -> Result<(), Error> {
+        self.charge(units)?;
+        self.record_reads(units);
+        Ok(())
+    }
+
+    fn record_reads(&mut self, _units: usize) {
+        #[cfg(debug_assertions)]
+        {
+            self.reads = self.reads.saturating_add(_units);
+            debug_assert!(self.reads <= Self::read_bound(self.initial - self.remaining));
+        }
+    }
+
+    fn record_scratch_bytes(&mut self, _bytes: usize) {
+        #[cfg(debug_assertions)]
+        {
+            self.peak_scratch_bytes = self.peak_scratch_bytes.max(_bytes);
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn read_bound(charged: usize) -> usize {
+        // A step can inspect two UTF-8 scalars. Allow fixed-size probes at a cutoff.
+        charged.saturating_mul(8).saturating_add(8)
+    }
+
     fn charge(&mut self, steps: usize) -> Result<(), Error> {
-        self.0 = self
-            .0
+        self.remaining = self
+            .remaining
             .checked_sub(steps)
             .ok_or(Error::Exhausted(Resource::Work))?;
         Ok(())
@@ -432,7 +553,22 @@ impl Work {
             return Ok(None);
         }
         self.charge(1)?;
-        Ok(chars.next())
+        let next = chars.next();
+        self.record_reads(next.map_or(0, |(_, scalar)| scalar.len_utf8()));
+        Ok(next)
+    }
+
+    fn next_entry<'a, T>(
+        &mut self,
+        entries: &mut std::slice::Iter<'a, T>,
+    ) -> Result<Option<&'a T>, Error> {
+        if entries.as_slice().is_empty() {
+            return Ok(None);
+        }
+        self.charge(1)?;
+        let next = entries.next();
+        self.record_reads(usize::from(next.is_some()));
+        Ok(next)
     }
 }
 
@@ -440,7 +576,7 @@ impl Work {
 #[test]
 fn exhausted_work_leaves_the_next_scalar_unread() {
     let mut chars = "\ré".char_indices();
-    let mut work = Work(1);
+    let mut work = Work::new(1);
     assert!(matches!(
         work.next_char_index(&mut chars),
         Ok(Some((0, '\r')))
@@ -472,11 +608,12 @@ fn append(output: &mut String, text: &str, work: &mut Work, limit: usize) -> Res
         limit,
         Resource::OutputBytes,
     )?;
-    work.charge(text.len())?;
+    work.read(text.len())?;
     output
         .try_reserve(text.len())
         .map_err(|_| Error::Internal)?;
     output.push_str(text);
+    work.record_scratch_bytes(output.len());
     Ok(())
 }
 

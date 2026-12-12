@@ -16,32 +16,34 @@ pub(super) fn check(bytes: &[u8], cap: usize) -> Check {
         for (i, c) in chunk.valid().char_indices() {
             let at = base + i;
             if let Some((rule, message)) = effect(c, bytes.get(at..).unwrap_or_default()) {
-                if check.status != Status::Invalid {
-                    check.status = Status::Attention;
-                }
-                check.push(Finding::new(
-                    rule,
-                    Stage::Terminal,
-                    Some(at..at + c.len_utf8()),
-                    message,
-                ));
+                let status = if check.status == Status::Invalid {
+                    Status::Invalid
+                } else {
+                    Status::Attention
+                };
+                check.push(
+                    Finding::new(rule, Stage::Terminal, Some(at..at + c.len_utf8()), message),
+                    status,
+                );
             }
         }
         let start = base + chunk.valid().len();
         for (i, &b) in chunk.invalid().iter().enumerate() {
             if b == 0x9B {
                 check.push(Finding::new("raw_csi_byte", Stage::Terminal, Some(start + i..start + i + 1),
-                    "A parser in 8-bit terminal control mode can treat byte 9B as CSI (control sequence introducer)."));
+                    "A parser in 8-bit terminal control mode can treat byte 9B as CSI (control sequence introducer)."), check.status);
             }
         }
         if !chunk.invalid().is_empty() {
-            check.status = Status::Invalid;
-            check.push(Finding::new(
-                "malformed_utf8",
-                Stage::Terminal,
-                Some(start..start + chunk.invalid().len()),
-                "These bytes are malformed UTF-8.",
-            ));
+            check.push(
+                Finding::new(
+                    "malformed_utf8",
+                    Stage::Terminal,
+                    Some(start..start + chunk.invalid().len()),
+                    "These bytes are malformed UTF-8.",
+                ),
+                Status::Invalid,
+            );
         }
         base = start + chunk.invalid().len();
     }

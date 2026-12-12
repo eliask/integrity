@@ -1,16 +1,18 @@
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
-use crate::{Counts, Error, Kind, Rule, Work, push, scan};
+use crate::{Counts, Error, Kind, Resource, Rule, SourceText, Work, grapheme, push, scan};
 
 use super::{
-    Assurance, FacetIssue, Length, LimitExceeded, Preset, ProfileInput, ProfileResult, Refusal,
-    Unit, rewrite, x,
+    Boundary, DestinationAssurance, FacetIssue, Length, LimitExceeded, OutputContext, Preset,
+    ProfileResult, Refusal, Unit, rewrite, x,
 };
 
 mod mastodon;
 
 const YOUTUBE_TAG_LIMIT: usize = 500;
 const DISCOURSE_BODY_MAX: usize = 32_000;
+const TELEGRAM_BYTES_MAX: usize = 32_768;
+const NONBLANK_REQUIRED: &str = "this field requires nonblank text";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Destination {
@@ -32,6 +34,132 @@ pub(super) enum Destination {
     HnTitle,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CutBoundary {
+    Scalar,
+    Grapheme,
+    Url,
+    Tag,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Trim {
+    edge: bool,
+    nonblank: bool,
+}
+
+impl Trim {
+    fn edge(edge: bool) -> Self {
+        Self {
+            edge,
+            nonblank: !edge,
+        }
+    }
+}
+
+type TrimFn = fn(char) -> Trim;
+
+pub(super) fn cutoff_rules(destination: Option<Destination>) -> (CutBoundary, Option<TrimFn>) {
+    use CutBoundary::{Grapheme, Scalar, Tag, Url};
+    match destination {
+        Some(Destination::X) => (Url, None),
+        Some(Destination::Bluesky) => (Grapheme, None),
+        Some(Destination::Mastodon | Destination::MastodonWarning) => {
+            (Grapheme, Some(|c| Trim::edge(ruby_strip_edge(c))))
+        }
+        Some(Destination::DiscourseBody(_)) => (Scalar, Some(discourse_trim)),
+        Some(Destination::ZulipMessage | Destination::ZulipTopic) => (Scalar, Some(python_trim)),
+        Some(Destination::Telegram(true)) => (Scalar, Some(telegram_trim::<true>)),
+        Some(Destination::Telegram(false)) => (Scalar, Some(telegram_trim::<false>)),
+        Some(Destination::YouTubeTags) => (Tag, None),
+        Some(
+            Destination::Counts
+            | Destination::Minimum(_)
+            | Destination::WikiTitle
+            | Destination::VideoTitle
+            | Destination::VideoDescription
+            | Destination::IssueTitle
+            | Destination::HnTitle,
+        )
+        | None => (Scalar, None),
+    }
+}
+
+pub(super) fn cutoff(
+    destination: Option<Destination>,
+    output: &str,
+    spans: &[Range<usize>],
+    status: (Option<&str>, bool),
+    limit: &LimitExceeded,
+    work: &mut Work,
+) -> Result<Option<usize>, Error> {
+    let cap = limit.last_boundary;
+    if cap == 0 {
+        return Ok(None);
+    }
+    let (boundary, trim) = cutoff_rules(destination);
+    let graphemes = boundary == CutBoundary::Grapheme || limit.length == Length::Unit(Graphemes);
+    let recount = limit.length == Length::XWeighted
+        || (limit.length == Length::MastodonWeighted
+            && matches!(destination, Some(Destination::Mastodon)));
+    let spans = match boundary {
+        CutBoundary::Url | CutBoundary::Tag => spans,
+        _ => &[],
+    };
+    let mut end = cap;
+    let mut earlier = Vec::new();
+    // The meter's grapheme cap is already aligned unless we move it to a span edge.
+    if (graphemes && limit.length != Length::Unit(Graphemes)) || !spans.is_empty() || recount {
+        let mut spans = spans.iter();
+        let mut span = work.next_entry(&mut spans)?;
+        let mut clusters = grapheme::Boundaries::default();
+        let mut chars = output.char_indices();
+        end = 0;
+        // Inspect the scalar at the cap too: its cluster can start before the cap.
+        while chars.offset() <= cap {
+            let next = work.next_char_index(&mut chars)?;
+            let pos = next.map_or(output.len(), |(pos, _)| pos);
+            while span.is_some_and(|span| span.end <= pos) {
+                span = work.next_entry(&mut spans)?;
+            }
+            if (!graphemes || next.is_none_or(|(_, scalar)| clusters.starts_cluster(scalar)))
+                && span.is_none_or(|span| pos <= span.start)
+            {
+                if recount && end != 0 {
+                    work.charge(1)?;
+                    push(&mut earlier, end)?;
+                }
+                end = pos;
+            }
+            if next.is_none() {
+                break;
+            }
+        }
+    }
+    while end != 0 {
+        let prefix = output.get(..end).ok_or(Error::Internal)?;
+        if !prefix_is_nonempty(trim, prefix, work)? {
+            break;
+        }
+        // Removing the tail can change URL and emoji matches and Mastodon's
+        // mention substitutions. Verify the count in the prefix itself.
+        let measured = match (destination, limit.length) {
+            (Some(Destination::X), Length::XWeighted) => x::weight(prefix, work)?,
+            (Some(Destination::Mastodon), Length::MastodonWeighted) => {
+                let (warning, quote) = status;
+                mastodon::count(prefix, warning.unwrap_or_default(), quote, work, |_, _| {})?.total
+            }
+            _ => return Ok(Some(end)),
+        };
+        if (1..=limit.max).contains(&measured) {
+            return Ok(Some(end));
+        }
+        work.charge(1)?;
+        end = earlier.pop().unwrap_or_default();
+    }
+    Ok(None)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Definition {
     pub(super) info: Preset,
@@ -50,7 +178,7 @@ macro_rules! preset {
         Definition {
             info: Preset {
                 id: $field,
-                assurance: Assurance::$assurance,
+                destination_assurance: DestinationAssurance::$assurance,
             },
             alias: $alias,
             destination: $destination,
@@ -148,14 +276,14 @@ pub(super) const ALL: &[Definition] = &[
         "telegram-message",
         AuthoritativeApi,
         Destination::Telegram(true),
-        limits[(Bytes, 32_768)]
+        limits[(Bytes, TELEGRAM_BYTES_MAX)]
     ),
     preset!(
         "telegram-caption@2026-12",
         "telegram-caption",
         AuthoritativeApi,
         Destination::Telegram(false),
-        limits[(Bytes, 32_768)]
+        limits[(Bytes, TELEGRAM_BYTES_MAX)]
     ),
     preset!(
         "youtube-title@2026-12",
@@ -305,81 +433,21 @@ pub(super) fn latest(definitions: &[Definition]) -> impl Iterator<Item = (&'stat
 
 pub(super) fn check(
     destination: Destination,
-    original: &str,
     text: &str,
-    input: ProfileInput<'_>,
     counts: Counts,
     maps: &[Vec<rewrite::Change>],
     findings: &mut scan::Findings,
     result: &mut ProfileResult<'_>,
+    cut_spans: &mut Vec<Range<usize>>,
     work: &mut Work,
-) -> Result<Option<Refusal>, Error> {
-    let changed = !result.repairs.is_empty();
-    let mut tag_ranges = Vec::new();
-    let mut input = input;
-    match destination {
-        Destination::X => return check_x(text, maps, findings, result, work),
-        Destination::Bluesky => {
-            if let Some(ranges) = input.facets {
-                let refusal = check_facets(original, ranges, work)?;
-                result.bluesky_facet_count = Some(ranges.len());
-                if !changed || refusal.is_some() {
-                    return Ok(refusal);
-                }
-                for range in ranges {
-                    work.charge(1)?;
-                    match rewrite::candidate_range(range.clone(), maps, work)? {
-                        Some(mapped) if !mapped.is_empty() => {}
-                        Some(_) => {
-                            return Ok(Some(refused(
-                                "a repair removed the Bluesky facet text",
-                                range.clone(),
-                            )));
-                        }
-                        None => {
-                            return Ok(Some(refused(
-                                "a repair crosses a Bluesky facet boundary",
-                                range.clone(),
-                            )));
-                        }
-                    }
-                }
-            }
-            return Ok(None);
-        }
-        Destination::YouTubeTags if changed => {
-            if let Some(ranges) = input.tags {
-                let mut end = 0;
-                for range in ranges {
-                    work.charge(1)?;
-                    if range.start != end || original.get(range.clone()).is_none() {
-                        return Err(Error::InvalidTagRanges);
-                    }
-                    end = range.end;
-                    let Some(mapped) = rewrite::candidate_range(range.clone(), maps, work)? else {
-                        return Ok(Some(refused(
-                            "a repair crosses a YouTube tag boundary",
-                            range.clone(),
-                        )));
-                    };
-                    push(&mut tag_ranges, mapped)?;
-                }
-                if end != original.len() {
-                    return Err(Error::InvalidTagRanges);
-                }
-                input.tags = Some(&tag_ranges);
-            }
-        }
-        _ => {}
+) -> Result<(), Error> {
+    if matches!(destination, Destination::X) {
+        return check_x(text, maps, findings, result, cut_spans, work);
     }
-    let failure = check_text(destination, text, input, counts, result, work)?;
-    if changed && let Some(Refusal::DestinationText { reason, source }) = failure {
-        return Ok(Some(refused(
-            reason,
-            rewrite::original_span(source, maps, work)?,
-        )));
+    if let Some(failure) = check_text(destination, text, counts, result, work)? {
+        failure.decide(maps, work)?;
     }
-    Ok(failure)
+    Ok(())
 }
 
 fn check_x(
@@ -387,56 +455,92 @@ fn check_x(
     maps: &[Vec<rewrite::Change>],
     findings: &mut scan::Findings,
     result: &mut ProfileResult<'_>,
+    cut_spans: &mut Vec<Range<usize>>,
     work: &mut Work,
-) -> Result<Option<Refusal>, Error> {
-    let weighted = x::measure(text, work)?;
-    result.x_weighted_length = Some(weighted.total);
-    excess(
-        result,
-        Length::XWeighted,
-        weighted.total,
-        x::MAX,
-        Some(weighted.boundary),
+) -> Result<(), Error> {
+    let length = Length::XWeighted;
+    result.boundaries.fill(Boundary::Unavailable);
+    let (weighted, cap) = x::measure(
+        text,
         work,
+        |span, scalar, work| {
+            let deciding = work.refuse(Refusal::InvalidXCharacter { scalar });
+            let source = rewrite::original_span(span, maps, work)?;
+            if deciding {
+                work.refusal_source = Some(source.clone());
+            }
+            findings.add(source, Kind::XInvalidCharacter { scalar }, None, work)
+        },
+        !result.exceeded_limits.is_empty(),
+        cut_spans,
     )?;
-    if let Some((span, scalar)) = weighted.invalid {
-        let source = rewrite::original_span(span, maps, work)?;
-        findings.record(source.clone(), Kind::XInvalidCharacter { scalar }, None)?;
-        Ok(Some(Refusal::InvalidXCharacter { scalar, source }))
-    } else {
-        Ok((weighted.total == 0).then_some(Refusal::EmptyXPost))
+    result.boundaries.fill(Boundary::Fits);
+    result.findings_complete = true;
+    result.destination_length = Some((length, weighted));
+    excess(result, length, weighted, x::MAX, cap)?;
+    if weighted == 0 {
+        work.refuse(Refusal::EmptyXPost);
     }
+    Ok(())
 }
 
-fn check_facets(
+pub(super) fn adjust_facets<'a>(
+    ranges: &'a [Range<usize>],
+    maps: &[Vec<rewrite::Change>],
+    work: &mut Work,
+) -> Result<Option<OutputContext<'a>>, Error> {
+    let ranges = if maps.iter().all(Vec::is_empty) {
+        Cow::Borrowed(ranges)
+    } else {
+        let mut adjusted = Vec::new();
+        let mut entries = ranges.iter();
+        while let Some(range) = work.next_entry(&mut entries)? {
+            let reason = match rewrite::candidate_range(range.clone(), maps, work)? {
+                Some(mapped) if !mapped.is_empty() => {
+                    push(&mut adjusted, mapped)?;
+                    continue;
+                }
+                Some(_) => "a repair removed the Bluesky facet text",
+                None => "a repair crosses a Bluesky facet boundary",
+            };
+            refused(reason, range.clone()).decide(&[], work)?;
+            return Ok(None);
+        }
+        Cow::Owned(adjusted)
+    };
+    Ok(Some(OutputContext::BlueskyFacets(ranges)))
+}
+
+pub(super) fn validate_facets(
     text: &str,
     ranges: &[Range<usize>],
     work: &mut Work,
-) -> Result<Option<Refusal>, Error> {
-    let refusal = |index, range: &Range<usize>, issue| {
-        Some(Refusal::BlueskyFacet {
-            index,
-            range: range.clone(),
-            issue,
-        })
-    };
+) -> Result<(), Error> {
     let mut sorted = Vec::new();
     let mut ranges = ranges.iter();
-    while !ranges.as_slice().is_empty() {
-        work.charge(1)?;
+    while let Some(range) = work.next_entry(&mut ranges)? {
         let index = sorted.len();
-        let range = ranges.next().ok_or(Error::Internal)?;
-        if range.is_empty() {
-            return Ok(refusal(index, range, FacetIssue::EmptyOrReversed));
-        }
-        if range.end > text.len() {
-            return Ok(refusal(index, range, FacetIssue::OutOfBounds));
-        }
-        if !text.is_char_boundary(range.start) || !text.is_char_boundary(range.end) {
-            return Ok(refusal(index, range, FacetIssue::SplitsScalar));
+        let issue = if range.is_empty() {
+            Some(FacetIssue::EmptyOrReversed)
+        } else if range.end > text.len() {
+            Some(FacetIssue::OutOfBounds)
+        } else {
+            // Each endpoint check inspects at most one byte.
+            work.record_reads(2);
+            (!text.is_char_boundary(range.start) || !text.is_char_boundary(range.end))
+                .then_some(FacetIssue::SplitsScalar)
+        };
+        if let Some(issue) = issue {
+            work.refuse(Refusal::BlueskyFacet {
+                index,
+                range: range.clone(),
+                issue,
+            });
+            return Ok(());
         }
         push(&mut sorted, (range, index))?;
     }
+    // Precharge sorting and one pass over the sorted entries.
     let passes = sorted.len().checked_ilog2().unwrap_or(0) + 1;
     work.charge(
         sorted
@@ -446,164 +550,184 @@ fn check_facets(
     sorted.sort_unstable_by_key(|(range, index)| (range.start, *index));
     let mut end = 0;
     for (range, index) in sorted {
+        work.record_reads(1);
         if range.start < end {
-            return Ok(refusal(index, range, FacetIssue::Overlap));
+            work.refuse(Refusal::BlueskyFacet {
+                index,
+                range: range.clone(),
+                issue: FacetIssue::Overlap,
+            });
+            break;
         }
         end = range.end;
     }
-    Ok(None)
+    Ok(())
 }
 
 fn check_text(
     rule: Destination,
     text: &str,
-    input: ProfileInput<'_>,
     counts: Counts,
     result: &mut ProfileResult<'_>,
     work: &mut Work,
-) -> Result<Option<Refusal>, Error> {
+) -> Result<Option<TextRefusal>, Error> {
     match rule {
         Destination::X | Destination::Bluesky | Destination::Counts => {
             return Ok(None);
         }
         Destination::Minimum(min) => {
-            return Ok(minimum(Length::Unit(Scalars), counts.scalars, min));
+            check_minimum(Length::Unit(Scalars), counts.scalars, min, work);
+            return Ok(None);
         }
-        _ => work.charge(text.len())?,
+        _ => work.read(text.len())?,
     }
     let failure = match rule {
-        Destination::Mastodon | Destination::MastodonWarning => {
-            let (total, boundary) = if matches!(rule, Destination::Mastodon) {
-                mastodon::measure(text, input.warning.unwrap_or_default(), input.quote, work)?
-            } else {
-                mastodon::warning(text)
-            };
+        Destination::MastodonWarning => {
+            let (total, cap) = mastodon::warning(text, work);
             let length = Length::MastodonWeighted;
             result.destination_length = Some((length, total));
-            excess(result, length, total, mastodon::MAX, boundary, work)?;
+            excess(result, length, total, mastodon::MAX, cap)?;
             None
         }
         Destination::DiscourseBody(min) => {
-            if ruby_blank(text) {
-                minimum(Length::Unit(Scalars), 0, min)
-            } else if counts.scalars > DISCOURSE_BODY_MAX {
-                None
+            let actual = if counts.scalars > DISCOURSE_BODY_MAX {
+                if text.chars().all(|c| !discourse_trim(c).nonblank) {
+                    0
+                } else {
+                    counts.scalars
+                }
             } else {
-                minimum(
-                    Length::Unit(Scalars),
-                    discourse_body_length(text, work)?,
-                    min,
-                )
-            }
+                discourse_body_length(text, work)?
+            };
+            check_minimum(Length::Unit(Scalars), actual, min, work);
+            None
         }
-        Destination::ZulipMessage => {
-            let body = text
-                .trim_end_matches(python_whitespace)
-                .trim_start_matches('\n');
-            let failure = body.find('\0').map(|pos| {
-                let pos = text.len() - text.trim_start_matches('\n').len() + pos;
-                refused("Zulip messages cannot contain U+0000", pos..pos + 1)
-            });
-            let total = scalar_limit(
-                body,
-                text.len() - text.trim_start_matches('\n').len(),
-                10_000,
-                result,
-                work,
-            )?;
-            failure.or_else(|| minimum(Length::Unit(Scalars), total, 1))
-        }
-        Destination::ZulipTopic => {
-            let topic = text.trim_matches(python_whitespace);
-            if matches!(topic, "general chat" | "(no topic)" | "") {
-                result.destination_length = Some((Length::Unit(Scalars), 0));
-                return Ok(None);
-            }
-            let start = text.len() - text.trim_start_matches(python_whitespace).len();
-            let failure = topic
-                .char_indices()
-                .find(|&(_, c)| {
-                    let cp = u32::from(c);
-                    c.is_control() || (0xFDD0..=0xFDEF).contains(&cp) || cp & 0xFFFF >= 0xFFFE
-                })
-                .map(|(pos, c)| {
-                    let pos = start + pos;
-                    refused(
-                        "Zulip topics cannot contain controls or Unicode noncharacters",
-                        pos..pos + c.len_utf8(),
-                    )
-                });
-            scalar_limit(topic, start, 60, result, work)?;
-            failure
+        Destination::ZulipMessage | Destination::ZulipTopic => {
+            check_zulip(text, matches!(rule, Destination::ZulipTopic), result, work)?
         }
         Destination::Telegram(message) => {
             let max = if message { 4_096 } else { 1_024 };
-            let (total, boundary) = telegram_length(text, max, message);
+            let (total, cap) = if message {
+                telegram_length::<true>(text, max, work)
+            } else {
+                telegram_length::<false>(text, max, work)
+            };
             result.destination_length = Some((Length::TelegramText, total));
-            excess(result, Length::TelegramText, total, max, boundary, work)?;
-            minimum(Length::TelegramText, total, usize::from(message))
-        }
-        Destination::YouTubeTags => {
-            let (total, boundary, refusal) = youtube_tags(text, input.tags, work)?;
-            result.destination_length = Some((Length::YouTubeTags, total));
-            excess(
-                result,
-                Length::YouTubeTags,
-                total,
-                YOUTUBE_TAG_LIMIT,
-                boundary,
-                work,
-            )?;
-            refusal
+            excess(result, Length::TelegramText, total, max, cap)?;
+            check_minimum(Length::TelegramText, total, usize::from(message), work);
+            None
         }
         Destination::WikiTitle => wiki_title(text),
         Destination::VideoTitle | Destination::VideoDescription => {
             let required = matches!(rule, Destination::VideoTitle);
-            character(
+            let failure = character(
                 text,
                 |c| matches!(c, '<' | '>'),
                 "YouTube video metadata cannot contain angle brackets",
-            )
-            .or_else(|| minimum(Length::Unit(Scalars), counts.scalars, usize::from(required)))
+            );
+            if failure.is_none() {
+                check_minimum(
+                    Length::Unit(Scalars),
+                    counts.scalars,
+                    usize::from(required),
+                    work,
+                );
+            }
+            failure
         }
-        Destination::IssueTitle => character(
-            text,
-            |c| matches!(c, '\r' | '\n'),
-            "GitHub issue titles must be on one line",
-        )
-        .or_else(|| blank(text)),
+        Destination::IssueTitle => {
+            let mut nonblank = false;
+            for (at, c) in text.char_indices() {
+                if matches!(c, '\r' | '\n') {
+                    return Ok(Some(refused(
+                        "GitHub issue titles must be on one line",
+                        at..at + 1,
+                    )));
+                }
+                nonblank |= !c.is_whitespace();
+            }
+            (!nonblank).then(|| refused(NONBLANK_REQUIRED, 0..text.len()))
+        }
         Destination::HnTitle => blank(text),
         _ => None,
     };
     Ok(failure)
 }
 
-fn refused(reason: &'static str, source: Range<usize>) -> Refusal {
-    Refusal::DestinationText { reason, source }
+pub(super) fn check_status(
+    body: &str,
+    warning: Option<&str>,
+    quote: bool,
+    result: &mut ProfileResult<'_>,
+    work: &mut Work,
+) -> Result<(), Error> {
+    let length = Length::MastodonWeighted;
+    let count = mastodon::count(
+        body,
+        warning.unwrap_or_default(),
+        quote,
+        work,
+        |total, work| {
+            if total > mastodon::MAX {
+                work.exceed(length, mastodon::MAX);
+            }
+        },
+    )?;
+    result.warning_examined |= warning.is_some();
+    result.destination_length = Some((length, count.total));
+    excess(result, length, count.total, mastodon::MAX, count.cap)
+}
+
+struct TextRefusal {
+    reason: &'static str,
+    text: SourceText,
+    source: Range<usize>,
+}
+
+impl TextRefusal {
+    fn decide(self, maps: &[Vec<rewrite::Change>], work: &mut Work) -> Result<(), Error> {
+        if work.refuse(Refusal::DestinationText {
+            reason: self.reason,
+            text: self.text,
+        }) {
+            work.refusal_source = Some(rewrite::original_span(self.source, maps, work)?);
+        }
+        Ok(())
+    }
+}
+
+fn refused(reason: &'static str, source: Range<usize>) -> TextRefusal {
+    TextRefusal {
+        reason,
+        text: SourceText::Input,
+        source,
+    }
 }
 
 fn character(
     text: &str,
     predicate: impl Fn(char) -> bool,
     reason: &'static str,
-) -> Option<Refusal> {
+) -> Option<TextRefusal> {
     text.char_indices()
         .find(|&(_, c)| predicate(c))
         .map(|(at, c)| refused(reason, at..at + c.len_utf8()))
 }
 
-fn blank(text: &str) -> Option<Refusal> {
+fn blank(text: &str) -> Option<TextRefusal> {
     text.trim()
         .is_empty()
-        .then(|| refused("this field requires nonblank text", 0..text.len()))
+        .then(|| refused(NONBLANK_REQUIRED, 0..text.len()))
 }
 
-fn minimum(length: Length, actual: usize, min: usize) -> Option<Refusal> {
-    (actual < min).then_some(Refusal::DestinationMinimum {
-        length,
-        min,
-        actual,
-    })
+fn check_minimum(length: Length, actual: usize, min: usize, work: &mut Work) {
+    if actual < min {
+        work.refuse(Refusal::DestinationMinimum {
+            length,
+            min,
+            actual,
+        });
+    }
 }
 
 fn excess(
@@ -611,91 +735,192 @@ fn excess(
     length: Length,
     total: usize,
     max: usize,
-    boundary: Option<usize>,
-    work: &mut Work,
+    cap: usize,
 ) -> Result<(), Error> {
     if total > max {
-        work.charge(1)?;
-        if boundary.is_none() {
-            result.no_fitting_boundary = Some(length);
-        }
         push(
             &mut result.exceeded_limits,
             LimitExceeded {
                 length,
                 max,
                 over_by: total - max,
-                last_boundary: boundary.unwrap_or_default(),
+                last_boundary: cap,
             },
         )?;
     }
     Ok(())
 }
 
-fn python_whitespace(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{001C}'..='\u{001F}')
+fn python_trim(c: char) -> Trim {
+    Trim::edge(c.is_whitespace() || matches!(c, '\u{001C}'..='\u{001F}'))
 }
 
-fn scalar_limit(
-    trimmed: &str,
-    start: usize,
-    max: usize,
+fn check_zulip(
+    text: &str,
+    topic: bool,
     result: &mut ProfileResult<'_>,
     work: &mut Work,
-) -> Result<usize, Error> {
+) -> Result<Option<TextRefusal>, Error> {
     let length = Length::Unit(Scalars);
-    let mut chars = trimmed.char_indices();
-    let excess_start = chars.nth(max);
-    let (total, boundary) = if let Some((pos, _)) = excess_start {
-        let tail = trimmed.get(pos..).ok_or(Error::Internal)?;
-        // Whitespace at the cut is trimmed even when it was internal in the draft.
-        let boundary = start + trimmed.len() - tail.trim_start_matches(python_whitespace).len();
-        (max + 1 + chars.count(), Some(boundary))
-    } else {
-        (trimmed.chars().count(), None)
-    };
-    result.destination_length = Some((length, total));
-    excess(result, length, total, max, boundary, work)?;
-    Ok(total)
+    let max = if topic { 60 } else { 10_000 };
+    let mut start = None;
+    let mut end = 0;
+    let mut total = 0;
+    let mut trimmed_total = 0;
+    let mut cap = None;
+    let mut pending = None;
+    let mut invalid = None;
+    for (pos, scalar) in text.char_indices() {
+        let edge = python_trim(scalar).edge;
+        if start.is_none() && if topic { edge } else { scalar == '\n' } {
+            continue;
+        }
+        start.get_or_insert(pos);
+        total += 1;
+        let cp = u32::from(scalar);
+        let forbidden = if topic {
+            scalar.is_control() || (0xFDD0..=0xFDEF).contains(&cp) || cp & 0xFFFF >= 0xFFFE
+        } else {
+            scalar == '\0'
+        };
+        if forbidden {
+            pending.get_or_insert(pos..pos + scalar.len_utf8());
+        }
+        if !edge {
+            // Cutting before this scalar trims the intervening whitespace.
+            if (1..=max).contains(&trimmed_total) && total > max {
+                cap.get_or_insert(pos);
+            }
+            end = pos + scalar.len_utf8();
+            trimmed_total = total;
+            if invalid.is_none() {
+                invalid = pending.take();
+            }
+        }
+    }
+    if topic
+        && (trimmed_total == 0
+            || matches!(
+                text.get(start.unwrap_or_default()..end),
+                Some("general chat" | "(no topic)")
+            ))
+    {
+        result.destination_length = Some((length, 0));
+        return Ok(None);
+    }
+    let failure = invalid.map(|source| {
+        refused(
+            if topic {
+                "Zulip topics cannot contain controls or Unicode noncharacters"
+            } else {
+                "Zulip messages cannot contain U+0000"
+            },
+            source,
+        )
+    });
+    if failure.is_none() && trimmed_total > max {
+        work.exceed(length, max);
+    }
+    result.destination_length = Some((length, trimmed_total));
+    excess(result, length, trimmed_total, max, cap.unwrap_or_default())?;
+    if failure.is_none() {
+        check_minimum(length, trimmed_total, usize::from(!topic), work);
+    }
+    Ok(failure)
 }
 
-fn ruby_edge(c: char) -> bool {
+fn ruby_strip_edge(c: char) -> bool {
     matches!(c, '\0' | '\t'..='\r' | ' ')
 }
 
-fn ruby_blank(text: &str) -> bool {
-    text.chars().all(char::is_whitespace)
+fn discourse_trim(c: char) -> Trim {
+    Trim {
+        edge: ruby_strip_edge(c),
+        nonblank: !c.is_whitespace(),
+    }
+}
+
+pub(super) fn prefix_is_nonempty(
+    trim: Option<TrimFn>,
+    prefix: &str,
+    work: &mut Work,
+) -> Result<bool, Error> {
+    let Some(trim) = trim else {
+        return Ok(!prefix.is_empty());
+    };
+    let mut content = false;
+    let mut nonblank = false;
+    let mut chars = prefix.char_indices();
+    while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
+        let trim = trim(scalar);
+        content |= !trim.edge;
+        nonblank |= trim.nonblank;
+        if content && nonblank {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn discourse_body_length(text: &str, work: &mut Work) -> Result<usize, Error> {
+    // Remove only complete comments on the same line. The source pass was
+    // charged by the field check. Keep bytes from unterminated comments.
     let mut visible = String::new();
-    for mut line in text.split_inclusive('\n') {
-        while let Some((before, after)) = line.split_once("<!--") {
-            let Some((_, rest)) = after.split_once("-->") else {
-                break;
-            };
-            crate::append(&mut visible, before, work, text.len())?;
-            line = rest;
+    visible
+        .try_reserve(text.len())
+        .map_err(|_| Error::Internal)?;
+    let mut comment = None;
+    let mut nonblank = false;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        nonblank |= discourse_trim(c).nonblank;
+        let tail = chars.as_str();
+        if let Some(start) = comment {
+            if c == '\n' {
+                comment = None;
+            } else if c == '-' && tail.starts_with("->") {
+                visible.truncate(start);
+                comment = None;
+                chars.next();
+                chars.next();
+                continue;
+            }
+        } else if c == '<' && tail.starts_with("!--") {
+            comment = Some(visible.len());
+            // The opener cannot also be part of the closing delimiter.
+            visible.push_str("<!--");
+            chars.next();
+            chars.next();
+            chars.next();
+            continue;
         }
-        crate::append(&mut visible, line, work, text.len())?;
+        visible.push(c);
     }
-
+    if !nonblank {
+        return Ok(0);
+    }
+    work.read(visible.len())?;
     let mut total = 0;
     let mut trailing = 0;
     let mut previous = None;
-    let visible = visible.trim_start_matches(ruby_edge);
-    let mut chars = visible.char_indices().peekable();
+    let mut chars = visible.char_indices();
     while let Some((pos, c)) = chars.next() {
+        let edge = discourse_trim(c).edge;
+        if total == 0 && edge {
+            continue;
+        }
         if c == ':'
             && let Some(size) = shortcode(visible.get(pos + 1..).ok_or(Error::Internal)?, work)?
         {
-            while chars.next_if(|&(at, _)| at <= pos + size).is_some() {}
+            while chars.offset() <= pos + size {
+                chars.next();
+            }
             previous = None;
             total += 1;
             trailing = 0;
         } else if !matches!(c, '.' | ',') || previous != Some(c) {
             total += 1;
-            trailing = if ruby_edge(c) { trailing + 1 } else { 0 };
+            trailing = if edge { trailing + 1 } else { 0 };
             previous = Some(c);
         }
     }
@@ -705,7 +930,7 @@ fn discourse_body_length(text: &str, work: &mut Work) -> Result<usize, Error> {
 fn shortcode(after_colon: &str, work: &mut Work) -> Result<Option<usize>, Error> {
     fn part(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
         for size in 0..text.len() {
-            work.charge(1)?;
+            work.read(1)?;
             let &byte = text.as_bytes().get(size).ok_or(Error::Internal)?;
             if !(byte.is_ascii_alphanumeric() || byte == b'_') {
                 return Ok((size != 0 && byte == b':').then_some(size + 1));
@@ -720,102 +945,260 @@ fn shortcode(after_colon: &str, work: &mut Work) -> Result<Option<usize>, Error>
     Ok(Some(first + second))
 }
 
-fn telegram_length(text: &str, max: usize, message: bool) -> (usize, Option<usize>) {
+fn telegram_length<const MESSAGE: bool>(text: &str, max: usize, work: &mut Work) -> (usize, usize) {
     let mut total = 0;
     let mut pending = 0;
-    let mut boundary = (!message).then_some(0);
+    let mut cap = 0;
     let mut visible = false;
     for (pos, c) in text.char_indices() {
-        if total <= max && (!message || visible) {
-            boundary = Some(pos);
+        if (1..=max).contains(&total) && visible {
+            cap = pos;
         }
-        match c {
-            '\r' | '\u{030A}' | '\u{0333}' | '\u{033F}' | '\u{2028}'..='\u{202E}' => {}
-            '\0'..=' ' => pending += usize::from(total != 0),
-            _ => {
-                total += pending + 1;
-                pending = 0;
-                visible |= !matches!(c, '\u{00A0}' | '\u{1680}' | '\u{180E}' |
-                    '\u{2000}'..='\u{200F}' | '\u{202F}' | '\u{205F}' | '\u{2800}' |
-                    '\u{3000}' | '\u{FEFF}' | '\u{FFFC}' | '\u{E0000}'..='\u{E007F}');
+        if telegram_ignored(c) {
+            continue;
+        }
+        let trim = telegram_trim::<MESSAGE>(c);
+        if trim.edge {
+            pending += usize::from(total != 0);
+        } else {
+            total += pending + 1;
+            pending = 0;
+            visible |= trim.nonblank;
+            if total > max && visible {
+                work.exceed(Length::TelegramText, max);
             }
         }
     }
-    (if message && !visible { 0 } else { total }, boundary)
+    (if visible { total } else { 0 }, cap)
 }
 
-fn youtube_tags(
+fn telegram_trim<const MESSAGE: bool>(c: char) -> Trim {
+    let edge = c <= ' ' || telegram_ignored(c);
+    Trim {
+        edge,
+        nonblank: !edge && (!MESSAGE || telegram_visible(c)),
+    }
+}
+
+fn telegram_ignored(c: char) -> bool {
+    matches!(
+        c,
+        '\r' | '\u{030A}' | '\u{0333}' | '\u{033F}' | '\u{2028}'..='\u{202E}'
+    )
+}
+
+fn telegram_visible(c: char) -> bool {
+    !matches!(c, '\u{00A0}' | '\u{1680}' | '\u{180E}' |
+        '\u{2000}'..='\u{200F}' | '\u{202F}' | '\u{205F}' | '\u{2800}' |
+        '\u{3000}' | '\u{FEFF}' | '\u{FFFC}' | '\u{E0000}'..='\u{E007F}')
+}
+
+pub(super) struct Tag<'a> {
+    pub(super) index: usize,
+    pub(super) original: &'a str,
+    pub(super) repaired: Option<String>,
+    has_separator: bool,
+}
+
+impl Tag<'_> {
+    pub(super) fn text(&self) -> &str {
+        self.repaired.as_deref().unwrap_or(self.original)
+    }
+
+    pub(super) fn separator(&self) -> &'static str {
+        if self.has_separator { "\n" } else { "" }
+    }
+
+    fn refusal(&self, reason: &'static str) -> TextRefusal {
+        TextRefusal {
+            reason,
+            text: SourceText::YouTubeTag(self.index),
+            source: 0..self.original.len(),
+        }
+    }
+}
+
+pub(super) fn validate_tags(
     text: &str,
-    ranges: Option<&[Range<usize>]>,
+    ranges: &[Range<usize>],
     work: &mut Work,
-) -> Result<(usize, Option<usize>, Option<Refusal>), Error> {
-    let mut total = 0_usize;
-    let mut boundary = Some(0);
-    let mut offset = 0;
-    let mut index = 0;
-    let mut entries = Vec::new();
-    let mut refusal = None;
-    let mut lines = text.split_inclusive('\n');
-    let mut ranges = ranges.map(<[_]>::iter);
-    while ranges
-        .as_ref()
-        .map_or(offset < text.len(), |ranges| !ranges.as_slice().is_empty())
-    {
-        let (tag, end) = if let Some(ranges) = &mut ranges {
-            let range = ranges.next().ok_or(Error::Internal)?;
-            if range.start != offset {
+) -> Result<(), Error> {
+    let mut end = 0;
+    let mut ranges = ranges.iter();
+    while let Some(range) = work.next_entry(&mut ranges)? {
+        if end != range.start || range.end < end || range.end > text.len() {
+            return Err(Error::InvalidTagRanges);
+        }
+        if range.end != end && range.end < text.len() {
+            work.read(1)?;
+            if !text.is_char_boundary(range.end) {
                 return Err(Error::InvalidTagRanges);
             }
-            let tag = text.get(range.clone()).ok_or(Error::InvalidTagRanges)?;
-            work.charge(1)?;
-            (tag, range.end)
-        } else {
-            work.charge(1)?;
-            let line = lines.next().ok_or(Error::Internal)?;
-            (line.strip_suffix('\n').unwrap_or(line), offset + line.len())
-        };
-        let scalars = tag.chars().count();
-        total = total
-            .saturating_add(usize::from(index != 0) + scalars + 2 * usize::from(tag.contains(' ')));
-        if total <= YOUTUBE_TAG_LIMIT {
-            if scalars > 100 || (scalars == 1 && tag.starts_with(|c| c <= '\u{FF}')) {
-                refusal.get_or_insert_with(|| refused("YouTube drops tags longer than 100 characters and single Latin-1 characters", offset..offset + tag.len()));
-            }
-            work.charge(tag.len() + 1)?;
-            push(&mut entries, (tag, offset))?;
         }
-        index += 1;
-        offset = end;
-        if total <= YOUTUBE_TAG_LIMIT {
-            boundary = Some(offset);
-        }
+        end = range.end;
     }
-    if offset != text.len() {
-        return Err(Error::InvalidTagRanges);
+    if end == text.len() {
+        Ok(())
+    } else {
+        Err(Error::InvalidTagRanges)
     }
-    if total > YOUTUBE_TAG_LIMIT {
-        return Ok((total, boundary, None));
-    }
-    // At most 501 entries fit, even when the entries are empty.
-    work.charge(text.len().saturating_add(entries.len()).saturating_mul(10))?;
-    entries.sort_unstable();
-    for pair in entries.windows(2) {
-        if let [(left, _), (right, pos)] = pair
-            && left == right
-        {
-            refusal.get_or_insert_with(|| {
-                refused("YouTube drops duplicate tags", *pos..*pos + right.len())
-            });
-            break;
-        }
-    }
-    Ok((total, boundary, refusal))
 }
 
-fn wiki_title(text: &str) -> Option<Refusal> {
-    let illegal = |c: char| {
-        matches!(
-            c,
+pub(super) struct Tags<'a> {
+    text: &'a str,
+    ranges: Option<std::slice::Iter<'a, Range<usize>>>,
+    offset: usize,
+    index: usize,
+}
+
+impl<'a> Tags<'a> {
+    pub(super) fn new(text: &'a str, ranges: Option<&'a [Range<usize>]>) -> Self {
+        Self {
+            text,
+            ranges: ranges.map(<[_]>::iter),
+            offset: 0,
+            index: 0,
+        }
+    }
+
+    pub(super) fn index(&self) -> usize {
+        self.index
+    }
+
+    pub(super) fn next(&mut self, work: &mut Work) -> Result<Option<Tag<'a>>, Error> {
+        let (text, end) = if let Some(ranges) = &mut self.ranges {
+            let Some(range) = work.next_entry(ranges)? else {
+                return Ok(None);
+            };
+            (
+                self.text.get(range.clone()).ok_or(Error::Internal)?,
+                range.end,
+            )
+        } else if self.offset < self.text.len() {
+            work.charge(1)?;
+            let rest = self.text.get(self.offset..).ok_or(Error::Internal)?;
+            let covered = rest.len().min(work.remaining);
+            work.charge(covered)?;
+            let bytes = rest.as_bytes().get(..covered).ok_or(Error::Internal)?;
+            if let Some(lf) = bytes.iter().position(|&byte| byte == b'\n') {
+                work.remaining += covered - (lf + 1);
+                work.record_reads(lf + 1);
+                (rest.get(..lf).ok_or(Error::Internal)?, self.offset + lf + 1)
+            } else {
+                work.record_reads(covered);
+                if covered != rest.len() {
+                    return Err(Error::Exhausted(Resource::Work));
+                }
+                (rest, self.text.len())
+            }
+        } else {
+            return Ok(None);
+        };
+        let tag = Tag {
+            index: self.index,
+            original: text,
+            repaired: None,
+            has_separator: end != self.offset + text.len(),
+        };
+        self.index += 1;
+        self.offset = end;
+        Ok(Some(tag))
+    }
+}
+
+pub(super) fn check_youtube(
+    tags: &[Tag<'_>],
+    bytes: usize,
+    result: &mut ProfileResult<'_>,
+    cut_spans: &mut Vec<Range<usize>>,
+    work: &mut Work,
+) -> Result<(), Error> {
+    let length = Length::YouTubeTags;
+    let mut total = 0_usize;
+    let mut cap = 0;
+    let mut fitting = 0;
+    let mut refusal = None;
+    let mut preserves_lf_boundaries = true;
+    let mut offset = 0;
+    let mut entries = Vec::new();
+    result.boundaries.fill(Boundary::Unavailable);
+    let mut fields = tags.iter();
+    while let Some(field) = work.next_entry(&mut fields)? {
+        let tag = field.text();
+        let separator = field.separator();
+        let (mut scalars, mut has_space, mut first) = (0, false, None);
+        total = total.saturating_add(usize::from(field.index != 0));
+        if total > YOUTUBE_TAG_LIMIT {
+            work.exceed(length, YOUTUBE_TAG_LIMIT);
+        }
+        let mut chars = tag.char_indices();
+        while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
+            first.get_or_insert(scalar);
+            scalars += 1;
+            total = total.saturating_add(1 + 2 * usize::from(scalar == ' ' && !has_space));
+            has_space |= scalar == ' ';
+            preserves_lf_boundaries &= scalar != '\n';
+            if total > YOUTUBE_TAG_LIMIT {
+                work.exceed(length, YOUTUBE_TAG_LIMIT);
+            }
+        }
+        result.examined_tags = result.examined_tags.max(field.index + 1);
+        let tag_end = offset + tag.len();
+        if !result.exceeded_limits.is_empty() && !tag.is_empty() {
+            work.charge(1)?;
+            push(cut_spans, offset..tag_end)?;
+        }
+        offset = tag_end + separator.len();
+        preserves_lf_boundaries &= !separator.is_empty() || (!tag.is_empty() && offset == bytes);
+        if total <= YOUTUBE_TAG_LIMIT {
+            if scalars > 100 || (scalars == 1 && first.is_some_and(|c| c <= '\u{FF}')) {
+                refusal.get_or_insert_with(|| field.refusal("YouTube drops tags longer than 100 characters and single Latin-1 characters"));
+            }
+            push(&mut entries, (tag, field))?;
+            fitting += 1;
+            cap = offset;
+        }
+    }
+    result.destination_length = Some((length, total));
+    result.tag_list_examined = true;
+    result.youtube_tags_preserve_lf_boundaries = Some(preserves_lf_boundaries);
+    result.boundaries.fill(Boundary::Fits);
+    if total > YOUTUBE_TAG_LIMIT {
+        excess(result, length, total, YOUTUBE_TAG_LIMIT, cap)?;
+        result.fitting_tags = Some(fitting);
+        return Ok(());
+    } else if let Some(refusal) = refusal {
+        return refusal.decide(&[], work);
+    } else if work.decision.is_some() {
+        return Ok(());
+    }
+    // Counting already gathered the at most 501 sortable entries.
+    let sort_work = cap.saturating_add(entries.len()).saturating_mul(10);
+    work.charge(sort_work)?;
+    entries.sort_unstable_by_key(|(text, field)| (*text, field.index));
+    for pair in entries.windows(2) {
+        work.record_reads(2);
+        if let [(left, _), (right, field)] = pair
+            && left == right
+        {
+            return field
+                .refusal("YouTube drops duplicate tags")
+                .decide(&[], work);
+        }
+    }
+    Ok(())
+}
+
+fn wiki_title(text: &str) -> Option<TextRefusal> {
+    let mut part_start = 0;
+    let mut relative = None;
+    let mut tilde = None;
+    let mut percent = None;
+    let mut entity = None;
+    let mut after_ampersand = None;
+    for (at, scalar) in text.char_indices() {
+        if matches!(
+            scalar,
             '\0'..='\u{001F}'
                 | '\u{007F}'
                 | '\u{FFFD}'
@@ -827,37 +1210,82 @@ fn wiki_title(text: &str) -> Option<Refusal> {
                 | '{'
                 | '}'
                 | '#'
-        )
-    };
-    character(text, illegal, "this character is forbidden in a MediaWiki local page name")
-        .or_else(|| text.is_empty().then(|| refused("a local page name cannot be empty", 0..0)))
-        .or_else(|| {
-            text.starts_with(':').then(|| refused("a local page name cannot start with a colon", 0..1))
-        })
-        .or_else(|| {
-            let mut start = 0;
-            for part in text.split('/') {
-                if matches!(part, "." | "..") {
-                    return Some(refused("a local page name cannot contain a relative path component", start..start + part.len()));
+        ) {
+            return Some(refused(
+                "this character is forbidden in a MediaWiki local page name",
+                at..at + scalar.len_utf8(),
+            ));
+        }
+        match scalar {
+            '/' => {
+                if relative.is_none() && matches!(text.get(part_start..at), Some("." | "..")) {
+                    relative = Some(part_start..at);
                 }
-                start += part.len() + 1;
+                part_start = at + 1;
             }
-            None
-        })
-        .or_else(|| text.find("~~~").map(|pos| refused("a local page name cannot contain three consecutive tildes", pos..pos + 3)))
-        .or_else(|| {
-            text.as_bytes().windows(3).position(|bytes| {
-                matches!(bytes, [b'%', a, b] if a.is_ascii_hexdigit() && b.is_ascii_hexdigit())
-            }).map(|pos| refused("a local page name cannot contain a percent-encoded byte", pos..pos + 3))
-        })
-        .or_else(|| {
-            for (at, after) in text.match_indices('&').map(|(at, _)| (at, text.get(at + 1..).unwrap_or_default())) {
-                let size = after.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b >= 0x80).count();
-                if size != 0 && after.as_bytes().get(size) == Some(&b';') {
-                    return Some(refused("a local page name cannot contain an unexpanded character reference", at..at + size + 2));
-                }
+            '~' if tilde.is_none() && text.as_bytes().get(at + 1..at + 3) == Some(b"~~") => {
+                tilde = Some(at..at + 3);
             }
-            None
+            '%' if percent.is_none()
+                && text
+                    .as_bytes()
+                    .get(at + 1..at + 3)
+                    .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)) =>
+            {
+                percent = Some(at..at + 3);
+            }
+            _ => {}
+        }
+        if scalar == '&' {
+            after_ampersand = Some(at);
+        } else if scalar.is_ascii()
+            && !scalar.is_ascii_alphanumeric()
+            && let Some(start) = after_ampersand.take()
+            && scalar == ';'
+            && at > start + 1
+        {
+            entity.get_or_insert(start..at + 1);
+        }
+    }
+    if text.is_empty() {
+        return Some(refused("a local page name cannot be empty", 0..0));
+    }
+    if text.starts_with(':') {
+        return Some(refused("a local page name cannot start with a colon", 0..1));
+    }
+    if relative.is_none() && matches!(text.get(part_start..), Some("." | "..")) {
+        relative = Some(part_start..text.len());
+    }
+    relative
+        .map(|span| {
+            refused(
+                "a local page name cannot contain a relative path component",
+                span,
+            )
+        })
+        .or_else(|| {
+            tilde.map(|span| {
+                refused(
+                    "a local page name cannot contain three consecutive tildes",
+                    span,
+                )
+            })
+        })
+        .or_else(|| {
+            percent.map(|span| {
+                refused(
+                    "a local page name cannot contain a percent-encoded byte",
+                    span,
+                )
+            })
+        })
+        .or_else(|| {
+            entity.map(|span| {
+                refused(
+                    "a local page name cannot contain an unexpanded character reference",
+                    span,
+                )
+            })
         })
 }
 
@@ -895,4 +1323,17 @@ mod tests {
             assert!(latest(&definitions).eq([("example", later.info)]));
         }
     }
+}
+#[test]
+fn lf_delimiter_search_charges_only_covered_bytes_through_the_first_lf() {
+    let input = format!("é\n{}", "a".repeat(100_000));
+    let mut tags = Tags::new(&input, None);
+    let mut work = Work::new(5);
+    assert!(matches!(tags.next(&mut work), Ok(Some(tag))
+            if tag.original == "é" && tag.separator() == "\n"));
+    assert_eq!(work.remaining, 1);
+    assert!(matches!(
+        tags.next(&mut work),
+        Err(Error::Exhausted(Resource::Work))
+    ));
 }

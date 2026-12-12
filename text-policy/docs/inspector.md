@@ -40,7 +40,7 @@ For `compare`, use `-` for at most one side. For example, `compare - saved.txt` 
 
 Repeat `--reject ID` or `--repair ID` to select rules, with or without a destination. The inspector checks rejected rules after CR and emoji repairs and before NFC, then checks every selected rule on the candidate. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16` or `graphemes`. Pass a dated ID such as `--dest x-post@2026-12` to keep that preset across upgrades. Run `text-inspect --help` for rule IDs, repairable rules and destination aliases. [Rules and presets](policies.md)
 
-Added rules on the Mastodon status preset currently apply only to the body. To check the content warning for direction controls, save its text in `warning.txt` and use `--dest mastodon-content-warning --reject bidi-controls@1 warning.txt`.
+Added rules check both Mastodon fields and each YouTube tag. A refusal names the content warning or tag when the match is there. Its byte range starts at the beginning of that field.
 
 ## Exit codes
 
@@ -51,33 +51,39 @@ Added rules on the Mastodon status preset currently apply only to the body. To c
 | 2 | Usage, I/O or internal failure |
 | 3 | Incomplete work because a budget ran out |
 
-`compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts passing profile output on standard output and sends status to standard error. Redirect it to a separate file to keep your draft available.
+`compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts passing profile output on standard output and sends status to standard error. Redirect it to a separate file to keep your draft available. `--write` exits 2 and leaves standard output empty if a Mastodon warning was repaired or if reading the exact YouTube candidate bytes as LF-delimited lines would yield a different tag list. Use `--detail` to see the repaired warning or individual tags.
 
 ## JSON
 
 Add `--json` to write one report object. For raw profile output, use `--write` by itself, since `--json` and `--detail` use standard output for the report.
 
-Check the exit code and standard output before parsing. With `--json`, exit 2 is an invocation or system error. Exit 3 with empty output means the report exceeded `--output-bytes`. Read the diagnostic on standard error in either case.
+Check the exit code and standard output before parsing. If the report exceeds `--output-bytes`, the inspector keeps the exit code and emits a shorter object with the schema version, operation, status and any exhausted limit. It tries to include the reason, the deciding field and its spans, then any notices about incomplete findings or unavailable detail and limit information. A short rule refusal gives the rule ID in `reason` and can give `spans: null` if only the field fits. A comparison keeps the differing offset when it fits. If even the status object exceeds the cap, read the status on standard error.
 
-Each object has `schema_version` set to `2`, an `operation` such as `inspect`, `profile`, `x-post@2026-12`, `hn/title` or `compare`, and a `status`. Use `operation` to identify the report and `status` to decide which fields to read.
+Each object has `schema_version` set to `3`, an `operation` such as `inspect`, `profile`, `x-post@2026-12`, `hn/title` or `compare`, and a `status`. Use `operation` to identify the report and `status` to decide which fields to read.
 
 - `incomplete` gives `limit` as `input_bytes`, `work` or `output_bytes`. Inspection, profile and destination reports keep available findings and their `scanned` range, which is empty if no bytes were examined. A comparison gives the `before` and `after` paths. Detailed source strings require a completed operation.
-- `pass`, `invalid_utf8`, `refused`, `attention`, `unknown` and `different` mean the operation finished. `different` gives `first_difference`, the zero-based byte offset. With `--detail`, inspection, profile and destination reports include `source`, and comparisons include `before_source` and `after_source`.
+- `pass`, `invalid_utf8`, `refused`, `attention`, `unknown` and `different` give the operation's decision. `different` gives `first_difference`, the zero-based byte offset. With `--detail`, inspection, profile and destination reports can include `source` for the scanned range, and comparisons can include `before_source` and `after_source`. The report gives `detail_unavailable: true` if the requested text was unexamined or the remaining work could not cover rendering it.
 
-Inspection, profile and destination reports include `scanned` as a half-open byte range, `counts` or `null`, `findings` and `omitted_findings`. Findings carry source byte ranges where available. In inspection and profile reports, `rule` gives the matching rule ID or `null` for an inspection fact. In an incomplete report, the ranges and findings cover only the scanned prefix. Decode a detailed JSON source string to get the printable source view shown above. [Report fixtures](../tests/fixtures/inspector)
+Inspection, profile and destination reports include `scanned` as a half-open byte range in the main input, `counts` or `null`, `findings` and `omitted_findings`. Reports include `findings_complete: false` if processing budgets interrupted the collection of findings. In inspection and profile reports, each finding gives `source` as a half-open byte range relative to its `text`. The text is `input`, `mastodon_warning` or `youtube_tag`. In the last case, `tag_index` is the zero-based tag index. The `rule` field gives the matching rule ID or `null` for an inspection fact. Decode a detailed JSON source string to get the printable source view shown above. [Report fixtures](../tests/fixtures/inspector)
 
-The `rules` array lists each selected `id` and its `action` (`reject` or `repair`). In profile reports, `output_counts` is `null` until candidate counting completes, even when `--detail` shows a changed candidate as an escaped `output` string. A refusal includes `reason`. Each `repairs` entry gives a rule ID and the original byte range. Each `exceeded_limits` entry gives `unit`, `max`, `over_by` and `last_boundary`, an exclusive byte offset into the candidate or `null` when no prefix fits that limit. Preset reports include the dated `preset` ID and its `assurance` for the destination checks. X reports also give `x_weighted_length` when counting completed. Mastodon, Zulip, Telegram and YouTube tags report a `destination_length` with its unit and count when the preset measures a field differently from `output_counts`.
+A full report gives the deciding rule or explanation in `reason` even with `--findings 0`. When the decision identifies a source field, `refusal_location` gives its `text` and `spans`, an array of half-open byte ranges or `null` if a range is unavailable. A malformed UTF-8 report points to the first malformed sequence.
+
+The `rules` array lists each selected `id` and its `action` (`reject` or `repair`). Each `repairs` entry gives a rule ID and the original location using the same fields as a finding. Each `exceeded_limits` entry gives `unit`, `max`, `over_by` and `last_boundary`, an exclusive byte offset into the candidate or `null` when a fitting prefix is absent. If the candidate was withheld or the work budget ran out during the prefix calculation, the entry includes `fitting_boundary_unavailable: true`. If work stopped after crossing a limit but before its count finished, `unavailable_limit_count` gives the `unit` and `max`. The `youtube-tags` limit gives `fitting_tags` when available, since empty tags can share a byte offset.
+
+Preset reports include the dated `preset` ID and its `destination_assurance`. X, Mastodon, Zulip, Telegram and YouTube tag reports include a `destination_length` with its unit and count when the preset completes a separate measurement. The X count uses unit `x-weighted`. The main candidate's `output_counts` is `null` until candidate counting completes.
+
+With `--detail`, changed candidates appear as escaped `output` or `warning_output` strings. A warning appears as `warning_source` when its check completes. The inspector shows the YouTube tag list source once all its tags have been examined. For repaired YouTube tags, `output_tag_ranges` gives each tag's half-open byte range in the underlying output before escaping, including any empty tags.
 
 ## Budgets
 
 | Flag | Default | Scope |
 | --- | ---: | --- |
 | `--input-bytes` | 131,072 | Input bytes per invocation, shared by both files in a comparison or both Mastodon fields |
-| `--work` | 8,388,608 | Processing across all passes |
+| `--work` | 8,388,608 | Processing across all passes, including one unit per source or candidate byte rendered by `--detail` or copied by `--write` |
 | `--findings` | 100 | Retained findings, with the same verdict at any cap. Use `--detail` to show all retained findings in the text report. |
 | `--output-bytes` | 2,097,152 | Report or profile output bytes |
 
-If the output budget cannot fit the report, exit 3 leaves standard output empty and prints an incomplete headline to standard error. This also applies to refusal reports printed to standard error with `--write`.
+If the output budget cannot fit the text report, the inspector prints the verdict and uses the same priorities as the shorter JSON report. If the verdict alone exceeds the cap, it prints the headline to standard error. Refusal reports with `--write` also go to standard error. If work runs out before `--write` can copy the candidate, it exits 3 with standard output empty.
 
 ## Destination references
 

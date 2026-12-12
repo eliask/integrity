@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use text_policy::{
     Budget, Class, Classes, Completeness, Counts, DecompositionTag, Finding, Kind, Profile,
-    ProfileResult, Refusal, RepairConflictCause, Resource, Rule, UNICODE_VERSION, Utf8, Verdict,
-    escape, inspect, measure,
+    ProfileResult, Refusal, RepairConflictCause, Resource, Rule, SourceText, UNICODE_VERSION, Utf8,
+    Verdict, escape, inspect, measure,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -301,6 +301,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                     assert_eq!(
                         actual.next(),
                         Some(Finding {
+                            text: SourceText::Input,
                             source: at..at + c.len_utf8(),
                             kind,
                             rule: Some(rule)
@@ -458,6 +459,7 @@ fn complete_flag_and_legacy_tag_contexts() {
         let decision = checked(input.as_bytes(), Rule::TagPayloads, FULL);
         let extra = usize::from(after == "\u{E007E}") * after.len();
         let finding = Finding {
+            text: SourceText::Input,
             source: before.len()..before.len() + encoded.len() + extra,
             kind: Kind::TagPayload,
             rule: Some(Rule::TagPayloads),
@@ -466,7 +468,8 @@ fn complete_flag_and_legacy_tag_contexts() {
             decision.verdict,
             Verdict::Refuse(Refusal::Rule {
                 rule: Rule::TagPayloads,
-                finding: finding.clone(),
+                text: finding.text,
+                kind: finding.kind,
             }),
             "{input:?}"
         );
@@ -477,6 +480,7 @@ fn complete_flag_and_legacy_tag_contexts() {
             .filter(|f| f.rule.is_some())
             .collect();
         assert_eq!(causes, [&finding]);
+        assert_eq!(decision.refusal_source, Some(finding.source));
     }
 }
 
@@ -589,15 +593,17 @@ fn emoji_removal_preserves_other_bytes_and_reports_conflicts() {
             vec![0..3, 7..10],
         ),
     ] {
+        let result = edited(input, Rule::Emoji, FULL);
         assert_eq!(
-            edited(input, Rule::Emoji, FULL).verdict,
+            result.verdict,
             Verdict::Refuse(Refusal::RepairConflict {
                 rule: Rule::Emoji,
                 cause,
-                sources,
+                text: SourceText::Input,
             }),
             "{input:?}"
         );
+        assert_eq!(result.repair_conflict_sources, sources);
     }
 }
 

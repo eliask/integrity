@@ -3,8 +3,8 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::{
-    Budget, Completeness, Counts, Error, Kind, Resource, Rule, Scan, UNICODE_VERSION, UnknownId,
-    Utf8, Work, grapheme, push, require, scan,
+    Budget, Completeness, Counts, Error, Kind, Resource, Rule, Scan, SourceText, UNICODE_VERSION,
+    UnknownId, Utf8, Work, append, grapheme, push, scan,
 };
 
 mod destinations;
@@ -60,9 +60,10 @@ impl std::str::FromStr for Unit {
     }
 }
 
+/// Evidence for the preset's destination checks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum Assurance {
+pub enum DestinationAssurance {
     PublishedSpec = 0,
     PinnedReferenceImplementation = 1,
     AuthoritativeApi = 2,
@@ -70,7 +71,7 @@ pub enum Assurance {
     ReferenceApproximation = 4,
 }
 
-impl Assurance {
+impl DestinationAssurance {
     pub const fn id(self) -> &'static str {
         match self {
             Self::PublishedSpec => "published-spec",
@@ -82,7 +83,7 @@ impl Assurance {
     }
 }
 
-impl fmt::Display for Assurance {
+impl fmt::Display for DestinationAssurance {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
             Self::PublishedSpec => "published specification",
@@ -97,7 +98,7 @@ impl fmt::Display for Assurance {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Preset {
     pub id: &'static str,
-    pub assurance: Assurance,
+    pub destination_assurance: DestinationAssurance,
 }
 
 /// An ordinary counting unit or a length defined by a specific destination.
@@ -128,60 +129,65 @@ pub struct LimitExceeded {
     pub length: Length,
     pub max: usize,
     pub over_by: usize,
-    /// Exclusive byte offset of the fitting prefix in the output.
-    /// For X, this is the longest fitting prefix ending at a counted boundary.
-    /// When no prefix fits, this is zero. Use `ProfileResult::fitting_boundary`
-    /// to distinguish that case from a fitting empty prefix.
+    /// Exclusive byte offset of a fitting prefix in the output, or zero
+    /// when no prefix is reported. Use `ProfileResult::fitting_boundary`.
     pub last_boundary: usize,
 }
 
-/// A draft and any additional fields or entry ranges for its destination.
+/// Optional side inputs for a specific destination.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum Context<'a> {
+    /// Half-open UTF-8 byte offsets, with one range per facet.
+    BlueskyFacets(&'a [Range<usize>]),
+    /// The separate warning text and whether the status quotes another post.
+    MastodonStatus {
+        warning: Option<&'a str>,
+        quote: bool,
+    },
+    /// Like `MastodonStatus`, with UTF-8 validation charged to the work budget.
+    MastodonStatusBytes { warning: &'a [u8], quote: bool },
+    /// Tag boundaries in place of LF-delimited lines. Ranges partition the
+    /// input at UTF-8 boundaries. An empty tag uses an empty range. An empty
+    /// list uses the default LF-delimited input.
+    YouTubeTagRanges(&'a [Range<usize>]),
+}
+
+/// A draft and its optional destination context.
 #[derive(Clone, Copy, Debug)]
 pub struct ProfileInput<'a> {
     text: &'a [u8],
-    facets: Option<&'a [Range<usize>]>,
-    warning: Option<&'a str>,
-    quote: bool,
-    tags: Option<&'a [Range<usize>]>,
+    context: Option<Context<'a>>,
 }
 
 impl<'a> ProfileInput<'a> {
     pub fn new(text: &'a [u8]) -> Self {
         Self {
             text,
-            facets: None,
-            warning: None,
-            quote: false,
-            tags: None,
+            context: None,
         }
     }
 
-    /// Ranges are half-open UTF-8 byte offsets, with one range per facet.
-    pub fn bluesky_facets(mut self, ranges: &'a [Range<usize>]) -> Self {
-        self.facets = Some(ranges);
+    pub fn with_context(mut self, context: Context<'a>) -> Self {
+        self.context = Some(context);
         self
     }
 
-    /// Include the content warning in a Mastodon status's combined count.
-    /// The result's text and source offsets still describe the status body.
-    pub fn mastodon_warning(mut self, warning: &'a str) -> Self {
-        self.warning = Some(warning);
-        self
+    fn tag_ranges(self) -> Option<&'a [Range<usize>]> {
+        match self.context {
+            Some(Context::YouTubeTagRanges(ranges)) if !ranges.is_empty() => Some(ranges),
+            _ => None,
+        }
     }
 
-    /// Check a quote post, which keeps its warning in a separate field
-    /// even when the body is blank.
-    pub fn mastodon_quote(mut self) -> Self {
-        self.quote = true;
-        self
-    }
-
-    /// Supply the original tag boundaries instead of LF-delimited lines.
-    /// The ranges must partition the draft in order at UTF-8 boundaries.
-    /// An empty tag uses an empty range. Offsets refer to the unmodified draft.
-    pub fn youtube_tag_ranges(mut self, ranges: &'a [Range<usize>]) -> Self {
-        self.tags = Some(ranges);
-        self
+    fn mastodon_status(self) -> (Option<Warning<'a>>, bool) {
+        match self.context {
+            Some(Context::MastodonStatus { warning, quote }) => (warning.map(Warning::Text), quote),
+            Some(Context::MastodonStatusBytes { warning, quote }) => {
+                (Some(Warning::Bytes(warning)), quote)
+            }
+            _ => (None, false),
+        }
     }
 }
 
@@ -226,13 +232,14 @@ pub enum RepairConflictCause {
 pub enum Refusal {
     Rule {
         rule: Rule,
-        finding: crate::Finding,
+        text: SourceText,
+        kind: Kind,
     },
     Limits,
     RepairConflict {
         rule: Rule,
         cause: RepairConflictCause,
-        sources: Vec<Range<usize>>,
+        text: SourceText,
     },
     BlueskyFacet {
         index: usize,
@@ -242,7 +249,6 @@ pub enum Refusal {
     EmptyXPost,
     InvalidXCharacter {
         scalar: char,
-        source: Range<usize>,
     },
     DestinationMinimum {
         length: Length,
@@ -251,53 +257,16 @@ pub enum Refusal {
     },
     DestinationText {
         reason: &'static str,
-        source: Range<usize>,
+        text: SourceText,
     },
 }
 
 impl fmt::Display for Refusal {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Rule { rule, finding } => {
-                let reason = match finding.kind {
-                    Kind::TagPayload if *rule == Rule::Invisibles => {
-                        "tag payload outside a valid flag that covers the whole grapheme cluster"
-                    }
-                    Kind::TagPayload => "tag payload outside a flag or legacy language tag",
-                    kind => kind.name(),
-                };
-                write!(out, "{} matched {reason}", rule.id())?;
-                match finding.kind {
-                    Kind::StyledCompatibility { scalar, tag } => {
-                        write!(out, " (U+{:04X}, {})", u32::from(scalar), tag.name())?;
-                    }
-                    Kind::Scalar {
-                        scalar: scalar @ ('\u{200C}' | '\u{200D}'),
-                        ..
-                    } if *rule == Rule::Invisibles => {
-                        out.write_str(concat!(
-                            " (requires a listed emoji spelling covering the whole grapheme cluster",
-                            " or an immediately preceding character with Canonical_Combining_Class=Virama (9)",
-                        ))?;
-                        if scalar == '\u{200C}' {
-                            out.write_str(" or the RFC 5892 joining context")?;
-                        }
-                        out.write_str(")")?;
-                    }
-                    _ => {}
-                }
-                write!(
-                    out,
-                    " at source bytes {}..{}",
-                    finding.source.start, finding.source.end
-                )
-            }
+            Self::Rule { rule, kind, .. } => rule_reason(out, *rule, *kind),
             Self::Limits => out.write_str("length limit exceeded"),
-            Self::RepairConflict {
-                rule,
-                cause,
-                sources,
-            } => {
+            Self::RepairConflict { rule, cause, .. } => {
                 let reason = match cause {
                     RepairConflictCause::StillMatches => "still matches after repair",
                     RepairConflictCause::SplitsGrapheme => "would split a grapheme cluster",
@@ -308,14 +277,7 @@ impl fmt::Display for Refusal {
                         "would create a new emoji match across the deletion"
                     }
                 };
-                write!(out, "{} {reason} at source bytes ", rule.id())?;
-                for (i, span) in sources.iter().enumerate() {
-                    if i != 0 {
-                        out.write_str(", ")?;
-                    }
-                    write!(out, "{}..{}", span.start, span.end)?;
-                }
-                Ok(())
+                write!(out, "{} {reason}", rule.id())
             }
             Self::BlueskyFacet {
                 index,
@@ -335,13 +297,9 @@ impl fmt::Display for Refusal {
                 )
             }
             Self::EmptyXPost => out.write_str("an X post requires text"),
-            Self::InvalidXCharacter { scalar, source } => write!(
-                out,
-                "X refuses U+{:04X} at source bytes {}..{}",
-                u32::from(*scalar),
-                source.start,
-                source.end
-            ),
+            Self::InvalidXCharacter { scalar } => {
+                write!(out, "X refuses U+{:04X}", u32::from(*scalar))
+            }
             Self::DestinationMinimum {
                 length,
                 min,
@@ -354,13 +312,40 @@ impl fmt::Display for Refusal {
                 };
                 write!(out, "requires {min} or more {unit}, found {actual}")
             }
-            Self::DestinationText { reason, source } => write!(
-                out,
-                "{reason} at source bytes {}..{}",
-                source.start, source.end
-            ),
+            Self::DestinationText { reason, .. } => out.write_str(reason),
         }
     }
+}
+
+fn rule_reason(out: &mut fmt::Formatter<'_>, rule: Rule, kind: Kind) -> fmt::Result {
+    let reason = match kind {
+        Kind::TagPayload if rule == Rule::Invisibles => {
+            "tag payload outside a valid flag that covers the whole grapheme cluster"
+        }
+        Kind::TagPayload => "tag payload outside a flag or legacy language tag",
+        kind => kind.name(),
+    };
+    write!(out, "{} matched {reason}", rule.id())?;
+    match kind {
+        Kind::StyledCompatibility { scalar, tag } => {
+            write!(out, " (U+{:04X}, {})", u32::from(scalar), tag.name())?;
+        }
+        Kind::Scalar {
+            scalar: scalar @ ('\u{200C}' | '\u{200D}'),
+            ..
+        } if rule == Rule::Invisibles => {
+            out.write_str(concat!(
+                " (requires a listed emoji spelling covering the whole grapheme cluster",
+                " or an immediately preceding character with Canonical_Combining_Class=Virama (9)",
+            ))?;
+            if scalar == '\u{200C}' {
+                out.write_str(" or the RFC 5892 joining context")?;
+            }
+            out.write_str(")")?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -375,35 +360,171 @@ pub enum Verdict {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Repair {
     pub rule: Rule,
-    /// Byte range in the original input. It can cover an earlier deletion.
+    pub text: SourceText,
+    /// Byte range in the original text. It can cover an earlier deletion.
     pub source: Range<usize>,
+}
+
+/// Side fields and ranges to use alongside the candidate output.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum OutputContext<'a> {
+    BlueskyFacets(Cow<'a, [Range<usize>]>),
+    MastodonStatus {
+        warning: Option<Cow<'a, str>>,
+        quote: bool,
+    },
+    /// Tag text ranges in `output`. LF separators are outside these ranges.
+    YouTubeTagRanges(Cow<'a, [Range<usize>]>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct ProfileResult<'a> {
     pub verdict: Verdict,
+    /// The deciding rule, destination check or malformed UTF-8 byte range in the original field.
+    /// When source mapping runs out of work, this is `None`.
+    pub refusal_source: Option<Range<usize>>,
+    /// Original byte ranges involved in a repair conflict, when mapping finished.
+    pub repair_conflict_sources: Vec<Range<usize>>,
     /// Candidate text, including a candidate refused after editing or counting.
     /// Submit only on `Verdict::Pass`.
     pub output: Option<Cow<'a, str>>,
+    pub output_context: Option<OutputContext<'a>>,
     pub counts: Option<Counts>,
     pub scan: Scan,
     pub repairs: Vec<Repair>,
     pub exceeded_limits: Vec<LimitExceeded>,
     pub unicode_version: &'static str,
-    /// The selected destination preset and the assurance of its checks.
+    /// The selected destination preset and the assurance of its destination checks.
     pub preset: Option<Preset>,
-    pub x_weighted_length: Option<usize>,
-    pub bluesky_facet_count: Option<usize>,
     /// The count when a destination uses its own unit or a counting copy.
     pub destination_length: Option<(Length, usize)>,
-    no_fitting_boundary: Option<Length>,
+    boundaries: [Boundary; Unit::ALL.len() + 1],
+    unavailable_limit_count: Option<(Length, usize)>,
+    findings_complete: bool,
+    fitting_tags: Option<usize>,
+    warning_examined: bool,
+    examined_tags: usize,
+    is_tag_list: bool,
+    tag_list_examined: bool,
+    youtube_tags_preserve_lf_boundaries: Option<bool>,
+    work_remaining: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Boundary {
+    Fits,
+    NoFit,
+    Unavailable,
 }
 
 impl ProfileResult<'_> {
+    /// Work units left after applying the profile, available for processing the result.
+    pub fn work_remaining(&self) -> usize {
+        self.work_remaining
+    }
+
     /// Exclusive output byte offset for one of this result's exceeded limits.
     pub fn fitting_boundary(&self, limit: &LimitExceeded) -> Option<usize> {
-        (self.no_fitting_boundary != Some(limit.length)).then_some(limit.last_boundary)
+        (self.boundary_status(limit) == Boundary::Fits).then_some(limit.last_boundary)
+    }
+
+    /// Whether the candidate or its prefix boundary is unavailable.
+    pub fn fitting_boundary_unavailable(&self, limit: &LimitExceeded) -> bool {
+        self.boundary_status(limit) == Boundary::Unavailable
+    }
+
+    fn boundary_status(&self, limit: &LimitExceeded) -> Boundary {
+        let index = self
+            .exceeded_limits
+            .iter()
+            .position(|entry| std::ptr::eq(entry, limit))
+            .or_else(|| self.exceeded_limits.iter().position(|entry| entry == limit));
+        if let Some(status) = index.and_then(|index| self.boundaries.get(index)) {
+            *status
+        } else if limit.last_boundary == 0 {
+            Boundary::NoFit
+        } else {
+            Boundary::Fits
+        }
+    }
+
+    /// The unit and maximum of a proven violation whose count could not finish.
+    pub fn unavailable_limit_count(&self) -> Option<(Length, usize)> {
+        self.unavailable_limit_count
+    }
+
+    /// Whether work was sufficient to collect findings. The findings cap
+    /// can still omit findings from a complete collection.
+    pub fn findings_complete(&self) -> bool {
+        self.findings_complete
+    }
+
+    /// Number of complete tags in the reported prefix for a YouTube tag-list limit.
+    pub fn fitting_tags(&self, limit: &LimitExceeded) -> Option<usize> {
+        match limit.length {
+            Length::YouTubeTags => self.fitting_tags,
+            _ => None,
+        }
+    }
+
+    fn finish_boundaries(
+        &mut self,
+        output: Option<&str>,
+        draft: Option<&Draft<'_>>,
+        work: &mut Work,
+    ) -> Result<(), Error> {
+        for (index, limit) in self.exceeded_limits.iter_mut().enumerate() {
+            let status = self.boundaries.get_mut(index).ok_or(Error::Internal)?;
+            *status = match (output, draft, *status) {
+                (Some(output), Some(draft), Boundary::Fits) => match destinations::cutoff(
+                    draft.destination,
+                    output,
+                    &draft.cut_spans,
+                    draft.status(),
+                    limit,
+                    work,
+                ) {
+                    Ok(Some(end)) => {
+                        limit.last_boundary = end;
+                        Boundary::Fits
+                    }
+                    Ok(None) => Boundary::NoFit,
+                    Err(Error::Exhausted(Resource::Work)) => Boundary::Unavailable,
+                    Err(error) => return Err(error),
+                },
+                _ => Boundary::Unavailable,
+            };
+            if *status != Boundary::Fits {
+                limit.last_boundary = 0;
+                if limit.length == Length::YouTubeTags {
+                    self.fitting_tags = None;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the profile examined the complete source field.
+    pub fn source_examined(&self, text: SourceText) -> bool {
+        match text {
+            SourceText::Input => {
+                self.scan.completeness == Completeness::Complete
+                    && (!self.is_tag_list
+                        || self.scan.utf8 == Utf8::Invalid
+                        || self.tag_list_examined)
+            }
+            SourceText::MastodonWarning => self.warning_examined,
+            SourceText::YouTubeTag(index) => index < self.examined_tags,
+        }
+    }
+
+    /// Whether splitting the YouTube candidate at LF recovers the same tag
+    /// array, with an optional final LF and empty input representing no tags.
+    /// Returns `None` if YouTube tag checking did not finish.
+    pub fn youtube_tags_preserve_lf_boundaries(&self) -> Option<bool> {
+        self.youtube_tags_preserve_lf_boundaries
     }
 }
 
@@ -556,32 +677,8 @@ impl ProfileBuilder {
             }
         }
 
-        let mut early = Rules::default();
-        let mut late = Rules::default();
-        let removes = repairs.has(Rule::Emoji);
-        let replaces_cr = repairs.has(Rule::Cr);
-        for rule in self.rejects.iter() {
-            // A source check stands in for the guard only if the enumerated
-            // repairs preserve both its verdict and its finding.
-            let affected = match rule {
-                Rule::TagPayloads | Rule::StyledAlphanumerics => removes,
-                Rule::Invisibles => removes,
-                Rule::Controls => replaces_cr,
-                Rule::ControlsExceptTabLf | Rule::LineBreaks | Rule::NonNfc => {
-                    removes || replaces_cr
-                }
-                Rule::Cr => removes,
-                Rule::Emoji | Rule::BidiControls | Rule::PrivateUse | Rule::Unassigned => false,
-            };
-            if affected {
-                late.set(rule);
-            } else {
-                early.set(rule);
-            }
-        }
         Ok(Profile {
-            early,
-            late,
+            rejects: self.rejects,
             repairs,
             limits,
             preset,
@@ -593,8 +690,7 @@ impl ProfileBuilder {
 /// A reusable set of publication rules, optionally with a dated destination preset.
 #[derive(Clone, Debug)]
 pub struct Profile {
-    early: Rules,
-    late: Rules,
+    rejects: Rules,
     repairs: Rules,
     limits: [Option<usize>; 4],
     preset: Option<&'static Definition>,
@@ -621,14 +717,34 @@ impl Profile {
             if self.repairs.has(rule) {
                 Some((rule, Action::Repair))
             } else {
-                (self.early.has(rule) || self.late.has(rule)).then_some((rule, Action::Reject))
+                self.rejects.has(rule).then_some((rule, Action::Reject))
             }
         })
     }
 
-    /// List the latest aliases with their permanent IDs and assurance.
+    /// List the latest aliases with their permanent IDs and destination assurance.
     pub fn presets() -> impl Iterator<Item = (&'static str, Preset)> {
         destinations::latest(destinations::ALL)
+    }
+
+    /// Check that the selected destination accepts this kind of side input.
+    pub fn validate_context(&self, context: Option<Context<'_>>) -> Result<(), Error> {
+        let destination = self.preset.map(|preset| preset.destination);
+        let required = match (context, destination) {
+            (None, _)
+            | (Some(Context::BlueskyFacets(_)), Some(Destination::Bluesky))
+            | (
+                Some(Context::MastodonStatus { .. } | Context::MastodonStatusBytes { .. }),
+                Some(Destination::Mastodon),
+            )
+            | (Some(Context::YouTubeTagRanges(_)), Some(Destination::YouTubeTags)) => return Ok(()),
+            (Some(Context::BlueskyFacets(_)), _) => "Bluesky post",
+            (Some(Context::MastodonStatus { .. } | Context::MastodonStatusBytes { .. }), _) => {
+                "Mastodon status"
+            }
+            (Some(Context::YouTubeTagRanges(_)), _) => "YouTube tags",
+        };
+        Err(Error::ContextMismatch { required })
     }
 
     pub fn apply<'a>(
@@ -637,8 +753,12 @@ impl Profile {
         budget: Budget,
     ) -> Result<ProfileResult<'a>, Error> {
         let mut output = String::new();
-        let (mut result, candidate) =
-            self.run(input.into(), &mut output, budget, &mut Work(budget.work))?;
+        let (mut result, candidate) = self.run(
+            input.into(),
+            &mut output,
+            budget,
+            &mut Work::new(budget.work),
+        )?;
         result.output = match candidate {
             Candidate::None => None,
             Candidate::Unchanged(text) => Some(Cow::Borrowed(text)),
@@ -656,7 +776,7 @@ impl Profile {
         budget: Budget,
     ) -> Result<ProfileResult<'a>, Error> {
         let (mut result, candidate) =
-            self.run(input.into(), output, budget, &mut Work(budget.work))?;
+            self.run(input.into(), output, budget, &mut Work::new(budget.work))?;
         result.output = match candidate {
             Candidate::None => None,
             Candidate::Unchanged(text) => Some(Cow::Borrowed(text)),
@@ -672,68 +792,74 @@ impl Profile {
         budget: Budget,
         work: &mut Work,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
-        let rule = self.preset.map(|preset| preset.destination);
-        if input.facets.is_some() && !matches!(rule, Some(Destination::Bluesky)) {
-            return Err(Error::FacetsRequireBluesky);
-        }
-        if (input.warning.is_some() || input.quote) && !matches!(rule, Some(Destination::Mastodon))
-        {
-            return Err(Error::WarningRequiresMastodon);
-        }
-        if input.tags.is_some() && !matches!(rule, Some(Destination::YouTubeTags)) {
-            return Err(Error::TagRangesRequireYouTube);
-        }
+        self.validate_context(input.context)?;
+        let destination = self.preset.map(|preset| preset.destination);
+        let (warning, quote) = input.mastodon_status();
+        let warning_bytes = warning.map_or(0, Warning::len);
         let mut findings = scan::Findings::new(budget.findings);
         let mut meter = Meter::new(self.limits);
-        let (source, original) = scan::source(
-            input.text,
-            budget
-                .input_bytes
-                .saturating_sub(input.warning.map_or(0, str::len)),
-            work,
-            &mut findings,
-            &mut meter,
-            Some(self.early),
-        )?;
+        let source = budget
+            .input_bytes
+            .checked_sub(warning_bytes)
+            .ok_or(Error::Exhausted(Resource::InputBytes))
+            .and_then(|limit| {
+                let warning = warning.map(|warning| warning.decode(work)).transpose()?;
+                let (source, original) = scan::source(
+                    input.text,
+                    limit,
+                    work,
+                    &mut findings,
+                    &mut meter,
+                    Some(Rules::default()),
+                )?;
+                Ok((source, original, warning))
+            });
+        let (source, original, warning) = match source {
+            Ok(source) => source,
+            Err(Error::Exhausted(resource)) => (
+                Scan {
+                    scanned: 0..0,
+                    utf8: Utf8::Undecided,
+                    completeness: Completeness::Incomplete(resource),
+                    counts: None,
+                    findings: Vec::new(),
+                    omitted_findings: 0,
+                },
+                None,
+                None,
+            ),
+            Err(error) => return Err(error),
+        };
         let mut result = ProfileResult {
             verdict: Verdict::Pass,
+            refusal_source: None,
+            repair_conflict_sources: Vec::new(),
             output: None,
+            output_context: None,
             counts: None,
             scan: source,
             repairs: Vec::new(),
             exceeded_limits: Vec::new(),
             unicode_version: UNICODE_VERSION,
             preset: self.preset.map(|preset| preset.info),
-            x_weighted_length: None,
-            bluesky_facet_count: None,
             destination_length: None,
-            no_fitting_boundary: None,
+            boundaries: [Boundary::Fits; Unit::ALL.len() + 1],
+            unavailable_limit_count: None,
+            findings_complete: false,
+            fitting_tags: None,
+            warning_examined: false,
+            examined_tags: 0,
+            is_tag_list: matches!(destination, Some(Destination::YouTubeTags)),
+            tag_list_examined: false,
+            youtube_tags_preserve_lf_boundaries: None,
+            work_remaining: 0,
         };
-        let mut candidate = Candidate::None;
-        // Emoji removal can fail before the guard, even when a source check
-        // already found a match that would survive a successful repair.
-        let can_refuse_early = !self.repairs.has(Rule::Emoji)
-            && findings
-                .refused
-                .as_ref()
-                .is_some_and(|(rule, _)| self.late.0 & (Rules::bit(*rule) - 1) == 0);
-        result.verdict = match (result.scan.completeness, result.scan.utf8) {
-            _ if input
-                .warning
-                .is_some_and(|warning| warning.len() > budget.input_bytes) =>
-            {
-                Verdict::Incomplete(Resource::InputBytes)
-            }
-            (Completeness::Incomplete(limit), _) => Verdict::Incomplete(limit),
-            (_, Utf8::Invalid) => Verdict::InvalidUtf8,
-            _ if can_refuse_early => Verdict::Refuse(
-                findings
-                    .take_refusal(self.repairs)?
-                    .ok_or(Error::Internal)?,
-            ),
-            _ => {
-                match self.prepare(
-                    original.ok_or(Error::Internal)?,
+        let mut draft = original.map(|text| Draft::new(destination, text, input, warning, quote));
+        let evaluated = match result.scan.completeness {
+            Completeness::Incomplete(limit) => Err(Error::Exhausted(limit)),
+            Completeness::Complete => match &mut draft {
+                Some(draft) => self.evaluate(
+                    draft,
                     input,
                     output,
                     &mut meter,
@@ -741,173 +867,380 @@ impl Profile {
                     &mut result,
                     work,
                     budget.output_bytes,
-                ) {
-                    Ok((value, destination_refusal)) => {
-                        candidate = value;
-                        match findings.take_refusal(self.repairs)?.or(destination_refusal) {
-                            Some(reason) => Verdict::Refuse(reason),
-                            None if !result.exceeded_limits.is_empty() => {
-                                Verdict::Refuse(Refusal::Limits)
-                            }
-                            None => Verdict::Pass,
-                        }
-                    }
-                    Err(rewrite::Failure::Error(Error::Exhausted(limit))) => {
-                        Verdict::Incomplete(limit)
-                    }
-                    Err(rewrite::Failure::Conflict {
-                        rule,
-                        cause,
-                        sources,
-                    }) => Verdict::Refuse(Refusal::RepairConflict {
-                        rule,
-                        cause,
-                        sources,
-                    }),
-                    Err(rewrite::Failure::Error(error)) => return Err(error),
-                }
-            }
+                ),
+                None if work.decision.is_some() => Ok(Candidate::None),
+                None => Err(Error::Internal),
+            },
         };
-        findings.finish(&mut result.scan)?;
+        result.findings_complete |= evaluated.is_ok();
+        let candidate = match evaluated {
+            Ok(candidate) => {
+                work.decide(Verdict::Pass);
+                candidate
+            }
+            Err(Error::Exhausted(limit)) => {
+                if work.decision.is_none() {
+                    work.decision = Some(Verdict::Incomplete(limit));
+                } else if let Some((length, max)) = work.exceeded
+                    && result
+                        .exceeded_limits
+                        .iter()
+                        .all(|entry| entry.length != length)
+                {
+                    result.unavailable_limit_count = Some((length, max));
+                }
+                Candidate::None
+            }
+            Err(error) => return Err(error),
+        };
+        result.verdict = work.decision.take().ok_or(Error::Internal)?;
+        result.refusal_source = work.refusal_source.take();
+        result.repair_conflict_sources = std::mem::take(&mut work.repair_conflict_sources);
+        let candidate = if let Some(draft) = &mut draft {
+            if !result.source_examined(SourceText::MastodonWarning)
+                && let Some(OutputContext::MastodonStatus { warning, .. }) = &mut draft.context
+            {
+                *warning = None;
+            }
+            if !result.source_examined(SourceText::Input) {
+                draft.context = None;
+                Candidate::None
+            } else if matches!(result.verdict, Verdict::Refuse(_))
+                && draft.edited_tags
+                && result.counts.is_some()
+            {
+                match draft.assemble(output, budget.output_bytes, work) {
+                    Ok(candidate) => candidate,
+                    Err(Error::Exhausted(_)) => {
+                        draft.context = None;
+                        Candidate::None
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else if matches!(result.verdict, Verdict::Refuse(_)) {
+                draft.review_output(output, budget.output_bytes)
+            } else {
+                candidate
+            }
+        } else {
+            candidate
+        };
+        result.finish_boundaries(candidate.text(output), draft.as_ref(), work)?;
+        if let Some(draft) = draft
+            && !matches!(result.verdict, Verdict::Incomplete(_))
+            && draft
+                .status()
+                .0
+                .map_or(candidate.text(output).is_some(), |warning| {
+                    warning.len() <= budget.output_bytes
+                })
+        {
+            result.output_context = draft.context;
+        }
+        findings.finish(&mut result.scan);
+        result.work_remaining = work.remaining;
         Ok((result, candidate))
     }
 
-    #[allow(clippy::indexing_slicing)] // Repair rules select fixed array slots.
-    fn prepare<'a>(
+    fn evaluate<'a>(
         &self,
-        original: &'a str,
+        draft: &mut Draft<'a>,
         input: ProfileInput<'a>,
         output: &mut String,
         meter: &mut Meter,
         findings: &mut scan::Findings,
+        result: &mut ProfileResult<'a>,
+        work: &mut Work,
+        limit: usize,
+    ) -> Result<Candidate<'a>, Error> {
+        if let Some(ranges) = input.tag_ranges() {
+            destinations::validate_tags(draft.original, ranges, work)?;
+        } else if let Some(Context::BlueskyFacets(ranges)) = input.context {
+            destinations::validate_facets(draft.original, ranges, work)?;
+            if work.decision.is_some() {
+                return Ok(Candidate::None);
+            }
+        }
+
+        let mut scratch = String::new();
+        // After a decision, continue field checks to collect findings and repairs.
+        while let Some(field) = draft.fields.next(work)? {
+            self.evaluate_field(
+                field,
+                draft,
+                output,
+                &mut scratch,
+                meter,
+                findings,
+                result,
+                work,
+                limit,
+            )?;
+        }
+        if let Fields::Tags(tags) = &draft.fields {
+            result.tag_list_examined = result.examined_tags == tags.index();
+        }
+        result.findings_complete = true;
+        if work.decision.is_none() {
+            draft.check_destination(output, meter, result, work)?;
+        }
+        if work.decision.is_none() {
+            draft.assemble(output, limit, work)
+        } else {
+            Ok(Candidate::None)
+        }
+    }
+
+    fn evaluate_field<'a>(
+        &self,
+        field: Field<'a>,
+        draft: &mut Draft<'a>,
+        output: &mut String,
+        scratch: &mut String,
+        meter: &mut Meter,
+        findings: &mut scan::Findings,
+        result: &mut ProfileResult<'a>,
+        work: &mut Work,
+        limit: usize,
+    ) -> Result<(), Error> {
+        let (source, text) = match &field {
+            Field::Body(text) => (SourceText::Input, *text),
+            Field::Warning(warning) => (SourceText::MastodonWarning, *warning),
+            Field::Tag(tag) => (SourceText::YouTubeTag(tag.index), tag.original),
+        };
+        let buffer = if matches!(field, Field::Body(_)) {
+            &mut *output
+        } else {
+            &mut *scratch
+        };
+        let (candidate, maps, checked) =
+            self.prepare_text(source, text, buffer, findings, result, work, limit)?;
+        match field {
+            Field::Warning(_) => {
+                result.warning_examined = checked;
+                draft.context =
+                    candidate
+                        .take_side(buffer)
+                        .map(|warning| OutputContext::MastodonStatus {
+                            warning: Some(warning),
+                            quote: draft.quote,
+                        });
+            }
+            Field::Tag(mut tag) => {
+                if checked && result.examined_tags == tag.index {
+                    result.examined_tags += 1;
+                }
+                if work.decision.is_none() {
+                    if matches!(candidate, Candidate::Changed) {
+                        tag.repaired = Some(std::mem::take(buffer));
+                        draft.edited_tags = true;
+                    }
+                    draft.tag_bytes = draft
+                        .tag_bytes
+                        .saturating_add(tag.text().len() + tag.separator().len());
+                    push(&mut draft.tags, tag)?;
+                }
+            }
+            Field::Body(_) => {
+                draft.body = candidate;
+                draft.maps = maps;
+                if work.decision.is_some() {
+                    return Ok(());
+                }
+                let text = candidate.text(buffer).ok_or(Error::Internal)?;
+                let check = draft.destination.filter(|destination| {
+                    !matches!(destination, Destination::Mastodon | Destination::Bluesky)
+                });
+                let limits_first = check.is_none_or(|destination| {
+                    matches!(
+                        destination,
+                        Destination::Counts | Destination::MastodonWarning
+                    )
+                });
+                if matches!(candidate, Candidate::Changed) {
+                    *meter = Meter::new(self.limits);
+                    meter.run_checked(text, work, limits_first)?;
+                }
+                if limits_first {
+                    meter.decide_limit(work);
+                }
+                result.counts = Some(meter.counts);
+                meter.limits(&mut result.exceeded_limits)?;
+                if let Some(destination) = check {
+                    destinations::check(
+                        destination,
+                        text,
+                        meter.counts,
+                        &draft.maps,
+                        findings,
+                        result,
+                        &mut draft.cut_spans,
+                        work,
+                    )?;
+                }
+                meter.decide_limit(work);
+            }
+        }
+        Ok(())
+    }
+
+    fn prepare_text<'a>(
+        &self,
+        source: SourceText,
+        original: &'a str,
+        output: &mut String,
+        findings: &mut scan::Findings,
         result: &mut ProfileResult<'_>,
         work: &mut Work,
-        output_limit: usize,
-    ) -> Result<(Candidate<'a>, Option<Refusal>), rewrite::Failure> {
+        limit: usize,
+    ) -> Result<(Candidate<'a>, RepairMaps, bool), Error> {
+        findings.text = source;
+        let checked =
+            self.repair_text(original, output, findings, &mut result.repairs, work, limit);
+        findings.text = SourceText::Input;
+        checked
+    }
+
+    fn repair_text<'a>(
+        &self,
+        original: &'a str,
+        output: &mut String,
+        findings: &mut scan::Findings,
+        repairs: &mut Vec<Repair>,
+        work: &mut Work,
+        limit: usize,
+    ) -> Result<(Candidate<'a>, RepairMaps, bool), Error> {
+        let mut maps: RepairMaps = Default::default();
+        let mut temporary = String::new();
         let mut candidate = original;
-        let mut maps: [Vec<rewrite::Change>; 3] = Default::default();
-        let mut scratch = [String::new(), String::new()];
-        let mut selected = REPAIR_ORDER
-            .into_iter()
-            .filter(|&rule| self.repairs.has(rule));
-        let last = selected.next_back();
-        let buffers = selected
-            .zip(scratch.iter_mut())
-            .enumerate()
-            .map(|(index, (rule, buffer))| (rule, buffer, Some(index)))
-            .chain(last.map(|rule| (rule, &mut *output, None)));
-        let mut candidate_in_scratch = None;
-        let mut final_checks = self.late;
-        for (rule, buffer, scratch_index) in buffers {
+        for (index, rule) in REPAIR_ORDER.into_iter().enumerate() {
             if rule == Rule::NonNfc {
-                check_candidate(self.late, candidate, &maps, findings, true, work)?;
-                if findings.refused.is_some() {
-                    return Ok((Candidate::None, None));
-                }
-                // The guard covers an unchanged NFC output. Shipped presets
-                // have no reject rules, so the guard costs them no work.
-                final_checks = Rules::default();
-            }
-            let changes = apply_repair(
-                rule,
-                candidate,
-                buffer,
-                output_limit,
-                work,
-                &maps,
-                &mut result.repairs,
-            )?;
-            if !changes.is_empty() {
-                candidate = buffer;
-                candidate_in_scratch = scratch_index;
-                if rule == Rule::NonNfc {
-                    final_checks = self.builder.rejects;
-                    if self.repairs.has(Rule::Emoji) {
-                        final_checks.set(Rule::Emoji);
-                    }
-                }
-            }
-            maps[repair_slot(rule)?] = changes;
-        }
-        // CR replacement leaves no CR for subsequent stages to recreate. NFC
-        // produces normalized segments at stable boundaries. Emoji removal
-        // checks its own output, which NFC can then change.
-        // After NFC, report new rule matches. The guard already recorded
-        // observations from those matchers before normalization.
-        let observe = !self.repairs.has(Rule::NonNfc);
-        check_candidate(final_checks, candidate, &maps, findings, observe, work)?;
-        let refusal = if findings.refused.is_some() {
-            if candidate.len() > output_limit {
-                return Ok((Candidate::None, None));
-            }
-            None
-        } else {
-            require(candidate.len(), output_limit, Resource::OutputBytes)?;
-            if !result.repairs.is_empty() {
-                *meter = Meter::new(self.limits);
-                meter.run(candidate, work)?;
-            }
-            meter.limits(&mut result.exceeded_limits, work)?;
-            let refusal = if let Some(preset) = self.preset {
-                destinations::check(
-                    preset.destination,
-                    original,
+                let matched = check_candidate(
+                    self.rejects,
+                    self.repairs,
                     candidate,
-                    input,
-                    meter.counts,
                     &maps,
                     findings,
-                    result,
+                    true,
                     work,
-                )?
-            } else {
-                None
-            };
-            result.counts = Some(meter.counts);
-            refusal
-        };
-        let value = if result.repairs.is_empty() {
-            Candidate::Unchanged(original)
-        } else {
-            // A no-op final repair can leave the candidate in a scratch buffer.
-            if let Some(index) = candidate_in_scratch {
-                std::mem::swap(output, &mut scratch[index]);
+                )?;
+                if matched {
+                    let body = if self.repairs.has(rule) {
+                        Candidate::None
+                    } else {
+                        finish_repair(original, output, &maps, &mut temporary)
+                    };
+                    return Ok((body, maps, true));
+                }
             }
-            Candidate::Changed
-        };
+            if !self.repairs.has(rule) {
+                continue;
+            }
 
-        Ok((value, refusal))
+            // Alternate buffers so the caller's buffer holds the last edit.
+            let Some(changes) = apply_repair(
+                rule,
+                candidate,
+                output,
+                limit,
+                work,
+                &maps,
+                repairs,
+                findings.text,
+            )?
+            else {
+                return Ok((Candidate::None, Default::default(), false));
+            };
+            if !changes.is_empty() {
+                std::mem::swap(output, &mut temporary);
+                candidate = &temporary;
+                *maps.get_mut(index).ok_or(Error::Internal)? = changes;
+            }
+        }
+        if maps.last().is_some_and(|map| !map.is_empty()) {
+            let mut selected = self.rejects;
+            if self.repairs.has(Rule::Emoji) {
+                selected.set(Rule::Emoji);
+            }
+            check_candidate(
+                selected,
+                self.repairs,
+                candidate,
+                &maps,
+                findings,
+                false,
+                work,
+            )?;
+        }
+        let body = finish_repair(original, output, &maps, &mut temporary);
+        Ok((body, maps, self.rejects.0 | self.repairs.0 != 0))
+    }
+}
+
+type RepairMaps = [Vec<rewrite::Change>; 3];
+
+fn finish_repair<'a>(
+    original: &'a str,
+    output: &mut String,
+    maps: &RepairMaps,
+    temporary: &mut String,
+) -> Candidate<'a> {
+    if maps.iter().all(Vec::is_empty) {
+        Candidate::Unchanged(original)
+    } else {
+        std::mem::swap(output, temporary);
+        Candidate::Changed
     }
 }
 
 fn check_candidate(
     selected: Rules,
+    repairs: Rules,
     candidate: &str,
-    maps: &[Vec<rewrite::Change>],
+    maps: &RepairMaps,
     findings: &mut scan::Findings,
     observe: bool,
     work: &mut Work,
-) -> Result<(), Error> {
-    scan::rules(
-        candidate,
-        true,
-        Some(selected),
-        work,
-        |span, kind, rule, work| {
-            if !observe && rule.is_none() {
-                return Ok(());
-            }
-            let source = rewrite::original_span(span, maps, work)?;
-            findings.record(source, kind, rule)
-        },
-    )
-}
-
-fn repair_slot(rule: Rule) -> Result<usize, Error> {
-    REPAIR_ORDER
-        .iter()
-        .position(|&selected| selected == rule)
-        .ok_or(Error::Internal)
+) -> Result<bool, Error> {
+    // Each matcher can continue collecting findings once its first match decides.
+    let mut matched = false;
+    for rule in selected.iter() {
+        scan::rules(
+            candidate,
+            true,
+            Some(rule.into()),
+            work,
+            |span, kind, selected, work| {
+                let text = findings.text;
+                let conflict = repairs.has(rule);
+                let deciding = selected.is_some()
+                    && !matched
+                    && work.refuse(if conflict {
+                        Refusal::RepairConflict {
+                            rule,
+                            cause: RepairConflictCause::StillMatches,
+                            text,
+                        }
+                    } else {
+                        Refusal::Rule { rule, text, kind }
+                    });
+                matched |= selected.is_some();
+                if observe || selected.is_some() {
+                    let source = rewrite::original_span(span, maps, work)?;
+                    if deciding {
+                        if conflict {
+                            push(&mut work.repair_conflict_sources, source.clone())?;
+                        } else {
+                            work.refusal_source = Some(source.clone());
+                        }
+                    }
+                    findings.add(source, kind, selected, work)?;
+                }
+                Ok(())
+            },
+        )?;
+    }
+    Ok(matched)
 }
 
 fn apply_repair(
@@ -918,36 +1251,268 @@ fn apply_repair(
     work: &mut Work,
     maps: &[Vec<rewrite::Change>],
     repairs: &mut Vec<Repair>,
-) -> Result<Vec<rewrite::Change>, rewrite::Failure> {
-    let changes = match rewrite::apply(rule, candidate, buffer, limit, work) {
-        Err(rewrite::Failure::Conflict {
-            rule,
-            cause,
-            sources,
-        }) => {
-            let sources = rewrite::original_sources(sources, maps, work)?;
-            return Err(rewrite::Failure::Conflict {
-                rule,
-                cause,
-                sources,
-            });
+    text: SourceText,
+) -> Result<Option<Vec<rewrite::Change>>, Error> {
+    let deciding = work.decision.is_none();
+    let changes = match rewrite::apply(rule, candidate, buffer, limit, text, work) {
+        Err(rewrite::Failure::Conflict(sources)) => {
+            if deciding {
+                work.repair_conflict_sources = rewrite::original_sources(sources, maps, work)?;
+            }
+            return Ok(None);
         }
-        result => result?,
+        Err(rewrite::Failure::Error(error)) => return Err(error),
+        Ok(changes) => changes,
     };
     let mut iter = changes.iter();
-    while !iter.as_slice().is_empty() {
-        work.charge(1)?;
-        let change = iter.next().ok_or(Error::Internal)?;
+    while let Some(change) = work.next_entry(&mut iter)? {
         let source = rewrite::original_span(change.edited.clone(), maps, work)?;
-        push(repairs, Repair { rule, source })?;
+        push(repairs, Repair { rule, text, source })?;
     }
-    Ok(changes)
+    Ok(Some(changes))
 }
 
+enum Field<'a> {
+    Body(&'a str),
+    Warning(&'a str),
+    Tag(destinations::Tag<'a>),
+}
+
+enum Fields<'a> {
+    Text {
+        body: Option<&'a str>,
+        warning: Option<&'a str>,
+    },
+    Tags(destinations::Tags<'a>),
+}
+
+#[derive(Clone, Copy)]
+enum Warning<'a> {
+    Text(&'a str),
+    Bytes(&'a [u8]),
+}
+
+impl<'a> Warning<'a> {
+    fn len(self) -> usize {
+        match self {
+            Self::Text(text) => text.len(),
+            Self::Bytes(bytes) => bytes.len(),
+        }
+    }
+
+    fn decode(self, work: &mut Work) -> Result<&'a str, Error> {
+        match self {
+            Self::Text(text) => Ok(text),
+            Self::Bytes(bytes) => {
+                work.read(bytes.len())?;
+                std::str::from_utf8(bytes).map_err(|_| Error::InvalidMastodonWarning)
+            }
+        }
+    }
+}
+
+impl<'a> Fields<'a> {
+    fn next(&mut self, work: &mut Work) -> Result<Option<Field<'a>>, Error> {
+        match self {
+            Self::Text { body, warning } => Ok(body
+                .take()
+                .map(Field::Body)
+                .or_else(|| warning.take().map(Field::Warning))),
+            Self::Tags(tags) => Ok(tags.next(work)?.map(Field::Tag)),
+        }
+    }
+}
+
+struct Draft<'a> {
+    destination: Option<Destination>,
+    original: &'a str,
+    fields: Fields<'a>,
+    context: Option<OutputContext<'a>>,
+    facets: &'a [Range<usize>],
+    quote: bool,
+    body: Candidate<'a>,
+    maps: RepairMaps,
+    tags: Vec<destinations::Tag<'a>>,
+    cut_spans: Vec<Range<usize>>,
+    tag_bytes: usize,
+    edited_tags: bool,
+}
+
+impl<'a> Draft<'a> {
+    fn new(
+        destination: Option<Destination>,
+        original: &'a str,
+        input: ProfileInput<'a>,
+        warning: Option<&'a str>,
+        quote: bool,
+    ) -> Self {
+        let ranges = input.tag_ranges();
+        let context = match destination {
+            Some(Destination::Mastodon) if warning.is_none() => {
+                Some(OutputContext::MastodonStatus {
+                    warning: None,
+                    quote,
+                })
+            }
+            Some(Destination::YouTubeTags) => {
+                ranges.map(|ranges| OutputContext::YouTubeTagRanges(Cow::Borrowed(ranges)))
+            }
+            _ => None,
+        };
+        Self {
+            destination,
+            original,
+            fields: match destination {
+                Some(Destination::YouTubeTags) => {
+                    Fields::Tags(destinations::Tags::new(original, ranges))
+                }
+                _ => Fields::Text {
+                    body: Some(original),
+                    warning,
+                },
+            },
+            context,
+            facets: match input.context {
+                Some(Context::BlueskyFacets(ranges)) => ranges,
+                _ => &[],
+            },
+            quote,
+            body: Candidate::None,
+            maps: Default::default(),
+            tags: Vec::new(),
+            cut_spans: Vec::new(),
+            tag_bytes: 0,
+            edited_tags: false,
+        }
+    }
+
+    fn check_destination(
+        &mut self,
+        output: &str,
+        meter: &mut Meter,
+        result: &mut ProfileResult<'_>,
+        work: &mut Work,
+    ) -> Result<(), Error> {
+        match self.destination {
+            Some(Destination::Bluesky) => {
+                self.context = destinations::adjust_facets(self.facets, &self.maps, work)?;
+            }
+            Some(Destination::Mastodon) => {
+                let body = self.body.text(output).ok_or(Error::Internal)?;
+                let (warning, quote) = self.status();
+                destinations::check_status(body, warning, quote, result, work)?;
+            }
+            Some(Destination::YouTubeTags) => {
+                if self.edited_tags {
+                    *meter = Meter::new(meter.limits);
+                    let mut tags = self.tags.iter();
+                    while let Some(tag) = work.next_entry(&mut tags)? {
+                        meter.run_checked(tag.text(), work, true)?;
+                        meter.run_checked(tag.separator(), work, true)?;
+                    }
+                }
+                result.counts = Some(meter.counts);
+                if !self.edited_tags {
+                    self.body = Candidate::Unchanged(self.original);
+                }
+                meter.decide_limit(work);
+                meter.limits(&mut result.exceeded_limits)?;
+                destinations::check_youtube(
+                    &self.tags,
+                    self.tag_bytes,
+                    result,
+                    &mut self.cut_spans,
+                    work,
+                )?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn status(&self) -> (Option<&str>, bool) {
+        let warning = match &self.context {
+            Some(OutputContext::MastodonStatus { warning, .. }) => warning.as_deref(),
+            _ => None,
+        };
+        (warning, self.quote)
+    }
+
+    fn assemble(
+        &mut self,
+        output: &mut String,
+        limit: usize,
+        work: &mut Work,
+    ) -> Result<Candidate<'a>, Error> {
+        let bytes = self.body.text(output).map_or(self.tag_bytes, |body| {
+            body.len()
+                .saturating_add(self.status().0.map_or(0, str::len))
+        });
+        crate::require(bytes, limit, Resource::OutputBytes)?;
+        if self.edited_tags {
+            let mut ranges = Vec::new();
+            output.clear();
+            let mut tags = self.tags.iter();
+            while let Some(tag) = work.next_entry(&mut tags)? {
+                let start = output.len();
+                append(output, tag.text(), work, limit)?;
+                work.charge(1)?;
+                push(&mut ranges, start..output.len())?;
+                append(output, tag.separator(), work, limit)?;
+            }
+            self.context = Some(OutputContext::YouTubeTagRanges(Cow::Owned(ranges)));
+            Ok(Candidate::Changed)
+        } else {
+            Ok(std::mem::replace(&mut self.body, Candidate::None))
+        }
+    }
+
+    fn review_output(&mut self, output: &str, limit: usize) -> Candidate<'a> {
+        let warning_bytes = self.status().0.map_or(0, str::len);
+        let available = limit
+            - if warning_bytes <= limit {
+                warning_bytes
+            } else {
+                0
+            };
+        let body = std::mem::replace(&mut self.body, Candidate::None);
+        if body
+            .text(output)
+            .is_some_and(|text| text.len() <= available)
+        {
+            body
+        } else {
+            Candidate::None
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 enum Candidate<'a> {
     None,
     Unchanged(&'a str),
     Changed,
+}
+
+impl<'a> Candidate<'a> {
+    fn take_side(self, scratch: &mut String) -> Option<Cow<'a, str>> {
+        match self {
+            Self::None => None,
+            Self::Unchanged(text) => Some(Cow::Borrowed(text)),
+            Self::Changed => Some(Cow::Owned(std::mem::take(scratch))),
+        }
+    }
+
+    fn text<'b>(&self, output: &'b str) -> Option<&'b str>
+    where
+        'a: 'b,
+    {
+        match self {
+            Self::None => None,
+            Self::Unchanged(text) => Some(text),
+            Self::Changed => Some(output),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -955,7 +1520,7 @@ pub(super) struct Meter {
     pub(super) counts: Counts,
     boundaries: grapheme::Boundaries,
     limits: [Option<usize>; 4],
-    fits: [usize; 4],
+    caps: [usize; 4],
 }
 
 #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
@@ -984,7 +1549,7 @@ impl Meter {
 
     fn retain(&mut self, unit: Unit, end: usize) {
         if self.limits[unit as usize].is_some_and(|max| unit.count(self.counts) <= max) {
-            self.fits[unit as usize] = end;
+            self.caps[unit as usize] = end;
         }
     }
 
@@ -993,24 +1558,40 @@ impl Meter {
     }
 
     pub(super) fn run(&mut self, text: &str, work: &mut Work) -> Result<(), Error> {
+        self.run_checked(text, work, false)
+    }
+
+    fn run_checked(&mut self, text: &str, work: &mut Work, decide: bool) -> Result<(), Error> {
+        let base = self.counts.bytes;
         let mut chars = text.char_indices();
         while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
-            self.scalar(offset, scalar);
+            self.scalar(base + offset, scalar);
+            if decide && work.decision.is_none() {
+                self.decide_limit(work);
+            }
         }
         Ok(())
     }
 
-    fn limits(&self, violations: &mut Vec<LimitExceeded>, work: &mut Work) -> Result<(), Error> {
-        for ((unit, max), last_boundary) in Unit::ALL.into_iter().zip(self.limits).zip(self.fits) {
+    fn decide_limit(&self, work: &mut Work) {
+        for (unit, max) in Unit::ALL.into_iter().zip(self.limits) {
             if let Some(max) = max.filter(|&max| unit.count(self.counts) > max) {
-                work.charge(1)?;
+                work.exceed(Length::Unit(unit), max);
+                break;
+            }
+        }
+    }
+
+    fn limits(&self, violations: &mut Vec<LimitExceeded>) -> Result<(), Error> {
+        for ((unit, max), cap) in Unit::ALL.into_iter().zip(self.limits).zip(self.caps) {
+            if let Some(max) = max.filter(|&max| unit.count(self.counts) > max) {
                 push(
                     violations,
                     LimitExceeded {
                         length: Length::Unit(unit),
                         max,
                         over_by: unit.count(self.counts) - max,
-                        last_boundary,
+                        last_boundary: cap,
                     },
                 )?;
             }
@@ -1045,7 +1626,7 @@ mod tests {
             text,
             true,
             Some(rule.into()),
-            &mut Work(FULL.work),
+            &mut Work::new(usize::MAX),
             |span, kind, selected, _| {
                 if selected == Some(rule) {
                     matches.push((span, kind));
@@ -1059,98 +1640,31 @@ mod tests {
 
     fn clusters(text: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
-        grapheme::clusters(text, true, &mut Work(FULL.work), |start, cluster, _| {
-            ranges.push(start..start + cluster.len());
-            Ok::<_, Error>(())
-        })
+        grapheme::clusters(
+            text,
+            true,
+            &mut Work::new(usize::MAX),
+            |start, cluster, _| {
+                ranges.push(start..start + cluster.len());
+                Ok::<_, Error>(())
+            },
+        )
         .unwrap();
         ranges
     }
 
-    fn staged_repair(rule: Rule, text: &str) -> Result<String, StagedRefusal> {
-        let edits = matches(rule, text);
-        let mut output = String::new();
-        let mut end = 0;
-        // Copy every byte between independently collected matches verbatim.
-        for (span, _) in &edits {
-            output.push_str(&text[end..span.start]);
-            match rule {
-                Rule::Cr => output.push('\n'),
-                Rule::Emoji => {}
-                Rule::NonNfc => output.extend(text[span.clone()].nfc()),
-                _ => panic!("{rule:?} has no repair"),
-            }
-            end = span.end;
-        }
-
-        output.push_str(&text[end..]);
-        if rule == Rule::Emoji && !edits.is_empty() {
-            let original = clusters(text);
-            let deleted: Vec<_> = edits.iter().map(|(span, _)| span).collect();
-            if deleted.iter().any(|span| !original.contains(span)) {
-                return Err(StagedRefusal::Repair(
-                    rule,
-                    RepairConflictCause::SplitsGrapheme,
-                ));
-            }
-            let mut surviving = original.iter().filter(|span| !deleted.contains(span));
-            let new_match = matches(rule, &output).into_iter().next();
-            for cluster in clusters(&output) {
-                if new_match
-                    .as_ref()
-                    .is_some_and(|(span, _)| cluster.contains(&span.start))
-                {
-                    return Err(StagedRefusal::Repair(
-                        rule,
-                        RepairConflictCause::CreatesEmoji,
-                    ));
-                }
-                if surviving.next().map(Range::len) != Some(cluster.len()) {
-                    return Err(StagedRefusal::Repair(
-                        rule,
-                        RepairConflictCause::ChangesGraphemeSegmentation,
-                    ));
-                }
-            }
-            assert!(surviving.next().is_none());
-        }
-        Ok(output)
-    }
-
-    fn staged_before_nfc(builder: &ProfileBuilder, input: &str) -> Result<String, StagedRefusal> {
-        let mut text = input.to_owned();
-        for rule in [Rule::Cr, Rule::Emoji] {
-            if builder.repairs.has(rule) {
-                text = staged_repair(rule, &text)?;
-            }
-        }
-        Ok(text)
+    fn staged_before_nfc(builder: &ProfileBuilder, input: &str) -> Result<String, Refusal> {
+        Ok(multi_field::before_nfc(builder, input, SourceText::Input)?.candidate)
     }
 
     fn staged(builder: &ProfileBuilder, input: &str) -> Result<(String, String), StagedRefusal> {
-        let pre_nfc = staged_before_nfc(builder, input)?;
-        for rule in builder.rejects.iter() {
-            if let Some((_, kind)) = matches(rule, &pre_nfc).first() {
-                return Err(StagedRefusal::Rule(rule, *kind));
+        multi_field::reference_field(builder, input, SourceText::Input).map_err(|refusal| {
+            match refusal {
+                Refusal::Rule { rule, kind, .. } => StagedRefusal::Rule(rule, kind),
+                Refusal::RepairConflict { rule, cause, .. } => StagedRefusal::Repair(rule, cause),
+                _ => panic!("unexpected field refusal: {refusal:?}"),
             }
-        }
-        let output = if builder.repairs.has(Rule::NonNfc) {
-            staged_repair(Rule::NonNfc, &pre_nfc)?
-        } else {
-            pre_nfc.clone()
-        };
-        let all_rules = Rules(builder.rejects.0 | builder.repairs.0);
-        for rule in all_rules.iter() {
-            let Some((_, kind)) = matches(rule, &output).into_iter().next() else {
-                continue;
-            };
-            return Err(if builder.repairs.has(rule) {
-                StagedRefusal::Repair(rule, RepairConflictCause::StillMatches)
-            } else {
-                StagedRefusal::Rule(rule, kind)
-            });
-        }
-        Ok((pre_nfc, output))
+        })
     }
 
     #[test]
@@ -1267,8 +1781,8 @@ mod tests {
                     // tests. Compare the deciding rule and the spelling here.
                     let refusal = match result.verdict {
                         Verdict::Pass => None,
-                        Verdict::Refuse(Refusal::Rule { rule, finding }) => {
-                            Some(StagedRefusal::Rule(rule, finding.kind))
+                        Verdict::Refuse(Refusal::Rule { rule, kind, .. }) => {
+                            Some(StagedRefusal::Rule(rule, kind))
                         }
                         Verdict::Refuse(Refusal::RepairConflict { rule, cause, .. }) => {
                             Some(StagedRefusal::Repair(rule, cause))
@@ -1323,7 +1837,11 @@ mod tests {
         ];
         let presets: Vec<_> = destinations::ALL
             .iter()
-            .filter(|preset| preset.repairs.is_empty())
+            // This trial measures NFC on one text. YouTube runs the staged
+            // pipeline on each tag and has a separate boundary test.
+            .filter(|preset| {
+                preset.repairs.is_empty() && !matches!(preset.destination, Destination::YouTubeTags)
+            })
             .collect();
         let mut random = 0x327B_23C6_u32;
         let mut next = |bound| {
@@ -1371,7 +1889,16 @@ mod tests {
                     next(input.len() + 1)
                 },
             };
-            let plain = without.apply(input.as_str(), budget).unwrap();
+            let mut baseline_work = Work::new(budget.work);
+            let mut plain_output = String::new();
+            let (plain, plain_candidate) = without
+                .run(
+                    input.as_str().into(),
+                    &mut plain_output,
+                    budget,
+                    &mut baseline_work,
+                )
+                .unwrap();
             let normalized = with.apply(input.as_str(), budget).unwrap();
             let mut verdict = normalized.verdict;
             let reaches_nfc = match plain.verdict {
@@ -1385,37 +1912,32 @@ mod tests {
                 | Verdict::Refuse(Refusal::Rule { .. } | Refusal::RepairConflict { .. }) => false,
                 _ => true,
             };
-            if verdict != plain.verdict
-                && verdict == Verdict::Incomplete(Resource::Work)
-                && reaches_nfc
-            {
-                // Checking NFC can exhaust work after the guard even when no
-                // bytes change. A retry alone can hide a charge if the original
-                // budget already covered the segment checks.
-                let mut work = Work(FULL.work);
-                crate::normalization::segments(
+            if reaches_nfc {
+                let mut work = Work::new(FULL.work);
+                crate::normalization::changes(
                     pre_nfc.as_deref().unwrap(),
                     true,
                     &mut work,
-                    |_, _, _, _| Ok(()),
+                    |_, _, _, _, _| panic!("the generated input is already NFC"),
                 )
                 .unwrap();
-                let nfc_cost = FULL.work - work.0;
-                let reduced = Budget {
-                    work: budget.work.saturating_sub(nfc_cost),
+                let nfc_cost = FULL.work - work.remaining;
+                let minimum = budget.work - baseline_work.remaining;
+                let exact_work = minimum + nfc_cost;
+                if verdict != plain.verdict && verdict == Verdict::Incomplete(Resource::Work) {
+                    assert!(budget.work < exact_work, "{input:?}, {budget:?}");
+                    verdict = plain.verdict.clone();
+                }
+                let retry = Budget {
+                    work: exact_work,
                     ..budget
                 };
                 assert_eq!(
-                    without.apply(input.as_str(), reduced).unwrap().verdict,
-                    Verdict::Incomplete(Resource::Work),
-                    "{input:?}, {:?}, {budget:?}, NFC cost {nfc_cost}",
+                    with.apply(input.as_str(), retry).unwrap().verdict,
+                    plain.verdict,
+                    "{input:?}, {:?}, {retry:?}, baseline {minimum}, NFC cost {nfc_cost}",
                     without.rules().collect::<Vec<_>>()
                 );
-                let retry = Budget {
-                    work: budget.work + nfc_cost,
-                    ..budget
-                };
-                verdict = with.apply(input.as_str(), retry).unwrap().verdict;
             }
             assert_eq!(
                 verdict,
@@ -1423,25 +1945,49 @@ mod tests {
                 "{input:?}, {:?}, {budget:?}",
                 without.rules().collect::<Vec<_>>()
             );
-            for output in [plain.output, normalized.output].into_iter().flatten() {
+            for output in [
+                plain_candidate.text(&plain_output),
+                normalized.output.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
                 assert!(output.len() <= budget.output_bytes);
             }
         }
     }
+
+    mod multi_field;
 
     #[test]
     fn a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings() {
         let rule = Rule::Emoji;
         let selected = Rules::from(rule);
         let mut findings = scan::Findings::new(0);
-        check_candidate(selected, "a😀", &[], &mut findings, false, &mut Work(100)).unwrap();
+        let mut work = Work::new(100);
+        assert!(
+            check_candidate(
+                selected,
+                selected,
+                "a😀",
+                &Default::default(),
+                &mut findings,
+                false,
+                &mut work
+            )
+            .unwrap()
+        );
         assert_eq!(
-            findings.take_refusal(selected).unwrap(),
-            Some(Refusal::RepairConflict {
+            work.decision,
+            Some(Verdict::Refuse(Refusal::RepairConflict {
                 rule,
                 cause: RepairConflictCause::StillMatches,
-                sources: std::iter::once(1..5).collect(),
-            })
+                text: SourceText::Input,
+            }))
+        );
+        assert_eq!(
+            work.repair_conflict_sources.as_slice(),
+            std::slice::from_ref(&(1..5))
         );
     }
 
@@ -1457,14 +2003,14 @@ mod tests {
             findings: 0,
             output_bytes: input.len(),
         };
-        let mut work = Work(budget.work);
+        let mut work = Work::new(budget.work);
         let (result, candidate) = profile
             .run(input.into(), &mut String::new(), budget, &mut work)
             .unwrap();
         assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
         assert_eq!(result.scan.completeness, crate::Completeness::Complete);
         assert!(matches!(candidate, Candidate::None));
-        assert_eq!(budget.work.checked_sub(work.0), Some(limit));
+        assert_eq!(budget.work.checked_sub(work.remaining), Some(limit));
     }
 
     #[test]
