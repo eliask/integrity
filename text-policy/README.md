@@ -2,35 +2,24 @@
 
 Text that looks right can still contain malformed UTF-8, characters that hide or reorder what a reader sees, or a spelling that a destination counts differently. Use `inspect` to see what the original bytes contain. To check text before publishing, apply a `Profile` built from this crate's rules or a dated preset for a destination field, use `result.output` only when the verdict is `Pass`, and follow the destination guide for what to submit.
 
-## What a result guarantees
+## First-principles rules
 
-- **The original bytes stay the reference.** Inspection changes nothing. Findings and edit records point into the original input by byte range, malformed UTF-8 is reported where it occurs and the scan continues, and `escape` prints the source in printable ASCII, such as `\u{202E}` for a direction override and `\xFF` for a malformed byte.
-- **Inspection flags what it finds.** Within its budgets, it flags every control, format and white-space character, including ordinary spaces and line feeds, and every bidirectional control, joiner, variation selector, default-ignorable or private-use character, tag character, noncharacter and unassigned code point. It also marks tag sequences, emoji and hard line breaks. The findings cap sets how many it returns.
-- **A refusal carries its reason.** A check refusal includes its deciding finding and source range even when the findings cap is zero, and omitted findings are counted. An exceeded limit gives its unit, the excess and, if a prefix fits, where that prefix ends in the output.
-- **Edits are recorded or refused.** Edits run in a fixed order: line endings, emoji removal, then NFC. Each change is recorded against the original bytes, and checks and limits apply to the result. Emoji removal refuses rather than guess when a match covers only part of a grapheme cluster or a deletion would create a new emoji.
-- **Counts name their unit.** Choose UTF-8 bytes, Unicode scalars (one Rust `char` each), UTF-16 units, or grapheme clusters, which group a letter with its accents. Results give the Unicode version, 18.0.0.
-- **Work is bounded.** Budgets bound input and processing, and for a profile the output bytes, including each intermediate edit. Running out yields `Incomplete`, which never counts as a pass. The findings cap limits only what is kept, not the verdict.
-- **A rule ID keeps its meaning.** A change to what a rule accepts, where its findings start and end, how it counts or what it outputs gets a new ID, and presets are dated.
+Use `reject` to refuse a match or `repair` to change it where a repair is available. Set length limits separately. The profile bounds the input, applies selected CR and emoji repairs, then checks every rejected rule before any NFC repair. This check is the guard. The candidate must pass every selected rule, including repaired rules. [Match boundaries and exceptions](docs/policies.md#first-principles-rules)
 
-The crate has no runtime dependencies, and its Unicode tables are generated from checked copies of the Unicode data. [Rust API guide](docs/design.md) · [Unicode inputs](tools/README.md)
-
-## Checks and edits
-
-Combine these with length limits in `Profile::builder()`, which rejects duplicate and redundant rules. [Rule details](docs/policies.md#custom-checks-and-edits)
-
-| Rule | What it does |
-| --- | --- |
-| `hidden-content@1` | Refuses Unicode tag payloads, which encode ASCII in invisible characters, except in valid emoji flags and legacy language tags. |
-| `no-emoji@1`, `remove-emoji@1` | Refuses or removes Emoji 18 spellings, including flag tag sequences, some unqualified forms and joiner sequences of recognized emoji. Registered text-presentation pairs such as `☺\u{FE0E}` pass. |
-| `no-bidi-controls@1` | Refuses Unicode direction controls such as overrides and isolates. |
-| `no-invisible@1` | Refuses format and default-ignorable characters, with exceptions for listed emoji, registered emoji variation pairs, valid flags and joiners needed for Persian or Indic spelling (RFC 5892). |
-| `no-controls@1` | Refuses every Unicode control character (`Cc`). |
-| `text-controls@1` | Allows TAB, LF and CRLF and refuses other Unicode control characters. |
-| `no-styled-alphanumerics@1` | Refuses styled compatibility characters such as 𝐀 and ①. |
-| `assigned-text@1` | Refuses private-use scalars, unassigned scalars and noncharacters. |
-| `nfc@1`, `to-nfc@1` | `nfc@1` refuses text not in Normalization Form C (NFC), such as `e\u{301}`. `to-nfc@1` rewrites it to the composed `é`. |
-| `lf@1`, `to-lf@1` | `lf@1` refuses a carriage return (CR), alone or before a line feed (LF). `to-lf@1` replaces either with one LF. |
-| `single-line@1` | Refuses any hard line break, including LF, CR, vertical tab, form feed, NEXT LINE and the Unicode line and paragraph separators. |
+| Rule | Matches | Repair |
+| --- | --- | --- |
+| `tag-payloads@1` | Invisible Unicode tag payloads outside valid flag sequences and legacy language tags | |
+| `emoji@1` | Emoji 18 spellings, including flags and recognized joiner sequences | Remove the matched grapheme clusters |
+| `bidi-controls@1` | Direction controls such as overrides and isolates | |
+| `invisibles@1` | Format and default-ignorable characters outside listed emoji, registered emoji variation pairs, valid flags and joiner contexts needed for Persian and Indic spelling | |
+| `controls@1` | Unicode control characters (`Cc`) | |
+| `controls-except-tab-lf@1` | Unicode control characters other than TAB, LF and CRLF | |
+| `styled-alphanumerics@1` | Styled compatibility characters such as 𝐀 and ① | |
+| `private-use@1` | Private-use scalars (`Co`) | |
+| `unassigned@1` | Unassigned scalars (`Cn`), including noncharacters | |
+| `non-nfc@1` | Segments outside Unicode Normalization Form C (NFC), such as `e\u{301}` | Normalize to NFC |
+| `cr@1` | A carriage return (CR), alone or followed by a line feed (LF) | Replace with one LF |
+| `line-breaks@1` | Hard line breaks, including vertical tab, form feed, NEXT LINE and the Unicode line and paragraph separators | |
 
 ## Use it in Rust
 
@@ -42,7 +31,7 @@ text-policy = { path = "../integrity/text-policy" }
 ```
 
 ```rust
-use text_policy::{Budget, Edit, Policy, Profile, Unit, Verdict};
+use text_policy::{Budget, Profile, Rule, Unit, Verdict};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let budget = Budget {
@@ -52,8 +41,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output_bytes: 4096,
     };
     let profile = Profile::builder()
-        .check(Policy::HiddenContent)
-        .edit(Edit::ToNfc)
+        .reject(Rule::TagPayloads)
+        .repair(Rule::NonNfc)
         .limit(Unit::Graphemes, 280)
         .build()?;
     let result = profile.apply("Cafe\u{301} at noon", budget)?;
@@ -64,7 +53,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Run it from the repository root with `cargo run --locked -p text-policy --example check_text`. It prints `Café at noon` with the accent composed. For a destination, use `Profile::preset("bluesky-post@2026-12")?` instead of the builder. Call `text_policy::inspect(input, budget)` for the findings in raw bytes without rules, or `measure` for counts alone. [Rust API guide](docs/design.md) · [Rule IDs and presets](docs/policies.md)
+Run it from the repository root with `cargo run --locked -p text-policy --example check_text`. It prints `Café at noon` with the accent composed. For a destination, use `Profile::named("bluesky-post@2026-12")?` instead of the builder. Call `text_policy::inspect(input, budget)` for the findings in raw bytes without rules, or `measure` for counts alone. [Rust API guide](docs/design.md) · [Rule IDs and presets](docs/policies.md)
+
+## What a result guarantees
+
+- Inspection preserves the original bytes and resumes after malformed UTF-8. Findings and repairs point to the original input. Use `escape` to read source order, including `\u{202E}` for a direction override and `\xFF` for a malformed byte.
+- A refusal gives its deciding reason even when the findings cap is zero.
+- Budgets bound input, work and output. Exhaustion gives `Incomplete`. An exceeded length limit names its unit and the end of a fitting prefix when one exists.
+
+The crate has no runtime dependencies. Results identify the Unicode version used for counts. [Rust API guide](docs/design.md) · [Unicode inputs](tools/README.md)
 
 ## Inspect a file
 
@@ -74,7 +71,7 @@ From the repository root, run the following command with your file in place of `
 cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt
 ```
 
-Replace `--detail` with `--json` for a structured report, or with `--profile to-nfc@1 --write` to print normalized text only when it passes. Use `compare BEFORE AFTER` to find the first byte where two files differ.
+Replace `--detail` with `--json` for a structured report, or with `--repair non-nfc@1 --write` to print normalized text only when it passes. Use `compare BEFORE AFTER` to find the first byte where two files differ.
 
 - `target code-bidi` refuses literal controls that can reorder source code as displayed, while escaped spellings pass.
 - `target terminal` lists what pasting the bytes into a terminal could do.
@@ -84,7 +81,7 @@ Replace `--detail` with `--json` for a structured report, or with `--profile to-
 
 ## Destination presets
 
-A dated preset fixes the local rules for one submission field; counts-only presets just validate UTF-8 and report counts. Each preset names its source, from a pinned implementation to observed behavior, and the table records how it was checked. Use the dated ID for a fixed rule; the alias follows the latest. [Preset table](docs/policies.md#destination-presets) · [Conformance results](docs/policies.md#destination-conformance)
+A dated preset fixes the local rules for one submission field. Counts-only presets validate UTF-8 and report counts. Resolve a preset with `Profile::named(id)` and extend it with `into_builder()`. The assurance covers the destination checks. [Preset table](docs/policies.md#destination-presets) · [Conformance results](docs/policies.md#destination-conformance)
 
 - [X](docs/consumers/x.md): normalizes to NFC and allows 280 weighted characters. A recognized URL costs 23, a recognized emoji sequence 2, and other characters 1 or 2 by Unicode value. Refuses empty text and U+FEFF, U+FFFE and U+FFFF. Matches twitter-text 3.1.0 on 24 weight and validity cases and 108 URL cases.
 - [Bluesky](docs/consumers/bluesky.md): both 300 grapheme clusters and 3,000 UTF-8 bytes, keeping the spelling as typed. Checks that supplied link, mention and hashtag byte ranges are nonempty, do not overlap and fall on Unicode scalar boundaries within the text.

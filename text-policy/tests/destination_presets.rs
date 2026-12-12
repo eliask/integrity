@@ -3,7 +3,8 @@
 use std::borrow::Cow;
 
 use text_policy::{
-    Assurance, Budget, Error, Length, Limit, Profile, ProfileInput, Refusal, Unit, Verdict,
+    Action, Assurance, Budget, Error, Length, LimitExceeded, Profile, ProfileInput, Refusal,
+    Resource, Rule, Unit, Verdict,
 };
 
 const BUDGET: Budget = Budget {
@@ -12,6 +13,95 @@ const BUDGET: Budget = Budget {
     work: 8_388_608,
     findings: 0,
 };
+
+#[test]
+fn presets_compose_with_rules_on_either_builder_entry_point() {
+    let before = Profile::builder()
+        .reject(Rule::BidiControls)
+        .destination("x")
+        .build()
+        .unwrap();
+    let after = Profile::named("x-post@2026-12")
+        .unwrap()
+        .into_builder()
+        .reject(Rule::BidiControls)
+        .build()
+        .unwrap();
+    assert!(before.rules().eq([
+        (Rule::BidiControls, Action::Reject),
+        (Rule::NonNfc, Action::Repair),
+    ]));
+    for input in ["Cafe\u{301}", "Cafe\u{301}\u{202E}"] {
+        assert_eq!(
+            before.apply(input, BUDGET).unwrap(),
+            after.apply(input, BUDGET).unwrap()
+        );
+    }
+}
+
+#[test]
+fn destination_reports_keep_source_coordinates_after_repairs() {
+    let bluesky = Profile::builder()
+        .repair(Rule::Emoji)
+        .destination("bluesky")
+        .build()
+        .unwrap();
+    let input = "😀 #tag";
+    let result = bluesky
+        .apply(
+            ProfileInput::from(input).bluesky_facets(&[5..9, 4..5]),
+            BUDGET,
+        )
+        .unwrap();
+    assert_eq!(result.verdict, Verdict::Pass);
+    assert_eq!(result.output.as_deref(), Some(" #tag"));
+    let result = bluesky
+        .apply(
+            ProfileInput::from(input).bluesky_facets(&[0..4, 5..9]),
+            BUDGET,
+        )
+        .unwrap();
+    assert!(matches!(
+        result.verdict,
+        Verdict::Refuse(Refusal::DestinationText { source, .. }) if source == (0..4)
+    ));
+
+    let youtube = Profile::builder()
+        .destination("youtube-tags")
+        .repair(Rule::NonNfc)
+        .build()
+        .unwrap();
+    let input = "Cafe\u{301}stars";
+    let result = youtube
+        .apply(
+            ProfileInput::from(input).youtube_tag_ranges(&[0..6, 6..11]),
+            BUDGET,
+        )
+        .unwrap();
+    assert_eq!(result.verdict, Verdict::Pass);
+    assert_eq!(result.output.as_deref(), Some("Caféstars"));
+    assert_eq!(result.destination_length, Some((Length::YouTubeTags, 10)));
+    let result = youtube
+        .apply(
+            ProfileInput::from(input).youtube_tag_ranges(&[0..4, 4..11]),
+            BUDGET,
+        )
+        .unwrap();
+    assert!(matches!(
+        result.verdict,
+        Verdict::Refuse(Refusal::DestinationText { source, .. }) if source == (0..4)
+    ));
+
+    let zulip = Profile::builder()
+        .destination("zulip-message")
+        .repair(Rule::Emoji)
+        .build()
+        .unwrap();
+    assert!(matches!(
+        zulip.apply("😀a\0b", BUDGET).unwrap().verdict,
+        Verdict::Refuse(Refusal::DestinationText { source, .. }) if source == (5..6)
+    ));
+}
 
 #[test]
 fn released_ids_stay_resolvable() {
@@ -50,7 +140,9 @@ fn released_ids_stay_resolvable() {
         "linkedin-post@2026-12",
         "linkedin-comment@2026-12",
     ] {
-        let result = Profile::preset(id).unwrap().apply("draft", BUDGET).unwrap();
+        let profile = Profile::named(id).unwrap();
+        assert!(profile.rules().all(|(_, action)| action == Action::Repair));
+        let result = profile.apply("draft", BUDGET).unwrap();
         assert_eq!(result.preset.unwrap().id, id);
     }
 }
@@ -59,11 +151,11 @@ fn released_ids_stay_resolvable() {
 fn listed_aliases_resolve_to_distinct_latest_rules() {
     let presets: Vec<_> = Profile::presets().collect();
     for (i, (alias, preset)) in presets.iter().enumerate() {
-        let dated = Profile::preset(preset.id)
+        let dated = Profile::named(preset.id)
             .unwrap()
             .apply("draft", BUDGET)
             .unwrap();
-        let latest = Profile::preset(alias)
+        let latest = Profile::named(alias)
             .unwrap()
             .apply("draft", BUDGET)
             .unwrap();
@@ -81,7 +173,7 @@ fn listed_aliases_resolve_to_distinct_latest_rules() {
 #[test]
 fn mastodon_counts_the_two_fields_without_changing_either() {
     // https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L16-L43
-    let preset = Profile::preset("mastodon-status@2026-12").unwrap();
+    let preset = Profile::named("mastodon-status@2026-12").unwrap();
     let body = "\u{301} https://example.net/post @mira@somewhere.example";
     let warning = "a".repeat(469);
     let input = ProfileInput::from(body).mastodon_warning(&warning);
@@ -121,7 +213,7 @@ fn mastodon_counts_the_two_fields_without_changing_either() {
             )
             .unwrap()
             .verdict,
-        Verdict::Incomplete(Limit::InputBytes)
+        Verdict::Incomplete(Resource::InputBytes)
     );
 }
 
@@ -129,7 +221,7 @@ fn mastodon_counts_the_two_fields_without_changing_either() {
 fn mastodon_rechecks_cuts_and_counts_promoted_warnings_as_body_text() {
     // https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L16-L43
     // https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/services/post_status_service.rb#L82-L85
-    let profile = Profile::preset("mastodon-status@2026-12").unwrap();
+    let profile = Profile::named("mastodon-status@2026-12").unwrap();
     let draft = format!("{} https://t.comx", "a".repeat(486));
     let result = profile.apply(draft.as_str(), BUDGET).unwrap();
     let boundary = result.exceeded_limits.first().unwrap().last_boundary;
@@ -196,7 +288,7 @@ fn mastodon_counts_with_the_reported_unicode_version_and_keeps_trimmed_space_at_
         ("mastodon-content-warning@2026-12", None),
         ("mastodon-status@2026-12", Some("note")),
     ] {
-        let profile = Profile::preset(id).unwrap();
+        let profile = Profile::named(id).unwrap();
         let base = "א\u{05C8}".repeat(500 - fixed_warning.map_or(0, str::len));
         let draft = format!("{base} \tb");
         let apply = |text| {
@@ -222,7 +314,7 @@ fn mastodon_counts_with_the_reported_unicode_version_and_keeps_trimmed_space_at_
 #[test]
 fn mastodon_only_discounts_mentions_after_supported_separators() {
     // https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/models/account.rb#L75-L83
-    let profile = Profile::preset("mastodon-status@2026-12").unwrap();
+    let profile = Profile::named("mastodon-status@2026-12").unwrap();
     for (before, total) in [
         ("\u{203F}", 506),
         ("\u{2054}", 506),
@@ -255,7 +347,7 @@ fn discourse_uses_english_defaults_and_applies_body_minimum_after_stripping() {
         ("discourse-reply@2026-12", 20),
         ("discourse-pm-body@2026-12", 10),
     ] {
-        let profile = Profile::preset(alias).unwrap();
+        let profile = Profile::named(alias).unwrap();
         assert_eq!(
             profile
                 .apply("é".repeat(min).as_str(), BUDGET)
@@ -276,7 +368,7 @@ fn discourse_uses_english_defaults_and_applies_body_minimum_after_stripping() {
         );
     }
     let body = format!("{}<!--invisible-->......:hello:,,,,, ", "a".repeat(16));
-    let profile = Profile::preset("discourse-reply@2026-12").unwrap();
+    let profile = Profile::named("discourse-reply@2026-12").unwrap();
     assert_eq!(
         profile.apply(body.as_str(), BUDGET).unwrap().verdict,
         Verdict::Refuse(Refusal::DestinationMinimum {
@@ -302,10 +394,42 @@ fn discourse_uses_english_defaults_and_applies_body_minimum_after_stripping() {
 }
 
 #[test]
+fn discourse_body_minimum_is_reported_alongside_a_custom_limit() {
+    let profile = Profile::builder()
+        .destination("discourse-reply")
+        .limit(Unit::Bytes, 1)
+        .build()
+        .unwrap();
+    let result = profile.apply("short", BUDGET).unwrap();
+    assert_eq!(
+        result.verdict,
+        Verdict::Refuse(Refusal::DestinationMinimum {
+            length: Length::Unit(Unit::Scalars),
+            min: 20,
+            actual: 5,
+        })
+    );
+    assert_eq!(
+        result.exceeded_limits,
+        [LimitExceeded {
+            length: Length::Unit(Unit::Bytes),
+            max: 1,
+            over_by: 4,
+            last_boundary: 1,
+        }]
+    );
+    let overlong = ".".repeat(32_001);
+    assert_eq!(
+        profile.apply(overlong.as_str(), BUDGET).unwrap().verdict,
+        Verdict::Refuse(Refusal::Limits)
+    );
+}
+
+#[test]
 fn zulip_preflights_truncation_and_reports_character_ranges_in_the_original() {
     // https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/zerver/lib/message.py#L213-L238
     // https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/zerver/lib/string_validation.py#L8-L27
-    let message = Profile::preset("zulip-message@2026-12").unwrap();
+    let message = Profile::named("zulip-message@2026-12").unwrap();
     let draft = format!("\n{}\t", "😀".repeat(10_001));
     let result = message.apply(draft.as_str(), BUDGET).unwrap();
     assert_eq!(
@@ -319,7 +443,7 @@ fn zulip_preflights_truncation_and_reports_character_ranges_in_the_original() {
     assert_eq!(result.output.as_deref(), Some(draft.as_str()));
     assert!(matches!(message.apply("\n😀\0 ", BUDGET).unwrap().verdict,
                      Verdict::Refuse(Refusal::DestinationText { source, .. }) if source == (5..6)));
-    let topic = Profile::preset("zulip-topic@2026-12").unwrap();
+    let topic = Profile::named("zulip-topic@2026-12").unwrap();
     let draft = format!("{}   b", "a".repeat(60));
     let result = topic.apply(draft.as_str(), BUDGET).unwrap();
     assert_eq!(result.exceeded_limits.first().unwrap().last_boundary, 63);
@@ -336,7 +460,7 @@ fn zulip_preflights_truncation_and_reports_character_ranges_in_the_original() {
 #[test]
 fn wiki_title_limit_is_byte_based_and_forbids_ambiguous_path_components() {
     // https://github.com/wikimedia/mediawiki/blob/63da3569472b40c3be833d392b7ce1843a5cbf62/includes/Title/TitleParser.php#L303-L349
-    let profile = Profile::preset("mediawiki-title@2026-12").unwrap();
+    let profile = Profile::named("mediawiki-title@2026-12").unwrap();
     let exact = format!("{}xyz", "😀".repeat(63));
     assert_eq!(
         profile.apply(exact.as_str(), BUDGET).unwrap().verdict,
@@ -372,7 +496,7 @@ fn wiki_title_limit_is_byte_based_and_forbids_ambiguous_path_components() {
 fn telegram_uses_literal_cleanup_and_preserves_input() {
     // https://core.telegram.org/bots/api#sendmessage
     // https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/misc.cpp#L80-L152
-    let profile = Profile::preset("telegram-message@2026-12").unwrap();
+    let profile = Profile::named("telegram-message@2026-12").unwrap();
     let result = profile.apply(" a\tb\r\nc\u{030A} ", BUDGET).unwrap();
     assert_eq!(result.destination_length, Some((Length::TelegramText, 5)));
     assert_eq!(result.output, Some(Cow::Borrowed(" a\tb\r\nc\u{030A} ")));
@@ -390,7 +514,7 @@ fn telegram_uses_literal_cleanup_and_preserves_input() {
     );
     // https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageEntity.cpp#L4658-L4666
     // https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageContent.cpp#L5868-L5873
-    let caption = Profile::preset("telegram-caption@2026-12").unwrap();
+    let caption = Profile::named("telegram-caption@2026-12").unwrap();
     let draft = "\u{00A0}".repeat(1025);
     let result = caption.apply(draft.as_str(), BUDGET).unwrap();
     assert_eq!(
@@ -412,7 +536,7 @@ fn telegram_uses_literal_cleanup_and_preserves_input() {
 #[test]
 fn youtube_tag_list_budget_counts_spaces_and_gaps_before_filtering() {
     // https://developers.google.com/youtube/data/reference/rest/v3/videos#snippet.tags
-    let tags = Profile::preset("youtube-tags@2026-12").unwrap();
+    let tags = Profile::named("youtube-tags@2026-12").unwrap();
     let result = tags.apply("night sky\nstars\n", BUDGET).unwrap();
     assert_eq!(result.destination_length, Some((Length::YouTubeTags, 17)));
     assert_eq!(result.verdict, Verdict::Pass);
@@ -451,7 +575,7 @@ fn youtube_tag_list_budget_counts_spaces_and_gaps_before_filtering() {
 fn youtube_title_requires_text_without_a_whitespace_rule() {
     // https://developers.google.com/youtube/terms/required-minimum-functionality#uploading_videos
     // https://developers.google.com/youtube/data/reference/rest/v3/videos#snippet.title
-    let profile = Profile::preset("youtube-title@2026-12").unwrap();
+    let profile = Profile::named("youtube-title@2026-12").unwrap();
     assert!(matches!(
         profile.apply("", BUDGET).unwrap().verdict,
         Verdict::Refuse(Refusal::DestinationMinimum {
@@ -471,7 +595,7 @@ fn youtube_title_requires_text_without_a_whitespace_rule() {
 #[test]
 fn youtube_description_uses_the_upload_contract_byte_limit() {
     // https://developers.google.com/youtube/terms/required-minimum-functionality#uploading_videos
-    let profile = Profile::preset("youtube-description@2026-12").unwrap();
+    let profile = Profile::named("youtube-description@2026-12").unwrap();
     let mut draft = "é".repeat(2_500);
     assert_eq!(
         profile.apply(draft.as_str(), BUDGET).unwrap().verdict,
@@ -497,7 +621,7 @@ fn github_string_fields_do_not_infer_a_nonblank_requirement() {
         "github-review-comment@2026-12",
         "github-pr-title@2026-12",
     ] {
-        let profile = Profile::preset(id).unwrap();
+        let profile = Profile::named(id).unwrap();
         for text in ["", " ", "body"] {
             assert_eq!(profile.apply(text, BUDGET).unwrap().verdict, Verdict::Pass);
         }
@@ -508,7 +632,7 @@ fn github_string_fields_do_not_infer_a_nonblank_requirement() {
 fn github_rest_issue_edit_checks_the_empirical_byte_boundary() {
     // https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L89078-L89099
     // https://github.com/sluiceway/sluiceway/issues/17#issuecomment-5756767650
-    let profile = Profile::preset("github-issue-edit-body@2026-12").unwrap();
+    let profile = Profile::named("github-issue-edit-body@2026-12").unwrap();
     let max = 262_144;
     for atom in ['a', 'é'] {
         let mut draft = atom.to_string().repeat(max / atom.len_utf8());
@@ -538,7 +662,7 @@ fn empirical_budgets_are_distinct_from_unmeasured_fields() {
         ("github-issue-title@2026-12", Unit::Bytes, 256, "é"),
     ] {
         let text = atom.repeat(max / 2 + 1);
-        let result = Profile::preset(alias)
+        let result = Profile::named(alias)
             .unwrap()
             .apply(text.as_str(), BUDGET)
             .unwrap();
@@ -556,7 +680,7 @@ fn empirical_budgets_are_distinct_from_unmeasured_fields() {
     ] {
         let text = "😀".repeat(4001);
         assert_eq!(
-            Profile::preset(alias)
+            Profile::named(alias)
                 .unwrap()
                 .apply(text.as_str(), BUDGET)
                 .unwrap()

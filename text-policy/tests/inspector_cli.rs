@@ -11,11 +11,7 @@ const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/insp
 fn report_headlines_and_json_match_golden_output() {
     for (name, args, code) in [
         ("arabic", &["arabic.input"][..], 0),
-        (
-            "tags",
-            &["--profile", "hidden-content@1", "tags.input"][..],
-            1,
-        ),
+        ("tags", &["--reject", "tag-payloads@1", "tags.input"][..], 1),
         ("bidi", &["target", "code-bidi", "bidi.input"][..], 1),
         ("title", &["target", "hn", "title", "title.input"][..], 1),
         (
@@ -55,7 +51,7 @@ fn escaped_json_recovers_source_and_uses_original_ranges() {
     let output = pipe(&["--json", "--detail"], source);
     assert_eq!(output.status.code(), Some(1));
     let json = Json::parse(&output.stdout);
-    assert_eq!(json.field("schema_version").num(), 1);
+    assert_eq!(json.field("schema_version").num(), 2);
     assert_eq!(json.field("status").text(), "invalid_utf8");
     assert_eq!(json.field("scanned").span(), 0..source.len());
     assert_eq!(
@@ -83,7 +79,7 @@ fn code_bidi_refuses_all_literal_controls_including_balanced_isolates() {
         let text = format!("// é{c}x");
         assert_eq!(pipe(&[], text.as_bytes()).status.code(), Some(0));
         assert_eq!(
-            pipe(&["--profile", "hidden-content@1", "-"], text.as_bytes())
+            pipe(&["--reject", "tag-payloads@1", "-"], text.as_bytes())
                 .status
                 .code(),
             Some(0)
@@ -134,7 +130,7 @@ fn incomplete_json_omits_detailed_source_for_every_report_operation() {
     let input = "a\u{0003}😀".as_bytes();
     for (operation, args, input_scanned) in [
         ("inspect", &[][..], Some(2)),
-        ("profile", &["--profile", "hidden-content@1"][..], Some(2)),
+        ("profile", &["--reject", "tag-payloads@1"][..], Some(2)),
         ("code-bidi", &["target", "code-bidi"][..], Some(0)),
         ("hn/title", &["target", "hn", "title"][..], Some(0)),
         ("terminal", &["target", "terminal"][..], Some(0)),
@@ -152,7 +148,7 @@ fn incomplete_json_omits_detailed_source_for_every_report_operation() {
             assert_eq!(output.status.code(), Some(3), "{args:?}");
             assert!(output.stderr.is_empty(), "{args:?}");
             let json = Json::parse(&output.stdout);
-            assert_eq!(json.field("schema_version").num(), 1);
+            assert_eq!(json.field("schema_version").num(), 2);
             assert_eq!(json.field("operation").text(), operation);
             assert_eq!(json.field("status").text(), "incomplete");
             assert_eq!(json.field("limit").text(), limit);
@@ -188,10 +184,7 @@ fn incomplete_json_omits_detailed_source_for_every_report_operation() {
 #[test]
 fn edits_check_before_writing_and_report_budgets_are_visible() {
     let s = "hello 😀\u{0301}";
-    let conflict = pipe(
-        &["--profile", "remove-emoji@1", "--write", "-"],
-        s.as_bytes(),
-    );
+    let conflict = pipe(&["--repair", "emoji@1", "--write", "-"], s.as_bytes());
     assert_eq!(conflict.status.code(), Some(1));
     assert!(conflict.stdout.is_empty());
     assert!(
@@ -199,13 +192,13 @@ fn edits_check_before_writing_and_report_budgets_are_visible() {
             .unwrap()
             .contains("would split a grapheme cluster at source bytes 6..12")
     );
-    let malformed = pipe(&["--profile", "to-nfc@1", "--write", "-"], b"hello\xFF");
+    let malformed = pipe(&["--repair", "non-nfc@1", "--write", "-"], b"hello\xFF");
     assert_eq!(malformed.status.code(), Some(1));
     assert!(malformed.stdout.is_empty());
     let expanding = pipe(
         &[
-            "--profile",
-            "to-nfc@1",
+            "--repair",
+            "non-nfc@1",
             "--write",
             "--output-bytes",
             "3",
@@ -215,7 +208,7 @@ fn edits_check_before_writing_and_report_budgets_are_visible() {
     );
     assert_eq!(expanding.status.code(), Some(3));
     assert!(expanding.stdout.is_empty());
-    let success = pipe(&["--profile", "to-lf@1", "--write", "-"], b"x\r\n\r");
+    let success = pipe(&["--repair", "cr@1", "--write", "-"], b"x\r\n\r");
     assert_eq!(success.status.code(), Some(0));
     assert_eq!(success.stdout, b"x\n\n");
     assert_eq!(
@@ -237,8 +230,8 @@ fn edits_check_before_writing_and_report_budgets_are_visible() {
     );
     let tiny_refusal = pipe(
         &[
-            "--profile",
-            "to-lf@1",
+            "--repair",
+            "cr@1",
             "--limit",
             "bytes=0",
             "--output-bytes",
@@ -264,12 +257,12 @@ fn edits_check_before_writing_and_report_budgets_are_visible() {
 
 #[test]
 fn incomplete_text_marks_retained_refusals() {
-    let args = ["--profile", "hidden-content@1", "--work", "7", "-"];
+    let args = ["--reject", "tag-payloads@1", "--work", "7", "-"];
     let input = "\u{E0061}x".as_bytes();
     let expected = concat!(
         "profile: incomplete (work budget exhausted) | 5 bytes, 2 scalars, ",
         "3 UTF-16 units, 2 grapheme clusters | Unicode 18.0.0\n",
-        "  bytes 0..4  tag payload (refusal)\n",
+        "  bytes 0..4  tag payload (tag-payloads@1)\n",
     );
     let output = pipe(&args, input);
     assert_eq!(output.status.code(), Some(3));
@@ -292,10 +285,10 @@ fn incomplete_text_marks_retained_refusals() {
 
 #[test]
 fn check_refusal_explains_the_source_with_no_retained_findings() {
-    let args = ["--profile", "hidden-content@1", "--findings", "0", "-"];
+    let args = ["--reject", "tag-payloads@1", "--findings", "0", "-"];
     let draft = "\u{E0061}".as_bytes();
     let output = pipe(&args, draft);
-    let reason = "hidden-content@1 check failed for tag payload outside a flag or legacy language tag at source bytes 0..4";
+    let reason = "tag-payloads@1 matched tag payload outside a flag or legacy language tag at source bytes 0..4";
     assert_eq!(output.status.code(), Some(1));
     assert!(
         std::str::from_utf8(&output.stdout)
@@ -314,47 +307,44 @@ fn check_refusal_explains_the_source_with_no_retained_findings() {
 fn profile_refusal_describes_the_edited_line_or_explains_the_edit_conflict() {
     let line = pipe(
         &[
-            "--profile",
-            "lf@1",
-            "--profile",
-            "remove-emoji@1",
-            "--profile",
-            "nfc@1",
+            "--reject",
+            "cr@1",
+            "--repair",
+            "emoji@1",
+            "--reject",
+            "non-nfc@1",
             "--detail",
             "--json",
             "--findings",
             "0",
             "-",
         ],
-        "\r😀\n".as_bytes(),
+        "\r😀x".as_bytes(),
     );
     assert_eq!(line.status.code(), Some(1));
     let report = Json::parse(&line.stdout);
-    assert_eq!(report.field("output").text(), "\\u{000D}\\u{000A}");
+    assert_eq!(report.field("output").text(), "\\u{000D}x");
     assert_eq!(
         report.field("reason").text(),
-        "lf@1 check failed for CRLF at source bytes 0..6"
+        "cr@1 matched CR at source bytes 0..1"
     );
 
     for (text, reason) in [
         (
             "😀\u{301}",
-            "remove-emoji@1 would split a grapheme cluster at source bytes 0..6",
+            "emoji@1 would split a grapheme cluster at source bytes 0..6",
         ),
         (
             "🇫😀🇮",
-            "remove-emoji@1 would create a new emoji match across the deletion at source bytes 0..4, 8..12",
+            "emoji@1 would create a new emoji match across the deletion at source bytes 0..4, 8..12",
+        ),
+        (
+            "🇦😀🇦",
+            "emoji@1 would change grapheme boundaries across the deletion at source bytes 0..4, 8..12",
         ),
     ] {
         let response = pipe(
-            &[
-                "--profile",
-                "remove-emoji@1",
-                "--json",
-                "--findings",
-                "0",
-                "-",
-            ],
+            &["--repair", "emoji@1", "--json", "--findings", "0", "-"],
             text.as_bytes(),
         );
         assert_eq!(response.status.code(), Some(1));
@@ -369,6 +359,7 @@ fn the_cli_requires_one_current_operation() {
     for legacy in [
         "--field",
         "--packs",
+        "--profile",
         "--hn",
         "--compare",
         "--codepoints",
@@ -378,17 +369,90 @@ fn the_cli_requires_one_current_operation() {
     }
     for args in [
         &["--profile", "strict-readable-unicode-v5", "-"][..],
-        &["--profile", "latin-v1", "-"][..],
-        &["--profile", "title", "-"][..],
-        &["--profile", "clean-import", "-"][..],
+        &["--reject", "unknown@1", "-"][..],
+        &["--repair", "bidi-controls@1", "-"][..],
+        &["--repair", "emoji@1", "--reject", "emoji@1", "-"][..],
         &["target", "hn", "invalid-surface", "-"][..],
-        &["--profile", "to-lf@1", "--json", "--write", "-"][..],
+        &["--repair", "cr@1", "--json", "--write", "-"][..],
         &["compare", "-", "-"][..],
     ] {
         assert_eq!(
             command().args(args).output().unwrap().status.code(),
             Some(2),
             "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn schema_two_reports_preset_and_custom_actions_with_original_ranges() {
+    let input = "Cafe\u{301}\u{202E}".as_bytes();
+    let text = pipe(&["--dest", "x", "--reject", "bidi-controls@1"], input);
+    assert_eq!(text.status.code(), Some(1));
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .ends_with(" | pinned reference implementation for destination checks\n")
+    );
+    let args = [
+        "--json",
+        "--detail",
+        "--dest",
+        "x",
+        "--reject",
+        "bidi-controls@1",
+    ];
+    let refused = pipe(&args, input);
+    assert_eq!(refused.status.code(), Some(1));
+    let report = Json::parse(&refused.stdout);
+    assert_eq!(report.field("schema_version").num(), 2);
+    assert_eq!(report.field("preset").text(), "x-post@2026-12");
+    let [reject, repair] = report.field("rules").list() else {
+        panic!("expected both selected rules");
+    };
+    assert_eq!(reject.field("id").text(), "bidi-controls@1");
+    assert_eq!(reject.field("action").text(), "reject");
+    assert_eq!(repair.field("id").text(), "non-nfc@1");
+    assert_eq!(repair.field("action").text(), "repair");
+    let [finding, observation] = report.field("findings").list() else {
+        panic!("expected a rule match and a source observation");
+    };
+    assert_eq!(finding.field("rule").text(), "bidi-controls@1");
+    assert_eq!(finding.field("source").span(), 6..9);
+    assert_eq!(observation.field("rule"), &Json::Null);
+    assert!(report.field("repairs").list().is_empty());
+
+    let passing = pipe(&args, "Cafe\u{301}".as_bytes());
+    assert_eq!(passing.status.code(), Some(0));
+    let report = Json::parse(&passing.stdout);
+    let [repair] = report.field("repairs").list() else {
+        panic!("expected the NFC repair");
+    };
+    assert_eq!(repair.field("id").text(), "non-nfc@1");
+    assert_eq!(repair.field("source").span(), 3..6);
+    assert_eq!(report.field("output").text(), r"Caf\u{00E9}");
+
+    let tagged = pipe(
+        &[
+            "--json",
+            "--reject",
+            "tag-payloads@1",
+            "--repair",
+            "non-nfc@1",
+        ],
+        "e\u{0301} \u{E0001}\u{E0065}\u{E006E}".as_bytes(),
+    );
+    assert_eq!(tagged.status.code(), Some(0));
+    let report = Json::parse(&tagged.stdout);
+    for kind in ["tag payload", "legacy language tag"] {
+        assert_eq!(
+            report
+                .field("findings")
+                .list()
+                .iter()
+                .filter(|finding| finding.field("name").text() == kind)
+                .count(),
+            1
         );
     }
 }
@@ -493,10 +557,10 @@ fn destination_and_custom_profiles_report_candidate_limits() {
 
     let output = pipe(
         &[
-            "--profile",
-            "to-lf@1",
-            "--profile",
-            "to-nfc@1",
+            "--repair",
+            "cr@1",
+            "--repair",
+            "non-nfc@1",
             "--limit",
             "bytes=3",
             "--write",
@@ -507,7 +571,7 @@ fn destination_and_custom_profiles_report_candidate_limits() {
     assert_eq!(output.stdout, "é\n".as_bytes());
 
     let output = command()
-        .args(["--dest", "x", "--limit", "bytes=3"])
+        .args(["--dest", "bluesky", "--limit", "bytes=3"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));

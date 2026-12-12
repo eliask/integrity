@@ -3,7 +3,7 @@
 ```rust
 use text_policy::{Profile, Verdict};
 
-let result = Profile::preset("telegram-message@2026-12")?.apply(literal_text, budget)?;
+let result = Profile::named("telegram-message@2026-12")?.apply(literal_text, budget)?;
 if result.verdict == Verdict::Pass {
     // Send literal_text with parse_mode unset.
 }

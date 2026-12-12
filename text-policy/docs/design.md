@@ -1,31 +1,43 @@
 # Apply a text profile and read its result
 
-Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, apply it to the draft, and use `result.output` only on `Verdict::Pass`. For a destination preset, the field guide says what to submit; YouTube tags, for example, are sent as the original array. [Rust quick start](../README.md#use-it-in-rust) · [Rule IDs and presets](policies.md)
+Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, apply it to the draft, and use `result.output` only on `Verdict::Pass`. For YouTube tags, check and submit the array in the spelling you intend to use. [Rust quick start](../README.md#use-it-in-rust) · [Rule IDs and presets](policies.md) · [Check a YouTube tag array](consumers/youtube.md#tags)
 
 ```rust
-use text_policy::{Edit, Policy, Profile, Unit};
+use text_policy::{Profile, Rule, Unit};
 
 let profile = Profile::builder()
-    .check(Policy::HiddenContent)
-    .edit(Edit::ToNfc)
+    .reject(Rule::TagPayloads)
+    .repair(Rule::NonNfc)
     .limit(Unit::Bytes, 4096)
     .build()?;
 let result = profile.apply(draft, budget)?;
 ```
 
-The profile converts line endings, removes selected content, then applies Unicode Normalization Form C (NFC). Limits and checks apply to the text that would be submitted. When several checks refuse, the first check in the policy table supplies the reason. A check whose verdict and finding are guaranteed to stay the same can refuse before editing if it has precedence. If an edit conflicts, a check that refuses the text entering that edit supplies the refusal reason. [Policy table](policies.md#custom-checks-and-edits) · [`build` and `apply` in profile.rs](../src/profile.rs)
+1. Bound the input bytes and validate UTF-8.
+2. Apply selected CR and emoji repairs in that order.
+3. Check every rejected rule on the resulting text. This guard runs before NFC so normalization cannot erase a reason to refuse.
+4. Apply NFC if selected as a repair.
+5. Check every rule on the candidate, then apply length limits and any destination checks.
+
+`Pass` requires zero matches at the guard and on the candidate. At each check, the first matching rule in `Rule::ALL` decides and ends the pipeline. A failed repair reports `RepairConflict` with the affected source bytes. A repaired rule that still matches the candidate gives the same refusal with cause `StillMatches`. [Rule order and match boundaries](policies.md#first-principles-rules)
+
+The source scan can check rules whose findings survive the repairs before NFC. When NFC leaves the spelling unchanged, the guard also covers the candidate's rejected rules. Shipped presets have an empty set of first-principles reject rules, so the guard costs them zero work. [`build` and `apply` in profile.rs](../src/profile.rs)
+
+Use `Profile::named(id)` to resolve a preset. Call `into_builder()` to extend it, or call `.destination(id)` once on a builder. For example, reject `Rule::BidiControls` alongside the X preset's NFC repair and weighted count. Assurance covers the destination checks. [Preset IDs](policies.md#destination-presets)
+
+Added rules on the Mastodon status preset currently apply only to the body. The preset counts the body and content warning together. To check the warning in Rust, extend `Profile::named("mastodon-content-warning")` with the same rules and pass the warning as the input text. For a warning saved in `warning.txt`, run `text-inspect --dest mastodon-content-warning --reject bidi-controls@1 warning.txt` to check for direction controls.
 
 ## Use the output
 
-`output` borrows the draft when the spelling stays the same and owns the edited text otherwise. Use `apply_to(draft, &mut buffer, budget)` in a loop to reuse a `String` for changed output. Read the returned `output` in either case. The buffer is scratch space and can contain partial text after exhaustion. NFC can expand a spelling, for example U+0958 grows from three UTF-8 bytes to six. [`apply_to` in profile.rs](../src/profile.rs) · [Canonical normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
+`output` borrows the draft when the spelling stays the same and owns the repaired text otherwise. Use `apply_to(draft, &mut buffer, budget)` in a loop to reuse a `String` for changed output. Read the returned `output` in either case. The buffer is scratch space and can contain partial text after exhaustion. NFC can expand a spelling, for example U+0958 grows from three UTF-8 bytes to six. [`apply_to` in profile.rs](../src/profile.rs) · [Canonical normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
-An early refusal, malformed UTF-8, edit conflict or exhausted budget gives no candidate. A refusal after editing or counting can include a candidate for review. A check refusal carries its deciding finding, including the source range and kind, even with a findings cap of zero. Other refusals identify a destination rule or give one or more exceeded limits. `scan.counts` describes valid original text and `counts` describes the candidate.
+A refusal during the final checks or counting can include a candidate for review. A rule refusal carries its deciding finding, including the source range and kind, even with a findings cap of zero. `scan.counts` describes valid original text and `counts` describes the candidate.
 
 Use a dated preset ID to keep the same rules across releases. A short alias follows the latest preset. Record the returned ID and assurance if you need to explain or reproduce a decision. Results report the Unicode version used to count grapheme clusters. [Preset IDs](policies.md#destination-presets)
 
 ## Locate a finding
 
-In `"é\u{202E}x"`, RIGHT-TO-LEFT OVERRIDE spans `2..5` because `é` takes the first two UTF-8 bytes. Findings and edit records point into the original input with zero-based, exclusive-end byte ranges. If a finding or an edit spans text joined by a prior removal, its range covers the gap.
+In `"é\u{202E}x"`, RIGHT-TO-LEFT OVERRIDE spans `2..5` because `é` takes the first two UTF-8 bytes. Findings and repairs point into the original input with zero-based, exclusive-end byte ranges. If a finding or repair spans text joined by a prior removal, its range covers the gap. `Finding.rule` identifies the matching rule and is `None` for inspection facts.
 
 Use `inspect` to examine source bytes independently of publication rules. It resumes after malformed bytes. If the input budget cuts through a UTF-8 character, the scan leaves the unfinished character undecided. Use `escape` to print the original source order, including forms such as `\u{202E}` for scalars and `\xFF` for malformed bytes. [`inspect` and `escape` in lib.rs](../src/lib.rs)
 
@@ -49,6 +61,6 @@ Treat `Incomplete` as a decision to withhold publication. It takes precedence if
 | `Budget` field | What it bounds |
 | --- | --- |
 | `input_bytes` | Bytes available to the operation |
-| `work` | Processing across scanning, edits and destination rules |
+| `work` | Processing across scanning, repairs and destination rules |
 | `findings` | Retained findings. Omitted findings are counted, and a cap of zero still yields a verdict. |
-| `output_bytes` | Bytes in a candidate and each intermediate edit result |
+| `output_bytes` | Bytes in a candidate and each intermediate repair result |

@@ -1,6 +1,9 @@
 use std::{ops::Range, str::Chars};
 
-use crate::{Edit, EditConflictCause, Error, Kind, Work, append, emoji, normalization, push, scan};
+use crate::{
+    Error, Kind, RepairConflictCause, Rule, Work, append, emoji, grapheme, normalization, push,
+    scan,
+};
 
 pub(super) struct Change {
     pub(super) edited: Range<usize>,
@@ -11,8 +14,8 @@ pub(super) struct Change {
 pub(super) enum Failure {
     Error(Error),
     Conflict {
-        edit: Edit,
-        cause: EditConflictCause,
+        rule: Rule,
+        cause: RepairConflictCause,
         sources: Vec<Range<usize>>,
     },
 }
@@ -109,7 +112,7 @@ fn common_edge(
 }
 
 pub(super) fn apply(
-    edit: Edit,
+    rule: Rule,
     input: &str,
     output: &mut String,
     limit: usize,
@@ -122,14 +125,14 @@ pub(super) fn apply(
         cursor: 0,
         limit,
     };
-    match edit {
-        Edit::ToLf => scan::line_breaks(input, true, work, |span, kind, work| {
+    match rule {
+        Rule::Cr => scan::line_breaks(input, true, work, |span, kind, work| {
             if kind != Kind::HardBreak {
                 rewrite.replace(span, "\n", work)?;
             }
             Ok(())
         })?,
-        Edit::RemoveEmoji => {
+        Rule::Emoji => {
             // Validate every original cluster before constructing the output.
             let mut deleted = Vec::new();
             emoji::matches(input, true, work, |cluster, matched, work| {
@@ -141,8 +144,8 @@ pub(super) fn apply(
                     let mut sources = Vec::new();
                     push(&mut sources, cluster)?;
                     Err(Failure::Conflict {
-                        edit,
-                        cause: EditConflictCause::SplitsGrapheme,
+                        rule,
+                        cause: RepairConflictCause::SplitsGrapheme,
                         sources,
                     })
                 }
@@ -151,23 +154,48 @@ pub(super) fn apply(
                 rewrite.replace(span, "", work)?;
             }
         }
-        Edit::ToNfc => normalization::segments(input, true, work, |at, original, nfc, work| {
+        Rule::NonNfc => normalization::segments(input, true, work, |at, original, nfc, work| {
             if nfc != original {
                 rewrite.normalize(at, original, nfc, work)?;
             }
             Ok(())
         })?,
+        _ => return Err(Error::Internal.into()),
     }
     let changes = rewrite.finish(work)?;
-    if edit == Edit::RemoveEmoji && !changes.is_empty() {
-        emoji::matches(output, true, work, |_, matched, work| {
+    if rule == Rule::Emoji && !changes.is_empty() {
+        let conflict = |span, cause, work: &mut Work| {
             let mut sources = Vec::new();
-            visit_sources(matched, &changes, work, |source| push(&mut sources, source))?;
+            visit_sources(span, &changes, work, |source| push(&mut sources, source))?;
             Err(Failure::Conflict {
-                edit,
-                cause: EditConflictCause::CreatesEmoji,
+                rule,
+                cause,
                 sources,
             })
+        };
+        let mut gaps = changes.as_slice();
+        grapheme::clusters(output, true, work, |base, cluster, work| {
+            emoji::cluster_matches(base, cluster, work, |_, matched, work| {
+                conflict(matched, RepairConflictCause::CreatesEmoji, work)
+            })?;
+            let end = base + cluster.len();
+            // Whole source clusters were deleted. A surviving cluster that
+            // spans a gap joins text that was in different source clusters.
+            while let Some((gap, rest)) = gaps.split_first() {
+                work.charge(1)?;
+                if gap.after.start > base {
+                    if gap.after.start < end {
+                        return conflict(
+                            base..end,
+                            RepairConflictCause::ChangesGraphemeSegmentation,
+                            work,
+                        );
+                    }
+                    break;
+                }
+                gaps = rest;
+            }
+            Ok(())
         })?;
     }
     Ok(changes)
@@ -208,14 +236,56 @@ fn change_index(
     Ok(changes.partition_point(|c| c.after.end < offset || (start && c.after.end == offset)))
 }
 
+// A boundary strictly inside replaced bytes has no corresponding offset.
+pub(super) fn candidate_range(
+    mut span: Range<usize>,
+    maps: &[Vec<Change>],
+    work: &mut Work,
+) -> Result<Option<Range<usize>>, Error> {
+    fn edge(offset: usize, changes: &[Change], work: &mut Work) -> Result<Option<usize>, Error> {
+        work.charge(usize::try_from(changes.len().ilog2() + 1).map_err(|_| Error::Internal)?)?;
+        let index = changes.partition_point(|change| change.before.end <= offset);
+        if let Some(change) = changes
+            .get(index)
+            .filter(|change| change.before.start <= offset)
+        {
+            return Ok((offset == change.before.start).then_some(change.after.start));
+        }
+        Ok(Some(
+            index
+                .checked_sub(1)
+                .and_then(|i| changes.get(i))
+                .map_or(offset, |change| {
+                    change.after.end + (offset - change.before.end)
+                }),
+        ))
+    }
+
+    for changes in maps.iter().filter(|changes| !changes.is_empty()) {
+        let (Some(start), Some(end)) = (
+            edge(span.start, changes, work)?,
+            edge(span.end, changes, work)?,
+        ) else {
+            return Ok(None);
+        };
+        span = start..end;
+    }
+    Ok(Some(span))
+}
+
 pub(super) fn original_span(
     mut span: Range<usize>,
     maps: &[Vec<Change>],
     work: &mut Work,
 ) -> Result<Range<usize>, Error> {
     for changes in maps.iter().rev().filter(|changes| !changes.is_empty()) {
-        span = source_edge(span.start, true, changes, work)?
-            ..source_edge(span.end, false, changes, work)?;
+        let start = source_edge(span.start, true, changes, work)?;
+        let end = if span.is_empty() {
+            start
+        } else {
+            source_edge(span.end, false, changes, work)?
+        };
+        span = start..end;
     }
     Ok(span)
 }

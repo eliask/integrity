@@ -3,7 +3,7 @@
 ```rust
 use text_policy::{Profile, Verdict};
 
-let post = Profile::preset("bluesky-post@2026-12")?.apply(draft, budget)?;
+let post = Profile::named("bluesky-post@2026-12")?.apply(draft, budget)?;
 if post.verdict == Verdict::Pass
     && let Some(text) = post.output.as_deref().filter(|text| !text.is_empty())
 {
@@ -26,7 +26,9 @@ use text_policy::{Profile, ProfileInput};
 
 let ranges = [5..9];
 let input = ProfileInput::from("😀 #tag").bluesky_facets(&ranges);
-let post = Profile::preset("bluesky-post@2026-12")?.apply(input, budget)?;
+let post = Profile::named("bluesky-post@2026-12")?.apply(input, budget)?;
 ```
+
+If you add a repair, regenerate the facet ranges from the passing output before submitting. The profile refuses a facet if a repair removes its text or crosses one of its boundaries.
 
 Use the SDK's rich-text detector if you need candidate spans. Resolve a mention to the account's decentralized identifier (DID), and put the full URI in a link facet even if the display label is shorter. When writing to a Personal Data Server, set `validate: true` in `com.atproto.repo.createRecord` to require schema validation for the full record. The Lexicon leaves the grapheme segmentation version open, so check edge cases involving newly assigned characters against the receiving server. [SDK detector cases](https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/packages/sdk/tests/rich-text-detection.test.ts) · [Create-record API](https://github.com/bluesky-social/atproto/blob/36096fcbe5ff3d7239f1f917827d368b80c8dd01/lexicons/com/atproto/repo/createRecord.json) · [Conformance results](../policies.md#destination-conformance)

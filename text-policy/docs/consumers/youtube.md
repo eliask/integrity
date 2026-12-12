@@ -3,7 +3,7 @@
 ```rust
 use text_policy::{Profile, Verdict};
 
-let result = Profile::preset("youtube-title@2026-12")?.apply(title, budget)?;
+let result = Profile::named("youtube-title@2026-12")?.apply(title, budget)?;
 if result.verdict == Verdict::Pass {
     // Use the checked title in the snippet.
 }
@@ -25,7 +25,7 @@ Both methods list HTTP 400 errors `invalidTitle`, `invalidDescription` and `inva
 
 Submit `snippet.tags[]` as an array of strings and count against 500 characters. Add one per gap between entries and two per entry containing spaces. For example, `["night sky", "stars"]` costs 17. Five identical 99-character ASCII tags cost 499, and adding `x` as a sixth entry costs 501, even though duplicates and the single-letter tag would otherwise be eligible for removal. [Tag rules](https://developers.google.com/youtube/data/reference/rest/v3/videos#resource:-video)
 
-In Rust, concatenate the entries and pass their UTF-8 byte ranges to preserve line breaks within a tag. Use the original array in the request.
+In Rust, concatenate the entries and pass their UTF-8 byte ranges to preserve line breaks within a tag. When the standalone preset passes, submit the original array. To apply NFC, repair each entry first and keep the repaired strings as an array. Concatenate those strings, recompute their byte ranges, and check them with the standalone preset. Submit the repaired array on a pass, such as `["Café", "stars"]` for input `["Cafe\u{301}", "stars"]`.
 
 ```rust
 use text_policy::{Profile, ProfileInput, Verdict};
@@ -33,7 +33,7 @@ use text_policy::{Profile, ProfileInput, Verdict};
 let original = ["a\nb", "stars"];
 let text = original.concat();
 let draft = ProfileInput::from(text.as_str()).youtube_tag_ranges(&[0..3, 3..8]);
-let result = Profile::preset("youtube-tags@2026-12")?.apply(draft, budget)?;
+let result = Profile::named("youtube-tags@2026-12")?.apply(draft, budget)?;
 if result.verdict == Verdict::Pass {
     // Send original as snippet.tags.
 }

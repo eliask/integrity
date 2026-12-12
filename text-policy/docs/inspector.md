@@ -28,17 +28,19 @@ For `compare`, use `-` for at most one side. For example, `compare - saved.txt` 
 | --- | --- |
 | `FILE` | UTF-8 validity, counts and findings |
 | `--dest bluesky FILE` | Check a Bluesky post's byte and grapheme limits |
-| `--dest mastodon --content-warning 'Spoilers' FILE` | Check a status and its warning together. Add `--mastodon-quote` for quote posts. |
+| `--dest mastodon --content-warning 'Spoilers' FILE` | Check the combined length of a status body and its warning. Add `--mastodon-quote` for quote posts. |
 | `--dest youtube-tags FILE` | Check a list with one tag per LF-delimited line |
-| `--dest x FILE` | Check a standard X post's weighted length after normalization |
-| `--profile hidden-content@1 FILE` | Refuse an unexplained Unicode tag payload |
-| `--profile to-nfc@1 --limit bytes=4096 --write FILE > normalized.txt` | Write normalized text if it fits |
+| `--dest x --reject bidi-controls@1 FILE` | Refuse direction controls before NFC and check the normalized X draft |
+| `--reject tag-payloads@1 FILE` | Refuse an unexplained Unicode tag payload |
+| `--repair non-nfc@1 --limit bytes=4096 --write FILE > normalized.txt` | Write normalized text if it fits |
 | `compare BEFORE AFTER` | Byte equality or the first differing offset, including for malformed UTF-8 |
 | `target code-bidi FILE` | Refusal for literal controls that affect text direction. ASCII escape spellings pass. |
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
 | `target hn title FILE` | Changes or uncertainties to review before posting a Hacker News title |
 
-Repeat `--profile ID` to select more checks or edits. Set limits with `--limit UNIT=MAX`, using `bytes`, `scalars`, `utf16` or `graphemes`. Run `text-inspect --help` for the available `--dest` IDs and aliases. Each preset applies its field's fixed rule. Pass a dated ID such as `--dest x-post@2026-12` to keep the rules fixed across upgrades. [Preset, policy and edit IDs](policies.md) · [Hacker News fields](consumers/hacker-news.md)
+Repeat `--reject ID` or `--repair ID` to select rules, with or without a destination. The inspector checks rejected rules after CR and emoji repairs and before NFC, then checks every selected rule on the candidate. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16` or `graphemes`. Pass a dated ID such as `--dest x-post@2026-12` to keep that preset across upgrades. Run `text-inspect --help` for rule IDs, repairable rules and destination aliases. [Rules and presets](policies.md)
+
+Added rules on the Mastodon status preset currently apply only to the body. To check the content warning for direction controls, save its text in `warning.txt` and use `--dest mastodon-content-warning --reject bidi-controls@1 warning.txt`.
 
 ## Exit codes
 
@@ -57,14 +59,14 @@ Add `--json` to write one report object. For raw profile output, use `--write` b
 
 Check the exit code and standard output before parsing. With `--json`, exit 2 is an invocation or system error. Exit 3 with empty output means the report exceeded `--output-bytes`. Read the diagnostic on standard error in either case.
 
-Each object has `schema_version` set to `1`, an `operation` such as `inspect`, `profile`, `x-post@2026-12`, `hn/title` or `compare`, and a `status`. Use `operation` to identify the report and `status` to decide which fields to read.
+Each object has `schema_version` set to `2`, an `operation` such as `inspect`, `profile`, `x-post@2026-12`, `hn/title` or `compare`, and a `status`. Use `operation` to identify the report and `status` to decide which fields to read.
 
 - `incomplete` gives `limit` as `input_bytes`, `work` or `output_bytes`. Inspection, profile and destination reports keep available findings and their `scanned` range, which is empty if no bytes were examined. A comparison gives the `before` and `after` paths. Detailed source strings require a completed operation.
 - `pass`, `invalid_utf8`, `refused`, `attention`, `unknown` and `different` mean the operation finished. `different` gives `first_difference`, the zero-based byte offset. With `--detail`, inspection, profile and destination reports include `source`, and comparisons include `before_source` and `after_source`.
 
-Inspection, profile and destination reports include `scanned` as a half-open byte range, `counts` or `null`, `findings` and `omitted_findings`. Findings carry source byte ranges where available. In an incomplete report, the ranges and findings cover only the scanned prefix. Decode a detailed JSON source string to get the printable source view shown above. [Report fixtures](../tests/fixtures/inspector)
+Inspection, profile and destination reports include `scanned` as a half-open byte range, `counts` or `null`, `findings` and `omitted_findings`. Findings carry source byte ranges where available. In inspection and profile reports, `rule` gives the matching rule ID or `null` for an inspection fact. In an incomplete report, the ranges and findings cover only the scanned prefix. Decode a detailed JSON source string to get the printable source view shown above. [Report fixtures](../tests/fixtures/inspector)
 
-Profile reports add `output_counts` when a candidate was built, and `reason` on refusal. Each `edits` entry contains an edit ID and a source byte range. Each `exceeded_limits` entry gives `unit`, `max`, `over_by` and `last_boundary`, an exclusive byte offset into the candidate or `null` when no prefix fits that limit. With `--detail`, changed output is shown as an escaped `output` string. Preset reports include the dated `preset` ID and its `assurance`. X reports also give `x_weighted_length` when counting completed. Mastodon, Zulip, Telegram and YouTube tags report a `destination_length` with its unit and count when the preset measures a field differently from `output_counts`.
+The `rules` array lists each selected `id` and its `action` (`reject` or `repair`). In profile reports, `output_counts` is `null` until candidate counting completes, even when `--detail` shows a changed candidate as an escaped `output` string. A refusal includes `reason`. Each `repairs` entry gives a rule ID and the original byte range. Each `exceeded_limits` entry gives `unit`, `max`, `over_by` and `last_boundary`, an exclusive byte offset into the candidate or `null` when no prefix fits that limit. Preset reports include the dated `preset` ID and its `assurance` for the destination checks. X reports also give `x_weighted_length` when counting completed. Mastodon, Zulip, Telegram and YouTube tags report a `destination_length` with its unit and count when the preset measures a field differently from `output_counts`.
 
 ## Budgets
 

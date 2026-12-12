@@ -3,7 +3,7 @@
 ```rust
 use text_policy::{Profile, Verdict};
 
-let result = Profile::preset("linkedin-post@2026-12")?.apply(commentary, budget)?;
+let result = Profile::named("linkedin-post@2026-12")?.apply(commentary, budget)?;
 if result.verdict == Verdict::Pass {
     // Use the checked commentary in the post request.
 }

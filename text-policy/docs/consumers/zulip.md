@@ -3,7 +3,7 @@
 ```rust
 use text_policy::{Profile, Verdict};
 
-let result = Profile::preset("zulip-message@2026-12")?.apply(message, budget)?;
+let result = Profile::named("zulip-message@2026-12")?.apply(message, budget)?;
 if result.verdict == Verdict::Pass {
     // Send the checked message body.
 }

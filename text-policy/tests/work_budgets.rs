@@ -1,8 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::single_range_in_vec_init)]
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
-use text_policy::{Budget, Edit, Length, Limit, Policy, Profile, ProfileInput, Verdict};
+use text_policy::{
+    Budget, Finding, Kind, Length, Profile, ProfileInput, Refusal, RepairConflictCause, Resource,
+    Rule, Verdict,
+};
 
 const SHORT_URL: &str = "https://a.cyou";
 const LONG_URL: &str = "https://news.example.cyou:8443/path?q=rust#top";
@@ -14,14 +17,74 @@ const BUDGET: Budget = Budget {
     output_bytes: 4096,
 };
 
+// Print the HEAD fixture's vocabulary without changing its recorded results.
+fn policy(rule: Rule) -> &'static str {
+    match rule {
+        Rule::TagPayloads => "HiddenContent",
+        Rule::Emoji => "NoEmoji",
+        Rule::NonNfc => "Nfc",
+        Rule::Cr => "Lf",
+        Rule::LineBreaks => "SingleLine",
+        _ => panic!("no HEAD fixture spelling for {rule:?}"),
+    }
+}
+
+struct FixtureFinding<'a>(&'a Finding);
+
+impl fmt::Debug for FixtureFinding<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Finding { source, kind, rule } = self.0;
+        let effect = if rule.is_some() || matches!(kind, Kind::XInvalidCharacter { .. }) {
+            "Refusal"
+        } else {
+            "Observation"
+        };
+        write!(
+            out,
+            "Finding {{ source: {source:?}, kind: {kind:?}, effect: {effect} }}"
+        )
+    }
+}
+
+fn fixture_verdict(verdict: &Verdict) -> String {
+    match verdict {
+        Verdict::Refuse(Refusal::Rule { rule, finding }) => {
+            format!(
+                "Refuse(Check {{ policy: {}, finding: {:?} }})",
+                policy(*rule),
+                FixtureFinding(finding)
+            )
+        }
+        Verdict::Refuse(Refusal::RepairConflict {
+            rule: Rule::Emoji,
+            cause,
+            sources,
+        }) => {
+            format!(
+                "Refuse(EditConflict {{ edit: RemoveEmoji, cause: {cause:?}, sources: {sources:?} }})"
+            )
+        }
+        _ => format!("{verdict:?}"),
+    }
+}
+
 fn sweep(profile: &Profile, input: ProfileInput<'_>, budget: Budget, name: &str) -> String {
     let mut snapshot = name.to_owned();
     let mut previous = String::new();
     for work in 0..=budget.work {
         let (complete, outcome) = match profile.apply(input, Budget { work, ..budget }) {
             Ok(result) => (
-                result.verdict != Verdict::Incomplete(Limit::Work),
-                format!("{:?} {:?}", result.verdict, result.scan.findings),
+                result.verdict != Verdict::Incomplete(Resource::Work),
+                format!(
+                    "{} {:?}",
+                    fixture_verdict(&result.verdict),
+                    result
+                        .scan
+                        .findings
+                        .iter()
+                        .map(FixtureFinding)
+                        .collect::<Vec<_>>(),
+                ),
             ),
             Err(error) => (true, format!("Err({error:?})")),
         };
@@ -39,7 +102,7 @@ fn sweep(profile: &Profile, input: ProfileInput<'_>, budget: Budget, name: &str)
 
 fn corpus(mut record: impl FnMut(String)) {
     let mut preset = |id, name, input| {
-        record(sweep(&Profile::preset(id).unwrap(), input, BUDGET, name));
+        record(sweep(&Profile::named(id).unwrap(), input, BUDGET, name));
     };
     let draft = "Draft🐦\n";
     for (id, input) in [
@@ -186,7 +249,7 @@ fn corpus(mut record: impl FnMut(String)) {
         preset(id, name, input);
     }
 
-    let x = Profile::preset("x-post@2026-12").unwrap();
+    let x = Profile::named("x-post@2026-12").unwrap();
     let draft = format!("{}https://example.com", "a ".repeat(130));
     record(sweep(
         &x,
@@ -199,62 +262,64 @@ fn corpus(mut record: impl FnMut(String)) {
         "X overlength draft with a recounted prefix",
     ));
 
-    for (policy, name, input) in [
-        (Policy::HiddenContent, "Tag followed by text", "\u{E0061}x"),
+    for (rule, name, input) in [
+        (Rule::TagPayloads, "Tag followed by text", "\u{E0061}x"),
         (
-            Policy::HiddenContent,
+            Rule::TagPayloads,
             "Flag, legacy tag and unexplained payload",
             "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F} \u{E0001}\u{E0065}\u{E006E} \u{E0061}\u{E0062}!",
         ),
         (
-            Policy::NoEmoji,
+            Rule::Emoji,
             "Emoji and text presentation",
             "x😀 ☺\u{FE0E} 👩\u{200D}💻!",
         ),
-        (Policy::Nfc, "NFC with Hangul and accents", "가 e\u{301} Ωx"),
-        (Policy::Lf, "LF check", "x\r\ny\r\u{2028}"),
-        (Policy::SingleLine, "Single-line check", "é\r\n\u{2028}\nx"),
         (
-            Policy::HiddenContent,
+            Rule::NonNfc,
+            "NFC with Hangul and accents",
+            "가 e\u{301} Ωx",
+        ),
+        (Rule::Cr, "LF check", "x\r\ny\r\u{2028}"),
+        (Rule::LineBreaks, "Single-line check", "é\r\n\u{2028}\nx"),
+        (
+            Rule::TagPayloads,
             "Valid legacy language tag",
             "\u{E0001}\u{E0065}\u{E006E}x",
         ),
-        (Policy::NoEmoji, "Text presentation only", "☺\u{FE0E}"),
-        (Policy::Nfc, "Already NFC", "é각"),
-        (Policy::Lf, "LF only", "é\nx"),
-        (Policy::SingleLine, "Single line", "é"),
+        (Rule::Emoji, "Text presentation only", "☺\u{FE0E}"),
+        (Rule::NonNfc, "Already NFC", "é각"),
+        (Rule::Cr, "LF only", "é\nx"),
+        (Rule::LineBreaks, "Single line", "é"),
     ] {
-        let profile = Profile::builder().check(policy).build().unwrap();
+        let profile = Profile::builder().reject(rule).build().unwrap();
         record(sweep(&profile, input.into(), BUDGET, name));
     }
 
     for (name, profile, input) in [
         (
             "Emoji removal would split a grapheme",
-            Profile::builder()
-                .check(Policy::Nfc)
-                .edit(Edit::RemoveEmoji),
+            Profile::builder().reject(Rule::NonNfc).repair(Rule::Emoji),
             "e😀\u{301}x",
         ),
         (
             "Emoji removal would create an emoji",
-            Profile::builder().edit(Edit::RemoveEmoji),
+            Profile::builder().repair(Rule::Emoji),
             "🇫😀🇮",
         ),
         (
             "Line and emoji edits followed by NFC",
             Profile::builder()
-                .edit(Edit::ToLf)
-                .edit(Edit::RemoveEmoji)
-                .edit(Edit::ToNfc)
-                .check(Policy::HiddenContent),
+                .repair(Rule::Cr)
+                .repair(Rule::Emoji)
+                .repair(Rule::NonNfc)
+                .reject(Rule::TagPayloads),
             "\r\ne😀\u{301}\u{E0061}x",
         ),
     ] {
         record(sweep(&profile.build().unwrap(), input.into(), BUDGET, name));
     }
 
-    let lf = Profile::builder().check(Policy::Lf).build().unwrap();
+    let lf = Profile::builder().reject(Rule::Cr).build().unwrap();
     record(sweep(
         &lf,
         "\r\n".into(),
@@ -272,7 +337,28 @@ fn existing_rules_match_head_at_each_work_budget() {
     let mut expected = include_str!("fixtures/work-budgets.txt")
         .trim_end()
         .split("\n\n");
-    corpus(|actual| assert_eq!(actual, expected.next().unwrap()));
+    corpus(|actual| {
+        let recorded = expected.next().unwrap();
+        // HEAD checked the unrepaired text after these two conflicts. Keep
+        // the source findings and pin the earlier work that reports the conflict.
+        let changed = match recorded.lines().next().unwrap() {
+            "Emoji removal would split a grapheme" => Some((38, 21, 1..7)),
+            "Line and emoji edits followed by NFC" => Some((65, 57, 3..13)),
+            _ => None,
+        };
+        if let Some((old_work, work, source)) = changed {
+            let (prefix, _) = recorded.split_once(&format!("\n{old_work} ")).unwrap();
+            let (_, findings) = prefix.rsplit_once("Incomplete(Work) ").unwrap();
+            let verdict = fixture_verdict(&Verdict::Refuse(Refusal::RepairConflict {
+                rule: Rule::Emoji,
+                cause: RepairConflictCause::SplitsGrapheme,
+                sources: vec![source],
+            }));
+            assert_eq!(actual, format!("{prefix}\n{work} {verdict} {findings}"));
+        } else {
+            assert_eq!(actual, recorded);
+        }
+    });
     assert_eq!(expected.next(), None);
 }
 
@@ -284,7 +370,7 @@ fn url_presets_pass_at_the_original_minimum_work() {
             ("mastodon-status@2026-12", mastodon_work),
         ]
         .map(|(id, minimum)| {
-            let profile = Profile::preset(id).unwrap();
+            let profile = Profile::named(id).unwrap();
             let result = profile
                 .apply(
                     url,
@@ -307,7 +393,7 @@ fn url_presets_pass_at_the_original_minimum_work() {
                     )
                     .unwrap()
                     .verdict,
-                Verdict::Incomplete(Limit::Work),
+                Verdict::Incomplete(Resource::Work),
                 "{url} at {}",
                 minimum - 1,
             );

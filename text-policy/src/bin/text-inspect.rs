@@ -8,8 +8,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use text_policy::{
-    Budget, Class, Classes, Completeness, Edit, Error, Limit, Policy, Profile, ProfileInput, Unit,
-    Utf8, Verdict,
+    Budget, BuildError, Class, Classes, Completeness, Error, Profile, ProfileInput, Resource, Rule,
+    Unit, Utf8, Verdict,
 };
 
 #[path = "inspector/hn.rs"]
@@ -33,8 +33,7 @@ Inspect source bytes or run one named operation.
 
 Usage:
   text-inspect [FILE|-]
-  text-inspect --profile ID [--profile ID ...] [--limit UNIT=MAX] [FILE|-]
-  text-inspect --dest PRESET [FILE|-]
+  text-inspect [--reject ID]... [--repair ID]... [--limit UNIT=MAX] [--dest ID] [FILE|-]
   text-inspect compare BEFORE AFTER
   text-inspect target hn SURFACE FILE
   text-inspect target code-bidi FILE
@@ -42,10 +41,13 @@ Usage:
 
 Inspection reads stdin by default. Use - for stdin or -- before a literal path.
 HN surfaces: title, show-body, ask-body, tell-body, comment, about, url.
-Report options: --detail, --json (schema 1).
+Report options: --detail, --json (schema 2).
 Incomplete JSON reports give the limit and omit detailed source strings.
 Budgets: --input-bytes 131072, --work 8388608, --findings 100, --output-bytes 2097152.
 Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
+--dest ID accepts a dated destination ID or its latest alias.
+The guard checks rejected rules after CR and emoji repairs, before NFC.
+All selected rules must pass on the output.
 --content-warning TEXT includes the warning in a Mastodon status check.
 --mastodon-quote checks a Mastodon status that quotes another post.
 The YouTube tags preset reads one tag per LF-delimited line.
@@ -59,6 +61,17 @@ struct Args {
     json: bool,
     detail: bool,
     write: bool,
+    custom_profile: bool,
+}
+
+impl Args {
+    fn assurance_scope(&self) -> &'static str {
+        if self.custom_profile {
+            " for destination checks"
+        } else {
+            ""
+        }
+    }
 }
 
 enum Operation {
@@ -97,10 +110,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         json: false,
         detail: false,
         write: false,
+        custom_profile: false,
     };
     let mut builder = Profile::builder();
-    let mut custom = false;
-    let mut preset = None;
+    let mut destination = None;
     let mut warning = None;
     let mut mastodon_quote = false;
     let mut positional = false;
@@ -126,33 +139,36 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                         .ok_or("--content-warning requires UTF-8 text")?,
                 );
             }
-            Some("--profile" | "--dest" | "--limit") => {
+            Some("--reject" | "--repair" | "--dest" | "--limit") => {
                 let value = args
                     .next()
                     .ok_or_else(|| format!("{} requires a value", quote(&arg)))?;
                 let invalid = || format!("invalid value {} for {}", quote(&value), quote(&arg));
                 let id = value.to_str().ok_or_else(invalid)?;
-                if arg == "--profile" {
-                    custom = true;
-                    builder = if let Ok(policy) = id.parse::<Policy>() {
-                        builder.check(policy)
-                    } else {
-                        builder.edit(id.parse::<Edit>().map_err(|_| invalid())?)
-                    };
-                } else if arg == "--limit" {
-                    custom = true;
-                    let (unit, max) = id.split_once('=').ok_or_else(invalid)?;
-                    builder = builder.limit(
-                        unit.parse::<Unit>().map_err(|_| invalid())?,
-                        max.parse::<usize>().map_err(|_| invalid())?,
-                    );
-                } else {
-                    if preset.is_some() {
+                builder = if arg == "--dest" {
+                    if destination.is_some() {
                         return Err("select one destination preset".into());
                     }
-                    let profile = Profile::preset(id).map_err(|_| invalid())?;
-                    preset = Some(profile);
-                }
+                    let builder = builder.destination(id);
+                    destination = Some(value);
+                    builder
+                } else {
+                    options.custom_profile = true;
+                    if arg == "--limit" {
+                        let (unit, max) = id.split_once('=').ok_or_else(invalid)?;
+                        builder.limit(
+                            unit.parse::<Unit>().map_err(|_| invalid())?,
+                            max.parse::<usize>().map_err(|_| invalid())?,
+                        )
+                    } else {
+                        let rule = id.parse::<Rule>().map_err(|_| invalid())?;
+                        if arg == "--reject" {
+                            builder.reject(rule)
+                        } else {
+                            builder.repair(rule)
+                        }
+                    }
+                };
             }
             Some("--help" | "--version") => {
                 options.operation = if arg == "--help" {
@@ -186,29 +202,27 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     if options.write && (options.json || options.detail) {
         return Err("--write requires stdout for the result bytes".into());
     }
-    if custom && preset.is_some() {
-        return Err(
-            "--dest selects a fixed preset. Use --profile and --limit for custom rules.".into(),
-        );
-    }
-    if (warning.is_some() || mastodon_quote) && preset.is_none() {
+    if (warning.is_some() || mastodon_quote) && destination.is_none() {
         return Err("content warning and quote options require the Mastodon status preset".into());
     }
-    if custom || preset.is_some() {
+    if options.custom_profile || destination.is_some() {
         let path = match words.as_slice() {
             [] => "-".into(),
             [(path, _)] => path.clone(),
             _ => return Err("a profile takes one input path".into()),
         };
-        let profile = match preset {
-            Some(profile) => profile,
-            None => builder.build().map_err(|error| error.to_string())?,
-        };
+        let profile = builder.build().map_err(|error| {
+            if let (BuildError::UnknownId, Some(id)) = (error, destination) {
+                format!("invalid value {} for \"--dest\"", quote(&id))
+            } else {
+                error.to_string()
+            }
+        })?;
         options.operation = Operation::Profile(profile, path, warning, mastodon_quote);
         return Ok(options);
     }
     if options.write {
-        return Err("--write requires --profile, --limit or --dest".into());
+        return Err("--write requires --reject, --repair, --limit or --dest".into());
     }
     options.operation = match words.as_slice() {
         [(op, false), rest @ ..] if op == "compare" => {
@@ -283,7 +297,7 @@ enum Status {
     Attention,
     Unknown,
     Different,
-    Incomplete(Limit),
+    Incomplete(Resource),
 }
 
 impl Status {
@@ -386,13 +400,13 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
     let status = match args.operation {
         Operation::Help => {
             let mut stdout = io::stdout().lock();
-            write!(
-                stdout,
-                "{HELP}Policies: {}.\nEdits: {}.\nPresets (alias and dated ID)\n",
-                Policy::IDS.join(", "),
-                Edit::IDS.join(", ")
-            )
-            .map_err(output_error)?;
+            writeln!(stdout, "{HELP}Rules (asterisk marks a repairable rule)")
+                .map_err(output_error)?;
+            for rule in Rule::ALL {
+                let mark = if rule.repairable() { " *" } else { "" };
+                writeln!(stdout, "  {}{mark}", rule.id()).map_err(output_error)?;
+            }
+            writeln!(stdout, "Presets (alias and dated ID)").map_err(output_error)?;
             for (alias, preset) in Profile::presets() {
                 writeln!(stdout, "  {alias:<25} {}", preset.id).map_err(output_error)?;
             }
@@ -456,9 +470,10 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                     .map_err(output_error)?;
                 if let Some(preset) = result.preset {
                     eprintln!(
-                        "{id}: {} output bytes | {} | Unicode {}",
+                        "{id}: {} output bytes | {}{} | Unicode {}",
                         output.len(),
                         preset.assurance,
+                        args.assurance_scope(),
                         result.unicode_version
                     );
                 } else {
@@ -479,7 +494,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                     &input,
                     &result.scan,
                     status,
-                    Some(&result),
+                    Some((profile, &result)),
                 )
             })?;
             status
@@ -489,9 +504,9 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             let left = budget.input_bytes.saturating_sub(a.len());
             let b = read(after, left)?;
             let (status, difference) = if a.len() > budget.input_bytes || b.len() > left {
-                (Status::Incomplete(Limit::InputBytes), None)
+                (Status::Incomplete(Resource::InputBytes), None)
             } else if a.len().min(b.len()) > budget.work {
-                (Status::Incomplete(Limit::Work), None)
+                (Status::Incomplete(Resource::Work), None)
             } else {
                 let difference = a
                     .iter()
@@ -545,9 +560,9 @@ fn target_check(
     let examined = by_input.min(budget.work / cost);
     if examined < bytes.len() {
         check.status = Status::Incomplete(if examined < by_input {
-            Limit::Work
+            Resource::Work
         } else {
-            Limit::InputBytes
+            Resource::InputBytes
         });
         return Ok((check, None, 0));
     }

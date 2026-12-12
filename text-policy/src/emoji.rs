@@ -98,28 +98,37 @@ pub(super) fn matches<E: From<Error>>(
     mut visit: impl FnMut(Range<usize>, Range<usize>, &mut Work) -> Result<(), E>,
 ) -> Result<(), E> {
     grapheme::clusters(text, closed, work, |base, cluster, work| {
-        let span = base..base + cluster.len();
-        if joined(cluster, work)? {
-            return visit(span.clone(), span, work);
-        }
-        let mut i = 0;
-        while i < cluster.len() {
-            work.charge(1)?;
-            let tail = cluster.get(i..).ok_or(Error::Internal)?;
-            let mut chars = tail.chars();
-            let first = chars.next().ok_or(Error::Internal)?;
-            if chars.as_str().starts_with("\u{FE0E}") && text_presentation_base(first) {
-                i += first.len_utf8() + '\u{FE0E}'.len_utf8();
-                continue;
-            }
-            let len = longest(tail, work)?;
-            if len > 0 {
-                visit(span.clone(), base + i..base + i + len, work)?;
-                i += len;
-            } else {
-                i += first.len_utf8();
-            }
-        }
-        Ok(())
+        cluster_matches(base, cluster, work, &mut visit)
     })
+}
+
+pub(super) fn cluster_matches<E: From<Error>>(
+    base: usize,
+    cluster: &str,
+    work: &mut Work,
+    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut Work) -> Result<(), E>,
+) -> Result<(), E> {
+    let span = base..base + cluster.len();
+    if joined(cluster, work)? {
+        return visit(span.clone(), span, work);
+    }
+    let mut i = 0;
+    while i < cluster.len() {
+        work.charge(1)?;
+        let tail = cluster.get(i..).ok_or(Error::Internal)?;
+        let mut chars = tail.chars();
+        let first = chars.next().ok_or(Error::Internal)?;
+        if chars.as_str().starts_with("\u{FE0E}") && text_presentation_base(first) {
+            i += first.len_utf8() + '\u{FE0E}'.len_utf8();
+            continue;
+        }
+        let len = longest(tail, work)?;
+        if len > 0 {
+            visit(span.clone(), base + i..base + i + len, work)?;
+            i += len;
+        } else {
+            i += first.len_utf8();
+        }
+    }
+    Ok(())
 }

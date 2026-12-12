@@ -1,4 +1,4 @@
-//! Preserve source bytes, inspect Unicode text and apply explicit checks and edits.
+//! Preserve source bytes, inspect Unicode text and apply publication rules.
 #![forbid(unsafe_code)]
 
 use std::fmt;
@@ -34,13 +34,13 @@ pub struct Budget {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum Limit {
+pub enum Resource {
     InputBytes,
     Work,
     OutputBytes,
 }
 
-impl fmt::Display for Limit {
+impl fmt::Display for Resource {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
             Self::InputBytes => "input byte",
@@ -54,7 +54,7 @@ impl fmt::Display for Limit {
 #[non_exhaustive]
 pub enum Completeness {
     Complete,
-    Incomplete(Limit),
+    Incomplete(Resource),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -91,12 +91,14 @@ impl Default for Counts {
 
 macro_rules! choices {
     ($name:ident { $($variant:ident => $id:literal),+ $(,)? }) => {
+        /// A versioned matcher with fixed match boundaries and exceptions.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         #[non_exhaustive]
         pub enum $name { $($variant),+ }
 
         impl $name {
-            pub const IDS: &'static [&'static str] = &[$($id),+];
+            /// Rules in deciding-finding order.
+            pub const ALL: [Self; [$($id),+].len()] = [$(Self::$variant),+];
 
             pub const fn id(self) -> &'static str {
                 match self { $(Self::$variant => $id),+ }
@@ -118,31 +120,32 @@ pub struct UnknownId;
 
 impl fmt::Display for UnknownId {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("unknown text policy, edit, unit or preset ID")
+        out.write_str("unknown rule, unit or destination ID")
     }
 }
 
 impl std::error::Error for UnknownId {}
 
-choices!(Policy {
-    HiddenContent => "hidden-content@1",
-    NoEmoji => "no-emoji@1",
-    NoBidiControls => "no-bidi-controls@1",
-    NoInvisible => "no-invisible@1",
-    NoControls => "no-controls@1",
-    TextControls => "text-controls@1",
-    NoStyledAlphanumerics => "no-styled-alphanumerics@1",
-    AssignedText => "assigned-text@1",
-    Nfc => "nfc@1",
-    Lf => "lf@1",
-    SingleLine => "single-line@1",
+choices!(Rule {
+    TagPayloads => "tag-payloads@1",
+    Emoji => "emoji@1",
+    BidiControls => "bidi-controls@1",
+    Invisibles => "invisibles@1",
+    Controls => "controls@1",
+    ControlsExceptTabLf => "controls-except-tab-lf@1",
+    StyledAlphanumerics => "styled-alphanumerics@1",
+    PrivateUse => "private-use@1",
+    Unassigned => "unassigned@1",
+    NonNfc => "non-nfc@1",
+    Cr => "cr@1",
+    LineBreaks => "line-breaks@1",
 });
 
-choices!(Edit {
-    RemoveEmoji => "remove-emoji@1",
-    ToNfc => "to-nfc@1",
-    ToLf => "to-lf@1",
-});
+impl Rule {
+    pub const fn repairable(self) -> bool {
+        matches!(self, Self::Cr | Self::Emoji | Self::NonNfc)
+    }
+}
 
 /// Character classes can overlap. Unassigned excludes noncharacters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -220,7 +223,7 @@ impl Classes {
     }
 }
 
-/// Compatibility decomposition tags reported by `no-styled-alphanumerics@1`.
+/// Compatibility decomposition tags reported by `styled-alphanumerics@1`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum DecompositionTag {
@@ -300,18 +303,12 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum Effect {
-    Observation,
-    Refusal,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Finding {
     pub source: Range<usize>,
     pub kind: Kind,
-    pub effect: Effect,
+    /// The matching rule, or `None` for an inspection fact.
+    pub rule: Option<Rule>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -335,7 +332,7 @@ pub struct Report<'a> {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    Exhausted(Limit),
+    Exhausted(Resource),
     FacetsRequireBluesky,
     WarningRequiresMastodon,
     TagRangesRequireYouTube,
@@ -386,7 +383,7 @@ pub fn inspect(input: &[u8], budget: Budget) -> Result<Report<'_>, Error> {
 
 /// Measure valid text without collecting findings.
 pub fn measure(input: &str, budget: Budget) -> Result<Counts, Error> {
-    require(input.len(), budget.input_bytes, Limit::InputBytes)?;
+    require(input.len(), budget.input_bytes, Resource::InputBytes)?;
     let mut meter = profile::Meter::default();
     meter.run(input, &mut Work(budget.work))?;
     Ok(meter.counts)
@@ -423,7 +420,7 @@ impl Work {
         self.0 = self
             .0
             .checked_sub(steps)
-            .ok_or(Error::Exhausted(Limit::Work))?;
+            .ok_or(Error::Exhausted(Resource::Work))?;
         Ok(())
     }
 
@@ -450,12 +447,12 @@ fn exhausted_work_leaves_the_next_scalar_unread() {
     ));
     assert!(matches!(
         work.next_char_index(&mut chars),
-        Err(Error::Exhausted(Limit::Work))
+        Err(Error::Exhausted(Resource::Work))
     ));
     assert_eq!(chars.as_str(), "é");
 }
 
-fn require(actual: usize, limit: usize, kind: Limit) -> Result<(), Error> {
+fn require(actual: usize, limit: usize, kind: Resource) -> Result<(), Error> {
     if actual > limit {
         Err(Error::Exhausted(kind))
     } else {
@@ -473,7 +470,7 @@ fn append(output: &mut String, text: &str, work: &mut Work, limit: usize) -> Res
     require(
         output.len().saturating_add(text.len()),
         limit,
-        Limit::OutputBytes,
+        Resource::OutputBytes,
     )?;
     work.charge(text.len())?;
     output

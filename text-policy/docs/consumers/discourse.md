@@ -3,7 +3,7 @@
 ```rust
 use text_policy::{Profile, Verdict};
 
-let result = Profile::preset("discourse-reply@2026-12")?.apply(cleaned_body, budget)?;
+let result = Profile::named("discourse-reply@2026-12")?.apply(cleaned_body, budget)?;
 if result.verdict == Verdict::Pass {
     // Submit the original reply body.
 }

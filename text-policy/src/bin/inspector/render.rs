@@ -2,7 +2,8 @@ use std::ffi::OsStr;
 use std::io::{self, Write};
 
 use text_policy::{
-    Counts, Effect, Kind, Length, Limit, ProfileResult, Refusal, Scan, Unit, Utf8, Verdict, escape,
+    Counts, Kind, Length, Profile, ProfileResult, Refusal, Resource, Scan, Unit, Utf8, Verdict,
+    escape,
 };
 
 use super::{Args, Check, Detail, Status, Target, hn, terminal};
@@ -68,11 +69,11 @@ fn status_id(status: Status) -> &'static str {
     }
 }
 
-fn limit_id(limit: Limit) -> &'static str {
+fn limit_id(limit: Resource) -> &'static str {
     match limit {
-        Limit::InputBytes => "input_bytes",
-        Limit::Work => "work",
-        Limit::OutputBytes => "output_bytes",
+        Resource::InputBytes => "input_bytes",
+        Resource::Work => "work",
+        Resource::OutputBytes => "output_bytes",
         _ => "unknown",
     }
 }
@@ -151,7 +152,7 @@ fn json_escaped(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn json_start(out: &mut impl Write, operation: &str, status: Status) -> io::Result<()> {
-    write!(out, "{{\"schema_version\":1,\"operation\":")?;
+    write!(out, "{{\"schema_version\":2,\"operation\":")?;
     json_string(out, operation)?;
     write!(out, ",\"status\":\"{}\"", status_id(status))?;
     if let Status::Incomplete(limit) = status {
@@ -178,8 +179,12 @@ fn length_name(length: text_policy::Length) -> &'static str {
     }
 }
 
-fn edited_text<'a>(profile: &'a ProfileResult<'_>, args: &Args, status: Status) -> Option<&'a str> {
-    if show_complete_source(args, status) && !profile.edits.is_empty() {
+fn repaired_text<'a>(
+    profile: &'a ProfileResult<'_>,
+    args: &Args,
+    status: Status,
+) -> Option<&'a str> {
+    if show_complete_source(args, status) && !profile.repairs.is_empty() {
         profile.output.as_deref()
     } else {
         None
@@ -210,15 +215,15 @@ fn json_profile(out: &mut impl Write, result: &ProfileResult<'_>) -> io::Result<
     }
     write!(out, ",\"output_counts\":")?;
     json_counts(out, result.counts)?;
-    write!(out, ",\"edits\":[")?;
-    for (i, edit) in result.edits.iter().enumerate() {
+    write!(out, ",\"repairs\":[")?;
+    for (i, repair) in result.repairs.iter().enumerate() {
         comma(out, i)?;
         write!(
             out,
             "{{\"id\":\"{}\",\"source\":[{},{}]}}",
-            edit.edit.id(),
-            edit.source.start,
-            edit.source.end
+            repair.rule.id(),
+            repair.source.start,
+            repair.source.end
         )?;
     }
     write!(out, "],\"exceeded_limits\":[")?;
@@ -249,7 +254,7 @@ pub(super) fn scan(
     input: &[u8],
     scan: &Scan,
     status: Status,
-    profile: Option<&ProfileResult<'_>>,
+    profile: Option<(&Profile, &ProfileResult<'_>)>,
 ) -> io::Result<()> {
     if args.json {
         json_start(out, id, status)?;
@@ -272,6 +277,19 @@ pub(super) fn scan(
             scan.scanned.end
         )?;
         json_counts(out, scan.counts)?;
+        write!(out, ",\"rules\":[")?;
+        if let Some((profile, _)) = profile {
+            for (i, (rule, action)) in profile.rules().enumerate() {
+                comma(out, i)?;
+                write!(
+                    out,
+                    "{{\"id\":\"{}\",\"action\":\"{}\"}}",
+                    rule.id(),
+                    action.id()
+                )?;
+            }
+        }
+        write!(out, "]")?;
         write!(
             out,
             ",\"omitted_findings\":{},\"findings\":[",
@@ -281,15 +299,15 @@ pub(super) fn scan(
             comma(out, i)?;
             write!(
                 out,
-                "{{\"source\":[{},{}],\"effect\":\"{}\",\"name\":",
-                finding.source.start,
-                finding.source.end,
-                if finding.effect == Effect::Refusal {
-                    "refusal"
-                } else {
-                    "observation"
-                }
+                "{{\"source\":[{},{}],\"rule\":",
+                finding.source.start, finding.source.end,
             )?;
+            if let Some(rule) = finding.rule {
+                json_string(out, rule.id())?;
+            } else {
+                write!(out, "null")?;
+            }
+            write!(out, ",\"name\":")?;
             json_string(out, finding.kind.name())?;
             if let Kind::Scalar { scalar, classes } = finding.kind {
                 write!(out, ",\"scalar\":{},\"classes\":[", u32::from(scalar))?;
@@ -317,14 +335,15 @@ pub(super) fn scan(
                 input.get(scan.scanned.clone()).unwrap_or_default(),
             )?;
         }
-        if let Some(result) = profile {
+        if let Some((_, result)) = profile {
             json_profile(out, result)?;
-            if let Some(output) = edited_text(result, args, status) {
+            if let Some(output) = repaired_text(result, args, status) {
                 json_source(out, "output", output.as_bytes())?;
             }
         }
         return writeln!(out, "}}");
     }
+    let profile = profile.map(|(_, result)| result);
     headline(out, id, status)?;
     if let Some(result) = profile
         && let Verdict::Refuse(reason) = &result.verdict
@@ -352,7 +371,7 @@ pub(super) fn scan(
         }
         write!(out, " | Unicode {}", result.unicode_version)?;
         if let Some(preset) = result.preset {
-            write!(out, " | {}", preset.assurance)?;
+            write!(out, " | {}{}", preset.assurance, args.assurance_scope())?;
         }
         writeln!(out)?;
         for limit in &result.exceeded_limits {
@@ -369,13 +388,13 @@ pub(super) fn scan(
                 writeln!(out, " No output prefix fits this limit.")?;
             }
         }
-        for edit in &result.edits {
+        for repair in &result.repairs {
             writeln!(
                 out,
-                "  bytes {}..{}  {}",
-                edit.source.start,
-                edit.source.end,
-                edit.edit.id()
+                "  bytes {}..{}  repaired {}",
+                repair.source.start,
+                repair.source.end,
+                repair.rule.id()
             )?;
         }
     } else {
@@ -383,16 +402,15 @@ pub(super) fn scan(
     }
     let interesting =
         |finding: &&text_policy::Finding| !matches!(finding.kind, Kind::Scalar { scalar: ' ', .. });
-    let prioritized = scan
-        .findings
-        .iter()
-        .find(|f| f.effect == Effect::Refusal || f.kind == Kind::MalformedUtf8);
+    let prioritized = scan.findings.iter().find(|f| {
+        f.rule.is_some() || matches!(f.kind, Kind::MalformedUtf8 | Kind::XInvalidCharacter { .. })
+    });
     let primary = prioritized.or_else(|| scan.findings.iter().find(interesting));
     let selected = if args.detail {
         scan.findings.as_slice()
     } else {
         let deciding = profile.and_then(|result| match &result.verdict {
-            Verdict::Refuse(Refusal::Check { finding, .. }) => Some(finding),
+            Verdict::Refuse(Refusal::Rule { finding, .. }) => Some(finding),
             _ => None,
         });
         primary
@@ -417,8 +435,8 @@ pub(super) fn scan(
         if let Kind::StyledCompatibility { scalar, tag } = finding.kind {
             write!(out, " (U+{:04X}, {})", u32::from(scalar), tag.name())?;
         }
-        if matches!(status, Status::Incomplete(_)) && finding.effect == Effect::Refusal {
-            write!(out, " (refusal)")?;
+        if let Some(rule) = finding.rule {
+            write!(out, " ({})", rule.id())?;
         }
         writeln!(out)?;
     }
@@ -431,7 +449,7 @@ pub(super) fn scan(
             escape(input.get(scan.scanned.clone()).unwrap_or_default())
         )?;
     }
-    if let Some(output) = profile.and_then(|result| edited_text(result, args, status)) {
+    if let Some(output) = profile.and_then(|result| repaired_text(result, args, status)) {
         writeln!(out, "  Output  {}", escape(output.as_bytes()))?;
     }
     Ok(())
