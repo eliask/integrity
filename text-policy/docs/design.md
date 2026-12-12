@@ -1,6 +1,6 @@
 # Apply a text profile and read its result
 
-Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, apply it to the draft, and submit `result.output` only on `Verdict::Pass`. [Rust quick start](../README.md#inspect-text-in-rust) · [Rule IDs and presets](policies.md)
+Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, apply it to the draft, and use `result.output` only on `Verdict::Pass`. For a destination preset, the field guide says what to submit; YouTube tags, for example, are sent as the original array. [Rust quick start](../README.md#use-it-in-rust) · [Rule IDs and presets](policies.md)
 
 ```rust
 use text_policy::{Edit, Policy, Profile, Unit};

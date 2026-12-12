@@ -16,7 +16,7 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
   ```
 
   [Inspector guide](text-policy/docs/inspector.md)
-- **Check text in Rust.** Add `text-policy` to inspect original bytes or apply a versioned check. [Inspect text in Rust](text-policy/README.md#inspect-text-in-rust)
+- **Check text in Rust.** Add `text-policy` to inspect original bytes or apply a versioned check. [Inspect text in Rust](text-policy/README.md#use-it-in-rust)
 
 ## What the measurements show
 
@@ -31,9 +31,9 @@ The lasting fix is to keep paste, keystrokes and control actions distinct all th
 
 ## Check text before you pass it on
 
-The incident began with a character nobody could see: on screen, U+0003 looked like nothing at all. Text carries many such characters, among them control characters, direction overrides that reorder what you read, and invisible tag characters that can hide instructions. Each destination also has its own rules for what it accepts and how it counts length: X counts every link as 23 characters, and Bluesky limits both bytes and grapheme clusters. Usually you find out when a site silently changes your text or refuses it.
+The incident began with a character nobody could see: on screen, U+0003 looked like nothing at all. Text carries many such characters, among them control characters, direction overrides that reorder what you read, and invisible tag characters that can hide instructions. Each destination also has its own rules for what it accepts and how it counts length: X counts each link it recognizes as 23 characters, and Bluesky limits both bytes and grapheme clusters. Usually you find out when a site silently changes your text or refuses it.
 
-`text-policy` is a Rust library and command, with no runtime dependencies, that makes this checking explicit. It shows the original bytes and names every unusual character without changing anything. It applies versioned rules for where the text is going: checks that refuse with a reason, edits that report what they changed, and dated presets for destinations such as X and Bluesky posts. [text-policy](text-policy/README.md) · [Inspector guide](text-policy/docs/inspector.md) · [Rules and presets](text-policy/docs/policies.md)
+`text-policy` is a Rust library and command, with no runtime dependencies, that makes this checking explicit. It reports what the original bytes contain, including malformed UTF-8, controls, white space and invisible or direction-changing characters, without changing anything. Its own versioned rules check text before it goes anywhere: checks that refuse with a reason, edits that record what they changed, and length limits in a named unit. Dated presets apply these to fields such as X and Bluesky posts. [text-policy](text-policy/README.md) · [Inspector guide](text-policy/docs/inspector.md) · [Rules and presets](text-policy/docs/policies.md)
 
 ## License
 
