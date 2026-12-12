@@ -151,8 +151,8 @@ fn labels(
     work: &mut Work,
 ) -> Result<usize, Error> {
     let mut endpoint = 0;
-    for (pos, c) in text.char_indices() {
-        work.charge(1)?;
+    let mut chars = text.char_indices();
+    while let Some((pos, c)) = work.next_char_index(&mut chars)? {
         if char_in_label(c) {
             endpoint = pos + c.len_utf8();
         } else if !matches!(c, '.' | '-') {
@@ -198,8 +198,8 @@ fn url(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
     let after = text.get(scheme.len()..).ok_or(Error::Internal)?;
     let mut host_end = 0;
     let mut host_scalars = 0;
-    for (pos, c) in after.char_indices() {
-        work.charge(1)?;
+    let mut chars = after.char_indices();
+    while let Some((pos, c)) = work.next_char_index(&mut chars)? {
         if !c.is_alphanumeric() && !matches!(c, '-' | '.' | '。' | '\u{0300}'..='\u{036F}') {
             break;
         }
@@ -229,8 +229,9 @@ fn url(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
         .unwrap_or(after_host);
     if let Some(port) = rest.strip_prefix(':') {
         let mut size = 0;
-        for c in port.bytes() {
+        while size < port.len() {
             work.charge(1)?;
+            let &c = port.as_bytes().get(size).ok_or(Error::Internal)?;
             if !c.is_ascii_digit() {
                 break;
             }
@@ -251,8 +252,8 @@ fn url(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
     let mut end = head;
     if rest.starts_with(['/', '?', '#']) {
         let mut closes = Vec::new();
-        for (pos, c) in rest.char_indices() {
-            work.charge(1)?;
+        let mut chars = rest.char_indices();
+        while let Some((pos, c)) = work.next_char_index(&mut chars)? {
             match c {
                 '(' => push(&mut closes, ')')?,
                 '[' => push(&mut closes, ']')?,

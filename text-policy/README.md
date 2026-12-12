@@ -20,11 +20,17 @@ Combine these with length limits in `Profile::builder()`, which rejects duplicat
 
 | Rule | What it does |
 | --- | --- |
-| `hidden-content@1` | Refuses Unicode tag payloads, ASCII text encoded in invisible tag characters, except in valid emoji flag sequences and legacy language tags. Direction controls and other format characters pass; inspection flags them, and `target code-bidi` refuses direction controls in source code. |
+| `hidden-content@1` | Refuses Unicode tag payloads, which encode ASCII in invisible characters, except in valid emoji flags and legacy language tags. |
+| `no-emoji@1`, `remove-emoji@1` | Refuses or removes Emoji 18 spellings, including flag tag sequences, some unqualified forms and joiner sequences of recognized emoji. Registered text-presentation pairs such as `☺\u{FE0E}` pass. |
+| `no-bidi-controls@1` | Refuses Unicode direction controls such as overrides and isolates. |
+| `no-invisible@1` | Refuses format and default-ignorable characters, with exceptions for listed emoji, registered emoji variation pairs, valid flags and joiners needed for Persian or Indic spelling (RFC 5892). |
+| `no-controls@1` | Refuses every Unicode control character (`Cc`). |
+| `text-controls@1` | Allows TAB, LF and CRLF and refuses other Unicode control characters. |
+| `no-styled-alphanumerics@1` | Refuses styled compatibility characters such as 𝐀 and ①. |
+| `assigned-text@1` | Refuses private-use scalars, unassigned scalars and noncharacters. |
 | `nfc@1`, `to-nfc@1` | `nfc@1` refuses text not in Normalization Form C (NFC), such as `e\u{301}`. `to-nfc@1` rewrites it to the composed `é`. |
 | `lf@1`, `to-lf@1` | `lf@1` refuses a carriage return (CR), alone or before a line feed (LF). `to-lf@1` replaces either with one LF. |
 | `single-line@1` | Refuses any hard line break, including LF, CR, vertical tab, form feed, NEXT LINE and the Unicode line and paragraph separators. |
-| `no-emoji@1`, `remove-emoji@1` | Refuses or removes Emoji 18 spellings, including flag tag sequences, some unqualified forms and joiner sequences of recognized emoji. Registered text-presentation pairs such as `☺\u{FE0E}` pass. |
 
 ## Use it in Rust
 

@@ -524,8 +524,9 @@ fn discourse_body_length(text: &str, work: &mut Work) -> Result<usize, Error> {
 
 fn shortcode(after_colon: &str, work: &mut Work) -> Result<Option<usize>, Error> {
     fn part(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
-        for (size, byte) in text.bytes().enumerate() {
+        for size in 0..text.len() {
             work.charge(1)?;
+            let &byte = text.as_bytes().get(size).ok_or(Error::Internal)?;
             if !(byte.is_ascii_alphanumeric() || byte == b'_') {
                 return Ok((size != 0 && byte == b':').then_some(size + 1));
             }
@@ -576,26 +577,23 @@ fn youtube_tags(
     let mut refusal = None;
     let mut lines = text.split_inclusive('\n');
     let mut ranges = ranges.map(<[_]>::iter);
-    loop {
+    while ranges
+        .as_ref()
+        .map_or(offset < text.len(), |ranges| !ranges.as_slice().is_empty())
+    {
         let (tag, end) = if let Some(ranges) = &mut ranges {
-            let Some(range) = ranges.next() else {
-                if offset != text.len() {
-                    return Err(Error::InvalidTagRanges);
-                }
-                break;
-            };
+            let range = ranges.next().ok_or(Error::Internal)?;
             if range.start != offset {
                 return Err(Error::InvalidTagRanges);
             }
-            (
-                text.get(range.clone()).ok_or(Error::InvalidTagRanges)?,
-                range.end,
-            )
+            let tag = text.get(range.clone()).ok_or(Error::InvalidTagRanges)?;
+            work.charge(1)?;
+            (tag, range.end)
         } else {
-            let Some(line) = lines.next() else { break };
+            work.charge(1)?;
+            let line = lines.next().ok_or(Error::Internal)?;
             (line.strip_suffix('\n').unwrap_or(line), offset + line.len())
         };
-        work.charge(1)?;
         let scalars = tag.chars().count();
         total = total
             .saturating_add(usize::from(index != 0) + scalars + 2 * usize::from(tag.contains(' ')));
@@ -611,6 +609,9 @@ fn youtube_tags(
         if total <= YOUTUBE_TAG_LIMIT {
             boundary = Some(offset);
         }
+    }
+    if offset != text.len() {
+        return Err(Error::InvalidTagRanges);
     }
     if total > YOUTUBE_TAG_LIMIT {
         return Ok((total, boundary, None));

@@ -36,11 +36,11 @@ impl Url {
             .ok_or(Error::Internal)?;
         // The extracted text replaces the full host with this ASCII-domain
         // match. parseTweet advances by that text's length in UTF-16.
-        for c in rest.chars() {
-            if units == 0 {
+        let mut chars = rest.char_indices();
+        while units != 0 {
+            let Some((_, c)) = work.next_char_index(&mut chars)? else {
                 break;
-            }
-            work.charge(1)?;
+            };
             self.counted_end += c.len_utf8();
             if units < c.len_utf16() {
                 self.leaves_low_surrogate = true;
@@ -60,11 +60,10 @@ pub(super) fn extract(text: &str, work: &mut Work) -> Result<Vec<Url>, Error> {
         return Ok(spans);
     }
     let mut offset = 0;
-    while let Some((tail, c)) = text
-        .get(offset..)
-        .and_then(|s| Some((s, s.chars().next()?)))
-    {
+    while offset < text.len() {
         work.charge(1)?;
+        let tail = text.get(offset..).ok_or(Error::Internal)?;
+        let c = tail.chars().next().ok_or(Error::Internal)?;
         let next = offset + c.len_utf8();
         // The global regex consumes the preceding character as part of the
         // match. At the start of the string it can also match without one.
@@ -101,7 +100,8 @@ fn candidate(
         0
     };
     let host = text.get(protocol..).ok_or(Error::Internal)?;
-    let Some(domain_end) = domain(host, false, work)? else {
+    let mut dots = Vec::new();
+    let Some(domain_end) = domain(host, false, work, |dot| push(&mut dots, dot))? else {
         return Ok(None);
     };
     let host = host.get(..domain_end).ok_or(Error::Internal)?;
@@ -119,7 +119,7 @@ fn candidate(
     let url = text.get(..end).ok_or(Error::Internal)?;
     work.charge(url.len())?;
     let extra_scheme = if protocol == 0 { 8 } else { protocol };
-    if url.encode_utf16().count() + extra_scheme > 4096 || !valid_host(host, work)? {
+    if url.encode_utf16().count() + extra_scheme > 4096 || !valid_host(host, &dots, work)? {
         return Ok(Some(end));
     }
     if protocol != 0 {
@@ -162,13 +162,12 @@ fn candidate(
 
 fn ascii_domain(text: &str, work: &mut Work) -> Result<Option<Range<usize>>, Error> {
     let mut offset = 0;
-    while let Some((tail, c)) = text
-        .get(offset..)
-        .and_then(|s| Some((s, s.chars().next()?)))
-    {
+    while offset < text.len() {
         work.charge(1)?;
+        let tail = text.get(offset..).ok_or(Error::Internal)?;
+        let c = tail.chars().next().ok_or(Error::Internal)?;
         if ascii_label_char(c) {
-            if let Some(size) = domain(tail, true, work)? {
+            if let Some(size) = domain(tail, true, work, |_| Ok(()))? {
                 return Ok(Some(offset..offset + size));
             }
             // Starting later in the same allowed run reaches the same dot.
@@ -191,7 +190,12 @@ fn starts_ascii(text: &str, prefix: &str) -> bool {
 }
 
 // Prefer the most labels, then the first suffix in the reference alternation.
-fn domain(text: &str, bare: bool, work: &mut Work) -> Result<Option<usize>, Error> {
+fn domain(
+    text: &str,
+    bare: bool,
+    work: &mut Work,
+    mut record_dot: impl FnMut(usize) -> Result<(), Error>,
+) -> Result<Option<usize>, Error> {
     let mut start = 0;
     let mut found = None;
     loop {
@@ -200,8 +204,8 @@ fn domain(text: &str, bare: bool, work: &mut Work) -> Result<Option<usize>, Erro
         let mut subdomain = true;
         let mut domain_name = true;
         let mut dot = None;
-        for (offset, c) in label.char_indices() {
-            work.charge(1)?;
+        let mut chars = label.char_indices();
+        while let Some((offset, c)) = work.next_char_index(&mut chars)? {
             if c == '.' {
                 dot = Some(offset);
                 break;
@@ -227,6 +231,7 @@ fn domain(text: &str, bare: bool, work: &mut Work) -> Result<Option<usize>, Erro
             subdomain = false;
             domain_name = false;
         }
+        record_dot(start + dot)?;
         start += dot + 1;
         if domain_name && let Some(size) = suffix(text.get(start..).ok_or(Error::Internal)?, work)?
         {
@@ -283,9 +288,13 @@ fn suffix(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
         return Ok(None);
     };
     let from = SUFFIXES.partition_point(|s| s.chars().next().is_some_and(|c| c < first));
-    let group = SUFFIXES.get(from..).ok_or(Error::Internal)?;
-    for ending in group.iter().take_while(|s| s.starts_with(first)) {
+    let mut group = SUFFIXES.get(from..).ok_or(Error::Internal)?;
+    while let Some((ending, rest)) = group
+        .split_first()
+        .filter(|(ending, _)| ending.starts_with(first))
+    {
         work.charge(1)?;
+        group = rest;
         let mut rest = text;
         let mut matched = true;
         for expected in ending.chars() {
@@ -317,12 +326,20 @@ fn suffix(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
     Ok(None)
 }
 
-fn valid_host(host: &str, work: &mut Work) -> Result<bool, Error> {
+fn valid_host(host: &str, dots: &[usize], work: &mut Work) -> Result<bool, Error> {
     if host.starts_with("xn--") && ascii_domain(host, work)?.is_none() {
         return Ok(false);
     }
-    for label in host.split('.') {
-        work.charge(label.len())?;
+    let mut start = 0;
+    // The parser may have looked past the last matched suffix.
+    let ends = dots
+        .iter()
+        .copied()
+        .take_while(|&dot| dot < host.len())
+        .chain(std::iter::once(host.len()));
+    for end in ends {
+        work.charge(end - start)?;
+        let label = host.get(start..end).ok_or(Error::Internal)?;
         if label.is_ascii() {
             if label.is_empty() || label.len() > 63 {
                 return Ok(false);
@@ -330,6 +347,7 @@ fn valid_host(host: &str, work: &mut Work) -> Result<bool, Error> {
         } else if !punycode_fits(label, work)? {
             return Ok(false);
         }
+        start = end + 1;
     }
     Ok(true)
 }
@@ -398,8 +416,8 @@ fn adapt(mut delta: u32, points: u32, first: bool) -> u32 {
 }
 
 fn scan_chars(text: &str, allowed: impl Fn(char) -> bool, work: &mut Work) -> Result<usize, Error> {
-    for (offset, c) in text.char_indices() {
-        work.charge(1)?;
+    let mut chars = text.char_indices();
+    while let Some((offset, c)) = work.next_char_index(&mut chars)? {
         if !allowed(c) {
             return Ok(offset);
         }
@@ -423,8 +441,12 @@ fn path(text: &str, work: &mut Work) -> Result<usize, Error> {
     }
     let mut offset = 1;
     let mut end = 1;
-    while let Some(c) = text.get(offset..).and_then(|s| s.chars().next()) {
+    while offset < text.len() {
         work.charge(1)?;
+        let c = text
+            .get(offset..)
+            .and_then(|s| s.chars().next())
+            .ok_or(Error::Internal)?;
         if c == '(' {
             let tail = text.get(offset + 1..).ok_or(Error::Internal)?;
             let Some(len) = balanced(tail, true, work)? else {
@@ -467,8 +489,8 @@ fn query(text: &str, work: &mut Work) -> Result<usize, Error> {
         return Ok(0);
     };
     let mut end = 0;
-    for (offset, c) in tail.char_indices() {
-        work.charge(1)?;
+    let mut chars = tail.char_indices();
+    while let Some((offset, c)) = work.next_char_index(&mut chars)? {
         if c.is_ascii_alphanumeric() || "-_&=#/".contains(c) {
             end = offset + 2;
         } else if !"!?*'@();:+$%[].,~|".contains(c) {

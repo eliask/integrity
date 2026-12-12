@@ -258,15 +258,36 @@ impl fmt::Display for Refusal {
         match self {
             Self::Check { policy, finding } => {
                 let reason = match finding.kind {
+                    Kind::TagPayload if *policy == Policy::NoInvisible => {
+                        "tag payload outside a valid flag that covers the whole grapheme cluster"
+                    }
                     Kind::TagPayload => "tag payload outside a flag or legacy language tag",
                     kind => kind.name(),
                 };
+                write!(out, "{} check failed for {reason}", policy.id())?;
+                match finding.kind {
+                    Kind::StyledCompatibility { scalar, tag } => {
+                        write!(out, " (U+{:04X}, {})", u32::from(scalar), tag.name())?;
+                    }
+                    Kind::Scalar {
+                        scalar: scalar @ ('\u{200C}' | '\u{200D}'),
+                        ..
+                    } if *policy == Policy::NoInvisible => {
+                        out.write_str(concat!(
+                            " (requires a listed emoji spelling covering the whole grapheme cluster",
+                            " or an immediately preceding character with Canonical_Combining_Class=Virama (9)",
+                        ))?;
+                        if scalar == '\u{200C}' {
+                            out.write_str(" or the RFC 5892 joining context")?;
+                        }
+                        out.write_str(")")?;
+                    }
+                    _ => {}
+                }
                 write!(
                     out,
-                    "{} check failed for {reason} at source bytes {}..{}",
-                    policy.id(),
-                    finding.source.start,
-                    finding.source.end,
+                    " at source bytes {}..{}",
+                    finding.source.start, finding.source.end
                 )
             }
             Self::Limits => out.write_str("length limit exceeded"),
@@ -380,26 +401,26 @@ impl ProfileResult<'_> {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct Policies(u8);
+pub(super) struct Policies(u16);
 
 impl Policies {
-    const ALL: [Policy; 5] = [
+    const ALL: [Policy; 11] = [
         Policy::HiddenContent,
         Policy::NoEmoji,
+        Policy::NoBidiControls,
+        Policy::NoInvisible,
+        Policy::NoControls,
+        Policy::TextControls,
+        Policy::NoStyledAlphanumerics,
+        Policy::AssignedText,
         Policy::Nfc,
         Policy::Lf,
         Policy::SingleLine,
     ];
 
-    // Lower bits take precedence when more than one check refuses.
-    pub(super) const fn bit(policy: Policy) -> u8 {
-        match policy {
-            Policy::HiddenContent => 1,
-            Policy::NoEmoji => 2,
-            Policy::Nfc => 4,
-            Policy::Lf => 8,
-            Policy::SingleLine => 16,
-        }
+    // The policy enum follows the table order. Lower bits take precedence.
+    pub(super) const fn bit(policy: Policy) -> u16 {
+        1 << (policy as u16)
     }
 
     pub(super) const fn has(self, policy: Policy) -> bool {
@@ -485,15 +506,21 @@ impl ProfileBuilder {
         if let Some(error) = self.error {
             return Err(error);
         }
-        if self.checks.has(Policy::Lf) && self.checks.has(Policy::SingleLine) {
-            return Err(BuildError::RedundantChecks {
-                implied: Policy::Lf,
-                by: Policy::SingleLine,
-            });
+        for (implied, by) in [
+            (Policy::Lf, Policy::SingleLine),
+            (Policy::HiddenContent, Policy::NoInvisible),
+            (Policy::NoBidiControls, Policy::NoInvisible),
+            (Policy::TextControls, Policy::NoControls),
+            (Policy::Lf, Policy::NoControls),
+        ] {
+            if self.checks.has(implied) && self.checks.has(by) {
+                return Err(BuildError::RedundantChecks { implied, by });
+            }
         }
         for (check, edit) in [
             (Policy::Lf, Edit::ToLf),
             (Policy::SingleLine, Edit::ToLf),
+            (Policy::NoControls, Edit::ToLf),
             (Policy::NoEmoji, Edit::RemoveEmoji),
             (Policy::Nfc, Edit::ToNfc),
         ] {
@@ -508,8 +535,14 @@ impl ProfileBuilder {
             // A source check must keep both its verdict and its finding.
             let removes = self.edits[edit_slot(Edit::RemoveEmoji)];
             let affected = match check {
-                Policy::HiddenContent | Policy::SingleLine | Policy::Lf => removes,
+                Policy::HiddenContent
+                | Policy::SingleLine
+                | Policy::Lf
+                | Policy::NoStyledAlphanumerics => removes,
                 Policy::NoEmoji => self.edits[edit_slot(Edit::ToNfc)],
+                Policy::NoInvisible => removes || self.edits[edit_slot(Edit::ToNfc)],
+                Policy::TextControls => removes || self.edits[edit_slot(Edit::ToLf)],
+                Policy::NoBidiControls | Policy::NoControls | Policy::AssignedText => false,
                 Policy::Nfc => removes || self.edits[edit_slot(Edit::ToLf)],
             };
             if affected {
@@ -579,7 +612,8 @@ impl Profile {
         budget: Budget,
     ) -> Result<ProfileResult<'a>, Error> {
         let mut output = String::new();
-        let (mut result, candidate) = self.run(input.into(), &mut output, budget)?;
+        let (mut result, candidate) =
+            self.run(input.into(), &mut output, budget, &mut Work(budget.work))?;
         result.output = match candidate {
             Candidate::None => None,
             Candidate::Unchanged(text) => Some(Cow::Borrowed(text)),
@@ -596,7 +630,8 @@ impl Profile {
         output: &'a mut String,
         budget: Budget,
     ) -> Result<ProfileResult<'a>, Error> {
-        let (mut result, candidate) = self.run(input.into(), output, budget)?;
+        let (mut result, candidate) =
+            self.run(input.into(), output, budget, &mut Work(budget.work))?;
         result.output = match candidate {
             Candidate::None => None,
             Candidate::Unchanged(text) => Some(Cow::Borrowed(text)),
@@ -610,6 +645,7 @@ impl Profile {
         input: ProfileInput<'a>,
         output: &mut String,
         budget: Budget,
+        work: &mut Work,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
         let rule = self.preset.map(|preset| preset.rule);
         if input.facets.is_some() && !matches!(rule, Some(Rule::Bluesky)) {
@@ -621,7 +657,6 @@ impl Profile {
         if input.tags.is_some() && !matches!(rule, Some(Rule::YouTubeTags)) {
             return Err(Error::TagRangesRequireYouTube);
         }
-        let mut work = Work(budget.work);
         let mut findings = scan::Findings::new(budget.findings);
         let mut meter = Meter::new(self.limits);
         let (source, original) = scan::source(
@@ -629,7 +664,7 @@ impl Profile {
             budget
                 .input_bytes
                 .saturating_sub(input.warning.map_or(0, str::len)),
-            &mut work,
+            work,
             &mut findings,
             &mut meter,
             Some(self.early),
@@ -673,7 +708,7 @@ impl Profile {
                     &mut meter,
                     &mut findings,
                     &mut result,
-                    &mut work,
+                    work,
                     budget.output_bytes,
                 ) {
                     Ok((value, destination_refusal)) => {
@@ -837,8 +872,11 @@ fn check_facets(
         })
     };
     let mut sorted = Vec::new();
-    for (index, range) in ranges.iter().enumerate() {
+    let mut ranges = ranges.iter();
+    while !ranges.as_slice().is_empty() {
         work.charge(1)?;
+        let index = sorted.len();
+        let range = ranges.next().ok_or(Error::Internal)?;
         if range.is_empty() {
             return Ok(refusal(index, range, FacetIssue::EmptyOrReversed));
         }
@@ -891,9 +929,11 @@ fn apply_edit(
         }
         result => result?,
     };
-    for change in &changes {
-        let source = rewrite::original_span(change.edited.clone(), maps, work)?;
+    let mut iter = changes.iter();
+    while !iter.as_slice().is_empty() {
         work.charge(1)?;
+        let change = iter.next().ok_or(Error::Internal)?;
+        let source = rewrite::original_span(change.edited.clone(), maps, work)?;
         push(edits, AppliedEdit { edit, source })?;
     }
     Ok(changes)
@@ -948,8 +988,8 @@ impl Meter {
     }
 
     pub(super) fn run(&mut self, text: &str, work: &mut Work) -> Result<(), Error> {
-        for (offset, scalar) in text.char_indices() {
-            work.charge(1)?;
+        let mut chars = text.char_indices();
+        while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
             self.scalar(offset, scalar);
         }
         Ok(())
@@ -971,5 +1011,40 @@ impl Meter {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    fn assert_edit_exhausts_work(policy: Policy, edit: Edit, input: &str, limit: usize) {
+        let profile = Profile::builder().check(policy).edit(edit).build().unwrap();
+        let budget = Budget {
+            input_bytes: input.len(),
+            work: limit,
+            findings: 0,
+            output_bytes: input.len(),
+        };
+        let mut work = Work(budget.work);
+        let (result, candidate) = profile
+            .run(input.into(), &mut String::new(), budget, &mut work)
+            .unwrap();
+        assert_eq!(result.verdict, Verdict::Incomplete(Limit::Work));
+        assert_eq!(result.scan.completeness, crate::Completeness::Complete);
+        assert!(matches!(candidate, Candidate::None));
+        assert_eq!(budget.work.checked_sub(work.0), Some(limit));
+    }
+
+    #[test]
+    fn nfc_edit_runs_out_of_work_before_decoding() {
+        assert_edit_exhausts_work(Policy::NoInvisible, Edit::ToNfc, "é", 2);
+    }
+
+    #[test]
+    fn line_edit_runs_out_of_work_before_consuming_lf() {
+        assert_edit_exhausts_work(Policy::TextControls, Edit::ToLf, "\r\n", 3);
     }
 }

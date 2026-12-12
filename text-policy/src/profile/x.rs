@@ -42,8 +42,16 @@ pub(super) fn measure(text: &str, work: &mut Work) -> Result<Weighted, Error> {
     if count.total > MAX {
         // Cutting can expose a URL or change an emoji match, so the full
         // draft's running weight cannot rule out these prefixes.
-        for end in boundaries.into_iter().rev().filter(|&end| end < text.len()) {
+        let mut boundaries = boundaries.as_slice();
+        if let Some((_, rest)) = boundaries
+            .split_last()
+            .filter(|(end, _)| **end == text.len())
+        {
+            boundaries = rest;
+        }
+        while let Some((&end, rest)) = boundaries.split_last() {
             work.charge(1)?;
+            boundaries = rest;
             let prefix = text.get(..end).ok_or(Error::Internal)?;
             let prefix_count = weigh(prefix, work, |_, _, _, _| Ok(()))?;
             if prefix_count.total <= MAX && prefix_count.invalid.is_none() {
@@ -66,14 +74,13 @@ fn weigh(
         invalid: None,
     };
     let urls = url::extract(text, work)?;
-    let mut urls = urls.into_iter().peekable();
+    let mut urls = urls.as_slice();
     let mut emoji = Vec::new();
     let mut offset = 0;
-    while let Some((tail, scalar)) = text
-        .get(offset..)
-        .and_then(|s| Some((s, s.chars().next()?)))
-    {
+    while offset < text.len() {
         work.charge(1)?;
+        let tail = text.get(offset..).ok_or(Error::Internal)?;
+        let scalar = tail.chars().next().ok_or(Error::Internal)?;
         let size = emoji_len(tail, scalar, work)?;
         if size == 0 {
             offset += scalar.len_utf8();
@@ -83,26 +90,42 @@ fn weigh(
         }
     }
 
-    let mut emoji = emoji.into_iter().peekable();
+    let mut emoji = emoji.as_slice();
     let mut offset = 0;
-    while let Some(scalar) = text.get(offset..).and_then(|s| s.chars().next()) {
+    while offset < text.len() {
         work.charge(1)?;
-        while urls.next_if(|url| url.source.start < offset).is_some() {
+        while let Some((_, rest)) = urls
+            .split_first()
+            .filter(|(url, _)| url.source.start < offset)
+        {
             work.charge(1)?;
+            urls = rest;
         }
-        while emoji.next_if(|span| span.start < offset).is_some() {
+        while let Some((_, rest)) = emoji.split_first().filter(|(span, _)| span.start < offset) {
             work.charge(1)?;
+            emoji = rest;
         }
-        let (end, weight) = if let Some(url) = urls.next_if(|url| url.source.start == offset) {
+        let (end, weight) = if let Some((url, rest)) = urls
+            .split_first()
+            .filter(|(url, _)| url.source.start == offset)
+        {
+            urls = rest;
             // A shortened bare URL can end between the UTF-16 halves of a
             // scalar. The remaining low surrogate has the default weight.
             (
                 url.counted_end,
                 23 + 2 * usize::from(url.leaves_low_surrogate),
             )
-        } else if let Some(span) = emoji.next_if(|span| span.start == offset) {
+        } else if let Some((span, rest)) =
+            emoji.split_first().filter(|(span, _)| span.start == offset)
+        {
+            emoji = rest;
             (span.end, 2)
         } else {
+            let scalar = text
+                .get(offset..)
+                .and_then(|s| s.chars().next())
+                .ok_or(Error::Internal)?;
             let weight = match u32::from(scalar) {
                 0..=0x10FF | 0x2000..=0x200D | 0x2010..=0x201F | 0x2032..=0x2037 => 1,
                 _ => 2,
@@ -219,13 +242,13 @@ pub(super) fn known_suffix(suffix: &str, work: &mut Work) -> Result<bool, Error>
         return Ok(false);
     };
     let from = data::SUFFIXES.partition_point(|s| s.chars().next().is_some_and(|c| c < first));
-    for label in data::SUFFIXES
-        .get(from..)
-        .ok_or(Error::Internal)?
-        .iter()
-        .take_while(|label| label.starts_with(first))
+    let mut labels = data::SUFFIXES.get(from..).ok_or(Error::Internal)?;
+    while let Some((label, rest)) = labels
+        .split_first()
+        .filter(|(label, _)| label.starts_with(first))
     {
         work.charge(label.len())?;
+        labels = rest;
         if label.eq_ignore_ascii_case(suffix) {
             return Ok(true);
         }

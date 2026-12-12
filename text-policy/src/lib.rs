@@ -4,6 +4,7 @@
 use std::fmt;
 use std::ops::Range;
 
+mod checks;
 mod emoji;
 mod generated_properties;
 mod grapheme;
@@ -126,6 +127,12 @@ impl std::error::Error for UnknownId {}
 choices!(Policy {
     HiddenContent => "hidden-content@1",
     NoEmoji => "no-emoji@1",
+    NoBidiControls => "no-bidi-controls@1",
+    NoInvisible => "no-invisible@1",
+    NoControls => "no-controls@1",
+    TextControls => "text-controls@1",
+    NoStyledAlphanumerics => "no-styled-alphanumerics@1",
+    AssignedText => "assigned-text@1",
     Nfc => "nfc@1",
     Lf => "lf@1",
     SingleLine => "single-line@1",
@@ -213,11 +220,35 @@ impl Classes {
     }
 }
 
+/// Compatibility decomposition tags reported by `no-styled-alphanumerics@1`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum DecompositionTag {
+    Font,
+    Super,
+    Sub,
+    Circle,
+    Square,
+}
+
+impl DecompositionTag {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Font => "<font>",
+            Self::Super => "<super>",
+            Self::Sub => "<sub>",
+            Self::Circle => "<circle>",
+            Self::Square => "<square>",
+        }
+    }
+}
+
 /// A finding names its original character or sequence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Kind {
     Scalar { scalar: char, classes: Classes },
+    StyledCompatibility { scalar: char, tag: DecompositionTag },
     MalformedUtf8,
     TagPayload,
     FlagTagSequence,
@@ -254,6 +285,7 @@ impl Kind {
                         |&(_, name)| name,
                     )
             }
+            Self::StyledCompatibility { .. } => "styled compatibility character",
             Self::MalformedUtf8 => "malformed UTF-8",
             Self::TagPayload => "tag payload",
             Self::FlagTagSequence => "flag tag sequence",
@@ -394,6 +426,33 @@ impl Work {
             .ok_or(Error::Exhausted(Limit::Work))?;
         Ok(())
     }
+
+    fn next_char_index(
+        &mut self,
+        chars: &mut std::str::CharIndices<'_>,
+    ) -> Result<Option<(usize, char)>, Error> {
+        if chars.as_str().is_empty() {
+            return Ok(None);
+        }
+        self.charge(1)?;
+        Ok(chars.next())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exhausted_work_leaves_the_next_scalar_unread() {
+    let mut chars = "\ré".char_indices();
+    let mut work = Work(1);
+    assert!(matches!(
+        work.next_char_index(&mut chars),
+        Ok(Some((0, '\r')))
+    ));
+    assert!(matches!(
+        work.next_char_index(&mut chars),
+        Err(Error::Exhausted(Limit::Work))
+    ));
+    assert_eq!(chars.as_str(), "é");
 }
 
 fn require(actual: usize, limit: usize, kind: Limit) -> Result<(), Error> {

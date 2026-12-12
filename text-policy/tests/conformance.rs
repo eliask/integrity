@@ -5,12 +5,12 @@
     clippy::single_range_in_vec_init
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use text_policy::{
-    Budget, Class, Completeness, Counts, Edit, EditConflictCause, Effect, Finding, Kind, Limit,
-    Policy, Profile, ProfileResult, Refusal, UNICODE_VERSION, Utf8, Verdict, escape, inspect,
-    measure,
+    Budget, Class, Classes, Completeness, Counts, DecompositionTag, Edit, EditConflictCause,
+    Effect, Finding, Kind, Limit, Policy, Profile, ProfileResult, Refusal, UNICODE_VERSION, Utf8,
+    Verdict, escape, inspect, measure,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -54,6 +54,16 @@ fn checked(input: &[u8], policy: Policy, budget: Budget) -> ProfileResult<'_> {
         .unwrap()
         .apply(input, budget)
         .unwrap()
+}
+
+fn refusals(text: &str, policy: Policy) -> impl Iterator<Item = Finding> {
+    let result = checked(text.as_bytes(), policy, FULL);
+    assert!(matches!(result.verdict, Verdict::Pass | Verdict::Refuse(_)));
+    result
+        .scan
+        .findings
+        .into_iter()
+        .filter(|finding| finding.effect == Effect::Refusal)
 }
 
 fn edited(input: &str, edit: Edit, budget: Budget) -> ProfileResult<'_> {
@@ -143,6 +153,9 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
         Class::CancelTag,
     ];
     let mut expected = vec![UNASSIGNED; 0x110000];
+    let mut alphanumeric = vec![false; 0x110000];
+    let mut decompositions = Vec::new();
+    let mut canonical_components = BTreeSet::new();
     let mut first = None;
     for row in rows(data!("UnicodeData.txt")) {
         let fields: Vec<_> = row.split(';').collect();
@@ -155,7 +168,14 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             .iter()
             .position(|class| class.name() == fields[2])
             .map_or(0, |i| 1 << i);
-        expected[first.take().unwrap_or(cp)..=cp].fill(bit);
+        let range = first.take().unwrap_or(cp)..=cp;
+        expected[range.clone()].fill(bit);
+        alphanumeric[range].fill(fields[2].starts_with('L') || fields[2] == "Nd");
+        if fields[5].starts_with('<') {
+            decompositions.push((cp, fields[3], fields[5]));
+        } else {
+            canonical_components.extend(spelling(fields[5]).chars().map(|c| c as usize));
+        }
     }
     for source in [data!("PropList.txt"), data!("DerivedCoreProperties.txt")] {
         for row in rows(source) {
@@ -183,6 +203,28 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
     expected[0xE0001] |= 1 << 11;
     expected[0xE007F] |= 1 << 12;
 
+    let mut styles = BTreeMap::new();
+    for (cp, combining_class, mapping) in decompositions {
+        let (tag, hex) = mapping.split_once(' ').unwrap();
+        let style = match tag {
+            "<font>" => DecompositionTag::Font,
+            "<super>" => DecompositionTag::Super,
+            "<sub>" => DecompositionTag::Sub,
+            "<circle>" => DecompositionTag::Circle,
+            "<square>" => DecompositionTag::Square,
+            _ => continue,
+        };
+        if !matches!(cp, 0xAA | 0xBA | 0x2122 | 0x2139)
+            && spelling(hex).chars().any(|c| alphanumeric[c as usize])
+        {
+            // NFC must preserve styled scalars and their source ranges for early checks.
+            assert_eq!(combining_class, "0", "U+{cp:04X}");
+            assert!(!canonical_components.contains(&cp), "U+{cp:04X}");
+            styles.insert(cp, style);
+        }
+    }
+
+    let mut tested = 0;
     for start in (0..0x110000).step_by(4096) {
         let text: String = (start..start + 4096).filter_map(char::from_u32).collect();
         let report = inspect(text.as_bytes(), FULL).unwrap();
@@ -196,6 +238,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             })
             .peekable();
         for (start, c) in text.char_indices() {
+            tested += 1;
             let wanted = expected[c as usize];
             if wanted == 0 {
                 assert!(findings.peek().is_none_or(|&(_, cp, _)| cp != c), "{c:?}");
@@ -212,6 +255,130 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             }
         }
         assert!(findings.next().is_none());
+
+        // Space separates adjacent code points so none can supply an exception.
+        let isolated: String = text.chars().flat_map(|c| [c, ' ']).collect();
+        for policy in [
+            Policy::NoBidiControls,
+            Policy::NoInvisible,
+            Policy::NoControls,
+            Policy::TextControls,
+            Policy::NoStyledAlphanumerics,
+            Policy::AssignedText,
+        ] {
+            let mut actual = refusals(&isolated, policy);
+            for (at, c) in isolated.char_indices().step_by(2) {
+                let mask = expected[c as usize];
+                let has = |class| {
+                    let i = classes.iter().position(|&value| value == class).unwrap();
+                    mask & (1 << i) != 0
+                };
+                let refuses = match policy {
+                    Policy::NoBidiControls => has(Class::BidiControl),
+                    Policy::NoInvisible => has(Class::Format) || has(Class::DefaultIgnorable),
+                    Policy::NoControls => has(Class::Control),
+                    Policy::TextControls => has(Class::Control) && !matches!(c, '\t' | '\n'),
+                    Policy::AssignedText => {
+                        has(Class::PrivateUse) || has(Class::Unassigned) || has(Class::Noncharacter)
+                    }
+                    Policy::NoStyledAlphanumerics => styles.contains_key(&(c as usize)),
+                    _ => panic!("unexpected policy {}", policy.id()),
+                };
+                if refuses {
+                    let kind = if policy == Policy::NoStyledAlphanumerics {
+                        Kind::StyledCompatibility {
+                            scalar: c,
+                            tag: styles[&(c as usize)],
+                        }
+                    } else if policy == Policy::NoInvisible && has(Class::TagPayload) {
+                        Kind::TagPayload
+                    } else {
+                        Kind::Scalar {
+                            scalar: c,
+                            classes: Classes::of(c),
+                        }
+                    };
+                    assert_eq!(
+                        actual.next(),
+                        Some(Finding {
+                            source: at..at + c.len_utf8(),
+                            kind,
+                            effect: Effect::Refusal
+                        }),
+                        "{} {c:?}",
+                        policy.id(),
+                    );
+                }
+            }
+            assert!(actual.next().is_none(), "{} {start:X}", policy.id());
+        }
+    }
+    assert_eq!(tested, 1_112_064);
+}
+
+#[test]
+fn contextj_scalar_predicates_match_unicode_data() {
+    let mut joining = vec!["U"; 0x110000];
+    for row in rows(data!("DerivedJoiningType.txt")) {
+        let (range, value) = row.split_once(';').unwrap();
+        let range = range.trim();
+        let (low, high) = range.split_once("..").unwrap_or((range, range));
+        let hex = |field| usize::from_str_radix(field, 16).unwrap();
+        joining[hex(low)..=hex(high)].fill(value.trim());
+    }
+    let viramas: BTreeSet<_> = rows(data!("UnicodeData.txt"))
+        .filter_map(|row| {
+            let fields: Vec<_> = row.split(';').collect();
+            (fields[3] == "9").then(|| scalar(fields[0]))
+        })
+        .collect();
+
+    for start in (0..0x110000).step_by(1024) {
+        let mut text = String::new();
+        let mut positions = Vec::new();
+        for c in (start..start + 1024).filter_map(char::from_u32) {
+            let ty = joining[c as usize];
+            let virama = viramas.contains(&c);
+            let left = matches!(ty, "L" | "D");
+            let right = matches!(ty, "R" | "D");
+            // Probe each side alone and with a joining letter beyond the scalar.
+            for (prefix, middle, suffix, allowed) in [
+                (None, '\u{200D}', None, virama),
+                (None, '\u{200C}', Some('ب'), virama || left),
+                (
+                    Some('ب'),
+                    '\u{200C}',
+                    Some('ب'),
+                    virama || left || ty == "T",
+                ),
+            ] {
+                text.extend(prefix);
+                text.push(c);
+                positions.push((text.len(), c, allowed));
+                text.push(middle);
+                text.extend(suffix);
+                text.push(' ');
+            }
+            for (suffix, allowed) in [(None, right), (Some('ب'), right || ty == "T")] {
+                text.push('ب');
+                positions.push((text.len(), c, allowed));
+                text.push('\u{200C}');
+                text.push(c);
+                text.extend(suffix);
+                text.push(' ');
+            }
+        }
+        let refused: BTreeSet<_> = refusals(&text, Policy::NoInvisible)
+            .map(|finding| finding.source.start)
+            .collect();
+        for (at, c, allowed) in positions {
+            assert_eq!(
+                !refused.contains(&at),
+                allowed,
+                "{c:?} in {:?}",
+                &text[at..at + 3]
+            );
+        }
     }
 }
 
@@ -254,6 +421,17 @@ fn complete_flag_and_legacy_tag_contexts() {
         let flag = format!("🏴{}\u{E007F}", tag(&id));
         assert_eq!(hidden(&flag), Verdict::Pass, "{id}");
         assert_eq!(emoji(&flag), [0..flag.len()], "{id}");
+        assert!(
+            refusals(&flag, Policy::NoInvisible).next().is_none(),
+            "{id}"
+        );
+        let extended = format!("{flag}\u{0301}");
+        let payload = refusals(&extended, Policy::NoInvisible).next().unwrap();
+        assert_eq!(
+            (payload.source, payload.kind),
+            (4..flag.len() - 4, Kind::TagPayload),
+            "{id}"
+        );
     }
     for s in [
         format!("\u{E0001}{}日本語", tag("ja-JP")),
@@ -335,6 +513,19 @@ fn emoji_18_rows_and_presentation_pairs() {
         let (hex, status) = row.split_once(';').unwrap();
         let s = spelling(hex);
         assert_eq!(hidden(&s), Verdict::Pass, "{row}");
+        assert!(refusals(&s, Policy::NoInvisible).next().is_none(), "{row}");
+        let joiners_and_selectors: Vec<_> = s
+            .char_indices()
+            .filter(|&(_, c)| matches!(c, '\u{200D}' | '\u{FE0E}' | '\u{FE0F}'))
+            .map(|(at, c)| at..at + c.len_utf8())
+            .collect();
+        if !joiners_and_selectors.is_empty() {
+            let extended = format!("{s}\u{0301}");
+            let refused: Vec<_> = refusals(&extended, Policy::NoInvisible)
+                .map(|finding| finding.source)
+                .collect();
+            assert_eq!(refused, joiners_and_selectors, "{row}");
+        }
         let matches = emoji(&s);
         if status.trim() == "unqualified" && s.chars().count() == 1 {
             assert_eq!(matches, [], "{row}");
@@ -348,6 +539,12 @@ fn emoji_18_rows_and_presentation_pairs() {
     for row in rows(data!("emoji-variation-sequences.txt")) {
         let (hex, style) = row.split_once(';').unwrap();
         let s = spelling(hex);
+        assert!(refusals(&s, Policy::NoInvisible).next().is_none(), "{row}");
+        let extended = format!("{s}\u{0301}");
+        let refused: Vec<_> = refusals(&extended, Policy::NoInvisible)
+            .map(|finding| finding.source)
+            .collect();
+        assert_eq!(refused, [s.len() - 3..s.len()], "{row}");
         if style.trim_start().starts_with("text style") {
             assert_eq!(emoji(&s), [], "{row}");
         } else {
