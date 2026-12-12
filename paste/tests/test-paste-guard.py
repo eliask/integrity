@@ -569,18 +569,20 @@ def check_drain(args):
                 f"terminal settings changed: {before!r} -> {output!r}; {state}")
 
 
-def drain_trial(args, sustained=False, observer_delay=0):
+def drain_observation(args):
+    """Return the foreground job name and the local-mode bits that mark the drain."""
+    if args.shell == "bash":
+        return Path(args.executable).name, termios.ICANON
+    # zsh drains in the main shell with canonical input and signals off.
+    return None, termios.ICANON | termios.ISIG
+
+
+def drain_trial(args, sustained=False):
     """Deliver a second write only after observing the active drain."""
     with interruptible_sleep(args) as (shell, _):
         interrupted = time.monotonic()
         os.write(shell.fd, b"\x03\xf0\x9f\x92")
-        if observer_delay:
-            time.sleep(observer_delay)
-        if args.shell == "bash":
-            name, flags_off = Path(args.executable).name, termios.ICANON
-        else:
-            # zsh drains in the main shell with canonical input and signals off.
-            name, flags_off = None, termios.ICANON | termios.ISIG
+        name, flags_off = drain_observation(args)
         pgrp = shell.wait_foreground(name, flags_off=flags_off, interrupted=interrupted)
         tail = b" " if sustained else b"\xff\xfe\0\r" + SECOND + b"\r"
         os.write(shell.fd, tail)
@@ -621,13 +623,26 @@ def check_split_drain(args, sustained=False):
             print(f"      invalid drain trial {attempt}/{attempts}: {error}")
 
 
-def check_delayed_drain(args):
-    try:
-        observed = drain_trial(args, observer_delay=0.2)
-    except MissedDrain as error:
-        print(f"      expected invalid trial: {error}")
-        return
-    raise Failure(f"the 200 ms observer delay did not miss the drain window: {observed}")
+def check_missed_drain(args):
+    """The observer must not take the main shell at its prompt for the drain.
+
+    Wait until the drain has ended, hide the prompt from the observer and ask
+    for the drain again. A late observer then sees only the main shell, which
+    has to give an invalid trial. This does not depend on machine speed.
+    """
+    with interruptible_sleep(args) as (shell, _):
+        os.write(shell.fd, b"\x03")
+        shell.prompt()
+        shell.output = b""
+        name, flags_off = drain_observation(args)
+        try:
+            pgrp = shell.wait_foreground(name, timeout=0.5, flags_off=flags_off,
+                                         interrupted=time.monotonic())
+        except MissedDrain as error:
+            print(f"      expected invalid trial: {error}")
+            return
+        raise Failure(f"the main shell at its prompt was taken for the drain: foreground group {pgrp}, "
+                      f"{shell.terminal_state(time.monotonic())}")
 
 
 # The kernel sets these local-mode bits to record pending work, not as settings.
@@ -708,8 +723,8 @@ def check_plan(args):
          lambda: check_drain(args)),
         ("a second write during the drain did not run a line",
          lambda: check_split_drain(args)),
-        ("a 200 ms observer delay made the split-write trial invalid",
-         lambda: check_delayed_drain(args)),
+        ("an observer that missed the drain saw the main shell and called the trial invalid",
+         lambda: check_missed_drain(args)),
         ("with sustained input, the drain stopped and reported its time limit",
          lambda: check_split_drain(args, sustained=True)),
         ("lines queued after cat ends at ^D with status 0 were read",
