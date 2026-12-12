@@ -1,8 +1,8 @@
 use std::ops::Range;
 
 use crate::{
-    Classes, Completeness, Error, Finding, Kind, Resource, Rule, Scan, SourceText, Utf8, Work,
-    checks, emoji,
+    Class, Classes, Completeness, Error, Finding, Kind, Resource, Rule, Scan, SourceText, Utf8,
+    Work, checks, emoji,
     generated_properties::FLAG_IDS,
     normalization,
     profile::{Meter, Rules},
@@ -14,16 +14,18 @@ pub(super) struct Findings {
     priority: Vec<Finding>,
     cap: usize,
     omitted: usize,
+    omit_whitespace_only: bool,
     pub(super) text: SourceText,
 }
 
 impl Findings {
-    pub(super) fn new(cap: usize) -> Self {
+    pub(super) fn new(cap: usize, omit_whitespace_only: bool) -> Self {
         Self {
             observations: Vec::new(),
             priority: Vec::new(),
             cap,
             omitted: 0,
+            omit_whitespace_only,
             text: SourceText::Input,
         }
     }
@@ -131,7 +133,10 @@ impl Scanner<'_> {
             for (offset, scalar) in text.char_indices() {
                 let at = start + offset;
                 let classes = Classes::of(scalar);
-                if classes.0 != 0 {
+                if classes.0 != 0
+                    && !(self.findings.omit_whitespace_only
+                        && classes.0 == Class::WhiteSpace as u16)
+                {
                     self.findings.add(
                         at..at + scalar.len_utf8(),
                         Kind::Scalar { scalar, classes },
@@ -166,8 +171,15 @@ impl Scanner<'_> {
             self.selected_rules,
             self.work,
             |range, kind, refusal, work| {
-                self.findings
-                    .add(start + range.start..start + range.end, kind, refusal, work)
+                if let Some(range) = range {
+                    self.findings.add(
+                        start + range.start..start + range.end,
+                        kind,
+                        refusal,
+                        work,
+                    )?;
+                }
+                Ok(())
             },
         )
     }
@@ -178,7 +190,8 @@ pub(super) fn rules(
     closed: bool,
     selected_rules: Option<Rules>,
     work: &mut Work,
-    mut emit: impl FnMut(Range<usize>, Kind, Option<Rule>, &mut Work) -> Result<(), Error>,
+    // A missing span means the match is proven but its full range is still being read.
+    mut emit: impl FnMut(Option<Range<usize>>, Kind, Option<Rule>, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let selected = |policy| {
         selected_rules
@@ -188,7 +201,7 @@ pub(super) fn rules(
     if selected_rules.is_none() || selected(Rule::TagPayloads).is_some() {
         tags(text, closed, work, |span, kind, unexplained, work| {
             emit(
-                span,
+                Some(span),
                 kind,
                 selected(Rule::TagPayloads).filter(|_| unexplained),
                 work,
@@ -197,7 +210,7 @@ pub(super) fn rules(
     }
     if selected_rules.is_none() || selected(Rule::Emoji).is_some() {
         emoji::matches(text, closed, work, |_, matched, work| {
-            emit(matched, Kind::Emoji, selected(Rule::Emoji), work)
+            emit(Some(matched), Kind::Emoji, selected(Rule::Emoji), work)
         })?;
     }
     if let Some(selected_rules) = selected_rules {
@@ -206,18 +219,18 @@ pub(super) fn rules(
             closed,
             selected_rules,
             work,
-            |span, kind, policy, work| emit(span, kind, Some(policy), work),
+            |span, kind, policy, work| emit(Some(span), kind, Some(policy), work),
         )?;
     }
     if let Some(policy) = selected(Rule::Invisibles) {
         checks::invisible(text, closed, work, |span, kind, work| {
-            emit(span, kind, Some(policy), work)
+            emit(Some(span), kind, Some(policy), work)
         })?;
     }
     if let Some(policy) = selected(Rule::NonNfc) {
         normalization::changes(text, closed, work, |offset, original, _, _, work| {
             emit(
-                offset..offset + original.len(),
+                Some(offset..offset + original.len()),
                 Kind::NonNfc,
                 Some(policy),
                 work,
@@ -229,13 +242,144 @@ pub(super) fn rules(
     if selected_rules.is_none() || cr.is_some() || line_breaks_rule.is_some() {
         line_breaks(text, closed, work, |span, kind, work| {
             if let Some(rule) = cr.filter(|_| kind != Kind::HardBreak) {
-                emit(span.clone(), kind, Some(rule), work)?;
+                emit(Some(span.clone()), kind, Some(rule), work)?;
             }
             if selected_rules.is_none() || line_breaks_rule.is_some() {
-                emit(span, kind, line_breaks_rule, work)?;
+                emit(Some(span), kind, line_breaks_rule, work)?;
             }
             Ok(())
         })?;
+    }
+    for rule in [Rule::PasteDebris, Rule::SpaceVariants, Rule::HyphenVariants] {
+        if selected(rule).is_some() {
+            paste_scalars(rule, text, work, |span, scalar, _, work| {
+                let kind = Kind::Scalar {
+                    scalar,
+                    classes: Classes::of(scalar),
+                };
+                emit(Some(span), kind, Some(rule), work)
+            })?;
+        }
+    }
+    if let Some(rule) = selected(Rule::LineEndWhitespace) {
+        line_end_whitespace(text, closed, work, |span, work| {
+            emit(Some(span), Kind::LineEndWhitespace, Some(rule), work)
+        })?;
+    }
+    if let Some(rule) = selected(Rule::OuterWhitespace) {
+        outer_whitespace(text, closed, work, |span, work| {
+            emit(span, Kind::OuterWhitespace, Some(rule), work)
+        })?;
+    }
+    if let Some(rule) = selected(Rule::RepeatedSpaces) {
+        repeated_spaces(text, closed, work, |span, work| {
+            emit(span, Kind::RepeatedSpaces, Some(rule), work)
+        })?;
+    }
+    Ok(())
+}
+
+pub(super) fn paste_scalars(
+    rule: Rule,
+    text: &str,
+    work: &mut Work,
+    mut emit: impl FnMut(Range<usize>, char, &'static str, &mut Work) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        let replacement = match (rule, scalar) {
+            (Rule::PasteDebris, '\u{00AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}') => "",
+            (
+                Rule::SpaceVariants,
+                '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}',
+            ) => " ",
+            (Rule::HyphenVariants, '\u{2010}' | '\u{2011}') => "-",
+            _ => continue,
+        };
+        emit(at..at + scalar.len_utf8(), scalar, replacement, work)?;
+    }
+    Ok(())
+}
+
+pub(super) fn is_line_break(scalar: char) -> bool {
+    matches!(scalar, '\n'..='\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
+}
+
+pub(super) fn is_horizontal_whitespace(scalar: char) -> bool {
+    Classes::of(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
+}
+
+pub(super) fn line_end_whitespace(
+    text: &str,
+    closed: bool,
+    work: &mut Work,
+    mut emit: impl FnMut(Range<usize>, &mut Work) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut run = None;
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        if is_horizontal_whitespace(scalar) {
+            run.get_or_insert(at);
+        } else if let Some(start) = run.take()
+            && is_line_break(scalar)
+        {
+            emit(start..at, work)?;
+        }
+    }
+    if let Some(start) = run.filter(|_| closed) {
+        emit(start..text.len(), work)?;
+    }
+    Ok(())
+}
+
+pub(super) fn outer_whitespace(
+    text: &str,
+    closed: bool,
+    work: &mut Work,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut Work) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut run = None;
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        if Classes::of(scalar).contains(Class::WhiteSpace) {
+            if at == 0 {
+                emit(None, work)?;
+            }
+            run.get_or_insert(at);
+        } else if run.take() == Some(0) {
+            emit(Some(0..at), work)?;
+        }
+    }
+    if let Some(start) = run.filter(|_| closed) {
+        emit(Some(start..text.len()), work)?;
+    }
+    Ok(())
+}
+
+fn repeated_spaces(
+    text: &str,
+    closed: bool,
+    work: &mut Work,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut Work) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut run: Option<(usize, bool)> = None;
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        if is_horizontal_whitespace(scalar) {
+            if let Some((_, multiple)) = &mut run {
+                if !*multiple {
+                    emit(None, work)?;
+                    *multiple = true;
+                }
+            } else {
+                run = Some((at, false));
+            }
+        } else if let Some((start, true)) = run.take() {
+            emit(Some(start..at), work)?;
+        }
+    }
+    if let Some((start, true)) = run.filter(|_| closed) {
+        emit(Some(start..text.len()), work)?;
     }
     Ok(())
 }
@@ -392,9 +536,7 @@ pub(super) fn line_breaks(
                     (at + 1, Kind::Cr)
                 }
             }
-            '\n'..='\x0C' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
-                (at + c.len_utf8(), Kind::HardBreak)
-            }
+            _ if is_line_break(c) => (at + c.len_utf8(), Kind::HardBreak),
             _ => continue,
         };
         visit(at..end, kind, work)?;
@@ -412,7 +554,7 @@ fn malformed_source_prepays_findings_consolidation_at_any_retention_cap() {
     }
     for cap in [0, 1, input.len()] {
         let mut work = Work::new(input.len());
-        let mut findings = Findings::new(cap);
+        let mut findings = Findings::new(cap, false);
         let (mut scan, _) = source(
             &input,
             input.len(),

@@ -628,7 +628,7 @@ fn check_text(
             if failure.is_none() {
                 check_minimum(
                     Length::Unit(Scalars),
-                    counts.scalars,
+                    usize::from(!text.is_empty()),
                     usize::from(required),
                     work,
                 );

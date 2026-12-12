@@ -17,6 +17,311 @@ const BUDGET: Budget = Budget {
 };
 
 #[test]
+fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
+    let rules = [
+        Rule::PasteDebris,
+        Rule::SpaceVariants,
+        Rule::HyphenVariants,
+        Rule::OuterWhitespace,
+    ];
+    let builder = Profile::builder();
+    let repair = rules
+        .into_iter()
+        .fold(builder.clone(), |builder, rule| builder.repair(rule))
+        .build()
+        .unwrap();
+    let reject = builder.clone().reject(&rules).build().unwrap();
+    let input = "\u{FEFF}\t hy\u{00AD}phenation: 10\u{00A0}000, 555\u{2011}0123 \n";
+    let result = repair.apply(input, BUDGET).unwrap();
+    assert_eq!(result.verdict, Verdict::Pass);
+    assert_eq!(
+        result.output.as_deref(),
+        Some("hyphenation: 10 000, 555-0123")
+    );
+    assert_eq!(
+        result
+            .repairs
+            .iter()
+            .map(|edit| (edit.rule, &input[edit.source.clone()]))
+            .collect::<Vec<_>>(),
+        [
+            (Rule::PasteDebris, "\u{FEFF}"),
+            (Rule::PasteDebris, "\u{00AD}"),
+            (Rule::SpaceVariants, "\u{00A0}"),
+            (Rule::HyphenVariants, "\u{2011}"),
+            (Rule::OuterWhitespace, "\t "),
+            (Rule::OuterWhitespace, " \n"),
+        ],
+    );
+    assert_eq!(
+        refusal_report(&reject.apply(input, BUDGET).unwrap()),
+        check_refusal(Rule::PasteDebris, 0..3, scalar_kind('\u{FEFF}')),
+    );
+
+    let thai = "สวัสดี\u{200B}ครับ";
+    assert_eq!(
+        builder
+            .build()
+            .unwrap()
+            .apply(thai, BUDGET)
+            .unwrap()
+            .output
+            .as_deref(),
+        Some(thai)
+    );
+    assert_eq!(
+        repair.apply(thai, BUDGET).unwrap().output.as_deref(),
+        Some("สวัสดีครับ")
+    );
+    let end = "สวัสดี".len();
+    assert_eq!(
+        refusal_report(&reject.apply(thai, BUDGET).unwrap()),
+        check_refusal(Rule::PasteDebris, end..end + 3, scalar_kind('\u{200B}')),
+    );
+    assert_eq!(
+        repair
+            .apply("東\u{3000}京", BUDGET)
+            .unwrap()
+            .output
+            .as_deref(),
+        Some("東\u{3000}京")
+    );
+}
+
+#[test]
+fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
+    for (rule, input, sources) in [
+        (Rule::PasteDebris, "e\u{200B}\u{0301}", vec![0..1, 4..6]),
+        (Rule::OuterWhitespace, " \u{0301}a", vec![0..3]),
+        (Rule::OuterWhitespace, "a\u{0600} ", vec![1..4]),
+        (Rule::LineEndWhitespace, "a \u{0301}\n", vec![0..1, 2..4]),
+        (Rule::Emoji, "🇫😀🇮", vec![0..4, 8..12]),
+    ] {
+        let profile = Profile::builder().repair(rule).build().unwrap();
+        let result = profile.apply(input, BUDGET).unwrap();
+        assert_eq!(
+            result.verdict,
+            Verdict::Refuse(Refusal::RepairConflict {
+                rule,
+                cause: RepairConflictCause::ChangesGraphemeSegmentation,
+                text: SourceText::Input,
+            }),
+        );
+        assert_eq!(result.repair_conflict_sources, sources);
+        assert!(result.output.is_none());
+    }
+}
+
+#[test]
+fn repaired_candidate_counts_are_optional_when_only_bytes_decide() {
+    let budget = Budget {
+        input_bytes: 4,
+        output_bytes: 1,
+        work: 14,
+        findings: 0,
+    };
+    let builder = Profile::builder().repair(Rule::PasteDebris);
+    for (profile, verdict) in [
+        (builder.clone().build().unwrap(), Verdict::Pass),
+        (
+            builder.clone().limit(Unit::Bytes, 1).build().unwrap(),
+            Verdict::Pass,
+        ),
+        (
+            builder.clone().limit(Unit::Bytes, 0).build().unwrap(),
+            Verdict::Refuse(Refusal::Limits),
+        ),
+        (
+            builder
+                .clone()
+                .destination("github-pr-title")
+                .build()
+                .unwrap(),
+            Verdict::Pass,
+        ),
+    ] {
+        let result = profile.apply("a\u{200B}", budget).unwrap();
+        assert_eq!(result.verdict, verdict);
+        assert_eq!(result.output.as_deref(), Some("a"));
+        assert!(result.counts.is_none());
+        assert!(result.findings_complete());
+        if verdict == Verdict::Refuse(Refusal::Limits) {
+            assert_eq!(result.exceeded_limits.len(), 1);
+            let exceeded = result.exceeded_limits.first().unwrap();
+            assert_eq!(exceeded.length, Length::Unit(Unit::Bytes));
+            assert_eq!((exceeded.max, exceeded.over_by), (0, 1));
+            assert!(!result.fitting_boundary_unavailable(exceeded));
+            assert_eq!(result.unavailable_limit_count(), None);
+        }
+    }
+
+    let profile = builder.limit(Unit::Scalars, 0).build().unwrap();
+    let result = profile.apply("a\u{200B}", budget).unwrap();
+    assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
+    assert!(result.output.is_none());
+}
+
+#[test]
+fn repaired_tag_output_survives_without_report_counts() {
+    let profile = Profile::builder()
+        .destination("youtube-tags")
+        .repair(Rule::PasteDebris)
+        .build()
+        .unwrap();
+    let input = "night\u{200B} sky\nstars";
+    let full = profile.apply(input, BUDGET).unwrap();
+    let result = profile
+        .apply(
+            input,
+            Budget {
+                work: BUDGET.work - full.work_remaining() - full.counts.unwrap().scalars,
+                ..BUDGET
+            },
+        )
+        .unwrap();
+    assert_eq!(result.verdict, Verdict::Pass);
+    assert_eq!(result.output.as_deref(), Some("night sky\nstars"));
+    assert_eq!(result.output_context, full.output_context);
+    assert_eq!(result.destination_length, full.destination_length);
+    assert!(result.counts.is_none());
+}
+
+#[test]
+fn repeated_spaces_reports_the_run_after_folding_spaces() {
+    let profile = Profile::builder()
+        .repair(Rule::SpaceVariants)
+        .reject(&[Rule::RepeatedSpaces, Rule::RepeatedSpaces])
+        .build()
+        .unwrap();
+    let text = "a \u{202F}\u{2002}b";
+    let result = profile.apply(text, BUDGET).unwrap();
+    assert_eq!(
+        refusal_report(&result),
+        check_refusal(
+            Rule::RepeatedSpaces,
+            1..text.len() - 1,
+            Kind::RepeatedSpaces
+        )
+    );
+    assert_eq!(result.output.as_deref(), Some("a   b"));
+}
+
+#[test]
+fn horizontal_whitespace_runs_use_scalar_boundaries() {
+    let profile = Profile::builder()
+        .reject(Rule::RepeatedSpaces)
+        .build()
+        .unwrap();
+    for (input, span) in [(" \u{3000}", 0..4), ("a\t\tb", 1..3)] {
+        let result = profile.apply(input, BUDGET).unwrap();
+        assert_eq!(
+            refusal_report(&result),
+            check_refusal(Rule::RepeatedSpaces, span, Kind::RepeatedSpaces)
+        );
+    }
+    for line_break in [
+        "\n", "\x0B", "\x0C", "\r", "\r\n", "\u{0085}", "\u{2028}", "\u{2029}",
+    ] {
+        let input = format!("a {line_break}\u{3000}b");
+        assert_eq!(
+            profile.apply(input.as_str(), BUDGET).unwrap().verdict,
+            Verdict::Pass
+        );
+    }
+    assert_eq!(
+        profile.apply("a\u{3000}b", BUDGET).unwrap().verdict,
+        Verdict::Pass
+    );
+}
+
+#[test]
+fn line_end_whitespace_matches_every_hard_break_and_field_end() {
+    let rule = Rule::LineEndWhitespace;
+    let reject = Profile::builder().reject(rule).build().unwrap();
+    let repair = Profile::builder().repair(rule).build().unwrap();
+    for line_break in [
+        "\n", "\x0B", "\x0C", "\r", "\r\n", "\u{0085}", "\u{2028}", "\u{2029}",
+    ] {
+        let input = format!("a \t\u{3000}{line_break}\u{3000}b ");
+        let result = reject.apply(input.as_str(), BUDGET).unwrap();
+        assert_eq!(
+            refusal_report(&result),
+            check_refusal(rule, 1..6, Kind::LineEndWhitespace)
+        );
+        let result = repair.apply(input.as_str(), BUDGET).unwrap();
+        assert_eq!(result.verdict, Verdict::Pass);
+        assert_eq!(
+            result.output.as_deref(),
+            Some(format!("a{line_break}\u{3000}b").as_str())
+        );
+        assert_eq!(
+            result
+                .repairs
+                .iter()
+                .map(|edit| edit.source.clone())
+                .collect::<Vec<_>>(),
+            [1..6, input.len() - 1..input.len()]
+        );
+    }
+    let input = "    code\n \n\u{3000}paragraph";
+    assert_eq!(
+        repair.apply(input, BUDGET).unwrap().output.as_deref(),
+        Some("    code\n\n\u{3000}paragraph")
+    );
+    assert_eq!(
+        reject.apply("a \u{0301}\n", BUDGET).unwrap().verdict,
+        Verdict::Pass
+    );
+    let input = "\u{0600} \u{0301}\n";
+    for profile in [reject, repair] {
+        let result = profile.apply(input, BUDGET).unwrap();
+        assert_eq!(result.verdict, Verdict::Pass);
+        assert_eq!(result.output.as_deref(), Some(input));
+        assert!(result.repairs.is_empty());
+        assert!(
+            result
+                .scan
+                .findings
+                .iter()
+                .all(|finding| finding.rule != Some(rule))
+        );
+    }
+}
+
+#[test]
+fn line_end_repair_runs_after_paste_and_emoji_repairs_and_before_edge_trimming() {
+    let rules = [
+        Rule::Cr,
+        Rule::PasteDebris,
+        Rule::SpaceVariants,
+        Rule::HyphenVariants,
+        Rule::Emoji,
+        Rule::LineEndWhitespace,
+        Rule::OuterWhitespace,
+    ];
+    let profile = rules
+        .into_iter()
+        .rev()
+        .fold(Profile::builder(), |builder, rule| builder.repair(rule))
+        .build()
+        .unwrap();
+    let result = profile
+        .apply(
+            "\t\u{FEFF}55\u{2011}12\u{00A0}😀\r\n\u{3000}Start\u{3000}",
+            BUDGET,
+        )
+        .unwrap();
+    assert_eq!(result.verdict, Verdict::Pass);
+    assert_eq!(result.output.as_deref(), Some("55-12\n\u{3000}Start"));
+    assert!(
+        result.repairs.iter().map(|edit| edit.rule).eq(rules[..6]
+            .iter()
+            .copied()
+            .chain([Rule::LineEndWhitespace, Rule::OuterWhitespace]))
+    );
+}
+
+#[test]
 fn repeated_actions_and_overlapping_rules_are_sets() {
     let rules = &[Rule::Invisibles, Rule::BidiControls, Rule::Invisibles];
     let profile = Profile::builder()

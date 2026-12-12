@@ -907,7 +907,20 @@ fn human_scan_headline(
     scan: &Scan,
     profile: Option<&ProfileResult<'_>>,
 ) -> io::Result<()> {
-    if let Some(counts) = profile.map_or(scan.counts, |result| result.counts.or(scan.counts)) {
+    if let Some(ProfileResult {
+        counts: None,
+        output: Some(Cow::Owned(text)),
+        ..
+    }) = profile
+    {
+        write!(
+            out,
+            " | {} output byte{} | scalar, UTF-16 and grapheme counts unavailable",
+            text.len(),
+            plural(text.len())
+        )?;
+    } else if let Some(counts) = profile.map_or(scan.counts, |result| result.counts.or(scan.counts))
+    {
         human_counts(out, counts)?;
     } else {
         write!(

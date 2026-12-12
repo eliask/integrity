@@ -576,7 +576,11 @@ fn emoji_removal_preserves_other_bytes_and_reports_conflicts() {
             vec![0..13],
         ),
         ("😀\u{301}", RepairConflictCause::SplitsGrapheme, vec![0..6]),
-        ("🇫😀🇮", RepairConflictCause::CreatesEmoji, vec![0..4, 8..12]),
+        (
+            "🇫😀🇮",
+            RepairConflictCause::ChangesGraphemeSegmentation,
+            vec![0..4, 8..12],
+        ),
         (
             "🇦😀🇦",
             RepairConflictCause::ChangesGraphemeSegmentation,

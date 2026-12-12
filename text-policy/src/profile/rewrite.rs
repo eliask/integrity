@@ -1,4 +1,7 @@
-use std::{ops::Range, str::Chars};
+use std::{
+    ops::Range,
+    str::{CharIndices, Chars},
+};
 
 use crate::{
     Error, Kind, Refusal, RepairConflictCause, Resource, Rule, SourceText, Work, append, emoji,
@@ -161,6 +164,12 @@ pub(super) fn apply(
             }
             Ok(())
         })?,
+        Rule::PasteDebris | Rule::SpaceVariants | Rule::HyphenVariants => {
+            scan::paste_scalars(rule, input, work, |span, _, replacement, work| {
+                rewrite.replace(span, replacement.chars(), replacement.len(), work)?;
+                Ok(())
+            })?;
+        }
         Rule::Emoji => {
             // Validate every original cluster before constructing the output.
             let mut deleted = Vec::new();
@@ -183,6 +192,21 @@ pub(super) fn apply(
                 rewrite.replace(span, [], 0, work)?;
             }
         }
+        Rule::LineEndWhitespace => {
+            check_line_end_marks(input, work, |work| {
+                decide_conflict(RepairConflictCause::ChangesGraphemeSegmentation, work);
+            })?;
+            scan::line_end_whitespace(input, true, work, |span, work| {
+                rewrite.replace(span, [], 0, work)?;
+                Ok(())
+            })?
+        }
+        Rule::OuterWhitespace => scan::outer_whitespace(input, true, work, |span, work| {
+            if let Some(span) = span {
+                rewrite.replace(span, [], 0, work)?;
+            }
+            Ok(())
+        })?,
         Rule::NonNfc => {
             normalization::changes(input, true, work, |at, original, nfc, bytes, work| {
                 rewrite.normalize(at, original, nfc, bytes, work)
@@ -192,40 +216,151 @@ pub(super) fn apply(
     }
     rewrite.finish(work)?;
     let changes = rewrite.changes;
-    if rule == Rule::Emoji && !changes.is_empty() {
-        let conflict = |span, cause, work: &mut Work| {
-            decide_conflict(cause, work);
-            let mut sources = Vec::new();
-            visit_sources(span, &changes, work, |source| push(&mut sources, source))?;
-            Err(Failure::Conflict(sources))
-        };
-        let mut gaps = changes.as_slice();
-        grapheme::clusters(output, true, work, |base, cluster, work| {
-            emoji::cluster_matches(base, cluster, work, |_, matched, work| {
-                conflict(matched, RepairConflictCause::CreatesEmoji, work)
-            })?;
-            let end = base + cluster.len();
-            // Whole source clusters were deleted. A surviving cluster that
-            // spans a gap joins text that was in different source clusters.
-            while !gaps.is_empty() {
-                work.read(1)?;
-                let (gap, rest) = gaps.split_first().ok_or(Error::Internal)?;
-                if gap.after.start > base {
-                    if gap.after.start < end {
-                        return conflict(
-                            base..end,
-                            RepairConflictCause::ChangesGraphemeSegmentation,
-                            work,
-                        );
-                    }
-                    break;
-                }
-                gaps = rest;
-            }
-            Ok(())
+    // CR and CRLF are already whole line-break clusters. NFC preserves
+    // grapheme boundaries under canonical equivalence.
+    if !changes.is_empty() && !matches!(rule, Rule::Cr | Rule::NonNfc) {
+        check_segmentation(input, output, &changes, work, |work| {
+            decide_conflict(RepairConflictCause::ChangesGraphemeSegmentation, work);
         })?;
     }
     Ok(changes)
+}
+
+fn check_line_end_marks(
+    input: &str,
+    work: &mut Work,
+    decide: impl Fn(&mut Work),
+) -> Result<(), Failure> {
+    // A final cluster can contain whitespace followed by attached marks.
+    // Check whether trimming its whitespace would move a boundary.
+    let mut boundaries = grapheme::Boundaries::default();
+    let mut cluster_start = 0;
+    let mut whitespace = None;
+    let mut conflict = None;
+    let mut end = input.len();
+    let mut chars = input.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        if scan::is_line_break(scalar) && conflict.is_some() {
+            end = at;
+            break;
+        }
+        let before = boundaries;
+        let boundary = boundaries.starts_cluster(scalar);
+        if boundary {
+            conflict = None;
+        }
+        if scan::is_horizontal_whitespace(scalar) {
+            whitespace.get_or_insert((at, cluster_start, boundary, before));
+        } else if let Some((start, preceding, true, mut before_run)) = whitespace.take()
+            && !boundary
+        {
+            // If the run began inside a cluster, a prepend character still
+            // holds the marks in that cluster. Otherwise the marks either
+            // join the preceding cluster or start a cluster of their own.
+            conflict = Some(if before_run.starts_cluster(scalar) {
+                (None, cluster_start)
+            } else {
+                (Some(preceding..start), at)
+            });
+        }
+        if boundary {
+            cluster_start = at;
+        }
+    }
+    if let Some((preceding, start)) = conflict {
+        decide(work);
+        let mut sources = Vec::new();
+        if let Some(preceding) = preceding {
+            push(&mut sources, preceding)?;
+        }
+        push(&mut sources, start..end)?;
+        return Err(Failure::Conflict(sources));
+    }
+    Ok(())
+}
+
+struct BoundaryCursor<'a> {
+    chars: CharIndices<'a>,
+    boundaries: grapheme::Boundaries,
+    cluster_start: usize,
+}
+
+impl<'a> BoundaryCursor<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            chars: text.char_indices(),
+            boundaries: grapheme::Boundaries::default(),
+            cluster_start: 0,
+        }
+    }
+
+    fn has_boundary(&mut self, offset: usize, work: &mut Work) -> Result<bool, Error> {
+        while self.chars.offset() <= offset {
+            let Some((at, scalar)) = work.next_char_index(&mut self.chars)? else {
+                return Ok(true);
+            };
+            if self.boundaries.starts_cluster(scalar) {
+                self.cluster_start = at;
+            }
+        }
+        Ok(self.cluster_start == offset)
+    }
+
+    fn cluster(&mut self, work: &mut Work) -> Result<Range<usize>, Error> {
+        let start = self.cluster_start;
+        while let Some((at, scalar)) = work.next_char_index(&mut self.chars)? {
+            if self.boundaries.starts_cluster(scalar) {
+                return Ok(start..at);
+            }
+        }
+        Ok(start..self.chars.offset())
+    }
+}
+
+fn check_segmentation(
+    input: &str,
+    output: &str,
+    changes: &[Change],
+    work: &mut Work,
+    decide: impl Fn(&mut Work),
+) -> Result<(), Failure> {
+    let mut before = BoundaryCursor::new(input);
+    let mut after = BoundaryCursor::new(output);
+    let mut edits = changes.iter();
+    let (mut start, mut mapped_start) = (0, 0);
+    loop {
+        let change = work.next_entry(&mut edits)?;
+        let end = change.map_or(input.len(), |edit| edit.before.start);
+        if start < end {
+            // Compare each unchanged run, including both edges. At a deletion
+            // the two source edges map to the same output position.
+            let mut offset = start;
+            loop {
+                let old = before.has_boundary(offset, work)?;
+                let new = after.has_boundary(mapped_start + (offset - start), work)?;
+                if old != new {
+                    decide(work);
+                    let mut sources = Vec::new();
+                    if old {
+                        visit_sources(after.cluster(work)?, changes, work, |source| {
+                            push(&mut sources, source)
+                        })?;
+                    } else {
+                        push(&mut sources, before.cluster(work)?)?;
+                    }
+                    return Err(Failure::Conflict(sources));
+                }
+                if offset == end {
+                    break;
+                }
+                offset = before.chars.offset();
+            }
+        }
+        let Some(change) = change else { break };
+        start = change.before.end;
+        mapped_start = change.after.end;
+    }
+    Ok(())
 }
 
 // Endpoints inside a replacement point to the whole replaced span. A deletion

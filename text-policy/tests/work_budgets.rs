@@ -436,27 +436,12 @@ fn youtube_cr_repair_checks_lf_boundaries_within_the_profile_work_budget() {
         .build()
         .unwrap();
     let input = "ab\rcd";
-    let short = profile
-        .apply(
-            input,
-            Budget {
-                work: 101,
-                ..BUDGET
-            },
-        )
-        .unwrap();
+    let short = profile.apply(input, Budget { work: 95, ..BUDGET }).unwrap();
     assert_eq!(short.verdict, Verdict::Incomplete(Resource::Work));
     assert!(short.output.is_none());
-    let exact = profile
-        .apply(
-            input,
-            Budget {
-                work: 102,
-                ..BUDGET
-            },
-        )
-        .unwrap();
+    let exact = profile.apply(input, Budget { work: 96, ..BUDGET }).unwrap();
     assert_eq!(exact.verdict, Verdict::Pass);
     assert_eq!(exact.output.as_deref(), Some("ab\ncd"));
     assert_eq!(exact.youtube_tags_preserve_lf_boundaries(), Some(false));
+    assert!(exact.counts.is_none());
 }

@@ -223,7 +223,6 @@ pub enum FacetIssue {
 pub enum RepairConflictCause {
     StillMatches,
     SplitsGrapheme,
-    CreatesEmoji,
     ChangesGraphemeSegmentation,
 }
 
@@ -271,10 +270,7 @@ impl fmt::Display for Refusal {
                     RepairConflictCause::StillMatches => "still matches after repair",
                     RepairConflictCause::SplitsGrapheme => "would split a grapheme cluster",
                     RepairConflictCause::ChangesGraphemeSegmentation => {
-                        "would change grapheme boundaries across the deletion"
-                    }
-                    RepairConflictCause::CreatesEmoji => {
-                        "would create a new emoji match across the deletion"
+                        "would change grapheme boundaries outside the repaired span"
                     }
                 };
                 write!(out, "{} {reason}", rule.id())
@@ -478,6 +474,13 @@ impl ProfileResult<'_> {
         for (index, limit) in self.exceeded_limits.iter_mut().enumerate() {
             let status = self.boundaries.get_mut(index).ok_or(Error::Internal)?;
             *status = match (output, draft, *status) {
+                (Some(_), _, Boundary::Fits)
+                    if self.counts.is_none()
+                        && limit.length == Length::Unit(Unit::Bytes)
+                        && limit.max != 0 =>
+                {
+                    Boundary::Unavailable
+                }
                 (Some(output), Some(draft), Boundary::Fits) => match destinations::cutoff(
                     draft.destination,
                     output,
@@ -548,7 +551,7 @@ impl Action {
 pub type RuleSet = [Rule];
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Rules(u16);
+pub struct Rules(u32);
 
 impl From<Rule> for Rules {
     fn from(rule: Rule) -> Self {
@@ -569,7 +572,7 @@ impl<const N: usize> From<&[Rule; N]> for Rules {
 }
 
 impl Rules {
-    const fn bit(rule: Rule) -> u16 {
+    const fn bit(rule: Rule) -> u32 {
         1 << (rule as u16)
     }
 
@@ -586,7 +589,16 @@ impl Rules {
     }
 }
 
-const REPAIR_ORDER: [Rule; 3] = [Rule::Cr, Rule::Emoji, Rule::NonNfc];
+const REPAIR_ORDER: [Rule; 8] = [
+    Rule::Cr,
+    Rule::PasteDebris,
+    Rule::SpaceVariants,
+    Rule::HyphenVariants,
+    Rule::Emoji,
+    Rule::LineEndWhitespace,
+    Rule::OuterWhitespace,
+    Rule::NonNfc,
+];
 
 #[derive(Clone, Debug, Default)]
 pub struct ProfileBuilder {
@@ -752,12 +764,32 @@ impl Profile {
         input: impl Into<ProfileInput<'a>>,
         budget: Budget,
     ) -> Result<ProfileResult<'a>, Error> {
+        self.apply_with_output_counts(input.into(), budget, true)
+    }
+
+    /// Apply the profile and leave work for the caller to copy passing output.
+    /// Counts needed for the verdict still run. Report-only recounts are skipped on a pass.
+    pub fn apply_for_output<'a>(
+        &self,
+        input: impl Into<ProfileInput<'a>>,
+        budget: Budget,
+    ) -> Result<ProfileResult<'a>, Error> {
+        self.apply_with_output_counts(input.into(), budget, false)
+    }
+
+    fn apply_with_output_counts<'a>(
+        &self,
+        input: ProfileInput<'a>,
+        budget: Budget,
+        count_passing_output: bool,
+    ) -> Result<ProfileResult<'a>, Error> {
         let mut output = String::new();
         let (mut result, candidate) = self.run(
-            input.into(),
+            input,
             &mut output,
             budget,
             &mut Work::new(budget.work),
+            count_passing_output,
         )?;
         result.output = match candidate {
             Candidate::None => None,
@@ -775,8 +807,13 @@ impl Profile {
         output: &'a mut String,
         budget: Budget,
     ) -> Result<ProfileResult<'a>, Error> {
-        let (mut result, candidate) =
-            self.run(input.into(), output, budget, &mut Work::new(budget.work))?;
+        let (mut result, candidate) = self.run(
+            input.into(),
+            output,
+            budget,
+            &mut Work::new(budget.work),
+            true,
+        )?;
         result.output = match candidate {
             Candidate::None => None,
             Candidate::Unchanged(text) => Some(Cow::Borrowed(text)),
@@ -791,12 +828,24 @@ impl Profile {
         output: &mut String,
         budget: Budget,
         work: &mut Work,
+        count_passing_output: bool,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
         self.validate_context(input.context)?;
         let destination = self.preset.map(|preset| preset.destination);
         let (warning, quote) = input.mastodon_status();
         let warning_bytes = warning.map_or(0, Warning::len);
-        let mut findings = scan::Findings::new(budget.findings);
+        let whitespace_rules = Rules::from(&[
+            Rule::Cr,
+            Rule::LineBreaks,
+            Rule::SpaceVariants,
+            Rule::LineEndWhitespace,
+            Rule::OuterWhitespace,
+            Rule::RepeatedSpaces,
+        ]);
+        let mut findings = scan::Findings::new(
+            budget.findings,
+            (self.rejects.0 | self.repairs.0) & whitespace_rules.0 != 0,
+        );
         let mut meter = Meter::new(self.limits);
         let source = budget
             .input_bytes
@@ -907,7 +956,7 @@ impl Profile {
                 Candidate::None
             } else if matches!(result.verdict, Verdict::Refuse(_))
                 && draft.edited_tags
-                && result.counts.is_some()
+                && (result.counts.is_some() || (meter.recount_pending && !meter.needs_counts()))
             {
                 match draft.assemble(output, budget.output_bytes, work) {
                     Ok(candidate) => candidate,
@@ -925,6 +974,20 @@ impl Profile {
         } else {
             candidate
         };
+        if (count_passing_output || result.verdict != Verdict::Pass)
+            && result.counts.is_none()
+            && matches!(candidate, Candidate::Changed)
+        {
+            if !meter.recount_pending {
+                // A rule refusal can expose an edited candidate before length checks.
+                meter = Meter::default();
+            }
+            match meter.run(output, work) {
+                Ok(()) => meter.report(&mut result)?,
+                Err(Error::Exhausted(Resource::Work)) => {}
+                Err(error) => return Err(error),
+            }
+        }
         result.finish_boundaries(candidate.text(output), draft.as_ref(), work)?;
         if let Some(draft) = draft
             && !matches!(result.verdict, Verdict::Incomplete(_))
@@ -1058,14 +1121,25 @@ impl Profile {
                     )
                 });
                 if matches!(candidate, Candidate::Changed) {
-                    *meter = Meter::new(self.limits);
-                    meter.run_checked(text, work, limits_first)?;
+                    meter.start_recount(text.len(), result)?;
+                    if limits_first {
+                        meter.decide_byte_limit(work, text.len());
+                    }
+                    if meter.needs_counts()
+                        || matches!(
+                            check,
+                            Some(Destination::Minimum(_) | Destination::DiscourseBody(_))
+                        )
+                    {
+                        meter.run_checked(text, work, limits_first)?;
+                        meter.report(result)?;
+                    }
+                } else {
+                    meter.report(result)?;
                 }
                 if limits_first {
-                    meter.decide_limit(work);
+                    meter.decide_limit(work, text.len());
                 }
-                result.counts = Some(meter.counts);
-                meter.limits(&mut result.exceeded_limits)?;
                 if let Some(destination) = check {
                     destinations::check(
                         destination,
@@ -1078,7 +1152,7 @@ impl Profile {
                         work,
                     )?;
                 }
-                meter.decide_limit(work);
+                meter.decide_limit(work, text.len());
             }
         }
         Ok(())
@@ -1157,27 +1231,34 @@ impl Profile {
                 *maps.get_mut(index).ok_or(Error::Internal)? = changes;
             }
         }
-        if maps.last().is_some_and(|map| !map.is_empty()) {
-            let mut selected = self.rejects;
-            if self.repairs.has(Rule::Emoji) {
-                selected.set(Rule::Emoji);
-            }
-            check_candidate(
-                selected,
-                self.repairs,
-                candidate,
-                &maps,
-                findings,
-                false,
-                work,
-            )?;
+        let mut selected = if maps.last().is_some_and(|map| !map.is_empty()) {
+            self.rejects
+        } else {
+            Rules::default()
+        };
+        // NFC guarantees its own result, and later stages cannot add a CR.
+        for rule in self
+            .repairs
+            .iter()
+            .filter(|rule| !matches!(rule, Rule::Cr | Rule::NonNfc))
+        {
+            selected.set(rule);
         }
+        check_candidate(
+            selected,
+            self.repairs,
+            candidate,
+            &maps,
+            findings,
+            false,
+            work,
+        )?;
         let body = finish_repair(original, output, &maps, &mut temporary);
         Ok((body, maps, self.rejects.0 | self.repairs.0 != 0))
     }
 }
 
-type RepairMaps = [Vec<rewrite::Change>; 3];
+type RepairMaps = [Vec<rewrite::Change>; REPAIR_ORDER.len()];
 
 fn finish_repair<'a>(
     original: &'a str,
@@ -1205,6 +1286,7 @@ fn check_candidate(
     // Each matcher can continue collecting findings once its first match decides.
     let mut matched = false;
     for rule in selected.iter() {
+        let mut deciding = false;
         scan::rules(
             candidate,
             true,
@@ -1213,9 +1295,8 @@ fn check_candidate(
             |span, kind, selected, work| {
                 let text = findings.text;
                 let conflict = repairs.has(rule);
-                let deciding = selected.is_some()
-                    && !matched
-                    && work.refuse(if conflict {
+                if selected.is_some() && !matched {
+                    deciding = work.refuse(if conflict {
                         Refusal::RepairConflict {
                             rule,
                             cause: RepairConflictCause::StillMatches,
@@ -1224,10 +1305,12 @@ fn check_candidate(
                     } else {
                         Refusal::Rule { rule, text, kind }
                     });
+                }
                 matched |= selected.is_some();
-                if observe || selected.is_some() {
+                if let Some(span) = span.filter(|_| observe || selected.is_some()) {
                     let source = rewrite::original_span(span, maps, work)?;
                     if deciding {
+                        deciding = false;
                         if conflict {
                             push(&mut work.repair_conflict_sources, source.clone())?;
                         } else {
@@ -1404,19 +1487,21 @@ impl<'a> Draft<'a> {
             }
             Some(Destination::YouTubeTags) => {
                 if self.edited_tags {
-                    *meter = Meter::new(meter.limits);
-                    let mut tags = self.tags.iter();
-                    while let Some(tag) = work.next_entry(&mut tags)? {
-                        meter.run_checked(tag.text(), work, true)?;
-                        meter.run_checked(tag.separator(), work, true)?;
+                    meter.start_recount(self.tag_bytes, result)?;
+                    meter.decide_byte_limit(work, self.tag_bytes);
+                    if meter.needs_counts() {
+                        let mut tags = self.tags.iter();
+                        while let Some(tag) = work.next_entry(&mut tags)? {
+                            meter.run_checked(tag.text(), work, true)?;
+                            meter.run_checked(tag.separator(), work, true)?;
+                        }
+                        meter.report(result)?;
                     }
-                }
-                result.counts = Some(meter.counts);
-                if !self.edited_tags {
+                } else {
                     self.body = Candidate::Unchanged(self.original);
+                    meter.report(result)?;
                 }
-                meter.decide_limit(work);
-                meter.limits(&mut result.exceeded_limits)?;
+                meter.decide_limit(work, self.tag_bytes);
                 destinations::check_youtube(
                     &self.tags,
                     self.tag_bytes,
@@ -1521,6 +1606,7 @@ pub(super) struct Meter {
     boundaries: grapheme::Boundaries,
     limits: [Option<usize>; 4],
     caps: [usize; 4],
+    recount_pending: bool,
 }
 
 #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
@@ -1561,41 +1647,91 @@ impl Meter {
         self.run_checked(text, work, false)
     }
 
+    fn needs_counts(&self) -> bool {
+        Unit::ALL
+            .into_iter()
+            .zip(self.limits)
+            .any(|(unit, max)| unit != Unit::Bytes && max.is_some())
+    }
+
+    fn start_recount(&mut self, bytes: usize, result: &mut ProfileResult<'_>) -> Result<(), Error> {
+        *self = Self::new(self.limits);
+        self.recount_pending = true;
+        if let Some(max) = self.byte_limit(bytes) {
+            push(
+                &mut result.exceeded_limits,
+                LimitExceeded {
+                    length: Length::Unit(Unit::Bytes),
+                    max,
+                    over_by: bytes - max,
+                    last_boundary: 0,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn byte_limit(&self, bytes: usize) -> Option<usize> {
+        self.limits[Unit::Bytes as usize].filter(|&max| bytes > max)
+    }
+
+    fn decide_byte_limit(&self, work: &mut Work, bytes: usize) {
+        if let Some(max) = self.byte_limit(bytes) {
+            work.exceed(Length::Unit(Unit::Bytes), max);
+        }
+    }
+
     fn run_checked(&mut self, text: &str, work: &mut Work, decide: bool) -> Result<(), Error> {
         let base = self.counts.bytes;
         let mut chars = text.char_indices();
         while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
             self.scalar(base + offset, scalar);
             if decide && work.decision.is_none() {
-                self.decide_limit(work);
+                self.decide_limit(work, self.counts.bytes);
             }
         }
         Ok(())
     }
 
-    fn decide_limit(&self, work: &mut Work) {
+    fn decide_limit(&self, work: &mut Work, bytes: usize) {
         for (unit, max) in Unit::ALL.into_iter().zip(self.limits) {
-            if let Some(max) = max.filter(|&max| unit.count(self.counts) > max) {
+            let actual = if unit == Unit::Bytes {
+                bytes
+            } else {
+                unit.count(self.counts)
+            };
+            if let Some(max) = max.filter(|&max| actual > max) {
                 work.exceed(Length::Unit(unit), max);
                 break;
             }
         }
     }
 
-    fn limits(&self, violations: &mut Vec<LimitExceeded>) -> Result<(), Error> {
+    fn report(&mut self, result: &mut ProfileResult<'_>) -> Result<(), Error> {
         for ((unit, max), cap) in Unit::ALL.into_iter().zip(self.limits).zip(self.caps) {
             if let Some(max) = max.filter(|&max| unit.count(self.counts) > max) {
-                push(
-                    violations,
-                    LimitExceeded {
-                        length: Length::Unit(unit),
-                        max,
-                        over_by: unit.count(self.counts) - max,
-                        last_boundary: cap,
-                    },
-                )?;
+                let length = Length::Unit(unit);
+                if unit == Unit::Bytes && self.recount_pending {
+                    result
+                        .exceeded_limits
+                        .first_mut()
+                        .ok_or(Error::Internal)?
+                        .last_boundary = cap;
+                } else {
+                    push(
+                        &mut result.exceeded_limits,
+                        LimitExceeded {
+                            length,
+                            max,
+                            over_by: unit.count(self.counts) - max,
+                            last_boundary: cap,
+                        },
+                    )?;
+                }
             }
         }
+        result.counts = Some(self.counts);
+        self.recount_pending = false;
         Ok(())
     }
 }
@@ -1628,7 +1764,7 @@ mod tests {
             Some(rule.into()),
             &mut Work::new(usize::MAX),
             |span, kind, selected, _| {
-                if selected == Some(rule) {
+                if let Some(span) = span.filter(|_| selected == Some(rule)) {
                     matches.push((span, kind));
                 }
                 Ok(())
@@ -1667,8 +1803,7 @@ mod tests {
         })
     }
 
-    #[test]
-    fn passing_profiles_agree_with_staged_checks_and_match_neither_guard_nor_final_rules() {
+    fn repair_inputs() -> Vec<String> {
         let pieces = [
             "a",
             "é",
@@ -1701,6 +1836,31 @@ mod tests {
             "\u{E0065}\u{E006E}",
             "🏴",
             "\u{E007F}",
+            "\u{00AD}",
+            "\u{200B}",
+            "\u{2060}",
+            "\u{FEFF}",
+            "\u{00A0}",
+            "\u{2000}",
+            "\u{2001}",
+            "\u{2002}",
+            "\u{2003}",
+            "\u{2004}",
+            "\u{2005}",
+            "\u{2006}",
+            "\u{2007}",
+            "\u{2008}",
+            "\u{2009}",
+            "\u{200A}",
+            "\u{202F}",
+            "\u{205F}",
+            "\u{2010}",
+            "\u{2011}",
+            "\u{3000}",
+            "  ",
+            "\u{0600}",
+            " \u{0301}",
+            "\u{0301}",
         ];
         let mut inputs = vec![
             String::new(),
@@ -1716,6 +1876,13 @@ mod tests {
             "ب\u{200C}\u{064E}😀خ".into(),
             "क\u{0301}\u{094D}\u{200D}ष".into(),
             "a\u{094D}\u{0301}\u{200D}".into(),
+            "e\u{200B}\u{0301}".into(),
+            " \u{0301}a".into(),
+            "a \u{0301}\n".into(),
+            "\u{0600} \u{0301}\n".into(),
+            "a\u{0600} \u{0301}\nword \t\n".into(),
+            "a\u{0600} ".into(),
+            "\u{FEFF}\t hy\u{00AD}phenation: 10\u{00A0}000, 555\u{2011}0123 \n".into(),
         ];
         inputs.extend(pieces.iter().map(|&piece| piece.to_owned()));
         let mut random = 0x9E37_79B9_u32;
@@ -1740,6 +1907,39 @@ mod tests {
                     .collect(),
             );
         }
+        inputs
+    }
+
+    #[test]
+    fn successful_repairs_edit_exactly_the_rule_matches() {
+        let inputs = repair_inputs();
+        for rule in Rule::ALL.iter().copied().filter(|rule| rule.repairable()) {
+            let profile = Profile::builder().repair(rule).build().unwrap();
+            let mut edited = false;
+            for input in &inputs {
+                let result = profile.apply(input.as_str(), FULL).unwrap();
+                if matches!(
+                    result.verdict,
+                    Verdict::Refuse(Refusal::RepairConflict { .. })
+                ) {
+                    continue;
+                }
+                assert_eq!(result.verdict, Verdict::Pass, "{rule:?}, {input:?}");
+                let expected: Vec<_> = matches(rule, input)
+                    .into_iter()
+                    .map(|(span, _)| span)
+                    .collect();
+                let actual: Vec<_> = result.repairs.into_iter().map(|edit| edit.source).collect();
+                assert_eq!(actual, expected, "{rule:?}, {input:?}");
+                edited |= !actual.is_empty();
+            }
+            assert!(edited, "{rule:?} had no successful edits in the corpus");
+        }
+    }
+
+    #[test]
+    fn passing_profiles_agree_with_staged_checks_and_match_neither_guard_nor_final_rules() {
+        let inputs = repair_inputs();
 
         let repairable: Vec<_> = Rule::ALL
             .iter()
@@ -1775,7 +1975,10 @@ mod tests {
                     .reject(Rules(selected.rejects.0 | selected.repairs.0))
                     .build()
                     .unwrap();
-                for input in &inputs {
+                // Rotate through the corpus as the number of action combinations grows.
+                let start = (selection * 29 + extra.first().map_or(0, |rule| *rule as usize))
+                    % inputs.len();
+                for input in inputs.iter().cycle().skip(start).take(16) {
                     let result = optimized.apply(input.as_str(), FULL).unwrap();
                     // Source coordinates are covered by the focused refusal
                     // tests. Compare the deciding rule and the spelling here.
@@ -1897,6 +2100,7 @@ mod tests {
                     &mut plain_output,
                     budget,
                     &mut baseline_work,
+                    true,
                 )
                 .unwrap();
             let normalized = with.apply(input.as_str(), budget).unwrap();
@@ -1963,7 +2167,7 @@ mod tests {
     fn a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings() {
         let rule = Rule::Emoji;
         let selected = Rules::from(rule);
-        let mut findings = scan::Findings::new(0);
+        let mut findings = scan::Findings::new(0, false);
         let mut work = Work::new(100);
         assert!(
             check_candidate(
@@ -2005,7 +2209,7 @@ mod tests {
         };
         let mut work = Work::new(budget.work);
         let (result, candidate) = profile
-            .run(input.into(), &mut String::new(), budget, &mut work)
+            .run(input.into(), &mut String::new(), budget, &mut work, true)
             .unwrap();
         assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
         assert_eq!(result.scan.completeness, crate::Completeness::Complete);

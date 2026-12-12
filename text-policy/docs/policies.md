@@ -66,7 +66,9 @@ Check close Mastodon results on the target instance. The presets use Unicode 18,
 
 Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Use `limit(Unit, max)` to set a length limit. Build errors identify conflicting actions, rules without repairs, duplicate limits and invalid destination selections. Select at most one known destination ID. [`build` in profile.rs](../src/profile.rs)
 
-After bounding the input, the profile runs the selected CR and emoji repairs. The guard checks every rejected rule on that text before NFC. The candidate after any NFC repair must pass every rule. At each check, the first matching rule in this table supplies the deciding finding. [Pipeline and result](design.md)
+After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `emoji@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before emoji removal and lets trimming see any whitespace exposed by deletion. The guard checks every rejected rule on that text before NFC. The output must pass every rule. [Pipeline and result](design.md)
+
+At each check, the first matching rule in the table supplies the deciding finding. Control, invisible and line-break rules precede the paste rules. Paste character matches take precedence over layout so a specific character can explain the refusal. Line-end whitespace comes before outer whitespace so a trailing run is identified by its line position. Both come before repeated spaces so a run to trim is identified first.
 
 CLDR is Unicode's Common Locale Data Repository. Its region and subdivision codes validate flag tag sequences.
 
@@ -84,6 +86,12 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `non-nfc@1` | Text that differs from its Unicode Normalization Form C (NFC) spelling | Normalize to NFC | Unicode 18.0.0 |
 | `cr@1` | Carriage return (CR), alone or followed by line feed (LF) | Replace with one LF | Fixed scalar set |
 | `line-breaks@1` | Hard line breaks | | Fixed scalar set |
+| `paste-debris@1` | U+00AD, U+200B, U+2060 and U+FEFF | Delete each match | Fixed scalar set |
+| `space-variants@1` | U+00A0, U+2000–U+200A, U+202F and U+205F | Replace each with U+0020 SPACE | Fixed scalar set |
+| `hyphen-variants@1` | U+2010 and U+2011 | Replace each with `-` (U+002D) | Fixed scalar set |
+| `line-end-whitespace@1` | Horizontal whitespace immediately before a hard line break or at field end | Delete each run | Unicode 18.0.0 |
+| `outer-whitespace@1` | Leading and trailing `White_Space` | Trim each edge run | Unicode 18.0.0 |
+| `repeated-spaces@1` | A run of two or more horizontal whitespace characters | | Unicode 18.0.0 |
 
 A change to accepted spellings, finding boundaries or repaired output requires a new rule ID. [Unicode input digests](../tools/ucd-18.0.0/SHA256SUMS)
 
@@ -102,7 +110,27 @@ The language and cancellation markers themselves pass. So do controls that affec
 
 Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
-Repairing `emoji@1` deletes a cluster only if one match covers it in full. An attached combining mark can leave a partial match and cause `SplitsGrapheme`. A deletion that joins text from different grapheme clusters gives `ChangesGraphemeSegmentation`, as when removing 😀 from `🇦😀🇦`. When the deletion also creates an emoji match, as in `🇫😀🇮`, the cause is `CreatesEmoji`. The conflict gives the original byte ranges involved. [`matches` in emoji.rs](../src/emoji.rs) · [`apply` in rewrite.rs](../src/profile/rewrite.rs)
+Repairing `emoji@1` deletes a cluster only if one match covers it in full. An attached combining mark can leave a partial match and cause `SplitsGrapheme`. [`matches` in emoji.rs](../src/emoji.rs)
+
+## Copy-paste repairs and spacing
+
+`paste-debris@1` matches each U+00AD SOFT HYPHEN, U+200B ZERO WIDTH SPACE, U+2060 WORD JOINER and U+FEFF ZERO WIDTH NO-BREAK SPACE, also used as a byte-order mark. Enable deletion for fields where these characters are paste debris. Soft hyphens carry hyphenation points, zero-width space marks word breaks in Thai and Khmer, and word joiner prevents a line break. A pasted byte-order mark can occur at the start of the field.
+
+`space-variants@1` folds each U+00A0, U+2000–U+200A, U+202F and U+205F to U+0020 SPACE. Enable it when the field can give up spacing widths and non-breaking behavior, including the no-break space in `10\u{00A0}000`. U+3000 IDEOGRAPHIC SPACE keeps its full width under this rule.
+
+`hyphen-variants@1` folds each U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN to `-`. Enable it when the field accepts ASCII hyphens and can give up the non-breaking behavior of U+2011, as in some pasted phone numbers.
+
+Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085, U+2028 and U+2029. It includes tabs and U+3000 IDEOGRAPHIC SPACE. [Unicode 18.0.0 `White_Space`](../tools/ucd-18.0.0/PropList.txt)
+
+`line-end-whitespace@1` matches each horizontal whitespace run immediately before a hard line break or at the end of the field. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark prose, two or more trailing spaces can create a hard line break. Reject `line-end-whitespace@1` for Markdown fields so the author can decide how to preserve the break. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks)
+
+`outer-whitespace@1` suits single-line labels. It matches leading and trailing runs of Unicode `White_Space`, including U+3000. A field made entirely of whitespace has one match.
+
+`repeated-spaces@1` rejects runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Enable it for single-spaced fields such as compact labels.
+
+A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs like spaces, so reject `controls@1` and use `controls-except-tab-lf@1` only where tabs render distinctly. Repair `space-variants@1` as well, while recognizing that visible choices such as wording or a wider U+3000 can still carry information. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
+
+A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries outside the repaired span. This can happen when deleting the zero-width space from `e\u{200B}\u{0301}`, attempting to trim the space with an attached accent in `"a \u{0301}\n"`, or removing 😀 from `🇫😀🇮`. The conflict gives the original byte ranges involved. [`check_segmentation` in rewrite.rs](../src/profile/rewrite.rs)
 
 ## Bidirectional controls
 

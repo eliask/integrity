@@ -139,11 +139,27 @@ choices!(Rule {
     NonNfc => "non-nfc@1",
     Cr => "cr@1",
     LineBreaks => "line-breaks@1",
+    PasteDebris => "paste-debris@1",
+    SpaceVariants => "space-variants@1",
+    HyphenVariants => "hyphen-variants@1",
+    LineEndWhitespace => "line-end-whitespace@1",
+    OuterWhitespace => "outer-whitespace@1",
+    RepeatedSpaces => "repeated-spaces@1",
 });
 
 impl Rule {
     pub const fn repairable(self) -> bool {
-        matches!(self, Self::Cr | Self::Emoji | Self::NonNfc)
+        matches!(
+            self,
+            Self::Cr
+                | Self::Emoji
+                | Self::NonNfc
+                | Self::PasteDebris
+                | Self::SpaceVariants
+                | Self::HyphenVariants
+                | Self::LineEndWhitespace
+                | Self::OuterWhitespace
+        )
     }
 }
 
@@ -261,6 +277,9 @@ pub enum Kind {
     CrLf,
     Cr,
     HardBreak,
+    LineEndWhitespace,
+    OuterWhitespace,
+    RepeatedSpaces,
     XInvalidCharacter { scalar: char },
 }
 
@@ -298,6 +317,9 @@ impl Kind {
             Self::CrLf => "CRLF",
             Self::Cr => "CR",
             Self::HardBreak => "hard break",
+            Self::LineEndWhitespace => "line-end whitespace",
+            Self::OuterWhitespace => "outer whitespace",
+            Self::RepeatedSpaces => "repeated spaces",
             Self::XInvalidCharacter { .. } => "invalid X post character",
         }
     }
@@ -399,7 +421,7 @@ impl std::error::Error for Error {}
 /// Inspect input without changing its bytes or applying a destination rule.
 pub fn inspect(input: &[u8], budget: Budget) -> Result<Report<'_>, Error> {
     let mut work = Work::new(budget.work);
-    let mut findings = scan::Findings::new(budget.findings);
+    let mut findings = scan::Findings::new(budget.findings, false);
     let mut meter = profile::Meter::default();
     let (mut scan, _) = scan::source(
         input,

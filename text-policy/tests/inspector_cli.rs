@@ -11,6 +11,124 @@ use support::inspector::{Json, command, pipe};
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/inspector");
 
 #[test]
+fn repaired_pass_reports_unavailable_counts_and_can_write_output() {
+    let args = [
+        "--repair",
+        "paste-debris@1",
+        "--work",
+        "14",
+        "--findings",
+        "0",
+    ];
+    let input = "a\u{200B}".as_bytes();
+    let text = pipe(&args, input);
+    assert_eq!(text.status.code(), Some(0));
+    assert!(
+        std::str::from_utf8(&text.stdout)
+            .unwrap()
+            .contains("1 output byte | scalar, UTF-16 and grapheme counts unavailable")
+    );
+    let json = pipe(&[args.as_slice(), &["--json"]].concat(), input);
+    assert_eq!(json.status.code(), Some(0));
+    assert_eq!(
+        Json::parse(&json.stdout).field("output_counts"),
+        &Json::Null
+    );
+    let write = pipe(
+        &["--repair", "paste-debris@1", "--work", "15", "--write"],
+        input,
+    );
+    assert_eq!(write.status.code(), Some(0));
+    assert_eq!(write.stdout, b"a");
+}
+
+#[test]
+fn refused_multiline_candidate_reports_counts_when_work_allows() {
+    let args = [
+        "--repair",
+        "line-end-whitespace@1",
+        "--reject",
+        "repeated-spaces@1",
+    ];
+    let input = "First line  \n\u{3000}Indented paragraph \u{3000}with a mixed run\nLast line\t";
+    let full = pipe(
+        &[args.as_slice(), &["--json", "--detail"]].concat(),
+        input.as_bytes(),
+    );
+    assert_eq!(full.status.code(), Some(1));
+    let report = Json::parse(&full.stdout);
+    assert_eq!(
+        report.field("reason").text(),
+        "repeated-spaces@1 matched repeated spaces"
+    );
+    assert_eq!(
+        report.field("output").text(),
+        "First line\\u{000A}\\u{3000}Indented paragraph \\u{3000}with a mixed run\\u{000A}Last line"
+    );
+    let counts = report.field("output_counts");
+    assert_eq!(counts.field("bytes").num(), 62);
+    for unit in ["scalars", "utf16_units", "graphemes"] {
+        assert_eq!(counts.field(unit).num(), 58, "{unit}");
+    }
+
+    let short = pipe(
+        &[args.as_slice(), &["--work", "470"]].concat(),
+        input.as_bytes(),
+    );
+    assert_eq!(short.status.code(), Some(1));
+    let headline = std::str::from_utf8(&short.stdout).unwrap();
+    assert!(headline.contains("repeated-spaces@1 matched repeated spaces at source bytes 34..38"));
+    assert!(headline.contains("62 output bytes | scalar, UTF-16 and grapheme counts unavailable"));
+}
+
+#[test]
+fn whitespace_rule_details_show_only_matching_ranges() {
+    let output = pipe(
+        &[
+            "--json",
+            "--detail",
+            "--reject",
+            "outer-whitespace@1",
+            "--reject",
+            "line-end-whitespace@1",
+            "--reject",
+            "repeated-spaces@1",
+            "--reject",
+            "space-variants@1",
+            "-",
+        ],
+        "a word  \n\u{3000}para \u{3000}word\u{00A0}x\nfin  ".as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(
+        report.field("reason").text(),
+        "space-variants@1 matched NO-BREAK SPACE"
+    );
+    let entries = report.field("findings").list();
+    let rule_spans: Vec<_> = entries
+        .iter()
+        .filter_map(|finding| {
+            let rule = finding.field("rule");
+            (rule != &Json::Null).then(|| (rule.text(), finding.field("source").span()))
+        })
+        .collect();
+    assert_eq!(
+        rule_spans,
+        [
+            ("space-variants@1", 24..26),
+            ("line-end-whitespace@1", 6..8),
+            ("line-end-whitespace@1", 31..33),
+            ("outer-whitespace@1", 31..33),
+            ("repeated-spaces@1", 6..8),
+            ("repeated-spaces@1", 16..20),
+            ("repeated-spaces@1", 31..33),
+        ]
+    );
+    assert!(entries.iter().all(|finding| !matches!(finding.field("source").span(), span if span == (1..2) || span == (9..12))));
+}
+
+#[test]
 fn report_headlines_and_json_match_golden_output() {
     for (name, args, code) in [
         ("arabic", &["arabic.input"][..], 0),
@@ -716,7 +834,7 @@ fn compact_json_keeps_each_fitting_unavailable_boundary() {
         "utf16=1",
         "--json",
         "--work",
-        "90",
+        "111",
         "-",
     ];
     let input = "aa😀b\ncccc".as_bytes();
@@ -724,6 +842,11 @@ fn compact_json_keeps_each_fitting_unavailable_boundary() {
     let full = Json::parse(&full.stdout);
     let limits = full.field("exceeded_limits").list();
     assert_eq!(limits.len(), 3);
+    assert!(
+        limits
+            .iter()
+            .all(|limit| limit.get("fitting_boundary_unavailable").is_some())
+    );
     for (cap, retained) in [("230", 1), ("330", 2), ("450", 3)] {
         let output = pipe(&[args.as_slice(), &["--output-bytes", cap]].concat(), input);
         assert_eq!(output.status.code(), Some(1));
@@ -904,12 +1027,12 @@ fn profile_refusal_describes_the_edited_line_or_explains_the_edit_conflict() {
         ),
         (
             "🇫😀🇮",
-            "emoji@1 would create a new emoji match across the deletion",
+            "emoji@1 would change grapheme boundaries outside the repaired span",
             vec![0..4, 8..12],
         ),
         (
             "🇦😀🇦",
-            "emoji@1 would change grapheme boundaries across the deletion",
+            "emoji@1 would change grapheme boundaries outside the repaired span",
             vec![0..4, 8..12],
         ),
     ] {
@@ -1382,10 +1505,10 @@ fn youtube_write_checks_the_exact_candidate_bytes() {
     assert_eq!(accepted.stdout, b"stars\n\n");
 
     let cr = ["--dest", "youtube-tags", "--repair", "cr@1", "--write"];
-    let limited = pipe(&[&cr[..], &["--work", "101"]].concat(), b"ab\rcd");
+    let limited = pipe(&[&cr[..], &["--work", "95"]].concat(), b"ab\rcd");
     assert_eq!(limited.status.code(), Some(3));
     assert!(limited.stdout.is_empty());
-    let exact = pipe(&[&cr[..], &["--work", "102"]].concat(), b"ab\rcd");
+    let exact = pipe(&[&cr[..], &["--work", "96"]].concat(), b"ab\rcd");
     assert_eq!(exact.status.code(), Some(2));
     assert!(exact.stdout.is_empty());
     assert!(

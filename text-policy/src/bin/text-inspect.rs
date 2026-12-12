@@ -49,7 +49,8 @@ Budgets: --input-bytes 131072 (intake to EOF or cap), --work 8388608 (processing
          --findings 100, --output-bytes 2097152.
 Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
 --dest ID accepts a dated destination ID or its latest alias.
-The guard checks rejected rules after CR and emoji repairs, before NFC.
+Repairs run in order from CR through paste debris, space variants, hyphen variants,
+emoji, line-end whitespace and outer whitespace. Rejected rules are checked before NFC.
 All selected rules must pass on the output.
 --content-warning TEXT includes the warning in a Mastodon status check.
 --mastodon-quote checks a Mastodon status that quotes another post.
@@ -475,7 +476,12 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             if let Some(context) = mastodon_context(warning.as_deref(), quote) {
                 draft = draft.with_context(context);
             }
-            let result = profile.apply(draft, budget).map_err(library_error)?;
+            let result = if args.write {
+                profile.apply_for_output(draft, budget)
+            } else {
+                profile.apply(draft, budget)
+            }
+            .map_err(library_error)?;
             let mut status = match result.verdict {
                 Verdict::Pass => Status::Clear,
                 Verdict::Refuse(_) => Status::Refused,

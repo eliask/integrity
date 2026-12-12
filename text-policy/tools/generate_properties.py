@@ -86,7 +86,8 @@ def scalar_tables(data, out, unicode_data):
         f"(0x{start:X}, 0x{end:X}, {mask})" for start, end, mask in contiguous(masks)
     ))
     table(out, "SCALAR_NAMES", "(u32, &str)", (
-        f'(0x{cp:X}, "{name}")' for cp, name in names.items() if masks[cp]
+        f'(0x{cp:X}, "{name}")' for cp, name in names.items()
+        if masks[cp] or cp in (0x2010, 0x2011)  # hyphen-variants@1 findings
     ))
 
 

@@ -13,7 +13,7 @@ let profile = Profile::builder()
 let result = profile.apply(draft, budget)?;
 ```
 
-The first decided refusal wins as the profile validates the input and ranges, fills in the destination's empty context when omitted, checks each field in destination order, and runs cross-field checks before assembling passing output. The input cap must cover the Mastodon warning and any raw warning bytes must be valid UTF-8 before the body scan starts. Each field runs CR and emoji repairs and checks for conflicts, checks rejected rules before NFC, applies NFC, checks the candidate, then applies its limits, with each rule check deciding once no selected rule earlier in `Rule::ALL` can still match. Exhaustion before a verdict gives `Incomplete` and exhaustion while collecting report details leaves the verdict intact. [Rule order and match boundaries](policies.md#first-principles-rules)
+The first decided refusal wins as the profile validates the input and ranges, fills in the destination's empty context when omitted, checks each field in destination order, and runs cross-field checks before assembling passing output. The input cap must cover the Mastodon warning and any raw warning bytes must be valid UTF-8 before the body scan starts. Each field runs its selected repairs in order, checks rejected rules before NFC, applies NFC, checks the candidate, then applies its limits. A rule check decides once no selected rule earlier in `Rule::ALL` can still match. Exhaustion before a verdict gives `Incomplete` and exhaustion while collecting report details leaves the verdict intact. [Rule order and match boundaries](policies.md#first-principles-rules)
 
 Use `Profile::named(id)` to resolve a preset. Call `into_builder()` to extend it, or call `.destination(id)` once on a builder. For example, reject `Rule::BidiControls` alongside the X preset's NFC repair and weighted count. `Preset::destination_assurance` describes the evidence for the destination checks. [Preset IDs](policies.md#destination-presets)
 
@@ -53,6 +53,8 @@ Use `result.fitting_boundary(limit)` to read the offset and `result.fitting_boun
 ## Set processing budgets
 
 Treat `Incomplete` as a decision to withhold publication. Read `scan.utf8` to see what the source scan established about the encoding and `result.findings_complete()` to learn whether the work finished collecting findings.
+
+A proven pass keeps its candidate when work runs out during report counting. In that case `result.counts` is unavailable, and `result.output` is still ready to use. Byte limits use the candidate's byte length directly.
 
 Each work unit pays for a bounded amount of processing. The inspector reads stdin until EOF or the input cap, with one byte of lookahead to detect overflow.
 

@@ -38,7 +38,7 @@ For `compare`, use `-` for at most one side. For example, `compare - saved.txt` 
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
 | `target hn title FILE` | Changes or uncertainties to review before posting a Hacker News title |
 
-Repeat `--reject ID` or `--repair ID` to select rules, with or without a destination. The inspector checks rejected rules after CR and emoji repairs and before NFC, then checks every selected rule on the candidate. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16` or `graphemes`. Pass a dated ID such as `--dest x-post@2026-12` to keep that preset across upgrades. Run `text-inspect --help` for rule IDs, repairable rules and destination aliases. [Rules and presets](policies.md)
+Repeat `--reject ID` or `--repair ID` to select rules, with or without a destination. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16` or `graphemes`. Pass a dated ID such as `--dest x-post@2026-12` to keep that preset across upgrades. Run `text-inspect --help` for rule IDs, repair order and destination aliases. [Rules and presets](policies.md)
 
 Added rules check both Mastodon fields and each YouTube tag. A refusal names the content warning or tag when the match is there. Its byte range starts at the beginning of that field.
 

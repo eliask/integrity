@@ -2,6 +2,114 @@
 
 use super::*;
 
+const PRECEDENCE: [Rule; 18] = [
+    Rule::TagPayloads,
+    Rule::Emoji,
+    Rule::BidiControls,
+    Rule::Invisibles,
+    Rule::Controls,
+    Rule::ControlsExceptTabLf,
+    Rule::StyledAlphanumerics,
+    Rule::PrivateUse,
+    Rule::Unassigned,
+    Rule::NonNfc,
+    Rule::Cr,
+    Rule::LineBreaks,
+    Rule::PasteDebris,
+    Rule::SpaceVariants,
+    Rule::HyphenVariants,
+    Rule::LineEndWhitespace,
+    Rule::OuterWhitespace,
+    Rule::RepeatedSpaces,
+];
+
+const LINE_BREAKS: &[char] = &[
+    '\n', '\x0B', '\x0C', '\r', '\u{0085}', '\u{2028}', '\u{2029}',
+];
+const HORIZONTAL: &[char] = &[
+    '\t', ' ', '\u{00A0}', '\u{1680}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}',
+    '\u{2005}', '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200A}', '\u{202F}', '\u{205F}',
+    '\u{3000}',
+];
+
+fn line_ends(input: &str) -> Vec<(Range<usize>, Kind)> {
+    let mut at = 0;
+    let mut spans = Vec::new();
+    for line in input.split_inclusive(LINE_BREAKS) {
+        let body = line.strip_suffix(LINE_BREAKS).unwrap_or(line);
+        let end = body.len();
+        let start = body.trim_end_matches(HORIZONTAL).len();
+        if start < end {
+            spans.push((at + start..at + end, Kind::LineEndWhitespace));
+        }
+        at += line.len();
+    }
+    spans
+}
+
+fn matches(rule: Rule, input: &str) -> Vec<(Range<usize>, Kind)> {
+    let scalars = |table: fn(char) -> bool| {
+        input
+            .char_indices()
+            .filter(|&(_, scalar)| table(scalar))
+            .map(|(at, scalar)| {
+                let kind = Kind::Scalar {
+                    scalar,
+                    classes: crate::Classes::of(scalar),
+                };
+                (at..at + scalar.len_utf8(), kind)
+            })
+            .collect()
+    };
+    match rule {
+        Rule::PasteDebris => {
+            scalars(|c| matches!(c, '\u{00AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}'))
+        }
+        Rule::SpaceVariants => scalars(|c| {
+            matches!(
+                c,
+                '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
+            )
+        }),
+        Rule::HyphenVariants => scalars(|c| matches!(c, '\u{2010}' | '\u{2011}')),
+        Rule::LineEndWhitespace => line_ends(input),
+        Rule::OuterWhitespace => {
+            let white_space = |c| HORIZONTAL.contains(&c) || LINE_BREAKS.contains(&c);
+            let start = input.len() - input.trim_start_matches(white_space).len();
+            let end = input.trim_end_matches(white_space).len().max(start);
+            [0..start, end..input.len()]
+                .into_iter()
+                .filter(|span| !span.is_empty())
+                .map(|span| (span, Kind::OuterWhitespace))
+                .collect()
+        }
+        Rule::RepeatedSpaces => {
+            let scalars: Vec<_> = input.char_indices().collect();
+            scalars
+                .chunk_by(|&(_, a), &(_, b)| HORIZONTAL.contains(&a) == HORIZONTAL.contains(&b))
+                .filter_map(|run| {
+                    let &(start, first) = run.first()?;
+                    let &(last, scalar) = run.last()?;
+                    (run.len() >= 2 && HORIZONTAL.contains(&first))
+                        .then_some((start..last + scalar.len_utf8(), Kind::RepeatedSpaces))
+                })
+                .collect()
+        }
+        Rule::TagPayloads
+        | Rule::Emoji
+        | Rule::BidiControls
+        | Rule::Invisibles
+        | Rule::Controls
+        | Rule::ControlsExceptTabLf
+        | Rule::StyledAlphanumerics
+        | Rule::PrivateUse
+        | Rule::Unassigned
+        | Rule::NonNfc
+        | Rule::Cr
+        | Rule::LineBreaks => super::matches(rule, input),
+    }
+}
+
 pub(super) struct ReferenceField {
     pub(super) candidate: String,
     boundaries: Vec<Option<usize>>,
@@ -18,16 +126,39 @@ impl ReferenceField {
     fn repair(&mut self, rule: Rule, text: SourceText) -> Result<(), Refusal> {
         let input = &self.candidate;
         let edits = matches(rule, input);
+        let conflict = |cause| Refusal::RepairConflict { rule, cause, text };
+        if rule == Rule::LineEndWhitespace && line_end_marks_conflict(input) {
+            return Err(conflict(RepairConflictCause::ChangesGraphemeSegmentation));
+        }
         let mut candidate = String::new();
         let mut offsets = vec![None; input.len() + 1];
         let mut end = 0;
+        let mut unchanged = Vec::new();
+        let (mut original_end, mut revised_end) = (0, 0);
         for (span, _) in &edits {
             let replacement = match rule {
                 Rule::Cr => "\n".to_owned(),
-                Rule::Emoji => String::new(),
+                Rule::Emoji
+                | Rule::PasteDebris
+                | Rule::LineEndWhitespace
+                | Rule::OuterWhitespace => String::new(),
+                Rule::SpaceVariants => " ".to_owned(),
+                Rule::HyphenVariants => "-".to_owned(),
                 Rule::NonNfc => input[span.clone()].nfc().collect(),
-                _ => panic!("unexpected repair: {rule:?}"),
+                Rule::TagPayloads
+                | Rule::BidiControls
+                | Rule::Invisibles
+                | Rule::Controls
+                | Rule::ControlsExceptTabLf
+                | Rule::StyledAlphanumerics
+                | Rule::PrivateUse
+                | Rule::Unassigned
+                | Rule::LineBreaks
+                | Rule::RepeatedSpaces => panic!("unexpected repair: {rule:?}"),
             };
+            unchanged.push((original_end..span.start, revised_end));
+            revised_end += span.start - original_end + replacement.len();
+            original_end = span.end;
             let old = &input[span.clone()];
             // Keep byte coordinates inside equal scalar edges of a replacement.
             let prefix: usize = old
@@ -52,33 +183,22 @@ impl ReferenceField {
             }
             end = changed.end;
         }
+        unchanged.push((original_end..input.len(), revised_end));
         copy_unchanged(self, end..input.len(), &mut candidate, &mut offsets);
-        if rule == Rule::Emoji && !edits.is_empty() {
+        if !edits.is_empty() {
             let original = clusters(input);
-            let conflict = |cause| Refusal::RepairConflict { rule, cause, text };
-            if original.iter().any(|cluster| {
-                edits
-                    .iter()
-                    .any(|(span, _)| cluster.contains(&span.start) && span != cluster)
-            }) {
+            if rule == Rule::Emoji
+                && original.iter().any(|cluster| {
+                    edits
+                        .iter()
+                        .any(|(span, _)| cluster.contains(&span.start) && span != cluster)
+                })
+            {
                 return Err(conflict(RepairConflictCause::SplitsGrapheme));
             }
-            let mut surviving = original
-                .iter()
-                .filter(|span| !edits.iter().any(|(edit, _)| edit == *span));
-            let new_match = matches(rule, &candidate).into_iter().next();
-            for cluster in clusters(&candidate) {
-                if new_match
-                    .as_ref()
-                    .is_some_and(|(span, _)| cluster.contains(&span.start))
-                {
-                    return Err(conflict(RepairConflictCause::CreatesEmoji));
-                }
-                if surviving.next().map(Range::len) != Some(cluster.len()) {
-                    return Err(conflict(RepairConflictCause::ChangesGraphemeSegmentation));
-                }
+            if segmentation_changed(input, &candidate, &original, unchanged) {
+                return Err(conflict(RepairConflictCause::ChangesGraphemeSegmentation));
             }
-            assert!(surviving.next().is_none());
         }
         for boundary in &mut self.boundaries {
             *boundary = boundary.and_then(|old| offsets[old]);
@@ -88,7 +208,7 @@ impl ReferenceField {
     }
 
     fn check(&self, selected: Rules, repairs: Rules, text: SourceText) -> Result<(), Refusal> {
-        for rule in selected.iter() {
+        for rule in PRECEDENCE.into_iter().filter(|&rule| selected.has(rule)) {
             let Some((_, kind)) = matches(rule, &self.candidate).into_iter().next() else {
                 continue;
             };
@@ -104,6 +224,62 @@ impl ReferenceField {
         }
         Ok(())
     }
+}
+
+fn line_end_marks_conflict(input: &str) -> bool {
+    input.split_inclusive(LINE_BREAKS).any(|line| {
+        let body = line.strip_suffix(LINE_BREAKS).unwrap_or(line);
+        let original = clusters(body);
+        let Some(last) = original.last() else {
+            return false;
+        };
+        let Some((at, scalar)) = body[last.clone()]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| HORIZONTAL.contains(c))
+        else {
+            return false;
+        };
+        let end = last.start + at + scalar.len_utf8();
+        if end == body.len() {
+            return false;
+        }
+        let start = body[..end].trim_end_matches(HORIZONTAL).len();
+        let trimmed = [&body[..start], &body[end..]].concat();
+        segmentation_changed(
+            body,
+            &trimmed,
+            &original,
+            [(0..start, 0), (end..body.len(), start)],
+        )
+    })
+}
+
+fn segmentation_changed(
+    input: &str,
+    candidate: &str,
+    original: &[Range<usize>],
+    unchanged: impl IntoIterator<Item = (Range<usize>, usize)>,
+) -> bool {
+    let revised = clusters(candidate);
+    let starts = |clusters: &[Range<usize>], offset, len| {
+        offset == len
+            || clusters
+                .binary_search_by_key(&offset, |span| span.start)
+                .is_ok()
+    };
+    unchanged
+        .into_iter()
+        .filter(|(span, _)| !span.is_empty())
+        .any(|(span, at)| {
+            input[span.clone()]
+                .char_indices()
+                .chain([(span.len(), '\0')])
+                .any(|(offset, _)| {
+                    starts(original, span.start + offset, input.len())
+                        != starts(&revised, at + offset, candidate.len())
+                })
+        })
 }
 
 fn copy_unchanged(
@@ -124,7 +300,15 @@ pub(super) fn before_nfc(
     text: SourceText,
 ) -> Result<ReferenceField, Refusal> {
     let mut field = ReferenceField::new(input);
-    for rule in [Rule::Cr, Rule::Emoji] {
+    for rule in [
+        Rule::Cr,
+        Rule::PasteDebris,
+        Rule::SpaceVariants,
+        Rule::HyphenVariants,
+        Rule::Emoji,
+        Rule::LineEndWhitespace,
+        Rule::OuterWhitespace,
+    ] {
         if builder.repairs.has(rule) {
             field.repair(rule, text)?;
         }
@@ -167,6 +351,25 @@ fn checked_field(
         return Err((reason, Some(field.candidate)));
     }
     Ok((guarded, field))
+}
+
+#[test]
+fn rejected_hyphen_variant_precedes_outer_whitespace() {
+    let rule = Rule::HyphenVariants;
+    let builder = Profile::builder().reject(&[Rule::OuterWhitespace, rule]);
+    let input = " \u{2011}";
+    let refusal = Refusal::Rule {
+        rule,
+        kind: matches(rule, input)[0].1,
+        text: SourceText::Input,
+    };
+    assert_eq!(
+        reference_field(&builder, input, SourceText::Input),
+        Err(refusal.clone())
+    );
+    let result = builder.build().unwrap().apply(input, FULL).unwrap();
+    assert_eq!(result.verdict, Verdict::Refuse(refusal));
+    assert_eq!(result.refusal_source, Some(1..4));
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -589,6 +792,13 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
         "\u{202E}",
         "😀\u{301}",
         "🇫😀🇮",
+        "e\u{200B}\u{0301}",
+        " \u{0301}a",
+        "\u{FEFF}hy\u{00AD}phen",
+        "10\u{00A0}000",
+        "555\u{2011}0123",
+        "  ",
+        "\u{3000}",
         "\0",
         "\r",
         "\r\n",
@@ -615,6 +825,24 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
             }
             if trial % 3 == 0 {
                 builder = builder.reject(Rule::ControlsExceptTabLf);
+            }
+            let mut paste_actions = trial;
+            for rule in [
+                Rule::PasteDebris,
+                Rule::SpaceVariants,
+                Rule::HyphenVariants,
+                Rule::OuterWhitespace,
+                Rule::LineEndWhitespace,
+            ] {
+                builder = match paste_actions % 3 {
+                    1 => builder.repair(rule),
+                    2 => builder.reject(rule),
+                    _ => builder,
+                };
+                paste_actions /= 3;
+            }
+            if trial % 7 < 3 {
+                builder = builder.reject(Rule::RepeatedSpaces);
             }
             if trial % 4 == 0 {
                 let unit = Unit::ALL[(trial / 4) % Unit::ALL.len()];
@@ -759,7 +987,21 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
                     findings: next(5),
                 };
                 equivalent(budget);
-                match (compare(&profile, draft, &expected, budget), &expected) {
+                let decided = compare(&profile, draft, &expected, budget);
+                assert_eq!(
+                    decided,
+                    compare(
+                        &profile,
+                        draft,
+                        &expected,
+                        Budget {
+                            findings: 0,
+                            ..budget
+                        }
+                    ),
+                    "finding retention changed the verdict for {draft:?} at {budget:?}",
+                );
+                match (decided, &expected) {
                     (false, _) => exhausted += 1,
                     (true, Ok(report)) if report.verdict == Verdict::Pass => passes += 1,
                     (true, _) => refusals += 1,
@@ -880,7 +1122,12 @@ fn sweep(profile: &Profile, draft: ProfileInput<'_>, expected: &Expected) {
             ..FULL
         };
         let mut work = Work::new(budget.work);
-        let Ok((result, _)) = profile.run(draft, &mut String::new(), budget, &mut work) else {
+        let run = profile.run(draft, &mut String::new(), budget, &mut work, true);
+        assert!(
+            work.peak_scratch_bytes <= output_bytes,
+            "{draft:?} at {budget:?}"
+        );
+        let Ok((result, _)) = run else {
             let finished_at = budget.work - work.remaining;
             assert!(work.reads <= Work::read_bound(finished_at));
             for work in finished_at..=finished_at + 8 {
@@ -1115,7 +1362,7 @@ fn round_four_youtube_budget_regressions() {
                 result.verdict,
                 Verdict::Incomplete(Resource::OutputBytes)
                     | Verdict::Refuse(Refusal::RepairConflict {
-                        cause: RepairConflictCause::CreatesEmoji,
+                        cause: RepairConflictCause::ChangesGraphemeSegmentation,
                         text: SourceText::YouTubeTag(0),
                         ..
                     })
@@ -1516,6 +1763,47 @@ fn round_six_decisions_survive_exhaustion_inside_checks() {
     assert!(!result.findings_complete());
 }
 
+#[test]
+fn layout_refusals_decide_before_the_rest_of_a_run_is_read() {
+    let tail = " ".repeat(1000);
+    for (rule, input, limit, kind) in [
+        (
+            Rule::OuterWhitespace,
+            format!("{tail}a"),
+            1,
+            Kind::OuterWhitespace,
+        ),
+        (
+            Rule::RepeatedSpaces,
+            format!("a{tail}b"),
+            3,
+            Kind::RepeatedSpaces,
+        ),
+    ] {
+        let mut work = Work::new(limit);
+        let mut findings = scan::Findings::new(0, false);
+        let result = check_candidate(
+            rule.into(),
+            Rules::default(),
+            &input,
+            &Default::default(),
+            &mut findings,
+            true,
+            &mut work,
+        );
+        assert!(matches!(result, Err(Error::Exhausted(Resource::Work))));
+        assert_eq!(
+            work.decision,
+            Some(Verdict::Refuse(Refusal::Rule {
+                rule,
+                text: SourceText::Input,
+                kind,
+            }))
+        );
+        assert!(work.refusal_source.is_none());
+    }
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn round_six_validated_tag_ranges_cannot_be_read_again_for_free() {
@@ -1529,7 +1817,7 @@ fn round_six_validated_tag_ranges_cannot_be_read_again_for_free() {
         };
         let mut work = Work::new(charged);
         let (result, _) = profile
-            .run(draft, &mut String::new(), budget, &mut work)
+            .run(draft, &mut String::new(), budget, &mut work, true)
             .unwrap();
         assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
         assert_eq!(work.reads, charged - work.remaining);
@@ -1609,6 +1897,10 @@ fn repairs_check_the_remaining_cap_before_materializing_replacements() {
         (Rule::NonNfc, generated.as_str(), 8, 2),
         (Rule::Cr, "\ra\r", 2, 1),
         (Rule::Emoji, "a😀bc😀", 2, 1),
+        (Rule::PasteDebris, "a\u{00AD}bc\u{FEFF}", 2, 1),
+        (Rule::SpaceVariants, "\u{00A0}abc\u{2003}", 3, 1),
+        (Rule::HyphenVariants, "\u{2010}abc\u{2011}", 3, 1),
+        (Rule::OuterWhitespace, " abc ", 2, 0),
     ] {
         let profile = Profile::builder().repair(rule).build().unwrap();
         let budget = Budget {
@@ -1619,7 +1911,7 @@ fn repairs_check_the_remaining_cap_before_materializing_replacements() {
         };
         let mut work = Work::new(budget.work);
         let (result, _) = profile
-            .run(input.into(), &mut String::new(), budget, &mut work)
+            .run(input.into(), &mut String::new(), budget, &mut work, true)
             .unwrap();
         assert_eq!(result.verdict, Verdict::Incomplete(Resource::OutputBytes));
         assert!(work.peak_scratch_bytes <= cap + char::MAX.len_utf8());

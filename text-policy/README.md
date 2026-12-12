@@ -4,7 +4,7 @@ Text that looks right can still contain malformed UTF-8, characters that hide or
 
 ## First-principles rules
 
-Use `reject` to refuse a match or `repair` to change it where a repair is available. Set length limits separately. The profile bounds the input, applies selected CR and emoji repairs, then checks every rejected rule before any NFC repair. This check is the guard. The candidate must pass every selected rule, including repaired rules. [Match boundaries and exceptions](docs/policies.md#first-principles-rules)
+Use `reject` to refuse a match or `repair` to change it where a repair is available. Set length limits separately. The profile bounds the input, applies selected repairs in order, and checks every rejected rule before any NFC repair. This check is the guard. The output must pass every selected rule. [Repair order and match boundaries](docs/policies.md#first-principles-rules)
 
 | Rule | Matches | Repair |
 | --- | --- | --- |
@@ -20,6 +20,12 @@ Use `reject` to refuse a match or `repair` to change it where a repair is availa
 | `non-nfc@1` | Segments outside Unicode Normalization Form C (NFC), such as `e\u{301}` | Normalize to NFC |
 | `cr@1` | A carriage return (CR), alone or followed by a line feed (LF) | Replace with one LF |
 | `line-breaks@1` | Hard line breaks, including vertical tab, form feed, NEXT LINE and the Unicode line and paragraph separators | |
+| `paste-debris@1` | Soft hyphen, zero-width space, word joiner and U+FEFF | Delete each match |
+| `space-variants@1` | U+00A0, U+2000–U+200A, U+202F and U+205F | Replace each with one ASCII space |
+| `hyphen-variants@1` | U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN | Replace each with `-` |
+| `line-end-whitespace@1` | Horizontal whitespace before a hard line break or at the end of the field | Delete each run |
+| `outer-whitespace@1` | Leading and trailing Unicode `White_Space` | Trim the edges |
+| `repeated-spaces@1` | Runs of two or more horizontal whitespace characters | |
 
 ## Use it in Rust
 
