@@ -39,6 +39,8 @@ Use `inspect` to examine source bytes independently of publication rules. It res
 
 Use `measure` when you already have a Rust string and only need counts. Match the unit to the receiver's field. Both `measure` and `inspect` report the Unicode version, which identifies the rules used to count grapheme clusters. [`measure` and `inspect` in lib.rs](../src/lib.rs)
 
+The example in the table is the woman scientist emoji: WOMAN (U+1F469) and MICROSCOPE (U+1F52C) joined by ZERO WIDTH JOINER (U+200D). Each emoji takes four UTF-8 bytes and two UTF-16 units, and the joiner takes three bytes and one unit.
+
 | `Unit` | What it counts | `👩\u{200D}🔬` |
 | --- | --- | ---: |
 | `Bytes` | UTF-8 bytes | 11 |

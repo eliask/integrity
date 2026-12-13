@@ -33,7 +33,7 @@ For personal names, use `Profile::builder()` without `.allow()` and select the r
 
 ## Writing-system packs
 
-`repertoire@1` rejects text outside the union of the selected packs. Use `Profile::builder().allow(Pack::Latin)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. Pack IDs are reported in sorted order. The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
+`repertoire@1` rejects text outside the union of the selected packs. A pack ID fixes the set of characters and spellings the pack admits. Any change to that set, including one caused by a Unicode upgrade, gets a new ID. Use `Profile::builder().allow(Pack::Latin)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. `profile.packs()` lists the selected pack IDs in sorted order. The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
 
 `PackSet::EUROPEAN_LIMITED` selects Latin, Greek and Cyrillic. `PackSet::MULTILINGUAL_LIMITED` also selects CJK. Use either with `Profile::field` to apply the mixed-script word rule alongside the repertoire.
 
@@ -65,7 +65,7 @@ For Han-script characters outside the unified ideographs, `cjk-limited@1` also a
 
 For unified ideographs, `cjk-limited@1` admits letters marked `Allowed` or listed in `kUnihanCore2020` or `kJIS0213`, subject to the same exclusions. Core 2020 covers common-use ideographs such as `㶲` in `㶲分析` and `𠮟` in `𠮟る`. The JIS X 0213 mapping adds characters such as `﨑` in `山﨑`. Unicode classifies U+FA11 as unified and it has no canonical decomposition. The NFC rule excludes compatibility ideographs whose canonical decomposition is a single unified ideograph. [Unicode 18.0.0 Han repertoire](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-18/) · [PropList.txt](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Unihan_DictionaryLikeData.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_DictionaryLikeData.txt) · [Unihan_OtherMappings.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_OtherMappings.txt)
 
-`𠮷` (U+20BB7), as in `𠮷田`, is a known gap. It falls outside all three sources above. It is in Japan's family-register repertoire as Moji Joho glyph MJ032129, which a later names pack could cover. [MJ032129 family-register entry](https://moji.or.jp/mojikibansearch/info?MJ%E6%96%87%E5%AD%97%E5%9B%B3%E5%BD%A2%E5%90%8D=MJ032129)
+`cjk-limited@1` refuses `𠮷` (U+20BB7), so it refuses the surname `𠮷田`. `𠮷` is a variant of `吉` that Japan's family register accepts in names, and it is on none of the three lists above. A user whose name is written this way cannot correct it, so leave out packs for name fields as described under [Field profiles](#field-profiles). In other fields, show the user the refused character: the refusal reports it as `Kind::OutsideRepertoire { scalar }`, with its original byte range in `result.refusal_source`. [MJ032129 family-register entry](https://moji.or.jp/mojikibansearch/info?MJ%E6%96%87%E5%AD%97%E5%9B%B3%E5%BD%A2%E5%90%8D=MJ032129)
 
 The limited packs also admit these letters required by modern orthographies, together with their NFD spellings. [Pinned Unicode categories and decompositions](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
