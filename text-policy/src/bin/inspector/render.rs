@@ -422,7 +422,7 @@ fn json_escaped(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn json_start(out: &mut impl Write, operation: &str, status: Status) -> io::Result<()> {
-    write!(out, "{{\"schema_version\":3,\"operation\":")?;
+    write!(out, "{{\"schema_version\":4,\"operation\":")?;
     json_string(out, operation)?;
     write!(out, ",\"status\":\"{}\"", status_id(status))?;
     if let Status::Incomplete(limit) = status {
@@ -726,14 +726,17 @@ fn human_limit(
             let unit = if tags == 1 { "tag" } else { "tags" };
             writeln!(
                 out,
-                " A fitting prefix contains {tags} {unit} and ends at output byte offset {end}."
+                " A fitting prefix contains {tags} {unit} and ends at candidate byte offset {end}."
             )
         } else {
-            writeln!(out, " A fitting prefix ends at output byte offset {end}.")
+            writeln!(
+                out,
+                " A fitting prefix ends at candidate byte offset {end}."
+            )
         }
     } else if result.fitting_boundary_unavailable(limit) {
-        let reason = if result.output.is_none() {
-            "because no output was returned"
+        let reason = if result.refused_candidate.is_none() {
+            "because no candidate text was returned"
         } else {
             "within the work budget"
         };
@@ -782,18 +785,26 @@ pub(super) fn scan(
             result.is_some_and(|result| result.source_examined(SourceText::MastodonWarning));
         detail.source((examined && complete_detail).then_some(warning))
     });
-    let output = result.and_then(|result| match &result.output {
-        Some(Cow::Owned(output)) if complete_detail => detail.source(Some(output.as_bytes())),
-        _ => None,
+    let refused = result.is_some_and(|result| matches!(result.verdict, Verdict::Refuse(_)));
+    let output = result.and_then(|result| {
+        match result.output.as_ref().or(result.refused_candidate.as_ref()) {
+            Some(Cow::Owned(output)) if complete_detail => detail.source(Some(output.as_bytes())),
+            _ => None,
+        }
     });
-    let warning_output = result
-        .and_then(repaired_warning)
+    let context = result.and_then(|result| {
+        result
+            .output_context
+            .as_ref()
+            .or(result.refused_candidate_context.as_ref())
+    });
+    let warning_output = repaired_warning(context)
         .filter(|_| complete_detail)
         .and_then(|warning| detail.source(Some(warning.as_bytes())));
-    let tag_ranges = result.and_then(|result| match &result.output_context {
+    let tag_ranges = match context {
         Some(OutputContext::YouTubeTagRanges(ranges)) => Some(ranges.as_ref()),
         _ => None,
-    });
+    };
     let human_tags = if output.is_some() && !args.json {
         let ranges = tag_ranges.unwrap_or_default();
         let shown = ranges
@@ -914,9 +925,19 @@ pub(super) fn scan(
         fields.full(|out| {
             if args.json {
                 if let Some(output) = output {
-                    json_source(out, "output", output)?;
+                    let key = if refused {
+                        "refused_candidate"
+                    } else {
+                        "output"
+                    };
+                    json_source(out, key, output)?;
                     if let Some(ranges) = tag_ranges {
-                        write!(out, ",\"output_tag_ranges\":[")?;
+                        let key = if refused {
+                            "refused_candidate_tag_ranges"
+                        } else {
+                            "output_tag_ranges"
+                        };
+                        write!(out, ",\"{key}\":[")?;
                         for (i, range) in ranges.iter().enumerate() {
                             comma(out, i)?;
                             write!(out, "[{},{}]", range.start, range.end)?;
@@ -925,7 +946,12 @@ pub(super) fn scan(
                     }
                 }
                 if let Some(warning) = warning_output {
-                    json_source(out, "warning_output", warning)?;
+                    let key = if refused {
+                        "refused_candidate_warning"
+                    } else {
+                        "warning_output"
+                    };
+                    json_source(out, key, warning)?;
                 }
                 return Ok(());
             }
@@ -951,15 +977,18 @@ fn human_scan_headline(
     scan: &Scan,
     profile: Option<&ProfileResult<'_>>,
 ) -> io::Result<()> {
-    if let Some(ProfileResult {
-        counts: None,
-        output: Some(Cow::Owned(text)),
-        ..
-    }) = profile
+    if let Some(result) = profile
+        && result.counts.is_none()
+        && let Some(Cow::Owned(text)) = result.output.as_ref().or(result.refused_candidate.as_ref())
     {
+        let label = if result.verdict == Verdict::Pass {
+            "output"
+        } else {
+            "candidate"
+        };
         write!(
             out,
-            " | {} output byte{} | scalar, UTF-16 and grapheme counts unavailable",
+            " | {} {label} byte{} | scalar, UTF-16 and grapheme counts unavailable",
             text.len(),
             plural(text.len())
         )?;
@@ -1085,17 +1114,28 @@ fn human_scan_details(
     if let Some(warning) = warning {
         writeln!(out, "  Content warning  {}", escape(warning))?;
     }
+    let refused = profile.is_some_and(|result| matches!(result.verdict, Verdict::Refuse(_)));
     if let Some(output) = output {
-        writeln!(out, "  Output  {}", escape(output))?;
+        let label = if refused {
+            "Refused candidate"
+        } else {
+            "Output"
+        };
+        writeln!(out, "  {label}  {}", escape(output))?;
         for (i, range) in tags.iter().enumerate() {
             let tag = output
                 .get(range.clone())
                 .ok_or_else(|| io::Error::other("invalid output tag range"))?;
-            writeln!(out, "  Output tag {}  \"{}\"", i + 1, escape(tag))?;
+            writeln!(out, "  {label} tag {}  \"{}\"", i + 1, escape(tag))?;
         }
     }
     if let Some(warning) = warning_output {
-        writeln!(out, "  Repaired content warning  {}", escape(warning))?;
+        let label = if refused {
+            "Refused candidate content warning"
+        } else {
+            "Repaired content warning"
+        };
+        writeln!(out, "  {label}  {}", escape(warning))?;
     }
     Ok(())
 }

@@ -180,14 +180,15 @@ fn dump_profile_accounting() {
                         assert_eq!(result.work_remaining(), work.remaining);
                         let text = candidate.text(&output);
                         let scan = &result.scan;
+                        let context = result.output_context.or(result.refused_candidate_context);
                         writeln!(dump, "{:?}\t{:?}\t{:?}\t{}\t{}\t{text:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
                             result.verdict, result.refusal_source, result.repair_conflict_sources,
-                            work.remaining, work.reads, result.output_context,
+                            work.remaining, work.reads, context,
                             (&scan.scanned, scan.utf8, scan.completeness),
                             (&scan.findings, scan.omitted_findings), result.repairs,
                             scan.counts, result.counts, result.destination_length,
                         ).unwrap();
-                        let warning_bytes = match result.output_context {
+                        let warning_bytes = match context {
                             Some(OutputContext::MastodonStatus {
                                 warning: Some(warning),
                                 ..

@@ -5,17 +5,17 @@ Fetch the posting server's limits and count the body together with its content w
 Check the body and warning together against the stock 500-grapheme limit. Confirm close calls on the target instance because grapheme and entity parsing differences can change the verdict. Use `mastodon-content-warning@2026-12` to count a warning in isolation. Set `quote: true` for a quote post. Added rules check both texts and the destination counts the repaired fields. [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L3-L43) · [Preset comparisons](../destinations.md#destination-conformance)
 
 ```rust
-use text_policy::{Context, OutputContext, Profile, ProfileInput, Verdict};
+use text_policy::{Context, OutputContext, Profile, ProfileInput};
 
 let draft = ProfileInput::from(body).with_context(Context::MastodonStatus {
     warning: Some(warning),
     quote: false,
 });
 let result = Profile::named("mastodon-status@2026-12")?.apply(draft, budget)?;
-if result.verdict == Verdict::Pass
-    && let Some(OutputContext::MastodonStatus { warning, .. }) = &result.output_context
+if let (Some(text), Some(OutputContext::MastodonStatus { warning, .. })) =
+    (&result.output, &result.output_context)
 {
-    // Check the target instance, then submit result.output and warning.
+    // Check the target instance, then submit text and warning.
 }
 ```
 

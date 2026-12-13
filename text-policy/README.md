@@ -1,6 +1,6 @@
 # Inspect and check text in Rust
 
-Use `prose@1` for multiline body text and `label@1` for single-line titles, tags and labels. Choose from `latin@1`, `greek-limited@1`, `cyrillic-limited@1` and `cjk-limited@1`, or combine packs for multilingual fields. Submit `result.output` only on `Verdict::Pass`. [Field profiles and rules](docs/policies.md)
+Use `prose@1` for multiline body text and `label@1` for single-line titles, tags and labels. Choose from `latin@1`, `greek-limited@1`, `cyrillic-limited@1` and `cjk-limited@1`, or combine packs for multilingual fields. [Field profiles and rules](docs/policies.md)
 
 ## Use it in Rust
 
@@ -24,7 +24,7 @@ The label returns `Café de Paris`. Pass at least one pack to `Profile::field`. 
 
 ## Rules
 
-Use `Profile::builder()` to select rules and actions for other fields. For a person’s name or display name, choose the rules the field needs and leave `.allow()` unset. For a custom field with a pack, `.allow(Pack::Latin).repair(Rule::NonNfc)` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect` to examine original bytes, including malformed UTF-8. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
+Use `Profile::builder()` to select rules and actions for other fields. For a display name, choose the rules the field needs and leave `.allow()` unset. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a custom field with a pack, `.allow(Pack::Latin).repair(Rule::NonNfc)` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect` to examine original bytes, including malformed UTF-8. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
 
 ## Inspect a file
 

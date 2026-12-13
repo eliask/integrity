@@ -301,13 +301,14 @@ def render(catalogue, allowed, passed):
         "<!-- Generated from comparisons/classes.toml by scripts/check-catalogue.py. -->",
         "# Text integrity failure classes",
         "Choose a configuration for your field and renderer, then use the tables to find "
-        "the failure you need to prevent or reproduce. Submit repaired text only when the "
-        "profile returns `Pass`. [Paste model](../paste/docs/model.md)",
+        "the failure you need to prevent or reproduce. [Paste model](../paste/docs/model.md)",
         "## Choose a configuration",
         "1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels.\n"
         "2. Select the writing-system packs the field accepts. Both profiles require at least one pack. "
-        "For personal names, use `Profile::builder()` without `.allow()` and select the "
-        "rules you need. A no-pack field profile is planned.\n"
+        "For display names, use `Profile::builder()` without `.allow()` and select the "
+        "rules you need. A no-pack field profile is planned. Use a separate identifier policy "
+        "such as PRECIS or UTS #39 for account identifiers, and inspect legal name records "
+        "without repairs to preserve their exact spelling.\n"
         "3. Match the renderer. `prose@1` assumes LF makes a line break and interior spacing is visible. "
         "`label@1` assumes trimmed edges and one visible space between words. Check whether trailing "
         "spaces carry meaning, as they can in Markdown.\n"

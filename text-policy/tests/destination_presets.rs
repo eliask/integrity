@@ -281,8 +281,9 @@ fn mastodon_warning_keeps_its_scratch_allowance_after_a_body_refusal() {
     assert!(
         matches!(result.verdict, Verdict::Refuse(Refusal::Rule { rule: Rule::NonNfc, text, .. }) if text == SourceText::Input)
     );
+    assert!(result.output_context.is_none());
     assert_eq!(
-        result.output_context,
+        result.refused_candidate_context,
         Some(OutputContext::MastodonStatus {
             warning: Some(Cow::Owned("x".into())),
             quote: false,
@@ -476,7 +477,7 @@ fn youtube_assembly_overflow_keeps_checking_later_tags() {
         assert!(
             matches!(result.verdict, Verdict::Refuse(Refusal::Rule { rule: Rule::BidiControls, text, .. }) if text == expected)
         );
-        assert!(result.output.is_none());
+        assert!(result.refused_candidate.is_none());
     }
     let result = profile.apply("😀ab\ncd\nsky", budget).unwrap();
     assert_eq!(result.verdict, Verdict::Incomplete(Resource::OutputBytes));
@@ -491,7 +492,7 @@ fn youtube_assembly_overflow_keeps_checking_later_tags() {
             scalar: None,
         })
     ));
-    assert!(result.output.is_none());
+    assert!(result.refused_candidate.is_none());
 }
 
 #[test]
@@ -515,7 +516,7 @@ fn bluesky_checks_facets_when_the_body_cannot_fit() {
         result.verdict,
         Verdict::Refuse(Refusal::BlueskyFacet { index: 1, range, .. }) if range == (2..2)
     ));
-    assert!(result.output.is_none());
+    assert!(result.refused_candidate.is_none());
 }
 
 #[test]
@@ -540,7 +541,7 @@ fn youtube_tag_scratch_allowance_resets_after_the_first_refusal() {
     assert!(
         matches!(result.verdict, Verdict::Refuse(Refusal::Rule { rule: Rule::BidiControls, text, .. }) if text == SourceText::YouTubeTag(0))
     );
-    assert_eq!(result.output, None);
+    assert!(result.refused_candidate.is_none());
     assert_eq!(
         result.repairs,
         [Repair {
@@ -651,9 +652,10 @@ fn youtube_fitting_tag_count_distinguishes_empty_repaired_tags() {
     let limit = over_limit.exceeded_limits.first().unwrap();
     assert_eq!(over_limit.fitting_boundary(limit), Some(495));
     assert_eq!(over_limit.fitting_tags(limit), Some(6));
-    assert_eq!(over_limit.output.as_deref(), input.get(..495));
+    assert!(over_limit.output.is_none() && over_limit.output_context.is_none());
+    assert_eq!(over_limit.refused_candidate.as_deref(), input.get(..495));
     assert!(matches!(
-        over_limit.output_context,
+        over_limit.refused_candidate_context,
         Some(OutputContext::YouTubeTagRanges(ranges))
             if ranges.get(5..) == Some(&[495..495, 495..495][..])
     ));
@@ -931,14 +933,16 @@ fn mastodon_cutoff_stays_before_overflow_when_a_later_prefix_recognizes_a_url() 
     assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
     let limit = result.exceeded_limits.first().unwrap();
     assert_eq!(result.fitting_boundary(limit), Some(500));
-    let output = result.output.as_deref().unwrap();
+    let candidate = result.refused_candidate.as_deref().unwrap();
     for (end, verdict) in [
         (500, Verdict::Pass),
         (501, Verdict::Refuse(Refusal::Limits)),
         (519, Verdict::Pass),
     ] {
-        let prefix = profile.apply(output.get(..end).unwrap(), BUDGET).unwrap();
-        assert_eq!(prefix.verdict, verdict, "output byte {end}");
+        let prefix = profile
+            .apply(candidate.get(..end).unwrap(), BUDGET)
+            .unwrap();
+        assert_eq!(prefix.verdict, verdict, "candidate byte {end}");
     }
 }
 
@@ -1182,10 +1186,11 @@ fn a_refusal_only_returns_examined_side_fields() {
     });
     let result = profile.apply(draft, Budget { work: 2, ..BUDGET }).unwrap();
     assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
-    assert_eq!(result.output.as_deref(), Some("ab"));
+    assert!(result.output.is_none() && result.output_context.is_none());
+    assert_eq!(result.refused_candidate.as_deref(), Some("ab"));
     assert!(!result.source_examined(SourceText::MastodonWarning));
     assert_eq!(
-        result.output_context,
+        result.refused_candidate_context,
         Some(OutputContext::MastodonStatus {
             warning: None,
             quote: true
@@ -1209,6 +1214,8 @@ fn a_refusal_only_returns_examined_side_fields() {
     assert!(!result.source_examined(SourceText::Input));
     assert!(result.output.is_none());
     assert!(result.output_context.is_none());
+    assert!(result.refused_candidate.is_none());
+    assert!(result.refused_candidate_context.is_none());
 }
 
 #[test]
@@ -1226,7 +1233,7 @@ fn zulip_preflights_truncation_and_reports_character_ranges_in_the_original() {
         result.exceeded_limits.first().unwrap().last_boundary,
         40_001
     );
-    assert_eq!(result.output.as_deref(), Some(draft.as_str()));
+    assert_eq!(result.refused_candidate.as_deref(), Some(draft.as_str()));
     let result = message.apply("\n😀\0 ", BUDGET).unwrap();
     assert_eq!(result.refusal_source, Some(5..6));
     assert!(matches!(

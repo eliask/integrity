@@ -122,7 +122,7 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
             }),
         );
         assert_eq!(result.repair_conflict_sources, sources);
-        assert!(result.output.is_none());
+        assert!(result.refused_candidate.is_none());
     }
 }
 
@@ -156,7 +156,13 @@ fn repaired_candidate_counts_are_optional_when_only_bytes_decide() {
     ] {
         let result = profile.apply("a\u{200B}", budget).unwrap();
         assert_eq!(result.verdict, verdict);
-        assert_eq!(result.output.as_deref(), Some("a"));
+        let (output, refused) = if verdict == Verdict::Pass {
+            (Some("a"), None)
+        } else {
+            (None, Some("a"))
+        };
+        assert_eq!(result.output.as_deref(), output);
+        assert_eq!(result.refused_candidate.as_deref(), refused);
         assert!(result.counts.is_none());
         assert!(result.findings_complete());
         if verdict == Verdict::Refuse(Refusal::Limits) {
@@ -217,7 +223,8 @@ fn repeated_spaces_reports_the_run_after_folding_spaces() {
             Kind::RepeatedSpaces
         )
     );
-    assert_eq!(result.output.as_deref(), Some("a   b"));
+    assert!(result.output.is_none());
+    assert_eq!(result.refused_candidate.as_deref(), Some("a   b"));
 }
 
 #[test]
@@ -230,9 +237,10 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
 
     let repaired = check.repair(Rule::PasteDebris).build().unwrap();
     let label = Profile::field("label@1", text_policy::Pack::Latin).unwrap();
-    for (profile, output) in [(repaired, Some("a  b")), (label, None)] {
+    for (profile, candidate) in [(repaired, Some("a  b")), (label, None)] {
         let result = profile.apply(input, BUDGET).unwrap();
-        assert_eq!(result.output.as_deref(), output);
+        assert!(result.output.is_none());
+        assert_eq!(result.refused_candidate.as_deref(), candidate);
         assert_eq!(
             result.repairs,
             [Repair {
@@ -685,7 +693,7 @@ fn styled_alphanumerics_are_checked_after_emoji_removal() {
     assert_eq!(result.output.as_deref(), Some(""));
 
     let result = profile.apply("Ⓜ\u{FE0F}𝐀", BUDGET).unwrap();
-    assert_eq!(result.output.as_deref(), Some("𝐀"));
+    assert_eq!(result.refused_candidate.as_deref(), Some("𝐀"));
     assert_eq!(
         refusal_report(&result),
         check_refusal(
@@ -711,7 +719,7 @@ fn the_guard_maps_a_refusal_after_emoji_removal_and_before_nfc() {
         .apply("Ⓜ\u{FE0F}e\u{0301}𝐀", BUDGET)
         .unwrap();
 
-    assert!(result.output.is_none());
+    assert!(result.refused_candidate.is_none());
     assert!(
         !result
             .repairs
@@ -860,7 +868,7 @@ fn unicode_checks_follow_table_precedence_and_check_changed_context() {
         .apply("é\r\n😀a\u{200C}b\u{0085}\u{E000}", budget)
         .unwrap();
     assert_eq!(
-        result.output.as_deref(),
+        result.refused_candidate.as_deref(),
         Some("é\na\u{200C}b\u{0085}\u{E000}")
     );
     assert_eq!(
@@ -887,7 +895,7 @@ fn unicode_checks_follow_table_precedence_and_check_changed_context() {
         })
     );
     assert_eq!(result.repair_conflict_sources, vec![0..1, 5..6]);
-    assert!(result.output.is_none());
+    assert!(result.refused_candidate.is_none());
 
     let profile = Profile::builder()
         .reject(Rule::StyledAlphanumerics)
@@ -947,7 +955,11 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
             refusal_report(&result),
             check_refusal(rule, source, scalar_kind('\u{200D}'))
         );
-        assert_eq!(result.output.as_deref(), created.then_some(normalized));
+        assert!(result.output.is_none());
+        assert_eq!(
+            result.refused_candidate.as_deref(),
+            created.then_some(normalized)
+        );
         assert_eq!(result.repairs.is_empty(), !created);
     }
 
@@ -1105,7 +1117,7 @@ fn findings_after_crlf_repair_keep_original_coordinates() {
         .unwrap()
         .apply(input, BUDGET)
         .unwrap();
-    assert_eq!(result.output.as_deref(), Some("a\nb  c"));
+    assert_eq!(result.refused_candidate.as_deref(), Some("a\nb  c"));
     assert_eq!(
         result.repairs,
         [Repair {
@@ -1148,7 +1160,7 @@ fn independent_checks_refuse_before_editing_and_dependent_checks_see_output() {
         })
     );
     assert_eq!(result.refusal_source, Some(0..1));
-    assert!(result.output.is_none());
+    assert!(result.refused_candidate.is_none());
     assert!(result.repairs.is_empty());
 
     let profile = Profile::builder()
@@ -1173,7 +1185,7 @@ fn independent_checks_refuse_before_editing_and_dependent_checks_see_output() {
         })
     );
     assert_eq!(result.refusal_source, Some(finding.source.clone()));
-    assert_eq!(result.output.as_deref(), Some("x\u{2126}"));
+    assert_eq!(result.refused_candidate.as_deref(), Some("x\u{2126}"));
     assert!(result.scan.findings.contains(&finding));
 
     let profile = Profile::builder()
@@ -1234,7 +1246,11 @@ fn guard_refusal_decides_at_exact_work_with_or_without_nfc() {
             let mut buffer = String::from("scratch");
             let result = profile.apply_to("\r\0", &mut buffer, budget).unwrap();
             assert_eq!(refusal_report(&result), expected);
-            assert_eq!(result.output.as_deref(), (!nfc).then_some("\n\0"));
+            assert!(result.output.is_none());
+            assert_eq!(
+                result.refused_candidate.as_deref(),
+                (!nfc).then_some("\n\0")
+            );
             let short = profile
                 .apply(
                     "\r\0",
@@ -1277,7 +1293,7 @@ fn guard_refusal_precedes_the_output_cap_with_or_without_nfc() {
         };
         let result = profile.apply("\0", budget).unwrap();
         assert_eq!(refusal_report(&result), expected);
-        assert!(result.output.is_none());
+        assert!(result.refused_candidate.is_none());
         assert!(result.counts.is_none());
 
         let result = profile.apply("a", budget).unwrap();
@@ -1289,7 +1305,7 @@ fn guard_refusal_precedes_the_output_cap_with_or_without_nfc() {
 #[test]
 fn check_refusals_describe_the_candidate_after_successful_repairs() {
     let assert_refusal =
-        |builder: text_policy::ProfileBuilder, draft, output, rule, source, kind| {
+        |builder: text_policy::ProfileBuilder, draft, candidate, rule, source, kind| {
             let result = builder
                 .build()
                 .unwrap()
@@ -1301,7 +1317,8 @@ fn check_refusals_describe_the_candidate_after_successful_repairs() {
                     },
                 )
                 .unwrap();
-            assert_eq!(result.output.as_deref(), output);
+            assert!(result.output.is_none());
+            assert_eq!(result.refused_candidate.as_deref(), candidate);
             assert_eq!(result.refusal_source, Some(source));
             assert_eq!(
                 result.verdict,
@@ -1363,7 +1380,7 @@ fn deletion_conflicts_decide_before_rejected_rules() {
                 })
             );
             assert_eq!(result.repair_conflict_sources, sources);
-            assert!(result.output.is_none());
+            assert!(result.refused_candidate.is_none());
         }
     }
 }
@@ -1410,7 +1427,7 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
     let result = profile.apply("a\r\n😀e\u{0301}", BUDGET).unwrap();
     assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
     assert_eq!(result.unicode_version, UNICODE_VERSION);
-    assert_eq!(result.output.as_deref(), Some("a\n😀e\u{0301}"));
+    assert_eq!(result.refused_candidate.as_deref(), Some("a\n😀e\u{0301}"));
     let counts = result.counts.unwrap();
     assert_eq!(
         (

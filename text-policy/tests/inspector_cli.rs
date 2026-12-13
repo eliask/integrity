@@ -202,9 +202,10 @@ fn refused_multiline_candidate_reports_counts_when_work_allows() {
         "repeated-spaces@1 matched repeated spaces"
     );
     assert_eq!(
-        report.field("output").text(),
+        report.field("refused_candidate").text(),
         "First line\\u{000A}\\u{3000}Indented paragraph \\u{3000}with a mixed run\\u{000A}Last line"
     );
+    assert!(report.get("output").is_none());
     let counts = report.field("output_counts");
     assert_eq!(counts.field("bytes").num(), 62);
     for unit in ["scalars", "utf16_units", "graphemes"] {
@@ -218,7 +219,9 @@ fn refused_multiline_candidate_reports_counts_when_work_allows() {
     assert_eq!(short.status.code(), Some(1));
     let headline = std::str::from_utf8(&short.stdout).unwrap();
     assert!(headline.contains("repeated-spaces@1 matched repeated spaces at source bytes 34..38"));
-    assert!(headline.contains("62 output bytes | scalar, UTF-16 and grapheme counts unavailable"));
+    assert!(
+        headline.contains("62 candidate bytes | scalar, UTF-16 and grapheme counts unavailable")
+    );
 }
 
 #[test]
@@ -312,7 +315,7 @@ fn escaped_json_recovers_source_and_uses_original_ranges() {
     let output = pipe(&["--json", "--detail", "-"], source);
     assert_eq!(output.status.code(), Some(1));
     let json = Json::parse(&output.stdout);
-    assert_eq!(json.field("schema_version").num(), 3);
+    assert_eq!(json.field("schema_version").num(), 4);
     assert_eq!(json.field("status").text(), "invalid_utf8");
     assert_eq!(json.field("scanned").span(), 0..source.len());
     assert_eq!(
@@ -492,7 +495,7 @@ fn incomplete_json_omits_detailed_source_for_every_report_operation() {
             assert_eq!(output.status.code(), Some(3), "{args:?}");
             assert!(output.stderr.is_empty(), "{args:?}");
             let json = Json::parse(&output.stdout);
-            assert_eq!(json.field("schema_version").num(), 3);
+            assert_eq!(json.field("schema_version").num(), 4);
             assert_eq!(json.field("operation").text(), operation);
             assert_eq!(json.field("status").text(), "incomplete");
             assert_eq!(json.field("limit").text(), limit);
@@ -1163,7 +1166,8 @@ fn profile_refusal_describes_the_edited_line_or_explains_the_edit_conflict() {
     );
     assert_eq!(line.status.code(), Some(1));
     let report = Json::parse(&line.stdout);
-    assert_eq!(report.field("output").text(), "\\u{000D}x");
+    assert_eq!(report.field("refused_candidate").text(), "\\u{000D}x");
+    assert!(report.get("output").is_none());
     assert_eq!(
         report.field("reason").text(),
         "cr@1 matched CARRIAGE RETURN (CR) (U+000D)"
@@ -1237,7 +1241,7 @@ fn the_cli_requires_one_current_operation() {
 }
 
 #[test]
-fn schema_two_reports_preset_and_custom_actions_with_original_ranges() {
+fn json_reports_preset_and_custom_actions_with_original_ranges() {
     let input = "Cafe\u{301}\u{202E}".as_bytes();
     let text = pipe(&["--dest", "x", "--reject", "bidi-controls@1"], input);
     assert_eq!(text.status.code(), Some(1));
@@ -1257,7 +1261,7 @@ fn schema_two_reports_preset_and_custom_actions_with_original_ranges() {
     let refused = pipe(&args, input);
     assert_eq!(refused.status.code(), Some(1));
     let report = Json::parse(&refused.stdout);
-    assert_eq!(report.field("schema_version").num(), 3);
+    assert_eq!(report.field("schema_version").num(), 4);
     assert_eq!(report.field("preset").text(), "x-post@2026-12");
     let [reject, repair] = report.field("rules").list() else {
         panic!("expected both selected rules");
@@ -1366,6 +1370,17 @@ fn mastodon_warning_reports_its_own_findings_and_repaired_output() {
     };
     assert_eq!(edit.field("text").text(), "mastodon_warning");
     assert_eq!(edit.field("source").span(), 3..6);
+    let refused = pipe(
+        &[&repair[..], &["--json", "--detail", "--limit", "bytes=3"]].concat(),
+        b"Body",
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    let report = Json::parse(&refused.stdout);
+    assert_eq!(
+        report.field("refused_candidate_warning").text(),
+        r"Caf\u{00E9}"
+    );
+    assert!(report.get("warning_output").is_none());
     let output = pipe(&[&repair[..], &["--write"]].concat(), b"Body");
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
@@ -1686,7 +1701,7 @@ fn youtube_tag_limit_reports_the_fitting_count_and_byte_offset() {
     assert!(
         String::from_utf8(output.stdout)
             .unwrap()
-            .contains("A fitting prefix contains 6 tags and ends at output byte offset 501.")
+            .contains("A fitting prefix contains 6 tags and ends at candidate byte offset 501.")
     );
 }
 
@@ -1829,7 +1844,7 @@ fn interrupted_warning_check_omits_the_warning_source() {
     assert!(report.get("source").is_none());
     assert_eq!(report.field("detail_unavailable"), &Json::Bool(true));
     assert!(report.get("warning_source").is_none());
-    assert!(report.get("warning_output").is_none());
+    assert!(report.get("refused_candidate_warning").is_none());
 }
 
 #[test]
@@ -1856,7 +1871,7 @@ fn detail_omits_unexamined_fields_after_a_refusal() {
     assert!(report.get("source").is_none());
     assert_eq!(report.field("detail_unavailable"), &Json::Bool(true));
     assert!(report.get("warning_source").is_none());
-    assert!(report.get("warning_output").is_none());
+    assert!(report.get("refused_candidate_warning").is_none());
 
     let output = pipe(
         &[
@@ -1874,8 +1889,8 @@ fn detail_omits_unexamined_fields_after_a_refusal() {
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert!(report.get("source").is_none());
-    assert!(report.get("output").is_none());
-    assert!(report.get("output_tag_ranges").is_none());
+    assert!(report.get("refused_candidate").is_none());
+    assert!(report.get("refused_candidate_tag_ranges").is_none());
     assert_eq!(report.field("detail_unavailable"), &Json::Bool(true));
 }
 
@@ -1967,18 +1982,22 @@ fn repaired_discourse_prefix_uses_the_output_coordinates() {
     let output = pipe(&args, input);
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("A fitting prefix ends at output byte offset 6."));
+    assert!(text.contains("A fitting prefix ends at candidate byte offset 6."));
     let output = pipe(&[&args[..], &["--json"]].concat(), input);
     let report = Json::parse(&output.stdout);
     let [limit] = report.field("exceeded_limits").list() else {
         panic!("expected one byte limit");
     };
     assert_eq!(limit.field("last_boundary").num(), 6);
-    assert_eq!(report.field("output").text(), r"\u{0915}\u{093C}a");
+    assert_eq!(
+        report.field("refused_candidate").text(),
+        r"\u{0915}\u{093C}a"
+    );
+    assert!(report.get("output").is_none());
 }
 
 #[test]
-fn repaired_youtube_cutoff_requires_returned_output() {
+fn repaired_youtube_cutoff_requires_returned_candidate() {
     let args = [
         "--dest",
         "youtube-tags",
@@ -1996,14 +2015,24 @@ fn repaired_youtube_cutoff_requires_returned_output() {
         panic!("expected one byte limit");
     };
     assert_eq!(limit.field("last_boundary").num(), 5);
-    assert_eq!(report.field("output").text(), r"Caf\u{00E9}\u{000A}stars");
+    assert_eq!(
+        report.field("refused_candidate").text(),
+        r"Caf\u{00E9}\u{000A}stars"
+    );
+    assert!(report.get("output").is_none());
+    assert!(report.get("output_tag_ranges").is_none());
+    let [first, second] = report.field("refused_candidate_tag_ranges").list() else {
+        panic!("expected two tag ranges");
+    };
+    assert_eq!(first.span(), 0..5);
+    assert_eq!(second.span(), 6..11);
 
     let args = [&args[..], &["--work", "66"]].concat();
     let output = pipe(&args, input);
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("Fitting prefix unavailable because no output was returned."));
-    assert!(!text.contains("output byte offset"));
+    assert!(text.contains("Fitting prefix unavailable because no candidate text was returned."));
+    assert!(!text.contains("candidate byte offset"));
     let output = pipe(&[&args[..], &["--json"]].concat(), input);
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
@@ -2015,5 +2044,5 @@ fn repaired_youtube_cutoff_requires_returned_output() {
         limit.field("fitting_boundary_unavailable"),
         &Json::Bool(true)
     );
-    assert!(report.get("output").is_none());
+    assert!(report.get("refused_candidate").is_none());
 }

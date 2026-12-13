@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use text_policy::{
     Budget, BuildError, Class, Classes, Completeness, Context, Error, Kind, OutputContext, Pack,
-    PackSet, Profile, ProfileInput, ProfileResult, Resource, Rule, Unit, Utf8, Verdict,
+    PackSet, Profile, ProfileInput, Resource, Rule, Unit, Utf8, Verdict,
 };
 
 #[path = "inspector/hn.rs"]
@@ -465,8 +465,8 @@ fn output_error(error: io::Error) -> (u8, String) {
     (2, format!("cannot write output ({error})"))
 }
 
-fn repaired_warning<'a>(result: &'a ProfileResult<'_>) -> Option<&'a str> {
-    match &result.output_context {
+fn repaired_warning<'a>(context: Option<&'a OutputContext<'_>>) -> Option<&'a str> {
+    match context {
         Some(OutputContext::MastodonStatus {
             warning: Some(Cow::Owned(warning)),
             ..
@@ -556,7 +556,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                     .output
                     .as_deref()
                     .ok_or_else(|| library_error(Error::Internal))?;
-                if repaired_warning(&result).is_some() {
+                if repaired_warning(result.output_context.as_ref()).is_some() {
                     return Err((
                         2,
                         "--write cannot return a repaired content warning. Use --detail.".into(),

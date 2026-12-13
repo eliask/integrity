@@ -131,7 +131,7 @@ pub struct LimitExceeded {
     pub length: Length,
     pub max: usize,
     pub over_by: usize,
-    /// Exclusive byte offset of a fitting prefix in the output, or zero
+    /// Exclusive byte offset of a fitting prefix in the refused candidate, or zero
     /// when no prefix is reported. Use `ProfileResult::fitting_boundary`.
     pub last_boundary: usize,
 }
@@ -413,7 +413,7 @@ pub struct Repair {
     pub source: Range<usize>,
 }
 
-/// Side fields and ranges to use alongside the candidate output.
+/// Side fields and ranges for accepted output or a refused candidate.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum OutputContext<'a> {
@@ -422,7 +422,7 @@ pub enum OutputContext<'a> {
         warning: Option<Cow<'a, str>>,
         quote: bool,
     },
-    /// Tag text ranges in `output`. LF separators are outside these ranges.
+    /// Tag text ranges in the accompanying text. LF separators are outside these ranges.
     YouTubeTagRanges(Cow<'a, [Range<usize>]>),
 }
 
@@ -435,10 +435,14 @@ pub struct ProfileResult<'a> {
     pub refusal_source: Option<Range<usize>>,
     /// Original byte ranges involved in a repair conflict, when mapping finished.
     pub repair_conflict_sources: Vec<Range<usize>>,
-    /// Candidate text, including a candidate refused after editing or counting.
-    /// Submit only on `Verdict::Pass`.
+    /// Text accepted by the profile. Present only on `Verdict::Pass`.
     pub output: Option<Cow<'a, str>>,
+    /// Side fields and ranges for accepted output. Present only on `Verdict::Pass`.
     pub output_context: Option<OutputContext<'a>>,
+    /// Examined candidate text from a refusal, when available. For diagnostics only.
+    pub refused_candidate: Option<Cow<'a, str>>,
+    /// Side fields and ranges from a refusal, when available. For diagnostics only.
+    pub refused_candidate_context: Option<OutputContext<'a>>,
     pub counts: Option<Counts>,
     pub scan: Scan,
     pub repairs: Vec<Repair>,
@@ -467,13 +471,13 @@ enum Boundary {
     Unavailable,
 }
 
-impl ProfileResult<'_> {
+impl<'a> ProfileResult<'a> {
     /// Work units left after applying the profile, available for processing the result.
     pub fn work_remaining(&self) -> usize {
         self.work_remaining
     }
 
-    /// Exclusive output byte offset for one of this result's exceeded limits.
+    /// Exclusive byte offset in the refused candidate for one of this result's exceeded limits.
     pub fn fitting_boundary(&self, limit: &LimitExceeded) -> Option<usize> {
         (self.boundary_status(limit) == Boundary::Fits).then_some(limit.last_boundary)
     }
@@ -580,6 +584,14 @@ impl ProfileResult<'_> {
     /// Returns `None` if YouTube tag checking did not finish.
     pub fn youtube_tags_preserve_lf_boundaries(&self) -> Option<bool> {
         self.youtube_tags_preserve_lf_boundaries
+    }
+
+    fn set_candidate(&mut self, candidate: Option<Cow<'a, str>>) {
+        match self.verdict {
+            Verdict::Pass => self.output = candidate,
+            Verdict::Refuse(_) => self.refused_candidate = candidate,
+            Verdict::InvalidUtf8 | Verdict::Incomplete(_) => {}
+        }
     }
 }
 
@@ -939,11 +951,7 @@ impl Profile {
             &mut Work::new(budget.work),
             count_passing_output,
         )?;
-        result.output = match candidate {
-            Candidate::None => None,
-            Candidate::Unchanged(text) => Some(Cow::Borrowed(text)),
-            Candidate::Changed => Some(Cow::Owned(output)),
-        };
+        result.set_candidate(candidate.take_side(&mut output));
         Ok(result)
     }
 
@@ -962,11 +970,7 @@ impl Profile {
             &mut Work::new(budget.work),
             true,
         )?;
-        result.output = match candidate {
-            Candidate::None => None,
-            Candidate::Unchanged(text) => Some(Cow::Borrowed(text)),
-            Candidate::Changed => Some(Cow::Borrowed(output)),
-        };
+        result.set_candidate(candidate.text(output).map(Cow::Borrowed));
         Ok(result)
     }
 
@@ -1033,6 +1037,8 @@ impl Profile {
             repair_conflict_sources: Vec::new(),
             output: None,
             output_context: None,
+            refused_candidate: None,
+            refused_candidate_context: None,
             counts: None,
             scan: source,
             repairs: Vec::new(),
@@ -1138,7 +1144,6 @@ impl Profile {
         }
         result.finish_boundaries(candidate.text(output), draft.as_ref(), work)?;
         if let Some(draft) = draft
-            && !matches!(result.verdict, Verdict::Incomplete(_))
             && draft
                 .status()
                 .0
@@ -1146,7 +1151,11 @@ impl Profile {
                     warning.len() <= budget.output_bytes
                 })
         {
-            result.output_context = draft.context;
+            match result.verdict {
+                Verdict::Pass => result.output_context = draft.context,
+                Verdict::Refuse(_) => result.refused_candidate_context = draft.context,
+                Verdict::InvalidUtf8 | Verdict::Incomplete(_) => {}
+            }
         }
         findings.finish(&mut result.scan);
         result.work_remaining = work.remaining;

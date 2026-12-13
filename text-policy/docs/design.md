@@ -1,6 +1,6 @@
 # Apply a text profile and read its result
 
-Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, apply it to the draft, and submit `result.output` only on `Verdict::Pass`. [Rust quick start](../README.md#use-it-in-rust) · [Field profiles and rules](policies.md)
+Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile` and apply it to the draft. [Rust quick start](../README.md#use-it-in-rust) · [Field profiles and rules](policies.md)
 
 ```rust
 use text_policy::{Profile, Rule, Unit};
@@ -19,9 +19,9 @@ Use `Profile::field("prose@1", Pack::Latin)` to resolve a frozen field with a wr
 
 ## Use the output
 
-`output` borrows the draft when the spelling stays the same and owns the repaired text otherwise. Use `apply_to(draft, &mut buffer, budget)` in a loop to reuse a `String` for changed output. Read the returned `output` in either case. The buffer is scratch space and can contain partial text after exhaustion. NFC can expand a spelling, for example U+0958 grows from three UTF-8 bytes to six. [`apply_to` in profile.rs](../src/profile.rs) · [Canonical normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
+`output` is present on a pass. It borrows the draft when the spelling stays the same and owns the repaired text otherwise. Use `apply_to(draft, &mut buffer, budget)` in a loop to reuse a `String` for changed output. Read the returned `output` in either case. The buffer is scratch space and can contain partial text after exhaustion. NFC can expand a spelling, for example U+0958 grows from three UTF-8 bytes to six. [`apply_to` in profile.rs](../src/profile.rs) · [Canonical normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
-A refusal during the final checks or counting can include the examined candidate for review. A rule refusal gives the deciding rule, match kind and field even with a findings cap of zero. Read `result.refusal_source` for the original byte range. It can be `None` if the work budget runs out while finding the full match range or mapping it to the original bytes. `scan.counts` describes the input and `counts` describes `output`.
+A refusal during the final checks or counting can include `refused_candidate` and `refused_candidate_context` for diagnostics. A rule refusal gives the deciding rule, match kind and field even with a findings cap of zero. Read `result.refusal_source` for the original byte range. It can be `None` if the work budget runs out while finding the full match range or mapping it to the original bytes. `scan.counts` describes the input and `counts` describes the candidate.
 
 ## Locate a finding
 
@@ -42,7 +42,7 @@ The example in the table is the woman scientist emoji: WOMAN (U+1F469) and MICRO
 | `Utf16Units` | 16-bit pieces of a UTF-16 encoding | 5 |
 | `Graphemes` | Extended grapheme clusters, such as a base letter plus its accents | 1 |
 
-A limit failure reports the maximum, the amount over and, when available, the end byte of a fitting prefix in the returned output. The prefix fits that limit and ends at an allowed boundary at or before the point where counting the full draft first exceeds the limit. Check the prefix again before submission.
+A limit failure reports the maximum, the amount over and, when available, the end byte of a fitting prefix in `refused_candidate`. The prefix fits that limit and ends at an allowed boundary at or before the point where counting the full draft first exceeds the limit. Check the prefix again before submission.
 
 Use `result.fitting_boundary(limit)` to read the offset and `result.fitting_boundary_unavailable(limit)` to tell whether the offset was unavailable. If the count stops after crossing a limit, `result.unavailable_limit_count()` gives the unit and maximum. Cuts end at a grapheme boundary in the returned text when the unit counts graphemes and at a Unicode scalar boundary otherwise. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 

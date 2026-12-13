@@ -5,12 +5,10 @@ Check that the exact post text fits both **300 extended grapheme clusters and 3,
 Apply `bluesky-post@2026-12` to the exact `app.bsky.feed.post.text` you will submit. The preset preserves the supplied spelling.
 
 ```rust
-use text_policy::{Profile, Verdict};
+use text_policy::Profile;
 
 let post = Profile::named("bluesky-post@2026-12")?.apply(draft, budget)?;
-if post.verdict == Verdict::Pass
-    && let Some(text) = post.output.as_deref().filter(|text| !text.is_empty())
-{
+if let Some(text) = post.output.as_deref().filter(|text| !text.is_empty()) {
     // Use text in a text-only post.
 }
 ```

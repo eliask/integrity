@@ -1,4 +1,4 @@
-use text_policy::{Budget, Profile, Rule, Unit, Verdict};
+use text_policy::{Budget, Profile, Rule, Unit};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let budget = Budget {
@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .limit(Unit::Graphemes, 280)
         .build()?;
     let result = profile.apply("Cafe\u{301} at noon", budget)?;
-    if let (Verdict::Pass, Some(text)) = (result.verdict, result.output) {
+    if let Some(text) = result.output {
         println!("{text}");
     }
     Ok(())

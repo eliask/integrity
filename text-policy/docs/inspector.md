@@ -58,7 +58,7 @@ Add `--json` to write one report object. For raw profile output, use `--write` b
 
 Check the exit code and standard output before parsing. If the report exceeds `--output-bytes`, the inspector keeps the exit code and emits a shorter object with the schema version, operation, status and any exhausted limit. It tries to include the reason, the deciding field and its spans, then any notices about incomplete findings or unavailable detail and limit information. A short rule refusal gives the rule ID in `reason` and can give `spans: null` if only the field fits. A comparison keeps the differing offset when it fits. If even the status object exceeds the cap, read the status on standard error.
 
-Each object has `schema_version` set to `3`, an `operation` such as `inspect`, `profile`, `prose@1`, `x-post@2026-12`, `hn/title` or `compare`, and a `status`. Use `operation` to identify the report and `status` to decide which fields to read. [Preset IDs](destinations.md#preset-ids)
+Each object has `schema_version` set to `4`, an `operation` such as `inspect`, `profile`, `prose@1`, `x-post@2026-12`, `hn/title` or `compare`, and a `status`. Use `operation` to identify the report and `status` to decide which fields to read. [Preset IDs](destinations.md#preset-ids)
 
 - `incomplete` gives `limit` as `input_bytes`, `work` or `output_bytes`. Inspection, profile and destination reports keep available findings and their `scanned` range, which is empty if no bytes were examined. A comparison gives the `before` and `after` paths. Detailed source strings require a completed operation.
 - `pass`, `invalid_utf8`, `refused`, `attention`, `unknown` and `different` give the operation's decision. `different` gives `first_difference`, the zero-based byte offset. With `--detail`, inspection, profile and destination reports can include `source` for the scanned range, and comparisons can include `before_source` and `after_source`. The report gives `detail_unavailable: true` if the requested text was unexamined or the remaining work could not cover rendering it.
@@ -71,7 +71,7 @@ The `rules` array lists each selected `id` and its `action` (`reject` or `repair
 
 Preset reports include the dated `preset` ID and its `destination_assurance`. X, Mastodon, Zulip, Telegram and YouTube tag reports include a `destination_length` with its unit and count when the preset completes a separate measurement. The X count uses unit `x-weighted`. The main candidate's `output_counts` is `null` until candidate counting completes. [Platform presets](destinations.md)
 
-With `--detail`, changed candidates appear as escaped `output` or `warning_output` strings. A warning appears as `warning_source` when its check completes. The inspector shows the YouTube tag list source once all its tags have been examined. For repaired YouTube tags, `output_tag_ranges` gives each tag's half-open byte range in the underlying output before escaping, including any empty tags.
+With `--detail`, changed text on a pass appears as escaped `output` or `warning_output` strings. For repaired YouTube tags, `output_tag_ranges` gives each tag's half-open byte range in the underlying output before escaping, including any empty tags. On a refusal, available diagnostics for changed text use `refused_candidate`, `refused_candidate_warning` and `refused_candidate_tag_ranges`. A warning appears as `warning_source` when its check completes. The inspector shows the YouTube tag list source once all its tags have been examined.
 
 ## Budgets
 

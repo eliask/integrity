@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use super::*;
@@ -509,6 +510,88 @@ fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
             );
         }
     }
+}
+
+#[test]
+fn pack_membership_matches_snapshots() {
+    let fixtures = [
+        include_str!("../../../tests/fixtures/latin@1.txt"),
+        include_str!("../../../tests/fixtures/greek-limited@1.txt"),
+        include_str!("../../../tests/fixtures/cyrillic-limited@1.txt"),
+        include_str!("../../../tests/fixtures/cjk-limited@1.txt"),
+    ];
+    let mut delta = String::new();
+    for (pack, expected) in PACKS.into_iter().zip(fixtures) {
+        let actual = membership_snapshot(pack);
+        if actual != expected {
+            let actual_entries = snapshot_entries(&actual);
+            let expected_entries = snapshot_entries(expected);
+            writeln!(delta, "{} membership snapshot differs", pack.id()).unwrap();
+            let start = delta.len();
+            for entry in actual_entries.difference(&expected_entries) {
+                writeln!(delta, "+ {entry}").unwrap();
+            }
+            for entry in expected_entries.difference(&actual_entries) {
+                writeln!(delta, "- {entry}").unwrap();
+            }
+            if delta.len() == start {
+                delta.push_str(
+                    "Membership is unchanged. Check the header, order and range formatting.\n",
+                );
+            }
+        }
+    }
+    assert!(delta.is_empty(), "{delta}");
+}
+
+fn membership_snapshot(pack: Pack) -> String {
+    let mut snapshot = format!(
+        "# {} membership only\n\
+         # Scalar ranges include shared punctuation. Context checks for U+3000 and\n\
+         # algorithmic Hangul composition are covered by separate tests.\n\
+         # Marked spellings include NFD and other admitted forms.\n",
+        pack.id()
+    );
+    let mut scalars = (0..=0x10FFFF)
+        .filter_map(char::from_u32)
+        .filter(|&ch| pack.contains(ch))
+        .map(u32::from)
+        .peekable();
+    while let Some(first) = scalars.next() {
+        let mut last = first;
+        while let Some(next) = scalars.next_if_eq(&(last + 1)) {
+            last = next;
+        }
+        write!(snapshot, "U+{first:04X}").unwrap();
+        if last != first {
+            write!(snapshot, "..U+{last:04X}").unwrap();
+        }
+        snapshot.push('\n');
+    }
+    snapshot.push_str("\n# Marked spellings\n");
+    for spelling in pack.marked_spellings() {
+        for (i, ch) in spelling.chars().enumerate() {
+            if i != 0 {
+                snapshot.push(' ');
+            }
+            write!(snapshot, "U+{:04X}", u32::from(ch)).unwrap();
+        }
+        snapshot.push('\n');
+    }
+    snapshot
+}
+
+fn snapshot_entries(snapshot: &str) -> BTreeSet<String> {
+    let mut entries = BTreeSet::new();
+    let scalar = |code: &str| u32::from_str_radix(code.strip_prefix("U+").unwrap(), 16).unwrap();
+    for line in snapshot.lines().filter(|line| line.starts_with("U+")) {
+        if let Some((first, last)) = line.split_once("..") {
+            entries.extend((scalar(first)..=scalar(last)).map(|ch| format!("U+{ch:04X}")));
+        } else {
+            entries.insert(line.to_owned());
+        }
+    }
+    entries
 }
 
 #[test]

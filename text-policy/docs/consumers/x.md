@@ -2,19 +2,18 @@
 
 Check a standard post against the **280 weighted-character** limit. [X character counting](https://docs.x.com/fundamentals/counting-characters)
 
-Apply `x-post@2026-12` to a standard post draft and submit the returned text on `Pass`. The preset repairs `non-nfc@1` to Unicode Normalization Form C (NFC) and checks the limit using twitter-text 3.1.0 with its v3 configuration. [v3 configuration](https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/config/v3.json)
+Apply `x-post@2026-12` to a standard post draft. The preset repairs `non-nfc@1` to Unicode Normalization Form C (NFC) and checks the limit using twitter-text 3.1.0 with its v3 configuration. [v3 configuration](https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/config/v3.json)
 
 ```rust
-use text_policy::{Profile, Verdict};
+use text_policy::Profile;
 
 let post = Profile::named("x-post@2026-12")?.apply(draft, budget)?;
-if post.verdict == Verdict::Pass {
-    let text = post.output.as_deref().expect("passing profile has output");
+if let Some(text) = post.output.as_deref() {
     // Submit text as the post body.
 }
 ```
 
-Use `--dest x` in the inspector to follow the latest preset. Add `--reject bidi-controls@1` if you also want to refuse direction controls. For a post that is too long, the inspector can report a fitting prefix ending at a counted boundary in the output. Check that prefix again before posting. [Inspector commands](../inspector.md#choose-an-operation) · [Rust budgets and results](../design.md)
+Use `--dest x` in the inspector to follow the latest preset. Add `--reject bidi-controls@1` if you also want to refuse direction controls. For a post that is too long, the inspector can report where a fitting prefix ends in the refused candidate. Check that prefix again before posting. [Inspector commands](../inspector.md#choose-an-operation) · [Rust budgets and results](../design.md)
 
 ## Read the weighted length
 

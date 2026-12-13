@@ -30,7 +30,7 @@ Submit `snippet.tags[]` as an array of strings and count against 500 characters.
 In Rust, concatenate the entries and pass their UTF-8 byte ranges to preserve line breaks within a tag. Added rules run on each tag separately. On a pass, use the returned ranges in `result.output` to recover the tag array, such as `["Café", "stars"]` after NFC repair.
 
 ```rust
-use text_policy::{Context, OutputContext, Profile, ProfileInput, Rule, Verdict};
+use text_policy::{Context, OutputContext, Profile, ProfileInput, Rule};
 
 let original = ["Cafe\u{301}", "stars"];
 let text = original.concat();
@@ -41,9 +41,8 @@ let profile = Profile::named("youtube-tags@2026-12")?
     .repair(Rule::NonNfc)
     .build()?;
 let result = profile.apply(draft, budget)?;
-if result.verdict == Verdict::Pass
-    && let (Some(output), Some(OutputContext::YouTubeTagRanges(ranges))) =
-        (&result.output, &result.output_context)
+if let (Some(output), Some(OutputContext::YouTubeTagRanges(ranges))) =
+    (&result.output, &result.output_context)
 {
     let tags: Vec<_> = ranges.iter().map(|range| &output[range.clone()]).collect();
     // Send tags as snippet.tags.
@@ -52,6 +51,6 @@ if result.verdict == Verdict::Pass
 
 In the inspector, use `--dest youtube-tags` with one tag per LF-delimited line. The final LF is optional. Supply empty input for an empty list.
 
-If the tag list exceeds the limit, use `result.fitting_tags(limit)` for the `Length::YouTubeTags` entry in `result.exceeded_limits` when output is available. Keep that many tags from the start of the returned list and apply the profile again to check for duplicates or other discarded tags. Tag repairs preserve the order and number of entries, including empty tags. Submit the returned prefix if it passes.
+If the tag list exceeds the limit, use `result.fitting_tags(limit)` for the `Length::YouTubeTags` entry in `result.exceeded_limits`. When available, use `refused_candidate` and `refused_candidate_context` to recover that many tags from the start of the list. Tag repairs preserve the order and number of entries, including empty tags. Apply the profile again to check the prefix for duplicates or other discarded tags and submit the accepted output.
 
 Within the total limit, YouTube silently discards entries over 100 characters, single-character ASCII or Latin-1 entries such as `a` or `é`, and duplicates. The count unit for non-ASCII text and the comparison used for duplicates are unspecified. Compare the returned tags with the submitted list if you need to verify retention. [Video fields](https://developers.google.com/youtube/data/reference/rest/v3/videos#resource:-video)

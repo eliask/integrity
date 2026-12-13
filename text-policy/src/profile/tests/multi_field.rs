@@ -797,19 +797,40 @@ fn compare(
         }
         Err(error) => panic!("unexpected error: {error:?}"),
     };
-    let warning_bytes = match &result.output_context {
+    let text = result
+        .output
+        .as_deref()
+        .or(result.refused_candidate.as_deref());
+    let context = result
+        .output_context
+        .as_ref()
+        .or(result.refused_candidate_context.as_ref());
+    let warning_bytes = match context {
         Some(OutputContext::MastodonStatus {
             warning: Some(warning),
             ..
         }) => warning.len(),
         _ => 0,
     };
-    assert!(warning_bytes + result.output.as_deref().map_or(0, str::len) <= budget.output_bytes);
-    if matches!(result.verdict, Verdict::Incomplete(_)) {
+    assert!(warning_bytes + text.map_or(0, str::len) <= budget.output_bytes);
+    if result.verdict == Verdict::Pass {
+        assert!(result.refused_candidate.is_none() && result.refused_candidate_context.is_none());
+    } else {
         assert!(
             result.output.is_none() && result.output_context.is_none(),
-            "incomplete result exposed candidate text or context for {draft:?} at {budget:?}"
+            "nonpassing result exposed accepted output for {draft:?} at {budget:?}"
         );
+    }
+    if matches!(
+        result.verdict,
+        Verdict::InvalidUtf8 | Verdict::Incomplete(_)
+    ) {
+        assert!(
+            text.is_none() && context.is_none(),
+            "result exposed candidate text or context for {draft:?} at {budget:?}"
+        );
+    }
+    if matches!(result.verdict, Verdict::Incomplete(_)) {
         return false;
     }
     let expected = expected.as_ref().unwrap_or_else(|error| {
@@ -827,18 +848,15 @@ fn compare(
             "{draft:?} at {budget:?}"
         );
     }
-    if result.verdict == Verdict::Pass || result.output.is_some() {
-        assert_eq!(
-            result.output.as_deref(),
-            expected.text.as_deref(),
-            "{draft:?} at {budget:?}"
-        );
+    if result.verdict == Verdict::Pass || text.is_some() {
+        assert_eq!(text, expected.text.as_deref(), "{draft:?} at {budget:?}");
     }
-    let tag_candidate = result.output.is_some()
-        && matches!(expected.context, Some(OutputContext::YouTubeTagRanges(_)));
-    if result.verdict == Verdict::Pass || result.output_context.is_some() || tag_candidate {
+    let tag_candidate =
+        text.is_some() && matches!(expected.context, Some(OutputContext::YouTubeTagRanges(_)));
+    if result.verdict == Verdict::Pass || context.is_some() || tag_candidate {
         assert_eq!(
-            result.output_context, expected.context,
+            context,
+            expected.context.as_ref(),
             "{draft:?} at {budget:?}"
         );
     }
@@ -1080,8 +1098,20 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
                 let left = profile.apply(absent, budget).unwrap();
                 let right = profile.apply(explicit, budget).unwrap();
                 assert_eq!(
-                    (left.verdict, left.output, left.output_context),
-                    (right.verdict, right.output, right.output_context),
+                    (
+                        left.verdict,
+                        left.output,
+                        left.output_context,
+                        left.refused_candidate,
+                        left.refused_candidate_context,
+                    ),
+                    (
+                        right.verdict,
+                        right.output,
+                        right.output_context,
+                        right.refused_candidate,
+                        right.refused_candidate_context,
+                    ),
                     "{id}, trial {trial}, {budget:?}",
                 );
             };
@@ -1329,7 +1359,7 @@ fn generated_cutoffs_follow_boundaries_in_the_returned_text() {
                     .iter()
                     .find(|limit| limit.length == Length::Unit(unit))
                     .unwrap();
-                let output = result.output.as_deref().unwrap();
+                let output = result.refused_candidate.as_deref().unwrap();
                 assert_eq!(output, input);
                 let end = result.fitting_boundary(limit).unwrap();
                 let expected = match (boundary, unit) {
@@ -1364,7 +1394,7 @@ fn generated_cutoffs_follow_boundaries_in_the_returned_text() {
                     } else {
                         input.find("https://")
                     };
-                    assert_eq!(result.output.as_deref(), Some(input.as_str()));
+                    assert_eq!(result.refused_candidate.as_deref(), Some(input.as_str()));
                     assert_eq!(
                         result.fitting_boundary(&result.exceeded_limits[0]),
                         expected
@@ -1408,7 +1438,7 @@ fn youtube_grapheme_cutoff_skips_tag_edges_inside_a_cluster() {
                 FULL,
             )
             .unwrap();
-        assert_eq!(result.output.as_deref(), Some(input.as_str()));
+        assert_eq!(result.refused_candidate.as_deref(), Some(input.as_str()));
         assert_eq!(result.fitting_boundary(&result.exceeded_limits[0]), Some(2));
     }
 }
@@ -1445,7 +1475,7 @@ fn round_four_youtube_budget_regressions() {
         .unwrap();
     assert_eq!(result.verdict, bidi(SourceText::YouTubeTag(1)));
     assert_eq!(result.refusal_source, Some(0..3));
-    assert!(result.output.is_none());
+    assert!(result.refused_candidate.is_none());
 
     let profile = builder.repair(Rule::Emoji).build().unwrap();
     let result = profile
@@ -1551,7 +1581,7 @@ fn round_four_mastodon_budget_regressions() {
             .unwrap();
         assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
         assert_eq!(result.exceeded_limits[0].over_by, 1);
-        assert!(result.output_context.is_none());
+        assert!(result.refused_candidate_context.is_none());
     }
     let profile = Profile::builder()
         .destination("mastodon")
@@ -1569,8 +1599,8 @@ fn round_four_mastodon_budget_regressions() {
         .unwrap();
     assert_eq!(result.verdict, bidi(SourceText::Input));
     assert_eq!(result.refusal_source, Some(0..3));
-    assert!(result.output.is_none());
-    assert!(result.output_context.is_none());
+    assert!(result.refused_candidate.is_none());
+    assert!(result.refused_candidate_context.is_none());
 }
 
 #[test]
@@ -1729,7 +1759,7 @@ fn round_five_field_limits_precede_the_output_cap_with_either_empty_context() {
                 )
                 .unwrap();
             assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
-            assert!(result.output.is_none());
+            assert!(result.refused_candidate.is_none());
         }
     }
 }
@@ -1810,7 +1840,13 @@ fn round_five_oracle_compares_repaired_tag_ranges_and_ruby_strip() {
         );
         let profile = builder.build().unwrap();
         let result = profile.apply(draft, FULL).unwrap();
-        assert!(result.output.is_some() && result.output_context.is_some());
+        if result.verdict == Verdict::Pass {
+            assert!(result.output.is_some() && result.output_context.is_some());
+        } else {
+            assert!(
+                result.refused_candidate.is_some() && result.refused_candidate_context.is_some()
+            );
+        }
         assert!(compare(&profile, draft, &expected, FULL));
     }
 
@@ -1854,7 +1890,7 @@ fn oracle_requires_repaired_explicit_tag_ranges_for_a_refused_candidate() {
         Budget { work: 0, ..FULL }
     ));
     let result = profile.apply(draft, FULL).unwrap();
-    assert_eq!(result.output.as_deref(), Some("abcd"));
+    assert_eq!(result.refused_candidate.as_deref(), Some("abcd"));
     assert!(compare(&profile, draft, &expected, FULL));
 }
 
