@@ -1,5 +1,9 @@
 # Check a Mastodon status against your instance's limit
 
+Fetch the posting server's limits and count the body together with its content warning. Stock Mastodon 5.0.1 allows 500 weighted characters and charges 23 for each recognized web URL in the body. A recognized remote mention such as `@alice@example.com` counts as `@alice`, or six characters. [Instance settings](https://docs.joinmastodon.org/entities/Instance/#statuses) · [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb)
+
+Check the body and warning together against the stock 500-grapheme limit. Confirm close calls on the target instance because grapheme and entity parsing differences can change the verdict. Use `mastodon-content-warning@2026-12` to count a warning in isolation. Set `quote: true` for a quote post. Added rules check both texts and the destination counts the repaired fields. [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L3-L43) · [Preset comparisons](../destinations.md#destination-conformance)
+
 ```rust
 use text_policy::{Context, OutputContext, Profile, ProfileInput, Verdict};
 
@@ -14,10 +18,6 @@ if result.verdict == Verdict::Pass
     // Check the target instance, then submit result.output and warning.
 }
 ```
-
-Check the body and warning together against the stock 500-grapheme limit. Confirm close calls on the target instance because grapheme and entity parsing differences can change the verdict. Use `mastodon-content-warning@2026-12` to count a warning in isolation. Set `quote: true` for a quote post. Added rules check both texts and the destination counts the repaired fields. [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L3-L43) · [Preset comparisons](../policies.md#destination-conformance)
-
-Fetch the posting server's limits and count the body together with its content warning. Stock Mastodon 5.0.1 allows 500 weighted characters and charges 23 for each recognized web URL in the body. A recognized remote mention such as `@alice@example.com` counts as `@alice`, or six characters. [Instance settings](https://docs.joinmastodon.org/entities/Instance/#statuses) · [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb)
 
 ## Count the body and content warning
 

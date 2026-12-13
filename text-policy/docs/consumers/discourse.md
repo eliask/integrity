@@ -1,5 +1,9 @@
 # Check Discourse titles and post bodies
 
+Read the destination forum's settings and check the title and body separately. Discourse v2026.11.0 measures server lengths in Unicode scalars, the individual Unicode values in the text. The composer measures 16-bit UTF-16 units on differently cleaned text. Preview the final formatting before submitting. [Core settings](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/config/site_settings.yml) · [Title length check](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb) · [Body minimum length](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/stripped_length_validator.rb) · [Composer checks](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/frontend/discourse/app/models/composer.ts)
+
+Choose the preset for the field and give it the title or raw Markdown after Discourse's input cleanup. The presets use English defaults for regular accounts, opening posts without a featured link, and messages between people. Use the forum's validator when those conditions differ. [Preset IDs](../destinations.md#preset-ids) · [Title length validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb#L18-L32) · [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb#L4-L63)
+
 ```rust
 use text_policy::{Profile, Verdict};
 
@@ -8,10 +12,6 @@ if result.verdict == Verdict::Pass {
     // Submit the original reply body.
 }
 ```
-
-Choose the preset for the field and give it the title or raw Markdown after Discourse's input cleanup. The presets use English defaults for regular accounts, opening posts without a featured link, and messages between people. Use the forum's validator when those conditions differ. [Preset IDs](../policies.md#destination-presets) · [Title length validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb#L18-L32) · [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb#L4-L63)
-
-Read the destination forum's settings and check the title and body separately. Discourse v2026.11.0 measures server lengths in Unicode scalars, the individual Unicode values in the text. The composer measures 16-bit UTF-16 units on differently cleaned text. Preview the final formatting before submitting. [Core settings](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/config/site_settings.yml) · [Title length check](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb) · [Body minimum length](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/stripped_length_validator.rb) · [Composer checks](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/frontend/discourse/app/models/composer.ts)
 
 ## Get the site's limits
 

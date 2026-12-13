@@ -1,5 +1,9 @@
 # Count and format Telegram Bot API messages
 
+Leave `parse_mode` unset for literal `sendMessage` text. Count the result after parsing and cleanup, with **1–4,096 Unicode scalars** for a text message and **0–1,024** for a photo caption. A scalar is one Unicode character value. [Sending text](https://core.telegram.org/bots/api#sendmessage) · [Bot API caption limit](https://core.telegram.org/bots/api#sendphoto) · [Service configuration](https://core.telegram.org/constructor/config)
+
+Use the message preset and `telegram-caption@2026-12` for literal Bot API text with `parse_mode` unset and no explicit entities. Each reports its UTF-8 byte limit and the Unicode scalar count after literal cleanup. For formatted requests, check the text after entity parsing and check the raw byte limit on the original field. [10.5 byte guard](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L12550-L12559) · [TDLib 1.8.71 cleanup](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/misc.cpp#L80-L152)
+
 ```rust
 use text_policy::{Profile, Verdict};
 
@@ -8,10 +12,6 @@ if result.verdict == Verdict::Pass {
     // Send literal_text with parse_mode unset.
 }
 ```
-
-Use the message preset and `telegram-caption@2026-12` for literal Bot API text with `parse_mode` unset and no explicit entities. Each reports its UTF-8 byte limit and the Unicode scalar count after literal cleanup. For formatted requests, check the text after entity parsing and check the raw byte limit on the original field. [10.5 byte guard](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L12550-L12559) · [TDLib 1.8.71 cleanup](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/misc.cpp#L80-L152)
-
-Leave `parse_mode` unset for literal `sendMessage` text. Count the result after parsing and cleanup, with **1–4,096 Unicode scalars** for a text message and **0–1,024** for a photo caption. A scalar is one Unicode character value. [Sending text](https://core.telegram.org/bots/api#sendmessage) · [Bot API caption limit](https://core.telegram.org/bots/api#sendphoto) · [Service configuration](https://core.telegram.org/constructor/config)
 
 Telegram refuses a message made only of nonbreaking spaces. A bot caption retains those spaces, so 1,025 copies of U+00A0 exceed the caption limit. [TDLib empty-text check](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageEntity.cpp#L4658-L4666) · [Bot formatting options](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageEntity.cpp#L4745-L4751) · [Caption check](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageContent.cpp#L5868-L5873)
 

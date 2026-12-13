@@ -7,12 +7,12 @@ Choose a configuration for your field and renderer, then use the tables to find 
 ## Choose a configuration
 
 1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels.
-2. Select the writing-system packs the field accepts. Both profiles require at least one pack. For personal names, use `Profile::builder()` without `.allow()` and select the rules you need, or accept the documented pack gaps. A no-pack field profile is planned.
+2. Select the writing-system packs the field accepts. Both profiles require at least one pack. For personal names, use `Profile::builder()` without `.allow()` and select the rules you need. A no-pack field profile is planned.
 3. Match the renderer. `prose@1` assumes LF makes a line break and interior spacing is visible. `label@1` assumes trimmed edges and one visible space between words. Check whether trailing spaces carry meaning, as they can in Markdown.
-4. For a submission target, select its dated destination preset and check its assurance level.
-5. Set input, work, finding and output budgets. Set field length limits in the destination’s units.
+4. When the receiving platform counts length its own way, set limits in its units. [Worked examples in platform presets](../text-policy/docs/destinations.md)
+5. Set input, work, finding and output budgets.
 
-[Field profiles and packs](../text-policy/docs/policies.md) · [Destination presets](../text-policy/docs/inspector.md#destination-references) · [Budgets](../text-policy/docs/inspector.md#budgets)
+[Field profiles and rules](../text-policy/docs/policies.md) · [Budgets](../text-policy/docs/inspector.md#budgets) · [Platform presets](../text-policy/docs/destinations.md)
 
 A **gate-tested** configuration has a regression test in the repository gate. **Evidence-only** points to recorded trials or fixtures. **Unsupported** marks an open handling gap. The checker guards against rot by confirming that each cited test exists and mentions the rules and examples specified in its citation, while review checks whether the test supports the claim.
 

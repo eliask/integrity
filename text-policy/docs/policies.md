@@ -1,35 +1,42 @@
-# Text field profiles, rules and destination presets
+# Field profiles and rules
 
-Use `prose@1` for multiline body text and `label@1` for compact single-line labels. Select the writing-system packs your field needs. Use a dated preset when a destination defines its own submission requirements. [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
+Choose a configuration for the field you’re adding.
+
+| Field | Configuration |
+| --- | --- |
+| Multiline body text such as comments, posts and descriptions | `prose@1` with writing-system packs for the languages your site accepts. |
+| One-line titles, tags and labels | `label@1` with writing-system packs for the languages your site accepts. |
+| A person’s name or display name | `Profile::builder()` without `.allow()`, with the rules the field needs. A no-pack field profile is planned. |
+| Anything else | `Profile::builder()`. |
+
+On refusal, show the user which character or span of text was refused and where it appears, and keep the rule ID in diagnostics. [Writing-system packs](#writing-system-packs) · [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
 
 ## Field profiles
 
 Resolve a field with `Profile::field("prose@1", Pack::Latin)` or `Profile::field("label@1", Pack::Latin)`. Pass a non-empty set of packs. To cap length at runtime, call `profile.limit(unit, max)`. The field keeps its frozen ID and the lowest cap for each unit applies. Calling `into_builder()` gives an ad hoc profile builder with the selected rules, packs and limits.
 
-For personal names, use `Profile::builder()` without `.allow()` and select the rules you need, or use `label@1` with a pack and accept its documented omissions. A no-pack field profile is planned. [Pack limits](#writing-system-packs)
+`prose@1` assumes each line feed (LF) produces a line break and spacing within lines and at the start is visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 
-`prose@1` assumes each LF produces a line break and intra-line spacing and indentation are visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
-
-| Rule | Action and reason for inclusion |
-| --- | --- |
-| `cr@1` | Both repair CRLF and lone CR to LF so a copied line ending has one spelling. |
-| `paste-debris@1` | Both remove four enumerated paste artifacts whose formatting effects these fields give up. |
-| `space-variants@1` | Both use ordinary spaces where variable widths and non-breaking spacing are dispensable. |
-| `hyphen-variants@1` | Both use ASCII hyphens where retaining non-breaking hyphens is unnecessary. |
-| `non-nfc@1` | Both normalize after the guard so canonically equivalent allowed spellings give the same output. |
-| `repertoire@1` | Both reject characters and mark sequences beyond the selected writing systems. |
-| `mixed-script-words@1` | Both reject words that combine incompatible scripts. |
-| `bidi-controls@1` | Both reject author-supplied direction overrides, isolates and marks. Direction handling belongs to the renderer. |
-| `invisibles@1` | Both reject invisible format and default-ignorable characters outside the rule's reviewed contexts. |
-| `controls-except-tab-lf@1` | Both reject other C0 and C1 control functions after line-ending repair. The repertoire rejects any remaining TAB. |
-| `tag-payloads@1` | Both reject unexplained invisible tag runs and identify the payload as a unit. |
-| `private-use@1` | Both reject glyph assignments whose meaning depends on a local font or agreement. |
-| `unassigned@1` | Both reject unassigned scalars and reserved noncharacters, since their use as text is undefined. |
-| `styled-alphanumerics@1` | Both reject encoded typographic styles where ordinary letter and digit spellings suffice. |
-| `line-end-whitespace@1` | Prose trims whitespace at line ends where the renderer discards it. Leading indentation and interior spacing remain available. Markdown uses trailing spaces as syntax and needs a separate policy. |
-| `outer-whitespace@1` | Labels trim edge whitespace, including edge line breaks, where the renderer discards the padding. |
-| `line-breaks@1` | Labels reject remaining hard breaks because the field occupies one line. |
-| `repeated-spaces@1` | Labels reject repeated interior spaces where collapsing them would hide additional spellings. |
+| Rule | Action | What it stops |
+| --- | --- | --- |
+| `cr@1` | Repairs | Windows (`\r\n`) and old Mac (`\r`) line endings, which give the same text another byte form. They become `\n`. |
+| `paste-debris@1` | Repairs | Soft hyphens, zero-width spaces, word joiners and byte-order marks left over from copying. They are deleted. |
+| `space-variants@1` | Repairs | Look-alike spaces such as the no-break space, which give the same visible text another spelling. They become ordinary spaces. |
+| `hyphen-variants@1` | Repairs | Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers. They become `-`. |
+| `non-nfc@1` | Repairs | Two spellings of one accented letter, such as `é` and `e` followed by a separate accent, which compare as different text. |
+| `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
+| `mixed-script-words@1` | Refuses | Words that mix writing systems to pass as another word, such as `pаypal` with a Cyrillic `а`. |
+| `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in `.exe` can appear to end in `.png`. |
+| `invisibles@1` | Refuses | Zero-width characters that hide data or split a word so a filter misses it. |
+| `controls-except-tab-lf@1` | Refuses | Control characters that programs can act on as commands, such as backspace or U+0003, the Ctrl+C character from this repository's incident. |
+| `tag-payloads@1` | Refuses | Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass. |
+| `private-use@1` | Refuses | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
+| `unassigned@1` | Refuses | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
+| `styled-alphanumerics@1` | Refuses | Letters and digits in encoded styles, such as bold `𝐀` or circled `①`, which filters can miss and screen readers read poorly. |
+| `line-end-whitespace@1` | Repairs, prose only | Spaces or tabs at line ends, which the display hides and which can carry hidden data. They are trimmed. |
+| `outer-whitespace@1` | Repairs, labels only | Spaces and line breaks around a label, which the display discards and which can carry hidden data. They are trimmed. |
+| `line-breaks@1` | Refuses, labels only | Line breaks inside a one-line label. |
+| `repeated-spaces@1` | Refuses, labels only | Runs of spaces inside a label, which display as one space and can carry hidden data. |
 
 ## Writing-system packs
 
@@ -86,69 +93,9 @@ Hangul admits the conjoining jamo that spell an admitted syllable, including a p
 
 `mixed-script-words@1` protects multi-pack fields against lookalike letters from different scripts in one word. It rejects `pаypal` with Cyrillic `а` and reports the entire word. A word is a maximal run of Unicode letters and marks. An intersection of the letters’ `Script_Extensions` passes if it contains a script after ignoring Common and Inherited. A word also passes if every letter with a concrete script can use a script from the same UTS #39 Highly Restrictive combination. The combinations are Latin + Han + Hiragana + Katakana, Latin + Han + Bopomofo, and Latin + Han + Hangul. This allows `Tシャツ`, `iPhone用` and `K팝`. Add the rule explicitly to custom profiles that select multiple packs. [UTS #39 18.0.0 restriction levels](https://www.unicode.org/reports/tr39/tr39-34.html#Restriction_Level_Detection)
 
-## Destination presets
-
-Use `Profile::named(id)` with a dated ID to keep the preset fixed. An alias follows the latest preset. Destination assurance describes the source for the destination checks. Use the field guide for settings, formatting and write-path limits. [Run destination conformance](../tools/README.md#compare-destination-presets)
-
-| Dated ID | Latest alias | Rule | Destination assurance | Source |
-| --- | --- | --- | --- | --- |
-| `x-post@2026-12` | `x` | `non-nfc@1` repair, 280 weighted characters and the standard post text checks | Pinned reference implementation | [twitter-text 3.1.0 v3](https://github.com/twitter/twitter-text/blob/65e7e00da383fb77f5ab7fe3c0dc26b724e14035/config/v3.json) |
-| `bluesky-post@2026-12` | `bluesky` | 3,000 UTF-8 bytes and 300 grapheme clusters. Checks supplied facet ranges | Published specification | [Post lexicon](https://github.com/bluesky-social/bsky/blob/cfaf2d9b0efd573fa142e42bb7c05dc9af55be8a/lexicons/app/bsky/feed/post.json) |
-| `mastodon-status@2026-12` | `mastodon` | Stock 500 weighted graphemes for body plus warning. Uses Unicode 18 with the stock server's promotion rule and approximates body entity parsing. | Reference approximation | [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L3-L43) · [5.0.1 extractor](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/lib/extractor.rb#L3-L39) |
-| `mastodon-content-warning@2026-12` | `mastodon-content-warning` | Stock 500 graphemes after trimming, using Unicode 18. Use the status preset for the combined count. | Reference approximation | [5.0.1 validator](https://github.com/mastodon/mastodon/blob/653bf4a2b1fdd1933390c74d5f1b84ab5b2e567b/app/validators/status_length_validator.rb#L3-L43) · [Ruby 4.0.10 Unicode tables](https://github.com/ruby/ruby/tree/v4.0.10/enc/unicode/17.0.0) |
-| `discourse-topic-title@2026-12` | `discourse-topic-title` | English default 15–255 scalars on the server-cleaned title for nonadministrators. | Pinned reference implementation | [v2026.11.0 settings](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/config/site_settings.yml#L1386-L1440) · [Title validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb#L12-L32) |
-| `discourse-pm-title@2026-12` | `discourse-pm-title` | English default 2–255 scalars on the server-cleaned title for nonadministrators. | Pinned reference implementation | [v2026.11.0 settings](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/config/site_settings.yml#L1386-L1440) · [Title validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/topic_title_length_validator.rb#L12-L32) |
-| `discourse-first-post@2026-12` | `discourse-first-post` | English defaults for an opening post without a featured link. Requires 20 scalars after minimum-length cleanup and allows 32,000 before it. | Pinned reference implementation | [v2026.11.0 settings](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/config/site_settings.yml#L1335-L1370) · [Body validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/stripped_length_validator.rb#L4-L33) · [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb#L41-L63) |
-| `discourse-reply@2026-12` | `discourse-reply` | English default 20 scalars after minimum-length cleanup and 32,000 scalars before that cleanup | Pinned reference implementation | [v2026.11.0 settings](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/config/site_settings.yml#L1335-L1370) · [Body validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/stripped_length_validator.rb#L4-L33) |
-| `discourse-pm-body@2026-12` | `discourse-pm-body` | English defaults for messages between people. Requires 10 scalars after minimum-length cleanup and allows 32,000 before it. | Pinned reference implementation | [v2026.11.0 settings](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/config/site_settings.yml#L1335-L1370) · [Body validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/stripped_length_validator.rb#L4-L33) · [Post validator](https://github.com/discourse/discourse/blob/d452f325649fb2daae49cdc103180b10a3bd0f14/lib/validators/post_validator.rb#L41-L63) |
-| `zulip-message@2026-12` | `zulip-message` | 10,000 scalars after send-API trimming. Requires text and refuses U+0000 | Pinned reference implementation | [13.4 body rules](https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/zerver/lib/message.py#L213-L225) · [13.4 default](https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/zproject/default_settings.py#L700-L704) |
-| `zulip-topic@2026-12` | `zulip-topic` | 60 scalars after send-API trimming. Refuses controls and noncharacters | Pinned reference implementation | [13.4 topic rules](https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/zerver/lib/string_validation.py#L8-L27) · [13.4 limit](https://github.com/zulip/zulip/blob/3bd23e7c55d85c36b6c018be8766410cc20a6521/zerver/models/constants.py#L1) |
-| `mediawiki-title@2026-12` | `mediawiki-title` | 255 UTF-8 bytes and default local-key syntax for an editable page. Resolve colon-leading user keys on the target wiki first. | Pinned reference implementation | [1.46.0 local-key rules](https://github.com/wikimedia/mediawiki/blob/63da3569472b40c3be833d392b7ce1843a5cbf62/includes/Title/TitleParser.php#L303-L349) · [IP title handling](https://github.com/wikimedia/mediawiki/blob/63da3569472b40c3be833d392b7ce1843a5cbf62/includes/Title/TitleParser.php#L363-L379) |
-| `telegram-message@2026-12` | `telegram-message` | 32,768 raw UTF-8 bytes and 1–4,096 cleaned scalars for literal text | Authoritative API | [Bot API sendMessage](https://core.telegram.org/bots/api#sendmessage) · [10.5 byte guard](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L12550-L12559) · [TDLib default](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/OptionManager.cpp#L218) |
-| `telegram-caption@2026-12` | `telegram-caption` | 32,768 raw UTF-8 bytes and 0–1,024 scalars after bot caption cleanup, which retains nonbreaking spaces | Authoritative API | [Bot API sendPhoto](https://core.telegram.org/bots/api#sendphoto) · [10.5 byte guard](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L12550-L12559) · [TDLib caption length check](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageContent.cpp#L5868-L5873) · [TDLib default](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/OptionManager.cpp#L112) |
-| `youtube-title@2026-12` | `youtube-title` | Nonempty title, up to 100 scalars, without angle brackets. The API leaves the character unit unspecified. | Authoritative API | [Data API v3 title](https://github.com/googleapis/google-api-go-client/blob/f1f1623ae591f34adc95b3f6879f26b44baf761f/youtube/v3/youtube-api.json#L12423) |
-| `youtube-description@2026-12` | `youtube-description` | 5,000 UTF-8 bytes without angle brackets, using the upload contract | Authoritative API | [Required upload functionality](https://developers.google.com/youtube/terms/required-minimum-functionality#uploading_videos) · [Data API v3 description](https://github.com/googleapis/google-api-go-client/blob/f1f1623ae591f34adc95b3f6879f26b44baf761f/youtube/v3/youtube-api.json#L12383) |
-| `youtube-tags@2026-12` | `youtube-tags` | 500 scalars including separators and quotes for spaces. Refuses documented discard cases it can identify | Authoritative API | [Data API v3 tags](https://github.com/googleapis/google-api-go-client/blob/f1f1623ae591f34adc95b3f6879f26b44baf761f/youtube/v3/youtube-api.json#L12412) |
-| `github-issue-title@2026-12` | `github-issue-title` | Nonblank, single line, 256-byte draft budget | Empirical | [Issue create schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L88065-L88085) · [Reported boundary](https://github.com/dead-claudia/github-limits/blob/99e6a1929a3b369b436e81051c4af049e0455064/README.md#issue-title) |
-| `github-issue-body@2026-12` | `github-issue-body` | 65,536-scalar create budget | Empirical | [Issue create schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L88065-L88085) · [Create observations](https://github.com/sluiceway/sluiceway/issues/17#issuecomment-5756767650) |
-| `github-issue-edit-body@2026-12` | `github-issue-edit-body` | 262,144-byte REST edit budget | Empirical | [Issue edit schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L89078-L89099) · [REST edit observations](https://github.com/sluiceway/sluiceway/issues/17#issuecomment-5756767650) |
-| `github-pr-title@2026-12` | `github-pr-title` | UTF-8 and counts only. Schema leaves content limits unspecified | Authoritative API | [PR create schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L96060-L96108) |
-| `github-pr-body@2026-12` | `github-pr-body` | 65,536-scalar create budget | Empirical | [PR create schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L96060-L96089) · [Reported create error](https://github.com/orgs/community/discussions/27190) |
-| `github-comment@2026-12` | `github-comment` | UTF-8 and counts only. Schema leaves content limits unspecified | Authoritative API | [Conversation comment schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L90660-L90673) |
-| `github-review-comment@2026-12` | `github-review-comment` | UTF-8 and counts only. Schema leaves content limits unspecified | Authoritative API | [Review comment schema](https://github.com/github/rest-api-description/blob/601d38e6d1ede5c41c063b66321f0fc997f75c3d/descriptions/api.github.com/api.github.com.json#L97044-L97110) |
-| `hacker-news-title@2026-12` | `hn-title` | Nonblank text within an 80-UTF-16-unit draft budget | Empirical | [Moderator’s 80-character limit](https://news.ycombinator.com/item?id=47404056) |
-| `hacker-news-show-body@2026-12` | `hn-show-body` | Stops at the 3,800-byte review threshold | Empirical | [Reported 4,000-character limit](https://news.ycombinator.com/item?id=29624632) |
-| `hacker-news-ask-body@2026-12` | `hn-ask-body` | Stops at the 3,800-byte review threshold | Empirical | [Reported 4,000-character limit](https://news.ycombinator.com/item?id=29624632) |
-| `hacker-news-tell-body@2026-12` | `hn-tell-body` | Stops at the 3,800-byte review threshold | Empirical | [Reported 4,000-character limit](https://news.ycombinator.com/item?id=29624632) |
-| `hacker-news-comment@2026-12` | `hn-comment` | UTF-8 and counts only. No measured field boundary | Empirical | [Stored comment](https://hacker-news.firebaseio.com/v0/item/46619966.json) |
-| `hacker-news-about@2026-12` | `hn-about` | UTF-8 and counts only. No measured field boundary | Empirical | [Profile example](https://news.ycombinator.com/user?id=simonw) |
-| `hacker-news-url@2026-12` | `hn-url` | UTF-8 and counts only. No measured field boundary | Empirical | [Redirect report](https://news.ycombinator.com/item?id=32802746) |
-| `linkedin-post@2026-12` | `linkedin-post` | 3,000 UTF-16 units on the supplied draft. Modern Posts API counting is unspecified | Empirical | [Legacy UGC Post API](https://learn.microsoft.com/en-us/linkedin/compliance/integrations/shares/ugc-post-api#create-ugc-posts) · [2026-10 Posts API errors](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-10#api-error-details) |
-| `linkedin-comment@2026-12` | `linkedin-comment` | UTF-8 and counts only. Comment length and mention offsets are unspecified | Empirical | [2026-10 Comments API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/comments-api?view=li-lms-2026-10#common-creation-errors) |
-
-### Destination conformance
-
-Comparisons on 2026-12-11 used verified upstream code, test vectors or API documentation. The API comparisons used the documented rules and schema locally.
-
-| Presets | Upstream | Cases | Disagreements |
-| --- | --- | ---: | --- |
-| Mastodon status and warning | Mastodon 5.0.1, Ruby 4.0.10, uts58 0.2.6, public_suffix 7.1.0, simpleidn 0.3.0 | 794 | 10. Six grapheme counts, including four of 766 Unicode 17 vectors, three URL counts and one mention count differed. Three changed the verdict. |
-| Discourse titles and bodies | Discourse v2026.11.0 settings and server length validators | 28 | 0 |
-| Zulip message and topic | Zulip 13.4 body normalization, topic character check and truncation | 16 | 0 |
-| MediaWiki title | MediaWiki 1.46.0 local-key vectors, including a normalized IPv6 user key | 24 | 0 |
-| Telegram message and caption | Bot API 10.5 raw byte guard and TDLib 1.8.71 defaults and bot caption cleanup | 16 | 0 |
-| YouTube title, description and tags | Data API v3 discovery revision 20261204 | 14 | 0. Covers the title maximum, angle brackets and tag rules. The hand-written tests cover the upload contract's description byte limit. |
-| GitHub titles, bodies and comments | Pinned REST API schema | 15 | 0. Includes the issue edit schema and empty and whitespace-only bodies. The hand-written tests cover the empirical 262,144-byte edit boundary. |
-| Hacker News title, bodies, comment, about and URL | Public posts and reports | 0 | No independently runnable publishing oracle. The moderator reported 80 characters on 2026-03-16. A submitter reported cutting a body to about 4,000 characters on 2021-12-20. The preset uses draft thresholds. |
-| LinkedIn post and comment | Legacy UGC Post API and 2026-10 Posts and Comments APIs | 0 | No independently runnable publishing oracle. The legacy API published 3,000 characters in 2023. The modern API leaves its counting unit and the comment limit unspecified. |
-| X post | twitter-text 3.1.0 v3, 24 weight and validity cases and 108 URL extraction cases | 132 | 0 |
-| Bluesky post | Pinned post lexicon, AT Protocol interop records and Bluesky SDK facet vectors | 10 | 0 |
-
-Check close Mastodon results on the target instance. The presets use Unicode 18, while Mastodon 5.0.1 uses Ruby's Unicode 17 segmentation. For example, 251 copies of a Hebrew alef followed by U+05C8 pass locally at 251 and fail on the server at 502. The status preset discounts mentions at the start of the body or after whitespace or known ASCII separators. After an em dash it can refuse a status the server accepts. The preset counts `https://co.uk/example` as 23 and Mastodon counts it as 21. After 477 ASCII letters and a space, that changes the verdict from a local refusal at 501 to a server pass at 499. [Mastodon guide](consumers/mastodon.md)
-
 ## First-principles rules
 
-Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Use `limit(Unit, max)` to set a length limit. Build errors identify conflicting actions, rules without repairs, duplicate limits and invalid destination selections. Select at most one known destination ID. [`build` in profile.rs](../src/profile.rs)
+Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Use `limit(Unit, max)` to set a length limit. Build errors identify conflicting actions, rules without repairs and duplicate limits. [`build` in profile.rs](../src/profile.rs)
 
 After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `emoji@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before emoji removal and lets trimming see any whitespace exposed by deletion. The guard checks every rejected rule on that text before NFC. The output must pass every rule. [Pipeline and result](design.md)
 

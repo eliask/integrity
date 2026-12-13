@@ -21,7 +21,7 @@ Unicode Normalization Form C (NFC) gives `e\u{0301}` and `é` the same spelling.
 
 ## State the contract
 
-Name the input encoding, intended use, allowed changes, and result on invalid or incomplete input. Give each rule an ID that changes when its behavior changes. For example, `text-policy` inspects the original bytes by default. Reject `tag-payloads@1` to refuse unexplained tag payloads, runs of Unicode characters that encode ASCII and usually stay invisible. Request a repair when you need to change the text. [Rust API](../text-policy/docs/design.md) · [Versioned rules and presets](../text-policy/docs/policies.md)
+Name the input encoding, intended use, allowed changes, and result on invalid or incomplete input. Give each rule an ID that changes when its behavior changes. For example, `text-policy` inspects the original bytes by default. Reject `tag-payloads@1` to refuse unexplained tag payloads, runs of Unicode characters that encode ASCII and usually stay invisible. Request a repair when you need to change the text. [Rust API](../text-policy/docs/design.md) · [Field profiles and rules](../text-policy/docs/policies.md)
 
 Define how values are compared as well as which values pass. The IETF’s PRECIS framework defines separate rules for preparing, enforcing and comparing Unicode strings in protocol fields such as usernames. [RFC 8264](https://www.rfc-editor.org/rfc/rfc8264.html#section-3)
 

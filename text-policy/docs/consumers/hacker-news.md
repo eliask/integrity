@@ -1,5 +1,9 @@
 # Check text before posting to Hacker News
 
+Use the inspector's `target hn` command to find formatting and characters Hacker News may change, and review the posted wording afterward. [Inspector operations](../inspector.md#choose-an-operation) · [Inspector exit codes](../inspector.md#exit-codes)
+
+Hacker News (HN) limits titles to 80 characters without saying what it counts, so the title preset uses 80 UTF-16 units, the stricter reading. The story body presets stop at 3,800 bytes for review, below a reported 4,000-character limit. The comment, about and URL presets check UTF-8 and report counts, because no limit has been measured for those fields. [Moderator’s 80-character limit](https://news.ycombinator.com/item?id=47404056) · [Reported 4,000-character limit](https://news.ycombinator.com/item?id=29624632) · [Preset IDs](../destinations.md#preset-ids)
+
 ```rust
 use text_policy::{Profile, Verdict};
 
@@ -8,8 +12,6 @@ if result.verdict == Verdict::Pass {
     // Use the checked title in the submission.
 }
 ```
-
-Hacker News (HN) limits titles to 80 characters without saying what it counts, so the title preset uses 80 UTF-16 units, the stricter reading. The story body presets stop at 3,800 bytes for review, below a reported 4,000-character limit. The comment, about and URL presets check UTF-8 and report counts, because no limit has been measured for those fields. Use the inspector's `target hn` command to find formatting and characters HN may change, and review the posted wording afterward. [Moderator’s 80-character limit](https://news.ycombinator.com/item?id=47404056) · [Reported 4,000-character limit](https://news.ycombinator.com/item?id=29624632) · [Preset IDs](../policies.md#destination-presets) · [Inspector operations](../inspector.md#choose-an-operation) · [Inspector exit codes](../inspector.md#exit-codes)
 
 From the repository root, try the title fixture. Expect exit code `1` and the headline `destination behavior uncertain`. [Title fixture](../../tests/fixtures/inspector/title.input)
 

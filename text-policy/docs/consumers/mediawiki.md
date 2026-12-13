@@ -1,5 +1,7 @@
 # Check a MediaWiki page title before creating or moving it
 
+Check the cleaned local page key, including any subpage path, against the **255 UTF-8 byte** limit and the default name rules. Leave out the namespace prefix such as `Help:` and the section fragment after `#`. For a `User` or `User talk` key starting with a colon, resolve the full title on the target wiki first and check the returned local key. For example, check `0:0:0:0:0:0:0:1` for `User:::1`. [1.46.0 local-key rules](https://github.com/wikimedia/mediawiki/blob/63da3569472b40c3be833d392b7ce1843a5cbf62/includes/Title/TitleParser.php#L303-L347) · [1.46.0 IP title handling](https://github.com/wikimedia/mediawiki/blob/63da3569472b40c3be833d392b7ce1843a5cbf62/includes/Title/TitleParser.php#L363-L379)
+
 ```rust
 use text_policy::{Profile, Verdict};
 
@@ -8,8 +10,6 @@ if result.verdict == Verdict::Pass {
     // Resolve the checked key on the target wiki before writing.
 }
 ```
-
-Check the cleaned local page key, including any subpage path, against the **255 UTF-8 byte** limit and the default name rules. Leave out the namespace prefix such as `Help:` and the section fragment after `#`. For a `User` or `User talk` key starting with a colon, resolve the full title on the target wiki first and check the returned local key. For example, check `0:0:0:0:0:0:0:1` for `User:::1`. [1.46.0 local-key rules](https://github.com/wikimedia/mediawiki/blob/63da3569472b40c3be833d392b7ce1843a5cbf62/includes/Title/TitleParser.php#L303-L347) · [1.46.0 IP title handling](https://github.com/wikimedia/mediawiki/blob/63da3569472b40c3be833d392b7ce1843a5cbf62/includes/Title/TitleParser.php#L363-L379)
 
 ## Check with the target wiki
 

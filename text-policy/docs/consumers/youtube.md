@@ -1,5 +1,9 @@
 # Check YouTube Data API video metadata
 
+Use a nonempty title of up to 100 Unicode scalars (individual character values) and keep literal angle brackets out of the title and description.
+
+Use `youtube-description@2026-12` for the upload contract's 5,000-byte description limit and `youtube-tags@2026-12` for the 500-character tag list limit before filtering. The title and tag presets count Unicode scalars where YouTube leaves the character unit unspecified. [Required upload functionality](https://developers.google.com/youtube/terms/required-minimum-functionality#uploading_videos) · [Data API v3 video fields](https://developers.google.com/youtube/data/reference/rest/v3/videos#resource:-video)
+
 ```rust
 use text_policy::{Profile, Verdict};
 
@@ -8,8 +12,6 @@ if result.verdict == Verdict::Pass {
     // Use the checked title in the snippet.
 }
 ```
-
-Use a nonempty title of up to 100 scalars and keep literal angle brackets out of the title and description. Use `youtube-description@2026-12` for the upload contract's 5,000-byte description limit and `youtube-tags@2026-12` for the 500-character tag list limit before filtering. The title and tag presets count Unicode scalars where YouTube leaves the character unit unspecified. [Required upload functionality](https://developers.google.com/youtube/terms/required-minimum-functionality#uploading_videos) · [Data API v3 video fields](https://developers.google.com/youtube/data/reference/rest/v3/videos#resource:-video)
 
 ## Update an existing snippet
 

@@ -99,7 +99,7 @@ The gate compares all six regenerated files byte for byte, including the inspect
 
 ## Compare destination presets
 
-From the repository root, run the comparisons with `uv`, local Python 3.11 or newer, Ruby 4.0.10 with RubyGems and YAML support, and the pinned Rust toolchain. Prepare the Cargo build cache first. The runner needs network access to fetch checksum-verified source snapshots and vectors. It checks dated preset IDs locally and removes its downloads from `target/` when done. [Offline gate preparation](#prepare-the-offline-gate) · [Preset rules and results](../docs/policies.md#destination-conformance)
+From the repository root, run the comparisons with `uv`, local Python 3.11 or newer, Ruby 4.0.10 with RubyGems and YAML support, and the pinned Rust toolchain. Prepare the Cargo build cache first. The runner needs network access to fetch checksum-verified source snapshots and vectors. It checks dated preset IDs locally and removes its downloads from `target/` when done. [Offline gate preparation](#prepare-the-offline-gate) · [Preset rules and results](../docs/destinations.md#destination-conformance)
 
 ```sh
 UV_NO_CACHE=1 uv run --offline --no-project python -I text-policy/tools/conformance/check.py
