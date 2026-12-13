@@ -6,8 +6,8 @@ use bounded_unicode::Edition;
 
 use crate::{
     Budget, Completeness, Counts, DecompositionTag, Error, FieldId, IngressConfig, Kind, Limits,
-    PolicyBuilder, ResolvedPolicy, Resource, Rule, RuleAction, RuleId, Scan, SourceText,
-    UNICODE_VERSION, UnknownId, Utf8, Work, append, grapheme, push, scan,
+    ParseLimits, PolicyBuilder, PolicyDocumentError, ResolvedPolicy, Resource, Rule, RuleAction,
+    RuleId, Scan, SourceText, UNICODE_VERSION, UnknownId, Utf8, Work, append, grapheme, push, scan,
 };
 
 mod destinations;
@@ -1043,27 +1043,28 @@ impl Profile {
     }
 
     /// Resolve a catalogue field with explicit repertoire, limits and ingress configuration.
-    #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
     pub fn from_field(
         field_id: FieldId,
         repertoire: Repertoire,
         limits: Limits,
         ingress: IngressConfig,
     ) -> Result<Self, BuildError> {
-        let field = match field_id {
+        let resolved =
+            ResolvedPolicy::field(Edition::LATEST, field_id, repertoire, limits, ingress)?;
+        Self::from_resolved_policy(resolved)
+    }
+
+    /// Construct a [`Profile`] from an already-resolved schema-1 policy.
+    #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
+    pub fn from_resolved_policy(resolved: ResolvedPolicy) -> Result<Self, BuildError> {
+        resolved.limits().validate()?;
+        let field = resolved.field_id().map(|field_id| match field_id {
             FieldId::PROSE_V1 => FieldProfile::Prose,
             FieldId::LABEL_V1 => FieldProfile::Label,
-        };
-        let resolved = ResolvedPolicy::field(
-            Edition::LATEST,
-            field_id,
-            repertoire.clone(),
-            limits,
-            ingress,
-        )?;
+        });
         let mut rejects = Rules::default();
         let mut repairs = Rules::default();
-        if !repertoire.is_unrestricted() {
+        if !resolved.repertoire().is_unrestricted() {
             rejects.set(Rule::Repertoire);
         }
         for entry in resolved.rules() {
@@ -1079,6 +1080,7 @@ impl Profile {
                 max_limits[unit as usize] = Some(max);
             }
         }
+        let repertoire = resolved.repertoire().clone();
         let builder = ProfileBuilder {
             rejects,
             repairs,
@@ -1095,10 +1097,24 @@ impl Profile {
             repertoire,
             limits: max_limits,
             preset: None,
-            field: Some(field),
+            field,
             builder,
             resolved: Some(resolved),
         })
+    }
+
+    /// Parse and resolve a schema-1 JSON policy document into a [`Profile`].
+    pub fn from_policy_doc(bytes: &[u8]) -> Result<Self, PolicyDocumentError> {
+        Self::from_policy_doc_with_limits(bytes, ParseLimits::default())
+    }
+
+    /// Parse and resolve a schema-1 JSON policy document with explicit [`ParseLimits`].
+    pub fn from_policy_doc_with_limits(
+        bytes: &[u8],
+        limits: ParseLimits,
+    ) -> Result<Self, PolicyDocumentError> {
+        let resolved = ResolvedPolicy::from_json_with_limits(bytes, limits)?;
+        Self::from_resolved_policy(resolved).map_err(|_| PolicyDocumentError::IncompatiblePolicy)
     }
 
     /// Return the resolved policy representation for this profile.

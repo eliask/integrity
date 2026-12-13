@@ -4,6 +4,7 @@
 use std::fmt;
 use std::ops::Range;
 
+mod canonical;
 mod checks;
 mod emoji;
 mod generated_properties;
@@ -12,6 +13,12 @@ mod policy;
 mod profile;
 mod scan;
 
+pub use canonical::{
+    CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, JcsObject, JcsValue,
+    MAX_POLICY_INT, ParseLimits, PolicyDocumentError, PolicySpec, Sha256, canonical_policy_digest,
+    canonical_policy_digest_hex, cmp_utf16, edition_manifest_digest, edition_manifest_digest_hex,
+    hex_digest, sha256, sha256_hex, write_jcs_string,
+};
 pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use policy::{
     BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,

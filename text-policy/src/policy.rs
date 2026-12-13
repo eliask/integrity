@@ -3,6 +3,10 @@ use std::fmt;
 
 use bounded_unicode::Edition;
 
+use crate::canonical::{
+    self, CANONICAL_POLICY_DIGEST_DOMAIN, ParseLimits, PolicyDocumentError, PolicySpec, Sha256,
+    hex_digest,
+};
 use crate::{Action, BuildError, FieldId, PackSet, Repertoire, RuleId, Unit, UnknownId};
 
 /// Input decoding mode for policy ingress.
@@ -438,7 +442,7 @@ const _: () = {
     assert!(valid_field_rules(LABEL_V1_RULES));
 };
 
-const fn field_accepts_parameters(
+pub(crate) const fn field_accepts_parameters(
     field: FieldId,
     repertoire: &Repertoire,
     _limits: &Limits,
@@ -554,6 +558,68 @@ impl ResolvedPolicy {
 
     pub const fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    pub(crate) fn from_parts(
+        edition: Edition,
+        field: Option<FieldId>,
+        ingress: IngressConfig,
+        repertoire: Repertoire,
+        rules: Vec<RuleEntry>,
+        limits: Limits,
+    ) -> Self {
+        Self {
+            edition,
+            field,
+            ingress,
+            repertoire,
+            rules,
+            limits,
+        }
+    }
+
+    /// Parse and resolve a schema-1 JSON policy document using default [`ParseLimits`].
+    pub fn from_json(bytes: &[u8]) -> Result<Self, PolicyDocumentError> {
+        Self::from_json_with_limits(bytes, ParseLimits::default())
+    }
+
+    /// Parse and resolve a schema-1 UTF-8 JSON policy document using default [`ParseLimits`].
+    pub fn from_json_str(json: &str) -> Result<Self, PolicyDocumentError> {
+        Self::from_json(json.as_bytes())
+    }
+
+    /// Parse and resolve a schema-1 JSON policy document enforcing `limits` before normalization.
+    pub fn from_json_with_limits(
+        bytes: &[u8],
+        limits: ParseLimits,
+    ) -> Result<Self, PolicyDocumentError> {
+        PolicySpec::parse_with_limits(bytes, limits)?.resolve()
+    }
+
+    /// Write the expanded RFC 8785 canonical schema-1 JSON document into `out`.
+    pub fn write_canonical(&self, out: &mut impl fmt::Write) -> fmt::Result {
+        canonical::write_resolved_policy_canonical(self, out)
+    }
+
+    /// Serialize to the expanded RFC 8785 canonical schema-1 JSON string.
+    pub fn to_canonical_json(&self) -> String {
+        let mut out = String::new();
+        let _ = self.write_canonical(&mut out);
+        out
+    }
+
+    /// Compute the domain-separated policy digest:
+    /// `SHA-256("text-policy-canonical-v1\0" || JCS(expanded_policy))`.
+    pub fn policy_digest(&self) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(CANONICAL_POLICY_DIGEST_DOMAIN);
+        let _ = self.write_canonical(&mut hasher);
+        hasher.finalize()
+    }
+
+    /// Compute the domain-separated policy digest as 64 lowercase hex characters.
+    pub fn policy_digest_hex(&self) -> String {
+        hex_digest(&self.policy_digest())
     }
 
     pub(crate) fn limits_mut(&mut self) -> &mut Limits {
