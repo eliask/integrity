@@ -1,7 +1,7 @@
-use crate::generated_properties as data;
+use crate::{Edition, EditionBackend, generated_properties as data};
 
 /// Membership and qualification facts from the pinned Emoji and CLDR data.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SequenceFacts(u8);
 
 impl SequenceFacts {
@@ -22,34 +22,55 @@ impl SequenceFacts {
     }
 }
 
-pub fn edge(node: usize, scalar: char) -> Option<usize> {
-    let &(start, end, _, _) = data::EMOJI_NODES.get(node)?;
-    let edges = data::EMOJI_EDGES.get(start..end)?;
+pub(crate) fn edge_in(backend: &EditionBackend, node: usize, scalar: char) -> Option<usize> {
+    let &(start, end, _, _) = backend.emoji_nodes.get(node)?;
+    let edges = backend.emoji_edges.get(start..end)?;
     let i = edges
         .binary_search_by_key(&u32::from(scalar), |&(cp, _)| cp)
         .ok()?;
     edges.get(i).map(|&(_, child)| child)
 }
 
-/// Facts about the sequence ending at this node.
-pub fn facts(node: usize) -> SequenceFacts {
+pub(crate) fn facts_in(backend: &EditionBackend, node: usize) -> SequenceFacts {
     SequenceFacts(
-        data::EMOJI_NODES
+        backend
+            .emoji_nodes
             .get(node)
             .map_or(0, |&(_, _, facts, _)| facts),
     )
 }
 
-/// Union of facts for all sequences that extend this node by at least one scalar.
-pub fn continuation_facts(node: usize) -> SequenceFacts {
+pub(crate) fn continuation_facts_in(backend: &EditionBackend, node: usize) -> SequenceFacts {
     SequenceFacts(
-        data::EMOJI_NODES
+        backend
+            .emoji_nodes
             .get(node)
             .map_or(0, |&(_, _, _, facts)| facts),
     )
 }
 
+pub(crate) fn text_presentation_base_in(backend: &EditionBackend, c: char) -> bool {
+    backend
+        .text_presentation
+        .binary_search(&u32::from(c))
+        .is_ok()
+}
+
+pub fn edge(node: usize, scalar: char) -> Option<usize> {
+    Edition::U18_0_2026.emoji_edge(node, scalar)
+}
+
+/// Facts about the sequence ending at this node.
+pub fn facts(node: usize) -> SequenceFacts {
+    Edition::U18_0_2026.emoji_facts(node)
+}
+
+/// Union of facts for all sequences that extend this node by at least one scalar.
+pub fn continuation_facts(node: usize) -> SequenceFacts {
+    Edition::U18_0_2026.emoji_continuation_facts(node)
+}
+
 /// Whether this scalar followed by U+FE0E is a registered text-presentation pair.
 pub fn text_presentation_base(c: char) -> bool {
-    data::TEXT_PRESENTATION.binary_search(&u32::from(c)).is_ok()
+    Edition::U18_0_2026.text_presentation_base(c)
 }

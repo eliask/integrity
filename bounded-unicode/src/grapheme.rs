@@ -1,5 +1,5 @@
 //! Default extended grapheme boundaries (UAX #29, Unicode 18).
-use crate::{Accounting, generated_properties::*, range_value};
+use crate::{Accounting, Edition, EditionBackend, range_value};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Break {
@@ -21,7 +21,7 @@ enum Break {
 }
 
 impl Break {
-    fn of(c: char) -> Self {
+    fn of(table: &[(u32, u32, u8)], c: char) -> Self {
         const VALUES: [Break; 14] = [
             Break::Other,
             Break::Cr,
@@ -39,7 +39,7 @@ impl Break {
             Break::Ri,
         ];
         VALUES
-            .get(usize::from(range_value(GRAPHEME_BREAK, c)))
+            .get(usize::from(range_value(table, c)))
             .copied()
             .unwrap_or_default()
     }
@@ -49,8 +49,9 @@ impl Break {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Boundaries {
+    backend: &'static EditionBackend,
     previous: Option<Break>,
     odd_ri: bool,
     pictographic_extend: bool,
@@ -58,13 +59,36 @@ pub struct Boundaries {
     indic_linker: bool,
 }
 
+impl Default for Boundaries {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Boundaries {
+    /// Create a grapheme-boundary scanner for the pinned default edition (`Edition::U18_0_2026`).
+    pub const fn new() -> Self {
+        Self::for_edition(Edition::U18_0_2026)
+    }
+
+    /// Create a grapheme-boundary scanner for the specified `Edition`.
+    pub const fn for_edition(edition: Edition) -> Self {
+        Self {
+            backend: edition.backend,
+            previous: None,
+            odd_ri: false,
+            pictographic_extend: false,
+            zwj_after_pictographic: false,
+            indic_linker: false,
+        }
+    }
+
     /// Whether a cluster starts immediately before this scalar.
     pub fn starts_cluster(&mut self, c: char) -> bool {
         use Break::*;
-        let current = Break::of(c);
-        let pictographic = range_value(EXTENDED_PICTOGRAPHIC, c) != 0;
-        let indic = range_value(INDIC_CONJUNCT_BREAK, c);
+        let current = Break::of(self.backend.grapheme_break, c);
+        let pictographic = range_value(self.backend.extended_pictographic, c) != 0;
+        let indic = range_value(self.backend.indic_conjunct_break, c);
         let start = match (self.previous, current) {
             (None, _) => true,                                                      // GB1
             (Some(Cr), Lf) => false,                                                // GB3
@@ -95,12 +119,25 @@ pub fn clusters<A: Accounting, E: From<A::Error>>(
     text: &str,
     closed: bool,
     work: &mut A,
+    visit: impl FnMut(usize, &str, &mut A) -> Result<(), E>,
+) -> Result<(), E>
+where
+    A::Error: From<InvalidCluster>,
+{
+    clusters_for_edition(Edition::U18_0_2026, text, closed, work, visit)
+}
+
+pub fn clusters_for_edition<A: Accounting, E: From<A::Error>>(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    work: &mut A,
     mut visit: impl FnMut(usize, &str, &mut A) -> Result<(), E>,
 ) -> Result<(), E>
 where
     A::Error: From<InvalidCluster>,
 {
-    let mut boundaries = Boundaries::default();
+    let mut boundaries = Boundaries::for_edition(edition);
     let mut start = 0;
     let mut chars = text.char_indices();
     while let Some((offset, c)) = work.next_char_index(&mut chars)? {

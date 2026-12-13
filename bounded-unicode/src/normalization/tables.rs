@@ -5,6 +5,7 @@
 //! See `text-policy/tools/README.md` for regeneration and `LICENSES.md` for notices.
 
 use super::NormalizationError;
+use crate::{Edition, EditionBackend};
 
 #[path = "combining_class.rs"]
 mod combining_class;
@@ -14,7 +15,7 @@ mod composition;
 mod decomposition;
 
 pub(crate) use combining_class::CANONICAL_COMBINING_CLASS;
-pub(super) use composition::COMPOSITION;
+pub(crate) use composition::COMPOSITION;
 pub(crate) use decomposition::{CANONICAL_DECOMPOSITION, CANONICAL_DECOMPOSITION_CHARS};
 
 fn checked_scalar(table: &'static str, index: usize, value: u32) -> Result<(), NormalizationError> {
@@ -29,13 +30,15 @@ fn checked_scalar(table: &'static str, index: usize, value: u32) -> Result<(), N
 }
 
 #[inline]
-pub fn canonical_combining_class(ch: char) -> u8 {
+pub(crate) fn combining_class_in(backend: &EditionBackend, ch: char) -> u8 {
     let codepoint = ch as u32;
-    CANONICAL_COMBINING_CLASS
+    backend
+        .canonical_combining_class
         .binary_search_by_key(&codepoint, |(key, _)| *key)
         .ok()
         .and_then(|index| {
-            CANONICAL_COMBINING_CLASS
+            backend
+                .canonical_combining_class
                 .get(index)
                 .map(|(_, value)| *value)
         })
@@ -43,10 +46,22 @@ pub fn canonical_combining_class(ch: char) -> u8 {
 }
 
 #[inline]
-pub(super) fn decomposition(ch: char) -> Result<Option<(u32, u8)>, NormalizationError> {
+pub fn canonical_combining_class(ch: char) -> u8 {
+    Edition::U18_0_2026.combining_class(ch)
+}
+
+#[inline]
+pub(super) fn decomposition_in(
+    backend: &EditionBackend,
+    ch: char,
+) -> Result<Option<(u32, u8)>, NormalizationError> {
     let codepoint = ch as u32;
-    match CANONICAL_DECOMPOSITION.binary_search_by_key(&codepoint, |(key, _, _)| *key) {
-        Ok(index) => CANONICAL_DECOMPOSITION
+    match backend
+        .canonical_decomposition
+        .binary_search_by_key(&codepoint, |(key, _, _)| *key)
+    {
+        Ok(index) => backend
+            .canonical_decomposition
             .get(index)
             .map(|(_, start, len)| Some((*start, *len)))
             .ok_or(NormalizationError::TableInvariant {
@@ -57,7 +72,11 @@ pub(super) fn decomposition(ch: char) -> Result<Option<(u32, u8)>, Normalization
     }
 }
 
-pub fn decomposition_values(start: u32, len: u8) -> Result<&'static [u32], NormalizationError> {
+pub(super) fn decomposition_values_in(
+    backend: &EditionBackend,
+    start: u32,
+    len: u8,
+) -> Result<&'static [u32], NormalizationError> {
     let end = start
         .checked_add(u32::from(len))
         .ok_or(NormalizationError::InvalidTableRange {
@@ -76,7 +95,8 @@ pub fn decomposition_values(start: u32, len: u8) -> Result<&'static [u32], Norma
         start,
         len: u32::from(len),
     })?;
-    let values = CANONICAL_DECOMPOSITION_CHARS
+    let values = backend
+        .canonical_decomposition_chars
         .get(start_index..end_index)
         .ok_or(NormalizationError::InvalidTableRange {
             table: "canonical decomposition",
@@ -93,30 +113,50 @@ pub fn decomposition_values(start: u32, len: u8) -> Result<&'static [u32], Norma
     Ok(values)
 }
 
+pub(crate) fn decomposition_values_for_scalar_in(
+    backend: &EditionBackend,
+    ch: char,
+) -> Result<Option<&'static [u32]>, NormalizationError> {
+    match decomposition_in(backend, ch)? {
+        Some((start, len)) => decomposition_values_in(backend, start, len).map(Some),
+        None => Ok(None),
+    }
+}
+
+pub fn decomposition_values(start: u32, len: u8) -> Result<&'static [u32], NormalizationError> {
+    decomposition_values_in(Edition::U18_0_2026.backend, start, len)
+}
+
+const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
 const L_COUNT: u32 = 19;
+const V_BASE: u32 = 0x1161;
+const V_COUNT: u32 = 21;
+const T_BASE: u32 = 0x11A7;
+const T_COUNT: u32 = 28;
+const T_FIRST: u32 = T_BASE + 1;
+const N_COUNT: u32 = V_COUNT * T_COUNT;
+const S_COUNT: u32 = L_COUNT * N_COUNT;
+const S_LAST: u32 = S_BASE + S_COUNT - 1;
+const V_LAST: u32 = V_BASE + V_COUNT - 1;
+const T_LAST: u32 = T_BASE + T_COUNT - 1;
 
-pub fn modern_hangul_lead(ch: char) -> bool {
+pub(crate) fn unicode_modern_hangul_lead(ch: char) -> bool {
     (L_BASE..L_BASE + L_COUNT).contains(&(ch as u32))
 }
 
+pub fn modern_hangul_lead(ch: char) -> bool {
+    Edition::U18_0_2026.modern_hangul_lead(ch)
+}
+
 #[inline]
-pub fn compose_hangul(first: char, second: char) -> Result<Option<char>, NormalizationError> {
+pub(crate) fn unicode_compose_hangul(
+    first: char,
+    second: char,
+) -> Result<Option<char>, NormalizationError> {
     // Hangul syllable composition is algorithmic and therefore does not
     // appear in the generated pair table.
-    const S_BASE: u32 = 0xAC00;
-    const V_BASE: u32 = 0x1161;
-    const T_BASE: u32 = 0x11A7;
-    const V_COUNT: u32 = 21;
-    const T_COUNT: u32 = 28;
-    const T_FIRST: u32 = T_BASE + 1;
-    const N_COUNT: u32 = V_COUNT * T_COUNT;
-    const S_COUNT: u32 = L_COUNT * N_COUNT;
-    const S_LAST: u32 = S_BASE + S_COUNT - 1;
-    const V_LAST: u32 = V_BASE + V_COUNT - 1;
-    const T_LAST: u32 = T_BASE + T_COUNT - 1;
-
-    let leading = modern_hangul_lead(first);
+    let leading = unicode_modern_hangul_lead(first);
     let first = first as u32;
     let second = second as u32;
     if leading && (V_BASE..=V_LAST).contains(&second) {
@@ -145,14 +185,42 @@ pub fn compose_hangul(first: char, second: char) -> Result<Option<char>, Normali
 }
 
 #[inline]
-pub(super) fn compose(first: char, second: char) -> Result<Option<char>, NormalizationError> {
-    if let Some(syllable) = compose_hangul(first, second)? {
+pub(crate) fn unicode_decompose_hangul(ch: char) -> Option<([u32; 3], usize)> {
+    let cp = u32::from(ch);
+    if (S_BASE..S_BASE + S_COUNT).contains(&cp) {
+        let index = cp - S_BASE;
+        let l = L_BASE + index / N_COUNT;
+        let v = V_BASE + (index % N_COUNT) / T_COUNT;
+        let t = T_BASE + index % T_COUNT;
+        let len = if t == T_BASE { 2 } else { 3 };
+        Some(([l, v, t], len))
+    } else {
+        None
+    }
+}
+
+#[inline]
+pub fn compose_hangul(first: char, second: char) -> Result<Option<char>, NormalizationError> {
+    Edition::U18_0_2026.compose_hangul(first, second)
+}
+
+#[inline]
+pub(super) fn compose_in(
+    backend: &EditionBackend,
+    first: char,
+    second: char,
+) -> Result<Option<char>, NormalizationError> {
+    if let Some(syllable) = (backend.compose_hangul)(first, second)? {
         return Ok(Some(syllable));
     }
-    match COMPOSITION.binary_search_by(|(a, b, _)| (*a, *b).cmp(&(first as u32, second as u32))) {
+    match backend
+        .composition
+        .binary_search_by(|(a, b, _)| (*a, *b).cmp(&(first as u32, second as u32)))
+    {
         Ok(index) => {
             let (_, _, value) =
-                COMPOSITION
+                backend
+                    .composition
                     .get(index)
                     .ok_or(NormalizationError::TableInvariant {
                         table: "canonical composition",

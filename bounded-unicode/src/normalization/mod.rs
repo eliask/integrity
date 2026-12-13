@@ -3,9 +3,9 @@
 
 //! Dependency-free canonical normalization using the pinned UCD.
 
-use crate::{Accounting, generated_properties::NFC_NOT_YES, range_value};
+use crate::{Accounting, Edition, EditionBackend, range_value};
 
-mod tables;
+pub(crate) mod tables;
 pub use tables::{
     canonical_combining_class as combining_class, compose_hangul, decomposition_values,
     modern_hangul_lead,
@@ -41,18 +41,33 @@ pub fn changes<A: Accounting>(
     text: &str,
     closed: bool,
     work: &mut A,
+    visit: impl FnMut(usize, &str, &[char], usize, &mut A) -> Result<(), A::Error>,
+) -> Result<(), A::Error>
+where
+    A::Error: From<NormalizationError>,
+{
+    changes_for_edition(Edition::U18_0_2026, text, closed, work, visit)
+}
+
+pub fn changes_for_edition<A: Accounting>(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    work: &mut A,
     mut visit: impl FnMut(usize, &str, &[char], usize, &mut A) -> Result<(), A::Error>,
 ) -> Result<(), A::Error>
 where
     A::Error: From<NormalizationError>,
 {
+    let backend = edition.backend;
     let mut chars = text.char_indices();
     let Some((mut start, mut first)) = work.next_char_index(&mut chars)? else {
         return Ok(());
     };
     while let Some((offset, c)) = work.next_char_index(&mut chars)? {
-        if combining_class(c) == 0 && range_value(NFC_NOT_YES, c) == 0 {
+        if tables::combining_class_in(backend, c) == 0 && range_value(backend.nfc_not_yes, c) == 0 {
             visit_segment(
+                backend,
                 text.get(start..offset)
                     .ok_or(NormalizationError::Invariant)?,
                 start,
@@ -66,6 +81,7 @@ where
     }
     if closed {
         visit_segment(
+            backend,
             text.get(start..).ok_or(NormalizationError::Invariant)?,
             start,
             first,
@@ -77,6 +93,7 @@ where
 }
 
 fn visit_segment<A: Accounting>(
+    backend: &EditionBackend,
     segment: &str,
     start: usize,
     first: char,
@@ -86,11 +103,11 @@ fn visit_segment<A: Accounting>(
 where
     A::Error: From<NormalizationError>,
 {
-    if first.len_utf8() == segment.len() && range_value(NFC_NOT_YES, first) == 0 {
+    if first.len_utf8() == segment.len() && range_value(backend.nfc_not_yes, first) == 0 {
         return Ok(());
     }
     // Keep normalization state as scalars until the caller can check the UTF-8 cap.
-    let nfc = nfc_scalars(segment, work)?;
+    let nfc = nfc_scalars_in(backend, segment, work)?;
     let mut bytes = 0;
     let mut scalars = nfc.iter();
     while let Some(c) = work.next_entry(&mut scalars)? {
@@ -108,6 +125,7 @@ where
 }
 
 fn ordered_decomposition<A: Accounting>(
+    backend: &EditionBackend,
     input: &str,
     work: &mut A,
 ) -> Result<Vec<(u8, usize, char)>, A::Error>
@@ -117,7 +135,7 @@ where
     let mut decomposed = Vec::new();
     let mut chars = input.char_indices();
     while let Some((_, c)) = work.next_char_index(&mut chars)? {
-        decompose(c, work, &mut decomposed, 0)?;
+        decompose(backend, c, work, &mut decomposed, 0)?;
     }
 
     // Sort only combining-mark runs. The source index keeps equal classes
@@ -147,10 +165,32 @@ pub fn nfc_scalars<A: Accounting>(input: &str, work: &mut A) -> Result<Vec<char>
 where
     A::Error: From<NormalizationError>,
 {
+    nfc_scalars_for_edition(Edition::U18_0_2026, input, work)
+}
+
+pub fn nfc_scalars_for_edition<A: Accounting>(
+    edition: Edition,
+    input: &str,
+    work: &mut A,
+) -> Result<Vec<char>, A::Error>
+where
+    A::Error: From<NormalizationError>,
+{
+    nfc_scalars_in(edition.backend, input, work)
+}
+
+fn nfc_scalars_in<A: Accounting>(
+    backend: &EditionBackend,
+    input: &str,
+    work: &mut A,
+) -> Result<Vec<char>, A::Error>
+where
+    A::Error: From<NormalizationError>,
+{
     let mut composed = Vec::new();
     let mut starter = None;
     let mut last_class = 0;
-    let mut decomposed = ordered_decomposition(input, work)?.into_iter();
+    let mut decomposed = ordered_decomposition(backend, input, work)?.into_iter();
     while !decomposed.as_slice().is_empty() {
         work.charge(1)?;
         let (class, _, ch) = decomposed.next().ok_or(NormalizationError::Invariant)?;
@@ -160,7 +200,7 @@ where
             let previous = composed
                 .get_mut(index)
                 .ok_or(NormalizationError::Invariant)?;
-            if let Some(value) = tables::compose(*previous, ch)? {
+            if let Some(value) = tables::compose_in(backend, *previous, ch)? {
                 *previous = value;
                 continue;
             }
@@ -176,6 +216,7 @@ where
 }
 
 fn decompose<A: Accounting>(
+    backend: &EditionBackend,
     ch: char,
     work: &mut A,
     output: &mut Vec<(u8, usize, char)>,
@@ -187,33 +228,21 @@ where
     if depth > 32 {
         return Err(NormalizationError::Invariant.into());
     }
-    let cp = u32::from(ch);
-    const S_BASE: u32 = 0xAC00;
-    const L_BASE: u32 = 0x1100;
-    const V_BASE: u32 = 0x1161;
-    const T_BASE: u32 = 0x11A7;
-    const T_COUNT: u32 = 28;
-    const N_COUNT: u32 = 21 * T_COUNT;
 
-    if (S_BASE..S_BASE + 19 * N_COUNT).contains(&cp) {
-        let index = cp - S_BASE;
-        let l = L_BASE + index / N_COUNT;
-        let v = V_BASE + (index % N_COUNT) / T_COUNT;
-        let t = T_BASE + index % T_COUNT;
-        let values = [l, v, t];
-        let len = if t == T_BASE { 2 } else { 3 };
+    if let Some((values, len)) = (backend.decompose_hangul)(ch) {
         work.charge(len)?;
         for &value in values.get(..len).ok_or(NormalizationError::Invariant)? {
             let scalar = char::from_u32(value).ok_or(NormalizationError::Invariant)?;
             let order = output.len();
             push(output, (0, order, scalar))?;
         }
-    } else if let Some((start, len)) = tables::decomposition(ch)? {
-        let mut values = tables::decomposition_values(start, len)?.iter();
+    } else if let Some((start, len)) = tables::decomposition_in(backend, ch)? {
+        let mut values = tables::decomposition_values_in(backend, start, len)?.iter();
         while !values.as_slice().is_empty() {
             work.charge(1)?;
             let &value = values.next().ok_or(NormalizationError::Invariant)?;
             decompose(
+                backend,
                 char::from_u32(value).ok_or(NormalizationError::Invariant)?,
                 work,
                 output,
@@ -222,7 +251,7 @@ where
         }
     } else {
         let order = output.len();
-        push(output, (combining_class(ch), order, ch))?;
+        push(output, (tables::combining_class_in(backend, ch), order, ch))?;
     }
     Ok(())
 }
