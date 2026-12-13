@@ -2,9 +2,12 @@ use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
+use bounded_unicode::Edition;
+
 use crate::{
-    Budget, Completeness, Counts, DecompositionTag, Error, Kind, Resource, Rule, RuleId, Scan,
-    SourceText, UNICODE_VERSION, UnknownId, Utf8, Work, append, grapheme, push, scan,
+    Budget, Completeness, Counts, DecompositionTag, Error, FieldId, IngressConfig, Kind, Limits,
+    PolicyBuilder, ResolvedPolicy, Resource, Rule, RuleAction, RuleId, Scan, SourceText,
+    UNICODE_VERSION, UnknownId, Utf8, Work, append, grapheme, push, scan,
 };
 
 mod destinations;
@@ -25,7 +28,7 @@ pub enum Unit {
 }
 
 impl Unit {
-    const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 4] = [
         Self::Bytes,
         Self::Scalars,
         Self::Utf16Units,
@@ -787,16 +790,26 @@ pub struct ProfileBuilder {
     limits: [Option<usize>; 4],
     duplicate_limits: u8,
     preset: Option<Result<&'static Definition, UnknownId>>,
+    field: Option<FieldId>,
+    duplicate_field: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum BuildError {
     ConflictingActions(Rule),
+    ConflictingRuleAction(RuleId),
     NoRepair(Rule),
     DuplicateLimit(Unit),
+    ConflictingLimits(Unit),
     EmptyPacks,
     ConflictingRepertoire,
+    MissingRepertoire,
+    DuplicateIngress,
+    DuplicateEdition,
+    DuplicateField,
+    NotInBase(RuleId),
+    IncompatiblePolicy,
     UnknownPack,
     UnknownId,
 }
@@ -807,10 +820,24 @@ impl fmt::Display for BuildError {
             Self::ConflictingActions(rule) => {
                 write!(out, "{} has both reject and repair actions", rule.id())
             }
+            Self::ConflictingRuleAction(rule) => {
+                write!(out, "{rule} has both reject and repair actions")
+            }
             Self::NoRepair(rule) => write!(out, "{} has no repair", rule.id()),
             Self::DuplicateLimit(unit) => write!(out, "repeated {} limit", unit.id()),
+            Self::ConflictingLimits(unit) => {
+                write!(out, "{} minimum limit exceeds maximum", unit.id())
+            }
             Self::EmptyPacks => out.write_str("select at least one repertoire pack"),
             Self::ConflictingRepertoire => out.write_str("conflicting repertoire selection"),
+            Self::MissingRepertoire => out.write_str("missing repertoire selection"),
+            Self::DuplicateIngress => out.write_str("repeated ingress configuration"),
+            Self::DuplicateEdition => out.write_str("repeated edition selection"),
+            Self::DuplicateField => out.write_str("repeated field selection"),
+            Self::NotInBase(rule) => write!(out, "{rule} is not in the base rule set"),
+            Self::IncompatiblePolicy => {
+                out.write_str("policy parameters are incompatible with the selected field")
+            }
             Self::UnknownPack => out.write_str("unknown repertoire pack ID"),
             Self::UnknownId => out.write_str("expected a single known profile ID"),
         }
@@ -831,6 +858,16 @@ impl ProfileBuilder {
         self
     }
 
+    /// Assert a catalogue field for this builder.
+    pub fn field(mut self, field: FieldId) -> Self {
+        if self.field.is_some() {
+            self.duplicate_field = true;
+        } else {
+            self.field = Some(field);
+        }
+        self
+    }
+
     /// Configure the explicit repertoire for this policy.
     pub fn repertoire(mut self, repertoire: Repertoire) -> Self {
         if self.repertoire.is_some() {
@@ -845,20 +882,8 @@ impl ProfileBuilder {
     }
 
     /// Reject text outside the union of the selected packs.
-    pub fn allow(mut self, packs: impl Into<PackSet>) -> Self {
-        let packs = packs.into();
-        self.rejects.set(Rule::Repertoire);
-        match &mut self.repertoire {
-            None => self.repertoire = Some(Repertoire::packs(packs)),
-            Some(existing) => {
-                if let Some(current) = existing.pack_set() {
-                    *existing = Repertoire::packs(current.union(&packs));
-                } else {
-                    self.conflicting_repertoire = true;
-                }
-            }
-        }
-        self
+    pub fn allow(self, packs: impl Into<PackSet>) -> Self {
+        self.repertoire(Repertoire::packs(packs.into()))
     }
 
     pub fn limit(mut self, unit: Unit, max: usize) -> Self {
@@ -892,6 +917,9 @@ impl ProfileBuilder {
     }
 
     pub fn build(self) -> Result<Profile, BuildError> {
+        if self.duplicate_field {
+            return Err(BuildError::DuplicateField);
+        }
         let preset = self.preset.transpose().map_err(|_| BuildError::UnknownId)?;
         let mut repairs = self.repairs;
         for &rule in preset.map_or(&[][..], |preset| preset.repairs) {
@@ -917,16 +945,47 @@ impl ProfileBuilder {
                 Some(_) => {}
             }
         }
-        let repertoire = self
-            .repertoire
-            .clone()
-            .unwrap_or_else(Repertoire::unrestricted);
-        let mut limits = self.limits;
         for unit in Unit::ALL {
             if self.duplicate_limits & (1 << unit as u8) != 0 {
                 return Err(BuildError::DuplicateLimit(unit));
             }
         }
+        if let Some(field_id) = self.field {
+            if preset.is_some() {
+                return Err(BuildError::IncompatiblePolicy);
+            }
+            let repertoire = self.repertoire.ok_or(BuildError::MissingRepertoire)?;
+            let mut field_rejects = Rules::default();
+            let mut field_repairs = Rules::default();
+            for entry in ResolvedPolicy::field_definition_rules(field_id) {
+                match entry.action {
+                    RuleAction::Reject => field_rejects.set(entry.id.as_rule()),
+                    RuleAction::Repair => field_repairs.set(entry.id.as_rule()),
+                }
+            }
+            for rule in self.rejects.iter().filter(|&r| r != Rule::Repertoire) {
+                if !field_rejects.has(rule) {
+                    return Err(BuildError::IncompatiblePolicy);
+                }
+            }
+            for rule in self.repairs.iter() {
+                if !field_repairs.has(rule) {
+                    return Err(BuildError::IncompatiblePolicy);
+                }
+            }
+            let mut limits = Limits::empty();
+            for unit in Unit::ALL {
+                if let Some(max) = self.limits[unit as usize] {
+                    limits.get_mut(unit).max = Some(u64::try_from(max).unwrap_or(u64::MAX));
+                }
+            }
+            return Profile::from_field(field_id, repertoire, limits, IngressConfig::default());
+        }
+        let repertoire = self
+            .repertoire
+            .clone()
+            .unwrap_or_else(Repertoire::unrestricted);
+        let mut limits = self.limits;
         for &(unit, max) in preset.map_or(&[][..], |preset| preset.limits) {
             let limit = &mut limits[unit as usize];
             *limit = Some(limit.map_or(max, |added| max.min(added)));
@@ -939,6 +998,7 @@ impl ProfileBuilder {
             preset,
             field: None,
             builder: self,
+            resolved: None,
         })
     }
 }
@@ -958,6 +1018,7 @@ pub struct Profile {
     preset: Option<&'static Definition>,
     field: Option<FieldProfile>,
     builder: ProfileBuilder,
+    resolved: Option<ResolvedPolicy>,
 }
 
 impl Profile {
@@ -972,37 +1033,101 @@ impl Profile {
 
     /// Resolve a frozen field profile with a non-empty set of writing-system packs.
     pub fn field(id: &str, packs: impl Into<PackSet>) -> Result<Self, BuildError> {
-        let field = match id {
-            "prose@1" => FieldProfile::Prose,
-            "label@1" => FieldProfile::Label,
-            _ => return Err(BuildError::UnknownId),
+        let field_id = FieldId::from_id(id).ok_or(BuildError::UnknownId)?;
+        Self::from_field(
+            field_id,
+            Repertoire::packs(packs.into()),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+    }
+
+    /// Resolve a catalogue field with explicit repertoire, limits and ingress configuration.
+    #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
+    pub fn from_field(
+        field_id: FieldId,
+        repertoire: Repertoire,
+        limits: Limits,
+        ingress: IngressConfig,
+    ) -> Result<Self, BuildError> {
+        let field = match field_id {
+            FieldId::PROSE_V1 => FieldProfile::Prose,
+            FieldId::LABEL_V1 => FieldProfile::Label,
         };
-        let builder = Self::builder()
-            .repertoire(Repertoire::packs(packs.into()))
-            .reject(&[
-                Rule::BidiControls,
-                Rule::Invisibles,
-                Rule::ControlsExceptTabLf,
-                Rule::TagPayloads,
-                Rule::PrivateUse,
-                Rule::Unassigned,
-                Rule::StyledAlphanumerics,
-                Rule::MixedScriptWords,
-            ])
-            .repair(Rule::Cr)
-            .repair(Rule::PasteDebris)
-            .repair(Rule::SpaceVariants)
-            .repair(Rule::HyphenVariants)
-            .repair(Rule::NonNfc);
-        let builder = match field {
-            FieldProfile::Prose => builder.repair(Rule::LineEndWhitespace),
-            FieldProfile::Label => builder
-                .repair(Rule::OuterWhitespace)
-                .reject(&[Rule::LineBreaks, Rule::RepeatedSpaces]),
+        let resolved = ResolvedPolicy::field(
+            Edition::LATEST,
+            field_id,
+            repertoire.clone(),
+            limits,
+            ingress,
+        )?;
+        let mut rejects = Rules::default();
+        let mut repairs = Rules::default();
+        if !repertoire.is_unrestricted() {
+            rejects.set(Rule::Repertoire);
+        }
+        for entry in resolved.rules() {
+            match entry.action {
+                RuleAction::Reject => rejects.set(entry.id.as_rule()),
+                RuleAction::Repair => repairs.set(entry.id.as_rule()),
+            }
+        }
+        let mut max_limits = [None; 4];
+        for unit in Unit::ALL {
+            if let Some(max) = resolved.limits().get(unit).max {
+                let max = usize::try_from(max).map_err(|_| BuildError::IncompatiblePolicy)?;
+                max_limits[unit as usize] = Some(max);
+            }
+        }
+        let builder = ProfileBuilder {
+            rejects,
+            repairs,
+            repertoire: Some(repertoire.clone()),
+            conflicting_repertoire: false,
+            limits: max_limits,
+            duplicate_limits: 0,
+            preset: None,
+            field: None,
+            duplicate_field: false,
         };
-        let mut profile = builder.build()?;
-        profile.field = Some(field);
-        Ok(profile)
+        Ok(Self {
+            repairs,
+            repertoire,
+            limits: max_limits,
+            preset: None,
+            field: Some(field),
+            builder,
+            resolved: Some(resolved),
+        })
+    }
+
+    /// Return the resolved policy representation for this profile.
+    #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
+    pub fn resolved_policy(&self) -> Result<ResolvedPolicy, BuildError> {
+        if let Some(resolved) = &self.resolved {
+            resolved.limits().validate()?;
+            return Ok(resolved.clone());
+        }
+        if self.preset.is_some() {
+            return Err(BuildError::IncompatiblePolicy);
+        }
+        let mut builder = PolicyBuilder::new().repertoire(self.repertoire.clone());
+        for (rule, action) in self.rules() {
+            if rule == Rule::Repertoire {
+                continue;
+            }
+            let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
+            builder = match action {
+                Action::Reject => builder.reject(rule_id),
+                Action::Repair => builder.repair(rule_id),
+            };
+        }
+        for unit in Unit::ALL {
+            if let Some(max) = self.limits[unit as usize] {
+                builder = builder.max_limit(unit, u64::try_from(max).unwrap_or(u64::MAX));
+            }
+        }
+        builder.build()
     }
 
     /// Add a length cap while keeping the profile ID. The lowest cap for each unit applies.
@@ -1012,6 +1137,10 @@ impl Profile {
         if limit.is_none_or(|current| max < current) {
             *limit = Some(max);
             self.builder.limits[unit as usize] = *limit;
+            if let Some(resolved) = &mut self.resolved {
+                resolved.limits_mut().get_mut(unit).max =
+                    Some(u64::try_from(max).unwrap_or(u64::MAX));
+            }
         }
         self
     }

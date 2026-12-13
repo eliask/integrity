@@ -8,10 +8,15 @@ mod checks;
 mod emoji;
 mod generated_properties;
 mod ids;
+mod policy;
 mod profile;
 mod scan;
 
 pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
+pub use policy::{
+    BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,
+    RuleAction, RuleEntry, RuleIdSet, Stage,
+};
 pub use profile::*;
 
 use bounded_unicode::{
