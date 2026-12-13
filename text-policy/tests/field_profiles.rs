@@ -176,31 +176,34 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
         (Pack::CyrillicLimited, '\u{037E}', ';'),
         (Pack::CjkLimited, '\u{037E}', ';'),
     ] {
-        let profile = Profile::field("prose@1", pack).unwrap();
         let input = format!("\u{FEFF}{scalar}");
-        assert_eq!(
-            scalar.to_string().nfc().collect::<String>(),
-            nfc.to_string()
-        );
-        let result = profile
-            .apply(
-                input.as_str(),
-                Budget {
-                    findings: 0,
-                    ..BUDGET
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            result.verdict,
-            Verdict::Refuse(Refusal::Rule {
-                rule: Rule::Repertoire,
-                text: SourceText::Input,
-                kind: Kind::OutsideRepertoire { scalar },
-            })
-        );
-        assert_eq!(result.refusal_source, Some(3..input.len()));
-        assert!(result.output.is_none());
+        let normalized = nfc.to_string();
+        assert_eq!(scalar.to_string().nfc().collect::<String>(), normalized);
+        for field in ["prose@1", "label@1"] {
+            let profile = Profile::field(field, pack).unwrap();
+            let result = profile
+                .apply(
+                    input.as_str(),
+                    Budget {
+                        findings: 0,
+                        ..BUDGET
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                result.verdict,
+                Verdict::Refuse(Refusal::Rule {
+                    rule: Rule::Repertoire,
+                    text: SourceText::Input,
+                    kind: Kind::OutsideRepertoire { scalar },
+                })
+            );
+            assert_eq!(result.refusal_source, Some(3..input.len()));
+            assert!(result.output.is_none());
+            let result = profile.apply(normalized.as_str(), BUDGET).unwrap();
+            assert_eq!(result.verdict, Verdict::Pass, "{field} {pack:?}");
+            assert_eq!(result.output.as_deref(), Some(normalized.as_str()));
+        }
     }
 }
 
@@ -656,14 +659,20 @@ fn frozen_profiles_have_exact_ordered_rules() {
 fn frozen_profile_boundaries_and_refusals() {
     let prose = field("prose@1");
     let label = field("label@1");
-    for (profile, input, output) in [
-        (&prose, "  Å  ä  \r\nÖ  ", "  Å  ä\nÖ"),
-        (&label, " \tÅ ä\u{202F}\r\n", "Å ä"),
-        (&label, "   ", ""),
+    for (profile, input, output, rule) in [
+        (
+            &prose,
+            "  Å  ä  \r\nÖ  ",
+            "  Å  ä\nÖ",
+            Rule::LineEndWhitespace,
+        ),
+        (&label, " \tÅ ä\u{202F}\r\n", "Å ä", Rule::OuterWhitespace),
+        (&label, "   ", "", Rule::OuterWhitespace),
     ] {
         let report = profile.apply(input, BUDGET).unwrap();
         assert_eq!(report.verdict, Verdict::Pass);
         assert_eq!(report.output.as_deref(), Some(output));
+        assert!(report.repairs.iter().any(|repair| repair.rule == rule));
         let again = profile.apply(output, BUDGET).unwrap();
         assert_eq!(again.verdict, Verdict::Pass);
         assert_eq!(again.output.as_deref(), Some(output));
@@ -681,12 +690,21 @@ fn frozen_profile_boundaries_and_refusals() {
     }
     for (text, rule) in [
         ("Å\nö", Rule::LineBreaks),
+        ("a\u{2028}b", Rule::LineBreaks),
         ("Å\u{202F} ö", Rule::RepeatedSpaces),
     ] {
         let report = label.apply(text, BUDGET).unwrap();
         assert!(
             matches!(report.verdict, Verdict::Refuse(Refusal::Rule { rule: matched, .. }) if matched == rule)
         );
+        if rule == Rule::RepeatedSpaces {
+            assert!(
+                report
+                    .repairs
+                    .iter()
+                    .any(|repair| repair.rule == Rule::SpaceVariants && repair.source == (2..5))
+            );
+        }
     }
     for (scalar, rule) in [
         ('а', Rule::Repertoire),

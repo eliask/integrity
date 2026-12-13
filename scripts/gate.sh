@@ -148,7 +148,11 @@ echo "== Compile preset conformance helpers =="
 "${run_python[@]}" text-policy/tools/conformance/check.py --build-only
 
 echo "== Tests (including byte-for-byte Unicode table regeneration) =="
-cargo test --workspace --locked --offline
+catalogue_tests=$(mktemp "$TMPDIR/catalogue-tests.XXXXXX")
+trap 'rm -f -- "$catalogue_tests"' EXIT
+# Keep Cargo's executable-to-source mapping with the test results for the catalogue.
+cargo test --workspace --locked --offline --message-format=json-render-diagnostics 2>&1 \
+    | tee "$catalogue_tests" | sed -u '/^{"reason":/d'
 
 echo "== ICU4X property comparison =="
 oracle=text-policy/tools/unicode-oracle
@@ -163,7 +167,9 @@ echo "== Markdown checks =="
 "${run_python[@]}" scripts/check-paste-tables.py
 "${run_python[@]}" scripts/check-md-links.py
 for test_script in scripts/test-*.py; do
-    "${run_python[@]}" "$test_script"
+    printf '== %s ==\n' "$test_script" | tee -a "$catalogue_tests"
+    "${run_python[@]}" "$test_script" -v 2>&1 | tee -a "$catalogue_tests"
 done
+"${run_python[@]}" scripts/check-catalogue.py --test-results "$catalogue_tests"
 
 echo "Gate passed."

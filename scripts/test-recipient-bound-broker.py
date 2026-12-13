@@ -84,6 +84,21 @@ class BrokerTests(unittest.TestCase):
             send.assert_not_called()
             fg.assert_not_called()
 
+    def test_foreground_change_stops_delivery_between_lines(self):
+        self.session.sfd = 19
+        with (
+            patch.object(self.session, "fg", side_effect=[42, 42, 43]),
+            patch.object(self.session, "send") as send,
+            patch.object(self.session, "_wait_consumed", return_value="ok"),
+            patch.object(self.session, "inq", return_value=0),
+            patch.object(broker.termios, "tcflush") as flush,
+        ):
+            result = self.session.paste(b"first\nsecond\n", "gated")
+        send.assert_called_once_with(b"first\n")
+        flush.assert_called_once_with(19, broker.termios.TCIFLUSH)
+        self.assertEqual(result["aborted"], "group_changed")
+        self.assertEqual(result["dropped_bytes"], len(b"second\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

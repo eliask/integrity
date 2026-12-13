@@ -35,6 +35,8 @@ The incident began with a character nobody could see: on screen, U+0003 looked l
 
 `text-policy` is a Rust library and command, with no external runtime dependencies ([why](text-policy/docs/design.md#why-the-crate-builds-its-own-unicode-tables)), that makes this checking explicit. It reports what the original bytes contain, including malformed UTF-8, controls, white space and invisible or direction-changing characters, without changing anything. Choose a versioned rule and an action to refuse a match or apply an available repair that records what changed. Set length limits in the units the destination uses, or use a dated preset for fields such as X and Bluesky posts. [text-policy](text-policy/README.md) · [Inspector guide](text-policy/docs/inspector.md) · [Rules and presets](text-policy/docs/policies.md)
 
+Find the settings and reproducers for each text integrity failure class in the [failure-class catalogue](docs/failure-classes.md).
+
 ## License
 
 Project code is MIT-licensed. When redistributing `text-policy`, include the notices listed for the components and tests you ship. [License](LICENSE) · [text-policy redistribution notices](bounded-unicode/src/normalization/LICENSES.md)

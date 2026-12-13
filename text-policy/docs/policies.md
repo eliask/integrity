@@ -1,10 +1,12 @@
 # Text field profiles, rules and destination presets
 
-Use `prose@1` for multiline body text and `label@1` for single-line titles and names. Select the writing-system packs your field needs. Use a dated preset when a destination defines its own submission requirements. [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
+Use `prose@1` for multiline body text and `label@1` for compact single-line labels. Select the writing-system packs your field needs. Use a dated preset when a destination defines its own submission requirements. [Rust API](design.md) · [Inspector commands](inspector.md#choose-an-operation)
 
 ## Field profiles
 
 Resolve a field with `Profile::field("prose@1", Pack::Latin)` or `Profile::field("label@1", Pack::Latin)`. Pass a non-empty set of packs. To cap length at runtime, call `profile.limit(unit, max)`. The field keeps its frozen ID and the lowest cap for each unit applies. Calling `into_builder()` gives an ad hoc profile builder with the selected rules, packs and limits.
+
+For personal names, use `Profile::builder()` without `.allow()` and select the rules you need, or use `label@1` with a pack and accept its documented omissions. A no-pack field profile is planned. [Pack limits](#writing-system-packs)
 
 `prose@1` assumes each LF produces a line break and intra-line spacing and indentation are visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 

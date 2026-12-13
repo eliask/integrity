@@ -1,0 +1,1128 @@
+# Source for docs/failure-classes.md.
+# Regenerate with uv run --offline --no-project python -I scripts/check-catalogue.py --write.
+
+gaps = [
+    "Pick a pack and field profile for the writing and renderer you support. The current packs can refuse legitimate text, including Hawaiian ʻokina, polytonic Greek and some Japanese names.",
+    "Set input, work and output budgets for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.",
+    "Paste guards and the experimental broker cover particular paths. Recipient binding across forwarders, cancellation and fresh keystrokes need end-to-end checks.",
+]
+
+[candidates]
+"Contextual invisibles" = "PRECIS implementations such as Go `x/text/secure/precis`, rustc bidi lints, and GitHub warnings if a reproducible implementation can be pinned."
+"Controls and layout" = "PRECIS including Go `x/text/secure/precis`, DOMPurify, ammonia, and pinned browser rendering fixtures."
+"Encoding" = "Rust standard library, Go `unicode/utf8`, and Python codecs."
+"Extraction" = "pdf.js, Poppler, Ghostscript, MuPDF, and other [PDF extractors](../paste/comparisons/text-extraction.md)."
+"Fidelity and display" = "pinned browser rendering fixtures, the [terminal and multiplexer builds](../paste/comparisons/terminals.md), and [Bash and zsh](../paste/comparisons/shells.md)."
+"Hidden whitespace" = "DOMPurify, ammonia, and pinned browser rendering fixtures."
+"Length and boundaries" = "`unicode-segmentation`, ICU4X, `Intl.Segmenter`, and destination reference implementations."
+"Normalization" = "`unicode-normalization`, ICU4X, ICU4C, Go `x/text`, Python `unicodedata`."
+"Paste delivery" = "[Bash and zsh](../paste/comparisons/shells.md) and the [terminal and multiplexer builds](../paste/comparisons/terminals.md)."
+"Repair integrity" = "`unicode-normalization`, ICU4X, and `unicode-segmentation` for the underlying operations; destination reference implementations for destination-specific ranges."
+"Repertoire" = "PRECIS including Go `x/text/secure/precis`, ICU SpoofChecker, and `unicode-security`."
+"Resource exhaustion" = "`unicode-normalization`, ICU4X, ICU4C, Go `x/text`, Python `unicodedata`; `unicode-segmentation` and ICU4X for cluster handling."
+"Terminal input" = "[Bash and zsh](../paste/comparisons/shells.md) and the [terminal and multiplexer builds](../paste/comparisons/terminals.md)."
+"Visual deception" = "ICU SpoofChecker and `unicode-security`."
+
+[[classes]]
+family = "Normalization"
+class = "Canonical-equivalence laundering"
+description = "A refused spelling becomes an allowed one under NFC."
+example = "\\u{037E} → ;"
+consequence = "Normalizing first can admit a character the field meant to refuse."
+handling = "With text-policy, prose@1 or label@1 with a pack checks repertoire@1 before non-nfc@1 repair."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it", rule = "repertoire@1", scalar = "U+037E" },
+]
+incidents = [{ label = "setuptools sdist exclusion bypass (CVE-2026-59890)", url = "https://github.com/pypa/setuptools/security/advisories/GHSA-h35f-9h28-mq5c", limitation = "The advisory establishes the NFC/NFD mismatch on macOS and lists no fixed version." }]
+gaps = "A check on already normalized input cannot recover its original spelling. The pack guard can also refuse the Greek question mark in legitimate Greek text."
+
+[[classes]]
+family = "Normalization"
+class = "Compatibility folding"
+description = "Compatibility normalization can introduce punctuation with a new meaning."
+example = "\\u{FF1A} → : under NFKC"
+consequence = "A parser can see different field boundaries after folding."
+handling = "No general NFKC or parsed-component guard. NFC leaves this colon distinct."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/src/profile/tests/normalization_conformance.rs::whole_and_segmented_nfc_follow_all_five_corpus_columns", rule = "non-nfc@1", scalar = "U+FF1A" },
+]
+incidents = [{ label = "CPython URL authority parsing (CVE-2019-9636)", url = "https://github.com/python/cpython/issues/80397" }]
+gaps = "The test checks NFC semantics. Apply any NFKC checks at the parser boundary."
+
+[[classes]]
+family = "Normalization"
+class = "Changed context after NFC"
+description = "Composition or mark reordering changes a context check."
+example = "\\u{0915}\\u{0301}\\u{094D}\\u{200D}\\u{0937}"
+consequence = "A joiner can become prohibited or appear justified only after normalization."
+handling = "With text-policy, repair non-nfc@1 and reject invisibles@1 to check both spellings."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::nfc_can_create_or_remove_an_invisibles_match", rule = "invisibles@1" },
+]
+incidents = []
+gaps = "Only selected rejection rules are enforced."
+
+[[classes]]
+family = "Normalization"
+class = "NFC output expansion"
+description = "A canonical decomposition can increase UTF-8 size."
+example = "\\u{0344} → \\u{0308}\\u{0301}"
+consequence = "The normalized value exceeds the caller’s output allowance."
+handling = "With text-policy, repair non-nfc@1 with Budget.output_bytes. An over-cap result is Incomplete."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", rule = "non-nfc@1", scalar = "U+0344" },
+]
+incidents = []
+gaps = "Output size and normalizer working memory are separate limits."
+
+[[classes]]
+family = "Contextual invisibles"
+class = "Bidi controls"
+description = "Overrides, embeddings, isolates and marks modify display order."
+example = "\\u{202E}, \\u{202B}, \\u{2067}, \\u{200F}"
+consequence = "Readers can see a different order from the underlying text."
+handling = "For source text, run `text-inspect target code-bidi FILE` or pipe to `text-inspect target code-bidi -`."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/inspector_cli.rs::code_bidi_refuses_all_literal_controls_including_balanced_isolates", id = "code-bidi", scalar = "U+202E" },
+    { test = "text-policy/tests/inspector_cli.rs::report_headlines_and_json_match_golden_output", id = "code-bidi" },
+]
+incidents = [{ label = "Trojan Source (CVE-2021-42574)", url = "https://www.usenix.org/conference/usenixsecurity23/presentation/boucher" }]
+gaps = "Legitimate direction marks and isolates are refused. Renderers still own bidi isolation."
+
+[[classes]]
+family = "Contextual invisibles"
+class = "Default ignorables"
+description = "Some scalars can remain in text while displaying nothing."
+example = "\\u{3164}"
+consequence = "A visually blank field may contain data."
+handling = "With text-policy, reject invisibles@1 for format and default-ignorable characters outside its exceptions."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+3164" },
+]
+incidents = [{ label = "JavaScript blank-identifier demonstration", url = "https://certitude.consulting/blog/en/invisible-backdoor/" }]
+gaps = "The rule checks Unicode properties and contexts. Some format characters, such as Arabic number signs, are visible and still refused."
+
+[[classes]]
+family = "Contextual invisibles"
+class = "Zero-width characters"
+description = "Break hints and byte-order marks may survive copying."
+example = "a\\u{200B}b"
+consequence = "Identical-looking values can compare unequal."
+handling = "With text-policy, reject invisibles@1, or use paste-debris@1 repair for fields that can give up the enumerated hints."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "invisibles@1", scalar = "U+200B" },
+]
+incidents = []
+gaps = "Thai and Khmer use zero-width spaces for word breaks."
+
+[[classes]]
+family = "Contextual invisibles"
+class = "Tag payloads"
+description = "Unicode tags can carry normally invisible text."
+example = "Tag-encoded “secret” without a flag or language introducer"
+consequence = "Reviewers can miss stored content."
+handling = "With text-policy, tag-payloads@1 rejects unexplained runs. invisibles@1 also rejects legacy language tags."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::complete_flag_and_legacy_tag_contexts", rule = "tag-payloads@1" },
+    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+E0001" },
+]
+incidents = [{ label = "Microsoft phishing campaign observations", url = "https://www.microsoft.com/en-us/security/blog/2026/09/03/ascii-smuggling-crosses-over-from-ai-prompt-injection-to-phishing-evasion/" }]
+gaps = "Valid flag sequences pass both rules. The tag rule also accepts syntactically valid legacy language tags."
+
+[[classes]]
+family = "Contextual invisibles"
+class = "Variation selectors"
+description = "A selector can be attached without a registered presentation pair."
+example = "A\\u{FE0E}"
+consequence = "The extra scalar can stay invisible through copying."
+handling = "With text-policy, reject invisibles@1. Registered emoji presentation pairs qualify when they cover the whole cluster."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+FE0E" },
+]
+incidents = [{ label = "Butler’s variation-selector demonstration", url = "https://paulbutler.org/2025/smuggling-arbitrary-data-through-an-emoji/", limitation = "The demonstration establishes survival through copying on the tested path. Wider tokenizer and UI coverage is unverified." }]
+gaps = "Legitimate non-emoji variation sequences, including ideographic variants, may be refused."
+
+[[classes]]
+family = "Contextual invisibles"
+class = "Unexplained joiners"
+description = "Joiners can occur outside an allowed writing context."
+example = "a\\u{200C}b"
+consequence = "The text may keep a hidden distinction or change shaping."
+handling = "With text-policy, reject invisibles@1. Exceptions cover virama marks that suppress a vowel and some joining-letter contexts."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+200C" },
+]
+incidents = []
+gaps = "Repertoire packs impose additional restrictions. Orthographies outside these contexts need their own policy."
+
+[[classes]]
+family = "Contextual invisibles"
+class = "Malformed emoji sequences"
+description = "An unlisted joiner chain can contain an invisible format character."
+example = "\\u{1F469}\\u{200D}\\u{1F34F}"
+consequence = "Renderers can disagree on the display of the sequence."
+handling = "With text-policy, reject invisibles@1 for unlisted chains with prohibited invisibles."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+1F34F" },
+]
+incidents = []
+gaps = "A sequence without a matched invisible can pass. The rule uses pinned Emoji 18 data."
+
+[[classes]]
+family = "Resource exhaustion"
+class = "Starterless mark floods"
+description = "Long runs of combining marks can start without a base."
+example = "\\u{0301} × 100000"
+consequence = "NFC scans, orders and compares a large run."
+handling = "Set text-policy’s work budget when rejecting or repairing non-nfc@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/src/profile/tests/multi_field.rs::long_combining_run_needs_work_for_comparison_in_both_paths", rule = "non-nfc@1", scalar = "U+0301" },
+]
+incidents = []
+gaps = "Metered normalization uses growable scratch. There is no fixed-cap streaming normalizer."
+
+[[classes]]
+family = "Resource exhaustion"
+class = "Alternating combining classes"
+description = "In NFC, different canonical combining classes determine the order of marks."
+example = "(\\u{0315}\\u{0300}) × 1024"
+consequence = "Ordering the run consumes work before a verdict is available."
+handling = "Set `Budget.work` with non-nfc@1 repair. The fixture returns `Incomplete` at three work units per input byte and produces canonically ordered output at 100 million units."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::normalization_budgets_cover_alternating_classes_and_decomposition", rule = "non-nfc@1", scalar = "U+0315" },
+]
+incidents = [{ label = "Related incident in Django URLField (CVE-2026-25673)", url = "https://www.djangoproject.com/weblog/2026/mar/03/security-releases/", limitation = "The advisory documents slow NFKC on Windows." }]
+gaps = "The test measures the total work budget for repair. Individual normalization steps have no separate measurement."
+
+[[classes]]
+family = "Resource exhaustion"
+class = "Decomposition expansion"
+description = "One source scalar can produce multiple intermediate scalars."
+example = "\\u{0344} × 1024"
+consequence = "Normalization scratch can exceed the source scalar count."
+handling = "Set `Budget.work` with non-nfc@1 repair. The fixture returns `Incomplete` at three work units per input byte and produces the decomposed output at 100 million units."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::normalization_budgets_cover_alternating_classes_and_decomposition", rule = "non-nfc@1", scalar = "U+0344" },
+]
+incidents = []
+gaps = "The test measures total repair work. Budget.output_bytes separately caps the returned text."
+
+[[classes]]
+family = "Resource exhaustion"
+class = "Very long clusters"
+description = "A single grapheme can contain many scalars, even with combining class zero."
+example = "\\u{1100} × 4096"
+consequence = "A grapheme-only limit can admit a large value."
+handling = "With text-policy, pair the grapheme limit with a byte limit and set `Budget.work`."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::a_single_cluster_can_exhaust_a_byte_or_work_budget", scalar = "U+1100" },
+]
+incidents = [{ label = "Ash grapheme length limit (CVE-2026-82752)", url = "https://cna.erlef.org/cves/CVE-2026-82752.html" }]
+gaps = "No per-cluster maximum or fixed-cap streaming guarantee."
+
+[[classes]]
+family = "Resource exhaustion"
+class = "Finding amplification"
+description = "Overlapping checks can produce many diagnostics."
+example = "One \\xFF followed by 100000 NULs"
+consequence = "Retaining every finding can dominate memory or report size."
+handling = "With text-policy, set Budget.findings and Budget.work. A known refusal survives a zero findings cap."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/src/scan.rs::malformed_source_prepays_findings_consolidation_at_any_retention_cap", bytes = "\\xFF" },
+    { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", rule = "tag-payloads@1" },
+]
+incidents = []
+gaps = "Truncated findings cannot serve as a complete inventory."
+
+[[classes]]
+family = "Resource exhaustion"
+class = "Repair output growth"
+description = "A replacement or assembled result can exceed the remaining output allowance."
+example = "NFC of \\u{0344} × 50000"
+consequence = "Materializing a large replacement can exceed the caller’s budget."
+handling = "With text-policy, cap Budget.output_bytes and check remaining capacity before materializing replacements."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/src/profile/tests/multi_field.rs::repairs_check_the_remaining_cap_before_materializing_replacements", rule = "non-nfc@1", scalar = "U+0344" },
+]
+incidents = []
+gaps = "This checks materialization through the profile. It does not characterize allocator overhead."
+
+[[classes]]
+family = "Resource exhaustion"
+class = "Stalled streaming"
+description = "A stream stops providing or accepting chunks mid-operation."
+example = "One input byte, then no progress"
+consequence = "A caller can hold state indefinitely."
+handling = "No streaming normalization API or stream deadline. text-policy meters work on supplied input."
+status = "unsupported"
+incidents = []
+gaps = "Fixed-cap streaming and progress under backpressure remain open."
+
+[[classes]]
+family = "Paste delivery"
+class = "Framing injection"
+description = "Payload can be mistaken for part of its paste frame."
+example = "A literal bracketed-paste end marker"
+consequence = "Trailing text can be interpreted as typing."
+handling = "For payloads containing a closing marker, both tested Zellij builds and TUIOS passed 20/20 per shell through their native paste actions. Marked host routes failed the check."
+status = "evidence-only"
+incidents = [{ label = "Related incident in PuTTY 0.72 (CVE-2019-17068)", url = "https://www.chiark.greenend.org.uk/~sgtatham/putty/wishlist/vuln-bracketed-paste-data-outside-brackets.html", limitation = "PuTTY could emit paste data after both framing markers." }]
+gaps = "Those passes apply to the tested native actions and payload."
+reproducer = "[Framing probe and results](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+
+[[classes]]
+family = "Paste delivery"
+class = "Stale mode"
+description = "A receiver changes its paste mode before delivery."
+example = "The mode-off sequence \\x1B[?2004l arrives across two PTY reads"
+consequence = "A forwarder can use an obsolete framing decision."
+handling = "The experimental broker waits for a complete bracketed-paste mode sequence before updating its mode."
+status = "gate-tested"
+tests = [
+    { test = "scripts/test-recipient-bound-broker.py::BrokerTests.test_mode_change_at_every_split", bytes = "\\x1B" },
+]
+incidents = []
+gaps = "The mode can still change after the broker checks it and before it writes."
+
+[[classes]]
+family = "Paste delivery"
+class = "Recipient transition"
+description = "The foreground reader exits normally before consuming the paste."
+example = "head -n1 exits after line 1"
+consequence = "Unread text can reach the returning shell."
+handling = "For full-line exits, the Linux broker’s `gated+proc` mode leaked a later line in 0/320 live attempts."
+status = "evidence-only"
+incidents = [{ label = "Flatpak Linux virtual-console handoff (CVE-2023-28100)", url = "https://github.com/flatpak/flatpak/security/advisories/GHSA-7qpw-3vjv-xrqp" }]
+gaps = "The rest of a partly read line still ran in 13/20 Bash and 12/20 zsh trials. A process group can survive reader replacement."
+reproducer = "[gated+proc live trials](../paste/evidence/2026-12-11-recipient-bound.md#what-reached-the-next-reader)"
+
+[[classes]]
+family = "Paste delivery"
+class = "Cancellation"
+description = "Canceling at one layer leaves fragments pending elsewhere."
+example = "User cancels before the final fragment"
+consequence = "A later fragment can reach an editor after cancellation."
+handling = "End-to-end cancellation remains unsupported. With the earlier prompt guard, the later line ran in 0/20 attempts per shell, embedded control, split point and delay."
+status = "unsupported"
+incidents = [{ label = "Vim Ctrl+C paste exit, patch 9.0.2069", url = "https://github.com/vim/vim/issues/13398" }]
+gaps = "The control came from the paste itself. Independent user cancellation remains untested."
+reproducer = "[Historical split-paste prompt trials](../paste/evidence/2026-12-10-races.md#a-paste-in-two-parts-at-the-prompt)"
+
+[[classes]]
+family = "Paste delivery"
+class = "Interleaving"
+description = "Typed keys and paste fragments share input queues."
+example = "Fresh key between two fragments"
+consequence = "Keys can be lost, reordered or attributed to a paste."
+handling = "Origin-preserving delivery remains unsupported. At the zsh prompt with the earlier guard and flush, at least one key was lost in 20/20 trials when typing began immediately after the paste."
+status = "unsupported"
+incidents = []
+gaps = "The keys followed the paste. Their delivery between fragments remains untested."
+reproducer = "[Historical typeahead trials](../paste/evidence/2026-12-10-guard-configurations.md#keys-typed-around-a-discard)"
+
+[[classes]]
+family = "Paste delivery"
+class = "Queue exhaustion"
+description = "A stalled reader fills the paste path’s input queue."
+example = "A large paste into a stalled pane"
+consequence = "Text can be truncated or bleed into later input."
+handling = "In 80/80 marked trials across both Zellij builds and shells, the stalled raw Linux tty queue reached capacity at 4,095 bytes. Each paste then arrived in full and the next key arrived separately. GNU Screen returned a short paste in 78/80 reads and delivered the next key separately in 40/40 trials."
+status = "evidence-only"
+incidents = []
+gaps = "The routes under test supplied no sender byte-count report. Reporting partial delivery remains unverified."
+reproducer = "[Queue probe and results](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+
+[[classes]]
+family = "Paste delivery"
+class = "Inconsistent entry points"
+description = "Clipboard, selection, text drop and native paste can follow separate paths."
+example = "Clipboard paste versus text drop"
+consequence = "Filtering on one route can be bypassed through another."
+handling = "Check each gesture. In Xfce Terminal 1.1.4, clipboard and middle-click pastes replaced three signal bytes with visible symbols. Text drops kept all three and arrived unmarked."
+status = "evidence-only"
+incidents = [{ label = "Related incident in Ghostty (CVE-2026-26982)", url = "https://github.com/ghostty-org/ghostty/security/advisories/GHSA-4jxv-xgrp-5m3r", limitation = "The advisory documents handling of control characters in both paste and drop." }]
+gaps = "Stored-buffer and API routes need separate checks."
+reproducer = "[Gesture trials](../paste/evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action)"
+
+[[classes]]
+family = "Visual deception"
+class = "Mixed-script homoglyphs"
+description = "A word mixes visually similar letters from different scripts."
+example = "p\\u{0430}ypal"
+consequence = "A lookalike label may be taken for a trusted name."
+handling = "With text-policy, use mixed-script-words@1 with a multi-pack field."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::mixed_script_checks_maximal_letter_and_mark_runs", rule = "mixed-script-words@1" },
+]
+incidents = [{ label = "Firefox mixed-script IDN display (CVE-2017-7764)", url = "https://www.mozilla.org/en-US/security/advisories/mfsa2017-15/#CVE-2017-7764" }]
+gaps = "The rule allows reviewed script combinations and does not compute visual similarity."
+
+[[classes]]
+family = "Visual deception"
+class = "Whole-script substitution"
+description = "A string written wholly in one script resembles one written in another."
+example = "A wholly Cyrillic domain label that resembles a Latin name"
+consequence = "A single-script lookalike can pass a mixed-script check."
+handling = "No cross-script confusable skeleton or name-collision check."
+status = "unsupported"
+incidents = [{ label = "Zheng’s whole-script Cyrillic IDN demonstration", url = "https://www.xudongz.com/blog/2017/idn-phishing/", limitation = "The fixed Chrome version remains unverified here." }]
+gaps = "A mixed-script rule only checks which scripts occur together."
+
+[[classes]]
+family = "Visual deception"
+class = "Same-script confusables"
+description = "Different characters within a script can look alike."
+example = "Latin lowercase l and uppercase I"
+consequence = "A visually similar identifier can pass script restrictions."
+handling = "No confusable skeleton or name-collision check."
+status = "unsupported"
+incidents = []
+gaps = "A writing-system pack can admit both lookalikes."
+
+[[classes]]
+family = "Visual deception"
+class = "Styled alphanumerics"
+description = "Some letter and digit styles have distinct code points."
+example = "\\u{1D400}, \\u{2460}"
+consequence = "Literal matching can miss a decorated spelling."
+handling = "With text-policy, reject styled-alphanumerics@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::styled_alphanumerics_report_the_original_scalar_and_decomposition_tag", rule = "styled-alphanumerics@1", scalar = "U+2460" },
+]
+incidents = [{ label = "Inboxfuscation Exchange rule experiment", url = "https://permiso.io/blog/inboxfuscation-because-rules-are-meant-to-be-broken" }]
+gaps = "Mathematical and phonetic text may need the styles. The rule covers selected decomposition tags."
+
+[[classes]]
+family = "Visual deception"
+class = "Full-width and compatibility forms"
+description = "Width or other compatibility forms can differ from an expected literal."
+example = "\\u{FF21}, \\u{FF71}"
+consequence = "A comparison or parser may disagree with what a reader sees."
+handling = "With text-policy, a field’s repertoire@1 excludes wide and narrow letters, with explicit CJK punctuation allowances."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::limited_packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1", scalar = "U+FF71" },
+]
+incidents = [{ label = "Node.js TLS and full-width IPv4 digits (CVE-2026-105483)", url = "https://nodejs.org/en/blog/vulnerability/october-2026-security-releases" }]
+gaps = "Some compatibility letters are allowed by design. This is a field policy and does not validate hosts or URLs."
+
+[[classes]]
+family = "Visual deception"
+class = "Misleading combining marks"
+description = "Marks can obscure or visually modify a base."
+example = "\\u{00E9}\\u{0301}"
+consequence = "Distinct spellings can resemble the same text."
+handling = "With text-policy, repertoire@1 limits stacks to admitted spellings in the selected pack."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges", rule = "repertoire@1", scalar = "U+0301" },
+]
+incidents = []
+gaps = "Legitimate marks outside the pack can be refused, and admitted spellings can still look alike."
+
+[[classes]]
+family = "Repertoire"
+class = "Unsupported scripts and spellings"
+description = "A field encounters letters outside its selected pack."
+example = "Latin pack with \\u{0430}"
+consequence = "A spelling can fall outside the field contract."
+handling = "With text-policy, configure repertoire@1 with the packs the field accepts."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "repertoire@1", scalar = "U+0430" },
+    { test = "text-policy/tests/field_profiles.rs::limited_packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1" },
+]
+incidents = []
+gaps = "Known omissions include Hawaiian ʻokina, polytonic Greek ἀ, and Japanese name character 𠮷."
+
+[[classes]]
+family = "Repertoire"
+class = "Invalid mark combinations"
+description = "A detached mark or an unlisted stack has no admitted spelling."
+example = "a\\n\\u{0301}x or x\\u{0301}\\u{0300}"
+consequence = "A field can contain ambiguous or unsupported letter spellings."
+handling = "With text-policy, repertoire@1 checks source scalars and canonical spellings."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges", rule = "repertoire@1" },
+    { test = "text-policy/tests/field_profiles.rs::hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal", scalar = "U+0301" },
+]
+incidents = []
+gaps = "Stand-alone marks and some valid scholarly or multilingual spellings need a different policy."
+
+[[classes]]
+family = "Repertoire"
+class = "Private-use scalars"
+description = "A character’s meaning depends on a font or private agreement."
+example = "\\u{E000}"
+consequence = "The same text can render as different glyphs elsewhere."
+handling = "With text-policy, reject private-use@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "private-use@1", scalar = "U+E000" },
+]
+incidents = []
+gaps = "Private agreements and specialist fonts can legitimately use these scalars."
+
+[[classes]]
+family = "Repertoire"
+class = "Unassigned scalars"
+description = "A scalar has no character assignment in the pinned data."
+example = "\\u{0378}"
+consequence = "Readers can see a missing glyph or disagree across Unicode versions."
+handling = "With text-policy, reject unassigned@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "unassigned@1", scalar = "U+0378" },
+]
+incidents = []
+gaps = "Unicode upgrades can assign previously unassigned scalars."
+
+[[classes]]
+family = "Repertoire"
+class = "Noncharacters"
+description = "A reserved scalar reaches a field used for interchange."
+example = "\\u{FDD0}"
+consequence = "A downstream consumer can refuse it or interpret it as a sentinel."
+handling = "With text-policy, reject unassigned@1. Inspection names the noncharacter separately."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "unassigned@1", scalar = "U+FDD0" },
+]
+incidents = []
+gaps = "Protocols that use noncharacters internally need their own boundary."
+
+[[classes]]
+family = "Encoding"
+class = "Malformed UTF-8"
+description = "Invalid byte sequences are supplied as text."
+example = "\\xC0\\xAF"
+consequence = "Permissive decoders can disagree with validators."
+handling = "With text-policy, inspect the original bytes or apply a Profile to refuse malformed UTF-8."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", bytes = "\\xC0\\xAF" },
+]
+incidents = [{ label = "protobufjs minimal decoder overlong UTF-8 (CVE-2026-44288)", url = "https://github.com/protobufjs/protobuf.js/security/advisories/GHSA-q6x5-8v7m-xcrf" }]
+gaps = "Call before converting from bytes with a lossy decoder."
+
+[[classes]]
+family = "Encoding"
+class = "Truncated or split UTF-8"
+description = "A read or byte budget can stop inside a scalar."
+example = "The first UTF-8 byte of \\u{00E9} at EOF or at an input budget boundary"
+consequence = "A broken value can be mistaken for a valid prefix."
+handling = "With text-policy, inspection distinguishes malformed EOF from an incomplete input-budget scan."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", scalar = "U+00E9" },
+]
+incidents = []
+gaps = "No chunk-resuming decoder API."
+
+[[classes]]
+family = "Encoding"
+class = "Encoded surrogates"
+description = "A UTF-8 byte sequence encodes a surrogate rather than a scalar."
+example = "\\xED\\xA0\\x80"
+consequence = "UTF-8 consumers can disagree about validity."
+handling = "With text-policy, apply a Profile to the original bytes for strict UTF-8 validation."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::surrogate_encodings_are_invalid_utf8", bytes = "\\xED\\xA0\\x80" },
+]
+incidents = []
+gaps = "A WTF-8 or CESU-8 interface needs its own contract."
+
+[[classes]]
+family = "Encoding"
+class = "Isolated UTF-16 surrogates"
+description = "A lone surrogate code unit arrives from a UTF-16 interface."
+example = "UTF-16 0xD800"
+consequence = "A lossy conversion can erase the original error."
+handling = "No UTF-16 intake API."
+status = "unsupported"
+incidents = []
+gaps = "Use strict decoding at the UTF-16 boundary."
+
+[[classes]]
+family = "Encoding"
+class = "Embedded NUL"
+description = "A valid Unicode scalar may terminate a downstream string."
+example = "a\\u{0000}b"
+consequence = "A consumer can see only the prefix."
+handling = "With text-policy, reject controls@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "controls@1" },
+]
+incidents = []
+gaps = "An accepted profile must match the downstream interface. Binary consumers can allow NUL."
+
+[[classes]]
+family = "Encoding"
+class = "Lossy decoding"
+description = "Decoding inserts a replacement character for bad bytes."
+example = "\\xFF → \\u{FFFD}"
+consequence = "Different inputs can collapse to the same spelling and lose original spans."
+handling = "With text-policy, inspect bytes and use escaped output for reversible diagnostics."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", bytes = "\\xFF" },
+]
+incidents = []
+gaps = "If a caller already decoded lossily, inspection cannot reconstruct the original bytes."
+
+[[classes]]
+family = "Controls and layout"
+class = "C0, C1 and DEL"
+description = "Control characters occur in a field intended as text."
+example = "\\u{0003}, \\u{0085}, \\u{007F}"
+consequence = "A transport or renderer can treat a scalar as an action."
+handling = "With text-policy, reject controls@1, or controls-except-tab-lf@1 where TAB, LF and CRLF are allowed."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "controls-except-tab-lf@1" },
+]
+incidents = []
+gaps = "Controls may be intentional in protocols. Terminal receivers can also assign actions to printable bytes."
+
+[[classes]]
+family = "Controls and layout"
+class = "Terminal escapes"
+description = "A text field contains terminal control syntax."
+example = "\\x1B[31m"
+consequence = "Displaying the text can act on the terminal."
+handling = "Reject controls@1 at intake. To display the original bytes as text, run `text-inspect --json --detail -`."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x1B" },
+    { test = "text-policy/tests/inspector_cli.rs::escaped_json_recovers_source_and_uses_original_ranges", bytes = "\\x1B" },
+]
+incidents = [{ label = "Active Record log escaping (CVE-2025-55193)", url = "https://discuss.rubyonrails.org/t/cve-2025-55193-ansi-escape-injection-in-active-record-logging/89669" }]
+gaps = "This does not escape other display paths or change how a terminal interprets its own output stream."
+
+[[classes]]
+family = "Controls and layout"
+class = "Unexpected hard breaks"
+description = "A single-line field contains an internal line break."
+example = "a\\u{2028}b"
+consequence = "One record or label can display as multiple lines."
+handling = "With text-policy, use label@1 or reject line-breaks@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::nfc_lines_and_count_units", rule = "line-breaks@1", scalar = "U+2028" },
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", scalar = "U+2028" },
+]
+incidents = []
+gaps = "Multiline fields need a different policy. Edge whitespace repair can remove edge breaks."
+
+[[classes]]
+family = "Controls and layout"
+class = "CR and CRLF ambiguity"
+description = "A line ending has more than one spelling."
+example = "\\r\\n\\r"
+consequence = "Consumers can disagree about line counts and positions."
+handling = "With text-policy, repair cr@1 to one LF per CR or CRLF."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::nfc_lines_and_count_units", rule = "cr@1" },
+]
+incidents = []
+gaps = "Choose this only when CR does not carry a distinct meaning."
+
+[[classes]]
+family = "Controls and layout"
+class = "Tabs"
+description = "A tab can expand or collapse depending on the renderer."
+example = "a\\tb"
+consequence = "The visible spacing can differ from the stored text."
+handling = "With text-policy, the packs reject remaining tabs in prose@1 and label@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "repertoire@1" },
+]
+incidents = []
+gaps = "Tabs in indentation or tabular data need another profile. Label edge trimming can remove tabs first."
+
+[[classes]]
+family = "Controls and layout"
+class = "Nonbreaking spaces"
+description = "A space controls where a renderer can break a line."
+example = "10\\u{00A0}000"
+consequence = "Text can wrap differently from an ordinary-space spelling."
+handling = "With text-policy, repair space-variants@1 where no-break behavior can be discarded."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+00A0" },
+]
+incidents = []
+gaps = "French punctuation, grouped numbers and other text can require that behavior."
+
+[[classes]]
+family = "Controls and layout"
+class = "Hyphen variants"
+description = "Hyphen spellings can differ in line-breaking behavior."
+example = "a\\u{2011}b versus a-b"
+consequence = "Lookalike values can compare unequal or wrap differently."
+handling = "With text-policy, repair hyphen-variants@1 where an ASCII hyphen is sufficient."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "hyphen-variants@1", scalar = "U+2011" },
+]
+incidents = []
+gaps = "Folding removes the nonbreaking behavior of U+2011."
+
+[[classes]]
+family = "Controls and layout"
+class = "Paste debris"
+description = "Formatting hints remain when text is copied into a plain field."
+example = "hy\\u{00AD}phen, \\u{FEFF}word, a\\u{2060}b or a\\u{200B}b"
+consequence = "A hidden scalar can propagate into storage or comparison."
+handling = "With text-policy, repair paste-debris@1 to delete its four enumerated characters."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+2060" },
+]
+incidents = []
+gaps = "Deletion can remove deliberate hyphenation, break hints or word-joining behavior."
+
+[[classes]]
+family = "Hidden whitespace"
+class = "Repetition"
+description = "An interior run can contain multiple horizontal spaces."
+example = "a\\u{0020}\\u{0020}b"
+consequence = "A compact renderer may hide distinctions between values."
+handling = "With text-policy, label@1 folds selected space variants, then rejects repeated-spaces@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::repeated_spaces_reports_the_run_after_folding_spaces", rule = "repeated-spaces@1" },
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "repeated-spaces@1" },
+]
+incidents = []
+gaps = "prose@1 keeps interior spacing for renderers that show it."
+
+[[classes]]
+family = "Hidden whitespace"
+class = "Trailing whitespace"
+description = "Spaces are present before a break or at field end."
+example = "a\\u{0020}\\u{0020}\\nb"
+consequence = "An invisible suffix can carry data or alter display."
+handling = "With text-policy, prose@1 repairs line-end-whitespace@1 for renderers that discard it."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::line_end_whitespace_matches_every_hard_break_and_field_end", rule = "line-end-whitespace@1" },
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "prose@1", rule = "line-end-whitespace@1" },
+]
+incidents = [{ label = "Sucuri analysis of trailing tabs and spaces", url = "https://blog.sucuri.net/2021/02/whitespace-steganography-conceals-web-shell-in-php-malware.html" }]
+gaps = "Markdown can use this space to encode a hard break. HTML may keep some spacing visible."
+
+[[classes]]
+family = "Hidden whitespace"
+class = "Outer whitespace"
+description = "A label has padding before or after its visible content."
+example = "\\u{0020}label\\u{0020}"
+consequence = "Values can differ even when displayed identically."
+handling = "With text-policy, label@1 repairs outer-whitespace@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "outer-whitespace@1" },
+]
+incidents = []
+gaps = "Trimming can remove deliberate padding and can leave an empty value."
+
+[[classes]]
+family = "Hidden whitespace"
+class = "Interchangeable space variants"
+description = "Different space characters can look alike in one renderer."
+example = "a\\u{2009}b versus a\\u{0020}b"
+consequence = "The spelling can carry extra data or compare unequal."
+handling = "With text-policy, repair space-variants@1 for the enumerated variants."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+2009" },
+]
+incidents = [{ label = "TREND’s Unicode space experiment", url = "https://arxiv.org/html/2502.12710v1" }]
+gaps = "Folding loses some width and line-break distinctions. U+3000 has a separate policy."
+
+[[classes]]
+family = "Hidden whitespace"
+class = "Renderer-dependent collapse"
+description = "Rendering can collapse spaces, tabs or line breaks."
+example = "a\\u{0020}\\u{0020}b in default HTML flow"
+consequence = "Different stored text can display the same way."
+handling = "With text-policy, use label@1 for compact single-line labels with the documented whitespace assumptions."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "repeated-spaces@1" },
+]
+incidents = []
+gaps = "The test checks field behavior and does not measure renderer equivalence or hidden capacity."
+
+[[classes]]
+family = "Hidden whitespace"
+class = "Inappropriate ideographic spaces"
+description = "A full-width space appears without its required CJK context."
+example = "Latin\\u{3000}text"
+consequence = "A field can retain an unexpected alternate space spelling."
+handling = "With text-policy, cjk-limited@1 requires an immediate CJK pack letter or listed punctuation next to U+3000."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::limited_packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1", scalar = "U+3000" },
+    { test = "text-policy/tests/field_profiles.rs::cjk_labels_accept_japanese_marks_and_name_spellings", scalar = "U+3000" },
+]
+incidents = []
+gaps = "Japanese indent use is supported in context. Deliberate full-width space in mixed text can be refused."
+
+[[classes]]
+family = "Length and boundaries"
+class = "Counting unit mismatch"
+description = "Bytes, Unicode scalars, UTF-16 units and graphemes can differ."
+example = "\\u{1F469}\\u{200D}\\u{1F52C} → 11, 3, 5, 1"
+consequence = "A value accepted by one unit can exceed another limit."
+handling = "With text-policy, measure or set separate limits in the destination’s units."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/conformance.rs::nfc_lines_and_count_units", scalar = "U+1F52C" },
+]
+incidents = [{ label = "WordPress comment truncation at database byte capacity (CVE-2015-3440)", url = "https://klikki.fi/wordpress-4-2-core-stored-xss/" }]
+gaps = "Grapheme counts do not measure display width, and byte limits do not establish storage behavior."
+
+[[classes]]
+family = "Length and boundaries"
+class = "Weighted destination counts"
+description = "Recognized entities can count differently from their literal length."
+example = "Recognized X URL → weight 23"
+consequence = "A local length check can disagree with submission rules."
+handling = "With text-policy, use the dated destination preset, such as x-post@2026-12."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix", id = "x-post@2026-12" },
+]
+incidents = []
+gaps = "Mastodon is an approximation. Use the preset’s assurance level and check instance-specific settings."
+
+[[classes]]
+family = "Length and boundaries"
+class = "Splitting a cluster"
+description = "A scalar-safe cutoff can split one grapheme."
+example = "Cut between e and \\u{0301}"
+consequence = "A visible unit changes when text is shortened."
+handling = "Use a grapheme-aware cutoff, such as a grapheme limit or the Bluesky preset’s grapheme-aware byte cutoff. Recheck the shortened value."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::counts_and_limits_apply_to_output_and_use_complete_boundaries", scalar = "U+0301" },
+    { test = "text-policy/tests/inspector_cli.rs::bluesky_byte_cutoff_keeps_the_combining_mark_with_its_base", scalar = "U+0301", id = "bluesky" },
+]
+incidents = []
+gaps = "A generic byte limit can split a cluster. The test stops at byte 7, between e and \\u{0301}."
+
+[[classes]]
+family = "Length and boundaries"
+class = "Splitting a URL or structured field"
+description = "A cutoff can bisect a recognized entity or a destination field."
+example = "Cut inside an X URL or YouTube tag"
+consequence = "The shortened value can parse or count differently."
+handling = "With text-policy, the X preset finds URL-aware cutoffs. YouTube’s tag preset preserves fitting tag boundaries."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix", id = "x-post@2026-12" },
+    { test = "text-policy/src/profile/tests/multi_field.rs::youtube_grapheme_cutoff_skips_tag_edges_inside_a_cluster", id = "youtube-tags" },
+]
+incidents = []
+gaps = "These cutoffs are specific to their presets. Recheck all applicable rules before submission."
+
+[[classes]]
+family = "Length and boundaries"
+class = "Invalidated offsets after repair"
+description = "Existing byte offsets may shift or become invalid after editing."
+example = "Facet for sky after deleting emoji and normalizing e\\u{0301}"
+consequence = "A facet can refer to the wrong bytes."
+handling = "With text-policy, use the Bluesky preset with supplied facets and read the mapped output coordinates when repairs run."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/src/profile/tests/multi_field.rs::bluesky_facet_coordinates_follow_repairs_at_the_output_boundary", id = "bluesky", rule = "non-nfc@1" },
+]
+incidents = []
+gaps = "Arbitrary application ranges and semantic annotation correctness remain the caller’s responsibility."
+
+[[classes]]
+family = "Repair integrity"
+class = "Partial-cluster deletion"
+description = "An edit can match only part of a grapheme."
+example = "\\u{1F600}\\u{0301}"
+consequence = "Deletion can strand a mark or change the remaining text."
+handling = "With text-policy, emoji@1 repair refuses partial-cluster deletion."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::deletion_conflicts_decide_before_rejected_rules", rule = "emoji@1" },
+]
+incidents = []
+gaps = "Applications implementing their own edits need a boundary check."
+
+[[classes]]
+family = "Repair integrity"
+class = "Joining formerly separate clusters"
+description = "Deleting a separator can merge graphemes."
+example = "e\\u{200B}\\u{0301}"
+consequence = "A mark can attach to a different base."
+handling = "With text-policy, paste-debris@1 repair refuses changes to grapheme segmentation outside the edit."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::repair_conflicts_preserve_boundaries_at_gaps_and_field_edges", rule = "paste-debris@1", scalar = "U+200B" },
+]
+incidents = []
+gaps = "Boundary checks do not establish preservation of all rendering behavior."
+
+[[classes]]
+family = "Repair integrity"
+class = "Regional-indicator re-pairing"
+description = "Deletion can let previously separated regional indicators pair."
+example = "\\u{1F1EB}\\u{1F600}\\u{1F1EE}"
+consequence = "The edit can create a flag or change adjacent pairs."
+handling = "With text-policy, emoji@1 repair refuses when deletion changes surrounding grapheme segmentation."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::repair_conflicts_preserve_boundaries_at_gaps_and_field_edges", rule = "emoji@1", scalar = "U+1F1EB" },
+]
+incidents = []
+gaps = "The check uses pinned Unicode segmentation."
+
+[[classes]]
+family = "Repair integrity"
+class = "Changed joiner context"
+description = "Removing visible content can change which characters surround a joiner."
+example = "\\u{0628}\\u{200C}\\u{064E}\\u{1F600}\\u{062E}"
+consequence = "A repaired field may gain or lose an allowed joining context."
+handling = "With text-policy, use emoji@1 repair with invisibles@1 rejection to check the edited context."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::unicode_checks_follow_table_precedence_and_check_changed_context", rule = "invisibles@1" },
+]
+incidents = []
+gaps = "Early repairs deliberately run before the guard. Use inspection when the original context also matters."
+
+[[classes]]
+family = "Repair integrity"
+class = "Newly exposed violations"
+description = "An edit can make a later rule match."
+example = "a\\u{0020}\\u{200B}\\u{0020}b after deleting U+200B"
+consequence = "A candidate can violate the field even when individual edits are permitted."
+handling = "With text-policy, label@1 deletes U+200B and then rejects the newly adjacent spaces under repeated-spaces@1."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::deleting_zero_width_space_exposes_a_repeated_space_run", rule = "repeated-spaces@1", scalar = "U+200B" },
+]
+incidents = []
+gaps = "The final check enforces the rules selected for the field."
+
+[[classes]]
+family = "Repair integrity"
+class = "Inaccurate source spans"
+description = "Editing shifts the byte positions of later findings."
+example = "Two spaces after CRLF → LF"
+consequence = "A reviewer can highlight or fix the wrong bytes."
+handling = "With text-policy, use the original input ranges recorded for repairs and rule findings after the edit."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::findings_after_crlf_repair_keep_original_coordinates", rule = "cr@1" },
+]
+incidents = []
+gaps = "A short work budget can make a source span unavailable."
+
+[[classes]]
+family = "Extraction"
+class = "Missing or partial PDF mappings"
+description = "A font’s ToUnicode map from drawing codes to text is absent or incomplete."
+example = "CMEX10 delimiter without a map entry"
+consequence = "Extractors can return a different scalar or have no known spelling."
+handling = "The PDF reproduction documents producer-side glyph mappings and extractor fallback for unmapped glyphs. No extractor ships here."
+status = "evidence-only"
+incidents = []
+gaps = "Package-specific glyph names still need mappings."
+reproducer = "[No-map and partial-map fixtures](../paste/comparisons/text-extraction.md#extracted-text)"
+
+[[classes]]
+family = "Extraction"
+class = "Font codes mistaken for characters"
+description = "A font drawing code is used as a Unicode value."
+example = "Font code 3 for ] becomes \\u{0003}"
+consequence = "Pasted text can contain a control where the page shows punctuation."
+handling = "With text-policy, reject controls@1 at intake. Fix the mapping at the PDF producer or extractor."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x03" },
+]
+incidents = []
+gaps = "The gate checks refusal of controls. It cannot infer the intended glyph from extracted bytes."
+reproducer = "[PDF fixes and extraction results](../paste/comparisons/text-extraction.md#choose-the-fix)"
+
+[[classes]]
+family = "Extraction"
+class = "Silent omission"
+description = "An extractor drops an unmapped glyph."
+example = "Missing left parenthesis from font code 0"
+consequence = "The copied expression appears complete after losing punctuation."
+handling = "No repository check reconstructs omitted glyphs."
+status = "evidence-only"
+incidents = []
+gaps = "Compare the output against the document or a mapped fixture."
+reproducer = "[Delimiter extraction results](../paste/comparisons/text-extraction.md#extracted-text)"
+
+[[classes]]
+family = "Extraction"
+class = "Silent substitution"
+description = "An extractor returns a replacement or placeholder in place of a glyph."
+example = "] → \\u{FFFD} or (cid:3)"
+consequence = "The text can differ from what the reader selected."
+handling = "The PDF comparison documents routing unresolved glyphs to visible U+FFFD. No repository check recovers the glyph."
+status = "evidence-only"
+incidents = []
+gaps = "A replacement marks an unresolved mapping and leaves the intended character unknown."
+reproducer = "[Extractor output by configuration](../paste/comparisons/text-extraction.md#extracted-text)"
+
+[[classes]]
+family = "Terminal input"
+class = "Signals and reassigned characters"
+description = "The tty can treat a pasted byte as interrupt, quit or suspend."
+example = "\\x03 with default interrupt, or a reassigned printable byte"
+consequence = "An interrupted program can leave paste queued for its successor."
+handling = "The experimental Zellij filter requires recognized paste framing. With unmarked Ctrl+C into cat, the later line ran in 20/20 attempts per shell."
+status = "evidence-only"
+incidents = [{ label = "Related incident in Ghostty (CVE-2026-26982)", url = "https://github.com/ghostty-org/ghostty/security/advisories/GHSA-4jxv-xgrp-5m3r", limitation = "The advisory documents handling of pasted and dropped control characters." }]
+gaps = "The fork checked the tty bindings and refused marked pastes in the tested printable reassignment. Its byte filter alone leaves printable bytes in the paste."
+reproducer = "[Filtering and reassignment trials](../paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)"
+
+[[classes]]
+family = "Terminal input"
+class = "End of input"
+description = "A byte at line start can trigger the tty’s EOF action."
+example = "EOF byte at the start of a line"
+consequence = "A program can exit before it sees the remaining text."
+handling = "The experimental Zellij filter covered the configured EOF byte in the recognized paste trials."
+status = "evidence-only"
+incidents = []
+gaps = "Application-specific EOF bindings need a separate check."
+reproducer = "[Filtering trials](../paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)"
+
+[[classes]]
+family = "Terminal input"
+class = "Canonical editing"
+description = "The tty can apply editing before a program reads the line."
+example = "Configured erase key inside a line"
+consequence = "Queued text or the next keystroke can change."
+handling = "The experimental Zellij filter passed the configured erase probe with recognized paste framing."
+status = "evidence-only"
+incidents = []
+gaps = "Other tty editing bindings need separate checks."
+reproducer = "[Canonical editing by route](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+
+[[classes]]
+family = "Terminal input"
+class = "Flow control"
+description = "The tty can act on its start or stop character."
+example = "Configured stop key inside a paste"
+consequence = "Terminal output can pause during delivery."
+handling = "The experimental Zellij filter passed the recognized paste probe with the competing client shortcuts unbound."
+status = "evidence-only"
+incidents = []
+gaps = "Application shortcuts can still intercept the same keys."
+reproducer = "[Flow control by route](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+
+[[classes]]
+family = "Terminal input"
+class = "Input transformations"
+description = "A tty or sender can map bytes before delivery."
+example = "Input CR mapped to LF"
+consequence = "Delivered text can differ from the selected text."
+handling = "The paste conformance suite checks configured CR mappings and UTF-8 preservation. No general byte-preserving transport."
+status = "evidence-only"
+incidents = []
+gaps = "Other forwarders can apply their own mappings."
+reproducer = "[Input mapping probes](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+
+[[classes]]
+family = "Terminal input"
+class = "Application shortcuts"
+description = "The editor can interpret pasted bytes as keybindings."
+example = "Editor motion key inside unmarked input"
+consequence = "The editor can move, edit or submit instead of inserting text."
+handling = "The paste model assigns literal insertion to the receiving editor. Direct marked input passed the prompt probe in 20/20 attempts per shell. Direct unmarked input passed in 0/20 per shell."
+status = "evidence-only"
+incidents = []
+gaps = "The result depends on the active editor bindings and terminal input handling."
+reproducer = "[Editor probes](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+
+[[classes]]
+family = "Fidelity and display"
+class = "Silent mutation"
+description = "A component changes text without showing the edit."
+example = "a\\u{200B}b → ab"
+consequence = "A saved or pasted value can differ from the selection."
+handling = "With text-policy, opt into paste-debris@1 repair and inspect its original-range edit record."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+200B" },
+]
+incidents = []
+gaps = "A paste sender can still mutate elsewhere in the route. No end-to-end change disclosure."
+
+[[classes]]
+family = "Fidelity and display"
+class = "Misleading previews"
+description = "A preview omits controls or shows another clipboard representation."
+example = "A preview omits \\u{202E} present in the copied text"
+consequence = "A user may approve bytes they never saw."
+handling = "Inspect the actual source bytes with `text-inspect --json --detail -`."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/inspector_cli.rs::escaped_json_recovers_source_and_uses_original_ranges", scalar = "U+202E" },
+]
+incidents = [{ label = "Webpage copy-event substitution demonstration", url = "https://github.com/dxa4481/Pastejacking" }]
+gaps = "A confirmation UI must show the exact value it will send."
+
+[[classes]]
+family = "Fidelity and display"
+class = "Unintended submission"
+description = "Pasted input can submit a line without a separate user action."
+example = "Line ending in an unmarked paste"
+consequence = "Text can be executed before the user reviews it."
+handling = "The Bash and zsh guards mitigate some post-interrupt prompt cases. The paste model requires separate submission."
+status = "evidence-only"
+incidents = []
+gaps = "The guards cover specific prompt states."
+reproducer = "[Shell guard trial results](../paste/evidence/2026-12-10-default-guard.md#short-pastes-and-two-controls)"
+
+[[classes]]
+family = "Fidelity and display"
+class = "Output-side interpretation"
+description = "A display path interprets text as terminal control data."
+example = "\\x1B in text displayed by a terminal app"
+consequence = "The display can alter terminal state or generate input."
+handling = "Use the inspector’s escaped JSON detailed output. In the archived display probes, the conformance reader also rendered controls as text."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/inspector_cli.rs::escaped_json_recovers_source_and_uses_original_ranges", bytes = "\\x1B" },
+]
+incidents = [{ label = "iTerm2 and Mintty terminal-response injection (CVE-2022-45872 and CVE-2022-47583)", url = "https://dgl.cx/2023/09/ansi-terminal-security" }]
+gaps = "These renderers cover their own output. The host terminal and every other output path need separate checks."
+reproducer = "[Display probes](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"

@@ -31,12 +31,13 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         .build()
         .unwrap();
     let reject = builder.clone().reject(&rules).build().unwrap();
-    let input = "\u{FEFF}\t hy\u{00AD}phenation: 10\u{00A0}000, 555\u{2011}0123 \n";
+    let input =
+        "\u{FEFF}\t hy\u{00AD}phenation\u{2060}: 10\u{00A0}000, call\u{2009}555\u{2011}0123 \n";
     let result = repair.apply(input, BUDGET).unwrap();
     assert_eq!(result.verdict, Verdict::Pass);
     assert_eq!(
         result.output.as_deref(),
-        Some("hyphenation: 10 000, 555-0123")
+        Some("hyphenation: 10 000, call 555-0123")
     );
     assert_eq!(
         result
@@ -47,7 +48,9 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         [
             (Rule::PasteDebris, "\u{FEFF}"),
             (Rule::PasteDebris, "\u{00AD}"),
+            (Rule::PasteDebris, "\u{2060}"),
             (Rule::SpaceVariants, "\u{00A0}"),
+            (Rule::SpaceVariants, "\u{2009}"),
             (Rule::HyphenVariants, "\u{2011}"),
             (Rule::OuterWhitespace, "\t "),
             (Rule::OuterWhitespace, " \n"),
@@ -69,14 +72,25 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
             .as_deref(),
         Some(thai)
     );
-    assert_eq!(
-        repair.apply(thai, BUDGET).unwrap().output.as_deref(),
-        Some("สวัสดีครับ")
-    );
     let end = "สวัสดี".len();
+    let result = repair.apply(thai, BUDGET).unwrap();
+    assert_eq!(result.output.as_deref(), Some("สวัสดีครับ"));
+    assert_eq!(
+        result.repairs,
+        [Repair {
+            rule: Rule::PasteDebris,
+            text: SourceText::Input,
+            source: end..end + 3,
+        }]
+    );
     assert_eq!(
         refusal_report(&reject.apply(thai, BUDGET).unwrap()),
         check_refusal(Rule::PasteDebris, end..end + 3, scalar_kind('\u{200B}')),
+    );
+    let invisibles = Profile::builder().reject(Rule::Invisibles).build().unwrap();
+    assert_eq!(
+        refusal_report(&invisibles.apply(thai, BUDGET).unwrap()),
+        check_refusal(Rule::Invisibles, end..end + 3, scalar_kind('\u{200B}')),
     );
     assert_eq!(
         repair
@@ -204,6 +218,34 @@ fn repeated_spaces_reports_the_run_after_folding_spaces() {
         )
     );
     assert_eq!(result.output.as_deref(), Some("a   b"));
+}
+
+#[test]
+fn deleting_zero_width_space_exposes_a_repeated_space_run() {
+    let input = "a \u{200B} b";
+    let check = Profile::builder().reject(Rule::RepeatedSpaces);
+    let original = check.clone().build().unwrap().apply(input, BUDGET).unwrap();
+    assert_eq!(original.verdict, Verdict::Pass);
+    assert_eq!(original.output.as_deref(), Some(input));
+
+    let repaired = check.repair(Rule::PasteDebris).build().unwrap();
+    let label = Profile::field("label@1", text_policy::Pack::Latin).unwrap();
+    for (profile, output) in [(repaired, Some("a  b")), (label, None)] {
+        let result = profile.apply(input, BUDGET).unwrap();
+        assert_eq!(result.output.as_deref(), output);
+        assert_eq!(
+            result.repairs,
+            [Repair {
+                text: SourceText::Input,
+                rule: Rule::PasteDebris,
+                source: 2..5,
+            }]
+        );
+        assert_eq!(
+            refusal_report(&result),
+            check_refusal(Rule::RepeatedSpaces, 1..6, Kind::RepeatedSpaces)
+        );
+    }
 }
 
 #[test]
@@ -504,6 +546,10 @@ fn scalar_rules_report_distinct_findings() {
         (Rule::ControlsExceptTabLf, "é\r", 2..3, '\r'),
         (Rule::ControlsExceptTabLf, "é\rX\n", 2..3, '\r'),
         (Rule::ControlsExceptTabLf, "é\u{0085}", 2..4, '\u{0085}'),
+        (Rule::Controls, "é\0", 2..3, '\0'),
+        (Rule::Controls, "é\x03", 2..3, '\x03'),
+        (Rule::Controls, "é\x1B[31m", 2..3, '\x1B'),
+        (Rule::Controls, "é\x7f", 2..3, '\x7f'),
         (Rule::Controls, "é\r\n", 2..3, '\r'),
         (Rule::Controls, "\t", 0..1, '\t'),
         (Rule::Controls, "\n", 0..1, '\n'),
@@ -757,11 +803,15 @@ fn only_listed_emoji_and_contextj_explain_invisible_scalars() {
             check_refusal(rule, 0..2, scalar_kind('\u{0600}')),
         ),
         (
+            "\u{3164}",
+            check_refusal(rule, 0..3, scalar_kind('\u{3164}')),
+        ),
+        (
             "\u{206A}",
             check_refusal(rule, 0..3, scalar_kind('\u{206A}')),
         ),
         (
-            "\u{E0001}\u{E0061}",
+            "\u{E0001}\u{E006A}\u{E0061}",
             check_refusal(rule, 0..4, scalar_kind('\u{E0001}')),
         ),
         (
@@ -1043,6 +1093,33 @@ fn edits_run_in_fixed_order_and_report_original_coordinates() {
 
     let result = profile.apply("a\r\n", BUDGET).unwrap();
     assert!(matches!(result.output, Some(Cow::Owned(text)) if text == "a\n"));
+}
+
+#[test]
+fn findings_after_crlf_repair_keep_original_coordinates() {
+    let input = "a\r\nb  c";
+    let result = Profile::builder()
+        .repair(Rule::Cr)
+        .reject(Rule::RepeatedSpaces)
+        .build()
+        .unwrap()
+        .apply(input, BUDGET)
+        .unwrap();
+    assert_eq!(result.output.as_deref(), Some("a\nb  c"));
+    assert_eq!(
+        result.repairs,
+        [Repair {
+            text: SourceText::Input,
+            rule: Rule::Cr,
+            source: 1..3,
+        }]
+    );
+    assert!(result.scan.findings.contains(&Finding {
+        text: SourceText::Input,
+        source: 4..6,
+        kind: Kind::RepeatedSpaces,
+        rule: Some(Rule::RepeatedSpaces),
+    }));
 }
 
 #[test]

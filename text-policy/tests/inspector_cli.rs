@@ -308,8 +308,8 @@ fn report_headlines_and_json_match_golden_output() {
 
 #[test]
 fn escaped_json_recovers_source_and_uses_original_ranges() {
-    let source = b"\x00literal \\u{202E}\xFF\xC3\xA9\xE2\x80\xAE!";
-    let output = pipe(&["--json", "--detail"], source);
+    let source = b"\x00\x1B[31mliteral \\u{202E}\xFF\xC3\xA9\xE2\x80\xAE!";
+    let output = pipe(&["--json", "--detail", "-"], source);
     assert_eq!(output.status.code(), Some(1));
     let json = Json::parse(&output.stdout);
     assert_eq!(json.field("schema_version").num(), 3);
@@ -317,7 +317,7 @@ fn escaped_json_recovers_source_and_uses_original_ranges() {
     assert_eq!(json.field("scanned").span(), 0..source.len());
     assert_eq!(
         json.field("source").text(),
-        r"\u{0000}literal \\u{202E}\xFF\u{00E9}\u{202E}!"
+        r"\u{0000}\u{001B}[31mliteral \\u{202E}\xFF\u{00E9}\u{202E}!"
     );
     let findings = json.field("findings").list();
     let rlo = findings

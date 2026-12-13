@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use text_policy::{
-    Budget, Class, Classes, Completeness, Counts, DecompositionTag, Finding, Kind, Profile,
-    ProfileResult, Refusal, RepairConflictCause, Resource, Rule, SourceText, UNICODE_VERSION, Utf8,
-    Verdict, escape, inspect, measure,
+    Budget, Class, Classes, Completeness, Counts, DecompositionTag, Error, Finding, Kind, Profile,
+    ProfileResult, Refusal, RepairConflictCause, Resource, Rule, SourceText, UNICODE_VERSION, Unit,
+    Utf8, Verdict, escape, inspect, measure,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -433,6 +433,7 @@ fn complete_flag_and_legacy_tag_contexts() {
     }
     for s in [
         format!("\u{E0001}{}日本語", tag("ja-JP")),
+        "\u{E0001}\u{E006A}\u{E0061}".into(),
         format!("\u{E0001}{}x", tag("a-12-bCd")),
         "\u{E007F}".into(),
         "\u{E0001}".into(),
@@ -656,6 +657,9 @@ fn nfc_lines_and_count_units() {
         ),
     ] {
         let decision = checked(input.as_bytes(), rule, FULL);
+        assert!(
+            matches!(decision.verdict, Verdict::Refuse(Refusal::Rule { rule: matched, .. }) if matched == rule)
+        );
         let breaks: Vec<_> = decision
             .scan
             .findings
@@ -692,6 +696,71 @@ fn nfc_lines_and_count_units() {
         UNICODE_VERSION
     );
     assert_eq!(measure("", FULL).unwrap(), Counts::default());
+}
+
+#[test]
+fn normalization_budgets_cover_alternating_classes_and_decomposition() {
+    for (input, normalized) in [
+        (
+            "\u{0315}\u{0300}".repeat(1024),
+            "\u{0300}".repeat(1024) + &"\u{0315}".repeat(1024),
+        ),
+        ("\u{0344}".repeat(1024), "\u{0308}\u{0301}".repeat(1024)),
+    ] {
+        let short = Budget {
+            work: 3 * input.len(),
+            ..FULL
+        };
+        assert_eq!(
+            edited(&input, Rule::NonNfc, short).verdict,
+            Verdict::Incomplete(Resource::Work)
+        );
+        let full = edited(&input, Rule::NonNfc, FULL);
+        assert_eq!(full.verdict, Verdict::Pass);
+        assert_eq!(full.output.as_deref(), Some(normalized.as_str()));
+    }
+}
+
+#[test]
+fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
+    let input = "\u{1100}".repeat(4096);
+    let counts = measure(&input, FULL).unwrap();
+    assert_eq!(
+        (counts.bytes, counts.scalars, counts.graphemes),
+        (12288, 4096, 1)
+    );
+    let short = Budget {
+        work: counts.scalars - 1,
+        ..FULL
+    };
+    assert!(matches!(
+        measure(&input, short),
+        Err(Error::Exhausted(Resource::Work))
+    ));
+
+    let limit = Profile::builder().limit(Unit::Graphemes, 1);
+    let graphemes = limit.clone().build().unwrap();
+    assert_eq!(
+        graphemes.apply(input.as_str(), FULL).unwrap().verdict,
+        Verdict::Pass
+    );
+    let bytes = limit.limit(Unit::Bytes, input.len() - 1).build().unwrap();
+    assert_eq!(
+        bytes.apply(input.as_str(), FULL).unwrap().verdict,
+        Verdict::Refuse(Refusal::Limits)
+    );
+}
+
+#[test]
+fn surrogate_encodings_are_invalid_utf8() {
+    for bytes in [b"\xED\xA0\x80", b"\xED\xBF\xBF"] {
+        let report = inspect(bytes, FULL).unwrap();
+        assert_eq!(report.scan.utf8, Utf8::Invalid);
+        assert_eq!(report.input, bytes);
+        let check = checked(bytes, Rule::Controls, FULL);
+        assert_eq!(check.verdict, Verdict::InvalidUtf8);
+        assert!(check.output.is_none());
+    }
 }
 
 fn unescape(ascii: &str) -> Vec<u8> {
@@ -784,8 +853,18 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
             }
         }
     }
+    let overlong = b"\xC0\xAF";
+    let report = inspect(overlong, FULL).unwrap();
+    assert_eq!(report.input, overlong);
+    assert_eq!(report.scan.utf8, Utf8::Invalid);
+    assert_eq!(
+        checked(overlong, Rule::Controls, FULL).verdict,
+        Verdict::InvalidUtf8
+    );
+
     let raw = b"e\xF0\x9F\x92\xe2\x80\xae\xFF";
     let report = inspect(raw, FULL).unwrap();
+    assert_eq!(unescape(&escape(report.input).to_string()), raw);
     assert!(
         report
             .scan

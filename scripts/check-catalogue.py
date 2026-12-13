@@ -1,0 +1,367 @@
+"""Verify the failure catalogue and regenerate its Markdown with --write."""
+
+# The checker guards against rot by confirming that each cited test exists and mentions
+# the rules and examples specified in its citation, while review checks whether the test supports the claim.
+
+import argparse
+import ast
+import json
+import re
+import sys
+import tomllib
+import unicodedata
+from difflib import unified_diff
+from functools import cache
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOGUE = ROOT / "comparisons/classes.toml"
+APPROVALS = ROOT / "comparisons/verified-sources.md"
+SOURCE_REVIEW = ROOT / "notes_internal/catalogue/verified-sources.md"
+PAGE = ROOT / "docs/failure-classes.md"
+COMMAND = "uv run --offline --no-project python -I scripts/check-catalogue.py"
+TICK = chr(96)
+FIELDS = {"family", "class", "description", "example", "consequence", "handling",
+          "status", "incidents", "gaps"}
+STATUSES = {"gate-tested", "evidence-only", "unsupported"}
+# The paste comparison pages also contain recorded results.
+EVIDENCE_LINK = re.compile(r"\[[^\[\]]+\]\(\.\./(paste/(?:evidence|comparisons)/[\w./-]+)(?:#[\w-]+)?\)")
+URL = r"<(https://[^<>\s]+)>"
+APPROVAL = re.compile(rf"^- (verified|partly) {URL}$", re.MULTILINE)
+REVIEW_ROW = re.compile(r"^\|[^|\n]*\|([^|\n]+)\|\s*(verified|partly)\s*\|", re.MULTILINE)
+RUST_SUITE = re.compile(r"\s*Running (?:unittests )?\S+ \((.+)\)")
+RUST_PASSED = re.compile(r"test (\w+(?:::\w+)*) \.\.\. ok")
+PYTHON_SUITE = re.compile(r"== (scripts/test-[\w-]+\.py) ==")
+PYTHON_PASSED = re.compile(r"(test_\w+) \(__main__\.(\w+)\.\1\) \.\.\. ok")
+POLICY_ID = re.compile(r"\b[a-z][a-z0-9-]*@\d+(?:-\d{2})?\b")
+RUST_TEST = re.compile(r"^[ \t]*#\[test\]\s*(?:#\[[^\n]*\]\s*)*fn (\w+)\(\)\s*\{", re.M)
+RUST_SCOPE = re.compile(r"\bmod\s+(\w+)\s*\{|[{}]")
+RUST_LITERAL_OR_COMMENT = re.compile(
+    r'''(?P<comment>//[^\n]*|/\*)|\b(?:b|c)?r(?P<hashes>\#*)".*?"(?P=hashes)'''
+    r'''|"(?:\\.|[^"\\])*"|'(?:\\u\{[0-9a-fA-F_]+\}|\\x[0-9a-fA-F]{2}|\\.|[^'\\\n])' ''',
+    re.S | re.X,
+)
+BLOCK_COMMENT = re.compile(r"/\*|\*/")
+
+# NormalizationTest.txt has an FF1A row. This test checks every row in the corpus.
+EXPECTATION_EXCEPTIONS = {
+    (
+        "text-policy/src/profile/tests/normalization_conformance.rs::"
+        "whole_and_segmented_nfc_follow_all_five_corpus_columns",
+        "scalar",
+        "U+FF1A",
+    ): "NormalizationTest.txt",
+}
+
+
+def approvals():
+    rows = APPROVAL.findall(APPROVALS.read_text(encoding="utf-8"))
+    allowed = {url: status for status, url in rows}
+    if not allowed or len(allowed) != len(rows):
+        raise ValueError(f"{APPROVALS.name} needs unique reviewed URLs")
+    # CI has the public citation list. Where the source review is available,
+    # require the same URL and status there before accepting a citation.
+    if SOURCE_REVIEW.is_file():
+        reviewed = {
+            (url, status)
+            for links, status in REVIEW_ROW.findall(SOURCE_REVIEW.read_text(encoding="utf-8"))
+            for url in re.findall(URL, links)
+        }
+        for item in allowed.items():
+            if item not in reviewed:
+                raise ValueError(f"URL or review status absent from {SOURCE_REVIEW.name}: {item}")
+    return allowed
+
+
+def text(value):
+    if not isinstance(value, str) or not value.strip() or any(
+        char in "|\u2028\u2029" or unicodedata.category(char) in {"Cc", "Cf", "Cs"}
+        for char in value
+    ):
+        raise ValueError(f"expected nonempty single-line text without raw controls or pipes: {value!r}")
+    return value
+
+
+def passing_tests(results):
+    """Use Cargo's executable paths to disambiguate suites with the same name."""
+    artifacts = {}
+    rust, python = set(), set()
+    suite = None
+    for line in results.splitlines():
+        if line.startswith('{"reason":'):
+            record = json.loads(line)
+            if (record["reason"] == "compiler-artifact" and record["profile"]["test"]
+                    and record["executable"]):
+                artifacts[Path(record["executable"]).resolve()] = Path(record["target"]["src_path"])
+        elif match := RUST_SUITE.fullmatch(line):
+            suite = artifacts[Path(match[1]).resolve()]
+        elif match := PYTHON_SUITE.fullmatch(line):
+            suite = ROOT / match[1]
+        elif line.lstrip().startswith("Doc-tests "):
+            suite = None
+        elif suite is not None:
+            if suite.suffix == ".rs" and (match := RUST_PASSED.fullmatch(line)):
+                rust.add((suite, match[1]))
+            if suite.suffix == ".py" and (match := PYTHON_PASSED.fullmatch(line)):
+                python.add((suite, f"{match[2]}.{match[1]}"))
+    return rust | python
+
+
+def rust_source(source):
+    """Mask literals for brace matching and strip comments from expectation checks."""
+    structure, uncommented = list(source), list(source)
+    at = 0
+    while match := RUST_LITERAL_OR_COMMENT.search(source, at):
+        start, at = match.span()
+        if match["comment"] == "/*":
+            depth = 1
+            while depth:
+                closing = BLOCK_COMMENT.search(source, at)
+                if closing is None:
+                    raise ValueError("unclosed Rust block comment")
+                depth += 1 if closing[0] == "/*" else -1
+                at = closing.end()
+        blank = ["\n" if char == "\n" else " " for char in source[start:at]]
+        structure[start:at] = blank
+        if match["comment"]:
+            uncommented[start:at] = blank
+    return "".join(structure), "".join(uncommented)
+
+
+@cache
+def rust_tests(source):
+    structure, uncommented = rust_source(source.read_text(encoding="utf-8"))
+    scopes = []
+    headers = {match.end(): match[1] for match in RUST_TEST.finditer(structure)}
+    tests = {}
+    for match in RUST_SCOPE.finditer(structure):
+        if match[0] != "}":
+            scopes.append((match[1], match.end()))
+            continue
+        _, start = scopes.pop()
+        if name := headers.get(start):
+            modules = [module for module, _ in scopes if module]
+            tests.setdefault(name, []).append((modules, uncommented[start:match.start()]))
+    return tests
+
+
+def rust_test(source, name):
+    package, directory, *parts = source.relative_to(ROOT).parts
+    if directory == "tests" and len(parts) == 1:
+        crate, modules = source, []
+    elif directory == "src" and parts[0] != "bin":
+        crate = ROOT / package / "src/lib.rs"
+        stem = source.stem
+        modules = parts[:-1] + ([] if stem in {"lib", "mod"} else [stem])
+    else:
+        raise ValueError("cite a library module or a workspace integration test")
+    functions = rust_tests(source).get(name, [])
+    if len(functions) != 1:
+        raise ValueError(f"expected one #[test] function named {name}")
+    inline_modules, body = functions[0]
+    return (crate, "::".join([*modules, *inline_modules, name])), body
+
+
+def python_test(source, name):
+    owner, _, method = name.partition(".")
+    module = ast.parse(source.read_text(encoding="utf-8"), filename=source.name)
+    functions = [
+        function
+        for node in module.body
+        if isinstance(node, ast.ClassDef) and node.name == owner
+        and any(ast.unparse(base) in {"unittest.TestCase", "TestCase"} for base in node.bases)
+        for function in node.body
+        if isinstance(function, ast.FunctionDef) and function.name == method and method.startswith("test_")
+    ]
+    if len(functions) != 1:
+        raise ValueError(f"expected one unittest method named {name}")
+    return (source, name), ast.unparse(ast.Module(body=functions[0].body, type_ignores=[]))
+
+
+@cache
+def rule_variants():
+    source = (ROOT / "text-policy/src/lib.rs").read_text(encoding="utf-8")
+    choices = source.split("choices!(Rule {", 1)[1].split("});", 1)[0]
+    return {rule: variant for variant, rule in re.findall(r'(\w+) => "([^"\n]+)"', choices)}
+
+
+def has_expectation(kind, value, body):
+    value = text(value)
+    if kind == "rule" and value in rule_variants():
+        variant = rule_variants()[value]
+        return has_expectation("id", value, body) or re.search(rf"\bRule::{variant}\b", body)
+    if kind == "id" and re.fullmatch(r"[a-z][a-z0-9-]*(?:@\d+(?:-\d{2})?)?", value):
+        return f'"{value}"' in body or f"'{value}'" in body
+    if kind == "scalar" and re.fullmatch(r"U\+[0-9A-F]{4,6}", value):
+        scalar = chr(int(value[2:], 16))
+        if unicodedata.category(scalar) == "Cs":
+            raise ValueError(f"not a Unicode scalar: {value}")
+        code = f"{ord(scalar):X}"
+        return (ord(scalar) > 0x7F and scalar in body) or re.search(
+            rf"(?i)\\u\{{0*{code}\}}|\b0x0*{code}\b", body
+        )
+    if kind == "bytes" and re.fullmatch(r"(?:\\x[0-9A-F]{2})+", value):
+        return value.lower() in body.lower() or (len(value) == 4 and re.search(
+            rf"(?i)\b0x{value[2:]}\b", body
+        ))
+    raise ValueError(f"invalid test expectation {kind}={value!r}")
+
+
+def test_link(test, passed):
+    if not isinstance(test, dict) or not test.keys() & {"rule", "id", "scalar", "bytes"}:
+        raise ValueError("each gate test needs a rule, configuration ID, scalar or byte expectation")
+    reference = text(test["test"])
+    path, _, name = reference.partition("::")
+    source = ROOT / path
+    if (not path or Path(path).is_absolute() or not source.is_file()
+            or source.resolve() != source or not source.is_relative_to(ROOT)):
+        raise ValueError(f"test file must be a repository-relative path: {path}")
+    if source.suffix == ".rs" and Path(path).parts[:2] in {
+        ("bounded-unicode", "src"), ("bounded-unicode", "tests"),
+        ("text-policy", "src"), ("text-policy", "tests"),
+    } and re.fullmatch(r"[a-zA-Z_]\w*", name):
+        identity, body = rust_test(source, name)
+    elif source.parent == ROOT / "scripts" and source.match("test-*.py") and re.fullmatch(r"\w+\.test_\w+", name):
+        identity, body = python_test(source, name)
+    else:
+        raise ValueError(f"test must name a workspace Rust function or a Python unittest method: {reference}")
+    if passed is not None and identity not in passed:
+        raise ValueError(f"test did not run and pass in the gate: {reference}")
+    for kind, value in test.items():
+        if kind != "test" and not has_expectation(kind, value, body):
+            corpus = EXPECTATION_EXCEPTIONS.get((reference, kind, value))
+            if corpus is None or corpus not in body:
+                raise ValueError(f"{reference} body does not contain {kind}={value!r}")
+    label = name.replace("_", "_<wbr>")
+    return f"[{label} in {source.name}](../{path})"
+
+
+def incident_link(incident, allowed):
+    if set(incident) - {"label", "url", "limitation"}:
+        raise ValueError(f"unknown citation field: {incident}")
+    url = text(incident["url"])
+    if url not in allowed:
+        raise ValueError(f"URL absent from verified-sources.md: {url}")
+    citation = f"[{text(incident['label'])}](<{url}>)"
+    if allowed[url] == "partly" or "limitation" in incident:
+        citation += f" ({text(incident.get('limitation'))})"
+    return citation
+
+
+def render_row(row, allowed, passed):
+    if not FIELDS <= row.keys() or row.keys() - FIELDS - {"reproducer", "tests"}:
+        raise ValueError("unexpected class fields")
+    status = text(row["status"])
+    if status not in STATUSES:
+        raise ValueError(f"unknown handling status: {status}")
+    references = row.get("tests", [])
+    if not isinstance(references, list) or not isinstance(row["incidents"], list):
+        raise ValueError("tests and incidents must be arrays")
+    if (status == "gate-tested") != bool(references):
+        raise ValueError("gate-tested rows require tests; other rows cite evidence in reproducer")
+    reproducer = text(row["reproducer"]) if "reproducer" in row else ""
+    if status == "evidence-only":
+        link = EVIDENCE_LINK.fullmatch(reproducer)
+        source = ROOT / link[1] if link else None
+        if source is None or source.resolve() != source or not source.is_file():
+            raise ValueError("evidence-only rows require a reproducer link to recorded repository evidence")
+    example = text(row["example"])
+    if TICK in example:
+        raise ValueError("escape backticks in examples as U+0060")
+    description = f"**{text(row['class'])}.** {text(row['description'])}<br>{TICK}{example}{TICK}"
+    consequence = text(row["consequence"])
+    for incident in row["incidents"]:
+        consequence += " " + incident_link(incident, allowed)
+    handling = POLICY_ID.sub(lambda match: f"{TICK}{match[0]}{TICK}", text(row["handling"]))
+    tests = [f"**{status.capitalize()}**", *(test_link(ref, passed) for ref in references)]
+    if reproducer:
+        tests.append(reproducer)
+    cells = [description, consequence, handling, "<br>".join(tests), text(row["gaps"])]
+    return "| " + " | ".join(cells) + " |"
+
+
+def render(catalogue, allowed, passed):
+    candidates = catalogue["candidates"]
+    tables = {}
+    seen = set()
+    for row in catalogue["classes"]:
+        family, name = text(row["family"]), text(row["class"])
+        if family not in candidates or name in seen:
+            raise ValueError(f"unknown family or duplicate class: {family} / {name}")
+        seen.add(name)
+        try:
+            tables.setdefault(family, []).append(render_row(row, allowed, passed))
+        except (ValueError, KeyError) as error:
+            raise ValueError(f"{family} / {name}: {error}") from error
+
+    if tables.keys() != candidates.keys():
+        raise ValueError("each family with comparison candidates needs at least one class")
+    sections = [
+        "<!-- Generated from comparisons/classes.toml by scripts/check-catalogue.py. -->",
+        "# Text integrity failure classes",
+        "Choose a configuration for your field and renderer, then use the tables to find "
+        "the failure you need to prevent or reproduce. Submit repaired text only when the "
+        "profile returns `Pass`. [Paste model](../paste/docs/model.md)",
+        "## Choose a configuration",
+        "1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels.\n"
+        "2. Select the writing-system packs the field accepts. Both profiles require at least one pack. "
+        "For personal names, use `Profile::builder()` without `.allow()` and select the "
+        "rules you need, or accept the documented pack gaps. A no-pack field profile is planned.\n"
+        "3. Match the renderer. `prose@1` assumes LF makes a line break and interior spacing is visible. "
+        "`label@1` assumes trimmed edges and one visible space between words. Check whether trailing "
+        "spaces carry meaning, as they can in Markdown.\n"
+        "4. For a submission target, select its dated destination preset and check its assurance level.\n"
+        "5. Set input, work, finding and output budgets. Set field length limits in the destination’s units.",
+        "[Field profiles and packs](../text-policy/docs/policies.md) · "
+        "[Destination presets](../text-policy/docs/inspector.md#destination-references) · "
+        "[Budgets](../text-policy/docs/inspector.md#budgets)",
+        "A **gate-tested** configuration has a regression test in the repository gate. "
+        "**Evidence-only** points to recorded trials or fixtures. **Unsupported** marks an open handling gap. "
+        "The checker guards against rot by confirming that each cited test exists and mentions the rules "
+        "and examples specified in its citation, while review checks whether the test supports the claim.",
+        "NFC (Unicode Normalization Form C) gives canonically equivalent spellings one form. "
+        "NFKC (Form KC) also folds forms such as full-width letters. A grapheme is a text unit such as a letter "
+        "with its combining marks.",
+    ]
+    headers = "| Class and example | Consequence | Component and configuration | Reproducer | Limits |"
+    for family, rows in tables.items():
+        sections.extend([
+            f"## {family}",
+            f"Comparison candidates include {text(candidates[family])}",
+            "\n".join([headers, "| --- | --- | --- | --- | --- |", *rows]),
+        ])
+    sections.extend(["## Gaps", "\n".join(f"- {text(gap)}" for gap in catalogue["gaps"])])
+    return "\n\n".join(sections) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog=f"Regenerate with {COMMAND} --write.")
+    parser.add_argument("--write", action="store_true", help="regenerate the Markdown")
+    parser.add_argument("--test-results", type=Path, help="verify passing Rust and Python tests from the gate")
+    args = parser.parse_args()
+    try:
+        passed = None
+        if args.test_results:
+            passed = passing_tests(args.test_results.read_text(encoding="utf-8"))
+        with CATALOGUE.open("rb") as file:
+            rendered = render(tomllib.load(file), approvals(), passed).encode()
+        if args.write:
+            PAGE.write_bytes(rendered)
+            return
+        current = PAGE.read_bytes() if PAGE.is_file() else b""
+        if current == rendered:
+            return
+        sys.stderr.writelines(unified_diff(
+            current.decode().splitlines(keepends=True),
+            rendered.decode().splitlines(keepends=True),
+            fromfile=str(PAGE.relative_to(ROOT)),
+            tofile="generated",
+        ))
+        sys.exit(f"Review the differences, then regenerate with {COMMAND} --write.")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"check-catalogue: {error}")
+
+
+if __name__ == "__main__":
+    main()
