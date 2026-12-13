@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use text_policy::{
-    Action, Budget, BuildError, Classes, DecompositionTag, Kind, Pack, PackSet, Profile, Refusal,
-    Resource, Rule, SourceText, Unit, Verdict,
+    Action, Budget, BuildError, Classes, DecompositionTag, Kind, Pack, PackId, PackSet, Profile,
+    Refusal, Repertoire, Resource, Rule, SourceText, Unit, Verdict,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -46,10 +46,9 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
 
 #[test]
 fn pack_configuration_and_frozen_identity() {
-    let latin = PackSet::from(Pack::Latin);
+    let latin = PackSet::from(PackId::LATIN_V1);
     let profile = Profile::builder()
-        .allow(latin.union(latin))
-        .allow(Pack::Latin)
+        .repertoire(Repertoire::packs(latin.union(&latin)))
         .build()
         .unwrap();
     assert_eq!(profile.packs().collect::<Vec<_>>(), ["latin@1"]);
@@ -72,29 +71,36 @@ fn pack_configuration_and_frozen_identity() {
             ][..],
         ),
     ] {
-        let profile = Profile::field("prose@1", packs).unwrap();
+        let profile = Profile::field("prose@1", packs.clone()).unwrap();
         assert_eq!(profile.packs().collect::<Vec<_>>(), ids);
-        let ids = ids
-            .iter()
-            .fold(PackSet::default(), |set, &id| set.union(id.into()));
+        let ids = PackSet::new(ids.iter().map(|id| id.parse::<PackId>().unwrap())).unwrap();
         assert_eq!(packs, ids);
     }
+    assert_eq!(
+        PackSet::new(std::iter::empty()),
+        Err(BuildError::EmptyPacks)
+    );
+    assert_eq!(PackId::from_id("unknown@1"), None);
     for (builder, error) in [
-        (
-            Profile::builder().allow(PackSet::default()),
-            BuildError::EmptyPacks,
-        ),
-        (
-            Profile::builder().allow("unknown@1"),
-            BuildError::UnknownPack,
-        ),
         (
             Profile::builder().reject(Rule::Repertoire),
             BuildError::EmptyPacks,
         ),
         (
             Profile::builder()
-                .allow(Pack::Latin)
+                .repertoire(Repertoire::unrestricted())
+                .reject(Rule::Repertoire),
+            BuildError::ConflictingRepertoire,
+        ),
+        (
+            Profile::builder()
+                .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+                .repertoire(Repertoire::unrestricted()),
+            BuildError::ConflictingRepertoire,
+        ),
+        (
+            Profile::builder()
+                .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
                 .repair(Rule::Repertoire),
             BuildError::NoRepair(Rule::Repertoire),
         ),
@@ -107,14 +113,6 @@ fn pack_configuration_and_frozen_identity() {
     }
     for id in ["prose@1", "label@1"] {
         assert_eq!(Profile::named(id).unwrap_err(), BuildError::UnknownId);
-        assert_eq!(
-            Profile::field(id, PackSet::default()).unwrap_err(),
-            BuildError::EmptyPacks
-        );
-        assert_eq!(
-            Profile::field(id, "unknown@1").unwrap_err(),
-            BuildError::UnknownPack
-        );
         let profile = field(id)
             .limit(Unit::Scalars, 4)
             .limit(Unit::Scalars, 2)
@@ -285,8 +283,18 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
     let cjk = Pack::CjkLimited;
     let multi = PackSet::MULTILINGUAL_LIMITED;
     for (packs, input, source, kind) in [
-        (multi, "Latin　text", 5..8, Kind::IdeographicSpaceContext),
-        (multi, "á　text", 2..5, Kind::IdeographicSpaceContext),
+        (
+            multi.clone(),
+            "Latin　text",
+            5..8,
+            Kind::IdeographicSpaceContext,
+        ),
+        (
+            multi.clone(),
+            "á　text",
+            2..5,
+            Kind::IdeographicSpaceContext,
+        ),
         (cjk.into(), "　!", 0..3, Kind::IdeographicSpaceContext),
         (cjk.into(), "　ᄀ!", 0..3, Kind::IdeographicSpaceContext),
         (
@@ -551,7 +559,10 @@ fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
         (Pack::Latin.into(), "x\u{0301}y", 6, 0..3),
         (Pack::GreekLimited.into(), "ι\u{0301}\u{0308}β", 11, 0..6),
     ] {
-        let profile = Profile::builder().allow(packs).build().unwrap();
+        let profile = Profile::builder()
+            .repertoire(Repertoire::packs(packs))
+            .build()
+            .unwrap();
         let verdict = Verdict::Refuse(Refusal::Rule {
             rule: Rule::Repertoire,
             text: SourceText::Input,

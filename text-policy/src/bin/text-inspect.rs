@@ -9,8 +9,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use text_policy::{
-    Budget, BuildError, Class, Classes, Completeness, Context, Error, Kind, OutputContext, Pack,
-    PackSet, Profile, ProfileInput, Resource, Rule, Unit, Utf8, Verdict,
+    Budget, BuildError, Class, Classes, Completeness, Context, Error, FieldId, Kind, OutputContext,
+    PackId, PackSet, Profile, ProfileInput, Repertoire, Resource, Rule, Unit, Utf8, Verdict,
 };
 
 #[path = "inspector/hn.rs"]
@@ -76,7 +76,7 @@ struct Args {
 
 enum Operation {
     Inspect(OsString),
-    Profile(Profile, OsString, Option<OsString>, bool),
+    Profile(Box<Profile>, OsString, Option<OsString>, bool),
     Compare(OsString, OsString),
     Target(Target, OsString),
     Help,
@@ -172,8 +172,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                         }
                     }
                     Some("--allow") => {
-                        let pack = id.parse::<Pack>().map_err(|_| invalid())?;
-                        packs = Some(packs.unwrap_or_default().union(pack.into()));
+                        let pack = id.parse::<PackId>().map_err(|_| invalid())?;
+                        match &mut packs {
+                            Some(set) => set.insert(pack),
+                            None => packs = Some(PackSet::single(pack)),
+                        }
                     }
                     Some("--limit") => {
                         let (unit, max) = id.split_once('=').ok_or_else(invalid)?;
@@ -246,17 +249,16 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             }
             let invalid = || format!("invalid value {} for \"--field\"", quote(&field));
             let id = field.to_str().ok_or_else(invalid)?;
+            let field_id = id.parse::<FieldId>().map_err(|_| invalid())?;
+            let packs = packs.ok_or_else(|| BuildError::EmptyPacks.to_string())?;
             let profile =
-                Profile::field(id, packs.unwrap_or_default()).map_err(|error| match error {
-                    BuildError::UnknownId => invalid(),
-                    _ => error.to_string(),
-                })?;
+                Profile::field(field_id.as_str(), packs).map_err(|error| error.to_string())?;
             limits
                 .into_iter()
                 .fold(profile, |profile, (unit, max)| profile.limit(unit, max))
         } else {
             if let Some(packs) = packs {
-                builder = builder.allow(packs);
+                builder = builder.repertoire(Repertoire::packs(packs));
             }
             for (unit, max) in limits {
                 builder = builder.limit(unit, max);
@@ -272,7 +274,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         profile
             .validate_context(context)
             .map_err(|error| error.to_string())?;
-        options.operation = Operation::Profile(profile, path, warning, mastodon_quote);
+        options.operation = Operation::Profile(Box::new(profile), path, warning, mastodon_quote);
         return Ok(options);
     }
     if options.write {

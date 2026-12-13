@@ -7,9 +7,11 @@ use std::ops::Range;
 mod checks;
 mod emoji;
 mod generated_properties;
+mod ids;
 mod profile;
 mod scan;
 
+pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use profile::*;
 
 use bounded_unicode::{

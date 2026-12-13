@@ -7,8 +7,8 @@ mod inspector;
 
 use inspector::Json;
 use text_policy::{
-    Budget, Kind, Length, Pack, PackSet, Profile, ProfileResult, Refusal, Repair,
-    RepairConflictCause, Rule, SourceText, Unit, Verdict,
+    Budget, Kind, Length, PackId, PackSet, Profile, ProfileResult, Refusal, Repair,
+    RepairConflictCause, Repertoire, Rule, SourceText, Unit, Verdict,
 };
 
 const BUDGET: Budget = Budget {
@@ -46,21 +46,30 @@ fn maximum(value: &Json) -> (Unit, usize) {
 
 fn profile(policy: &Json) -> Profile {
     let packs = optional_list(policy, "packs");
-    let pack_set = packs.iter().fold(PackSet::default(), |set, pack| {
-        set.union(pack.text().parse::<Pack>().unwrap().into())
-    });
     let rejects = optional_list(policy, "reject");
     let repairs = optional_list(policy, "repair");
     let maxima = optional_list(policy, "limits").iter().map(maximum);
     if let Some(field) = policy.get("field") {
         assert!(rejects.is_empty() && repairs.is_empty());
+        let pack_set = PackSet::new(
+            packs
+                .iter()
+                .map(|pack| pack.text().parse::<PackId>().unwrap()),
+        )
+        .unwrap();
         let profile = Profile::field(field.text(), pack_set).unwrap();
         return maxima.fold(profile, |profile, (unit, max)| profile.limit(unit, max));
     }
 
     let mut builder = Profile::builder();
     if !packs.is_empty() {
-        builder = builder.allow(pack_set);
+        let pack_set = PackSet::new(
+            packs
+                .iter()
+                .map(|pack| pack.text().parse::<PackId>().unwrap()),
+        )
+        .unwrap();
+        builder = builder.repertoire(Repertoire::packs(pack_set));
     }
     for rule in rejects {
         builder = builder.reject(rule.text().parse::<Rule>().unwrap());

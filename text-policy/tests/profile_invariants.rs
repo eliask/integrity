@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use text_policy::{Budget, Pack, PackSet, Profile, ProfileResult, SourceText, Verdict};
+use text_policy::{Budget, PackId, PackSet, Profile, ProfileResult, SourceText, Verdict};
 use unicode_normalization::UnicodeNormalization;
 
 // Match the inspector's default findings cap. Budget exhaustion is covered in
@@ -14,11 +14,11 @@ const BUDGET: Budget = Budget {
     output_bytes: 4096,
 };
 const IDS: [&str; 2] = ["prose@1", "label@1"];
-const PACKS: [Pack; 4] = [
-    Pack::Latin,
-    Pack::GreekLimited,
-    Pack::CyrillicLimited,
-    Pack::CjkLimited,
+const PACKS: [PackId; 4] = [
+    PackId::LATIN_V1,
+    PackId::GREEK_LIMITED_V1,
+    PackId::CYRILLIC_LIMITED_V1,
+    PackId::CJK_LIMITED_V1,
 ];
 const PACK_COMBINATIONS: usize = 1 << PACKS.len();
 
@@ -222,13 +222,14 @@ fn inputs() -> BTreeSet<String> {
 fn configurations(id: &str) -> Vec<Profile> {
     (1..PACK_COMBINATIONS)
         .map(|mask| {
-            let packs = PACKS
-                .into_iter()
-                .enumerate()
-                .filter(|(index, _)| mask & (1 << index) != 0)
-                .fold(PackSet::default(), |packs, (_, pack)| {
-                    packs.union(pack.into())
-                });
+            let packs = PackSet::new(
+                PACKS
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(index, _)| mask & (1 << index) != 0)
+                    .map(|(_, pack)| pack),
+            )
+            .unwrap();
             Profile::field(id, packs).unwrap()
         })
         .collect()
@@ -270,7 +271,7 @@ fn adding_a_pack_preserves_a_pass() {
                         Some(&Verdict::Pass),
                         "{id} {:?} on {input:?} after adding {}",
                         profile.packs().collect::<Vec<_>>(),
-                        pack.id(),
+                        pack.as_str(),
                     );
                     passing_additions += 1;
                 }

@@ -241,7 +241,12 @@ impl ReferenceField {
     ) -> Result<(), FieldRefusal> {
         for rule in PRECEDENCE.into_iter().filter(|&rule| selected.has(rule)) {
             let matches = if rule == Rule::Repertoire {
-                super::repertoire::matches(builder.packs, &self.candidate)
+                let packs = builder
+                    .repertoire
+                    .as_ref()
+                    .and_then(Repertoire::pack_set)
+                    .unwrap();
+                super::repertoire::matches(packs, &self.candidate)
             } else {
                 matches(rule, &self.candidate)
             };
@@ -393,7 +398,7 @@ fn checked_field(
             .repair(Rule::NonNfc, text)
             .map_err(|reason| (reason.into(), None))?;
     }
-    if let Err(reason) = field.check(Rules(builder.rejects.0 | builder.repairs.0), builder, text) {
+    if let Err(reason) = field.check(builder.rejects.union(builder.repairs), builder, text) {
         return Err((reason, Some(field.candidate)));
     }
     Ok((guarded, field))
@@ -958,12 +963,17 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
                 builder = builder.reject(Rule::RepeatedSpaces);
             }
             match (trial / 5) % 7 {
-                0 => builder = builder.allow(Pack::Latin),
-                1 => builder = builder.allow(Pack::GreekLimited),
-                2 => builder = builder.allow(Pack::CyrillicLimited),
-                3 => builder = builder.allow(Pack::CjkLimited),
-                4 => builder = builder.allow(PackSet::EUROPEAN_LIMITED),
-                5 => builder = builder.allow(PackSet::MULTILINGUAL_LIMITED),
+                0 => builder = builder.repertoire(Repertoire::packs(PackId::LATIN_V1.into())),
+                1 => {
+                    builder = builder.repertoire(Repertoire::packs(PackId::GREEK_LIMITED_V1.into()))
+                }
+                2 => {
+                    builder =
+                        builder.repertoire(Repertoire::packs(PackId::CYRILLIC_LIMITED_V1.into()))
+                }
+                3 => builder = builder.repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into())),
+                4 => builder = builder.repertoire(Repertoire::packs(PackSet::EUROPEAN_LIMITED)),
+                5 => builder = builder.repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED)),
                 _ => {}
             }
             if trial % 8 < 6 {
@@ -1163,7 +1173,7 @@ fn writing_system_examples_keep_the_same_decision_as_budgets_grow() {
     ] {
         let builder = Profile::builder()
             .destination("mastodon")
-            .allow(packs)
+            .repertoire(Repertoire::packs(packs))
             .reject(Rule::MixedScriptWords)
             .repair(Rule::NonNfc);
         let draft = ProfileInput::from(input);
@@ -1940,38 +1950,39 @@ fn round_six_decisions_survive_exhaustion_inside_checks() {
 fn run_refusals_decide_before_the_rest_of_the_run_is_read() {
     let tail = " ".repeat(1000);
     let marks = "\u{0301}".repeat(1000);
+    let latin = PackSet::single(PackId::LATIN_V1);
     for (rule, packs, input, limit, kind) in [
         (
             Rule::OuterWhitespace,
-            PackSet::default(),
+            None,
             format!("{tail}a"),
             1,
             Kind::OuterWhitespace,
         ),
         (
             Rule::RepeatedSpaces,
-            PackSet::default(),
+            None,
             format!("a{tail}b"),
             3,
             Kind::RepeatedSpaces,
         ),
         (
             Rule::Repertoire,
-            Pack::Latin.into(),
+            Some(&latin),
             format!("{marks}a"),
             1,
             Kind::InvalidMarkSequence,
         ),
         (
             Rule::Repertoire,
-            Pack::Latin.into(),
+            Some(&latin),
             format!("a{marks}b"),
             4,
             Kind::InvalidMarkSequence,
         ),
         (
             Rule::MixedScriptWords,
-            PackSet::default(),
+            None,
             format!("pа{marks}b"),
             2,
             Kind::MixedScriptWord,

@@ -1,17 +1,109 @@
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::fmt;
 use std::ops::Range;
 
 use bounded_unicode::is_mark;
 
 use crate::{
-    Error, Kind, UnknownId, Work, generated_properties::*, grapheme, normalization, range_value,
+    BuildError, Error, Kind, UnknownId, Work, generated_properties::*, grapheme, normalization,
+    range_value,
 };
 
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const IDEOGRAPHIC_SPACE: char = '\u{3000}';
 
-struct Repertoire {
+struct PackData {
     letters: &'static [(u32, u32, bool)],
     marked: &'static [&'static str],
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+enum PackIdInner {
+    CjkLimitedV1,
+    CyrillicLimitedV1,
+    GreekLimitedV1,
+    LatinV1,
+}
+
+/// Opaque versioned handle identifying a writing-system repertoire pack.
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+pub struct PackId(PackIdInner);
+
+impl PackId {
+    pub const LATIN_V1: Self = Self(PackIdInner::LatinV1);
+    pub const GREEK_LIMITED_V1: Self = Self(PackIdInner::GreekLimitedV1);
+    pub const CYRILLIC_LIMITED_V1: Self = Self(PackIdInner::CyrillicLimitedV1);
+    pub const CJK_LIMITED_V1: Self = Self(PackIdInner::CjkLimitedV1);
+
+    /// All catalogue packs in canonical ASCII ID order.
+    pub const ALL: &'static [Self] = &[
+        Self::CJK_LIMITED_V1,
+        Self::CYRILLIC_LIMITED_V1,
+        Self::GREEK_LIMITED_V1,
+        Self::LATIN_V1,
+    ];
+
+    pub const fn as_str(&self) -> &'static str {
+        match self.0 {
+            PackIdInner::LatinV1 => "latin@1",
+            PackIdInner::GreekLimitedV1 => "greek-limited@1",
+            PackIdInner::CyrillicLimitedV1 => "cyrillic-limited@1",
+            PackIdInner::CjkLimitedV1 => "cjk-limited@1",
+        }
+    }
+
+    pub const fn from_id(id: &str) -> Option<Self> {
+        let mut cursor = Self::ALL;
+        while let [candidate, rest @ ..] = cursor {
+            if crate::str_eq(candidate.as_str(), id) {
+                return Some(*candidate);
+            }
+            cursor = rest;
+        }
+        None
+    }
+
+    pub const fn as_pack(&self) -> Pack {
+        match self.0 {
+            PackIdInner::LatinV1 => Pack::Latin,
+            PackIdInner::GreekLimitedV1 => Pack::GreekLimited,
+            PackIdInner::CyrillicLimitedV1 => Pack::CyrillicLimited,
+            PackIdInner::CjkLimitedV1 => Pack::CjkLimited,
+        }
+    }
+}
+
+impl Ord for PackId {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl PartialOrd for PackId {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl fmt::Debug for PackId {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_tuple("PackId").field(&self.as_str()).finish()
+    }
+}
+
+impl fmt::Display for PackId {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for PackId {
+    type Err = UnknownId;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        Self::from_id(id).ok_or(UnknownId)
+    }
 }
 
 /// A versioned writing-system repertoire.
@@ -34,11 +126,15 @@ impl Pack {
     ];
 
     pub const fn id(self) -> &'static str {
+        self.as_pack_id().as_str()
+    }
+
+    pub const fn as_pack_id(self) -> PackId {
         match self {
-            Self::Latin => "latin@1",
-            Self::GreekLimited => "greek-limited@1",
-            Self::CyrillicLimited => "cyrillic-limited@1",
-            Self::CjkLimited => "cjk-limited@1",
+            Self::Latin => PackId::LATIN_V1,
+            Self::GreekLimited => PackId::GREEK_LIMITED_V1,
+            Self::CyrillicLimited => PackId::CYRILLIC_LIMITED_V1,
+            Self::CjkLimited => PackId::CJK_LIMITED_V1,
         }
     }
 
@@ -60,25 +156,37 @@ impl Pack {
             .filter(|spelling| spelling.starts_with(prefix))
     }
 
-    const fn repertoire(self) -> Repertoire {
+    const fn repertoire(self) -> PackData {
         match self {
-            Self::Latin => Repertoire {
+            Self::Latin => PackData {
                 letters: LATIN_LETTERS,
                 marked: LATIN_MARKED,
             },
-            Self::GreekLimited => Repertoire {
+            Self::GreekLimited => PackData {
                 letters: GREEK_LIMITED_LETTERS,
                 marked: GREEK_LIMITED_MARKED,
             },
-            Self::CyrillicLimited => Repertoire {
+            Self::CyrillicLimited => PackData {
                 letters: CYRILLIC_LIMITED_LETTERS,
                 marked: CYRILLIC_LIMITED_MARKED,
             },
-            Self::CjkLimited => Repertoire {
+            Self::CjkLimited => PackData {
                 letters: CJK_LIMITED_LETTERS,
                 marked: CJK_LIMITED_MARKED,
             },
         }
+    }
+}
+
+impl From<PackId> for Pack {
+    fn from(id: PackId) -> Self {
+        id.as_pack()
+    }
+}
+
+impl From<Pack> for PackId {
+    fn from(pack: Pack) -> Self {
+        pack.as_pack_id()
     }
 }
 
@@ -93,69 +201,165 @@ impl std::str::FromStr for Pack {
     }
 }
 
-/// A union of pack selections. Repeated selections have no effect.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+const fn str_lt_ascii(a: &str, b: &str) -> bool {
+    let mut a = a.as_bytes();
+    let mut b = b.as_bytes();
+    while let ([fa, ra @ ..], [fb, rb @ ..]) = (a, b) {
+        if *fa != *fb {
+            return *fa < *fb;
+        }
+        a = ra;
+        b = rb;
+    }
+    a.len() < b.len()
+}
+
+const fn is_strictly_sorted_packs(packs: &[PackId]) -> bool {
+    let mut cursor = packs;
+    while let [first, rest @ ..] = cursor {
+        if let [second, ..] = rest
+            && !str_lt_ascii(first.as_str(), second.as_str())
+        {
+            return false;
+        }
+        cursor = rest;
+    }
+    true
+}
+
+/// A non-empty union of pack selections in canonical ASCII ID order.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct PackSet {
-    bits: u32,
-    unknown: bool,
+    packs: Cow<'static, [PackId]>,
+}
+
+impl From<PackId> for PackSet {
+    fn from(pack: PackId) -> Self {
+        Self::single(pack)
+    }
 }
 
 impl From<Pack> for PackSet {
     fn from(pack: Pack) -> Self {
-        Self::singleton(pack)
+        Self::single(pack.as_pack_id())
     }
 }
 
-impl From<&str> for PackSet {
-    fn from(id: &str) -> Self {
-        match id.parse::<Pack>() {
-            Ok(pack) => pack.into(),
-            Err(_) => Self {
-                bits: 0,
-                unknown: true,
-            },
-        }
-    }
-}
+const EUROPEAN_LIMITED_PACKS: &[PackId] = &[
+    PackId::CYRILLIC_LIMITED_V1,
+    PackId::GREEK_LIMITED_V1,
+    PackId::LATIN_V1,
+];
+
+const MULTILINGUAL_LIMITED_PACKS: &[PackId] = &[
+    PackId::CJK_LIMITED_V1,
+    PackId::CYRILLIC_LIMITED_V1,
+    PackId::GREEK_LIMITED_V1,
+    PackId::LATIN_V1,
+];
+
+const _: () = {
+    assert!(is_strictly_sorted_packs(PackId::ALL));
+    assert!(is_strictly_sorted_packs(EUROPEAN_LIMITED_PACKS));
+    assert!(is_strictly_sorted_packs(MULTILINGUAL_LIMITED_PACKS));
+};
 
 impl PackSet {
     /// Latin, Greek and Cyrillic.
-    pub const EUROPEAN_LIMITED: Self = Self::singleton(Pack::Latin)
-        .union(Self::singleton(Pack::GreekLimited))
-        .union(Self::singleton(Pack::CyrillicLimited));
+    pub const EUROPEAN_LIMITED: Self = Self {
+        packs: Cow::Borrowed(EUROPEAN_LIMITED_PACKS),
+    };
 
     /// Latin, Greek, Cyrillic and CJK.
-    pub const MULTILINGUAL_LIMITED: Self =
-        Self::EUROPEAN_LIMITED.union(Self::singleton(Pack::CjkLimited));
+    pub const MULTILINGUAL_LIMITED: Self = Self {
+        packs: Cow::Borrowed(MULTILINGUAL_LIMITED_PACKS),
+    };
 
-    const fn singleton(pack: Pack) -> Self {
+    /// Construct a non-empty pack set, sorting and deduplicating IDs.
+    pub fn new(packs: impl IntoIterator<Item = PackId>) -> Result<Self, BuildError> {
+        let mut list: Vec<PackId> = packs.into_iter().collect();
+        list.sort_unstable();
+        list.dedup();
+        if list.is_empty() {
+            return Err(BuildError::EmptyPacks);
+        }
+        Ok(Self {
+            packs: Cow::Owned(list),
+        })
+    }
+
+    pub fn single(pack: PackId) -> Self {
         Self {
-            bits: 1 << (pack as u32),
-            unknown: false,
+            packs: Cow::Owned(vec![pack]),
         }
     }
 
-    pub const fn union(self, other: Self) -> Self {
-        Self {
-            bits: self.bits | other.bits,
-            unknown: self.unknown || other.unknown,
+    pub fn insert(&mut self, pack: PackId) {
+        if let Err(index) = self.packs.binary_search(&pack) {
+            self.packs.to_mut().insert(index, pack);
         }
     }
 
-    pub fn iter(self) -> impl Iterator<Item = Pack> {
-        Pack::ALL.into_iter().filter(move |&pack| self.has(pack))
+    pub fn union(&self, other: &Self) -> Self {
+        let mut merged = self.clone();
+        for pack in other.iter() {
+            merged.insert(pack);
+        }
+        merged
     }
 
-    const fn has(self, pack: Pack) -> bool {
-        self.bits & Self::singleton(pack).bits != 0
+    pub fn contains(&self, pack: PackId) -> bool {
+        self.packs.binary_search(&pack).is_ok()
     }
 
-    pub(super) const fn is_empty(self) -> bool {
-        self.bits == 0
+    pub fn iter(&self) -> impl Iterator<Item = PackId> + '_ {
+        self.packs.iter().copied()
     }
 
-    pub(super) const fn has_unknown(self) -> bool {
-        self.unknown
+    pub fn len(&self) -> usize {
+        self.packs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.packs.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+enum RepertoireInner {
+    Unrestricted,
+    Packs(PackSet),
+}
+
+/// Explicit repertoire mode for a policy.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Repertoire(RepertoireInner);
+
+impl Repertoire {
+    pub const fn unrestricted() -> Self {
+        Self(RepertoireInner::Unrestricted)
+    }
+
+    pub const fn packs(packs: PackSet) -> Self {
+        Self(RepertoireInner::Packs(packs))
+    }
+
+    pub const fn is_unrestricted(&self) -> bool {
+        matches!(self.0, RepertoireInner::Unrestricted)
+    }
+
+    /// Return the selected packs, or `None` when the repertoire is unrestricted.
+    pub fn pack_set(&self) -> Option<&PackSet> {
+        match &self.0 {
+            RepertoireInner::Unrestricted => None,
+            RepertoireInner::Packs(packs) => Some(packs),
+        }
+    }
+}
+
+impl From<PackSet> for Repertoire {
+    fn from(packs: PackSet) -> Self {
+        Self::packs(packs)
     }
 }
 
@@ -190,12 +394,12 @@ fn cjk_on_right(
 }
 
 pub(super) fn matches(
-    packs: PackSet,
+    packs: &PackSet,
     text: &str,
     work: &mut Work,
     mut emit: impl FnMut(Option<Range<usize>>, Kind, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let cjk = packs.has(Pack::CjkLimited);
+    let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;
     let mut chars = text.char_indices();
     let mut next = work.next_char_index(&mut chars)?;
@@ -203,7 +407,11 @@ pub(super) fn matches(
         let detached = is_mark(scalar);
         let space = cjk && scalar == IDEOGRAPHIC_SPACE;
         let hangul_lead = cjk && normalization::modern_hangul_lead(scalar);
-        if !detached && !space && !hangul_lead && !packs.iter().any(|pack| pack.contains(scalar)) {
+        if !detached
+            && !space
+            && !hangul_lead
+            && !packs.iter().any(|id| id.as_pack().contains(scalar))
+        {
             emit(
                 Some(start..start + scalar.len_utf8()),
                 Kind::OutsideRepertoire { scalar },
@@ -264,12 +472,13 @@ pub(super) fn matches(
                 accepted = false;
                 current_cjk = false;
                 invalid = true;
-                for pack in packs.iter() {
+                for id in packs.iter() {
+                    let pack = id.as_pack();
                     if let Some(spelling) = pack.marked_prefix(prefix) {
                         invalid = false;
                         if spelling == prefix {
                             accepted = true;
-                            current_cjk |= pack == Pack::CjkLimited;
+                            current_cjk |= id == PackId::CJK_LIMITED_V1;
                         }
                     }
                 }
@@ -287,4 +496,21 @@ pub(super) fn matches(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pack_set_storage_is_not_capped_at_32_entries() {
+        let mut packs = PackSet {
+            packs: Cow::Owned(vec![PackId::LATIN_V1; 40]),
+        };
+        assert_eq!(packs.len(), 40);
+        packs.insert(PackId::CJK_LIMITED_V1);
+        assert_eq!(packs.len(), 41);
+        assert!(packs.contains(PackId::CJK_LIMITED_V1));
+        assert!(packs.contains(PackId::LATIN_V1));
+    }
 }

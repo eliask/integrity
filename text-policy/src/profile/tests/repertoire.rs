@@ -294,11 +294,11 @@ fn hangul_partial(syllable: char) -> String {
     partial
 }
 
-pub(super) fn matches(packs: PackSet, input: &str) -> Vec<(Range<usize>, Kind)> {
+pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Kind)> {
     let mut findings = Vec::new();
     let indexes: Vec<_> = packs
         .iter()
-        .map(|pack| PACKS.iter().position(|&p| p == pack).unwrap())
+        .map(|pack| PACKS.iter().position(|&p| p.as_pack_id() == pack).unwrap())
         .collect();
     let has_cjk = indexes.contains(&3);
     let hangul_end = |start: usize, input: &str| {
@@ -422,9 +422,9 @@ fn canonical_spellings_require_admitted_source_scalars() {
         (Pack::Latin, "â\u{0323}", "ậ"),
         (Pack::Latin, "Å\u{0301}", "Ǻ"),
     ] {
-        assert!(matches(pack.into(), input).is_empty(), "{input:?}");
+        assert!(matches(&pack.into(), input).is_empty(), "{input:?}");
         let result = Profile::builder()
-            .allow(pack)
+            .repertoire(Repertoire::packs(pack.into()))
             .repair(Rule::NonNfc)
             .build()
             .unwrap()
@@ -472,10 +472,10 @@ fn canonical_spellings_require_admitted_source_scalars() {
     .chain(PACKS.map(|pack| (pack, ";", Kind::OutsideRepertoire { scalar: '\u{037e}' })))
     {
         let nfd = REFERENCE.nfd(input.chars());
-        assert!(matches(pack.into(), &nfd).is_empty(), "{pack:?}: {nfd:?}");
-        assert_eq!(matches(pack.into(), input), [(0..input.len(), kind)]);
+        assert!(matches(&pack.into(), &nfd).is_empty(), "{pack:?}: {nfd:?}");
+        assert_eq!(matches(&pack.into(), input), [(0..input.len(), kind)]);
         let result = Profile::builder()
-            .allow(pack)
+            .repertoire(Repertoire::packs(pack.into()))
             .repair(Rule::NonNfc)
             .build()
             .unwrap()
@@ -612,16 +612,16 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
 fn ideographic_space_context_agrees_for_every_admitted_scalar() {
     for (i, pack) in PACKS.into_iter().enumerate() {
         // Enable the contextual rule even when the neighbour comes from another pack.
-        let packs = PackSet::from(pack).union(Pack::CjkLimited.into());
+        let packs = PackSet::from(pack).union(&Pack::CjkLimited.into());
         let scalars = (0..=0x10FFFF)
             .filter_map(char::from_u32)
             .filter(|&ch| REFERENCE.members[i][ch as usize]);
         for ch in scalars {
             for input in [format!("{ch}\u{3000}!"), format!("!\u{3000}{ch}")] {
-                let expected = matches(packs, &input);
+                let expected = matches(&packs, &input);
                 let mut actual = Vec::new();
                 super::super::repertoire::matches(
-                    packs,
+                    &packs,
                     &input,
                     &mut Work::new(usize::MAX),
                     |span, kind, _| {
@@ -707,7 +707,7 @@ fn generated_spellings_agree_with_pinned_inputs() {
             "{pack:?}"
         );
         let profile = Profile::builder()
-            .allow(pack)
+            .repertoire(Repertoire::packs(pack.into()))
             .repair(Rule::NonNfc)
             .build()
             .unwrap();

@@ -87,24 +87,26 @@ fn dump_profile_accounting() {
         profiles.push((alias.to_owned(), Profile::named(preset.id).unwrap()));
     }
     let packs = [
-        Pack::Latin,
-        Pack::GreekLimited,
-        Pack::CyrillicLimited,
-        Pack::CjkLimited,
+        PackId::LATIN_V1,
+        PackId::GREEK_LIMITED_V1,
+        PackId::CYRILLIC_LIMITED_V1,
+        PackId::CJK_LIMITED_V1,
     ];
     for field in ["prose@1", "label@1"] {
         for mask in 1..1 << packs.len() {
-            let selected = packs
+            let selected = PackSet::new(
+                packs
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| mask & (1 << i) != 0)
+                    .map(|(_, &pack)| pack),
+            )
+            .unwrap();
+            let ids = selected
                 .iter()
-                .enumerate()
-                .fold(PackSet::default(), |set, (i, &pack)| {
-                    if mask & (1 << i) == 0 {
-                        set
-                    } else {
-                        set.union(pack.into())
-                    }
-                });
-            let ids = selected.iter().map(Pack::id).collect::<Vec<_>>().join("+");
+                .map(|pack| pack.as_str())
+                .collect::<Vec<_>>()
+                .join("+");
             profiles.push((
                 format!("{field}/{ids}"),
                 Profile::field(field, selected).unwrap(),
@@ -114,7 +116,7 @@ fn dump_profile_accounting() {
     for rule in Rule::ALL {
         let builder = Profile::builder();
         let builder = if rule == Rule::Repertoire {
-            builder.allow(PackSet::MULTILINGUAL_LIMITED)
+            builder.repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
         } else {
             builder.reject(rule)
         };
@@ -131,7 +133,7 @@ fn dump_profile_accounting() {
         (
             "reject/all".into(),
             Profile::builder()
-                .allow(PackSet::MULTILINGUAL_LIMITED)
+                .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
                 .reject(&Rule::ALL)
                 .build()
                 .unwrap(),
@@ -411,7 +413,7 @@ fn dump_profile_accounting() {
         let profile = if rule == Rule::Emoji {
             Profile::builder().repair(rule)
         } else {
-            Profile::builder().allow(Pack::Latin)
+            Profile::builder().repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
         }
         .build()
         .unwrap();

@@ -3,8 +3,8 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::{
-    Budget, Completeness, Counts, DecompositionTag, Error, Kind, Resource, Rule, Scan, SourceText,
-    UNICODE_VERSION, UnknownId, Utf8, Work, append, grapheme, push, scan,
+    Budget, Completeness, Counts, DecompositionTag, Error, Kind, Resource, Rule, RuleId, Scan,
+    SourceText, UNICODE_VERSION, UnknownId, Utf8, Work, append, grapheme, push, scan,
 };
 
 mod destinations;
@@ -13,7 +13,7 @@ mod rewrite;
 mod x;
 
 use destinations::{Definition, Destination};
-pub use repertoire::{Pack, PackSet};
+pub use repertoire::{Pack, PackId, PackSet, Repertoire};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -614,18 +614,30 @@ impl Action {
 /// A borrowed rule bundle can be passed directly to `ProfileBuilder::reject`.
 pub type RuleSet = [Rule];
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Rules(u32);
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Rules([bool; Rule::ALL.len()]);
 
 impl From<Rule> for Rules {
     fn from(rule: Rule) -> Self {
-        Self(Self::bit(rule))
+        let mut rules = Self::default();
+        rules.set(rule);
+        rules
+    }
+}
+
+impl From<RuleId> for Rules {
+    fn from(rule: RuleId) -> Self {
+        Self::from(rule.as_rule())
     }
 }
 
 impl From<&RuleSet> for Rules {
     fn from(rules: &RuleSet) -> Self {
-        Self(rules.iter().fold(0, |bits, &rule| bits | Self::bit(rule)))
+        let mut set = Self::default();
+        for &rule in rules {
+            set.set(rule);
+        }
+        set
     }
 }
 
@@ -635,23 +647,125 @@ impl<const N: usize> From<&[Rule; N]> for Rules {
     }
 }
 
+impl From<&[RuleId]> for Rules {
+    fn from(rules: &[RuleId]) -> Self {
+        let mut set = Self::default();
+        for &rule in rules {
+            set.set(rule.as_rule());
+        }
+        set
+    }
+}
+
+impl<const N: usize> From<&[RuleId; N]> for Rules {
+    fn from(rules: &[RuleId; N]) -> Self {
+        Self::from(rules.as_slice())
+    }
+}
+
 impl Rules {
-    const fn bit(rule: Rule) -> u32 {
-        1 << (rule as u16)
+    const fn slot(rule: Rule) -> usize {
+        match rule {
+            Rule::TagPayloads => 0,
+            Rule::Emoji => 1,
+            Rule::BidiControls => 2,
+            Rule::Invisibles => 3,
+            Rule::Controls => 4,
+            Rule::ControlsExceptTabLf => 5,
+            Rule::StyledAlphanumerics => 6,
+            Rule::PrivateUse => 7,
+            Rule::Unassigned => 8,
+            Rule::NonNfc => 9,
+            Rule::Cr => 10,
+            Rule::LineBreaks => 11,
+            Rule::PasteDebris => 12,
+            Rule::SpaceVariants => 13,
+            Rule::HyphenVariants => 14,
+            Rule::LineEndWhitespace => 15,
+            Rule::OuterWhitespace => 16,
+            Rule::RepeatedSpaces => 17,
+            Rule::Repertoire => 18,
+            Rule::MixedScriptWords => 19,
+        }
     }
 
     pub(super) const fn has(self, rule: Rule) -> bool {
-        self.0 & Self::bit(rule) != 0
+        let index = Self::slot(rule);
+        let mut cursor = self.0.as_slice();
+        let mut at = 0usize;
+        while let [head, tail @ ..] = cursor {
+            if at == index {
+                return *head;
+            }
+            cursor = tail;
+            at += 1;
+        }
+        false
     }
 
-    fn set(&mut self, rule: Rule) {
-        self.0 |= Self::bit(rule);
+    const fn set(&mut self, rule: Rule) {
+        let index = Self::slot(rule);
+        let mut cursor: &mut [bool] = &mut self.0;
+        let mut at = 0usize;
+        while let [head, tail @ ..] = cursor {
+            if at == index {
+                *head = true;
+                return;
+            }
+            cursor = tail;
+            at += 1;
+        }
+    }
+
+    pub(super) const fn union(mut self, other: Self) -> Self {
+        let mut dst: &mut [bool] = &mut self.0;
+        let mut src: &[bool] = &other.0;
+        while let ([d, dst_tail @ ..], [s, src_tail @ ..]) = (dst, src) {
+            *d |= *s;
+            dst = dst_tail;
+            src = src_tail;
+        }
+        self
+    }
+
+    pub(super) const fn intersects(self, other: Self) -> bool {
+        let mut left: &[bool] = &self.0;
+        let mut right: &[bool] = &other.0;
+        while let ([l, left_tail @ ..], [r, right_tail @ ..]) = (left, right) {
+            if *l && *r {
+                return true;
+            }
+            left = left_tail;
+            right = right_tail;
+        }
+        false
+    }
+
+    pub(super) const fn is_empty(self) -> bool {
+        let mut cursor: &[bool] = &self.0;
+        while let [head, tail @ ..] = cursor {
+            if *head {
+                return false;
+            }
+            cursor = tail;
+        }
+        true
     }
 
     fn iter(self) -> impl Iterator<Item = Rule> {
         Rule::ALL.into_iter().filter(move |&rule| self.has(rule))
     }
 }
+
+const _: () = {
+    let mut index = 0usize;
+    let mut cursor = Rule::ALL.as_slice();
+    while let [rule, rest @ ..] = cursor {
+        assert!(Rules::slot(*rule) == index);
+        index += 1;
+        cursor = rest;
+    }
+};
 
 const REPAIR_ORDER: [Rule; 8] = [
     Rule::Cr,
@@ -668,7 +782,8 @@ const REPAIR_ORDER: [Rule; 8] = [
 pub struct ProfileBuilder {
     rejects: Rules,
     repairs: Rules,
-    packs: PackSet,
+    repertoire: Option<Repertoire>,
+    conflicting_repertoire: bool,
     limits: [Option<usize>; 4],
     duplicate_limits: u8,
     preset: Option<Result<&'static Definition, UnknownId>>,
@@ -681,6 +796,7 @@ pub enum BuildError {
     NoRepair(Rule),
     DuplicateLimit(Unit),
     EmptyPacks,
+    ConflictingRepertoire,
     UnknownPack,
     UnknownId,
 }
@@ -694,6 +810,7 @@ impl fmt::Display for BuildError {
             Self::NoRepair(rule) => write!(out, "{} has no repair", rule.id()),
             Self::DuplicateLimit(unit) => write!(out, "repeated {} limit", unit.id()),
             Self::EmptyPacks => out.write_str("select at least one repertoire pack"),
+            Self::ConflictingRepertoire => out.write_str("conflicting repertoire selection"),
             Self::UnknownPack => out.write_str("unknown repertoire pack ID"),
             Self::UnknownId => out.write_str("expected a single known profile ID"),
         }
@@ -705,7 +822,7 @@ impl std::error::Error for BuildError {}
 #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
 impl ProfileBuilder {
     pub fn reject(mut self, rules: impl Into<Rules>) -> Self {
-        self.rejects.0 |= rules.into().0;
+        self.rejects = self.rejects.union(rules.into());
         self
     }
 
@@ -714,10 +831,33 @@ impl ProfileBuilder {
         self
     }
 
+    /// Configure the explicit repertoire for this policy.
+    pub fn repertoire(mut self, repertoire: Repertoire) -> Self {
+        if self.repertoire.is_some() {
+            self.conflicting_repertoire = true;
+        } else {
+            if !repertoire.is_unrestricted() {
+                self.rejects.set(Rule::Repertoire);
+            }
+            self.repertoire = Some(repertoire);
+        }
+        self
+    }
+
     /// Reject text outside the union of the selected packs.
     pub fn allow(mut self, packs: impl Into<PackSet>) -> Self {
+        let packs = packs.into();
         self.rejects.set(Rule::Repertoire);
-        self.packs = self.packs.union(packs.into());
+        match &mut self.repertoire {
+            None => self.repertoire = Some(Repertoire::packs(packs)),
+            Some(existing) => {
+                if let Some(current) = existing.pack_set() {
+                    *existing = Repertoire::packs(current.union(&packs));
+                } else {
+                    self.conflicting_repertoire = true;
+                }
+            }
+        }
         self
     }
 
@@ -765,12 +905,22 @@ impl ProfileBuilder {
                 return Err(BuildError::ConflictingActions(rule));
             }
         }
-        if self.packs.has_unknown() {
-            return Err(BuildError::UnknownPack);
+        if self.conflicting_repertoire {
+            return Err(BuildError::ConflictingRepertoire);
         }
-        if self.rejects.has(Rule::Repertoire) && self.packs.is_empty() {
-            return Err(BuildError::EmptyPacks);
+        if self.rejects.has(Rule::Repertoire) {
+            match &self.repertoire {
+                None => return Err(BuildError::EmptyPacks),
+                Some(rep) if rep.is_unrestricted() => {
+                    return Err(BuildError::ConflictingRepertoire);
+                }
+                Some(_) => {}
+            }
         }
+        let repertoire = self
+            .repertoire
+            .clone()
+            .unwrap_or_else(Repertoire::unrestricted);
         let mut limits = self.limits;
         for unit in Unit::ALL {
             if self.duplicate_limits & (1 << unit as u8) != 0 {
@@ -784,6 +934,7 @@ impl ProfileBuilder {
 
         Ok(Profile {
             repairs,
+            repertoire,
             limits,
             preset,
             field: None,
@@ -802,6 +953,7 @@ enum FieldProfile {
 #[derive(Clone, Debug)]
 pub struct Profile {
     repairs: Rules,
+    repertoire: Repertoire,
     limits: [Option<usize>; 4],
     preset: Option<&'static Definition>,
     field: Option<FieldProfile>,
@@ -826,7 +978,7 @@ impl Profile {
             _ => return Err(BuildError::UnknownId),
         };
         let builder = Self::builder()
-            .allow(packs)
+            .repertoire(Repertoire::packs(packs.into()))
             .reject(&[
                 Rule::BidiControls,
                 Rule::Invisibles,
@@ -882,8 +1034,15 @@ impl Profile {
         })
     }
 
-    pub fn packs(&self) -> impl Iterator<Item = &'static str> {
-        self.builder.packs.iter().map(Pack::id)
+    pub fn repertoire(&self) -> &Repertoire {
+        &self.repertoire
+    }
+
+    pub fn packs(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.repertoire
+            .pack_set()
+            .into_iter()
+            .flat_map(|packs| packs.iter().map(|pack| pack.as_str()))
     }
 
     pub const fn field_id(&self) -> Option<&'static str> {
@@ -996,7 +1155,10 @@ impl Profile {
         ]);
         let mut findings = scan::Findings::new(
             budget.findings,
-            (self.builder.rejects.0 | self.repairs.0) & whitespace_rules.0 != 0,
+            self.builder
+                .rejects
+                .union(self.repairs)
+                .intersects(whitespace_rules),
         );
         let mut meter = Meter::new(self.limits);
         let source = budget
@@ -1349,7 +1511,7 @@ impl Profile {
                 let matched = check_candidate(
                     self.builder.rejects,
                     self.repairs,
-                    self.builder.packs,
+                    self.repertoire.pack_set(),
                     candidate,
                     &maps,
                     findings,
@@ -1405,7 +1567,7 @@ impl Profile {
         check_candidate(
             selected,
             self.repairs,
-            self.builder.packs,
+            self.repertoire.pack_set(),
             candidate,
             &maps,
             findings,
@@ -1413,7 +1575,11 @@ impl Profile {
             work,
         )?;
         let body = finish_repair(original, output, &maps, &mut temporary);
-        Ok((body, maps, self.builder.rejects.0 | self.repairs.0 != 0))
+        Ok((
+            body,
+            maps,
+            !self.builder.rejects.is_empty() || !self.repairs.is_empty(),
+        ))
     }
 }
 
@@ -1436,7 +1602,7 @@ fn finish_repair<'a>(
 fn check_candidate(
     selected: Rules,
     repairs: Rules,
-    packs: PackSet,
+    packs: Option<&PackSet>,
     candidate: &str,
     maps: &RepairMaps,
     findings: &mut scan::Findings,
@@ -1479,6 +1645,7 @@ fn check_candidate(
             };
         if rule == Rule::Repertoire {
             let mut emit = emit;
+            let packs = packs.ok_or(Error::Internal)?;
             repertoire::matches(packs, candidate, work, |span, kind, work| {
                 emit(span, kind, Some(rule), work)
             })?;
@@ -2125,7 +2292,7 @@ mod tests {
             {
                 let mut selected = builder.clone().reject(extra);
                 if selected.rejects.has(Rule::Repertoire) {
-                    selected = selected.allow(Pack::Latin);
+                    selected = selected.repertoire(Repertoire::packs(PackId::LATIN_V1.into()));
                 }
                 let optimized = selected.clone().build().unwrap();
                 let mut guard = selected.clone();
@@ -2212,7 +2379,9 @@ mod tests {
             let mut builder = Profile::builder();
             for rule in Rule::ALL.into_iter().filter(|&rule| rule != Rule::NonNfc) {
                 builder = match next(5) {
-                    0 if rule == Rule::Repertoire => builder.allow(Pack::Latin),
+                    0 if rule == Rule::Repertoire => {
+                        builder.repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+                    }
                     0 => builder.reject(rule),
                     1 | 2 if rule.repairable() => builder.repair(rule),
                     _ => builder,
@@ -2330,7 +2499,7 @@ mod tests {
             check_candidate(
                 selected,
                 selected,
-                PackSet::default(),
+                None,
                 "a😀",
                 &Default::default(),
                 &mut findings,
@@ -2383,6 +2552,20 @@ mod tests {
     #[test]
     fn cr_repair_runs_out_of_work_before_consuming_lf() {
         assert_repair_exhausts_work(Rule::ControlsExceptTabLf, Rule::Cr, "\r\n", 3);
+    }
+
+    #[test]
+    fn rules_storage_tracks_every_rule_without_u32_cap() {
+        let mut all = Rules::default();
+        assert!(all.is_empty());
+        assert_eq!(all.0.len(), Rule::ALL.len());
+        for &rule in &Rule::ALL {
+            assert!(!all.has(rule));
+            all.set(rule);
+            assert!(all.has(rule));
+        }
+        assert!(!all.is_empty());
+        assert_eq!(all.iter().collect::<Vec<_>>(), Rule::ALL);
     }
 }
 
