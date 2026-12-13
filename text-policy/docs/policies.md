@@ -53,19 +53,19 @@ TAB is outside the shared set because HTML collapses it like a space. CR is outs
 | Ordinals `ª º` | Keep the letters used in conventional ordinal abbreviations. |
 | Ordinary compatibility letters such as Dutch `Ĳ` | Preserve orthographic letters with established uses. |
 
-All packs exclude default ignorables, letters that change under NFC, and letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`, with the Latin ordinal exceptions above. Hawaiian ʻokina (U+02BB, Script=Common) is a known gap in `latin@1`. [UnicodeData.txt](../tools/ucd-18.0.0/UnicodeData.txt) · [Scripts.txt](../tools/ucd-18.0.0/Scripts.txt) · [DerivedCoreProperties.txt](../tools/ucd-18.0.0/DerivedCoreProperties.txt) · [DerivedNormalizationProps.txt](../tools/ucd-18.0.0/DerivedNormalizationProps.txt)
+All packs exclude default ignorables, letters that change under NFC, and letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`, with the Latin ordinal exceptions above. Hawaiian ʻokina (U+02BB, Script=Common) is a known gap in `latin@1`. [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Scripts.txt](../../bounded-unicode/tools/ucd-18.0.0/Scripts.txt) · [DerivedCoreProperties.txt](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt) · [DerivedNormalizationProps.txt](../../bounded-unicode/tools/ucd-18.0.0/DerivedNormalizationProps.txt)
 
 `greek-limited@1` covers Greek, `cyrillic-limited@1` covers Cyrillic, and `cjk-limited@1` covers Han, Hiragana, Katakana and Hangul. Each selects letters (`L*`) by primary script, or by `Script_Extensions` for Common and Inherited letters. Bopomofo is reserved for a later pack revision.
 
-The default for limited packs requires UTS #39 `Identifier_Status=Allowed` along with the exclusions above. This admits `々` in `佐々木` and `〆` in `〆切`. It excludes obsolete letters such as polytonic Greek `ἀ` and forms classified as `Not_NFKC` such as Greek `ϐ`, kana digraph `ゟ` and archaic Hangul `ㅥ`. [UTS #39 18.0.0 identifier profile](https://www.unicode.org/reports/tr39/tr39-34.html#General_Security_Profile) · [IdentifierStatus.txt](../tools/ucd-18.0.0/IdentifierStatus.txt)
+The default for limited packs requires UTS #39 `Identifier_Status=Allowed` along with the exclusions above. This admits `々` in `佐々木` and `〆` in `〆切`. It excludes obsolete letters such as polytonic Greek `ἀ` and forms classified as `Not_NFKC` such as Greek `ϐ`, kana digraph `ゟ` and archaic Hangul `ㅥ`. [UTS #39 18.0.0 identifier profile](https://www.unicode.org/reports/tr39/tr39-34.html#General_Security_Profile) · [IdentifierStatus.txt](../../bounded-unicode/tools/ucd-18.0.0/IdentifierStatus.txt)
 
-For Han-script characters outside the unified ideographs, `cjk-limited@1` also admits letter numbers (`Nl`) marked `Allowed`, subject to the same exclusions. In the pinned data, this admits only `〇` (U+3007), as in `二〇二六年`. All 12 Hangzhou numerals are `Restricted`. [UnicodeData.txt](../tools/ucd-18.0.0/UnicodeData.txt) · [IdentifierStatus.txt](../tools/ucd-18.0.0/IdentifierStatus.txt)
+For Han-script characters outside the unified ideographs, `cjk-limited@1` also admits letter numbers (`Nl`) marked `Allowed`, subject to the same exclusions. In the pinned data, this admits only `〇` (U+3007), as in `二〇二六年`. All 12 Hangzhou numerals are `Restricted`. [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [IdentifierStatus.txt](../../bounded-unicode/tools/ucd-18.0.0/IdentifierStatus.txt)
 
-For unified ideographs, `cjk-limited@1` admits letters marked `Allowed` or listed in `kUnihanCore2020` or `kJIS0213`, subject to the same exclusions. Core 2020 covers common-use ideographs such as `㶲` in `㶲分析` and `𠮟` in `𠮟る`. The JIS X 0213 mapping adds characters such as `﨑` in `山﨑`. Unicode classifies U+FA11 as unified and it has no canonical decomposition. The NFC rule excludes compatibility ideographs whose canonical decomposition is a single unified ideograph. [Unicode 18.0.0 Han repertoire](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-18/) · [PropList.txt](../tools/ucd-18.0.0/PropList.txt) · [Unihan_DictionaryLikeData.txt](../tools/ucd-18.0.0/Unihan_DictionaryLikeData.txt) · [Unihan_OtherMappings.txt](../tools/ucd-18.0.0/Unihan_OtherMappings.txt)
+For unified ideographs, `cjk-limited@1` admits letters marked `Allowed` or listed in `kUnihanCore2020` or `kJIS0213`, subject to the same exclusions. Core 2020 covers common-use ideographs such as `㶲` in `㶲分析` and `𠮟` in `𠮟る`. The JIS X 0213 mapping adds characters such as `﨑` in `山﨑`. Unicode classifies U+FA11 as unified and it has no canonical decomposition. The NFC rule excludes compatibility ideographs whose canonical decomposition is a single unified ideograph. [Unicode 18.0.0 Han repertoire](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-18/) · [PropList.txt](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Unihan_DictionaryLikeData.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_DictionaryLikeData.txt) · [Unihan_OtherMappings.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_OtherMappings.txt)
 
 `𠮷` (U+20BB7), as in `𠮷田`, is a known gap. It falls outside all three sources above. It is in Japan's family-register repertoire as Moji Joho glyph MJ032129, which a later names pack could cover. [MJ032129 family-register entry](https://moji.or.jp/mojikibansearch/info?MJ%E6%96%87%E5%AD%97%E5%9B%B3%E5%BD%A2%E5%90%8D=MJ032129)
 
-The limited packs also admit these letters required by modern orthographies, together with their NFD spellings. [Pinned Unicode categories and decompositions](../tools/ucd-18.0.0/UnicodeData.txt)
+The limited packs also admit these letters required by modern orthographies, together with their NFD spellings. [Pinned Unicode categories and decompositions](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
 - Bulgarian `ѝ` and `Ѝ` (U+045D and U+040D, NFD `и\u{0300}` and `И\u{0300}`). The grave accent distinguishes the pronoun `ѝ` “her” from the conjunction `и` “and”. [Institute for Bulgarian Language](https://ibl.bas.bg/pishi_pravilno/bukva-i-s-udarenie-v-balgarskiya-ezik/)
 - Macedonian `ѐ` and `Ѐ` (U+0450 and U+0400, NFD `е\u{0300}` and `Е\u{0300}`). The grave accent distinguishes forms such as `сѐ` “everything” and `се` “oneself”. [Macedonian orthography, 2nd edition, §325](https://pravopis.mk/sites/default/files/Pravopis-2017.PDF)
@@ -76,7 +76,7 @@ The limited packs also admit these letters required by modern orthographies, tog
 
 In every pack, a grapheme spelling of a letter must have the same canonical decomposition (NFD) as an admitted letter in that pack. Each source scalar must also be admitted by the same pack. Admitted scalars are the pack's letters, listed punctuation and shared characters, and combining marks that occur in the NFD of its letters. This allows reordered marks such as `α\u{0345}\u{0301}` and partial compositions such as `ϊ\u{0301}`. NFC yields `ᾴ` and `ΐ` respectively. The OHM, ANGSTROM and KELVIN signs (U+2126, U+212B and U+212A) and GREEK QUESTION MARK (U+037E) are outside the admitted scalars.
 
-The combining marks U+0340, U+0341 and U+0343 have canonical singleton decompositions. U+0344 decomposes canonically to U+0308 followed by U+0301. All four are outside the admitted scalars and never occur in NFC text. [UnicodeData.txt](../tools/ucd-18.0.0/UnicodeData.txt) · [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
+The combining marks U+0340, U+0341 and U+0343 have canonical singleton decompositions. U+0344 decomposes canonically to U+0308 followed by U+0301. All four are outside the admitted scalars and never occur in NFC text. [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
 Hangul admits the conjoining jamo that spell an admitted syllable, including a partially composed syllable followed by its trailing-consonant jamo. An invalid stack is reported over the base and its entire mark run. A detached run is refused at the first mark and reported over the marks when the full range is available. An outside scalar is reported at its own byte range.
 
@@ -177,7 +177,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `repertoire@1` | Scalars and combining sequences outside the selected pack union | | [Writing-system packs](#writing-system-packs) |
 | `mixed-script-words@1` | Letter and mark runs with incompatible scripts | | [Mixed-script words](#mixed-script-words) |
 
-A change to accepted spellings, finding boundaries or repaired output requires a new rule ID. [Unicode input digests](../tools/ucd-18.0.0/SHA256SUMS)
+A change to accepted spellings, finding boundaries or repaired output requires a new rule ID. [Unicode input digests](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 
 ## Hidden tag payloads
 
@@ -190,9 +190,9 @@ The language and cancellation markers themselves pass. So do controls that affec
 
 ## Emoji matching and removal
 
-`emoji@1` matches the Unicode repertoire recommended for general interchange (RGI), valid flag tag sequences, registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../tools/ucd-18.0.0/emoji-test.txt)
+`emoji@1` matches the Unicode repertoire recommended for general interchange (RGI), valid flag tag sequences, registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt)
 
-Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
+Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
 Repairing `emoji@1` deletes a cluster only if one match covers it in full. An attached combining mark can leave a partial match and cause `SplitsGrapheme`. [`matches` in emoji.rs](../src/emoji.rs)
 
@@ -204,7 +204,7 @@ Repairing `emoji@1` deletes a cluster only if one match covers it in full. An at
 
 `hyphen-variants@1` folds each U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN to `-`. Enable it when the field accepts ASCII hyphens and can give up the non-breaking behavior of U+2011, as in some pasted phone numbers.
 
-Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085, U+2028 and U+2029. It includes tabs and U+3000 IDEOGRAPHIC SPACE. [Unicode 18.0.0 `White_Space`](../tools/ucd-18.0.0/PropList.txt)
+Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085, U+2028 and U+2029. It includes tabs and U+3000 IDEOGRAPHIC SPACE. [Unicode 18.0.0 `White_Space`](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt)
 
 `line-end-whitespace@1` matches each horizontal whitespace run immediately before a hard line break or at the end of the field. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark prose, two or more trailing spaces can create a hard line break. Reject `line-end-whitespace@1` for Markdown fields so the author can decide how to preserve the break. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks)
 
@@ -220,33 +220,33 @@ A few-bit bound on hidden choices requires field limits and a profile that rules
 
 ## Bidirectional controls
 
-`bidi-controls@1` refuses each Unicode `Bidi_Control`, including directional marks, embeddings, overrides and isolates. Arabic and Hebrew letters pass. A renderer can supply isolation around the field. [Unicode property list](../tools/ucd-18.0.0/PropList.txt) · [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters)
+`bidi-controls@1` refuses each Unicode `Bidi_Control`, including directional marks, embeddings, overrides and isolates. Arabic and Hebrew letters pass. A renderer can supply isolation around the field. [Unicode property list](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters)
 
 ## Invisibles and format characters
 
-`invisibles@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, soft hyphen, byte-order marks and combining grapheme joiner. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../tools/ucd-18.0.0/DerivedCoreProperties.txt)
+`invisibles@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, soft hyphen, byte-order marks and combining grapheme joiner. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
 
-- Listed Emoji 18 spellings, registered emoji variation pairs (including text presentation) and valid flag tag sequences must each cover the whole grapheme cluster to qualify. The check refuses bare selectors, unlisted emoji chains and legacy language tags. Each refused tag payload has one finding over its full run. [Emoji test data](../tools/ucd-18.0.0/emoji-test.txt) · [Variation pairs](../tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Flag criteria](#hidden-tag-payloads)
-- U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between a left- or dual-joining character and a right- or dual-joining character, skipping characters of joining type `Transparent`, such as Arabic vowel marks, on either side. For example, Persian `می\u{200C}خواهم` passes. [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../tools/ucd-18.0.0/DerivedJoiningType.txt)
+- Listed Emoji 18 spellings, registered emoji variation pairs (including text presentation) and valid flag tag sequences must each cover the whole grapheme cluster to qualify. The check refuses bare selectors, unlisted emoji chains and legacy language tags. Each refused tag payload has one finding over its full run. [Emoji test data](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt) · [Variation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Flag criteria](#hidden-tag-payloads)
+- U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between a left- or dual-joining character and a right- or dual-joining character, skipping characters of joining type `Transparent`, such as Arabic vowel marks, on either side. For example, Persian `می\u{200C}خواهم` passes. [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../../bounded-unicode/tools/ucd-18.0.0/DerivedJoiningType.txt)
 
 Reject `emoji@1` if the field also refuses emoji.
 
 ## Control characters
 
-`controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt)
+`controls@1` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf@1` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
 Use `cr@1` with `controls-except-tab-lf@1` to require LF line endings. Repairing `cr@1` converts CR and CRLF before the control rule checks the candidate.
 
 ## Styled alphanumerics
 
-`styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. Use this check for fields that can give up styled characters used in mathematics or phonetic text. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt)
+`styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. Use this check for fields that can give up styled characters used in mathematics or phonetic text. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
 ## Private-use and unassigned scalars
 
-`private-use@1` matches private-use scalars (`Co`). `unassigned@1` matches category `Cn`, including reserved noncharacters. Inspection names the two categories and identifies noncharacters separately. [Unicode character data](../tools/ucd-18.0.0/UnicodeData.txt) · [Noncharacter property](../tools/ucd-18.0.0/PropList.txt)
+`private-use@1` matches private-use scalars (`Co`). `unassigned@1` matches category `Cn`, including reserved noncharacters. Inspection names the two categories and identifies noncharacters separately. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Noncharacter property](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt)
 
 ## Normalization and lines
 
 NFC gives canonically equivalent spellings the same representation. A `non-nfc@1` finding covers the original segment whose NFC differs. Segments split before a scalar with combining class zero and `NFC_Quick_Check=Yes`. The repair performs canonical decomposition, ordering and composition, including Hangul. Reordering or composing marks can change which character precedes a joiner. The guard and the final check preserve the `invisibles@1` requirement on both spellings. [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
-`cr@1` reports a CR followed by an LF (CRLF) or a lone CR as one span. The repair replaces each with a single LF. `line-breaks@1` matches CRLF once and also matches LF, vertical tab, form feed, CR, NEXT LINE (U+0085), line separator and paragraph separator. Decide how to join lines in the caller. [Unicode line-break data](../tools/ucd-18.0.0/LineBreak.txt)
+`cr@1` reports a CR followed by an LF (CRLF) or a lone CR as one span. The repair replaces each with a single LF. `line-breaks@1` matches CRLF once and also matches LF, vertical tab, form feed, CR, NEXT LINE (U+0085), line separator and paragraph separator. Decide how to join lines in the caller. [Unicode line-break data](../../bounded-unicode/tools/ucd-18.0.0/LineBreak.txt)

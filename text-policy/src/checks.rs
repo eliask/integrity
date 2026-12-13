@@ -2,12 +2,39 @@ use std::ops::Range;
 
 use crate::{
     Class, Classes, Error, Kind, Rule, Work, emoji,
-    generated_properties::{JOINING_TYPE, LETTER_SCRIPTS, REPERTOIRE_MARKS, STYLED_COMPATIBILITY},
+    generated_properties::{STYLED_COMPATIBILITY, WORD_SCRIPT_GROUPS},
     grapheme,
     normalization::combining_class,
     profile::Rules,
     range_value,
 };
+use bounded_unicode::{JoiningType, is_mark, joining_type, letter_scripts};
+
+fn word_scripts(scalar: char) -> [u64; 3] {
+    let Some(scripts) = letter_scripts(scalar) else {
+        return [0; 3];
+    };
+    if scripts == [0; 3] {
+        return [u64::MAX; 3];
+    }
+    // Preserve the mask layout used by mixed-script-words@1.
+    let mut groups = 0;
+    for (i, group) in WORD_SCRIPT_GROUPS.iter().enumerate() {
+        if scripts
+            .iter()
+            .zip(group)
+            .any(|(script, group)| script & group != 0)
+        {
+            groups |= 1 << i;
+        }
+    }
+    let [low, middle, high] = scripts;
+    [
+        (low << 3) | groups,
+        (middle << 3) | (low >> 61),
+        (high << 3) | (middle >> 61),
+    ]
+}
 
 pub(super) fn mixed_script_words(
     text: &str,
@@ -20,8 +47,8 @@ pub(super) fn mixed_script_words(
     let mut start = None;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
-        let scripts = range_value(LETTER_SCRIPTS, scalar);
-        if scripts == [0; 3] && !range_value(REPERTOIRE_MARKS, scalar) {
+        let scripts = word_scripts(scalar);
+        if scripts == [0; 3] && !is_mark(scalar) {
             if let Some(start) = start.take()
                 && possible == [0; 3]
             {
@@ -115,23 +142,12 @@ pub(super) fn scalars(
     Ok(())
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum JoiningType {
-    #[default]
-    NonJoining,
-    JoinCausing,
-    Dual,
-    Left,
-    Right,
-    Transparent,
-}
-
 // The next ZWNJ ends the lookahead because its joining type is Non_Joining.
 // An open prefix can end before the first non-transparent character.
 fn joins_on_right(text: &str, closed: bool, work: &mut Work) -> Result<Option<bool>, Error> {
     let mut chars = text.char_indices();
     while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
-        let joining = range_value(JOINING_TYPE, scalar);
+        let joining = joining_type(scalar);
         if joining != JoiningType::Transparent {
             return Ok(Some(matches!(
                 joining,
@@ -159,7 +175,7 @@ pub(super) fn invisible(
             let end = at + scalar.len_utf8();
             let classes = Classes::of(scalar);
             let tag_payload = classes.contains(Class::TagPayload);
-            let joining = range_value(JOINING_TYPE, scalar);
+            let joining = joining_type(scalar);
             let joins_left = matches!(left, JoiningType::Left | JoiningType::Dual);
             let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
                 && previous.is_some_and(|c| combining_class(c) == 9);

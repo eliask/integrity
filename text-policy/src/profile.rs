@@ -1941,7 +1941,7 @@ mod tests {
         Ok(multi_field::before_nfc(builder, input, SourceText::Input)?.candidate)
     }
 
-    fn repair_inputs() -> Vec<String> {
+    pub(super) fn repair_inputs() -> Vec<String> {
         let pieces = [
             "a",
             "é",
@@ -2308,6 +2308,7 @@ mod tests {
     }
 
     mod multi_field;
+    mod normalization_conformance;
     mod repertoire;
 
     #[test]
@@ -2375,3 +2376,7 @@ mod tests {
         assert_repair_exhausts_work(Rule::ControlsExceptTabLf, Rule::Cr, "\r\n", 3);
     }
 }
+
+#[cfg(all(test, debug_assertions))]
+#[path = "profile/tests/differential.rs"]
+mod differential;

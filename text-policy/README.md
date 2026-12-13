@@ -32,7 +32,7 @@ Use `Profile::named("bluesky-post@2026-12")` or another dated preset for a publi
 
 ## Inspect a file
 
-Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the repository root. Add `--field prose@1 --allow latin@1` to check a prose draft. [Inspector guide](docs/inspector.md) · [Unicode data and regeneration](tools/README.md) · [Redistribution notices](src/normalization/LICENSES.md)
+Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the repository root. Add `--field prose@1 --allow latin@1` to check a prose draft. [Inspector guide](docs/inspector.md) · [Unicode data and regeneration](tools/README.md) · [Redistribution notices](../bounded-unicode/src/normalization/LICENSES.md)
 
 ## Prior art
 

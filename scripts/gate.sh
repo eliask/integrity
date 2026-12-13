@@ -55,7 +55,7 @@ if ! command -v sha256sum >/dev/null; then
     exit 1
 fi
 (
-    cd text-policy/tools/ucd-18.0.0
+    cd bounded-unicode/tools/ucd-18.0.0
     sha256sum --strict -c SHA256SUMS.sha256
     sha256sum --strict -c SHA256SUMS
 )
@@ -78,6 +78,7 @@ ignored_advisories=$(
 import json
 import subprocess
 import tomllib
+from pathlib import Path
 
 with open("supply-chain/config.toml", "rb") as file:
     if tomllib.load(file).get("exemptions"):
@@ -91,12 +92,23 @@ metadata = json.loads(subprocess.check_output([
     "--format-version", "1",
 ]))
 members = set(metadata["workspace_members"])
+root = Path(metadata["workspace_root"])
 for package in metadata["packages"]:
     if package["id"] not in members:
         continue
     for dependency in package["dependencies"]:
         name = dependency["name"]
         context = f"{package['name']}: {name}"
+        # text-policy delegates general Unicode processing to this workspace member.
+        if (
+            package["name"] == "text-policy"
+            and Path(package["manifest_path"]) == root / "text-policy/Cargo.toml"
+            and name == "bounded-unicode"
+            and dependency["kind"] is None
+            and dependency["source"] is None
+            and dependency.get("path") == str(root / "bounded-unicode")
+        ):
+            continue
         if dependency["kind"] != "dev":
             raise SystemExit(f"{context}: all direct dependencies must be test-only")
         if name not in allowed:
@@ -131,6 +143,9 @@ cargo fmt --all -- --check
 
 echo "== Clippy =="
 cargo clippy --workspace --locked --offline --all-targets --all-features -- -D warnings
+
+echo "== Compile preset conformance helpers =="
+"${run_python[@]}" text-policy/tools/conformance/check.py --build-only
 
 echo "== Tests (including byte-for-byte Unicode table regeneration) =="
 cargo test --workspace --locked --offline

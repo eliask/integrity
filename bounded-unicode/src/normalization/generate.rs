@@ -5,7 +5,7 @@
 //! See `text-policy/tools/README.md` for regeneration and `LICENSES.md` for notices.
 //!
 //! This standalone program writes to the output directory passed as its second
-//! argument. See `tools/README.md` for the regeneration commands.
+//! argument.
 //!
 //! Pass a UCD directory containing `UnicodeData.txt` and
 //! `DerivedNormalizationProps.txt`. The latter supplies

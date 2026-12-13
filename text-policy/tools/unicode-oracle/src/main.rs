@@ -6,31 +6,12 @@ use icu_properties::props::{
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 
-// The included file also declares tables this comparison does not use.
-#[allow(dead_code)]
-enum DecompositionTag {
-    Font,
-    Super,
-    Sub,
-    Circle,
-    Square,
-}
-
-#[allow(dead_code)]
-mod checks {
-    pub(super) enum JoiningType {
-        JoinCausing,
-        Dual,
-        Left,
-        Right,
-        Transparent,
-    }
-}
-
-#[allow(dead_code)]
-#[path = "../../../src/generated_properties.rs"]
-mod properties;
-use properties::*;
+use bounded_unicode::{
+    CLASS_BIDI_CONTROL, CLASS_CANCEL_TAG, CLASS_CC, CLASS_CF, CLASS_CN, CLASS_CO,
+    CLASS_DEFAULT_IGNORABLE_CODE_POINT, CLASS_JOIN_CONTROL, CLASS_LANGUAGE_TAG,
+    CLASS_NONCHARACTER_CODE_POINT, CLASS_TAG_PAYLOAD, CLASS_VARIATION_SELECTOR, CLASS_WHITE_SPACE,
+    scalar_classes,
+};
 
 fn main() {
     let categories = CodePointMapData::<GeneralCategory>::new();
@@ -52,17 +33,12 @@ fn main() {
     let mut count = 0;
     for scalar in '\0'..=char::MAX {
         let cp = u32::from(scalar);
-        let index = SCALAR_CLASSES.partition_point(|&(start, _, _)| start <= cp);
-        let actual = index
-            .checked_sub(1)
-            .and_then(|i| SCALAR_CLASSES.get(i))
-            .filter(|&&(_, end, _)| cp <= end)
-            .map_or(0, |&(_, _, flags)| flags);
+        let actual = scalar_classes(scalar);
         let mut expected = match categories.get(scalar) {
             GeneralCategory::Control => CLASS_CC,
             GeneralCategory::Format => CLASS_CF,
             GeneralCategory::PrivateUse => CLASS_CO,
-            GeneralCategory::Unassigned if !noncharacter.contains(scalar) => CLASS_CN,
+            GeneralCategory::Unassigned => CLASS_CN,
             _ => 0,
         };
         for (flag, set) in &binaries {

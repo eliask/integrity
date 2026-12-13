@@ -5,7 +5,10 @@ use super::*;
 
 macro_rules! ucd {
     ($name:literal) => {
-        include_str!(concat!("../../../tools/ucd-18.0.0/", $name))
+        include_str!(concat!(
+            "../../../../bounded-unicode/tools/ucd-18.0.0/",
+            $name
+        ))
     };
 }
 
@@ -494,7 +497,7 @@ fn canonical_spellings_require_admitted_source_scalars() {
 fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
     for scalar in (0..=0x10FFFF).filter_map(char::from_u32) {
         assert_eq!(
-            super::super::repertoire::is_mark(scalar),
+            bounded_unicode::is_mark(scalar),
             REFERENCE.marks[scalar as usize],
             "{scalar:?}"
         );

@@ -3,9 +3,14 @@
 version = 4
 
 [[package]]
+name = "bounded-unicode"
+version = "0.1.0"
+
+[[package]]
 name = "text-policy"
 version = "0.1.0"
 dependencies = [
+ "bounded-unicode",
  "unicode-normalization",
 ]
 

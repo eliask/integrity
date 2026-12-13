@@ -13,6 +13,9 @@ license = "MIT AND Unicode-3.0 AND Apache-2.0"
 [lints]
 workspace = true
 
+[dependencies]
+bounded-unicode = { path = "../bounded-unicode", version = "0.1.0" }
+
 [dev-dependencies]
 unicode-normalization = "=0.1.26"
 

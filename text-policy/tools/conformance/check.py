@@ -15,6 +15,7 @@ from urllib.request import urlopen
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 TARGET = ROOT / "target"
+X_VECTOR_TEST = ("cargo", "test", "--offline", "--locked", "-p", "text-policy", "--lib")
 RAW = "https://raw.githubusercontent.com"
 TWITTER = "twitter/twitter-text/65e7e00da383fb77f5ab7fe3c0dc26b724e14035"
 ATP = "bluesky-social/atproto-interop-tests/056e5741bb330757205d6b16db5266fffcae937b"
@@ -37,6 +38,14 @@ def command(*args, **kwargs):
 def verify(data, expected, label):
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError(f"{label}: unexpected SHA-256")
+
+
+def build_facets(scratch):
+    debug = TARGET / "debug"
+    exe = scratch / "facets"
+    command("rustc", "--edition=2024", HERE / "facets.rs", "-L", f"dependency={debug / 'deps'}",
+            "--extern", f"text_policy={debug / 'libtext_policy.rlib'}", "-o", exe)
+    return exe
 
 
 class Run:
@@ -104,8 +113,7 @@ def x(run):
     path.write_text("\n".join(lines) + "\n")
     env = os.environ | {"TEXT_POLICY_X_VECTORS": str(path)}
     report = subprocess.run(
-        ["cargo", "test", "--offline", "--locked", "-p", "text-policy", "--lib",
-         "twitter_text_url_vectors", "--", "--ignored", "--nocapture"],
+        [*X_VECTOR_TEST, "twitter_text_url_vectors", "--", "--ignored", "--nocapture"],
         cwd=ROOT, env=env, text=True, capture_output=True, check=False,
     )
     if report.returncode:
@@ -149,9 +157,7 @@ def bluesky(run):
             lines.append(text + "\t" + ",".join(":".join(pair) for pair in ranges))
     if len(lines) != 2 or any(line.endswith("\t") for line in lines):
         raise RuntimeError("Bluesky facet vectors did not resolve")
-    exe = run.scratch / "facets"
-    command("rustc", "--edition=2024", HERE / "facets.rs", "--extern",
-            f"text_policy={TARGET}/debug/libtext_policy.rlib", "-o", exe)
+    exe = build_facets(run.scratch)
     outcomes = command(exe, input="\n".join(lines) + "\n", text=True, stdout=subprocess.PIPE).stdout
     for i, outcome in enumerate(outcomes.splitlines(), 1):
         run.compare(f"SDK facet case {i}", outcome, "true")
@@ -403,15 +409,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     names = {check.__name__ for check in checks}
     parser.add_argument("site", nargs="*", help="one of " + ", ".join(sorted(names)))
-    selected = set(parser.parse_args().site)
+    parser.add_argument("--build-only", action="store_true", help="compile Rust helpers offline without comparing")
+    args = parser.parse_args()
+    selected = set(args.site) or names
     if unknown := selected - names:
         parser.error("unknown destination " + ", ".join(sorted(unknown)))
     TARGET.mkdir(exist_ok=True)
     env = os.environ | {"CARGO_TARGET_DIR": str(TARGET)}
     command("cargo", "build", "--locked", "--offline", "-p", "text-policy", "--lib", "--bin", "text-inspect", env=env)
+    if args.build_only:
+        if "bluesky" in selected:
+            with tempfile.TemporaryDirectory(prefix="preset-conformance.", dir=TARGET) as scratch:
+                build_facets(Path(scratch))
+        if "x" in selected:
+            # x-vectors.rs uses the crate's private URL extractor as a unit test.
+            command(*X_VECTOR_TEST, "--no-run", env=env)
+        return 0
     failed = False
     for check in checks:
-        if selected and check.__name__ not in selected:
+        if check.__name__ not in selected:
             continue
         with tempfile.TemporaryDirectory(prefix="preset-conformance.", dir=TARGET) as scratch:
             run = Run(Path(scratch))

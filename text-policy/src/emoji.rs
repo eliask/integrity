@@ -1,32 +1,36 @@
 use std::ops::Range;
 
-use crate::{Error, Work, generated_properties::*, grapheme};
+use bounded_unicode::emoji::{
+    SequenceFacts, continuation_facts, edge, facts, text_presentation_base,
+};
 
-fn edge(node: usize, scalar: char) -> Option<usize> {
-    let &(start, end, _) = EMOJI_NODES.get(node)?;
-    let edges = EMOJI_EDGES.get(start..end)?;
-    let i = edges
-        .binary_search_by_key(&u32::from(scalar), |&(cp, _)| cp)
-        .ok()?;
-    edges.get(i).map(|&(_, child)| child)
-}
+use crate::{Error, Work, grapheme};
 
-fn terminal(node: usize) -> bool {
-    EMOJI_NODES
-        .get(node)
-        .is_some_and(|&(_, _, terminal)| terminal)
+const SINGLE: SequenceFacts = SequenceFacts::RGI
+    .union(SequenceFacts::VALID_FLAG_TAG)
+    .union(SequenceFacts::EMOJI_VARIATION);
+const MULTI: SequenceFacts = SINGLE
+    .union(SequenceFacts::MINIMALLY_QUALIFIED)
+    .union(SequenceFacts::UNQUALIFIED);
+
+fn advance(node: usize, scalar: char) -> Option<(usize, bool)> {
+    let next = edge(node, scalar)?;
+    let accepted = facts(next).intersects(if node == 0 { SINGLE } else { MULTI });
+    // Stop reading at prefixes that cannot reach a spelling accepted by emoji@1.
+    (accepted || continuation_facts(next).intersects(MULTI)).then_some((next, accepted))
 }
 
 fn element(text: &str, work: &mut Work) -> Result<bool, Error> {
     let mut node = 0;
+    let mut accepted = false;
     let mut chars = text.char_indices();
     while let Some((_, c)) = work.next_char_index(&mut chars)? {
-        let Some(next) = edge(node, c) else {
+        let Some(next) = advance(node, c) else {
             return Ok(false);
         };
-        node = next;
+        (node, accepted) = next;
     }
-    Ok(terminal(node))
+    Ok(accepted)
 }
 
 fn joined(cluster: &str, work: &mut Work) -> Result<bool, Error> {
@@ -56,10 +60,6 @@ fn joined(cluster: &str, work: &mut Work) -> Result<bool, Error> {
     }
 }
 
-fn text_presentation_base(c: char) -> bool {
-    TEXT_PRESENTATION.binary_search(&u32::from(c)).is_ok()
-}
-
 pub(super) fn listed_cluster(cluster: &str, work: &mut Work) -> Result<bool, Error> {
     work.charge(1)?;
     let mut chars = cluster.chars();
@@ -80,11 +80,11 @@ fn longest(text: &str, work: &mut Work) -> Result<usize, Error> {
         if chars.as_str().starts_with("\u{FE0E}") && text_presentation_base(c) {
             break;
         }
-        let Some(next) = edge(node, c) else {
+        let Some((next, accepted)) = advance(node, c) else {
             break;
         };
         node = next;
-        if terminal(node) {
+        if accepted {
             end = i + c.len_utf8();
         }
     }

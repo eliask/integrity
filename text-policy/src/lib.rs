@@ -7,21 +7,20 @@ use std::ops::Range;
 mod checks;
 mod emoji;
 mod generated_properties;
-mod grapheme;
-mod normalization;
 mod profile;
 mod scan;
 
 pub use profile::*;
 
-use generated_properties::*;
+use bounded_unicode::{
+    Accounting, CLASS_BIDI_CONTROL, CLASS_CANCEL_TAG, CLASS_CC, CLASS_CF, CLASS_CN, CLASS_CO,
+    CLASS_DEFAULT_IGNORABLE_CODE_POINT, CLASS_JOIN_CONTROL, CLASS_LANGUAGE_TAG,
+    CLASS_NONCHARACTER_CODE_POINT, CLASS_TAG_PAYLOAD, CLASS_VARIATION_SELECTOR, CLASS_WHITE_SPACE,
+    grapheme, normalization, range_value, scalar_classes,
+};
+use generated_properties::SCALAR_NAMES;
 
-/// Unicode data used by the inspection and normalization algorithms.
-pub const UNICODE_VERSION: &str = "18.0.0";
-/// Unicode Emoji data used by the matcher.
-pub const EMOJI_VERSION: &str = "18.0";
-/// CLDR validity data used for flags.
-pub const CLDR_VERSION: &str = "49";
+pub use bounded_unicode::{CLDR_VERSION, EMOJI_VERSION, UNICODE_VERSION};
 
 /// Bounds chosen by the caller for one operation.
 #[derive(Clone, Copy, Debug)]
@@ -227,7 +226,12 @@ pub struct Classes(u16);
 impl Classes {
     /// Find all inspection classes that apply to a scalar.
     pub fn of(scalar: char) -> Self {
-        Self(range_value(SCALAR_CLASSES, scalar))
+        let mask = scalar_classes(scalar);
+        if mask & CLASS_NONCHARACTER_CODE_POINT == 0 {
+            Self(mask)
+        } else {
+            Self(mask & !CLASS_CN)
+        }
     }
 
     pub fn contains(self, class: Class) -> bool {
@@ -616,6 +620,44 @@ impl Work {
     }
 }
 
+impl Accounting for Work {
+    type Error = Error;
+
+    fn charge(&mut self, steps: usize) -> Result<(), Error> {
+        Work::charge(self, steps)
+    }
+
+    fn record_reads(&mut self, units: usize) {
+        Work::record_reads(self, units);
+    }
+
+    fn next_char_index(
+        &mut self,
+        chars: &mut std::str::CharIndices<'_>,
+    ) -> Result<Option<(usize, char)>, Error> {
+        Work::next_char_index(self, chars)
+    }
+
+    fn next_entry<'a, T>(
+        &mut self,
+        entries: &mut std::slice::Iter<'a, T>,
+    ) -> Result<Option<&'a T>, Error> {
+        Work::next_entry(self, entries)
+    }
+}
+
+impl From<normalization::NormalizationError> for Error {
+    fn from(_: normalization::NormalizationError) -> Self {
+        Self::Internal
+    }
+}
+
+impl From<grapheme::InvalidCluster> for Error {
+    fn from(_: grapheme::InvalidCluster) -> Self {
+        Self::Internal
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn exhausted_work_leaves_the_next_scalar_unread() {
@@ -659,13 +701,4 @@ fn append(output: &mut String, text: &str, work: &mut Work, limit: usize) -> Res
     output.push_str(text);
     work.record_scratch_bytes(output.len());
     Ok(())
-}
-
-fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: char) -> T {
-    let cp = u32::from(scalar);
-    let next = table.partition_point(|&(start, _, _)| start <= cp);
-    next.checked_sub(1)
-        .and_then(|i| table.get(i))
-        .filter(|&&(_, end, _)| cp <= end)
-        .map_or_else(T::default, |&(_, _, value)| value)
 }

@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use bounded_unicode::is_mark;
+
 use crate::{
     Error, Kind, UnknownId, Work, generated_properties::*, grapheme, normalization, range_value,
 };
@@ -160,10 +162,6 @@ impl PackSet {
 fn shared(scalar: char) -> bool {
     matches!(scalar, '\n' | ' '..='@' | '['..='`' | '{'..='~')
         || "‘’‚“”„«»‹›–—…¿¡€£°§·".contains(scalar)
-}
-
-pub(super) fn is_mark(scalar: char) -> bool {
-    range_value(REPERTOIRE_MARKS, scalar)
 }
 
 fn cjk_neighbor(scalar: char) -> bool {

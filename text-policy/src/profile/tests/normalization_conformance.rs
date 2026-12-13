@@ -1,0 +1,147 @@
+#![allow(clippy::unwrap_used)]
+use crate::{
+    Budget, Error, Profile, Rule, Work,
+    normalization::{changes, decomposition_values, nfc_scalars},
+    profile::Rules,
+    scan,
+};
+
+#[path = "../../../../bounded-unicode/src/normalization/composition.rs"]
+mod composition;
+#[path = "../../../../bounded-unicode/src/normalization/decomposition.rs"]
+#[allow(dead_code)]
+mod decomposition;
+
+fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
+    Ok(nfc_scalars(input, work)?.into_iter().collect())
+}
+
+#[test]
+fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
+    let reject_only: Vec<_> = Rule::ALL
+        .into_iter()
+        // NFC maps U+037E to `;`, so it can change repertoire membership.
+        .filter(|rule| !rule.repairable() && *rule != Rule::Repertoire)
+        .collect();
+    let selected = Rules::from(reject_only.as_slice());
+    let matches = |text: &str| {
+        let mut matched = Vec::new();
+        scan::rules(
+            text,
+            true,
+            Some(selected),
+            &mut Work::new(usize::MAX),
+            |_, _, rule, _| {
+                matched.extend(rule);
+                Ok(())
+            },
+        )
+        .unwrap();
+        matched.sort_unstable_by_key(|&rule| rule as u16);
+        matched
+    };
+    let compare = |before: &str, after: &str| {
+        if before != after {
+            assert_eq!(matches(before), matches(after), "{before:?} -> {after:?}");
+        }
+    };
+
+    let scalar = |cp| char::from_u32(cp).unwrap();
+    let mut singletons = 0;
+    for ch in char::MIN..=char::MAX {
+        changes(
+            ch.encode_utf8(&mut [0; 4]),
+            true,
+            &mut Work::new(usize::MAX),
+            |_, before, after, _, _| {
+                compare(before, &after.iter().copied().collect::<String>());
+                Ok(())
+            },
+        )
+        .unwrap();
+        singletons += 1;
+    }
+    assert_eq!(singletons, 1_112_064);
+
+    // Include raw decomposition spellings, including excluded pairs that
+    // NFC never composes to the scalar listed in the decomposition table.
+    for &(_, start, len) in decomposition::CANONICAL_DECOMPOSITION {
+        let input: String = decomposition_values(start, len)
+            .unwrap()
+            .iter()
+            .map(|&cp| scalar(cp))
+            .collect();
+        compare(&input, &nfc(&input, &mut Work::new(usize::MAX)).unwrap());
+    }
+
+    let hangul = (0x1100..=0x1112)
+        .flat_map(|l| (0x1161..=0x1175).map(move |v| (l, v)))
+        .chain(
+            (0xAC00..=0xD7A3)
+                .step_by(28)
+                .flat_map(|lv| (0x11A8..=0x11C2).map(move |t| (lv, t))),
+        );
+    let mut pairs = 0;
+    for (a, b) in composition::COMPOSITION
+        .iter()
+        .map(|&(a, b, _)| (a, b))
+        .chain(hangul)
+    {
+        let input: String = [scalar(a), scalar(b)].into_iter().collect();
+        let normalized = nfc(&input, &mut Work::new(usize::MAX)).unwrap();
+        compare(&input, &normalized);
+        pairs += 1;
+    }
+    assert_eq!(pairs, 961 + 11_172);
+}
+
+#[test]
+fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
+    let budget = Budget {
+        input_bytes: usize::MAX,
+        work: usize::MAX,
+        findings: 0,
+        output_bytes: usize::MAX,
+    };
+    let profile = Profile::builder().repair(Rule::NonNfc).build().unwrap();
+    let mut rows = 0;
+    for line in
+        include_str!("../../../../bounded-unicode/tools/ucd-18.0.0/NormalizationTest.txt").lines()
+    {
+        let row = line.split('#').next().unwrap_or_default().trim();
+        if row.is_empty() || row.starts_with('@') {
+            continue;
+        }
+        let mut columns = row.split(';').map(|col| {
+            col.split_whitespace()
+                .map(|cp| {
+                    u32::from_str_radix(cp, 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .unwrap()
+                })
+                .collect::<String>()
+        });
+        let cols: [String; 5] = std::array::from_fn(|_| columns.next().unwrap());
+        let [c1, c2, c3, c4, c5] = &cols;
+        for (input, expected) in [(c1, c2), (c2, c2), (c3, c2), (c4, c4), (c5, c4)] {
+            assert_eq!(
+                &nfc(input, &mut Work::new(usize::MAX)).unwrap(),
+                expected,
+                "{row}"
+            );
+            assert_eq!(
+                profile
+                    .apply(input.as_str(), budget)
+                    .unwrap()
+                    .output
+                    .as_deref()
+                    .unwrap(),
+                expected,
+                "{row}"
+            );
+        }
+        rows += 1;
+    }
+    assert_eq!(rows, 20_171);
+}

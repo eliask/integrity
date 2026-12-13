@@ -1,5 +1,5 @@
 [workspace]
-members = ["text-policy"]
+members = ["bounded-unicode", "text-policy"]
 exclude = ["text-policy/tools/unicode-oracle"]
 resolver = "2"
 

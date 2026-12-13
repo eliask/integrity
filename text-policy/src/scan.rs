@@ -1,10 +1,10 @@
 use std::ops::Range;
 
+use bounded_unicode::is_flag_id;
+
 use crate::{
     Class, Classes, Completeness, Error, Finding, Kind, Resource, Rule, Scan, SourceText, Utf8,
-    Work, checks, emoji,
-    generated_properties::FLAG_IDS,
-    normalization,
+    Work, checks, emoji, normalization,
     profile::{Meter, Rules},
     push,
 };
@@ -505,7 +505,7 @@ fn tags(
             && ascii
                 .get(..len)
                 .and_then(|id| std::str::from_utf8(id).ok())
-                .is_some_and(|id| FLAG_IDS.binary_search(&id).is_ok());
+                .is_some_and(is_flag_id);
         emit(at..end, Kind::TagPayload, !flag && !legacy, work)?;
         if let Some((before, _)) = previous {
             if flag {

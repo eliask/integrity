@@ -1,12 +1,11 @@
-# Licenses for text-policy
+# Licenses for bounded-unicode and text-policy
 
-- Keep the [text-policy MIT notice](#text-policy-mit-notice) with the crate's code and documentation.
+- Keep the [project MIT notice](#project-mit-notice) with the crate's code and documentation.
 - Keep the [upstream MIT notice](#upstream-mit-notice) and the [upstream Unicode notice](#upstream-unicode-notice) with the normalizer adapted from `unicode-normalization` 0.1.26.
 - Keep the separate [Unicode 18 notice](#bundled-unicode-18-data) with the bundled data and the tables generated from it.
+- Keep the [twitter-text Apache-2.0 notice](../../../text-policy/src/profile/x/licenses/twitter-text.txt) and the [twemoji-parser MIT notice](../../../text-policy/src/profile/x/licenses/twemoji-parser.txt) with the X preset.
 
-- Keep the [twitter-text Apache-2.0 notice](../profile/x/licenses/twitter-text.txt) and the [twemoji-parser MIT notice](../profile/x/licenses/twemoji-parser.txt) with the X preset.
-
-## text-policy MIT notice
+## project MIT notice
 
 ```text
 Copyright (c) 2026 The integrity contributors
@@ -108,7 +107,7 @@ authorization of the copyright holder.
 
 Keep the [Unicode 18 license and copyright notice](../../tools/ucd-18.0.0/UNICODE-LICENSE.txt) with the bundled data and tables generated from it.
 
-The notice covers `Scripts.txt`, `ScriptExtensions.txt`, `PropertyValueAliases.txt` and the writing-system tables derived from them. [Scripts.txt](../../tools/ucd-18.0.0/Scripts.txt) · [ScriptExtensions.txt](../../tools/ucd-18.0.0/ScriptExtensions.txt) · [PropertyValueAliases.txt](../../tools/ucd-18.0.0/PropertyValueAliases.txt) · [Generated tables](../generated_properties.rs)
+The notice covers `Scripts.txt`, `ScriptExtensions.txt`, `PropertyValueAliases.txt` and the writing-system tables derived from them. [Scripts.txt](../../tools/ucd-18.0.0/Scripts.txt) · [ScriptExtensions.txt](../../tools/ucd-18.0.0/ScriptExtensions.txt) · [PropertyValueAliases.txt](../../tools/ucd-18.0.0/PropertyValueAliases.txt) · [Unicode property tables](../generated_properties.rs) · [Policy tables](../../../text-policy/src/generated_properties.rs)
 
 It also covers the UTS #39 18.0.0 input `IdentifierStatus.txt` and the limited pack tables derived from it. The input came from Unicode Security's `latest/` directory on 2026-12-12 because the versioned 18.0.0 path returned HTTP 404. [Unicode Security download](https://www.unicode.org/Public/security/latest/) · [IdentifierStatus.txt](../../tools/ucd-18.0.0/IdentifierStatus.txt)
 

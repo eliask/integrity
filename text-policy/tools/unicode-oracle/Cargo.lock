@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "bounded-unicode"
+version = "0.1.0"
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -157,6 +161,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 name = "unicode-oracle"
 version = "0.1.0"
 dependencies = [
+ "bounded-unicode",
  "icu_properties",
 ]
 

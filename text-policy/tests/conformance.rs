@@ -23,7 +23,7 @@ const FULL: Budget = Budget {
 
 macro_rules! data {
     ($name:literal) => {
-        include_str!(concat!("../tools/ucd-18.0.0/", $name))
+        include_str!(concat!("../../bounded-unicode/tools/ucd-18.0.0/", $name))
     };
 }
 

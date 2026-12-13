@@ -29,7 +29,7 @@ fn checked_scalar(table: &'static str, index: usize, value: u32) -> Result<(), N
 }
 
 #[inline]
-pub(crate) fn canonical_combining_class(ch: char) -> u8 {
+pub fn canonical_combining_class(ch: char) -> u8 {
     let codepoint = ch as u32;
     CANONICAL_COMBINING_CLASS
         .binary_search_by_key(&codepoint, |(key, _)| *key)
@@ -43,7 +43,7 @@ pub(crate) fn canonical_combining_class(ch: char) -> u8 {
 }
 
 #[inline]
-pub(crate) fn decomposition(ch: char) -> Result<Option<(u32, u8)>, NormalizationError> {
+pub(super) fn decomposition(ch: char) -> Result<Option<(u32, u8)>, NormalizationError> {
     let codepoint = ch as u32;
     match CANONICAL_DECOMPOSITION.binary_search_by_key(&codepoint, |(key, _, _)| *key) {
         Ok(index) => CANONICAL_DECOMPOSITION
@@ -57,10 +57,7 @@ pub(crate) fn decomposition(ch: char) -> Result<Option<(u32, u8)>, Normalization
     }
 }
 
-pub(crate) fn decomposition_values(
-    start: u32,
-    len: u8,
-) -> Result<&'static [u32], NormalizationError> {
+pub fn decomposition_values(start: u32, len: u8) -> Result<&'static [u32], NormalizationError> {
     let end = start
         .checked_add(u32::from(len))
         .ok_or(NormalizationError::InvalidTableRange {
@@ -99,15 +96,12 @@ pub(crate) fn decomposition_values(
 const L_BASE: u32 = 0x1100;
 const L_COUNT: u32 = 19;
 
-pub(crate) fn modern_hangul_lead(ch: char) -> bool {
+pub fn modern_hangul_lead(ch: char) -> bool {
     (L_BASE..L_BASE + L_COUNT).contains(&(ch as u32))
 }
 
 #[inline]
-pub(super) fn compose_hangul(
-    first: char,
-    second: char,
-) -> Result<Option<char>, NormalizationError> {
+pub fn compose_hangul(first: char, second: char) -> Result<Option<char>, NormalizationError> {
     // Hangul syllable composition is algorithmic and therefore does not
     // appear in the generated pair table.
     const S_BASE: u32 = 0xAC00;
@@ -151,7 +145,7 @@ pub(super) fn compose_hangul(
 }
 
 #[inline]
-pub(crate) fn compose(first: char, second: char) -> Result<Option<char>, NormalizationError> {
+pub(super) fn compose(first: char, second: char) -> Result<Option<char>, NormalizationError> {
     if let Some(syllable) = compose_hangul(first, second)? {
         return Ok(Some(syllable));
     }

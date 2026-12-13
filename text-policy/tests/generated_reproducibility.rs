@@ -98,17 +98,10 @@ fn compile_generator(source: &Path, executable: &Path) -> io::Result<()> {
     .map(|_| ())
 }
 
-fn generate_tables(input: &Path, working: &Path) -> io::Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let normalization_generator =
-        working.join(format!("normalization{}", std::env::consts::EXE_SUFFIX));
-    compile_generator(
-        &root.join("src/normalization/generate.rs"),
-        &normalization_generator,
-    )?;
+fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Result<()> {
     let properties = run(Command::new("uv")
         .args(["run", "--offline", "--no-project", "python", "-I"])
-        .arg(root.join("tools/generate_properties.py"))
+        .arg(root.join("tools/generate_policy.py"))
         .arg(input)
         .arg(working.join("generated_properties.rs"))
         .arg(working.join("generated_names.rs")))?;
@@ -130,6 +123,21 @@ fn generate_tables(input: &Path, working: &Path) -> io::Result<()> {
             .lines()
             .any(|line| line == "  + U+3007 〇 IDEOGRAPHIC NUMBER ZERO")
     );
+    Ok(())
+}
+
+fn generate_unicode_tables(root: &Path, input: &Path, working: &Path) -> io::Result<()> {
+    run(Command::new("uv")
+        .args(["run", "--offline", "--no-project", "python", "-I"])
+        .arg(root.join("tools/generate_properties.py"))
+        .arg(input)
+        .arg(working.join("generated_properties.rs")))?;
+    let normalization_generator =
+        working.join(format!("normalization{}", std::env::consts::EXE_SUFFIX));
+    compile_generator(
+        &root.join("src/normalization/generate.rs"),
+        &normalization_generator,
+    )?;
     run(Command::new(normalization_generator)
         .arg(input)
         .arg(working.join("generated_normalization")))?;
@@ -159,10 +167,11 @@ fn generator_working_directory_is_not_accessible_to_other_users() -> io::Result<
 }
 
 #[test]
-fn pinned_unicode_18_inputs_reproduce_checked_in_tables() -> io::Result<()> {
+fn pinned_unicode_18_inputs_reproduce_policy_tables() -> io::Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut temp = TempDir::new()?;
-    generate_tables(&root.join("tools/ucd-18.0.0"), temp.path())?;
+    let input = root.join("../bounded-unicode/tools/ucd-18.0.0");
+    generate_policy_tables(root, &input, temp.path())?;
     same_bytes(
         &root.join("src/generated_properties.rs"),
         &temp.path().join("generated_properties.rs"),
@@ -170,6 +179,18 @@ fn pinned_unicode_18_inputs_reproduce_checked_in_tables() -> io::Result<()> {
     same_bytes(
         &root.join("src/bin/inspector/generated_names.rs"),
         &temp.path().join("generated_names.rs"),
+    )?;
+    temp.remove()
+}
+
+#[test]
+fn pinned_unicode_18_inputs_reproduce_unicode_tables() -> io::Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bounded-unicode");
+    let mut temp = TempDir::new()?;
+    generate_unicode_tables(&root, &root.join("tools/ucd-18.0.0"), temp.path())?;
+    same_bytes(
+        &root.join("src/generated_properties.rs"),
+        &temp.path().join("generated_properties.rs"),
     )?;
     for name in ["combining_class.rs", "decomposition.rs", "composition.rs"] {
         same_bytes(

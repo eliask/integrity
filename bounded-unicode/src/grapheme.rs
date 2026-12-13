@@ -1,5 +1,5 @@
 //! Default extended grapheme boundaries (UAX #29, Unicode 18).
-use crate::{Error, Work, generated_properties::*, range_value};
+use crate::{Accounting, generated_properties::*, range_value};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Break {
@@ -50,7 +50,7 @@ impl Break {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Boundaries {
+pub struct Boundaries {
     previous: Option<Break>,
     odd_ri: bool,
     pictographic_extend: bool,
@@ -60,7 +60,7 @@ pub(super) struct Boundaries {
 
 impl Boundaries {
     /// Whether a cluster starts immediately before this scalar.
-    pub(super) fn starts_cluster(&mut self, c: char) -> bool {
+    pub fn starts_cluster(&mut self, c: char) -> bool {
         use Break::*;
         let current = Break::of(c);
         let pictographic = range_value(EXTENDED_PICTOGRAPHIC, c) != 0;
@@ -88,23 +88,39 @@ impl Boundaries {
     }
 }
 
-pub(super) fn clusters<E: From<Error>>(
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InvalidCluster;
+
+pub fn clusters<A: Accounting, E: From<A::Error>>(
     text: &str,
     closed: bool,
-    work: &mut Work,
-    mut visit: impl FnMut(usize, &str, &mut Work) -> Result<(), E>,
-) -> Result<(), E> {
+    work: &mut A,
+    mut visit: impl FnMut(usize, &str, &mut A) -> Result<(), E>,
+) -> Result<(), E>
+where
+    A::Error: From<InvalidCluster>,
+{
     let mut boundaries = Boundaries::default();
     let mut start = 0;
     let mut chars = text.char_indices();
     while let Some((offset, c)) = work.next_char_index(&mut chars)? {
         if boundaries.starts_cluster(c) && offset > start {
-            visit(start, text.get(start..offset).ok_or(Error::Internal)?, work)?;
+            visit(
+                start,
+                text.get(start..offset)
+                    .ok_or_else(|| A::Error::from(InvalidCluster))?,
+                work,
+            )?;
             start = offset;
         }
     }
     if closed && start < text.len() {
-        visit(start, text.get(start..).ok_or(Error::Internal)?, work)?;
+        visit(
+            start,
+            text.get(start..)
+                .ok_or_else(|| A::Error::from(InvalidCluster))?,
+            work,
+        )?;
     }
     Ok(())
 }
