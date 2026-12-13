@@ -35,3 +35,5 @@ Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt
 PRECIS defines string classes for application protocols, including an identifier class, and profiles for usernames, passwords and nicknames. The Nickname profile applies compatibility normalization (NFKC). UTS #39 specifies how to detect confusable identifiers and defines restriction levels for script mixing. text-policy checks prose and label fields against writing-system packs and rejects text or applies enumerated repairs. Its repertoire guard runs before canonical normalization (NFC) so normalization cannot admit an otherwise refused character. Findings point to original byte ranges. [RFC 8264](https://www.rfc-editor.org/rfc/rfc8264) · [RFC 8265](https://www.rfc-editor.org/rfc/rfc8265) · [RFC 8266](https://www.rfc-editor.org/rfc/rfc8266) · [UTS #39](https://www.unicode.org/reports/tr39/tr39-34.html)
 
 See worked examples for specific platforms. [Platform presets](docs/destinations.md)
+
+To implement or check the versioned policy contract, use the evaluation rules, document schema and test vectors. [Policy specification](spec/README.md)

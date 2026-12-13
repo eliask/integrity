@@ -72,6 +72,17 @@ if [[ $recorded != "$actual" ]]; then
     exit 1
 fi
 
+echo "== Policy document digest vectors =="
+(
+    generated=$(mktemp "$TMPDIR/policy-vectors.XXXXXX")
+    trap 'rm -f -- "$generated"' EXIT
+    "${run_python[@]}" text-policy/spec/vectors/make_vectors.py "$generated"
+    if ! cmp -s -- text-policy/spec/vectors/vectors.json "$generated"; then
+        echo "Policy document vectors differ. See text-policy/spec/README.md to regenerate them." >&2
+        exit 1
+    fi
+)
+
 echo "== Dependency policy =="
 ignored_advisories=$(
     "${run_python[@]}" - <<'PY'
