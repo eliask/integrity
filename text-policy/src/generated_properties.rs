@@ -2,6 +2,10 @@
 
 use crate::DecompositionTag;
 
+pub(super) const EDITION_ID: &str = "u18.0.0-e18.0-cldr49-r1";
+pub(super) const EDITION_DIGEST: &str =
+    "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7";
+
 #[rustfmt::skip]
 pub(super) static SCALAR_NAMES: &[(u32, &str)] = &[
     (0x0, "NULL"),
@@ -665,10 +669,10 @@ pub(super) static STYLED_COMPATIBILITY: &[(u32, u32, Option<DecompositionTag>)] 
 ];
 
 #[rustfmt::skip]
-pub(super) static WORD_SCRIPT_GROUPS: &[[u64; 3]] = &[
-    [0x44000000000000, 0x801, 0x0],
-    [0x4000000004000, 0x800, 0x0],
-    [0x6000000000000, 0x800, 0x0],
+pub(super) static WORD_SCRIPT_GROUPS: &[&[&str]] = &[
+    &["Latn", "Hani", "Hira", "Kana"],
+    &["Latn", "Hani", "Bopo"],
+    &["Latn", "Hani", "Hang"],
 ];
 
 #[rustfmt::skip]

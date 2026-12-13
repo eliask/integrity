@@ -2,6 +2,7 @@
 
 //! Metered Unicode normalization, grapheme segmentation and property lookups.
 
+use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
@@ -23,6 +24,121 @@ pub const EMOJI_VERSION: &str = Edition::U18_0_2026.emoji_version();
 /// CLDR release used for flag tag identifiers.
 pub const CLDR_VERSION: &str = Edition::U18_0_2026.cldr_version();
 
+/// Opaque handle for a concrete Unicode script within an [`Edition`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Script(u16);
+
+impl Script {
+    pub(crate) const fn from_bit(bit: u16) -> Self {
+        Self(bit)
+    }
+}
+
+/// Opaque set of concrete Unicode scripts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScriptSet([u64; 3]);
+
+impl ScriptSet {
+    /// An empty script set.
+    pub const EMPTY: Self = Self([0; 3]);
+
+    pub(crate) const fn from_raw(words: [u64; 3]) -> Self {
+        Self(words)
+    }
+
+    /// A set containing only `script`.
+    pub const fn singleton(script: Script) -> Self {
+        let bit = script.0;
+        if bit < 64 {
+            Self([1u64 << bit, 0, 0])
+        } else if bit < 128 {
+            Self([0, 1u64 << (bit - 64), 0])
+        } else if bit < 192 {
+            Self([0, 0, 1u64 << (bit - 128)])
+        } else {
+            Self([0; 3])
+        }
+    }
+
+    /// Build a set from a slice of script handles.
+    pub const fn from_scripts(scripts: &[Script]) -> Self {
+        let mut set = Self::EMPTY;
+        let mut rest = scripts;
+        while let [script, tail @ ..] = rest {
+            set = set.insert(*script);
+            rest = tail;
+        }
+        set
+    }
+
+    /// Whether the set contains no concrete scripts.
+    pub const fn is_empty(self) -> bool {
+        let [a, b, c] = self.0;
+        (a | b | c) == 0
+    }
+
+    /// Whether `script` is present in `self`.
+    pub const fn contains(self, script: Script) -> bool {
+        self.intersects(Self::singleton(script))
+    }
+
+    /// Whether `self` and `other` share at least one script.
+    pub const fn intersects(self, other: Self) -> bool {
+        !self.intersection(other).is_empty()
+    }
+
+    /// Whether every script in `self` is also in `other`.
+    pub const fn is_subset_of(self, other: Self) -> bool {
+        self.difference(other).is_empty()
+    }
+
+    /// Return the union of `self` and `other`.
+    pub const fn union(self, other: Self) -> Self {
+        let [a0, a1, a2] = self.0;
+        let [b0, b1, b2] = other.0;
+        Self([a0 | b0, a1 | b1, a2 | b2])
+    }
+
+    /// Return the intersection of `self` and `other`.
+    pub const fn intersection(self, other: Self) -> Self {
+        let [a0, a1, a2] = self.0;
+        let [b0, b1, b2] = other.0;
+        Self([a0 & b0, a1 & b1, a2 & b2])
+    }
+
+    /// Return the scripts in `self` that are not in `other`.
+    pub const fn difference(self, other: Self) -> Self {
+        let [a0, a1, a2] = self.0;
+        let [b0, b1, b2] = other.0;
+        Self([a0 & !b0, a1 & !b1, a2 & !b2])
+    }
+
+    /// Return a set containing all scripts in `self` plus `script`.
+    pub const fn insert(self, script: Script) -> Self {
+        self.union(Self::singleton(script))
+    }
+}
+
+const fn cmp_bytes(mut a: &[u8], mut b: &[u8]) -> Ordering {
+    while let ([fa, ra @ ..], [fb, rb @ ..]) = (a, b) {
+        if *fa < *fb {
+            return Ordering::Less;
+        }
+        if *fa > *fb {
+            return Ordering::Greater;
+        }
+        a = ra;
+        b = rb;
+    }
+    if a.len() < b.len() {
+        Ordering::Less
+    } else if a.len() > b.len() {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
 pub(crate) struct EditionBackend {
     pub id: &'static str,
     pub digest: &'static str,
@@ -32,7 +148,8 @@ pub(crate) struct EditionBackend {
     pub cldr_version: &'static str,
     pub scalar_classes: &'static [(u32, u32, u16)],
     pub marks: &'static [(u32, u32, bool)],
-    pub letter_scripts: &'static [(u32, u32, Option<[u64; 3]>)],
+    pub script_names: &'static [(&'static str, Script)],
+    pub letter_scripts: &'static [(u32, u32, Option<ScriptSet>)],
     pub joining_type: &'static [(u32, u32, JoiningType)],
     pub flag_ids: &'static [&'static str],
     pub grapheme_break: &'static [(u32, u32, u8)],
@@ -60,6 +177,7 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     cldr_version: "49",
     scalar_classes: generated_properties::SCALAR_CLASSES,
     marks: generated_properties::MARKS,
+    script_names: generated_properties::SCRIPT_NAMES,
     letter_scripts: generated_properties::LETTER_SCRIPTS,
     joining_type: generated_properties::JOINING_TYPE,
     flag_ids: generated_properties::FLAG_IDS,
@@ -168,8 +286,41 @@ impl Edition {
         range_value(self.backend.marks, scalar)
     }
 
+    /// Look up a concrete script handle by its UCD short script name (for example `"Latn"`).
+    pub const fn script_from_name(&self, name: &str) -> Option<Script> {
+        let mut entries = self.backend.script_names;
+        while !entries.is_empty() {
+            let mid = entries.len() / 2;
+            let (left, right) = entries.split_at(mid);
+            let Some((entry, rest)) = right.split_first() else {
+                break;
+            };
+            match cmp_bytes(entry.0.as_bytes(), name.as_bytes()) {
+                Ordering::Equal => return Some(entry.1),
+                Ordering::Less => entries = rest,
+                Ordering::Greater => entries = left,
+            }
+        }
+        None
+    }
+
+    /// Build a [`ScriptSet`] from a slice of UCD short script names under this edition.
+    /// Returns `None` if any name is not a concrete script in this edition.
+    pub const fn script_set_from_names(&self, names: &[&str]) -> Option<ScriptSet> {
+        let mut set = ScriptSet::EMPTY;
+        let mut rest = names;
+        while let [name, tail @ ..] = rest {
+            match self.script_from_name(name) {
+                Some(script) => set = set.insert(script),
+                None => return None,
+            }
+            rest = tail;
+        }
+        Some(set)
+    }
+
     /// Effective scripts for a letter, excluding Common and Inherited, under this edition.
-    pub fn letter_scripts(&self, scalar: char) -> Option<[u64; 3]> {
+    pub fn letter_scripts(&self, scalar: char) -> Option<ScriptSet> {
         range_value(self.backend.letter_scripts, scalar)
     }
 
@@ -303,7 +454,7 @@ pub fn is_mark(scalar: char) -> bool {
 
 /// Effective scripts for a letter, excluding Common and Inherited.
 /// Nonletters return `None`. A Common or Inherited letter can have an empty set.
-pub fn letter_scripts(scalar: char) -> Option<[u64; 3]> {
+pub fn letter_scripts(scalar: char) -> Option<ScriptSet> {
     Edition::U18_0_2026.letter_scripts(scalar)
 }
 
@@ -412,9 +563,13 @@ mod tests {
 
     static TEST_SCALAR_CLASSES: &[(u32, u32, u16)] = &[(0x41, 0x41, CLASS_WHITE_SPACE)];
     static TEST_MARKS: &[(u32, u32, bool)] = &[(0x5A, 0x5A, true)];
-    static TEST_LETTER_SCRIPTS: &[(u32, u32, Option<[u64; 3]>)] = &[
-        (0x31, 0x31, Some([0x20, 0, 0])),
-        (0x41, 0x41, Some([0x10, 0, 0])),
+    static TEST_SCRIPT_NAMES: &[(&str, Script)] = &[
+        ("TestA", Script::from_bit(4)),
+        ("TestB", Script::from_bit(5)),
+    ];
+    static TEST_LETTER_SCRIPTS: &[(u32, u32, Option<ScriptSet>)] = &[
+        (0x31, 0x31, Some(ScriptSet::from_raw([0x20, 0, 0]))),
+        (0x41, 0x41, Some(ScriptSet::from_raw([0x10, 0, 0]))),
     ];
     static TEST_JOINING_TYPE: &[(u32, u32, JoiningType)] = &[(0x41, 0x41, JoiningType::Dual)];
     static TEST_FLAG_IDS: &[&str] = &["zz01", "zz99"];
@@ -481,6 +636,7 @@ mod tests {
         cldr_version: "99",
         scalar_classes: TEST_SCALAR_CLASSES,
         marks: TEST_MARKS,
+        script_names: TEST_SCRIPT_NAMES,
         letter_scripts: TEST_LETTER_SCRIPTS,
         joining_type: TEST_JOINING_TYPE,
         flag_ids: TEST_FLAG_IDS,
@@ -561,8 +717,17 @@ mod tests {
         assert!(!Edition::U18_0_2026.is_mark('Z'));
         assert!(Edition::U18_0_2026.is_mark('\u{0301}'));
 
-        assert_eq!(TEST_EDITION.letter_scripts('A'), Some([0x10, 0, 0]));
-        assert_eq!(TEST_EDITION.letter_scripts('1'), Some([0x20, 0, 0]));
+        let test_a = TEST_EDITION.script_from_name("TestA").unwrap();
+        let test_b = TEST_EDITION.script_from_name("TestB").unwrap();
+        assert_eq!(TEST_EDITION.script_from_name("Latn"), None);
+        assert_eq!(
+            TEST_EDITION.letter_scripts('A'),
+            Some(ScriptSet::singleton(test_a))
+        );
+        assert_eq!(
+            TEST_EDITION.letter_scripts('1'),
+            Some(ScriptSet::singleton(test_b))
+        );
         assert_eq!(TEST_EDITION.letter_scripts('a'), None);
         assert_ne!(
             Edition::U18_0_2026.letter_scripts('A'),
@@ -758,5 +923,61 @@ mod tests {
         assert!(!TEST_EDITION.text_presentation_base('#'));
         assert!(Edition::U18_0_2026.text_presentation_base('#'));
         assert!(!Edition::U18_0_2026.text_presentation_base('z'));
+    }
+
+    #[test]
+    fn script_and_script_set_operations() {
+        let u18 = Edition::U18_0_2026;
+        assert!(u18.script_from_name("Zyyy").is_none());
+        assert!(u18.script_from_name("Zinh").is_none());
+        assert!(u18.script_from_name("NotAScript").is_none());
+
+        let latn = u18.script_from_name("Latn").unwrap();
+        let hani = u18.script_from_name("Hani").unwrap();
+        let kana = u18.script_from_name("Kana").unwrap();
+        let cyrl = u18.script_from_name("Cyrl").unwrap();
+
+        assert!(ScriptSet::EMPTY.is_empty());
+        assert_eq!(ScriptSet::default(), ScriptSet::EMPTY);
+        assert!(!ScriptSet::EMPTY.contains(latn));
+
+        let s_latn = ScriptSet::singleton(latn);
+        assert!(!s_latn.is_empty());
+        assert!(s_latn.contains(latn));
+        assert!(!s_latn.contains(hani));
+
+        let cjk_group = u18
+            .script_set_from_names(&["Latn", "Hani", "Hira", "Kana"])
+            .unwrap();
+        let from_handles = ScriptSet::from_scripts(&[latn, hani]);
+        assert!(from_handles.is_subset_of(cjk_group));
+        assert!(!cjk_group.is_subset_of(from_handles));
+        assert!(from_handles.intersects(ScriptSet::singleton(hani)));
+        assert!(!from_handles.intersects(ScriptSet::singleton(cyrl)));
+        assert!(
+            from_handles
+                .union(ScriptSet::singleton(kana))
+                .contains(kana)
+        );
+        assert_eq!(
+            from_handles.intersection(ScriptSet::singleton(hani)),
+            ScriptSet::singleton(hani)
+        );
+        assert_eq!(
+            from_handles.difference(ScriptSet::singleton(hani)),
+            ScriptSet::singleton(latn)
+        );
+        assert!(
+            u18.script_set_from_names(&["Latn", "NoSuchScript"])
+                .is_none()
+        );
+
+        assert_eq!(u18.letter_scripts('A'), Some(s_latn));
+        assert!(u18.letter_scripts('\u{02B9}').unwrap().is_empty()); // Common letter
+        assert_eq!(u18.letter_scripts('1'), None);
+
+        for [a, b] in generated_properties::SCRIPT_NAMES.array_windows() {
+            assert!(a.0 < b.0, "SCRIPT_NAMES not strictly sorted");
+        }
     }
 }

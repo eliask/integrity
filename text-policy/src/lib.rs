@@ -16,11 +16,38 @@ use bounded_unicode::{
     Accounting, CLASS_BIDI_CONTROL, CLASS_CANCEL_TAG, CLASS_CC, CLASS_CF, CLASS_CN, CLASS_CO,
     CLASS_DEFAULT_IGNORABLE_CODE_POINT, CLASS_JOIN_CONTROL, CLASS_LANGUAGE_TAG,
     CLASS_NONCHARACTER_CODE_POINT, CLASS_TAG_PAYLOAD, CLASS_VARIATION_SELECTOR, CLASS_WHITE_SPACE,
-    grapheme, normalization, range_value, scalar_classes,
+    Edition, grapheme, normalization, range_value, scalar_classes,
 };
 use generated_properties::SCALAR_NAMES;
 
 pub use bounded_unicode::{CLDR_VERSION, EMOJI_VERSION, UNICODE_VERSION};
+
+const fn str_eq(a: &str, b: &str) -> bool {
+    let mut a = a.as_bytes();
+    let mut b = b.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    while let ([first_a, rest_a @ ..], [first_b, rest_b @ ..]) = (a, b) {
+        if *first_a != *first_b {
+            return false;
+        }
+        a = rest_a;
+        b = rest_b;
+    }
+    true
+}
+
+const _: () = {
+    assert!(str_eq(
+        generated_properties::EDITION_ID,
+        Edition::U18_0_2026.id(),
+    ));
+    assert!(str_eq(
+        generated_properties::EDITION_DIGEST,
+        Edition::U18_0_2026.digest(),
+    ));
+};
 
 /// Bounds chosen by the caller for one operation.
 #[derive(Clone, Copy, Debug)]
@@ -656,6 +683,16 @@ impl From<grapheme::InvalidCluster> for Error {
     fn from(_: grapheme::InvalidCluster) -> Self {
         Self::Internal
     }
+}
+
+#[cfg(test)]
+#[test]
+fn policy_tables_match_bounded_unicode_edition() {
+    assert_eq!(generated_properties::EDITION_ID, Edition::U18_0_2026.id());
+    assert_eq!(
+        generated_properties::EDITION_DIGEST,
+        Edition::U18_0_2026.digest()
+    );
 }
 
 #[cfg(test)]

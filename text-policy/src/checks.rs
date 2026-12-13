@@ -8,33 +8,28 @@ use crate::{
     profile::Rules,
     range_value,
 };
-use bounded_unicode::{JoiningType, is_mark, joining_type, letter_scripts};
+use bounded_unicode::{Edition, JoiningType, ScriptSet, is_mark, joining_type, letter_scripts};
 
-fn word_scripts(scalar: char) -> [u64; 3] {
-    let Some(scripts) = letter_scripts(scalar) else {
-        return [0; 3];
-    };
-    if scripts == [0; 3] {
-        return [u64::MAX; 3];
-    }
-    // Preserve the mask layout used by mixed-script-words@1.
-    let mut groups = 0;
-    for (i, group) in WORD_SCRIPT_GROUPS.iter().enumerate() {
-        if scripts
-            .iter()
-            .zip(group)
-            .any(|(script, group)| script & group != 0)
-        {
-            groups |= 1 << i;
+const fn resolve_word_script_groups() -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
+    assert!(WORD_SCRIPT_GROUPS.len() < u32::BITS as usize);
+    let mut out = [ScriptSet::EMPTY; WORD_SCRIPT_GROUPS.len()];
+    let mut dst: &mut [ScriptSet] = &mut out;
+    let mut src = WORD_SCRIPT_GROUPS;
+    while let ([names, src_tail @ ..], [slot, dst_tail @ ..]) = (src, dst) {
+        let resolved = Edition::U18_0_2026.script_set_from_names(names);
+        assert!(resolved.is_some());
+        if let Some(set) = resolved {
+            *slot = set;
         }
+        src = src_tail;
+        dst = dst_tail;
     }
-    let [low, middle, high] = scripts;
-    [
-        (low << 3) | groups,
-        (middle << 3) | (low >> 61),
-        (high << 3) | (middle >> 61),
-    ]
+    out
 }
+
+const RESOLVED_WORD_SCRIPT_GROUPS: [ScriptSet; WORD_SCRIPT_GROUPS.len()] =
+    resolve_word_script_groups();
+const ALL_WORD_SCRIPT_GROUPS: u32 = (1u32 << RESOLVED_WORD_SCRIPT_GROUPS.len()) - 1;
 
 pub(super) fn mixed_script_words(
     text: &str,
@@ -42,35 +37,51 @@ pub(super) fn mixed_script_words(
     work: &mut Work,
     mut emit: impl FnMut(Option<Range<usize>>, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    const ANY: [u64; 3] = [u64::MAX; 3];
-    let mut possible = ANY;
+    let mut possible_scripts: Option<ScriptSet> = None;
+    let mut possible_groups = ALL_WORD_SCRIPT_GROUPS;
+    let mut failed = false;
     let mut start = None;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
-        let scripts = word_scripts(scalar);
-        if scripts == [0; 3] && !is_mark(scalar) {
+        let scripts = letter_scripts(scalar);
+        if scripts.is_none() && !is_mark(scalar) {
             if let Some(start) = start.take()
-                && possible == [0; 3]
+                && failed
             {
                 emit(Some(start..at), work)?;
             }
-            possible = ANY;
+            possible_scripts = None;
+            possible_groups = ALL_WORD_SCRIPT_GROUPS;
+            failed = false;
             continue;
         }
         start.get_or_insert(at);
-        if scripts != [0; 3] && possible != [0; 3] {
+        if let Some(scripts) = scripts
+            && !scripts.is_empty()
+            && !failed
+        {
             // Marks and letters with only Common or Inherited leave the set untouched.
-            for (remaining, script) in possible.iter_mut().zip(scripts) {
-                *remaining &= script;
+            let next_scripts = match possible_scripts {
+                Some(remaining) => remaining.intersection(scripts),
+                None => scripts,
+            };
+            possible_scripts = Some(next_scripts);
+            let mut matching_groups = 0u32;
+            for (i, &group) in RESOLVED_WORD_SCRIPT_GROUPS.iter().enumerate() {
+                if scripts.intersects(group) {
+                    matching_groups |= 1 << i;
+                }
             }
-            if possible == [0; 3] {
+            possible_groups &= matching_groups;
+            if next_scripts.is_empty() && possible_groups == 0 {
+                failed = true;
                 emit(None, work)?;
             }
         }
     }
     if let Some(start) = start
         && closed
-        && possible == [0; 3]
+        && failed
     {
         emit(Some(start..text.len()), work)?;
     }
