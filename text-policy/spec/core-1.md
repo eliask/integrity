@@ -16,7 +16,7 @@ Let `x` be the strictly decoded original text, `c` the candidate after prelimina
 
 An unrestricted repertoire supplies a predicate that always succeeds. The source `x` has no rule guard. For example, label edge trimming removes a leading TAB before the candidate repertoire check. With `repair(non-nfc@1)` alone, `"e\u{0301}"` reaches NFC and passes as `"\u{00E9}"`. With the Latin repertoire also selected, `"\u{212A}"` fails on the candidate even though its NFC is `"K"`. Candidate guards therefore constrain source spellings after authorized preliminary changes.
 
-An implementation may reuse successful candidate checks for byte-identical output. It may establish a postcondition by construction, as the current engine does for CR and NFC. These shortcuts must preserve the outcome, deciding tuple and required ledger. [`repair_text` and `check_candidate`](../src/profile.rs)
+An implementation may reuse successful candidate checks for byte-identical output. It may establish a postcondition by construction, as the current engine does for CR and NFC. These shortcuts must preserve the outcome, deciding tuple and required ledger. [`run_core` and `check_matchers`](../src/evaluation.rs) · [`CompiledPlan`](../src/profile.rs)
 
 ## Deciding refusal
 
@@ -58,7 +58,7 @@ Read the table from highest to lowest priority. Each rule's catalogue descriptor
 | 19 | Repertoire |
 | 20 | `mixed-script-words@1` |
 
-`core@1` derives the order at each decision stage by taking the active matchers in this fixed order. [`Rule::ALL`](../src/lib.rs) · [`Rules::iter` and `check_candidate`](../src/profile.rs)
+`core@1` derives the order at each decision stage by taking the active matchers in this fixed order. [`RuleId::ALL` and `PolicyMatcher`](../src/ids.rs) · [`CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
 
 ### Tie-break table
 
@@ -66,16 +66,16 @@ Take the first applicable refusal in evaluation order.
 
 | Competing failures | Deciding rule | Current source |
 | --- | --- | --- |
-| Invalid encoding and any text violation | A proven encoding error comes first. The first malformed subsequence in source order supplies evidence. A valid scalar prefix truncated solely by a budget boundary requires more intake to decide. | `Profile::evaluate_with_options` invokes `decode_ingress_tracked` before evaluation. `decode_ingress_impl` emits the first `EncodingFailure` and excludes budget cuts (`Incomplete`). [evaluation.rs](../src/evaluation.rs) · [ingress.rs](../src/ingress.rs) |
-| Conflicts in preliminary repair passes, or one such conflict and any later rule violation | Use the first failing repair pass. For line-end trimming, its mark preflight comes before boundary comparison. Passes that compare boundaries use the first mismatch in unchanged runs in input order. | `repair_text` returns at the failing pass. `rewrite::apply_for_edition` checks line-end marks before constructing the output and `check_segmentation` stops at the first mismatch. [profile.rs](../src/profile.rs) · [rewrite.rs](../src/profile/rewrite.rs) |
-| Two matchers at one stage, one with an earlier text position | Higher-priority matcher wins anywhere in the field. For the selected matcher, take its first match in left-to-right matcher order. A proven prefix of a match may decide before its complete evidence is available. | `Rules::iter` visits `Rule::ALL`. `check_candidate` keeps the first match. `scan::rules` and `repertoire::matches` provide match order, including provisional match events. [lib.rs](../src/lib.rs) · [profile.rs](../src/profile.rs) · [scan.rs](../src/scan.rs) · [repertoire.rs](../src/profile/repertoire.rs) |
-| Repertoire and `mixed-script-words@1` | Repertoire wins at either stage, even when the mixed-script word starts earlier. | `Rule::ALL` places repertoire immediately before mixed-script words. `check_candidate` invokes the repertoire at that priority. [lib.rs](../src/lib.rs) · [profile.rs](../src/profile.rs) |
-| Candidate rejection and any output rejection, repair postcondition or limit | Candidate rejection wins. Evaluation does not enter the NFC pass. | `repair_text` returns when the pre-NFC `check_candidate` reports a match. [profile.rs](../src/profile.rs) |
-| Output rejection and failed repair postcondition | Higher-priority matcher wins in the common matcher list. The winning action determines the class. | `repair_text` adds repair postconditions to the output selection. `check_candidate` selects `Rule` or `StillMatches` inside the same loop. CR and NFC postconditions are established by construction. [profile.rs](../src/profile.rs) |
-| Output rule failure and field limit | The output matcher wins. | `evaluate_field` returns before deciding limits if `prepare_text` has decided a refusal. [profile.rs](../src/profile.rs) |
-| Several exceeded maxima | For both unchanged and repaired output, take the first exceeded maximum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Both unchanged and repaired evaluation select the first exceeded maximum in `Unit::ALL` order (`bytes`, `scalars`, `utf16`, `graphemes`), deferring lower-priority units during streaming recount while a higher-priority unit can still exceed. The deciding tuple is `(RefusalClass::MaxLimitExceeded, DecidingTarget::MaxLimit { unit, bound }, source)`, verified against `core-1-baseline.json`. [`Meter::decide_max_limits`, `Meter::run_checked` and `Meter::decide_limit`](../src/profile.rs) · [`core-1-baseline.json`](vectors/core-1-baseline.json) |
-| Several unmet minima | Take the first unmet minimum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Core field minima configured via `PolicyBuilder::min_limit` are checked in `Unit::ALL` order and decide `(RefusalClass::MinLimitNotMet, DecidingTarget::MinLimit { unit, bound }, source)`. [`Meter::decide_min_limits`](../src/profile.rs) · [`PolicyBuilder::min_limit`](../src/policy.rs) |
-| Maximum and minimum violated in different units | Exceeded maxima take priority over unmet minima. | `Meter::decide_limit` evaluates `Meter::decide_max_limits` before `Meter::decide_min_limits`, only checking minima when `work.decision` is still unset. [`Meter::decide_limit`, `Meter::decide_max_limits` and `Meter::decide_min_limits`](../src/profile.rs) |
+| Invalid encoding and any text violation | A proven encoding error comes first. The first malformed subsequence in source order supplies evidence. A valid scalar prefix truncated solely by a budget boundary requires more intake to decide. | `evaluate_one_shot` and `evaluate_shared` invoke `decode_ingress_tracked` before evaluation. `decode_ingress_impl` emits the first `EncodingFailure` and excludes budget cuts (`Incomplete`). [evaluation.rs](../src/evaluation.rs) · [ingress.rs](../src/ingress.rs) |
+| Conflicts in preliminary repair passes, or one such conflict and any later rule violation | Use the first failing repair pass. For line-end trimming, its mark preflight comes before boundary comparison. Passes that compare boundaries use the first mismatch in unchanged runs in input order. | `run_core` returns `CoreOutcome::Refuse` at the failing pass. `rewrite::apply_repair` checks `check_line_end_marks` before constructing the output and `check_segmentation` stops at the first mismatch. [evaluation.rs](../src/evaluation.rs) · [rewrite.rs](../src/profile/rewrite.rs) |
+| Two matchers at one stage, one with an earlier text position | Higher-priority matcher wins anywhere in the field. For the selected matcher, take its first match in left-to-right matcher order. A proven prefix of a match may decide before its complete evidence is available. | `CompiledPlan` iterates `ALL_MATCHERS` in priority order. `check_matchers` keeps the first `MatchControl::Decided` match (retaining any earlier provisional kind). `scan::run_rule` and `repertoire::matches` provide match order, including provisional (`None`-span) match events. [profile.rs](../src/profile.rs) · [evaluation.rs](../src/evaluation.rs) · [scan.rs](../src/scan.rs) · [repertoire.rs](../src/profile/repertoire.rs) |
+| Repertoire and `mixed-script-words@1` | Repertoire wins at either stage, even when the mixed-script word starts earlier. | `ALL_MATCHERS` places `PolicyMatcher::Repertoire` immediately before `RuleId::MIXED_SCRIPT_WORDS_V1`. `check_matchers` invokes `repertoire::matches` at that priority. [profile.rs](../src/profile.rs) · [evaluation.rs](../src/evaluation.rs) |
+| Candidate rejection and any output rejection, repair postcondition or limit | Candidate rejection wins. Evaluation does not enter the NFC pass. | `run_core` returns `CoreOutcome::Refuse` when the pre-NFC `check_matchers` pass over `candidate_matchers` reports a match. [evaluation.rs](../src/evaluation.rs) |
+| Output rejection and failed repair postcondition | Higher-priority matcher wins in the common matcher list. The winning action determines the class. | `CompiledPlan` adds repair postconditions to `output_matchers_after_nfc` and `postcondition_matchers`. `check_matchers` and `run_core` select `RefusalDetail::Rule` or `RefusalDetail::RepairConflict` (`StillMatches`) inside the same loop. CR and NFC postconditions are established by construction. [profile.rs](../src/profile.rs) · [evaluation.rs](../src/evaluation.rs) |
+| Output rule failure and field limit | The output matcher wins. | `run_core` returns `CoreOutcome::Refuse` before calling `OutputMeter::evaluate_limits` if the output `check_matchers` pass has decided a refusal. [evaluation.rs](../src/evaluation.rs) |
+| Several exceeded maxima | For both unchanged and repaired output, take the first exceeded maximum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Both unchanged and repaired evaluation select the first exceeded maximum in `Unit::ALL` order (`bytes`, `scalars`, `utf16`, `graphemes`) in `OutputMeter::evaluate_limits`, deferring lower-priority units during streaming recount while a higher-priority unit can still exceed. The deciding tuple is `(RefusalClass::MaxLimitExceeded, DecidingTarget::MaxLimit { unit, bound }, source)`, verified against `core-1-baseline.json`. [`OutputMeter` and `OutputMeter::evaluate_limits`](../src/evaluation.rs) · [`core-1-baseline.json`](vectors/core-1-baseline.json) |
+| Several unmet minima | Take the first unmet minimum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Core field minima configured via `PolicyBuilder::min_limit` are checked in `Unit::ALL` order in `OutputMeter::evaluate_limits` and decide `(RefusalClass::MinLimitNotMet, DecidingTarget::MinLimit { unit, bound }, source)`. [`OutputMeter::evaluate_limits`](../src/evaluation.rs) · [`PolicyBuilder::min_limit`](../src/policy.rs) |
+| Maximum and minimum violated in different units | Exceeded maxima take priority over unmet minima. | `OutputMeter::evaluate_limits` checks exceeded maxima (`first_exceeded.or(deciding)`) and returns `LimitOutcome::RefuseMax` before checking `min_limits`. [`OutputMeter::evaluate_limits`](../src/evaluation.rs) |
 
 An evaluator may decide early once it can prove the winning violation and rule out violations of all higher-priority bounds. Final counts use the number of UTF-8 bytes, Unicode scalar values, 16-bit UTF-16 units, or default extended grapheme clusters in `y`. Minima and maxima are independent across units. A limit's fitting prefix is evidence.
 
@@ -93,7 +93,7 @@ With signature stripping enabled, the UTF-16LE bytes `FF FE 61 00 62` report the
 
 Each row was run with the current inspector, UTF-8 ingress, default budgets and the pinned UCD 18 tables. `P` is `--field prose@1 --allow latin@1`. `L` is `--field label@1 --allow latin@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`. Every rule or pack name in that column has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. A bare matcher ID in a tuple means `Rule(id)`. The final column is the current inspector's original byte evidence, half-open.
 
-The guard annotations in rows 12, 17 and 18 give the normative evaluation stage. On row 12, the inspector reports `refusal_location.text: "input"` because `[0,3)` is in the original input. The candidate guard decides the refusal, and the tuple's source is `input`.
+The guard annotations in rows 12, 17 and 18 give the normative evaluation stage. On row 12, the schema-5 inspector reports `deciding_refusal.source: 1` (referencing source `1`, `"stage":"original"`) and `attribution: {"kind":"exact","source":1,"span":[0,3]}` because `[0,3)` is in the original input. The candidate guard decides the refusal, and the tuple's source is `input`.
 
 | # | Input | Options | Deciding class, matcher or limit, source | Current byte evidence |
 | --- | --- | --- | --- | --- |
@@ -123,17 +123,17 @@ The guard annotations in rows 12, 17 and 18 give the normative evaluation stage.
 | 24 | `e\u0301` | `-M scalars=1` | `(MaxLimitExceeded, (scalars, 1), input)` | No match span. Only the scalar maximum is configured. |
 | 25 | `ab` | `-M graphemes=1` | `(MaxLimitExceeded, (graphemes, 1), input)` | No match span. Only the grapheme maximum is configured. |
 
-The command used was the following build and inspector invocation (with schema-1 rule names and expanded options). Substitute the input and expanded options from the table; the example runs row 1. The inspector prints `invalid_utf8` for encoding refusals and `length limit exceeded` for every maximum. Rows 22–25 identify the limit through the single configured bound and the reported overage. Row 15 records the pre-1.0 emoji repair conflict, which schema 1 and the current crate reject with `NoRepair` (checked in `refusal_examples` in [`core1_baseline.rs`](../tests/core1_baseline.rs)).
+The command used was the following build and inspector invocation (with schema-1 rule names and expanded options). Substitute the input and expanded options from the table; the example runs row 1. In schema-5 JSON output, the inspector emits `"class":"invalid_encoding"` (`reason: "invalid UTF-8 at ..."`) for encoding refusals and `"class":"max_limit_exceeded"` (`target: {"kind":"max_limit",...}` with `"limits":[...]`) for every maximum. Rows 22–25 identify the limit through the single configured bound and the reported overage. Row 15 records the pre-1.0 emoji repair conflict, which schema 1 and the current crate reject with `NoRepair` (checked in `refusal_examples` in [`core1_baseline.rs`](../tests/core1_baseline.rs)).
 
 ```sh
-cargo run --locked --offline -q -p text-policy --bin text-inspect -- --help
+cargo build --locked --offline -p text-policy --bin text-inspect
 printf '%b' '\x03a\u202e' |
   target/debug/text-inspect --json --detail --reject controls@1 --reject bidi-controls@1 -
 ```
 
 ### Known change from pre-1.0 behaviour
 
-With `repair(cr@1)` and maxima `scalars=2` and `utf16=0`, `"ab\r"` and `"ab\n"` both have `"ab\n"` as their measured output. `core@1` decides `(MaxLimitExceeded, (scalars, 2), input)` for both, since scalars precede UTF-16 in final-output unit order. In pre-1.0, `"ab\r"` decides the UTF-16 maximum when the repaired recount reaches `a`. Unchanged `"ab\n"` decides the scalar maximum. At full budget the pre-1.0 inspector lists both exceeded limits in unit order for either input. The limited-work command exposes the repaired-output decision.
+With `repair(cr@1)` and maxima `scalars=2` and `utf16=0`, `"ab\r"` and `"ab\n"` both have `"ab\n"` as their measured output. `core@1` decides `(MaxLimitExceeded, (scalars, 2), input)` for both at sufficient budget, since scalars precede UTF-16 in final-output unit order. In the pre-1.0 baseline, `"ab\r"` decided the UTF-16 maximum when the repaired recount reached `a`, while unchanged `"ab\n"` decided the scalar maximum; at `--work 12`, the pre-1.0 inspector reported `unavailable_limit_count: {"unit":"utf16","max":0}` (and `{"unit":"scalars","max":0}` with `scalars=0`), whereas the current `core@1` inspector returns `"outcome":"incomplete","exhaustion":"work"` at `--work 12` and decides `(MaxLimitExceeded, (scalars, 2), input)` once enough work is available.
 
 ```sh
 printf '%b' 'ab\r' | target/debug/text-inspect --json --detail --findings 0 --work 12 \
@@ -142,7 +142,7 @@ printf '%b' 'ab\n' | target/debug/text-inspect --json --detail \
   --repair cr@1 --limit scalars=2 --limit utf16=0 -
 ```
 
-The first command reports `unavailable_limit_count: {"unit":"utf16","max":0}`. With `scalars=0` in that command, both non-byte limits cross at the first scalar and the field reports `{"unit":"scalars","max":0}`. With `bytes=2` in place of `scalars=2` and `--work 11`, the byte cap decides before recounting. The existing `a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` test exercises `StillMatches` directly. The shared-loop source establishes its priority relative to a rejection. [profile.rs](../src/profile.rs)
+The `a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` test exercises `StillMatches` directly, and `CompiledPlan` with `check_matchers` establishes its priority relative to a rejection. [`a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings` and `CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
 
 ## Repair replay
 
@@ -172,11 +172,11 @@ Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+202
 
 Find all elementary edits against the immutable input of the pass. Apply in ascending input range order. Copy untouched text between replacements and after the last edit. Coalesce each maximal chain of edits of the same rule whose ranges are adjacent in that pass's input. The record spans the whole chain and its replacement is the concatenation in input order. Structural validation and the correspondence map use the elementary matches before coalescing.
 
-For NFC, start a segment at the first scalar and before every subsequent scalar whose `Canonical_Combining_Class` is 0 and whose `NFC_Quick_Check` is `Yes` in the edition. End at the next segment start or end of text. Empty input has zero segments. Apply canonical decomposition, stable canonical ordering and canonical composition, including algorithmic Hangul, to each segment. Emit a changed segment's entire pass-input range and entire NFC replacement, including unchanged edges. Zero-class `Maybe` scalars such as Hangul V and T jamo do not split a segment. A leading non-starter run belongs to the first segment. [`changes` and `visit_segment`](../../bounded-unicode/src/normalization/mod.rs) · [`Rewrite::normalize`](../src/profile/rewrite.rs) · [UAX #15 revision 58](https://www.unicode.org/reports/tr15/tr15-58.html)
+For NFC, start a segment at the first scalar and before every subsequent scalar whose `Canonical_Combining_Class` is 0 and whose `NFC_Quick_Check` is `Yes` in the edition. End at the next segment start or end of text. Empty input has zero segments. Apply canonical decomposition, stable canonical ordering and canonical composition, including algorithmic Hangul, to each segment. Emit a changed segment's entire pass-input range and entire NFC replacement, including unchanged edges. Zero-class `Maybe` scalars such as Hangul V and T jamo do not split a segment. A leading non-starter run belongs to the first segment. [`changes_for_edition` and `visit_segment`](../../bounded-unicode/src/normalization/mod.rs) · [`Rewrite::normalize`](../src/profile/rewrite.rs) · [UAX #15 revision 58](https://www.unicode.org/reports/tr15/tr15-58.html)
 
 For paste, variant and whitespace repairs, require default extended grapheme boundary status to agree at every scalar boundary of each nonempty unchanged run, including both edges. At a deletion both unchanged edges can map to the same output position. Compare in ascending input order. The first mismatch gives `ChangesGraphemeSegmentation`. CRLF and CR are already whole line-break clusters. NFC preserves grapheme boundaries under canonical equivalence. Both passes are exempt from the run comparison. [`check_segmentation`](../src/profile/rewrite.rs) · [UAX #29 revision 49](https://www.unicode.org/reports/tr29/tr29-49.html)
 
-`SplitsGrapheme` is unreachable in 1.0. The pre-1.0 emoji repair raised it when the matched emoji occupied only part of its enclosing grapheme cluster. Schema 1 excludes that repair, and the seven supported repairs use the structural rules above and the line-end preflight below. [`apply_for_edition`](../src/profile/rewrite.rs)
+`SplitsGrapheme` is unreachable in 1.0. The pre-1.0 emoji repair raised it when the matched emoji occupied only part of its enclosing grapheme cluster. Schema 1 excludes that repair, and the seven supported repairs use the structural rules above and the line-end preflight below. [`apply_repair`](../src/profile/rewrite.rs)
 
 Line-end trimming first examines each line's final grapheme cluster for an attached non-whitespace scalar after a horizontal run that began at a grapheme boundary. Such a final cluster gives `ChangesGraphemeSegmentation` even if the run alone would escape the line-end matcher. Test each run with the segmentation state from before its first whitespace scalar. If the following scalar joins the previous cluster under that state, the current evidence includes that preceding cluster and the suffix from the attached scalar. Otherwise the evidence starts at the final cluster. A subsequent cluster start clears the pending preflight conflict, and a hard break or end of field finalizes it. [`check_line_end_marks`](../src/profile/rewrite.rs)
 
@@ -199,7 +199,7 @@ The rule determines the record's impact. CR and NFC repairs have spelling impact
 | `Inserted(anchor)` | A source point with left or right affinity for text with no original predecessor. The 1.0 repairs only replace or delete nonempty source-backed ranges, so the complete ledger has no such records. |
 | `Unavailable` | Attribution could not be established for an optional finding. |
 
-Two complete ledgers for the same evaluation must agree on every record, including attribution class and surviving span. Attribution is mandatory for each repair and the deciding refusal. Optional findings carry attribution when available and may report `Unavailable`, including after optional reporting resources are exhausted. The current `original_span` computes an unlabelled cover. `original_sources` can retain disjoint evidence for conflicts. The replay contract preserves the current NFC common-edge correspondence and makes exactness and gaps explicit. [`source_edge`, `original_span` and `visit_sources`](../src/profile/rewrite.rs)
+Two complete ledgers for the same evaluation must agree on every record, including attribution class and surviving span. Attribution is mandatory for each repair and the deciding refusal. Optional findings carry attribution when available and may report `Unavailable`, including after optional reporting resources are exhausted. The current engine maintains exact per-pass `EditPass` correspondence and `IngressMap` chains in `Provenance`, computing `Exact`, `Disjoint`, `Covering`, or `Inserted` attributions via `attribute_pass_span` and `attribute_pass_ranges`, while `ConflictSources` and `visit_sources` collect disjoint conflict evidence in `rewrite.rs`. [`Provenance`, `attribute_pass_span`, and `attribute_pass_ranges` in evaluation.rs](../src/evaluation.rs) · [`EditPass` and `IngressMap` in location.rs](../src/location.rs) · [`source_edge` and `visit_sources` in rewrite.rs](../src/profile/rewrite.rs)
 
 With space-variant and NFC repair, `"\u{00A0}\u{0315}\u{0300}"` becomes `" \u{0300}\u{0315}"`. The space replacement survives on the common NFC prefix at `[0,1)`. The NFC record's span is `[0,5)`, so the two records both mark the leading space.
 
@@ -283,7 +283,7 @@ Only named field profiles guarantee idempotence. Given a fresh, sufficient budge
 
 An unrestricted custom policy with only `repair(line-end-whitespace@1)` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end. The second pass refuses with `ChangesGraphemeSegmentation`.
 
-Run from the repository root with a pre-1.0 build of `text-inspect` in a UTF-8 locale. The first command shows the accepted bytes in hex. The second feeds those bytes back to the same policy.
+Run from the repository root after building `text-inspect` in a UTF-8 locale. The first command shows the accepted bytes in hex. The second feeds those bytes back to the same policy.
 
 ```bash
 set -o pipefail
@@ -297,10 +297,9 @@ printf 'Exit status: %s\n' "$?"
 ```
 
 ```text
-profile: 5 output bytes | Unicode 18.0.0
+profile: pass | 5 output bytes | Unicode 18.0.0
  61 20 cc 81 0a
-profile: refused (line-end-whitespace@1 would change grapheme boundaries outside the repaired span at source bytes 0..1, 2..4) | 5 bytes, 4 scalars, 4 UTF-16 units, 3 grapheme clusters | Unicode 18.0.0
-  bytes 4..5  LINE FEED (LF) (U+000A, Cc, White_Space)
+profile: refused (line-end-whitespace@1 would change grapheme boundaries outside the repaired span at source bytes 0..1, 2..4) | 5 bytes input | Unicode 18.0.0
 Exit status: 1
 ```
 

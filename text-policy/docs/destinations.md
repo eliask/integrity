@@ -19,4 +19,4 @@ Platform rules that go beyond single-field `core@1` semantics—such as weighted
 
 ## Preset IDs
 
-Built-in destination presets (`Profile::named`, `--dest`, and `target hn`) are retired from `text-policy` and `text-inspect`. When an outer adapter envelope versions a destination-specific contract, it uses its own envelope and dated adapter identifiers (such as `name@YYYY-MM`, with `-rN` for intra-month revisions) outside the core schema-1 policy document. [Policy document schema](../spec/policy-document-1.md)
+Built-in destination presets are retired from `text-policy` and `text-inspect`. When an outer adapter envelope versions a destination-specific contract, it uses its own envelope and dated adapter identifiers (such as `name@YYYY-MM`, with `-rN` for intra-month revisions) outside the core schema-1 policy document. [Policy document schema](../spec/policy-document-1.md)
