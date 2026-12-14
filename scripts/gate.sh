@@ -194,6 +194,22 @@ if command -v gcc >/dev/null; then
 else
     echo "Skipped C11 smoke test because gcc is not installed."
 fi
+if command -v g++ >/dev/null; then
+    (
+        cpp_smoke_bin=$(mktemp "$TMPDIR/cpp_smoke.XXXXXX")
+        trap 'rm -f -- "$cpp_smoke_bin"' EXIT
+        ffi_lib="target/debug/libtext_policy_ffi.so"
+        if [[ -f "target/debug/libtext_policy_ffi.dylib" ]]; then
+            ffi_lib="target/debug/libtext_policy_ffi.dylib"
+        fi
+        g++ -std=c++17 -Wall -Wextra -Werror -Itext-policy-ffi/include \
+            text-policy-ffi/tests/cpp_smoke.cpp "$ffi_lib" \
+            -Wl,-rpath,"$PWD/target/debug" -o "$cpp_smoke_bin"
+        "$cpp_smoke_bin"
+    )
+else
+    echo "Skipped C++17 smoke test because g++ is not installed."
+fi
 "${run_python[@]}" text-policy-ffi/bindings/python/test_text_policy.py -v
 
 echo "== WebAssembly build and JS/WASM bindings =="

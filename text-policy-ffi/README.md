@@ -44,7 +44,7 @@ if (tp_policy_compile((const uint8_t *)doc, strlen(doc), &policy, err_buf, sizeo
 }
 ```
 
-Link `target/debug/libtext_policy_ffi.so` (or `.a`) with `-std=c11 -Itext-policy-ffi/include`. [C11 smoke test](tests/c_smoke.c)
+Link `target/debug/libtext_policy_ffi.so` (or `.a`) with `-std=c11 -Itext-policy-ffi/include`, or in C++17 (`std::unique_ptr` RAII handles) with `-std=c++17 -Itext-policy-ffi/include`. [C11 smoke test](tests/c_smoke.c) · [C++17 smoke test](tests/cpp_smoke.cpp)
 
 ## Python (`ctypes`) quick start
 
@@ -93,7 +93,7 @@ try {
 }
 ```
 
-[JS/WASM binding](bindings/js/text-policy.mjs) · [JS/WASM tests](bindings/js/test.mjs)
+Serve the repository root locally (for example, `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html` to try the offline browser demo against the compiled WASM module. [JS/WASM binding](bindings/js/text-policy.mjs) · [JS/WASM tests](bindings/js/test.mjs) · [Offline browser demo](bindings/js/demo.html)
 
 ## ABI invariants
 

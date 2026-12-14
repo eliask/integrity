@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>text-policy WebAssembly Demo</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: system-ui, -apple-system, sans-serif;
+      --border: #8884;
+      --bg-card: #8881;
+      --pass: #1b7f3b;
+      --refuse: #b42318;
+      --incomplete: #b54708;
+    }
+    body {
+      max-width: 1040px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      line-height: 1.45;
+    }
+    h1, h2, h3 { margin-top: 1.25rem; margin-bottom: 0.5rem; }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      align-items: center;
+      margin-bottom: 0.75rem;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+    .card {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      border-radius: 8px;
+      padding: 0.75rem 1rem;
+    }
+    textarea, select, input[type="number"], button {
+      font: inherit;
+      padding: 0.35rem 0.55rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    textarea {
+      width: 100%;
+      box-sizing: border-box;
+      min-height: 5.5rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    pre {
+      margin: 0.4rem 0 0;
+      padding: 0.5rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9rem;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.6rem;
+      border-radius: 999px;
+      font-weight: 600;
+      color: #fff;
+    }
+    .badge.pass { background: var(--pass); }
+    .badge.refuse { background: var(--refuse); }
+    .badge.incomplete { background: var(--incomplete); }
+    .presets { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.75rem; }
+    .muted { opacity: 0.75; font-size: 0.9rem; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+</head>
+<body>
+  <h1>text-policy WebAssembly Demo</h1>
+  <p class="muted">Zero-dependency offline browser demo running <code>text-policy-ffi</code> via WebAssembly (<code>./text-policy.mjs</code>).</p>
+
+  <div class="card">
+    <div class="row">
+      <label for="wasm-file">Load WASM module (auto-loads built artifact when served):</label>
+      <input type="file" id="wasm-file" accept=".wasm">
+      <span id="wasm-status" class="muted">Loading WASM…</span>
+    </div>
+    <div class="row">
+      <label for="policy-select">Policy:</label>
+      <select id="policy-select">
+        <option value="prose-unrestricted">prose@1 (unrestricted)</option>
+        <option value="label-unrestricted">label@1 (unrestricted)</option>
+        <option value="prose-latin">prose@1 (latin@1)</option>
+        <option value="label-latin">label@1 (latin@1)</option>
+      </select>
+      <label for="work-budget">Work budget:</label>
+      <input type="number" id="work-budget" min="0" step="64" value="1048576">
+      <button type="button" id="run-btn">Evaluate</button>
+    </div>
+    <div class="presets" id="presets"></div>
+    <label for="draft-input">Draft text (evaluated directly as native UTF-16 JS string):</label>
+    <textarea id="draft-input"></textarea>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Outcome <span id="outcome-badge" class="badge">-</span></h3>
+      <div id="outcome-summary" class="muted">Waiting for evaluation…</div>
+      <h3>Accepted Output</h3>
+      <pre id="accepted-out">(none)</pre>
+    </div>
+    <div class="card">
+      <h3>Policy Identity</h3>
+      <div>Digest: <code id="policy-digest">-</code></div>
+      <pre id="policy-canonical">-</pre>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>Refusal / Ledger</h3>
+      <pre id="decision-json">[]</pre>
+    </div>
+    <div class="card">
+      <h3>Evaluation Report</h3>
+      <pre id="report-json">{}</pre>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      OUTCOME_INCOMPLETE,
+      OUTCOME_PASS,
+      OUTCOME_REFUSE,
+      ReportOptions,
+      loadTextPolicy,
+    } from "./text-policy.mjs";
+
+    const DEFAULT_WASM_PATH = "../../../target/wasm32-unknown-unknown/release/text_policy_ffi.wasm";
+    const PRESETS = [
+      { label: "Multilingual NFC", text: "e\u{0301} — Ọjọ́ ìsinmi — ภาษา\u{200B}ไทย — 𠮷田" },
+      { label: "Paste debris", text: "hello\u{200B}world\u{00AD}test" },
+      { label: "Bidi Trojan", text: "invoice_\u{202E}txt.exe" },
+      { label: "Mixed script", text: "p\u{0430}ypal" },
+      { label: "Excessive marks", text: "a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}" },
+      { label: "CRLF + line-end ws", text: "alpha  \r\nbeta \t\r\n" },
+      { label: "Variation sequences", text: "0\u{FE00} \u{3402}\u{E0100} \u{2018}\u{FE00} vs A\u{FE00}" },
+      { label: "Lone UTF-16 surrogate", text: "bad-" + String.fromCharCode(0xD800) + "-tail" },
+    ];
+
+    const wasmFileEl = document.getElementById("wasm-file");
+    const wasmStatusEl = document.getElementById("wasm-status");
+    const policySelectEl = document.getElementById("policy-select");
+    const workBudgetEl = document.getElementById("work-budget");
+    const runBtnEl = document.getElementById("run-btn");
+    const presetsEl = document.getElementById("presets");
+    const draftInputEl = document.getElementById("draft-input");
+    const outcomeBadgeEl = document.getElementById("outcome-badge");
+    const outcomeSummaryEl = document.getElementById("outcome-summary");
+    const acceptedOutEl = document.getElementById("accepted-out");
+    const policyDigestEl = document.getElementById("policy-digest");
+    const policyCanonicalEl = document.getElementById("policy-canonical");
+    const decisionJsonEl = document.getElementById("decision-json");
+    const reportJsonEl = document.getElementById("report-json");
+
+    let tp = null;
+    let compiledPolicies = new Map();
+
+    function buildPolicyDoc(key, edition) {
+      switch (key) {
+        case "prose-unrestricted":
+          return { schema: 1, edition, field: "prose@1", repertoire: { mode: "unrestricted" } };
+        case "label-unrestricted":
+          return { schema: 1, edition, field: "label@1", repertoire: { mode: "unrestricted" } };
+        case "prose-latin":
+          return { schema: 1, edition, field: "prose@1", repertoire: { mode: "packs", packs: ["latin@1"] } };
+        case "label-latin":
+          return { schema: 1, edition, field: "label@1", repertoire: { mode: "packs", packs: ["latin@1"] } };
+        default:
+          return { schema: 1, edition, field: "prose@1", repertoire: { mode: "unrestricted" } };
+      }
+    }
+
+    function escapeVisible(str) {
+      return Array.from(str, (ch) => {
+        const cp = ch.codePointAt(0);
+        if (cp >= 0xD800 && cp <= 0xDFFF) {
+          return `\\u{${cp.toString(16).toUpperCase()}}`;
+        }
+        return ch;
+      }).join("");
+    }
+
+    function disposePolicies() {
+      for (const policy of compiledPolicies.values()) {
+        policy.dispose();
+      }
+      compiledPolicies.clear();
+    }
+
+    function getPolicy(key) {
+      if (!compiledPolicies.has(key)) {
+        const edition = tp.editions()[0].id;
+        compiledPolicies.set(key, tp.Policy.compile(buildPolicyDoc(key, edition)));
+      }
+      return compiledPolicies.get(key);
+    }
+
+    function evaluateNow() {
+      if (!tp) return;
+      const policy = getPolicy(policySelectEl.value);
+      policyDigestEl.textContent = policy.digestHex();
+      policyCanonicalEl.textContent = JSON.stringify(JSON.parse(policy.canonicalJson()), null, 2);
+
+      const input = draftInputEl.value;
+      const workCap = Math.max(0, Math.floor(Number(workBudgetEl.value) || 0));
+      const budget = tp.Budget.forMaxInput(Math.max(4096, input.length * 4));
+      budget.work = BigInt(workCap);
+      const options = new ReportOptions({ counts: true, editMap: true, refusedCandidate: true, findings: 32, observations: 32 });
+      const ev = policy.evaluate(input, budget, options);
+
+      try {
+        outcomeBadgeEl.className = "badge";
+        if (ev.outcome === OUTCOME_PASS) {
+          outcomeBadgeEl.classList.add("pass");
+          outcomeBadgeEl.textContent = "PASS";
+          outcomeSummaryEl.textContent = `Ledger records: ${ev.ledger.length}`;
+          acceptedOutEl.textContent = escapeVisible(ev.accepted);
+          decisionJsonEl.textContent = JSON.stringify(ev.ledger, null, 2);
+        } else if (ev.outcome === OUTCOME_REFUSE) {
+          const refusal = ev.refusal;
+          outcomeBadgeEl.classList.add("refuse");
+          outcomeBadgeEl.textContent = "REFUSE";
+          outcomeSummaryEl.textContent = `Class: ${refusal?.class ?? "unknown"}`;
+          acceptedOutEl.textContent = "(refused)";
+          decisionJsonEl.textContent = JSON.stringify(refusal, null, 2);
+        } else if (ev.outcome === OUTCOME_INCOMPLETE) {
+          outcomeBadgeEl.classList.add("incomplete");
+          outcomeBadgeEl.textContent = "INCOMPLETE";
+          outcomeSummaryEl.textContent = `Exhaustion code: ${ev.exhaustion}`;
+          acceptedOutEl.textContent = "(incomplete)";
+          decisionJsonEl.textContent = JSON.stringify({ exhaustion: ev.exhaustion }, null, 2);
+        }
+        reportJsonEl.textContent = JSON.stringify(ev.report, null, 2);
+      } finally {
+        ev.dispose();
+      }
+    }
+
+    async function initFromBytes(bytes, sourceLabel) {
+      disposePolicies();
+      tp = await loadTextPolicy(bytes);
+      const editions = tp.editions();
+      wasmStatusEl.textContent = `Loaded ${sourceLabel} (ABI v${tp.ABI_VERSION}, edition ${editions[0]?.id ?? "?"})`;
+      evaluateNow();
+    }
+
+    for (const preset of PRESETS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = preset.label;
+      btn.addEventListener("click", () => {
+        draftInputEl.value = preset.text;
+        evaluateNow();
+      });
+      presetsEl.appendChild(btn);
+    }
+    draftInputEl.value = PRESETS[0].text;
+
+    wasmFileEl.addEventListener("change", async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        await initFromBytes(await file.arrayBuffer(), file.name);
+      } catch (err) {
+        wasmStatusEl.textContent = `Load error: ${err.message}`;
+      }
+    });
+
+    policySelectEl.addEventListener("change", evaluateNow);
+    workBudgetEl.addEventListener("change", evaluateNow);
+    draftInputEl.addEventListener("input", evaluateNow);
+    runBtnEl.addEventListener("click", evaluateNow);
+
+    try {
+      const res = await fetch(DEFAULT_WASM_PATH);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await initFromBytes(await res.arrayBuffer(), "target/wasm32-unknown-unknown/release/text_policy_ffi.wasm");
+    } catch (err) {
+      wasmStatusEl.textContent = `Auto-fetch skipped (${err.message}); choose text_policy_ffi.wasm above.`;
+    }
+  </script>
+</body>
+</html>

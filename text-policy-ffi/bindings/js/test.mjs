@@ -588,3 +588,21 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
     }
   }
 });
+
+test("browser demo.html stays offline and imports valid bindings", async () => {
+  const html = await readFile(new URL("demo.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /https?:\/\//i, "demo.html must not reference external HTTP/HTTPS URLs");
+
+  const importMatch = html.match(/import\s*\{([^}]+)\}\s*from\s*["']\.\/text-policy\.mjs["']/);
+  assert.ok(importMatch, "demo.html must import bindings from ./text-policy.mjs");
+
+  const moduleExports = await import("./text-policy.mjs");
+  const importedNames = importMatch[1]
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  assert.ok(importedNames.length > 0, "demo.html must import at least one symbol");
+  for (const name of importedNames) {
+    assert.ok(name in moduleExports, `missing export ${name} in text-policy.mjs`);
+  }
+});
