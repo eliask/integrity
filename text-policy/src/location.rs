@@ -983,11 +983,16 @@ impl EditMap {
 
     /// Append a repair pass whose `input_len` equals the current output byte length.
     pub fn push_pass(&mut self, pass: EditPass) -> bool {
+        self.try_push_pass(pass).unwrap_or(false)
+    }
+
+    pub(crate) fn try_push_pass(&mut self, pass: EditPass) -> Result<bool, ()> {
         if pass.input_len() != self.output_len() {
-            return false;
+            return Ok(false);
         }
+        self.passes.try_reserve(1).map_err(|_| ())?;
         self.passes.push(pass);
-        true
+        Ok(true)
     }
 
     /// Ingress correspondence between original and decoded sources.
@@ -1045,35 +1050,49 @@ impl EditMap {
         start: Offset,
         end: Offset,
     ) -> Attribution {
+        self.try_attribute_pass_range(pass_index, start, end, &mut NoopAccounting)
+            .unwrap_or(Attribution::Unavailable)
+    }
+
+    fn try_attribute_pass_range<A: Accounting>(
+        &self,
+        pass_index: usize,
+        start: Offset,
+        end: Offset,
+        accounting: &mut A,
+    ) -> Result<Attribution, SpanComputeError<A::Error>> {
         let Some(stage_len) = self.stage_len(pass_index) else {
-            return Attribution::Unavailable;
+            return Ok(Attribution::Unavailable);
         };
         if start > end || end > stage_len {
-            return Attribution::Unavailable;
+            return Ok(Attribution::Unavailable);
         }
         let Some(earlier_passes) = self.passes.get(..pass_index) else {
-            return Attribution::Unavailable;
+            return Ok(Attribution::Unavailable);
         };
 
         if start == end {
-            return self.attribute_empty_range(earlier_passes, start);
+            return self.try_attribute_empty_range(earlier_passes, start, accounting);
         }
 
-        let mut ranges = vec![Interval::new(start, end)];
+        let mut ranges = Vec::new();
+        vec_try_push(&mut ranges, Interval::new(start, end))?;
         let mut approximate = false;
         let mut inserted_anchor: Option<(usize, Offset)> = None;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
+            accounting.charge(1).map_err(SpanComputeError::Accounting)?;
             let mut next_ranges = Vec::new();
             for q in ranges {
-                walk_range_backward(
+                try_walk_range_backward(
                     pass,
                     q,
                     idx,
                     &mut next_ranges,
                     &mut approximate,
                     &mut inserted_anchor,
-                );
+                    accounting,
+                )?;
             }
             merge_sorted_intervals(&mut next_ranges);
             ranges = next_ranges;
@@ -1083,12 +1102,12 @@ impl EditMap {
             if let Some((pass_idx, offset)) = inserted_anchor
                 && let Some(anchor) = self.attribute_pass_anchor(pass_idx, offset, Affinity::Left)
             {
-                return Attribution::Inserted(anchor);
+                return Ok(Attribution::Inserted(anchor));
             }
-            return Attribution::Unavailable;
+            return Ok(Attribution::Unavailable);
         }
 
-        self.finalize_attribution(&ranges, approximate)
+        self.try_finalize_attribution(&ranges, approximate)
     }
 
     /// Attribute an empty point at `offset` with `affinity` in `decoded` coordinates.
@@ -1128,11 +1147,22 @@ impl EditMap {
 
     /// Compute coalesced records with original attributions and independent surviving output spans.
     pub fn compute_surviving_spans(&self) -> Vec<CoalescedRecord> {
+        self.compute_surviving_spans_with_accounting(&mut NoopAccounting)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn compute_surviving_spans_with_accounting<A: Accounting>(
+        &self,
+        accounting: &mut A,
+    ) -> Result<Vec<CoalescedRecord>, SpanComputeError<A::Error>> {
         let mut records = Vec::new();
         for (pass_index, pass) in self.passes.iter().enumerate() {
+            accounting.charge(1).map_err(SpanComputeError::Accounting)?;
             let mut cursor = 0usize;
             let edits = pass.edits();
             while let Some(first) = edits.get(cursor) {
+                accounting.charge(1).map_err(SpanComputeError::Accounting)?;
+                accounting.record_reads(1);
                 let in_start = first.record_before.start;
                 let out_start = first.record_after.start;
                 let mut in_end = first.record_before.end;
@@ -1143,24 +1173,31 @@ impl EditMap {
                     if next.record_before.start != in_end {
                         break;
                     }
+                    accounting.charge(1).map_err(SpanComputeError::Accounting)?;
+                    accounting.record_reads(1);
                     in_end = next.record_before.end;
                     out_end = next.record_after.end;
                     cursor += 1;
                 }
 
-                let attribution = self.attribute_pass_range(pass_index, in_start, in_end);
-                let surviving = self.surviving_span(pass_index, out_start, out_end);
-                records.push(CoalescedRecord {
-                    pass_index,
-                    rule: pass.rule(),
-                    pass_input: in_start..in_end,
-                    pass_output: out_start..out_end,
-                    attribution,
-                    surviving,
-                });
+                let attribution =
+                    self.try_attribute_pass_range(pass_index, in_start, in_end, accounting)?;
+                let surviving =
+                    self.try_surviving_span(pass_index, out_start, out_end, accounting)?;
+                vec_try_push(
+                    &mut records,
+                    CoalescedRecord {
+                        pass_index,
+                        rule: pass.rule(),
+                        pass_input: in_start..in_end,
+                        pass_output: out_start..out_end,
+                        attribution,
+                        surviving,
+                    },
+                )?;
             }
         }
-        records
+        Ok(records)
     }
 
     /// Propagate a mark `[out_start, out_end)` in the output of `pass_index` across all
@@ -1172,29 +1209,48 @@ impl EditMap {
         out_start: Offset,
         out_end: Offset,
     ) -> Option<Span> {
-        let pass = self.passes.get(pass_index)?;
+        self.try_surviving_span(pass_index, out_start, out_end, &mut NoopAccounting)
+            .ok()
+            .flatten()
+    }
+
+    fn try_surviving_span<A: Accounting>(
+        &self,
+        pass_index: usize,
+        out_start: Offset,
+        out_end: Offset,
+        accounting: &mut A,
+    ) -> Result<Option<Span>, SpanComputeError<A::Error>> {
+        let Some(pass) = self.passes.get(pass_index) else {
+            return Ok(None);
+        };
         if out_start >= out_end || out_end > pass.output_len() {
-            return None;
+            return Ok(None);
         }
-        let mut marks = vec![Interval::new(out_start, out_end)];
-        for later in self.passes.get(pass_index + 1..)? {
+        let Some(later_passes) = self.passes.get(pass_index + 1..) else {
+            return Ok(None);
+        };
+        let mut marks = Vec::new();
+        vec_try_push(&mut marks, Interval::new(out_start, out_end))?;
+        for later in later_passes {
+            accounting.charge(1).map_err(SpanComputeError::Accounting)?;
             let mut next_marks = Vec::new();
             for mark in marks {
-                propagate_mark_forward(later, mark, &mut next_marks);
+                try_propagate_mark_forward(later, mark, &mut next_marks, accounting)?;
             }
             merge_sorted_intervals(&mut next_marks);
             marks = next_marks;
             if marks.is_empty() {
-                return None;
+                return Ok(None);
             }
         }
-        if marks.len() == 1 {
-            let only = marks.first()?;
-            if only.start < only.end {
-                return Span::new(self.output.id(), only.start, only.end);
-            }
+        if marks.len() == 1
+            && let Some(only) = marks.first()
+            && only.start < only.end
+        {
+            return Ok(Span::new(self.output.id(), only.start, only.end));
         }
-        None
+        Ok(None)
     }
 
     /// Project a source or decoded [`Span`] forward to the final output, charging `accounting`.
@@ -1256,23 +1312,29 @@ impl EditMap {
         }
     }
 
-    fn attribute_empty_range(&self, earlier_passes: &[EditPass], offset: Offset) -> Attribution {
+    fn try_attribute_empty_range<A: Accounting>(
+        &self,
+        earlier_passes: &[EditPass],
+        offset: Offset,
+        accounting: &mut A,
+    ) -> Result<Attribution, SpanComputeError<A::Error>> {
         let mut cur_start = offset;
         let mut cur_end = offset;
         let mut approximate = false;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
+            accounting.charge(1).map_err(SpanComputeError::Accounting)?;
             if cur_start != cur_end {
                 let Some(next_start) = map_widened_bound(pass, cur_start, Affinity::Left) else {
-                    return Attribution::Unavailable;
+                    return Ok(Attribution::Unavailable);
                 };
                 let Some(next_end) = map_widened_bound(pass, cur_end, Affinity::Right) else {
-                    return Attribution::Unavailable;
+                    return Ok(Attribution::Unavailable);
                 };
                 if next_start == next_end {
-                    return self
+                    return Ok(self
                         .attribute_pass_anchor(idx, next_start, Affinity::Left)
-                        .map_or(Attribution::Unavailable, Attribution::Inserted);
+                        .map_or(Attribution::Unavailable, Attribution::Inserted));
                 }
                 cur_start = next_start;
                 cur_end = next_end;
@@ -1310,9 +1372,9 @@ impl EditMap {
             };
 
             if inside.before.is_empty() {
-                return self
+                return Ok(self
                     .attribute_pass_anchor(idx, inside.before.start, Affinity::Left)
-                    .map_or(Attribution::Unavailable, Attribution::Inserted);
+                    .map_or(Attribution::Unavailable, Attribution::Inserted));
             }
             cur_start = inside.before.start;
             cur_end = inside.before.end;
@@ -1322,37 +1384,46 @@ impl EditMap {
         let Some((span, ingress_approx)) =
             self.ingress.map_decoded_range_backward(cur_start, cur_end)
         else {
-            return Attribution::Unavailable;
+            return Ok(Attribution::Unavailable);
         };
-        if approximate || ingress_approx {
+        Ok(if approximate || ingress_approx {
             Attribution::Covering(span)
         } else {
             Attribution::Exact(span)
-        }
+        })
     }
 
-    fn finalize_attribution(&self, ranges: &[Interval], approximate: bool) -> Attribution {
+    fn try_finalize_attribution<E>(
+        &self,
+        ranges: &[Interval],
+        approximate: bool,
+    ) -> Result<Attribution, SpanComputeError<E>> {
         if approximate {
             let (Some(first), Some(last)) = (ranges.first(), ranges.last()) else {
-                return Attribution::Unavailable;
+                return Ok(Attribution::Unavailable);
             };
-            return match self
-                .ingress
-                .map_decoded_range_backward(first.start, last.end)
-            {
-                Some((span, _)) => Attribution::Covering(span),
-                None => Attribution::Unavailable,
-            };
+            return Ok(
+                match self
+                    .ingress
+                    .map_decoded_range_backward(first.start, last.end)
+                {
+                    Some((span, _)) => Attribution::Covering(span),
+                    None => Attribution::Unavailable,
+                },
+            );
         }
 
-        let mut projected = Vec::with_capacity(ranges.len());
+        let mut projected = Vec::new();
+        projected
+            .try_reserve(ranges.len())
+            .map_err(|_| SpanComputeError::AllocationFailed)?;
         let mut ingress_approx = false;
         for range in ranges {
             let Some((span, approx)) = self
                 .ingress
                 .map_decoded_range_backward(range.start, range.end)
             else {
-                return Attribution::Unavailable;
+                return Ok(Attribution::Unavailable);
             };
             if approx {
                 ingress_approx = true;
@@ -1362,26 +1433,67 @@ impl EditMap {
 
         if ingress_approx {
             let (Some(first), Some(last)) = (projected.first(), projected.last()) else {
-                return Attribution::Unavailable;
+                return Ok(Attribution::Unavailable);
             };
-            return match Span::new(self.original_source().id(), first.start(), last.end()) {
-                Some(span) => Attribution::Covering(span),
-                None => Attribution::Unavailable,
-            };
+            return Ok(
+                match Span::new(self.original_source().id(), first.start(), last.end()) {
+                    Some(span) => Attribution::Covering(span),
+                    None => Attribution::Unavailable,
+                },
+            );
         }
 
         if projected.len() == 1 {
-            return match projected.first().copied() {
+            return Ok(match projected.first().copied() {
                 Some(span) => Attribution::Exact(span),
                 None => Attribution::Unavailable,
-            };
+            });
         }
 
-        match SpanSet::new(projected) {
+        Ok(match SpanSet::new(projected) {
             Some(set) => Attribution::Disjoint(set),
             None => Attribution::Unavailable,
-        }
+        })
     }
+}
+
+pub(crate) enum SpanComputeError<E> {
+    Accounting(E),
+    AllocationFailed,
+}
+
+struct NoopAccounting;
+
+impl Accounting for NoopAccounting {
+    type Error = std::convert::Infallible;
+
+    fn charge(&mut self, _steps: usize) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn record_reads(&mut self, _units: usize) {}
+
+    fn next_char_index(
+        &mut self,
+        chars: &mut std::str::CharIndices<'_>,
+    ) -> Result<Option<(usize, char)>, Self::Error> {
+        Ok(chars.next())
+    }
+
+    fn next_entry<'a, T>(
+        &mut self,
+        entries: &mut std::slice::Iter<'a, T>,
+    ) -> Result<Option<&'a T>, Self::Error> {
+        Ok(entries.next())
+    }
+}
+
+fn vec_try_push<T, E>(values: &mut Vec<T>, value: T) -> Result<(), SpanComputeError<E>> {
+    values
+        .try_reserve(1)
+        .map_err(|_| SpanComputeError::AllocationFailed)?;
+    values.push(value);
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1396,14 +1508,15 @@ impl Interval {
     }
 }
 
-fn walk_range_backward(
+fn try_walk_range_backward<A: Accounting>(
     pass: &EditPass,
     q: Interval,
     pass_idx: usize,
     out: &mut Vec<Interval>,
     approximate: &mut bool,
     inserted_anchor: &mut Option<(usize, Offset)>,
-) {
+    accounting: &mut A,
+) -> Result<(), SpanComputeError<A::Error>> {
     let mut i = pass.edits.partition_point(|b| b.after.end <= q.start);
     let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
     let mut prev_before_end = prev.map_or(0, |b| b.before.end);
@@ -1414,10 +1527,12 @@ fn walk_range_backward(
         if b.after.start >= q.end {
             break;
         }
+        accounting.charge(1).map_err(SpanComputeError::Accounting)?;
+        accounting.record_reads(1);
         if cursor_out < b.after.start {
             let in_start = prev_before_end + (cursor_out - prev_after_end);
             let in_end = in_start + (b.after.start - cursor_out);
-            out.push(Interval::new(in_start, in_end));
+            vec_try_push(out, Interval::new(in_start, in_end))?;
             cursor_out = b.after.start;
         }
         if !b.after.is_empty() {
@@ -1430,7 +1545,7 @@ fn walk_range_backward(
                     *inserted_anchor = Some((pass_idx, b.before.start));
                 }
             } else {
-                out.push(Interval::new(b.before.start, b.before.end));
+                vec_try_push(out, Interval::new(b.before.start, b.before.end))?;
             }
             cursor_out = b.after.end.min(q.end);
         }
@@ -1442,8 +1557,9 @@ fn walk_range_backward(
     if cursor_out < q.end {
         let in_start = prev_before_end + (cursor_out - prev_after_end);
         let in_end = in_start + (q.end - cursor_out);
-        out.push(Interval::new(in_start, in_end));
+        vec_try_push(out, Interval::new(in_start, in_end))?;
     }
+    Ok(())
 }
 
 fn map_anchor_backward_step(pass: &EditPass, offset: Offset, affinity: Affinity) -> Option<Offset> {
@@ -1493,7 +1609,12 @@ fn map_widened_bound(pass: &EditPass, offset: Offset, affinity: Affinity) -> Opt
     })
 }
 
-fn propagate_mark_forward(pass: &EditPass, mark: Interval, out: &mut Vec<Interval>) {
+fn try_propagate_mark_forward<A: Accounting>(
+    pass: &EditPass,
+    mark: Interval,
+    out: &mut Vec<Interval>,
+    accounting: &mut A,
+) -> Result<(), SpanComputeError<A::Error>> {
     let mut i = pass.edits.partition_point(|b| b.before.end <= mark.start);
     let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
     let mut prev_before_end = prev.map_or(0, |b| b.before.end);
@@ -1504,10 +1625,12 @@ fn propagate_mark_forward(pass: &EditPass, mark: Interval, out: &mut Vec<Interva
         if b.before.start >= mark.end {
             break;
         }
+        accounting.charge(1).map_err(SpanComputeError::Accounting)?;
+        accounting.record_reads(1);
         if cursor < b.before.start {
             let out_start = prev_after_end + (cursor - prev_before_end);
             let out_end = out_start + (b.before.start - cursor);
-            out.push(Interval::new(out_start, out_end));
+            vec_try_push(out, Interval::new(out_start, out_end))?;
         }
         cursor = cursor.max(b.before.end).min(mark.end);
         prev_before_end = b.before.end;
@@ -1518,8 +1641,9 @@ fn propagate_mark_forward(pass: &EditPass, mark: Interval, out: &mut Vec<Interva
     if cursor < mark.end {
         let out_start = prev_after_end + (cursor - prev_before_end);
         let out_end = out_start + (mark.end - cursor);
-        out.push(Interval::new(out_start, out_end));
+        vec_try_push(out, Interval::new(out_start, out_end))?;
     }
+    Ok(())
 }
 
 fn merge_sorted_intervals(intervals: &mut Vec<Interval>) {

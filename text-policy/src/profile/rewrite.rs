@@ -4,8 +4,8 @@ use std::{
 };
 
 use crate::{
-    Error, Kind, Refusal, RepairConflictCause, Resource, Rule, SourceText, Work, append, emoji,
-    grapheme, normalization, push, require, scan,
+    EditBlock, EditPass, Error, Kind, Offset, Refusal, RepairConflictCause, Resource, Rule, RuleId,
+    SourceText, Work, append, emoji, grapheme, normalization, push, require, scan,
 };
 
 pub(super) struct Change {
@@ -505,4 +505,109 @@ fn visit_sources(
         emit(source..source + (span.end - start))?;
     }
     Ok(())
+}
+
+pub(super) fn build_pass_provenance(
+    rule: RuleId,
+    pass_input: &str,
+    pass_output: &str,
+    changes: &[Change],
+    work: &mut Work,
+) -> Result<(EditPass, Vec<String>), Error> {
+    let input_len = Offset::try_from(pass_input.len()).map_err(|_| Error::Internal)?;
+    let output_len = Offset::try_from(pass_output.len()).map_err(|_| Error::Internal)?;
+    let mut blocks = Vec::new();
+    blocks
+        .try_reserve(changes.len())
+        .map_err(|_| Error::Internal)?;
+
+    for change in changes {
+        work.charge(1)?;
+        let in_start = Offset::try_from(change.edited.start).map_err(|_| Error::Internal)?;
+        let in_end = Offset::try_from(change.edited.end).map_err(|_| Error::Internal)?;
+        let prefix = change
+            .before
+            .start
+            .checked_sub(change.edited.start)
+            .ok_or(Error::Internal)?;
+        let suffix = change
+            .edited
+            .end
+            .checked_sub(change.before.end)
+            .ok_or(Error::Internal)?;
+        let rec_out_start = change
+            .after
+            .start
+            .checked_sub(prefix)
+            .ok_or(Error::Internal)?;
+        let rec_out_end = change
+            .after
+            .end
+            .checked_add(suffix)
+            .ok_or(Error::Internal)?;
+        let out_start = Offset::try_from(rec_out_start).map_err(|_| Error::Internal)?;
+        let out_end = Offset::try_from(rec_out_end).map_err(|_| Error::Internal)?;
+
+        let block = if rule == RuleId::NON_NFC_V1 {
+            let orig_seg = pass_input
+                .get(change.edited.clone())
+                .ok_or(Error::Internal)?;
+            let nfc_seg = pass_output
+                .get(rec_out_start..rec_out_end)
+                .ok_or(Error::Internal)?;
+            work.read(orig_seg.len().saturating_add(nfc_seg.len()))?;
+            let block = EditBlock::nfc_segment(in_start, orig_seg, out_start, nfc_seg)
+                .ok_or(Error::Internal)?;
+            let before_start =
+                Offset::try_from(change.before.start).map_err(|_| Error::Internal)?;
+            let before_end = Offset::try_from(change.before.end).map_err(|_| Error::Internal)?;
+            let after_start = Offset::try_from(change.after.start).map_err(|_| Error::Internal)?;
+            let after_end = Offset::try_from(change.after.end).map_err(|_| Error::Internal)?;
+            if block.before() != (before_start..before_end)
+                || block.after() != (after_start..after_end)
+            {
+                return Err(Error::Internal);
+            }
+            block
+        } else {
+            if change.edited != change.before {
+                return Err(Error::Internal);
+            }
+            EditBlock::new(in_start..in_end, out_start..out_end).ok_or(Error::Internal)?
+        };
+        blocks.push(block);
+    }
+
+    let pass = EditPass::new(rule, input_len, output_len, blocks).ok_or(Error::Internal)?;
+    let mut replacements = Vec::new();
+    let edits = pass.edits();
+    let mut cursor = 0usize;
+    while let Some(first) = edits.get(cursor) {
+        work.charge(1)?;
+        let out_start = usize::try_from(first.record_after().start).map_err(|_| Error::Internal)?;
+        let mut in_end = first.record_before().end;
+        let mut out_end = usize::try_from(first.record_after().end).map_err(|_| Error::Internal)?;
+        cursor += 1;
+
+        while let Some(next) = edits.get(cursor) {
+            if next.record_before().start != in_end {
+                break;
+            }
+            work.charge(1)?;
+            in_end = next.record_before().end;
+            out_end = usize::try_from(next.record_after().end).map_err(|_| Error::Internal)?;
+            cursor += 1;
+        }
+
+        let repl_slice = pass_output.get(out_start..out_end).ok_or(Error::Internal)?;
+        work.read(repl_slice.len())?;
+        let mut owned = String::new();
+        owned
+            .try_reserve(repl_slice.len())
+            .map_err(|_| Error::Internal)?;
+        owned.push_str(repl_slice);
+        push(&mut replacements, owned)?;
+    }
+
+    Ok((pass, replacements))
 }

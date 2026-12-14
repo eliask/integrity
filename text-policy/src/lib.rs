@@ -10,6 +10,7 @@ mod emoji;
 mod generated_properties;
 mod ids;
 mod ingress;
+mod ledger;
 mod location;
 mod policy;
 mod profile;
@@ -26,6 +27,7 @@ pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
     decode_ingress_with_accounting,
 };
+pub use ledger::{RawReplayRecord, RepairLedger, RepairRecord, ReplayError};
 pub use location::{
     Affinity, Anchor, Attribution, CoalescedRecord, EditBlock, EditMap, EditPass, IngressMap,
     IngressMapBuildError, IngressMapBuilder, Offset, OffsetUnit, ProjectedSpan, SourceEncoding,

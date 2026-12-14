@@ -4,11 +4,14 @@ use std::ops::Range;
 
 use bounded_unicode::Edition;
 
+use crate::location::SpanComputeError;
 use crate::policy::field_accepts_parameters;
 use crate::{
-    BomMode, Budget, Completeness, Counts, DecompositionTag, Error, FieldId, IngressConfig, Kind,
-    Limits, ParseLimits, PolicyDocumentError, ResolvedPolicy, Resource, Rule, RuleAction,
-    RuleEntry, RuleId, Scan, SourceText, UnknownId, Utf8, Work, append, grapheme, push, scan,
+    BomMode, Budget, Completeness, Counts, DecompositionTag, EditMap, EncodingFailure, Error,
+    FieldId, IngressConfig, IngressDecode, Input, Kind, Limits, OffsetUnit, ParseLimits,
+    PolicyDocumentError, RepairLedger, RepairRecord, ResolvedPolicy, Resource, Rule, RuleAction,
+    RuleEntry, RuleId, Scan, SourceEncoding, SourceId, SourceInfo, SourceStage, SourceText, Span,
+    UnknownId, Utf8, Work, append, decode_ingress_with_accounting, grapheme, push, scan,
 };
 
 mod destinations;
@@ -1586,6 +1589,133 @@ impl Profile {
         Ok(result)
     }
 
+    /// Apply a single-field core policy with strict ingress decoding and mandatory coalesced
+    /// repair ledger and correspondence map construction.
+    pub fn evaluate_with_ledger<'a>(
+        &self,
+        input: impl Into<Input<'a>>,
+        budget: Budget,
+    ) -> Result<ProvenanceOutcome<'a>, Error> {
+        const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
+        const DECODED_SOURCE: SourceId = SourceId::new(2);
+        const OUTPUT_SOURCE: SourceId = SourceId::new(3);
+
+        if self.preset.is_some() || self.repairs.has(Rule::Emoji) {
+            return Err(Error::Internal);
+        }
+        self.resolved_policy().map_err(|_| Error::Internal)?;
+
+        let mut work = Work::new(budget.work);
+        let decoded_ingress = match decode_ingress_with_accounting(
+            input.into(),
+            self.ingress,
+            ORIGINAL_SOURCE,
+            DECODED_SOURCE,
+            budget.input_bytes,
+            budget.output_bytes,
+            &mut work,
+        ) {
+            IngressDecode::Decoded(decoded) => decoded,
+            IngressDecode::InvalidEncoding(failure) => {
+                return Ok(ProvenanceOutcome::InvalidEncoding(failure));
+            }
+            IngressDecode::Incomplete(resource) => {
+                return Ok(ProvenanceOutcome::Incomplete(resource));
+            }
+        };
+
+        let (decoded, ingress_map, consumed_signature) = decoded_ingress.into_parts();
+        let output_info = SourceInfo::new(
+            OUTPUT_SOURCE,
+            SourceEncoding::Utf8,
+            OffsetUnit::Bytes,
+            SourceStage::Output,
+        );
+        let edit_map = EditMap::with_ingress(ingress_map, output_info).ok_or(Error::Internal)?;
+        let mut collector = ProvenanceCollector {
+            edit_map,
+            coalesced_replacements: Vec::new(),
+            ledger: None,
+        };
+
+        let mut output_buf = String::new();
+        let borrowed_source = match &decoded {
+            Cow::Borrowed(text) => Some(*text),
+            Cow::Owned(_) => None,
+        };
+        let (mut result, candidate) = {
+            let decoded_str: &str = decoded.as_ref();
+            let (result, candidate) = self.run_inner(
+                ProfileInput::from(decoded_str),
+                &mut output_buf,
+                budget,
+                &mut work,
+                true,
+                decoded_str.len(),
+                Some(&mut collector),
+            )?;
+            let owned_candidate =
+                take_candidate_owned(candidate, &mut output_buf, borrowed_source)?;
+            let materialized = ProfileResult {
+                verdict: result.verdict,
+                refusal_source: result.refusal_source,
+                repair_conflict_sources: result.repair_conflict_sources,
+                output: None,
+                output_context: None,
+                refused_candidate: None,
+                refused_candidate_context: None,
+                counts: result.counts,
+                scan: result.scan,
+                repairs: result.repairs,
+                exceeded_limits: result.exceeded_limits,
+                unicode_version: result.unicode_version,
+                preset: result.preset,
+                destination_length: result.destination_length,
+                boundaries: result.boundaries,
+                unavailable_limit_count: result.unavailable_limit_count,
+                findings_complete: result.findings_complete,
+                fitting_tags: result.fitting_tags,
+                warning_examined: result.warning_examined,
+                examined_tags: result.examined_tags,
+                is_tag_list: result.is_tag_list,
+                tag_list_examined: result.tag_list_examined,
+                youtube_tags_preserve_lf_boundaries: result.youtube_tags_preserve_lf_boundaries,
+                work_remaining: result.work_remaining,
+                edition: result.edition,
+                field_id: result.field_id,
+                policy_digest: result.policy_digest,
+                deciding_limit: result.deciding_limit,
+                consumed_signature: consumed_signature.as_ref().and_then(Span::as_usize_range),
+            };
+            (materialized, owned_candidate)
+        };
+
+        match result.verdict {
+            Verdict::Pass => {
+                let output = candidate.ok_or(Error::Internal)?;
+                let ledger = collector.ledger.take().ok_or(Error::Internal)?;
+                Ok(ProvenanceOutcome::Pass {
+                    decoded,
+                    output,
+                    ledger,
+                    edit_map: collector.edit_map,
+                    consumed_signature,
+                    result,
+                })
+            }
+            Verdict::Refuse(_) => {
+                result.set_candidate(candidate);
+                Ok(ProvenanceOutcome::Refuse {
+                    decoded,
+                    consumed_signature,
+                    result,
+                })
+            }
+            Verdict::Incomplete(resource) => Ok(ProvenanceOutcome::Incomplete(resource)),
+            Verdict::InvalidUtf8 => Err(Error::Internal),
+        }
+    }
+
     fn run<'a>(
         &self,
         input: ProfileInput<'a>,
@@ -1593,6 +1723,27 @@ impl Profile {
         budget: Budget,
         work: &mut Work,
         count_passing_output: bool,
+    ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
+        self.run_inner(
+            input,
+            output,
+            budget,
+            work,
+            count_passing_output,
+            budget.input_bytes,
+            None,
+        )
+    }
+
+    fn run_inner<'a>(
+        &self,
+        input: ProfileInput<'a>,
+        output: &mut String,
+        budget: Budget,
+        work: &mut Work,
+        count_passing_output: bool,
+        input_limit: usize,
+        mut provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
         self.validate_context(input.context)?;
         let destination = self.preset.map(|preset| preset.destination);
@@ -1614,8 +1765,7 @@ impl Profile {
         );
         let mut meter = Meter::new(self.limits, self.edition);
         let mut consumed_signature: Option<Range<usize>> = None;
-        let source = budget
-            .input_bytes
+        let source = input_limit
             .checked_sub(warning_bytes)
             .ok_or(Error::Exhausted(Resource::InputBytes))
             .and_then(|limit| {
@@ -1719,6 +1869,7 @@ impl Profile {
                     &mut result,
                     work,
                     budget.output_bytes,
+                    provenance.as_deref_mut(),
                 ),
                 None if work.decision.is_some() => Ok(Candidate::None),
                 None => Err(Error::Internal),
@@ -1727,8 +1878,25 @@ impl Profile {
         result.findings_complete |= evaluated.is_ok();
         let candidate = match evaluated {
             Ok(candidate) => {
-                work.decide(Verdict::Pass);
-                candidate
+                if work.decision.is_none()
+                    && let Some(collector) = provenance
+                {
+                    match build_repair_ledger(collector, work) {
+                        Ok(ledger) => {
+                            collector.ledger = Some(ledger);
+                            work.decide(Verdict::Pass);
+                            candidate
+                        }
+                        Err(Error::Exhausted(limit)) => {
+                            work.decision = Some(Verdict::Incomplete(limit));
+                            Candidate::None
+                        }
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    work.decide(Verdict::Pass);
+                    candidate
+                }
             }
             Err(Error::Exhausted(limit)) => {
                 if work.decision.is_none() {
@@ -1871,6 +2039,7 @@ impl Profile {
         result: &mut ProfileResult<'a>,
         work: &mut Work,
         limit: usize,
+        mut provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<Candidate<'a>, Error> {
         if let Some(ranges) = input.tag_ranges() {
             destinations::validate_tags(draft.raw_original, ranges, work)?;
@@ -1910,6 +2079,7 @@ impl Profile {
                 result,
                 work,
                 limit,
+                provenance.as_deref_mut(),
             )?;
         }
         if let Fields::Tags(tags) = &draft.fields {
@@ -1937,6 +2107,7 @@ impl Profile {
         result: &mut ProfileResult<'a>,
         work: &mut Work,
         limit: usize,
+        provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(), Error> {
         let (source, text) = match &field {
             Field::Body(text) => (SourceText::Input, *text),
@@ -1948,8 +2119,20 @@ impl Profile {
         } else {
             &mut *scratch
         };
-        let (candidate, maps, checked) =
-            self.prepare_text(source, text, buffer, findings, result, work, limit)?;
+        let (candidate, maps, checked) = self.prepare_text(
+            source,
+            text,
+            buffer,
+            findings,
+            result,
+            work,
+            limit,
+            if matches!(field, Field::Body(_)) {
+                provenance
+            } else {
+                None
+            },
+        )?;
         match field {
             Field::Warning(_) => {
                 result.warning_examined = checked;
@@ -2039,10 +2222,18 @@ impl Profile {
         result: &mut ProfileResult<'_>,
         work: &mut Work,
         limit: usize,
+        provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(Candidate<'a>, RepairMaps, bool), Error> {
         findings.text = source;
-        let checked =
-            self.repair_text(original, output, findings, &mut result.repairs, work, limit);
+        let checked = self.repair_text(
+            original,
+            output,
+            findings,
+            &mut result.repairs,
+            work,
+            limit,
+            provenance,
+        );
         findings.text = SourceText::Input;
         checked
     }
@@ -2055,6 +2246,7 @@ impl Profile {
         repairs: &mut Vec<Repair>,
         work: &mut Work,
         limit: usize,
+        mut provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(Candidate<'a>, RepairMaps, bool), Error> {
         let mut maps: RepairMaps = Default::default();
         let mut temporary = String::new();
@@ -2099,6 +2291,9 @@ impl Profile {
                 return Ok((Candidate::None, Default::default(), false));
             };
             if !changes.is_empty() {
+                if let Some(collector) = provenance.as_deref_mut() {
+                    record_pass_provenance(collector, rule, candidate, output, &changes, work)?;
+                }
                 std::mem::swap(output, &mut temporary);
                 candidate = &temporary;
                 *maps.get_mut(index).ok_or(Error::Internal)? = changes;
@@ -2137,6 +2332,121 @@ impl Profile {
 }
 
 type RepairMaps = [Vec<rewrite::Change>; REPAIR_ORDER.len()];
+
+/// Outcome of single-field evaluation with strict ingress, repair ledger, and edit map.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ProvenanceOutcome<'a> {
+    Pass {
+        decoded: Cow<'a, str>,
+        output: Cow<'a, str>,
+        ledger: RepairLedger,
+        edit_map: EditMap,
+        consumed_signature: Option<Span>,
+        result: ProfileResult<'a>,
+    },
+    InvalidEncoding(EncodingFailure),
+    Refuse {
+        decoded: Cow<'a, str>,
+        consumed_signature: Option<Span>,
+        result: ProfileResult<'a>,
+    },
+    Incomplete(Resource),
+}
+
+struct ProvenanceCollector {
+    edit_map: EditMap,
+    coalesced_replacements: Vec<Vec<String>>,
+    ledger: Option<RepairLedger>,
+}
+
+fn record_pass_provenance(
+    collector: &mut ProvenanceCollector,
+    rule: Rule,
+    pass_input: &str,
+    pass_output: &str,
+    changes: &[rewrite::Change],
+    work: &mut Work,
+) -> Result<(), Error> {
+    let rule_id = rule
+        .as_rule_id()
+        .filter(|id| id.repair_impact().is_some())
+        .ok_or(Error::Internal)?;
+    let (pass, replacements) =
+        rewrite::build_pass_provenance(rule_id, pass_input, pass_output, changes, work)?;
+    if !collector
+        .edit_map
+        .try_push_pass(pass)
+        .map_err(|()| Error::Internal)?
+    {
+        return Err(Error::Internal);
+    }
+    push(&mut collector.coalesced_replacements, replacements)
+}
+
+fn build_repair_ledger(
+    collector: &ProvenanceCollector,
+    work: &mut Work,
+) -> Result<RepairLedger, Error> {
+    let coalesced = collector
+        .edit_map
+        .compute_surviving_spans_with_accounting(work)
+        .map_err(|err| match err {
+            SpanComputeError::Accounting(error) => error,
+            SpanComputeError::AllocationFailed => Error::Internal,
+        })?;
+    let total_replacements: usize = collector.coalesced_replacements.iter().map(Vec::len).sum();
+    if coalesced.len() != total_replacements {
+        return Err(Error::Internal);
+    }
+
+    let mut records = Vec::new();
+    records
+        .try_reserve(coalesced.len())
+        .map_err(|_| Error::Internal)?;
+
+    let mut repl_iter = collector.coalesced_replacements.iter().flatten();
+    for rec in coalesced {
+        work.charge(1)?;
+        let repl = repl_iter.next().ok_or(Error::Internal)?;
+        let start = usize::try_from(rec.pass_input().start).map_err(|_| Error::Internal)?;
+        let end = usize::try_from(rec.pass_input().end).map_err(|_| Error::Internal)?;
+        let mut owned = String::new();
+        owned.try_reserve(repl.len()).map_err(|_| Error::Internal)?;
+        owned.push_str(repl);
+        let record = RepairRecord::new(
+            rec.rule(),
+            start..end,
+            owned,
+            rec.attribution().clone(),
+            rec.surviving(),
+        )
+        .ok_or(Error::Internal)?;
+        records.push(record);
+    }
+
+    Ok(RepairLedger::from_records(records))
+}
+
+fn take_candidate_owned<'a>(
+    candidate: Candidate<'_>,
+    buffer: &mut String,
+    borrowed_source: Option<&'a str>,
+) -> Result<Option<Cow<'a, str>>, Error> {
+    Ok(match candidate {
+        Candidate::None => None,
+        Candidate::Unchanged(text) => match borrowed_source {
+            Some(src) => Some(Cow::Borrowed(src)),
+            None => {
+                let mut owned = String::new();
+                owned.try_reserve(text.len()).map_err(|_| Error::Internal)?;
+                owned.push_str(text);
+                Some(Cow::Owned(owned))
+            }
+        },
+        Candidate::Changed => Some(Cow::Owned(std::mem::take(buffer))),
+    })
+}
 
 fn finish_repair<'a>(
     original: &'a str,
