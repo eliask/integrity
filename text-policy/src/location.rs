@@ -295,6 +295,90 @@ impl IngressRun {
     }
 }
 
+/// Error returned when incrementally constructing an [`IngressMap`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum IngressMapBuildError {
+    InvalidStep,
+    Overflow,
+    AllocationFailed,
+}
+
+/// Incremental, fallible run builder for [`IngressMap`].
+#[derive(Clone, Debug)]
+pub struct IngressMapBuilder {
+    original: SourceInfo,
+    decoded: SourceInfo,
+    original_len: Offset,
+    decoded_len: Offset,
+    signature_len: Offset,
+    runs: Vec<IngressRun>,
+}
+
+impl IngressMapBuilder {
+    /// Record one decoded scalar's step lengths (`decoded_step` UTF-8 bytes, `original_step`
+    /// original [`OffsetUnit`]s), reserving run storage fallibly before mutating state.
+    pub fn try_push_scalar(
+        &mut self,
+        decoded_step: Offset,
+        original_step: Offset,
+    ) -> Result<(), IngressMapBuildError> {
+        if decoded_step == 0 || original_step == 0 {
+            return Err(IngressMapBuildError::InvalidStep);
+        }
+        if self.original.encoding() == SourceEncoding::Utf8 && decoded_step != original_step {
+            return Err(IngressMapBuildError::InvalidStep);
+        }
+        let next_dec = self
+            .decoded_len
+            .checked_add(decoded_step)
+            .ok_or(IngressMapBuildError::Overflow)?;
+        let next_orig = self
+            .original_len
+            .checked_add(original_step)
+            .ok_or(IngressMapBuildError::Overflow)?;
+
+        if self.original.encoding() != SourceEncoding::Utf8 {
+            if let Some(last) = self.runs.last_mut()
+                && last.decoded_step == decoded_step
+                && last.original_step == original_step
+            {
+                last.count = last
+                    .count
+                    .checked_add(1)
+                    .ok_or(IngressMapBuildError::Overflow)?;
+            } else {
+                self.runs
+                    .try_reserve(1)
+                    .map_err(|_| IngressMapBuildError::AllocationFailed)?;
+                self.runs.push(IngressRun {
+                    decoded_start: self.decoded_len,
+                    original_start: self.original_len,
+                    count: 1,
+                    decoded_step,
+                    original_step,
+                });
+            }
+        }
+
+        self.decoded_len = next_dec;
+        self.original_len = next_orig;
+        Ok(())
+    }
+
+    /// Finalize the incremental correspondence into an [`IngressMap`].
+    pub fn finish(self) -> IngressMap {
+        IngressMap {
+            original: self.original,
+            decoded: self.decoded,
+            original_len: self.original_len,
+            decoded_len: self.decoded_len,
+            signature_len: self.signature_len,
+            runs: self.runs,
+        }
+    }
+}
+
 /// Scalar-aligned correspondence between an original encoded source and decoded UTF-8 text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IngressMap {
@@ -309,6 +393,16 @@ pub struct IngressMap {
 impl IngressMap {
     /// Construct a UTF-8 identity ingress map with zero consumed signature.
     pub fn utf8_identity(original: SourceInfo, decoded: SourceInfo, len: Offset) -> Option<Self> {
+        Self::utf8_with_signature(original, decoded, len, 0)
+    }
+
+    /// Construct a UTF-8 ingress map with a leading consumed signature length.
+    pub fn utf8_with_signature(
+        original: SourceInfo,
+        decoded: SourceInfo,
+        decoded_len: Offset,
+        signature_len: Offset,
+    ) -> Option<Self> {
         if original.id() == decoded.id()
             || original.encoding() != SourceEncoding::Utf8
             || original.offset_unit() != OffsetUnit::Bytes
@@ -317,12 +411,42 @@ impl IngressMap {
         {
             return None;
         }
+        let original_len = decoded_len.checked_add(signature_len)?;
         Some(Self {
             original,
             decoded,
-            original_len: len,
-            decoded_len: len,
-            signature_len: 0,
+            original_len,
+            decoded_len,
+            signature_len,
+            runs: Vec::new(),
+        })
+    }
+
+    /// Start an incremental [`IngressMapBuilder`] for validated source metadata.
+    pub fn builder(
+        original: SourceInfo,
+        decoded: SourceInfo,
+        signature_len: Offset,
+    ) -> Option<IngressMapBuilder> {
+        if original.id() == decoded.id()
+            || decoded.encoding() != SourceEncoding::Utf8
+            || decoded.offset_unit() != OffsetUnit::Bytes
+        {
+            return None;
+        }
+        match (original.encoding(), original.offset_unit()) {
+            (SourceEncoding::Utf8, OffsetUnit::Bytes)
+            | (SourceEncoding::Utf16Le, OffsetUnit::Bytes)
+            | (SourceEncoding::Utf16Be, OffsetUnit::Bytes)
+            | (SourceEncoding::Utf16Native, OffsetUnit::Utf16Units) => {}
+            _ => return None,
+        }
+        Some(IngressMapBuilder {
+            original,
+            decoded,
+            original_len: signature_len,
+            decoded_len: 0,
+            signature_len,
             runs: Vec::new(),
         })
     }
@@ -337,70 +461,25 @@ impl IngressMap {
         text: &str,
         signature_len: Offset,
     ) -> Option<Self> {
-        if original.id() == decoded.id()
-            || decoded.encoding() != SourceEncoding::Utf8
-            || decoded.offset_unit() != OffsetUnit::Bytes
-        {
-            return None;
-        }
-        match (original.encoding(), original.offset_unit()) {
-            (SourceEncoding::Utf8, OffsetUnit::Bytes)
-            | (SourceEncoding::Utf16Le, OffsetUnit::Bytes)
-            | (SourceEncoding::Utf16Be, OffsetUnit::Bytes)
-            | (SourceEncoding::Utf16Native, OffsetUnit::Utf16Units) => {}
-            _ => return None,
-        }
-
         let decoded_len = Offset::try_from(text.len()).ok()?;
-        if original.encoding() == SourceEncoding::Utf8 && signature_len == 0 {
-            return Some(Self {
-                original,
-                decoded,
-                original_len: decoded_len,
-                decoded_len,
-                signature_len: 0,
-                runs: Vec::new(),
-            });
+        if original.encoding() == SourceEncoding::Utf8 {
+            return Self::utf8_with_signature(original, decoded, decoded_len, signature_len);
         }
 
-        let mut runs: Vec<IngressRun> = Vec::new();
-        let mut dec_off: Offset = 0;
-        let mut orig_off = signature_len;
+        let mut builder = Self::builder(original, decoded, signature_len)?;
         for ch in text.chars() {
             let dec_step = Offset::try_from(ch.len_utf8()).ok()?;
-            let orig_step = match original.encoding() {
+            let orig_step = match builder.original.encoding() {
                 SourceEncoding::Utf8 => dec_step,
                 SourceEncoding::Utf16Le | SourceEncoding::Utf16Be => {
                     Offset::try_from(ch.len_utf16()).ok()?.checked_mul(2)?
                 }
                 SourceEncoding::Utf16Native => Offset::try_from(ch.len_utf16()).ok()?,
             };
-            if let Some(last) = runs.last_mut()
-                && last.decoded_step == dec_step
-                && last.original_step == orig_step
-            {
-                last.count = last.count.checked_add(1)?;
-            } else {
-                runs.push(IngressRun {
-                    decoded_start: dec_off,
-                    original_start: orig_off,
-                    count: 1,
-                    decoded_step: dec_step,
-                    original_step: orig_step,
-                });
-            }
-            dec_off = dec_off.checked_add(dec_step)?;
-            orig_off = orig_off.checked_add(orig_step)?;
+            builder.try_push_scalar(dec_step, orig_step).ok()?;
         }
 
-        Some(Self {
-            original,
-            decoded,
-            original_len: orig_off,
-            decoded_len,
-            signature_len,
-            runs,
-        })
+        Some(builder.finish())
     }
 
     /// Original source metadata.
@@ -531,6 +610,9 @@ impl IngressMap {
         }
         if offset >= self.original_len {
             return Ok((self.decoded_len, false));
+        }
+        if self.runs.is_empty() && self.original.encoding() == SourceEncoding::Utf8 {
+            return Ok((offset - self.signature_len, false));
         }
         let mut lo = 0usize;
         let mut hi = self.runs.len();
