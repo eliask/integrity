@@ -65,6 +65,7 @@ N_TTY_RAW_CAPACITY = 4095  # Linux N_TTY reserves one byte for canonical mode.
 ZSH_PACKAGE = Path("/tmp/zshpkg/root/usr")
 OMITTED = "Omitted: GUI paste sources and change notices, sender cancellation, interleaving."
 PTY_ROUTES = ("screen", "dvtm", "herdr", "tuios")
+PROMPT_HOOK_ROUTES = ("tmux", *PTY_ROUTES)
 ROUTES = ("direct", "tmux", "zellij", *PTY_ROUTES)
 NATIVE_ROUTES = ("tmux", "zellij", "screen", "dvtm", "tuios")
 
@@ -114,11 +115,10 @@ def single_frame(wire):
 
 
 def canonical_ok(wire):
-    return wire in (
-        b"AB\n", b"A" + ERASE + b"B\n",
-        b"A" + OPEN + b"B" + CLOSE + b"\n",
-        b"A" + OPEN + ERASE + b"B" + CLOSE + b"\n",
-    )
+    for erase in (b"", ERASE, literal_text(ERASE)):
+        if wire in (b"A" + erase + b"B\n", b"A" + OPEN + erase + b"B" + CLOSE + b"\n"):
+            return True
+    return False
 
 
 def advances(window):
@@ -336,12 +336,6 @@ class MuxClient:
             require(data, f"{self.route} closed its terminal: {self.out[-240:]!r}")
             self.out += data
 
-    def prompt_generation(self):
-        try:
-            return (self.home / "prompts").stat().st_size
-        except FileNotFoundError:
-            return 0
-
     def cli(self, *args, data=None, check=True):
         result = subprocess.run([*self.command, *args], env=self.env, cwd=self.home,
                                 input=data, capture_output=True, timeout=TIMEOUT)
@@ -367,7 +361,7 @@ class Host:
         if route == "direct":
             self.session = race.Shell(cfg, self.home)
         elif route == "tmux":
-            shell, env = pane_command(cfg, self.home)
+            shell, env = pane_command(cfg, self.home, record_prompt=True)
             env["TERM"] = "screen-256color"
             pane = ["env", "-i", *[f"{key}={value}" for key, value in env.items()], *shell]
             self.session = race.Tmux(work, pane, env)
@@ -414,6 +408,12 @@ class Host:
         while (remaining := deadline - time.monotonic()) > 0:
             self.pump(min(remaining, 0.02))
 
+    def prompt_generation(self):
+        try:
+            return (self.home / "prompts").stat().st_size
+        except FileNotFoundError:
+            return 0
+
     def ready(self):
         if self.route == "direct":
             self.session.prompt()
@@ -424,7 +424,7 @@ class Host:
             self.session.wait_editor()
         else:
             try:
-                self.wait(lambda: self.session.prompt_generation() and race.PROMPT.strip() in self.output,
+                self.wait(lambda: self.prompt_generation() and race.PROMPT.strip() in self.output,
                           f"{self.route} did not show the shell prompt")
             except Invalid as error:
                 raise Invalid(f"{error}: {self.output[-240:]!r}") from error
@@ -542,10 +542,10 @@ def fixture(host, mode, name):
         host.wait(lambda: b"CF_READER_READY" in host.output[before:], "recipient readiness was not displayed")
         yield directory, control
         if mode != "flow":
-            if host.route in PTY_ROUTES:
-                generation = host.session.prompt_generation()
+            if host.route in PROMPT_HOOK_ROUTES:
+                generation = host.prompt_generation()
                 control.write(b"quit\n")
-                host.wait(lambda: host.session.prompt_generation() > generation, "shell prompt did not return")
+                host.wait(lambda: host.prompt_generation() > generation, "shell prompt did not return")
                 # The shell hook runs before the editor restores its input modes.
                 host.observe(0.10)
             else:
@@ -700,9 +700,8 @@ def pane_input_waiting(directory):
 
 def queue(host, observed):
     observed["sizes"] = []
-    # Zellij drains the host into its own queues. Test saturation at the pane
-    # tty with a paste much larger than its readable queue while reads are held.
-    pane_pressure = host.route not in ("direct", "tmux")
+    # Multiplexers can buffer the full host write while the pane tty is full.
+    pane_pressure = host.route != "direct"
     sizes = (8192, 16384, 32768, 65536) if pane_pressure else (
         256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536,
     )
@@ -925,6 +924,8 @@ def print_table(totals):
 def self_test():
     assert canonical_ok(b"AB\n")
     assert canonical_ok(b"A" + ERASE + b"B\n")
+    assert canonical_ok(b"A^?B\n")
+    assert canonical_ok(b"A" + OPEN + b"^?B" + CLOSE + b"\n")
     assert not canonical_ok(b"B\n")
     assert not canonical_ok(b"A" + OPEN[:-1] + b"B" + CLOSE + b"\n")
     moving, stopped = {"first": 5, "last": 10}, {"first": 5, "last": 5}
