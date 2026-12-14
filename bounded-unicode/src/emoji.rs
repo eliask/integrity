@@ -84,35 +84,67 @@ impl EmojiCursor {
 }
 
 pub(crate) fn edge_in(backend: &EditionBackend, node: usize, scalar: char) -> Option<usize> {
-    let &(start, end, _, _) = backend.emoji_nodes.get(node)?;
-    let edges = backend.emoji_edges.get(start..end)?;
-    let i = edges
-        .binary_search_by_key(&u32::from(scalar), |&(cp, _)| cp)
-        .ok()?;
-    edges.get(i).map(|&(_, child)| child)
+    #[cfg(feature = "emoji")]
+    {
+        let &(start, end, _, _) = backend.emoji_nodes.get(node)?;
+        let edges = backend.emoji_edges.get(start..end)?;
+        let i = edges
+            .binary_search_by_key(&u32::from(scalar), |&(cp, _)| cp)
+            .ok()?;
+        edges.get(i).map(|&(_, child)| child)
+    }
+    #[cfg(not(feature = "emoji"))]
+    {
+        let _ = (backend, node, scalar);
+        None
+    }
 }
 
 pub(crate) fn facts_in(backend: &EditionBackend, node: usize) -> SequenceFacts {
-    SequenceFacts(
-        backend
-            .emoji_nodes
-            .get(node)
-            .map_or(0, |&(_, _, facts, _)| facts),
-    )
+    #[cfg(feature = "emoji")]
+    {
+        SequenceFacts(
+            backend
+                .emoji_nodes
+                .get(node)
+                .map_or(0, |&(_, _, facts, _)| facts),
+        )
+    }
+    #[cfg(not(feature = "emoji"))]
+    {
+        let _ = (backend, node);
+        SequenceFacts::EMPTY
+    }
 }
 
 pub(crate) fn continuation_facts_in(backend: &EditionBackend, node: usize) -> SequenceFacts {
-    SequenceFacts(
-        backend
-            .emoji_nodes
-            .get(node)
-            .map_or(0, |&(_, _, _, facts)| facts),
-    )
+    #[cfg(feature = "emoji")]
+    {
+        SequenceFacts(
+            backend
+                .emoji_nodes
+                .get(node)
+                .map_or(0, |&(_, _, _, facts)| facts),
+        )
+    }
+    #[cfg(not(feature = "emoji"))]
+    {
+        let _ = (backend, node);
+        SequenceFacts::EMPTY
+    }
 }
 
 pub(crate) fn text_presentation_base_in(backend: &EditionBackend, c: char) -> bool {
-    backend
-        .text_presentation
-        .binary_search(&u32::from(c))
-        .is_ok()
+    #[cfg(feature = "emoji")]
+    {
+        backend
+            .text_presentation
+            .binary_search(&u32::from(c))
+            .is_ok()
+    }
+    #[cfg(not(feature = "emoji"))]
+    {
+        let _ = (backend, c);
+        false
+    }
 }

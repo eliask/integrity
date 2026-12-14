@@ -7,6 +7,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 pub mod emoji;
+#[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
 mod generated_properties;
 pub mod grapheme;
 pub mod normalization;
@@ -81,10 +82,13 @@ impl ScalarClasses {
 }
 
 /// Unicode Character Database release used by the generated tables.
+#[cfg(feature = "edition-u18")]
 pub const UNICODE_VERSION: &str = Edition::U18_0_2026.unicode_version();
 /// Unicode Emoji release used by the generated tables.
+#[cfg(feature = "edition-u18")]
 pub const EMOJI_VERSION: &str = Edition::U18_0_2026.emoji_version();
 /// CLDR release used for flag tag identifiers.
+#[cfg(feature = "edition-u18")]
 pub const CLDR_VERSION: &str = Edition::U18_0_2026.cldr_version();
 
 /// Opaque handle for a concrete Unicode script within an [`Edition`].
@@ -226,11 +230,16 @@ pub(crate) struct EditionBackend {
     pub modern_hangul_lead: fn(char) -> bool,
     pub compose_hangul: fn(char, char) -> Result<Option<char>, normalization::NormalizationError>,
     pub decompose_hangul: fn(char) -> Option<([u32; 3], usize)>,
+    pub has_emoji_data: bool,
+    #[cfg(feature = "emoji")]
     pub emoji_nodes: &'static [(usize, usize, u8, u8)],
+    #[cfg(feature = "emoji")]
     pub emoji_edges: &'static [(u32, usize)],
+    #[cfg(feature = "emoji")]
     pub text_presentation: &'static [u32],
 }
 
+#[cfg(feature = "edition-u18")]
 static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     id: generated_properties::EDITION_ID,
     digest: generated_properties::EDITION_DIGEST,
@@ -255,8 +264,12 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     modern_hangul_lead: normalization::tables::unicode_modern_hangul_lead,
     compose_hangul: normalization::tables::unicode_compose_hangul,
     decompose_hangul: normalization::tables::unicode_decompose_hangul,
+    has_emoji_data: cfg!(feature = "emoji"),
+    #[cfg(feature = "emoji")]
     emoji_nodes: generated_properties::EMOJI_NODES,
+    #[cfg(feature = "emoji")]
     emoji_edges: generated_properties::EMOJI_EDGES,
+    #[cfg(feature = "emoji")]
     text_presentation: generated_properties::TEXT_PRESENTATION,
 };
 
@@ -291,15 +304,32 @@ impl Hash for Edition {
 
 impl Edition {
     /// Pinned Unicode 18.0.0 / Emoji 18.0 / CLDR 49 edition (`u18.0.0-e18.0-cldr49-r1`).
+    #[cfg(feature = "edition-u18")]
     pub const U18_0_2026: Self = Self {
         backend: &U18_0_2026_BACKEND,
     };
 
     /// Newest edition supported by this build of `bounded-unicode`.
+    #[cfg(feature = "edition-u18")]
     pub const LATEST: Self = Self::U18_0_2026;
 
+    /// Newest edition supported by this build of `bounded-unicode`, if any edition is enabled.
+    pub const fn latest() -> Option<Self> {
+        #[cfg(feature = "edition-u18")]
+        {
+            Some(Self::U18_0_2026)
+        }
+        #[cfg(not(feature = "edition-u18"))]
+        {
+            None
+        }
+    }
+
     /// All compiled-in editions supported by this build.
-    pub const SUPPORTED: &'static [Self] = &[Self::U18_0_2026];
+    pub const SUPPORTED: &'static [Self] = &[
+        #[cfg(feature = "edition-u18")]
+        Self::U18_0_2026,
+    ];
 
     /// Look up a supported edition by its canonical edition ID.
     pub fn from_id(id: &str) -> Option<Self> {
@@ -500,6 +530,11 @@ impl Edition {
         (self.backend.compose_hangul)(first, second)
     }
 
+    /// Whether emoji sequence and text-presentation tables are compiled in for this edition.
+    pub const fn has_emoji_data(&self) -> bool {
+        self.backend.has_emoji_data
+    }
+
     /// Create a cursor positioned at the root of the emoji sequence trie for this edition.
     pub const fn emoji_cursor(&self) -> emoji::EmojiCursor {
         emoji::EmojiCursor::new(*self)
@@ -598,13 +633,14 @@ pub(crate) fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: ch
         .map_or_else(T::default, |&(_, _, value)| value)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "edition-u18"))]
 mod tests {
     #![allow(clippy::panic, clippy::unwrap_used)]
 
     use std::collections::HashSet;
 
     use super::*;
+    #[cfg(feature = "emoji")]
     use crate::emoji::SequenceFacts;
     use crate::grapheme::InvalidCluster;
     use crate::normalization::NormalizationError;
@@ -729,6 +765,7 @@ mod tests {
         (0x44, 0x42, 0x45), // 'D' + 'B' -> 'E'
     ];
 
+    #[cfg(feature = "emoji")]
     static TEST_EMOJI_NODES: &[(usize, usize, u8, u8)] = &[
         (
             0,
@@ -744,7 +781,9 @@ mod tests {
         ),
         (2, 2, generated_properties::EMOJI_FULLY_QUALIFIED, 0),
     ];
+    #[cfg(feature = "emoji")]
     static TEST_EMOJI_EDGES: &[(u32, usize)] = &[(0x78, 1), (0x79, 2)];
+    #[cfg(feature = "emoji")]
     static TEST_TEXT_PRESENTATION: &[u32] = &[0x7A];
 
     static TEST_EDITION_BACKEND: EditionBackend = EditionBackend {
@@ -771,8 +810,12 @@ mod tests {
         modern_hangul_lead: test_modern_hangul_lead,
         compose_hangul: test_compose_hangul,
         decompose_hangul: test_decompose_hangul,
+        has_emoji_data: cfg!(feature = "emoji"),
+        #[cfg(feature = "emoji")]
         emoji_nodes: TEST_EMOJI_NODES,
+        #[cfg(feature = "emoji")]
         emoji_edges: TEST_EMOJI_EDGES,
+        #[cfg(feature = "emoji")]
         text_presentation: TEST_TEXT_PRESENTATION,
     };
 
@@ -780,10 +823,12 @@ mod tests {
         backend: &TEST_EDITION_BACKEND,
     };
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn u18_edition_identity_and_digest_parity() {
         let edition = Edition::U18_0_2026;
         assert_eq!(Edition::LATEST, edition);
+        assert_eq!(Edition::latest(), Some(edition));
         assert_eq!(Edition::SUPPORTED, &[edition]);
         assert_eq!(Edition::from_id("u18.0.0-e18.0-cldr49-r1"), Some(edition));
         assert_eq!(Edition::from_id("u99.0.0-e99.0-cldr99-r1"), None);
@@ -802,6 +847,7 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn edition_trait_contracts_and_metadata_for_test_edition() {
         assert_ne!(TEST_EDITION, Edition::U18_0_2026);
@@ -825,6 +871,7 @@ mod tests {
         assert!(format!("{TEST_EDITION:?}").contains("u99.0.0-e99.0-cldr99-r1"));
     }
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn dispatches_properties_through_edition_backend() {
         assert_eq!(TEST_EDITION.scalar_classes('A'), ScalarClasses::WHITE_SPACE);
@@ -881,6 +928,7 @@ mod tests {
         assert!(Edition::U18_0_2026.is_flag_id("usca"));
     }
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn dispatches_grapheme_boundaries_through_edition_backend() {
         let collect_starts = |edition: Edition, text: &str| -> Vec<bool> {
@@ -933,6 +981,7 @@ mod tests {
         assert_eq!(b_latest.starts_cluster('A'), b_default.starts_cluster('A'));
     }
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn dispatches_normalization_through_edition_backend() {
         let changes_for = |edition: Edition, text: &str| -> Vec<(usize, String, String)> {
@@ -1015,6 +1064,7 @@ mod tests {
         assert_eq!(nfc, "ECK");
     }
 
+    #[cfg(all(feature = "edition-u18", feature = "emoji"))]
     #[test]
     fn dispatches_emoji_through_edition_backend() {
         let root = TEST_EDITION.emoji_cursor();
@@ -1046,6 +1096,20 @@ mod tests {
         assert!(!Edition::U18_0_2026.text_presentation_base('z'));
     }
 
+    #[test]
+    fn edition_emoji_data_availability_matches_feature() {
+        assert_eq!(
+            Edition::U18_0_2026.has_emoji_data(),
+            cfg!(feature = "emoji")
+        );
+        assert_eq!(TEST_EDITION.has_emoji_data(), cfg!(feature = "emoji"));
+        if !cfg!(feature = "emoji") {
+            assert_eq!(Edition::U18_0_2026.emoji_cursor().step('\u{1F600}'), None);
+            assert!(!Edition::U18_0_2026.text_presentation_base('#'));
+        }
+    }
+
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn script_and_script_set_operations() {
         let u18 = Edition::U18_0_2026;
@@ -1102,6 +1166,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn scalar_classes_set_operations_and_u18_flags() {
         assert!(ScalarClasses::EMPTY.is_empty());
@@ -1164,6 +1229,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn work_budget_and_dyn_meter_dispatch() {
         let mut budget = WorkBudget::new(10);
@@ -1237,6 +1303,7 @@ mod tests {
         assert_eq!(err, TestError::Exhausted);
     }
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn normalization_scratch_enforces_max_bytes_and_allows_exact_offset_resume() {
         let input = "e\u{0301}a\u{0301}\u{0323}";
@@ -1335,5 +1402,17 @@ mod tests {
             .unwrap();
         assert_eq!(out, vec!['é']);
         assert_eq!(larger.reserved_bytes(), reserved_before);
+    }
+}
+
+#[cfg(all(test, not(feature = "edition-u18")))]
+mod no_edition_tests {
+    use super::*;
+
+    #[test]
+    fn no_editions_compiled_in_leaves_supported_empty() {
+        assert!(Edition::SUPPORTED.is_empty());
+        assert_eq!(Edition::latest(), None);
+        assert_eq!(Edition::from_id("u18.0.0-e18.0-cldr49-r1"), None);
     }
 }

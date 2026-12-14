@@ -5,7 +5,10 @@ use std::ops::Range;
 use bounded_unicode::Edition;
 
 use crate::location::SpanComputeError;
-use crate::policy::field_accepts_parameters;
+use crate::policy::{
+    check_rule_enum_feature_for_edition, check_rule_feature_for_edition, field_accepts_parameters,
+};
+use crate::profile::repertoire::check_repertoire_features;
 use crate::{
     BomMode, Budget, Completeness, Counts, DecompositionTag, EditMap, EncodingFailure, Error,
     FieldId, IngressConfig, IngressDecode, Input, Kind, Limits, OffsetUnit, ParseLimits,
@@ -897,6 +900,20 @@ pub enum BuildError {
     IncompatiblePolicy,
     UnknownPack,
     UnknownId,
+    FeatureDisabled {
+        feature: &'static str,
+        id: &'static str,
+    },
+}
+
+impl BuildError {
+    /// If this error is [`BuildError::FeatureDisabled`], return `(feature, id)`.
+    pub const fn disabled_feature(&self) -> Option<(&'static str, &'static str)> {
+        match *self {
+            Self::FeatureDisabled { feature, id } => Some((feature, id)),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for BuildError {
@@ -931,6 +948,10 @@ impl fmt::Display for BuildError {
             }
             Self::UnknownPack => out.write_str("unknown repertoire pack ID"),
             Self::UnknownId => out.write_str("expected a single known profile ID"),
+            Self::FeatureDisabled { feature, id } => write!(
+                out,
+                "{id} requires the `{feature}` crate feature, which is disabled in this build"
+            ),
         }
     }
 }
@@ -1126,10 +1147,19 @@ impl ProfileBuilder {
             }
         }
 
-        let edition = self
+        let edition = match self
             .edition
             .or(self.default_edition)
-            .unwrap_or(Edition::LATEST);
+            .or_else(Edition::latest)
+        {
+            Some(edition) => edition,
+            None => {
+                return Err(BuildError::FeatureDisabled {
+                    feature: "edition-u18",
+                    id: crate::generated_properties::EDITION_ID,
+                });
+            }
+        };
         let ingress = self.ingress.or(self.default_ingress).unwrap_or_default();
 
         let mut limits = Limits::empty();
@@ -1174,6 +1204,10 @@ impl ProfileBuilder {
         }
 
         let repertoire = effective_repertoire.unwrap_or_else(Repertoire::unrestricted);
+        check_repertoire_features(&repertoire)?;
+        for rule in rejects.iter().chain(repairs.iter()) {
+            check_rule_enum_feature_for_edition(edition, rule)?;
+        }
         if preset.is_none() && !repairs.has(Rule::Emoji) {
             let mut entries = std::collections::BTreeMap::new();
             for rule in rejects.iter() {
@@ -1268,7 +1302,12 @@ impl ProfileBuilder {
             policy_digest: None,
         })
     }
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "pack-latin"
+    ))]
     pub(super) fn effective_rejects(&self) -> Rules {
         let mut rejects = self.rejects;
         for rule in self.base_rejects.iter() {
@@ -1331,8 +1370,11 @@ impl Profile {
         limits: Limits,
         ingress: IngressConfig,
     ) -> Result<Self, BuildError> {
-        let resolved =
-            ResolvedPolicy::field(Edition::LATEST, field_id, repertoire, limits, ingress)?;
+        let edition = Edition::latest().ok_or(BuildError::FeatureDisabled {
+            feature: "edition-u18",
+            id: crate::generated_properties::EDITION_ID,
+        })?;
+        let resolved = ResolvedPolicy::field(edition, field_id, repertoire, limits, ingress)?;
         Self::from_resolved_policy(resolved)
     }
 
@@ -1340,7 +1382,11 @@ impl Profile {
     #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
     pub fn from_resolved_policy(resolved: ResolvedPolicy) -> Result<Self, BuildError> {
         resolved.limits().validate()?;
+        check_repertoire_features(resolved.repertoire())?;
         let edition = resolved.edition();
+        for entry in resolved.rules() {
+            check_rule_feature_for_edition(edition, entry.id)?;
+        }
         let field = resolved.field_id();
         let mut base_rejects = Rules::default();
         let mut repairs = Rules::default();
@@ -1420,7 +1466,12 @@ impl Profile {
         limits: ParseLimits,
     ) -> Result<Self, PolicyDocumentError> {
         let resolved = ResolvedPolicy::from_json_with_limits(bytes, limits)?;
-        Self::from_resolved_policy(resolved).map_err(|_| PolicyDocumentError::IncompatiblePolicy)
+        Self::from_resolved_policy(resolved).map_err(|err| match err {
+            BuildError::FeatureDisabled { feature, id } => {
+                PolicyDocumentError::FeatureDisabled { feature, id }
+            }
+            _ => PolicyDocumentError::IncompatiblePolicy,
+        })
     }
 
     /// Return the resolved policy representation for this profile.
@@ -2968,6 +3019,7 @@ pub(super) struct Meter {
     recount_pending: bool,
 }
 
+#[cfg(feature = "edition-u18")]
 impl Default for Meter {
     fn default() -> Self {
         Self::for_edition(Edition::LATEST)
@@ -3188,14 +3240,39 @@ mod tests {
     #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
     use super::*;
+    #[cfg(all(
+        feature = "edition-u18",
+        any(
+            all(feature = "emoji-data", feature = "pack-latin"),
+            all(
+                feature = "pack-latin",
+                feature = "pack-greek",
+                feature = "pack-cyrillic",
+                feature = "pack-cjk"
+            )
+        )
+    ))]
     use unicode_normalization::UnicodeNormalization;
 
+    #[cfg(all(
+        feature = "edition-u18",
+        any(
+            feature = "emoji-data",
+            all(
+                feature = "pack-latin",
+                feature = "pack-greek",
+                feature = "pack-cyrillic",
+                feature = "pack-cjk"
+            )
+        )
+    ))]
     const FULL: Budget = Budget::new()
         .with_input_bytes(4096)
         .with_work(262_144)
         .with_findings(100)
         .with_output_bytes(4096);
 
+    #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     fn matches(rule: Rule, text: &str) -> Vec<(Range<usize>, Kind)> {
         let mut matches = Vec::new();
         scan::rules(
@@ -3214,6 +3291,18 @@ mod tests {
         matches
     }
 
+    #[cfg(all(
+        feature = "edition-u18",
+        any(
+            feature = "emoji-data",
+            all(
+                feature = "pack-latin",
+                feature = "pack-greek",
+                feature = "pack-cyrillic",
+                feature = "pack-cjk"
+            )
+        )
+    ))]
     fn clusters(text: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
         Edition::U18_0_2026
@@ -3225,10 +3314,16 @@ mod tests {
         ranges
     }
 
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "pack-latin"
+    ))]
     fn staged_before_nfc(builder: &ProfileBuilder, input: &str) -> Result<String, Refusal> {
         Ok(multi_field::before_nfc(builder, input, SourceText::Input)?.candidate)
     }
 
+    #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     pub(super) fn repair_inputs() -> Vec<String> {
         let pieces = [
             "a",
@@ -3344,6 +3439,7 @@ mod tests {
         inputs
     }
 
+    #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     #[test]
     fn successful_repairs_edit_exactly_the_rule_matches() {
         let inputs = repair_inputs();
@@ -3371,6 +3467,11 @@ mod tests {
         }
     }
 
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "pack-latin"
+    ))]
     #[test]
     fn passing_profiles_agree_with_staged_checks_and_match_neither_guard_nor_final_rules() {
         let inputs = repair_inputs();
@@ -3450,6 +3551,11 @@ mod tests {
         }
     }
 
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "pack-latin"
+    ))]
     #[test]
     fn unchanged_nfc_preserves_verdicts_at_random_budgets() {
         let pieces = [
@@ -3595,10 +3701,24 @@ mod tests {
         }
     }
 
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "pack-latin"
+    ))]
     mod multi_field;
+    #[cfg(feature = "edition-u18")]
     mod normalization_conformance;
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "pack-latin",
+        feature = "pack-greek",
+        feature = "pack-cyrillic",
+        feature = "pack-cjk"
+    ))]
     mod repertoire;
 
+    #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     #[test]
     fn a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings() {
         let rule = Rule::Emoji;
@@ -3635,6 +3755,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "edition-u18")]
     fn assert_repair_exhausts_work(reject: Rule, repair: Rule, input: &str, limit: u64) {
         let profile = Profile::builder()
             .reject(reject)
@@ -3656,11 +3777,13 @@ mod tests {
         assert_eq!(budget.work().checked_sub(work.remaining), Some(limit));
     }
 
+    #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     #[test]
     fn nfc_repair_runs_out_of_work_before_decoding() {
         assert_repair_exhausts_work(Rule::Invisibles, Rule::NonNfc, "é", 4);
     }
 
+    #[cfg(feature = "edition-u18")]
     #[test]
     fn cr_repair_runs_out_of_work_before_consuming_lf() {
         assert_repair_exhausts_work(Rule::ControlsExceptTabLf, Rule::Cr, "\r\n", 3);
@@ -3681,6 +3804,15 @@ mod tests {
     }
 }
 
-#[cfg(all(test, debug_assertions))]
+#[cfg(all(
+    test,
+    debug_assertions,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
 #[path = "profile/tests/differential.rs"]
 mod differential;

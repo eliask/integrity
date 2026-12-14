@@ -57,7 +57,9 @@ struct Reference {
     admitted_marks: [BTreeSet<char>; 4],
     marked: [BTreeSet<String>; 4],
     hangul: BTreeSet<String>,
+    #[cfg_attr(not(feature = "emoji-data"), allow(dead_code))]
     primary: Vec<&'static str>,
+    #[cfg_attr(not(feature = "emoji-data"), allow(dead_code))]
     extensions: BTreeMap<usize, &'static str>,
     decomposition: BTreeMap<char, Vec<char>>,
     combining_class: Vec<u8>,
@@ -78,6 +80,7 @@ const PACK_SCRIPTS: [&[&str]; 4] = [
 ];
 
 impl Reference {
+    #[cfg(feature = "emoji-data")]
     fn scripts(&self, ch: char) -> impl Iterator<Item = &'static str> {
         let cp = ch as usize;
         self.extensions
@@ -374,6 +377,7 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Kind)>
     findings
 }
 
+#[cfg(feature = "emoji-data")]
 pub(super) fn mixed_script_words(input: &str) -> Vec<(Range<usize>, Kind)> {
     let combinations: [&[&str]; 3] = [
         &["Latn", "Hani", "Hira", "Kana"],
@@ -594,6 +598,7 @@ fn snapshot_entries(snapshot: &str) -> BTreeSet<String> {
     entries
 }
 
+#[cfg(feature = "emoji-data")]
 #[test]
 fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
     let profile = Profile::field("prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
@@ -747,6 +752,7 @@ fn cjk_pack_excludes_unihan_compatibility_variants_with_singleton_decompositions
     }
 }
 
+#[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
 #[test]
 fn cjk_prose_accepts_all_standard_chinese_element_names() {
     // Names in atomic-number order, grouped by period.

@@ -152,7 +152,7 @@ where
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "edition-u18"))]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;

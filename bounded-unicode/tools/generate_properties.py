@@ -85,8 +85,11 @@ def unicode_ranges(data):
         yield start, value, name, category, fields
 
 
-def table(out, name, type_, values):
-    out.write(f"\n#[rustfmt::skip]\npub(super) static {name}: &[{type_}] = &[\n")
+def table(out, name, type_, values, cfg=None):
+    out.write("\n")
+    if cfg:
+        out.write(f"#[cfg({cfg})]\n")
+    out.write(f"#[rustfmt::skip]\npub(super) static {name}: &[{type_}] = &[\n")
     for value in values:
         out.write(f"    {value},\n")
     out.write("];\n")
@@ -269,9 +272,27 @@ def emoji_tables(data, out):
         start = len(edges)
         edges.extend(sorted(children.items()))
         transitions.append(f"({start}, {len(edges)}, {terminal[i]}, {continuations[i]})")
-    table(out, "EMOJI_NODES", "(usize, usize, u8, u8)", transitions)
-    table(out, "EMOJI_EDGES", "(u32, usize)", (f"(0x{ord(ch):X}, {node})" for ch, node in edges))
-    table(out, "TEXT_PRESENTATION", "u32", (f"0x{cp:X}" for cp in sorted(text_bases)))
+    table(
+        out,
+        "EMOJI_NODES",
+        "(usize, usize, u8, u8)",
+        transitions,
+        cfg='feature = "emoji"',
+    )
+    table(
+        out,
+        "EMOJI_EDGES",
+        "(u32, usize)",
+        (f"(0x{ord(ch):X}, {node})" for ch, node in edges),
+        cfg='feature = "emoji"',
+    )
+    table(
+        out,
+        "TEXT_PRESENTATION",
+        "u32",
+        (f"0x{cp:X}" for cp in sorted(text_bases)),
+        cfg='feature = "emoji"',
+    )
     table(out, "FLAG_IDS", "&str", (f'"{flag}"' for flag in flags))
 
 

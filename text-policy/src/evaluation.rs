@@ -326,6 +326,12 @@ impl fmt::Display for RefusalReason {
                     PolicyMatcher::Rule(id) => id.as_str(),
                     PolicyMatcher::Repertoire => "repertoire@1",
                 };
+                if let Kind::Scalar { scalar, .. } = kind
+                    && crate::scalar_name(*scalar).is_none()
+                {
+                    #[cfg(not(feature = "scalar-names"))]
+                    return write!(out, "{name} matched U+{:04X}", u32::from(*scalar));
+                }
                 write!(out, "{name} matched {}", kind.name())
             }
             Self::RepairConflict { rule, cause } => {
@@ -765,7 +771,9 @@ pub fn inspect_input<'a>(
     options: &ReportOptions,
 ) -> MeasureOutcome {
     let input = input.into();
-    let edition = Edition::LATEST;
+    let Some(edition) = Edition::latest() else {
+        return MeasureOutcome::Incomplete(Exhaustion::Internal);
+    };
     let mut mandatory_storage = StorageAccount::new(budget.working_storage_bytes());
     let mut work = Work::with_execution(budget.work(), None, Some(&mut mandatory_storage));
     let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);

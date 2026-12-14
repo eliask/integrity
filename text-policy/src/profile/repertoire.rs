@@ -5,7 +5,15 @@ use std::ops::Range;
 
 use bounded_unicode::Edition;
 
-use crate::{BuildError, Error, Kind, UnknownId, Work, generated_properties::*, range_value};
+#[cfg(feature = "pack-cjk")]
+use crate::generated_properties::{CJK_LIMITED_LETTERS, CJK_LIMITED_MARKED};
+#[cfg(feature = "pack-cyrillic")]
+use crate::generated_properties::{CYRILLIC_LIMITED_LETTERS, CYRILLIC_LIMITED_MARKED};
+#[cfg(feature = "pack-greek")]
+use crate::generated_properties::{GREEK_LIMITED_LETTERS, GREEK_LIMITED_MARKED};
+#[cfg(feature = "pack-latin")]
+use crate::generated_properties::{LATIN_LETTERS, LATIN_MARKED};
+use crate::{BuildError, Error, Kind, UnknownId, Work, range_value};
 
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const IDEOGRAPHIC_SPACE: char = '\u{3000}';
@@ -156,20 +164,44 @@ impl Pack {
     const fn repertoire(self) -> PackData {
         match self {
             Self::Latin => PackData {
+                #[cfg(feature = "pack-latin")]
                 letters: LATIN_LETTERS,
+                #[cfg(not(feature = "pack-latin"))]
+                letters: &[],
+                #[cfg(feature = "pack-latin")]
                 marked: LATIN_MARKED,
+                #[cfg(not(feature = "pack-latin"))]
+                marked: &[],
             },
             Self::GreekLimited => PackData {
+                #[cfg(feature = "pack-greek")]
                 letters: GREEK_LIMITED_LETTERS,
+                #[cfg(not(feature = "pack-greek"))]
+                letters: &[],
+                #[cfg(feature = "pack-greek")]
                 marked: GREEK_LIMITED_MARKED,
+                #[cfg(not(feature = "pack-greek"))]
+                marked: &[],
             },
             Self::CyrillicLimited => PackData {
+                #[cfg(feature = "pack-cyrillic")]
                 letters: CYRILLIC_LIMITED_LETTERS,
+                #[cfg(not(feature = "pack-cyrillic"))]
+                letters: &[],
+                #[cfg(feature = "pack-cyrillic")]
                 marked: CYRILLIC_LIMITED_MARKED,
+                #[cfg(not(feature = "pack-cyrillic"))]
+                marked: &[],
             },
             Self::CjkLimited => PackData {
+                #[cfg(feature = "pack-cjk")]
                 letters: CJK_LIMITED_LETTERS,
+                #[cfg(not(feature = "pack-cjk"))]
+                letters: &[],
+                #[cfg(feature = "pack-cjk")]
                 marked: CJK_LIMITED_MARKED,
+                #[cfg(not(feature = "pack-cjk"))]
+                marked: &[],
             },
         }
     }
@@ -360,13 +392,56 @@ impl From<PackSet> for Repertoire {
     }
 }
 
+pub(crate) const fn check_pack_feature(pack: PackId) -> Result<(), BuildError> {
+    match pack {
+        PackId::LATIN_V1 if !cfg!(feature = "pack-latin") => Err(BuildError::FeatureDisabled {
+            feature: "pack-latin",
+            id: pack.as_str(),
+        }),
+        PackId::GREEK_LIMITED_V1 if !cfg!(feature = "pack-greek") => {
+            Err(BuildError::FeatureDisabled {
+                feature: "pack-greek",
+                id: pack.as_str(),
+            })
+        }
+        PackId::CYRILLIC_LIMITED_V1 if !cfg!(feature = "pack-cyrillic") => {
+            Err(BuildError::FeatureDisabled {
+                feature: "pack-cyrillic",
+                id: pack.as_str(),
+            })
+        }
+        PackId::CJK_LIMITED_V1 if !cfg!(feature = "pack-cjk") => Err(BuildError::FeatureDisabled {
+            feature: "pack-cjk",
+            id: pack.as_str(),
+        }),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn check_repertoire_features(repertoire: &Repertoire) -> Result<(), BuildError> {
+    if let Some(packs) = repertoire.pack_set() {
+        for pack in packs.iter() {
+            check_pack_feature(pack)?;
+        }
+    }
+    Ok(())
+}
+
 fn shared(scalar: char) -> bool {
     matches!(scalar, '\n' | ' '..='@' | '['..='`' | '{'..='~')
         || "‘’‚“”„«»‹›–—…¿¡€£°§·".contains(scalar)
 }
 
 fn cjk_neighbor(scalar: char) -> bool {
-    range_value(CJK_LIMITED_LETTERS, scalar) || CJK_PUNCTUATION.contains(scalar)
+    #[cfg(feature = "pack-cjk")]
+    {
+        range_value(CJK_LIMITED_LETTERS, scalar) || CJK_PUNCTUATION.contains(scalar)
+    }
+    #[cfg(not(feature = "pack-cjk"))]
+    {
+        let _ = scalar;
+        false
+    }
 }
 
 fn admitted_hangul_pair(
@@ -374,12 +449,20 @@ fn admitted_hangul_pair(
     first: char,
     next: Option<(usize, char)>,
 ) -> Result<Option<char>, Error> {
-    let Some((_, second)) = next else {
-        return Ok(None);
-    };
-    Ok(edition
-        .compose_hangul(first, second)?
-        .filter(|&ch| range_value(CJK_LIMITED_LETTERS, ch)))
+    #[cfg(feature = "pack-cjk")]
+    {
+        let Some((_, second)) = next else {
+            return Ok(None);
+        };
+        Ok(edition
+            .compose_hangul(first, second)?
+            .filter(|&ch| range_value(CJK_LIMITED_LETTERS, ch)))
+    }
+    #[cfg(not(feature = "pack-cjk"))]
+    {
+        let _ = (edition, first, next);
+        Ok(None)
+    }
 }
 
 fn cjk_on_right(

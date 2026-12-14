@@ -189,7 +189,8 @@ impl Scanner<'_, '_> {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(feature = "edition-u18")]
+#[cfg_attr(not(all(test, feature = "emoji-data")), allow(dead_code))]
 pub(super) fn rules(
     text: &str,
     closed: bool,
@@ -238,7 +239,14 @@ pub(super) fn rules_for_edition(
             },
         )?;
     }
-    if selected_rules.is_none() || selected(Rule::Emoji).is_some() {
+    if selected_rules.is_none() && edition.has_emoji_data() {
+        emoji::matches(edition, text, closed, work, |_, matched, work| {
+            emit(Some(matched), Kind::Emoji, None, work)
+        })?;
+    } else if selected(Rule::Emoji).is_some() {
+        if !edition.has_emoji_data() {
+            return Err(Error::Internal);
+        }
         emoji::matches(edition, text, closed, work, |_, matched, work| {
             emit(Some(matched), Kind::Emoji, selected(Rule::Emoji), work)
         })?;
@@ -254,6 +262,9 @@ pub(super) fn rules_for_edition(
         )?;
     }
     if let Some(policy) = selected(Rule::Invisibles) {
+        if !edition.has_emoji_data() {
+            return Err(Error::Internal);
+        }
         checks::invisible(edition, text, closed, work, |span, kind, work| {
             emit(Some(span), kind, Some(policy), work)
         })?;
@@ -584,7 +595,7 @@ pub(super) fn line_breaks(
     Ok(())
 }
 
-#[cfg(all(test, debug_assertions))]
+#[cfg(all(test, debug_assertions, feature = "edition-u18"))]
 #[test]
 #[allow(clippy::unwrap_used)]
 fn malformed_source_prepays_findings_consolidation_at_any_retention_cap() {

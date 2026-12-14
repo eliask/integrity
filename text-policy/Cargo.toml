@@ -13,8 +13,26 @@ license = "MIT AND Unicode-3.0 AND Apache-2.0"
 [lints]
 workspace = true
 
+[features]
+default = [
+    "edition-u18",
+    "scalar-names",
+    "emoji-data",
+    "pack-latin",
+    "pack-greek",
+    "pack-cyrillic",
+    "pack-cjk",
+]
+edition-u18 = ["bounded-unicode/edition-u18"]
+scalar-names = []
+emoji-data = ["bounded-unicode/emoji"]
+pack-latin = []
+pack-greek = []
+pack-cyrillic = []
+pack-cjk = []
+
 [dependencies]
-bounded-unicode = { path = "../bounded-unicode", version = "0.1.0" }
+bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false }
 
 [dev-dependencies]
 unicode-normalization = "=0.1.26"
@@ -23,3 +41,75 @@ unicode-normalization = "=0.1.26"
 [[test]]
 name = "generated_reproducibility"
 path = "tests/generated_reproducibility.rs"
+
+[[example]]
+name = "ingress_guard_demo"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "adapter_seam"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "conformance"
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
+name = "core1_baseline"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "destination_presets"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "evaluation_types"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "execution"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "field_profiles"
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
+name = "ingress"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "inspector_cli"
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
+name = "locations_and_provenance"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "policy_document"
+required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
+name = "profile_invariants"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "profiles"
+required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
+name = "repair_ledger"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
+name = "resolved_policy"
+required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
+name = "versioned_ids"
+required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
+name = "work_budgets"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]

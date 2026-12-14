@@ -9,5 +9,10 @@ repository = "https://github.com/eliask/integrity"
 readme = "README.md"
 license = "MIT AND Unicode-3.0"
 
+[features]
+default = ["edition-u18", "emoji"]
+edition-u18 = []
+emoji = []
+
 [lints]
 workspace = true

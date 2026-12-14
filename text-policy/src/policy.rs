@@ -7,7 +7,8 @@ use crate::canonical::{
     self, CANONICAL_POLICY_DIGEST_DOMAIN, ParseLimits, PolicyDocumentError, PolicySpec, Sha256,
     hex_digest,
 };
-use crate::{Action, BuildError, FieldId, PackSet, Repertoire, RuleId, Unit, UnknownId};
+use crate::profile::repertoire::check_repertoire_features;
+use crate::{Action, BuildError, FieldId, PackSet, Repertoire, Rule, RuleId, Unit, UnknownId};
 
 /// Input decoding mode for policy ingress.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
@@ -469,6 +470,32 @@ const _: () = {
     assert!(valid_field_rules(LABEL_V1_RULES));
 };
 
+pub(crate) const fn check_rule_feature_for_edition(
+    edition: Edition,
+    rule: RuleId,
+) -> Result<(), BuildError> {
+    if matches!(rule, RuleId::EMOJI_V1 | RuleId::INVISIBLES_V1)
+        && (!cfg!(feature = "emoji-data") || !edition.has_emoji_data())
+    {
+        return Err(BuildError::FeatureDisabled {
+            feature: "emoji-data",
+            id: rule.as_str(),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) const fn check_rule_enum_feature_for_edition(
+    edition: Edition,
+    rule: Rule,
+) -> Result<(), BuildError> {
+    if let Some(id) = rule.as_rule_id() {
+        check_rule_feature_for_edition(edition, id)
+    } else {
+        Ok(())
+    }
+}
+
 pub(crate) const fn field_accepts_parameters(
     field: FieldId,
     repertoire: &Repertoire,
@@ -515,12 +542,17 @@ impl ResolvedPolicy {
         if !field_accepts_parameters(field, &repertoire, &limits, &ingress) {
             return Err(BuildError::IncompatiblePolicy);
         }
+        check_repertoire_features(&repertoire)?;
+        let field_rules = Self::field_definition_rules(field);
+        for entry in field_rules {
+            check_rule_feature_for_edition(edition, entry.id)?;
+        }
         Ok(Self {
             edition,
             field: Some(field),
             ingress,
             repertoire,
-            rules: Self::field_definition_rules(field).to_vec(),
+            rules: field_rules.to_vec(),
             limits,
         })
     }
@@ -853,10 +885,19 @@ impl PolicyBuilder {
             *limits.get_mut(unit) = bounds;
         }
 
-        let edition = self
+        let edition = match self
             .edition
             .or(self.default_edition)
-            .unwrap_or(Edition::LATEST);
+            .or_else(Edition::latest)
+        {
+            Some(edition) => edition,
+            None => {
+                return Err(BuildError::FeatureDisabled {
+                    feature: "edition-u18",
+                    id: crate::generated_properties::EDITION_ID,
+                });
+            }
+        };
         let ingress = self
             .ingress
             .or(self.default_ingress)
@@ -883,6 +924,11 @@ impl PolicyBuilder {
             }
             None => None,
         };
+
+        check_repertoire_features(&repertoire)?;
+        for entry in &rules {
+            check_rule_feature_for_edition(edition, entry.id)?;
+        }
 
         Ok(ResolvedPolicy {
             edition,
@@ -940,6 +986,11 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "pack-latin"
+    ))]
     use crate::PackId;
 
     #[test]
@@ -1004,6 +1055,11 @@ mod tests {
         assert_eq!("unknown".parse::<Stage>(), Err(UnknownId));
     }
 
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "emoji-data",
+        feature = "pack-latin"
+    ))]
     #[test]
     fn resolved_policy_defaults_and_duplicate_slots() {
         let base = ResolvedPolicy::field(

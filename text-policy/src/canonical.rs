@@ -4,7 +4,8 @@ use std::fmt;
 
 use bounded_unicode::Edition;
 
-use crate::policy::field_accepts_parameters;
+use crate::policy::{check_rule_feature_for_edition, field_accepts_parameters};
+use crate::profile::repertoire::check_pack_feature;
 use crate::{
     BomMode, BuildError, FieldId, IngressConfig, IngressMode, LimitBounds, Limits, PackId, PackSet,
     Repertoire, ResolvedPolicy, RuleAction, RuleEntry, RuleId, Stage, Unit, generated_properties,
@@ -453,11 +454,30 @@ pub enum PolicyDocumentError {
     InvalidStages,
     UnsupportedExtension,
     FieldRuleMismatch,
-    FeatureDisabled,
+    FeatureDisabled {
+        feature: &'static str,
+        id: &'static str,
+    },
+}
+
+impl PolicyDocumentError {
+    /// If this error is [`PolicyDocumentError::FeatureDisabled`], return `(feature, id)`.
+    pub const fn disabled_feature(&self) -> Option<(&'static str, &'static str)> {
+        match *self {
+            Self::FeatureDisabled { feature, id } => Some((feature, id)),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for PolicyDocumentError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::FeatureDisabled { feature, id } = *self {
+            return write!(
+                out,
+                "{id} requires the `{feature}` crate feature, which is disabled in this build"
+            );
+        }
         out.write_str(match self {
             Self::ConstructionLimitExceeded => "policy document exceeds construction limits",
             Self::InvalidJson => "invalid UTF-8 or JSON syntax",
@@ -488,7 +508,7 @@ impl fmt::Display for PolicyDocumentError {
             Self::InvalidStages => "invalid or mismatched rule stages",
             Self::UnsupportedExtension => "non-empty extension arrays are unsupported in 1.0",
             Self::FieldRuleMismatch => "expanded rules do not match the asserted field definition",
-            Self::FeatureDisabled => "required crate feature is disabled in this build",
+            Self::FeatureDisabled { .. } => "required crate feature is disabled in this build",
         })
     }
 }
@@ -1365,8 +1385,20 @@ impl PolicySpec {
 
     /// Resolve this validated policy document against the installed edition and catalogue.
     pub fn resolve(&self) -> Result<ResolvedPolicy, PolicyDocumentError> {
-        let edition = resolve_installed_edition(&self.edition)
-            .ok_or(PolicyDocumentError::UnsupportedEdition)?;
+        let edition = match resolve_installed_edition(&self.edition) {
+            Some(edition) => edition,
+            None => {
+                if !cfg!(feature = "edition-u18")
+                    && crate::str_eq(&self.edition, generated_properties::EDITION_ID)
+                {
+                    return Err(PolicyDocumentError::FeatureDisabled {
+                        feature: "edition-u18",
+                        id: generated_properties::EDITION_ID,
+                    });
+                }
+                return Err(PolicyDocumentError::UnsupportedEdition);
+            }
+        };
 
         if let Some(supplied) = &self.edition_digest
             && supplied != edition.digest()
@@ -1384,7 +1416,13 @@ impl PolicySpec {
             SpecRepertoire::Packs(pack_ids) => {
                 let mut resolved = Vec::with_capacity(pack_ids.len());
                 for id in pack_ids {
-                    resolved.push(PackId::from_id(id).ok_or(PolicyDocumentError::UnknownId)?);
+                    let pack_id = PackId::from_id(id).ok_or(PolicyDocumentError::UnknownId)?;
+                    if let Err(BuildError::FeatureDisabled { feature, id }) =
+                        check_pack_feature(pack_id)
+                    {
+                        return Err(PolicyDocumentError::FeatureDisabled { feature, id });
+                    }
+                    resolved.push(pack_id);
                 }
                 let pack_set = PackSet::new(resolved).map_err(|err| match err {
                     BuildError::EmptyPacks => PolicyDocumentError::EmptyPacks,
@@ -1402,6 +1440,9 @@ impl PolicySpec {
                         BuildError::ConflictingLimits(_) => PolicyDocumentError::ConflictingLimits,
                         BuildError::LimitOutOfRange(_) => PolicyDocumentError::IntegerOutOfRange,
                         BuildError::IncompatiblePolicy => PolicyDocumentError::IncompatiblePolicy,
+                        BuildError::FeatureDisabled { feature, id } => {
+                            PolicyDocumentError::FeatureDisabled { feature, id }
+                        }
                         _ => PolicyDocumentError::InvalidValue,
                     })
             }
@@ -1417,6 +1458,11 @@ impl PolicySpec {
                         RuleId::from_id(&entry.id).ok_or(PolicyDocumentError::UnknownId)?;
                     if entry.action == RuleAction::Repair && !rule_id.descriptor().is_repairable() {
                         return Err(PolicyDocumentError::NoRepair);
+                    }
+                    if let Err(BuildError::FeatureDisabled { feature, id }) =
+                        check_rule_feature_for_edition(edition, rule_id)
+                    {
+                        return Err(PolicyDocumentError::FeatureDisabled { feature, id });
                     }
                     resolved_rules.push(RuleEntry::new(rule_id, entry.action));
                 }

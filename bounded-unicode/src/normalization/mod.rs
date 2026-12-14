@@ -8,6 +8,7 @@ use std::mem::size_of;
 
 use crate::{Edition, EditionBackend, Meter, range_value};
 
+#[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
 pub(crate) mod tables;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

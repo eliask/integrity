@@ -191,9 +191,7 @@ impl fmt::Display for Reason<'_> {
                 }
                 Ok(())
             }
-            Self::Refusal(reason) => {
-                reason.fmt_with_scalar_names(out, |scalar| Some(names::name(scalar)))
-            }
+            Self::Refusal(reason) => reason.fmt_with_scalar_names(out, names::opt_name),
         }
     }
 }
@@ -820,12 +818,17 @@ pub(super) fn scan(
     out.render(args, id, status, decision, findings_unavailable, |fields| {
         fields.full(|out| {
             if args.json {
+                let (unicode_ver, emoji_ver, cldr_ver) = bounded_unicode::Edition::latest()
+                    .map_or(("none", "none", "none"), |edition| {
+                        (
+                            edition.unicode_version(),
+                            edition.emoji_version(),
+                            edition.cldr_version(),
+                        )
+                    });
                 write!(
                     out,
-                    ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\",\"path\":",
-                    text_policy::UNICODE_VERSION,
-                    text_policy::EMOJI_VERSION,
-                    text_policy::CLDR_VERSION
+                    ",\"unicode\":\"{unicode_ver}\",\"emoji\":\"{emoji_ver}\",\"cldr\":\"{cldr_ver}\",\"path\":"
                 )?;
                 json_escaped(out, file.as_encoded_bytes())?;
                 let utf8 = match scan.utf8 {
@@ -1173,7 +1176,9 @@ pub(super) fn target(
                 )?,
                 Target::Terminal => write!(out, ",\"rules_version\":{}", terminal::RULES_VERSION)?,
                 Target::CodeBidi => {
-                    write!(out, ",\"unicode\":\"{}\"", text_policy::UNICODE_VERSION)?
+                    let unicode_ver = bounded_unicode::Edition::latest()
+                        .map_or("none", |edition| edition.unicode_version());
+                    write!(out, ",\"unicode\":\"{unicode_ver}\"")?
                 }
             }
             write!(out, ",\"scanned\":[0,{examined}],\"counts\":")?;

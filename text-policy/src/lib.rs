@@ -44,8 +44,10 @@ pub use policy::{
 pub use profile::*;
 
 use bounded_unicode::{Edition, Meter, ScalarClasses, grapheme, normalization};
+#[cfg(feature = "scalar-names")]
 use generated_properties::SCALAR_NAMES;
 
+#[cfg(feature = "edition-u18")]
 pub use bounded_unicode::{CLDR_VERSION, EMOJI_VERSION, UNICODE_VERSION};
 
 const fn str_eq(a: &str, b: &str) -> bool {
@@ -64,6 +66,7 @@ const fn str_eq(a: &str, b: &str) -> bool {
     true
 }
 
+#[cfg(feature = "edition-u18")]
 const _: () = {
     assert!(str_eq(
         generated_properties::EDITION_ID,
@@ -127,7 +130,7 @@ impl Default for Counts {
             scalars: 0,
             utf16_units: 0,
             graphemes: 0,
-            unicode_version: UNICODE_VERSION,
+            unicode_version: Edition::latest().map_or("", |edition| edition.unicode_version()),
         }
     }
 }
@@ -287,7 +290,7 @@ impl Classes {
 
     /// Find all inspection classes that apply to a scalar under [`Edition::LATEST`].
     pub fn of(scalar: char) -> Self {
-        Self::for_edition(Edition::LATEST, scalar)
+        Edition::latest().map_or(Self::EMPTY, |edition| Self::for_edition(edition, scalar))
     }
 
     pub(crate) fn for_edition(edition: Edition, scalar: char) -> Self {
@@ -447,12 +450,20 @@ impl Kind {
     }
 }
 
-fn scalar_name(scalar: char) -> Option<&'static str> {
-    SCALAR_NAMES
-        .binary_search_by_key(&u32::from(scalar), |&(value, _)| value)
-        .ok()
-        .and_then(|index| SCALAR_NAMES.get(index))
-        .map(|&(_, name)| name)
+pub(crate) fn scalar_name(scalar: char) -> Option<&'static str> {
+    #[cfg(feature = "scalar-names")]
+    {
+        SCALAR_NAMES
+            .binary_search_by_key(&u32::from(scalar), |&(value, _)| value)
+            .ok()
+            .and_then(|index| SCALAR_NAMES.get(index))
+            .map(|&(_, name)| name)
+    }
+    #[cfg(not(feature = "scalar-names"))]
+    {
+        let _ = scalar;
+        None
+    }
 }
 
 /// The original text a finding or repair is relative to.
@@ -555,9 +566,10 @@ impl std::error::Error for Error {}
 
 /// Inspect input without changing its bytes or applying a destination rule.
 pub fn inspect(input: &[u8], budget: Budget) -> Result<InspectReport<'_>, Error> {
+    let edition = Edition::latest().ok_or(Error::Internal)?;
     let mut work = Work::new(budget.work());
     let mut findings = scan::Findings::new(budget.findings(), false);
-    let mut meter = profile::Meter::default();
+    let mut meter = profile::Meter::for_edition(edition);
     let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
     let (mut scan, _) = scan::source(
         input,
@@ -571,7 +583,7 @@ pub fn inspect(input: &[u8], budget: Budget) -> Result<InspectReport<'_>, Error>
     Ok(InspectReport {
         input,
         scan,
-        unicode_version: UNICODE_VERSION,
+        unicode_version: edition.unicode_version(),
         malformed_source: work.refusal_source,
         work_remaining: usize::try_from(work.remaining).unwrap_or(usize::MAX),
     })
@@ -579,9 +591,10 @@ pub fn inspect(input: &[u8], budget: Budget) -> Result<InspectReport<'_>, Error>
 
 /// Measure valid text without collecting findings.
 pub fn measure(input: &str, budget: Budget) -> Result<Counts, Error> {
+    let edition = Edition::latest().ok_or(Error::Internal)?;
     let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
     require(input.len(), input_limit, Resource::InputBytes)?;
-    let mut meter = profile::Meter::default();
+    let mut meter = profile::Meter::for_edition(edition);
     meter.run(input, &mut Work::new(budget.work()))?;
     Ok(meter.counts)
 }
@@ -1032,7 +1045,7 @@ impl From<grapheme::InvalidCluster> for Error {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "edition-u18"))]
 #[test]
 fn policy_tables_match_bounded_unicode_edition() {
     assert_eq!(generated_properties::EDITION_ID, Edition::U18_0_2026.id());

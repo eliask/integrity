@@ -5234,6 +5234,7 @@ pub(super) const EMOJI_MINIMALLY_QUALIFIED: u8 = 16;
 pub(super) const EMOJI_UNQUALIFIED: u8 = 32;
 pub(super) const EMOJI_COMPONENT: u8 = 64;
 
+#[cfg(feature = "emoji")]
 #[rustfmt::skip]
 pub(super) static EMOJI_NODES: &[(usize, usize, u8, u8)] = &[
     (0, 1447, 0, 127),
@@ -25364,6 +25365,7 @@ pub(super) static EMOJI_NODES: &[(usize, usize, u8, u8)] = &[
     (20125, 20125, 9, 0),
 ];
 
+#[cfg(feature = "emoji")]
 #[rustfmt::skip]
 pub(super) static EMOJI_EDGES: &[(u32, usize)] = &[
     (0x23, 1),
@@ -45493,6 +45495,7 @@ pub(super) static EMOJI_EDGES: &[(u32, usize)] = &[
     (0x1F3FF, 20125),
 ];
 
+#[cfg(feature = "emoji")]
 #[rustfmt::skip]
 pub(super) static TEXT_PRESENTATION: &[u32] = &[
     0x23,

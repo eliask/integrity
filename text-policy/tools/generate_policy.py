@@ -44,14 +44,14 @@ def unihan_points(data, filename, property_name):
                     yield int(code_point[2:], 16)
 
 
-def scalar_names(out, names):
+def scalar_names(out, names, cfg=None):
     table(out, "SCALAR_NAMES", "(u32, &str)", (
         f'(0x{cp:X}, "{name}")' for cp, name in names
-    ))
+    ), cfg=cfg)
 
 
 def inspector_names(out, unicode_data, names):
-    scalar_names(out, names)
+    scalar_names(out, names, cfg='feature = "scalar-names"')
     name_prefixes = []
     # Unicode 18, section 4.8, Table 4-8 gives the names omitted from UnicodeData.txt.
     for start, end, name, _, _ in unicode_data:
@@ -204,6 +204,12 @@ def repertoire_tables(data, out, unicode_data):
                 start = end + 1
         return tuple(run)
 
+    pack_features = {
+        "LATIN": 'feature = "pack-latin"',
+        "GREEK_LIMITED": 'feature = "pack-greek"',
+        "CYRILLIC_LIMITED": 'feature = "pack-cyrillic"',
+        "CJK_LIMITED": 'feature = "pack-cjk"',
+    }
     for name, members in letters.items():
         composed = {}
         for cp in canonical:
@@ -227,12 +233,13 @@ def repertoire_tables(data, out, unicode_data):
                     if partial is not None:
                         spellings.add((partial, *order[end:]))
 
+        cfg = pack_features[name]
         table(out, f"{name}_LETTERS", "(u32, u32, bool)", (
             f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(members)
-        ))
+        ), cfg=cfg)
         table(out, f"{name}_MARKED", "&str", (
             '"' + "".join(f"\\u{{{cp:x}}}" for cp in spelling) + '"' for spelling in sorted(spellings)
-        ))
+        ), cfg=cfg)
 
 
 def generate(data, out, inspector_out):
@@ -255,7 +262,7 @@ def generate(data, out, inspector_out):
     scalar_names(out, (
         (cp, name) for cp, name in names
         if masks[cp] or cp in (0x2010, 0x2011)  # hyphen-variants@1 findings
-    ))
+    ), cfg='feature = "scalar-names"')
     inspector_names(inspector_out, unicode_data, names)
     styled_table(out, unicode_data)
     repertoire_tables(data, out, unicode_data)

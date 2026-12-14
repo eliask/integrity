@@ -1,10 +1,16 @@
 #![allow(clippy::unwrap_used)]
 use bounded_unicode::Edition;
 
-use crate::{Budget, Error, Profile, Rule, Work, profile::Rules, scan};
+#[cfg(feature = "emoji-data")]
+use crate::profile::Rules;
+#[cfg(feature = "emoji-data")]
+use crate::scan;
+use crate::{Budget, Error, Profile, Rule, Work};
 
+#[cfg(feature = "emoji-data")]
 #[path = "../../../../bounded-unicode/src/normalization/composition.rs"]
 mod composition;
+#[cfg(feature = "emoji-data")]
 #[path = "../../../../bounded-unicode/src/normalization/decomposition.rs"]
 #[allow(dead_code)]
 mod decomposition;
@@ -16,6 +22,7 @@ fn nfc(input: &str, work: &mut Work<'_>) -> Result<String, Error> {
         .collect())
 }
 
+#[cfg(feature = "emoji-data")]
 #[test]
 fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let reject_only: Vec<_> = Rule::ALL

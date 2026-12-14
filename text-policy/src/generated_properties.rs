@@ -6,6 +6,7 @@ pub(super) const EDITION_ID: &str = "u18.0.0-e18.0-cldr49-r1";
 pub(super) const EDITION_DIGEST: &str =
     "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7";
 
+#[cfg(feature = "scalar-names")]
 #[rustfmt::skip]
 pub(super) static SCALAR_NAMES: &[(u32, &str)] = &[
     (0x0, "NULL"),
@@ -675,6 +676,7 @@ pub(super) static WORD_SCRIPT_GROUPS: &[&[&str]] = &[
     &["Latn", "Hani", "Hang"],
 ];
 
+#[cfg(feature = "pack-latin")]
 #[rustfmt::skip]
 pub(super) static LATIN_LETTERS: &[(u32, u32, bool)] = &[
     (0x41, 0x5A, true),
@@ -712,6 +714,7 @@ pub(super) static LATIN_LETTERS: &[(u32, u32, bool)] = &[
     (0x1DF90, 0x1DF96, true),
 ];
 
+#[cfg(feature = "pack-latin")]
 #[rustfmt::skip]
 pub(super) static LATIN_MARKED: &[&str] = &[
     "\u{41}\u{300}",
@@ -1403,6 +1406,7 @@ pub(super) static LATIN_MARKED: &[&str] = &[
     "\u{1ee7}\u{31b}",
 ];
 
+#[cfg(feature = "pack-greek")]
 #[rustfmt::skip]
 pub(super) static GREEK_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
     (0x386, 0x386, true),
@@ -1415,6 +1419,7 @@ pub(super) static GREEK_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
     (0x1FEC, 0x1FEC, true),
 ];
 
+#[cfg(feature = "pack-greek")]
 #[rustfmt::skip]
 pub(super) static GREEK_LIMITED_MARKED: &[&str] = &[
     "\u{391}\u{301}",
@@ -1506,6 +1511,7 @@ pub(super) static GREEK_LIMITED_MARKED: &[&str] = &[
     "\u{1fb3}\u{301}",
 ];
 
+#[cfg(feature = "pack-cyrillic")]
 #[rustfmt::skip]
 pub(super) static CYRILLIC_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
     (0x2BC, 0x2BC, true),
@@ -1521,6 +1527,7 @@ pub(super) static CYRILLIC_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
     (0x524, 0x525, true),
 ];
 
+#[cfg(feature = "pack-cyrillic")]
 #[rustfmt::skip]
 pub(super) static CYRILLIC_LIMITED_MARKED: &[&str] = &[
     "\u{406}\u{308}",
@@ -1567,6 +1574,7 @@ pub(super) static CYRILLIC_LIMITED_MARKED: &[&str] = &[
     "\u{456}\u{308}",
 ];
 
+#[cfg(feature = "pack-cjk")]
 #[rustfmt::skip]
 pub(super) static CJK_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
     (0x3005, 0x3007, true),
@@ -4579,6 +4587,7 @@ pub(super) static CJK_LIMITED_LETTERS: &[(u32, u32, bool)] = &[
     (0x2E569, 0x2E569, true),
 ];
 
+#[cfg(feature = "pack-cjk")]
 #[rustfmt::skip]
 pub(super) static CJK_LIMITED_MARKED: &[&str] = &[
     "\u{3046}\u{3099}",

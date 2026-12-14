@@ -22,6 +22,7 @@ const fn resolve_word_script_groups_for(edition: Edition) -> [ScriptSet; WORD_SC
     out
 }
 
+#[cfg(feature = "edition-u18")]
 const fn resolve_word_script_groups() -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
     assert!(WORD_SCRIPT_GROUPS.len() < u32::BITS as usize);
     let mut out = [ScriptSet::EMPTY; WORD_SCRIPT_GROUPS.len()];
@@ -39,9 +40,10 @@ const fn resolve_word_script_groups() -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
     out
 }
 
+#[cfg(feature = "edition-u18")]
 const RESOLVED_WORD_SCRIPT_GROUPS: [ScriptSet; WORD_SCRIPT_GROUPS.len()] =
     resolve_word_script_groups();
-const ALL_WORD_SCRIPT_GROUPS: u32 = (1u32 << RESOLVED_WORD_SCRIPT_GROUPS.len()) - 1;
+const ALL_WORD_SCRIPT_GROUPS: u32 = (1u32 << WORD_SCRIPT_GROUPS.len()) - 1;
 
 pub(super) fn mixed_script_words(
     edition: Edition,
@@ -50,13 +52,17 @@ pub(super) fn mixed_script_words(
     work: &mut Work<'_>,
     mut emit: impl FnMut(Option<Range<usize>>, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    #[cfg(feature = "edition-u18")]
     let custom_groups;
+    #[cfg(feature = "edition-u18")]
     let word_script_groups = if edition == Edition::U18_0_2026 {
         &RESOLVED_WORD_SCRIPT_GROUPS
     } else {
         custom_groups = resolve_word_script_groups_for(edition);
         &custom_groups
     };
+    #[cfg(not(feature = "edition-u18"))]
+    let word_script_groups = &resolve_word_script_groups_for(edition);
     let mut possible_scripts: Option<ScriptSet> = None;
     let mut possible_groups = ALL_WORD_SCRIPT_GROUPS;
     let mut failed = false;
