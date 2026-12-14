@@ -26,7 +26,7 @@ if let Outcome::Pass(accepted) = eval.outcome() {
 }
 ```
 
-The label returns `Café de Paris`. Pass at least one pack to `Profile::field`. Call `profile.limit(unit, max)` to cap length while keeping the frozen ID. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs)
+The label returns `Café de Paris`. Pass at least one pack to `Profile::field`. Call `profile.limit(unit, max)` to cap length while keeping the frozen ID. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
 
 ## Rules
 
@@ -42,4 +42,4 @@ PRECIS defines string classes for application protocols, including an identifier
 
 See worked examples for specific platforms. [Platform presets](docs/destinations.md)
 
-To implement or check the versioned policy contract, use the evaluation rules, document schema and test vectors. [Policy specification](spec/README.md)
+To implement or check the versioned policy contract, use the evaluation rules, document schema and test vectors. [Policy specification](spec/README.md) · [Guarantees and resource sizing](docs/guarantees.md)

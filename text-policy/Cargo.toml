@@ -46,6 +46,10 @@ path = "tests/generated_reproducibility.rs"
 name = "ingress_guard_demo"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
+[[example]]
+name = "resource_profile"
+required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
 [[test]]
 name = "adapter_seam"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]

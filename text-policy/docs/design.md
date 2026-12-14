@@ -1,6 +1,6 @@
 # Apply a text profile and read its result
 
-Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, size a `Budget::for_max_input` cap from your maximum accepted input length, and call `evaluate`. [Rust quick start](../README.md#use-it-in-rust) · [Field profiles and rules](policies.md) · [Ingress guard demo](../examples/ingress_guard_demo.rs)
+Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, size a `Budget::for_max_input` cap from your maximum accepted input length, and call `evaluate`. [Rust quick start](../README.md#use-it-in-rust) · [Field profiles and rules](policies.md) · [Guarantees and sizing](guarantees.md) · [Ingress guard demo](../examples/ingress_guard_demo.rs) · [Resource profiler](../examples/resource_profile.rs)
 
 ```rust
 use text_policy::{Budget, Outcome, Pack, Profile, Unit};
@@ -103,7 +103,7 @@ A limit refusal returns `RefusalReason::MaxLimitExceeded(MaxLimitViolation)` or 
 
 ## Set processing budgets
 
-Default to `Budget::for_max_input(max_input_bytes)` sized from the largest input byte length your caller accepts; never pass an untrusted input's own length to `for_max_input`. Use `Budget::new()` when you need explicit custom or tight bounds. Treat `Outcome::Incomplete` as a decision to withhold publication.
+Default to `Budget::for_max_input(max_input_bytes)` sized from the largest input byte length your caller accepts; never pass an untrusted input's own length to `for_max_input`. Use `Budget::new()` when you need explicit custom or tight bounds. Treat `Outcome::Incomplete` as a decision to withhold publication. [Resource sizing guidance and benchmarks](guarantees.md#resource-sizing-guidance) · [Resource profiler](../examples/resource_profile.rs)
 
 Mandatory admission (`input_bytes`, `output_bytes`, `working_storage_bytes`, `work`) is strictly isolated from optional reporting (`optional_work`, `optional_storage_bytes`, and `ReportOptions`). On one-shot `Profile::evaluate` and `inspect_input`, unset optional pools draw from whatever mandatory `work` and `working_storage_bytes` remain after admission is decided; on a shared `Execution`, unset optional pools default to `0` so optional diagnostics on one field never steal mandatory resources from another field.
 
