@@ -3,6 +3,10 @@ use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use super::*;
+use crate::{
+    Attribution, DecidingTarget, FieldId, FindingKind, IngressConfig, Limits, Outcome, PackId,
+    PolicyBuilder, PolicyMatcher, RefusalClass, RefusalReason, RuleId,
+};
 
 macro_rules! ucd {
     ($name:literal) => {
@@ -65,11 +69,11 @@ struct Reference {
     combining_class: Vec<u8>,
 }
 
-const PACKS: [Pack; 4] = [
-    Pack::Latin,
-    Pack::GreekLimited,
-    Pack::CyrillicLimited,
-    Pack::CjkLimited,
+const PACKS: [PackId; 4] = [
+    PackId::LATIN_V1,
+    PackId::GREEK_LIMITED_V1,
+    PackId::CYRILLIC_LIMITED_V1,
+    PackId::CJK_LIMITED_V1,
 ];
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const PACK_SCRIPTS: [&[&str]; 4] = [
@@ -297,11 +301,11 @@ fn hangul_partial(syllable: char) -> String {
     partial
 }
 
-pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Kind)> {
+pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, FindingKind)> {
     let mut findings = Vec::new();
     let indexes: Vec<_> = packs
         .iter()
-        .map(|pack| PACKS.iter().position(|&p| p.as_pack_id() == pack).unwrap())
+        .map(|pack| PACKS.iter().position(|&p| p == pack).unwrap())
         .collect();
     let has_cjk = indexes.contains(&3);
     let hangul_end = |start: usize, input: &str| {
@@ -337,7 +341,7 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Kind)>
                     .next()
                     .is_some_and(|ch| cjk_scalar(ch) || hangul_end(letter_end, input).is_some());
                 if !previous_cjk && !next_cjk {
-                    findings.push((start..letter_end, Kind::IdeographicSpaceContext));
+                    findings.push((start..letter_end, FindingKind::IdeographicSpaceContext));
                     previous_cjk = false;
                     continue;
                 }
@@ -350,7 +354,7 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Kind)>
                     .iter()
                     .any(|&i| REFERENCE.members[i][scalar as usize])
             {
-                findings.push((start..letter_end, Kind::OutsideRepertoire { scalar }));
+                findings.push((start..letter_end, FindingKind::OutsideRepertoire { scalar }));
                 continue;
             }
             let mut end = letter_end;
@@ -370,7 +374,7 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Kind)>
                 if !mark && indexes.iter().copied().any(admitted) {
                     continue;
                 }
-                findings.push((start..end, Kind::InvalidMarkSequence));
+                findings.push((start..end, FindingKind::InvalidMarkSequence));
             }
         }
     }
@@ -378,7 +382,7 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Kind)>
 }
 
 #[cfg(feature = "emoji-data")]
-pub(super) fn mixed_script_words(input: &str) -> Vec<(Range<usize>, Kind)> {
+pub(super) fn mixed_script_words(input: &str) -> Vec<(Range<usize>, FindingKind)> {
     let combinations: [&[&str]; 3] = [
         &["Latn", "Hani", "Hira", "Kana"],
         &["Latn", "Hani", "Bopo"],
@@ -410,7 +414,7 @@ pub(super) fn mixed_script_words(input: &str) -> Vec<(Range<usize>, Kind)> {
                 .iter()
                 .all(|set| combo.iter().any(|sc| set.contains(sc)))
         }) {
-            findings.push((start..cursor, Kind::MixedScriptWord));
+            findings.push((start..cursor, FindingKind::MixedScriptWord));
         }
         cursor += input[cursor..].chars().next().map_or(0, char::len_utf8);
     }
@@ -420,81 +424,137 @@ pub(super) fn mixed_script_words(input: &str) -> Vec<(Range<usize>, Kind)> {
 #[test]
 fn canonical_spellings_require_admitted_source_scalars() {
     for (pack, input, nfc) in [
-        (Pack::GreekLimited, "α\u{0345}\u{0301}", "ᾴ"),
-        (Pack::GreekLimited, "ϊ\u{0301}", "ΐ"),
-        (Pack::Latin, "a\u{0302}\u{0323}", "ậ"),
-        (Pack::Latin, "â\u{0323}", "ậ"),
-        (Pack::Latin, "Å\u{0301}", "Ǻ"),
+        (PackId::GREEK_LIMITED_V1, "α\u{0345}\u{0301}", "ᾴ"),
+        (PackId::GREEK_LIMITED_V1, "ϊ\u{0301}", "ΐ"),
+        (PackId::LATIN_V1, "a\u{0302}\u{0323}", "ậ"),
+        (PackId::LATIN_V1, "â\u{0323}", "ậ"),
+        (PackId::LATIN_V1, "Å\u{0301}", "Ǻ"),
     ] {
         assert!(matches(&pack.into(), input).is_empty(), "{input:?}");
-        let result = Profile::builder()
-            .repertoire(Repertoire::packs(pack.into()))
-            .repair(Rule::NonNfc)
-            .build()
-            .unwrap()
-            .apply(input, FULL)
-            .unwrap();
-        assert_eq!(result.verdict, Verdict::Pass, "{input:?}");
-        assert_eq!(result.output.as_deref(), Some(nfc), "{input:?}");
+        let eval = Profile::from_resolved_policy(
+            PolicyBuilder::new()
+                .repertoire(Repertoire::packs(pack.into()))
+                .repair(&[RuleId::NON_NFC_V1])
+                .build()
+                .unwrap(),
+        )
+        .unwrap()
+        .evaluate(input, FULL);
+        assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
+        assert_eq!(eval.accepted().unwrap().as_str(), nfc, "{input:?}");
     }
 
     for (pack, input, kind) in [
         (
-            Pack::GreekLimited,
+            PackId::GREEK_LIMITED_V1,
             "Ω",
-            Kind::OutsideRepertoire { scalar: 'Ω' },
+            FindingKind::OutsideRepertoire { scalar: 'Ω' },
         ),
-        (Pack::Latin, "Å", Kind::OutsideRepertoire { scalar: 'Å' }),
-        (Pack::Latin, "K", Kind::OutsideRepertoire { scalar: 'K' }),
-        (Pack::Latin, "e\u{0340}", Kind::InvalidMarkSequence),
-        (Pack::Latin, "e\u{0341}", Kind::InvalidMarkSequence),
-        (Pack::Latin, "i\u{0344}", Kind::InvalidMarkSequence),
         (
-            Pack::GreekLimited,
+            PackId::LATIN_V1,
+            "Å",
+            FindingKind::OutsideRepertoire { scalar: 'Å' },
+        ),
+        (
+            PackId::LATIN_V1,
+            "K",
+            FindingKind::OutsideRepertoire { scalar: 'K' },
+        ),
+        (
+            PackId::LATIN_V1,
+            "e\u{0340}",
+            FindingKind::InvalidMarkSequence,
+        ),
+        (
+            PackId::LATIN_V1,
+            "e\u{0341}",
+            FindingKind::InvalidMarkSequence,
+        ),
+        (
+            PackId::LATIN_V1,
+            "i\u{0344}",
+            FindingKind::InvalidMarkSequence,
+        ),
+        (
+            PackId::GREEK_LIMITED_V1,
             "α\u{0340}\u{0345}",
-            Kind::InvalidMarkSequence,
+            FindingKind::InvalidMarkSequence,
         ),
-        (Pack::GreekLimited, "α\u{0341}", Kind::InvalidMarkSequence),
         (
-            Pack::GreekLimited,
+            PackId::GREEK_LIMITED_V1,
+            "α\u{0341}",
+            FindingKind::InvalidMarkSequence,
+        ),
+        (
+            PackId::GREEK_LIMITED_V1,
             "Ω\u{0343}\u{0345}",
-            Kind::InvalidMarkSequence,
+            FindingKind::InvalidMarkSequence,
         ),
-        (Pack::GreekLimited, "ι\u{0344}", Kind::InvalidMarkSequence),
         (
-            Pack::CyrillicLimited,
+            PackId::GREEK_LIMITED_V1,
+            "ι\u{0344}",
+            FindingKind::InvalidMarkSequence,
+        ),
+        (
+            PackId::CYRILLIC_LIMITED_V1,
             "и\u{0340}",
-            Kind::InvalidMarkSequence,
+            FindingKind::InvalidMarkSequence,
         ),
         (
-            Pack::CyrillicLimited,
+            PackId::CYRILLIC_LIMITED_V1,
             "г\u{0341}",
-            Kind::InvalidMarkSequence,
+            FindingKind::InvalidMarkSequence,
         ),
     ]
     .into_iter()
-    .chain(PACKS.map(|pack| (pack, ";", Kind::OutsideRepertoire { scalar: '\u{037e}' })))
-    {
+    .chain(PACKS.map(|pack| {
+        (
+            pack,
+            ";",
+            FindingKind::OutsideRepertoire { scalar: '\u{037e}' },
+        )
+    })) {
         let nfd = REFERENCE.nfd(input.chars());
         assert!(matches(&pack.into(), &nfd).is_empty(), "{pack:?}: {nfd:?}");
         assert_eq!(matches(&pack.into(), input), [(0..input.len(), kind)]);
-        let result = Profile::builder()
-            .repertoire(Repertoire::packs(pack.into()))
-            .repair(Rule::NonNfc)
-            .build()
-            .unwrap()
-            .apply(input, FULL)
-            .unwrap();
+        let eval = Profile::from_resolved_policy(
+            PolicyBuilder::new()
+                .repertoire(Repertoire::packs(pack.into()))
+                .repair(&[RuleId::NON_NFC_V1])
+                .build()
+                .unwrap(),
+        )
+        .unwrap()
+        .evaluate(input, FULL);
+        let Outcome::Refuse(refused) = eval.outcome() else {
+            panic!("expected refusal for {pack:?}: {input:?}, got {eval:?}");
+        };
         assert_eq!(
-            result.verdict,
-            Verdict::Refuse(Refusal::Rule {
-                rule: Rule::Repertoire,
-                text: SourceText::Input,
-                kind,
-            }),
+            refused.deciding_refusal().class(),
+            RefusalClass::Rule,
             "{pack:?}: {input:?}"
         );
-        assert_eq!(result.refusal_source, Some(0..input.len()));
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Repertoire,
+            "{pack:?}: {input:?}"
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Repertoire,
+                kind,
+            },
+            "{pack:?}: {input:?}"
+        );
+        assert!(
+            matches!(
+                refused.attribution(),
+                Attribution::Exact(s) if s.start() == 0 && u64::try_from(input.len()).ok() == Some(s.end())
+            ),
+            "{pack:?}: {input:?} -> {:?}",
+            refused.attribution()
+        );
     }
 }
 
@@ -530,7 +590,7 @@ fn pack_membership_matches_snapshots() {
         if actual != expected {
             let actual_entries = snapshot_entries(&actual);
             let expected_entries = snapshot_entries(expected);
-            writeln!(delta, "{} membership snapshot differs", pack.id()).unwrap();
+            writeln!(delta, "{} membership snapshot differs", pack.as_str()).unwrap();
             let start = delta.len();
             for entry in actual_entries.difference(&expected_entries) {
                 writeln!(delta, "+ {entry}").unwrap();
@@ -548,13 +608,13 @@ fn pack_membership_matches_snapshots() {
     assert!(delta.is_empty(), "{delta}");
 }
 
-fn membership_snapshot(pack: Pack) -> String {
+fn membership_snapshot(pack: PackId) -> String {
     let mut snapshot = format!(
         "# {} membership only\n\
          # Scalar ranges include shared punctuation. Context checks for U+3000 and\n\
          # algorithmic Hangul composition are covered by separate tests.\n\
          # Marked spellings include NFD and other admitted forms.\n",
-        pack.id()
+        pack.as_str()
     );
     let mut scalars = (0..=0x10FFFF)
         .filter_map(char::from_u32)
@@ -601,15 +661,21 @@ fn snapshot_entries(snapshot: &str) -> BTreeSet<String> {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
-    let profile = Profile::field("prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
-    let builder = profile.clone().into_builder();
+    let profile = Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap();
     for input in ["〇\u{3000}x", "x\u{3000}〇"] {
-        let (_, expected) =
-            super::multi_field::reference_field(&builder, input, SourceText::Input).unwrap();
-        let result = profile.apply(input, FULL).unwrap();
-        assert_eq!(result.verdict, Verdict::Pass, "{input:?}");
-        assert_eq!(expected, input);
-        assert_eq!(result.output.as_deref(), Some(expected.as_str()));
+        assert!(
+            matches(&PackSet::MULTILINGUAL_LIMITED, input).is_empty(),
+            "{input:?}"
+        );
+        let eval = profile.evaluate(input, FULL);
+        assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
+        assert_eq!(eval.accepted().unwrap().as_str(), input);
     }
 }
 
@@ -617,7 +683,7 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
 fn ideographic_space_context_agrees_for_every_admitted_scalar() {
     for (i, pack) in PACKS.into_iter().enumerate() {
         // Enable the contextual rule even when the neighbour comes from another pack.
-        let packs = PackSet::from(pack).union(&Pack::CjkLimited.into());
+        let packs = PackSet::from(pack).union(&PackId::CJK_LIMITED_V1.into());
         let scalars = (0..=0x10FFFF)
             .filter_map(char::from_u32)
             .filter(|&ch| REFERENCE.members[i][ch as usize]);
@@ -712,19 +778,27 @@ fn generated_spellings_agree_with_pinned_inputs() {
             expected.iter().map(String::as_str).collect::<BTreeSet<_>>(),
             "{pack:?}"
         );
-        let profile = Profile::builder()
-            .repertoire(Repertoire::packs(pack.into()))
-            .repair(Rule::NonNfc)
-            .build()
-            .unwrap();
-        for spelling in expected
-            .iter()
-            .chain(REFERENCE.hangul.iter().filter(|_| pack == Pack::CjkLimited))
-        {
-            let result = profile.apply(spelling.as_str(), FULL).unwrap();
-            assert_eq!(result.verdict, Verdict::Pass, "{pack:?}: {spelling:?}");
+        let profile = Profile::from_resolved_policy(
+            PolicyBuilder::new()
+                .repertoire(Repertoire::packs(pack.into()))
+                .repair(&[RuleId::NON_NFC_V1])
+                .build()
+                .unwrap(),
+        )
+        .unwrap();
+        for spelling in expected.iter().chain(
+            REFERENCE
+                .hangul
+                .iter()
+                .filter(|_| pack == PackId::CJK_LIMITED_V1),
+        ) {
+            let eval = profile.evaluate(spelling.as_str(), FULL);
+            assert!(
+                matches!(eval.outcome(), Outcome::Pass(_)),
+                "{pack:?}: {spelling:?}"
+            );
             let nfc: String = spelling.nfc().collect();
-            assert_eq!(result.output.as_deref(), Some(nfc.as_str()));
+            assert_eq!(eval.accepted().unwrap().as_str(), nfc.as_str());
         }
     }
 }
@@ -740,14 +814,14 @@ fn cjk_pack_excludes_unihan_compatibility_variants_with_singleton_decompositions
     {
         if let Some(mapping) = REFERENCE.decomposition.get(&ch) {
             assert_eq!(mapping.len(), 1, "{ch:?}");
-            assert!(!Pack::CjkLimited.contains(ch), "{ch:?}");
+            assert!(!PackId::CJK_LIMITED_V1.contains(ch), "{ch:?}");
             excluded += 1;
         }
     }
     assert_eq!(excluded, 86);
     // Both letters are unified ideographs in the compatibility block.
     for ch in ['\u{FA11}', '\u{FA1F}'] {
-        assert!(Pack::CjkLimited.contains(ch));
+        assert!(PackId::CJK_LIMITED_V1.contains(ch));
         assert!(!REFERENCE.decomposition.contains_key(&ch));
     }
 }
@@ -776,7 +850,13 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
         "銫鋇鑭鈰鐠釹鉕釤銪釓鋱鏑鈥鉺銩鐿鎦鉿鉭鎢錸鋨銥鉑金汞鉈鉛鉍釙砈氡",
         "鍅鐳錒釷鏷鈾錼鈽鋂鋦鉳鉲鑀鐨鍆鍩鐒鑪𨧀𨭎𨨏𨭆䥑鐽錀鎶鉨鈇鏌鉝鿬鿫",
     );
-    let profile = Profile::field("prose@1", Pack::CjkLimited).unwrap();
+    let profile = Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap();
     for (names, expected_additions) in [
         (
             simplified,
@@ -799,13 +879,12 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
                 additions.push((atomic_number, ch));
             }
             let name = ch.to_string();
-            let result = profile.apply(name.as_str(), FULL).unwrap();
-            assert_eq!(
-                result.verdict,
-                Verdict::Pass,
+            let eval = profile.evaluate(name.as_str(), FULL);
+            assert!(
+                matches!(eval.outcome(), Outcome::Pass(_)),
                 "element {atomic_number} {name:?}"
             );
-            assert_eq!(result.output.as_deref(), Some(name.as_str()));
+            assert_eq!(eval.accepted().unwrap().as_str(), name.as_str());
         }
         assert_eq!(additions, expected_additions);
     }

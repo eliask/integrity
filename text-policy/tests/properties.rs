@@ -7,10 +7,10 @@ use text_policy::{
     Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
     Execution, Exhaustion, FieldId, IngressConfig, IngressMode, Input, JcsValue, Limits,
     MeasureOutcome, Offset, Outcome, PackId, PackSet, ParseLimits, PolicyBuilder,
-    PolicyDocumentError, PolicySpec, Profile, RawReplayRecord, Refusal, RefusalClass,
-    RefusalReason, RepairConflictCause, RepairImpact, RepairLedger, Repertoire, ReportOptions,
-    ResolvedPolicy, RuleId, SourceEncoding, SourceId, Span, Unit, Workspace,
-    canonical_policy_digest_hex, edition_manifest_digest_hex, measure_input,
+    PolicyDocumentError, PolicySpec, Profile, RawReplayRecord, RefusalClass, RefusalReason,
+    RepairConflictCause, RepairImpact, RepairLedger, Repertoire, ReportOptions, ResolvedPolicy,
+    RuleId, SourceEncoding, SourceId, Span, Unit, Workspace, canonical_policy_digest_hex,
+    edition_manifest_digest_hex, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -1451,8 +1451,7 @@ fn mandatory_attribution_contracts() -> TestResult {
         }
     }
 
-    // Limits / MinLimitNotMet: ProfileResult::refusal_source is None (no match span),
-    // and Evaluation report has zero findings (no match span).
+    // Limits / MinLimitNotMet: Evaluation report has zero match findings and whole-field attribution.
     let limit_profile = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .edition(Edition::U18_0_2026)
@@ -1464,33 +1463,32 @@ fn mandatory_attribution_contracts() -> TestResult {
     )
     .map_err(|e| format!("{e:?}"))?;
 
-    for (input, expected_class, expected_legacy) in [
-        ("abcd", RefusalClass::MaxLimitExceeded, Refusal::Limits),
+    for (input, expected_class, expected_target) in [
+        (
+            "abcd",
+            RefusalClass::MaxLimitExceeded,
+            DecidingTarget::MaxLimit {
+                unit: Unit::Bytes,
+                bound: 3,
+            },
+        ),
         (
             "a",
             RefusalClass::MinLimitNotMet,
-            Refusal::MinLimitNotMet {
+            DecidingTarget::MinLimit {
                 unit: Unit::Scalars,
-                min: 2,
-                actual: 1,
+                bound: 2,
             },
         ),
     ] {
-        let legacy = limit_profile
-            .apply(input, budget)
-            .map_err(|e| format!("{e:?}"))?;
-        assert_eq!(
-            legacy.verdict,
-            text_policy::Verdict::Refuse(expected_legacy)
-        );
-        assert_eq!(legacy.refusal_source, None);
-
         let ev = limit_profile.evaluate(input, budget);
+        let expected_whole = make_span(0, u64::try_from(input.len()).map_err(|e| format!("{e}"))?)?;
         match ev.outcome() {
             Outcome::Refuse(refused) => {
                 assert_eq!(refused.deciding_refusal().class(), expected_class);
+                assert_eq!(refused.deciding_refusal().target(), &expected_target);
                 assert!(ev.report().findings().is_empty());
-                assert!(!matches!(refused.attribution(), Attribution::Unavailable));
+                assert_eq!(refused.attribution(), &Attribution::Exact(expected_whole));
             }
             other => {
                 return Err(format!(

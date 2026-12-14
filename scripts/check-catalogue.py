@@ -35,7 +35,10 @@ RUST_PASSED = re.compile(r"test (\w+(?:::\w+)*) \.\.\. ok")
 PYTHON_SUITE = re.compile(r"== (scripts/test-[\w-]+\.py) ==")
 PYTHON_PASSED = re.compile(r"(test_\w+) \(__main__\.(\w+)\.\1\) \.\.\. ok")
 POLICY_ID = re.compile(r"\b[a-z][a-z0-9-]*@\d+(?:-\d{2})?\b")
-RUST_TEST = re.compile(r"^[ \t]*#\[test\]\s*(?:#\[[^\n]*\]\s*)*fn (\w+)\(\)\s*\{", re.M)
+RUST_TEST = re.compile(
+    r"^[ \t]*#\[test\]\s*(?:#\[[^\n]*\]\s*)*fn (\w+)\(\)\s*(?:->\s*[^{};]+?)?\s*\{",
+    re.M,
+)
 RUST_SCOPE = re.compile(r"\bmod\s+(\w+)\s*\{|[{}]")
 RUST_LITERAL_OR_COMMENT = re.compile(
     r'''(?P<comment>//[^\n]*|/\*)|\b(?:b|c)?r(?P<hashes>\#*)".*?"(?P=hashes)'''
@@ -179,18 +182,65 @@ def python_test(source, name):
     return (source, name), ast.unparse(ast.Module(body=functions[0].body, type_ignores=[]))
 
 
+def parse_rule_id_constants(source):
+    if "pub const ALL: &'static [Self] = &[" not in source:
+        raise ValueError("missing RuleId::ALL in ids.rs")
+    all_block = source.split("pub const ALL: &'static [Self] = &[", 1)[1].split("];", 1)[0]
+    all_consts = re.findall(r"Self::(\w+)", all_block)
+    const_to_inner = dict(
+        re.findall(r"pub const (\w+): Self = Self\(RuleIdInner::(\w+)\);", source)
+    )
+    inner_to_id = dict(
+        re.findall(
+            r'RuleIdInner::(\w+)\s*=>\s*&RuleDescriptor\s*\{\s*id:\s*"([^"\n]+)"',
+            source,
+        )
+    )
+    if not all_consts or len(all_consts) != len(inner_to_id):
+        raise ValueError("RuleId::ALL and RuleId::descriptor in ids.rs do not match")
+    mapping = {}
+    for const in all_consts:
+        inner = const_to_inner.get(const)
+        rule_id = inner_to_id.get(inner) if inner else None
+        if not rule_id:
+            raise ValueError(f"missing RuleDescriptor id for RuleId::{const}")
+        mapping[rule_id] = const
+    return mapping
+
+
+@cache
+def rule_id_constants():
+    source = (ROOT / "text-policy/src/ids.rs").read_text(encoding="utf-8")
+    return parse_rule_id_constants(source)
+
+
 @cache
 def rule_variants():
     source = (ROOT / "text-policy/src/lib.rs").read_text(encoding="utf-8")
+    if "choices!(Rule {" not in source:
+        return {}
     choices = source.split("choices!(Rule {", 1)[1].split("});", 1)[0]
     return {rule: variant for variant, rule in re.findall(r'(\w+) => "([^"\n]+)"', choices)}
 
 
 def has_expectation(kind, value, body):
     value = text(value)
-    if kind == "rule" and value in rule_variants():
-        variant = rule_variants()[value]
-        return has_expectation("id", value, body) or re.search(rf"\bRule::{variant}\b", body)
+    if kind == "rule":
+        constants = rule_id_constants()
+        variants = rule_variants()
+        if value == "repertoire@1":
+            return (
+                has_expectation("id", value, body)
+                or re.search(r"\b(?:PolicyMatcher|DecidingTarget)::Repertoire\b", body)
+                or (value in variants and re.search(rf"\bRule::{variants[value]}\b", body))
+            )
+        if value in constants:
+            const = constants[value]
+            return (
+                has_expectation("id", value, body)
+                or re.search(rf"\bRuleId::{const}\b", body)
+                or (value in variants and re.search(rf"\bRule::{variants[value]}\b", body))
+            )
     if kind == "id" and re.fullmatch(r"[a-z][a-z0-9-]*(?:@\d+(?:-\d{2})?)?", value):
         return f'"{value}"' in body or f"'{value}'" in body
     if kind == "scalar" and re.fullmatch(r"U\+[0-9A-F]{4,6}", value):

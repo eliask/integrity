@@ -5,11 +5,11 @@ use std::borrow::Cow;
 
 use bounded_unicode::{Edition, Meter};
 use text_policy::{
-    Attribution, Budget, Class, DecidingTarget, EncodingErrorKind, Exhaustion, FieldId,
-    FitBoundary, IngressConfig, Input, Kind, MeasureOutcome, Offset, OffsetUnit, Outcome, PackId,
-    PolicyBuilder, PolicyMatcher, Profile, ProjectedSpan, RefusalClass, RefusalReason,
-    RepairConflictCause, RepairImpact, Repertoire, ReportOptions, Rule, RuleId, SectionState,
-    SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input, measure_input,
+    Attribution, Budget, BuildError, Class, DecidingTarget, EncodingErrorKind, Exhaustion, FieldId,
+    FindingKind, FitBoundary, IngressConfig, Input, Limits, MeasureOutcome, Offset, OffsetUnit,
+    Outcome, PackId, PolicyBuilder, PolicyMatcher, Profile, ProjectedSpan, RefusalClass,
+    RefusalReason, RepairConflictCause, RepairImpact, Repertoire, ReportOptions, RuleId,
+    SectionState, SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input, measure_input,
 };
 
 const ORIG: SourceId = SourceId::new(1);
@@ -66,7 +66,13 @@ fn nfc_profile(strip_bom: bool) -> Profile {
 }
 
 fn prose_latin() -> Profile {
-    Profile::field(FieldId::PROSE_V1.as_str(), PackId::LATIN_V1).unwrap()
+    Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::packs(PackId::LATIN_V1.into()),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -250,14 +256,14 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         &Outcome::Incomplete(Exhaustion::InputBytes)
     );
 
-    // Legacy Rule::Emoji or destination preset maps cleanly to Outcome::Incomplete(Internal).
-    let legacy_emoji = Profile::builder().repair(Rule::Emoji).build().unwrap();
-    let ev_legacy = legacy_emoji.evaluate("hello", full_budget());
-    assert_eq!(
-        ev_legacy.outcome(),
-        &Outcome::Incomplete(Exhaustion::Internal)
-    );
-    assert!(ev_legacy.policy().policy_digest().is_none());
+    // Unsupported repair(emoji@1) is rejected by PolicyBuilder with NoRepair.
+    assert!(matches!(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::EMOJI_V1)
+            .build(),
+        Err(BuildError::NoRepair(_))
+    ));
 }
 
 #[test]
@@ -437,7 +443,7 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
                 refused.reason(),
                 RefusalReason::Rule {
                     matcher: PolicyMatcher::Repertoire,
-                    kind: Kind::OutsideRepertoire { scalar: '\u{212A}' }
+                    kind: FindingKind::OutsideRepertoire { scalar: '\u{212A}' }
                 }
             ));
         }
@@ -807,12 +813,15 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
 
 #[test]
 fn evaluate_short_circuits_after_deciding_refusal_without_monotonicity_regression() {
-    let profile = Profile::builder()
-        .repair(Rule::Cr)
-        .reject(Rule::Controls)
-        .reject(Rule::NonNfc)
-        .build()
-        .unwrap();
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::CR_V1)
+            .reject(&[RuleId::CONTROLS_V1, RuleId::NON_NFC_V1])
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let disabled = ReportOptions::new()
         .counts(false)
         .findings(0)
@@ -869,19 +878,25 @@ fn evaluate_short_circuits_after_deciding_refusal_without_monotonicity_regressio
 
 #[test]
 fn evaluate_work_monotonicity_across_all_ingress_encodings() {
-    let profile_refuse = Profile::builder()
-        .repair(Rule::Cr)
-        .reject(Rule::Controls)
-        .reject(Rule::NonNfc)
-        .limit(Unit::Graphemes, 2)
-        .build()
-        .unwrap();
-    let profile_pass = Profile::builder()
-        .repair(Rule::Cr)
-        .repair(Rule::NonNfc)
-        .limit(Unit::Scalars, 16)
-        .build()
-        .unwrap();
+    let profile_refuse = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::CR_V1)
+            .reject(&[RuleId::CONTROLS_V1, RuleId::NON_NFC_V1])
+            .max_limit(Unit::Graphemes, 2)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let profile_pass = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::CR_V1, RuleId::NON_NFC_V1])
+            .max_limit(Unit::Scalars, 16)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
 
     for (name, text, profile) in [
         ("refuse_cr_controls", "a\r\u{0344}", &profile_refuse),
@@ -1039,7 +1054,13 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
     }
 
     // 2. Profile::evaluate / evaluate_with_options never manufacture optional work outside Budget.
-    let profile = Profile::builder().build().unwrap();
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let ev_one = profile.evaluate_with_options(
         spaces.as_str(),
         Budget::new().with_input_bytes(65_536).with_work(1),

@@ -1,11 +1,9 @@
 #![allow(clippy::unwrap_used)]
 use bounded_unicode::Edition;
 
+use crate::{Budget, Error, PolicyBuilder, Profile, Repertoire, RuleId, Work};
 #[cfg(feature = "emoji-data")]
-use crate::profile::Rules;
-#[cfg(feature = "emoji-data")]
-use crate::scan;
-use crate::{Budget, Error, Profile, Rule, Work};
+use crate::{DecidingTarget, Outcome, ReportOptions};
 
 #[cfg(feature = "emoji-data")]
 #[path = "../../../../bounded-unicode/src/normalization/composition.rs"]
@@ -25,26 +23,41 @@ fn nfc(input: &str, work: &mut Work<'_>) -> Result<String, Error> {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
-    let reject_only: Vec<_> = Rule::ALL
-        .into_iter()
-        // NFC maps U+037E to `;`, so it can change repertoire membership.
-        .filter(|rule| !rule.repairable() && *rule != Rule::Repertoire)
+    let budget = Budget::new()
+        .with_input_bytes(u64::MAX)
+        .with_work(u64::MAX)
+        .with_findings(0)
+        .with_output_bytes(u64::MAX);
+    let opts = ReportOptions::new().counts(false).findings(0);
+    let reject_profiles: Vec<(RuleId, Profile)> = RuleId::ALL
+        .iter()
+        .copied()
+        .filter(|id| !id.descriptor().is_repairable())
+        .map(|id| {
+            let profile = Profile::from_resolved_policy(
+                PolicyBuilder::new()
+                    .repertoire(Repertoire::unrestricted())
+                    .reject(id)
+                    .build()
+                    .unwrap(),
+            )
+            .unwrap();
+            (id, profile)
+        })
         .collect();
-    let selected = Rules::from(reject_only.as_slice());
     let matches = |text: &str| {
         let mut matched = Vec::new();
-        scan::rules(
-            text,
-            true,
-            Some(selected),
-            &mut Work::new(u64::MAX),
-            |_, _, rule, _| {
-                matched.extend(rule);
-                Ok(())
-            },
-        )
-        .unwrap();
-        matched.sort_unstable_by_key(|&rule| rule as u16);
+        for &(id, ref profile) in &reject_profiles {
+            if let Outcome::Refuse(refused) =
+                profile.evaluate_with_options(text, budget, &opts).outcome()
+            {
+                assert_eq!(
+                    refused.deciding_refusal().target(),
+                    &DecidingTarget::Rule(id)
+                );
+                matched.push(id);
+            }
+        }
         matched
     };
     let compare = |before: &str, after: &str| {
@@ -119,7 +132,14 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
         .with_work(u64::MAX)
         .with_findings(0)
         .with_output_bytes(u64::MAX);
-    let profile = Profile::builder().repair(Rule::NonNfc).build().unwrap();
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::NON_NFC_V1])
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let mut rows = 0;
     for line in
         include_str!("../../../../bounded-unicode/tools/ucd-18.0.0/NormalizationTest.txt").lines()
@@ -148,11 +168,10 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
             );
             assert_eq!(
                 profile
-                    .apply(input.as_str(), budget)
+                    .evaluate(input.as_str(), budget)
+                    .accepted()
                     .unwrap()
-                    .output
-                    .as_deref()
-                    .unwrap(),
+                    .as_str(),
                 expected,
                 "{row}"
             );

@@ -1,13 +1,13 @@
-#![allow(clippy::unwrap_used, clippy::single_range_in_vec_init)]
-
-use std::borrow::Cow;
+#![forbid(unsafe_code)]
+#![allow(clippy::panic, clippy::unwrap_used, clippy::single_range_in_vec_init)]
 
 use bounded_unicode::Edition;
 use text_policy::{
-    BomMode, Budget, BuildError, Context, Error, FacetIssue, FieldId, IngressConfig, IngressMode,
-    Length, LimitBounds, Limits, MAX_POLICY_INT, OutputContext, Pack, PackId, PackSet,
-    PolicyBuilder, PolicySpec, Profile, ProfileInput, Refusal, Repair, Repertoire, ResolvedPolicy,
-    Resource, Rule, RuleAction, RuleEntry, RuleId, SourceText, Stage, Unit, Verdict,
+    Attribution, BomMode, Budget, BuildError, DecidingTarget, EncodingErrorKind, Exhaustion,
+    FieldId, FitBoundary, IngressConfig, IngressMode, Input, LimitBounds, Limits, MAX_POLICY_INT,
+    Outcome, PackId, PackSet, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
+    ProjectedSpan, RefusalClass, RefusalReason, Repertoire, ReportOptions, ResolvedPolicy,
+    RuleAction, RuleEntry, RuleId, Span, Stage, Unit,
 };
 
 fn latin_repertoire() -> Repertoire {
@@ -327,14 +327,6 @@ fn incompatible_policy_on_direct_field_construction_with_unrestricted() {
                 .build(),
             Err(BuildError::IncompatiblePolicy)
         );
-        assert_eq!(
-            Profile::builder()
-                .field(field)
-                .repertoire(Repertoire::unrestricted())
-                .build()
-                .unwrap_err(),
-            BuildError::IncompatiblePolicy
-        );
     }
 
     let profile = Profile::from_field(
@@ -394,22 +386,22 @@ fn builder_validation_errors_and_explicit_zero_min() {
     // NoRepair on emoji@1 and all non-repairable rules.
     for &rule in RuleId::ALL {
         if !rule.descriptor().is_repairable() {
-            assert_eq!(
+            assert!(matches!(
                 PolicyBuilder::new()
                     .repertoire(Repertoire::unrestricted())
                     .repair(rule)
                     .build(),
-                Err(BuildError::NoRepair(rule.as_rule()))
-            );
+                Err(BuildError::NoRepair(_))
+            ));
         }
     }
-    assert_eq!(
+    assert!(matches!(
         PolicyBuilder::new()
             .repertoire(Repertoire::unrestricted())
             .repair(RuleId::EMOJI_V1)
             .build(),
-        Err(BuildError::NoRepair(RuleId::EMOJI_V1.as_rule()))
-    );
+        Err(BuildError::NoRepair(_))
+    ));
 
     // ConflictingRuleAction on added rules in either order, and against unremoved base rule.
     assert_eq!(
@@ -537,16 +529,18 @@ fn allow_and_repertoire_are_symmetric_and_single_assignment() {
     let greek = PackSet::single(PackId::GREEK_LIMITED_V1);
 
     for builder in [
-        Profile::builder()
-            .allow(Pack::Latin)
+        PolicyBuilder::new()
+            .allow(PackId::LATIN_V1)
             .repertoire(greek_repertoire()),
-        Profile::builder()
+        PolicyBuilder::new()
             .repertoire(greek_repertoire())
-            .allow(Pack::Latin),
-        Profile::builder()
-            .allow(Pack::Latin)
-            .allow(Pack::GreekLimited),
-        Profile::builder().allow(Pack::Latin).allow(Pack::Latin),
+            .allow(PackId::LATIN_V1),
+        PolicyBuilder::new()
+            .allow(PackId::LATIN_V1)
+            .allow(greek.clone()),
+        PolicyBuilder::new()
+            .allow(PackId::LATIN_V1)
+            .allow(PackId::LATIN_V1),
     ] {
         assert_eq!(
             builder.build().unwrap_err(),
@@ -554,38 +548,28 @@ fn allow_and_repertoire_are_symmetric_and_single_assignment() {
         );
     }
 
-    for builder in [
-        PolicyBuilder::new()
-            .allow(Pack::Latin)
-            .repertoire(greek_repertoire()),
-        PolicyBuilder::new()
-            .repertoire(greek_repertoire())
-            .allow(Pack::Latin),
-        PolicyBuilder::new().allow(Pack::Latin).allow(greek.clone()),
-        PolicyBuilder::new().allow(Pack::Latin).allow(Pack::Latin),
-    ] {
-        assert_eq!(
-            builder.build().unwrap_err(),
-            BuildError::ConflictingRepertoire
-        );
-    }
-
-    let profile = Profile::field("prose@1", Pack::Latin)
-        .unwrap()
-        .limit(Unit::Graphemes, 100);
+    let mut max_100 = Limits::empty();
+    max_100.graphemes.max = Some(100);
+    let profile = Profile::from_field(
+        FieldId::PROSE_V1,
+        latin_repertoire(),
+        max_100,
+        IngressConfig::default(),
+    )
+    .unwrap();
     assert_eq!(profile.resolved_policy().unwrap(), prose_max_100());
 
-    let custom = Profile::builder()
-        .reject(Rule::BidiControls)
-        .repair(Rule::NonNfc)
-        .limit(Unit::Bytes, 64)
+    let custom = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .reject(RuleId::BIDI_CONTROLS_V1)
+        .repair(RuleId::NON_NFC_V1)
+        .max_limit(Unit::Bytes, 64)
         .build()
         .unwrap();
-    let resolved = custom.resolved_policy().unwrap();
-    assert_eq!(resolved.field_id(), None);
-    assert_eq!(resolved.repertoire(), &Repertoire::unrestricted());
+    assert_eq!(custom.field_id(), None);
+    assert_eq!(custom.repertoire(), &Repertoire::unrestricted());
     assert_eq!(
-        resolved.limits().bytes,
+        custom.limits().bytes,
         LimitBounds {
             min: None,
             max: Some(64),
@@ -594,40 +578,21 @@ fn allow_and_repertoire_are_symmetric_and_single_assignment() {
 
     let mut min_ten = Limits::empty();
     min_ten.graphemes.min = Some(10);
-    let conflicted = Profile::from_field(
+    let base_min_ten = ResolvedPolicy::field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         latin_repertoire(),
         min_ten,
         IngressConfig::default(),
     )
-    .unwrap()
-    .limit(Unit::Graphemes, 5);
+    .unwrap();
     assert_eq!(
-        conflicted.resolved_policy(),
+        base_min_ten
+            .into_builder()
+            .max_limit(Unit::Graphemes, 5)
+            .build(),
         Err(BuildError::ConflictingLimits(Unit::Graphemes))
     );
-    assert_eq!(
-        conflicted.effective_policy(),
-        Err(BuildError::ConflictingLimits(Unit::Graphemes))
-    );
-    assert_eq!(
-        conflicted.policy_digest_hex(),
-        Err(BuildError::ConflictingLimits(Unit::Graphemes))
-    );
-    let conflicted_result = conflicted
-        .apply(
-            "abc",
-            Budget::new()
-                .with_input_bytes(1024)
-                .with_work(10_000)
-                .with_findings(16)
-                .with_output_bytes(1024),
-        )
-        .unwrap();
-    assert_eq!(conflicted_result.edition(), Edition::LATEST);
-    assert_eq!(conflicted_result.field_id(), Some(FieldId::PROSE_V1));
-    assert_eq!(conflicted_result.policy_digest(), None);
-    assert_eq!(conflicted_result.policy_digest_hex(), None);
 }
 
 #[test]
@@ -681,20 +646,22 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         b"p\xD0\xB0ypal".as_slice(),
         b"\xFF".as_slice(),
     ] {
-        let r1 = prose_from_spec.apply(input, budget).unwrap();
-        let r2 = prose_from_doc.apply(input, budget).unwrap();
-        let r3 = prose_from_field.apply(input, budget).unwrap();
-        assert_eq!(r1, r2);
-        assert_eq!(r2, r3);
-        assert_eq!(r1.edition(), Edition::U18_0_2026);
-        assert_eq!(r1.edition_digest(), Edition::U18_0_2026.digest());
-        assert_eq!(r1.field_id(), Some(FieldId::PROSE_V1));
+        let r1 = prose_from_spec.evaluate(Input::utf8_bytes(input), budget);
+        let r2 = prose_from_doc.evaluate(Input::utf8_bytes(input), budget);
+        let r3 = prose_from_field.evaluate(Input::utf8_bytes(input), budget);
+        assert_eq!(r1.outcome(), r2.outcome());
+        assert_eq!(r2.outcome(), r3.outcome());
+        assert_eq!(r1.policy(), r2.policy());
+        assert_eq!(r2.policy(), r3.policy());
+        assert_eq!(r1.policy().edition(), Edition::U18_0_2026);
+        assert_eq!(r1.policy().edition_digest(), Edition::U18_0_2026.digest());
+        assert_eq!(r1.policy().field(), Some(FieldId::PROSE_V1));
         assert_eq!(
-            r1.policy_digest_hex().as_deref(),
+            r1.policy().policy_digest_hex().as_deref(),
             Some(expected_prose_digest)
         );
         assert_eq!(
-            r1.policy_digest(),
+            r1.policy().policy_digest(),
             Some(prose_from_spec.policy_digest().unwrap())
         );
     }
@@ -708,12 +675,15 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         "repertoire": {"mode": "packs", "packs": ["latin@1", "greek-limited@1"]}
     }"#;
     let label_from_doc = Profile::from_policy_doc(label_compact.as_bytes()).unwrap();
-    let label_from_field = Profile::field(
-        "label@1",
-        PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1]).unwrap(),
+    let mut label_limits = Limits::empty();
+    label_limits.graphemes.max = Some(80);
+    let label_from_field = Profile::from_field(
+        FieldId::LABEL_V1,
+        Repertoire::packs(PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1]).unwrap()),
+        label_limits,
+        IngressConfig::default(),
     )
-    .unwrap()
-    .limit(Unit::Graphemes, 80);
+    .unwrap();
     let expected_label_digest = "82e2902226364eea48035394a318dc52202496181936f7ec7319327ee024fd58";
 
     assert_eq!(
@@ -728,17 +698,17 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     assert_eq!(label_from_field.field_id(), Some(FieldId::LABEL_V1));
 
     for input in ["\tΑθήνα e\u{0301} ", "a  b", &"x".repeat(81)] {
-        let r_doc = label_from_doc.apply(input, budget).unwrap();
-        let r_field = label_from_field.apply(input, budget).unwrap();
-        assert_eq!(r_doc, r_field);
-        assert_eq!(r_doc.field_id(), Some(FieldId::LABEL_V1));
+        let r_doc = label_from_doc.evaluate(input, budget);
+        let r_field = label_from_field.evaluate(input, budget);
+        assert_eq!(r_doc.outcome(), r_field.outcome());
+        assert_eq!(r_doc.policy().field(), Some(FieldId::LABEL_V1));
         assert_eq!(
-            r_doc.policy_digest_hex().as_deref(),
+            r_doc.policy().policy_digest_hex().as_deref(),
             Some(expected_label_digest)
         );
     }
 
-    // 3. Custom JSON document vs Profile::builder()
+    // 3. Custom JSON document vs PolicyBuilder
     let custom_json = r#"{
         "schema": 1,
         "semantics": "core@1",
@@ -756,16 +726,18 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     }"#;
     let expected_custom_digest = "90efe81c0a699a31175475959e793d136ded53ec92a3061a8b42ac77845fc1a9";
     let custom_from_doc = Profile::from_policy_doc(custom_json.as_bytes()).unwrap();
-    let custom_from_builder = Profile::builder()
-        .edition(Edition::U18_0_2026)
-        .repertoire(Repertoire::unrestricted())
-        .reject(Rule::Controls)
-        .reject(Rule::BidiControls)
-        .repair(Rule::NonNfc)
-        .max_limit(Unit::Bytes, 96)
-        .min_limit(Unit::Graphemes, 1)
-        .build()
-        .unwrap();
+    let custom_from_builder = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .edition(Edition::U18_0_2026)
+            .repertoire(Repertoire::unrestricted())
+            .reject(&[RuleId::CONTROLS_V1, RuleId::BIDI_CONTROLS_V1])
+            .repair(&[RuleId::NON_NFC_V1])
+            .max_limit(Unit::Bytes, 96)
+            .min_limit(Unit::Graphemes, 1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
 
     assert_eq!(
         custom_from_doc.policy_digest_hex().as_deref(),
@@ -782,17 +754,17 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     assert_eq!(custom_from_doc.field_id(), None);
 
     for input in ["", "e\u{0301}", "a\u{202E}", &"a".repeat(97)] {
-        let r_doc = custom_from_doc.apply(input, budget).unwrap();
-        let r_builder = custom_from_builder.apply(input, budget).unwrap();
-        assert_eq!(r_doc, r_builder);
-        assert_eq!(r_doc.field_id(), None);
+        let r_doc = custom_from_doc.evaluate(input, budget);
+        let r_builder = custom_from_builder.evaluate(input, budget);
+        assert_eq!(r_doc.outcome(), r_builder.outcome());
+        assert_eq!(r_doc.policy().field(), None);
         assert_eq!(
-            r_doc.policy_digest_hex().as_deref(),
+            r_doc.policy().policy_digest_hex().as_deref(),
             Some(expected_custom_digest)
         );
     }
 
-    // Profile::into_builder() preserves edition, ingress, limits, repertoire, rules,
+    // ResolvedPolicy::into_builder() preserves edition, ingress, limits, repertoire, rules,
     // and derived field identity when the resolved result still satisfies the field.
     let strip_ingress = IngressConfig::strip_encoded_signature();
     let mut min_two = Limits::empty();
@@ -804,12 +776,17 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         strip_ingress,
     )
     .unwrap();
-    let kept_profile = base_profile
-        .clone()
-        .into_builder()
-        .repertoire(greek_repertoire())
-        .build()
-        .unwrap();
+    let kept_profile = Profile::from_resolved_policy(
+        base_profile
+            .resolved_policy()
+            .unwrap()
+            .clone()
+            .into_builder()
+            .repertoire(greek_repertoire())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(kept_profile.field_id(), Some(FieldId::PROSE_V1));
     assert_eq!(
         kept_profile.resolved_policy().unwrap().ingress(),
@@ -829,32 +806,55 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         &greek_repertoire()
     );
 
-    let dropped_by_rule = base_profile
-        .clone()
-        .into_builder()
-        .without(RuleId::CR_V1)
-        .build()
-        .unwrap();
+    let dropped_by_rule = Profile::from_resolved_policy(
+        base_profile
+            .resolved_policy()
+            .unwrap()
+            .clone()
+            .into_builder()
+            .without(RuleId::CR_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(dropped_by_rule.field_id(), None);
 
-    let derived_profile = base_profile
-        .into_builder()
-        .repertoire(Repertoire::unrestricted())
-        .build()
-        .unwrap();
+    let derived_profile = Profile::from_resolved_policy(
+        base_profile
+            .resolved_policy()
+            .unwrap()
+            .clone()
+            .into_builder()
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(derived_profile.field_id(), None);
     let derived_resolved = derived_profile.resolved_policy().unwrap();
     assert_eq!(derived_resolved.ingress(), strip_ingress);
     assert_eq!(derived_resolved.limits().graphemes.min, Some(2));
     assert_eq!(derived_resolved.repertoire(), &Repertoire::unrestricted());
+    let derived_eval = derived_profile.evaluate("a", budget);
+    let Outcome::Refuse(refusal) = derived_eval.outcome() else {
+        panic!("expected refusal, got {derived_eval:?}");
+    };
     assert_eq!(
-        derived_profile.apply("a", budget).unwrap().verdict,
-        Verdict::Refuse(Refusal::MinLimitNotMet {
-            unit: Unit::Graphemes,
-            min: 2,
-            actual: 1,
-        })
+        refusal.deciding_refusal().class(),
+        RefusalClass::MinLimitNotMet
     );
+    assert_eq!(
+        refusal.deciding_refusal().target(),
+        &DecidingTarget::MinLimit {
+            unit: Unit::Graphemes,
+            bound: 2,
+        }
+    );
+    assert!(matches!(
+        refusal.reason(),
+        RefusalReason::MinLimitNotMet(v)
+            if v.unit() == Unit::Graphemes && v.min() == 2 && v.actual() == 1
+    ));
 }
 
 #[test]
@@ -874,105 +874,180 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     .unwrap();
 
     // 1. Raw bytes with leading UTF-8 BOM: consumed_signature is 0..3, not a repair.
-    let single_bom = strip_prose.apply(b"\xEF\xBB\xBFa\r", budget).unwrap();
-    assert_eq!(single_bom.verdict, Verdict::Pass);
-    assert_eq!(single_bom.output.as_deref(), Some("a\n"));
-    assert_eq!(single_bom.consumed_signature(), Some(0..3));
-    assert_eq!(single_bom.scan.scanned, 0..5);
+    let single_bom = strip_prose.evaluate(Input::utf8_bytes(b"\xEF\xBB\xBFa\r"), budget);
+    let Outcome::Pass(single_acc) = single_bom.outcome() else {
+        panic!("expected pass, got {single_bom:?}");
+    };
+    assert_eq!(single_acc.as_str(), "a\n");
     assert_eq!(
-        single_bom
-            .repairs
+        single_acc.consumed_signature().map(|s| s.start()..s.end()),
+        Some(0..3)
+    );
+    assert_eq!(
+        single_acc
+            .ledger()
+            .records()
             .iter()
-            .map(|r| (r.rule, r.source.clone()))
+            .map(|r| {
+                let Attribution::Exact(src) = r.attribution() else {
+                    panic!("expected exact attribution: {:?}", r.attribution());
+                };
+                (r.rule(), src.start()..src.end())
+            })
             .collect::<Vec<_>>(),
-        [(Rule::Cr, 4..5)]
+        [(RuleId::CR_V1, 4..5)]
     );
 
     // 2. Double BOM on raw bytes: first 0..3 is signature, second 3..6 is decoded text (paste-debris@1).
-    let double_bom = strip_prose
-        .apply(b"\xEF\xBB\xBF\xEF\xBB\xBFa", budget)
-        .unwrap();
-    assert_eq!(double_bom.verdict, Verdict::Pass);
-    assert_eq!(double_bom.output.as_deref(), Some("a"));
-    assert_eq!(double_bom.consumed_signature(), Some(0..3));
-    assert_eq!(double_bom.scan.scanned, 0..7);
+    let double_bom = strip_prose.evaluate(Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"), budget);
+    let Outcome::Pass(double_acc) = double_bom.outcome() else {
+        panic!("expected pass, got {double_bom:?}");
+    };
+    assert_eq!(double_acc.as_str(), "a");
     assert_eq!(
-        double_bom
-            .repairs
+        double_acc.consumed_signature().map(|s| s.start()..s.end()),
+        Some(0..3)
+    );
+    assert_eq!(
+        double_acc
+            .ledger()
+            .records()
             .iter()
-            .map(|r| (r.rule, r.source.clone()))
+            .map(|r| {
+                let Attribution::Exact(src) = r.attribution() else {
+                    panic!("expected exact attribution: {:?}", r.attribution());
+                };
+                (r.rule(), src.start()..src.end())
+            })
             .collect::<Vec<_>>(),
-        [(Rule::PasteDebris, 3..6)]
+        [(RuleId::PASTE_DEBRIS_V1, 3..6)]
     );
 
     // 3. &str input never strips U+FEFF even with StripEncodedSignature.
-    let decoded_str = strip_prose.apply("\u{FEFF}a", budget).unwrap();
-    assert_eq!(decoded_str.verdict, Verdict::Pass);
-    assert_eq!(decoded_str.output.as_deref(), Some("a"));
-    assert_eq!(decoded_str.consumed_signature(), None);
+    let decoded_str = strip_prose.evaluate("\u{FEFF}a", budget);
+    let Outcome::Pass(decoded_acc) = decoded_str.outcome() else {
+        panic!("expected pass, got {decoded_str:?}");
+    };
+    assert_eq!(decoded_acc.as_str(), "a");
+    assert_eq!(decoded_acc.consumed_signature(), None);
     assert_eq!(
-        decoded_str
-            .repairs
+        decoded_acc
+            .ledger()
+            .records()
             .iter()
-            .map(|r| (r.rule, r.source.clone()))
+            .map(|r| {
+                let Attribution::Exact(src) = r.attribution() else {
+                    panic!("expected exact attribution: {:?}", r.attribution());
+                };
+                (r.rule(), src.start()..src.end())
+            })
             .collect::<Vec<_>>(),
-        [(Rule::PasteDebris, 0..3)]
+        [(RuleId::PASTE_DEBRIS_V1, 0..3)]
     );
 
     // 4. Rule refusal and invalid UTF-8 after stripped BOM shift source offsets by +3.
-    let reject_paste = Profile::builder()
-        .ingress(IngressConfig::strip_encoded_signature())
-        .repertoire(Repertoire::unrestricted())
-        .reject(Rule::PasteDebris)
-        .build()
-        .unwrap();
-    let refused_double = reject_paste
-        .apply(b"\xEF\xBB\xBF\xEF\xBB\xBFa", budget)
-        .unwrap();
+    let reject_paste = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .ingress(IngressConfig::strip_encoded_signature())
+            .repertoire(Repertoire::unrestricted())
+            .reject(&[RuleId::PASTE_DEBRIS_V1])
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let refused_double =
+        reject_paste.evaluate(Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"), budget);
+    let Outcome::Refuse(refusal) = refused_double.outcome() else {
+        panic!("expected refusal, got {refused_double:?}");
+    };
+    assert_eq!(refusal.deciding_refusal().class(), RefusalClass::Rule);
+    assert_eq!(
+        refusal.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::PASTE_DEBRIS_V1)
+    );
+    assert_eq!(
+        refusal.consumed_signature().map(|s| s.start()..s.end()),
+        Some(0..3)
+    );
     assert!(matches!(
-        refused_double.verdict,
-        Verdict::Refuse(Refusal::Rule {
-            rule: Rule::PasteDebris,
-            ..
-        })
+        refusal.attribution(),
+        Attribution::Exact(s) if s.start() == 3 && s.end() == 6
     ));
-    assert_eq!(refused_double.consumed_signature(), Some(0..3));
-    assert_eq!(refused_double.refusal_source, Some(3..6));
 
-    let refused_str = reject_paste.apply("\u{FEFF}a", budget).unwrap();
-    assert_eq!(refused_str.consumed_signature(), None);
-    assert_eq!(refused_str.refusal_source, Some(0..3));
+    let refused_str = reject_paste.evaluate("\u{FEFF}a", budget);
+    let Outcome::Refuse(ref_str) = refused_str.outcome() else {
+        panic!("expected refusal, got {refused_str:?}");
+    };
+    assert_eq!(ref_str.consumed_signature(), None);
+    assert!(matches!(
+        ref_str.attribution(),
+        Attribution::Exact(s) if s.start() == 0 && s.end() == 3
+    ));
 
-    let invalid_after_bom = strip_prose.apply(b"\xEF\xBB\xBF\xFFa", budget).unwrap();
-    assert_eq!(invalid_after_bom.verdict, Verdict::InvalidUtf8);
-    assert_eq!(invalid_after_bom.consumed_signature(), Some(0..3));
-    assert_eq!(invalid_after_bom.refusal_source, Some(3..4));
-    assert_eq!(invalid_after_bom.scan.scanned, 0..5);
+    let invalid_after_bom = strip_prose.evaluate(Input::utf8_bytes(b"\xEF\xBB\xBF\xFFa"), budget);
+    let Outcome::Refuse(invalid_refusal) = invalid_after_bom.outcome() else {
+        panic!("expected invalid encoding, got {invalid_after_bom:?}");
+    };
+    assert_eq!(
+        invalid_refusal.deciding_refusal().class(),
+        RefusalClass::InvalidEncoding
+    );
+    assert_eq!(
+        invalid_refusal
+            .consumed_signature()
+            .map(|s| s.start()..s.end()),
+        Some(0..3)
+    );
+    assert!(matches!(
+        invalid_refusal.reason(),
+        RefusalReason::InvalidEncoding(failure) if failure.kind() == EncodingErrorKind::InvalidUtf8
+    ));
+    assert!(matches!(
+        invalid_refusal.attribution(),
+        Attribution::Exact(s) if s.start() == 3 && s.end() == 4
+    ));
 
     // 5. Truncated BOM bytes are invalid UTF-8, not stripped.
-    let truncated = strip_prose.apply(b"\xEF\xBB", budget).unwrap();
-    assert_eq!(truncated.verdict, Verdict::InvalidUtf8);
-    assert_eq!(truncated.consumed_signature(), None);
-    assert_eq!(truncated.refusal_source, Some(0..2));
+    let truncated = strip_prose.evaluate(Input::utf8_bytes(b"\xEF\xBB"), budget);
+    let Outcome::Refuse(trunc_refusal) = truncated.outcome() else {
+        panic!("expected invalid encoding, got {truncated:?}");
+    };
+    assert_eq!(
+        trunc_refusal.deciding_refusal().class(),
+        RefusalClass::InvalidEncoding
+    );
+    assert_eq!(trunc_refusal.consumed_signature(), None);
+    assert!(matches!(
+        trunc_refusal.attribution(),
+        Attribution::Exact(s) if s.start() == 0 && s.end() == 2
+    ));
 
     // 6. Tight input_bytes budget (< 3) does not consume a partial signature.
     for cap in [0, 1, 2] {
-        let short = strip_prose
-            .apply(b"\xEF\xBB\xBFa", budget.with_input_bytes(cap))
-            .unwrap();
-        assert_eq!(short.verdict, Verdict::Incomplete(Resource::InputBytes));
-        assert_eq!(short.consumed_signature(), None);
-        assert_eq!(short.scan.scanned, 0..0);
+        let short = strip_prose.evaluate(
+            Input::utf8_bytes(b"\xEF\xBB\xBFa"),
+            budget.with_input_bytes(cap),
+        );
+        assert_eq!(
+            short.outcome(),
+            &Outcome::Incomplete(Exhaustion::InputBytes)
+        );
+        assert_eq!(short.report().input_counts(), None);
     }
 
     // 7. Exact 3-byte BOM-only input passes with empty output and consumed_signature 0..3.
-    let bom_only = strip_prose
-        .apply(b"\xEF\xBB\xBF", budget.with_input_bytes(3))
-        .unwrap();
-    assert_eq!(bom_only.verdict, Verdict::Pass);
-    assert_eq!(bom_only.output.as_deref(), Some(""));
-    assert_eq!(bom_only.consumed_signature(), Some(0..3));
-    assert_eq!(bom_only.scan.scanned, 0..3);
+    let bom_only = strip_prose.evaluate(
+        Input::utf8_bytes(b"\xEF\xBB\xBF"),
+        budget.with_input_bytes(3),
+    );
+    let Outcome::Pass(bom_acc) = bom_only.outcome() else {
+        panic!("expected pass, got {bom_only:?}");
+    };
+    assert_eq!(bom_acc.as_str(), "");
+    assert_eq!(
+        bom_acc.consumed_signature().map(|s| s.start()..s.end()),
+        Some(0..3)
+    );
 }
 
 #[test]
@@ -984,119 +1059,186 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .with_output_bytes(4096);
 
     // Examples from spec/core-1.md tie-break section:
-    // "a" with min(scalars, 2) and min(graphemes, 2) -> MinLimitNotMet(scalars, 2).
-    let scalars_before_graphemes = Profile::builder()
-        .min_limit(Unit::Graphemes, 2)
-        .min_limit(Unit::Scalars, 2)
-        .build()
-        .unwrap();
-    let res = scalars_before_graphemes.apply("a", budget).unwrap();
+    // "a" with min(scalars, 2) and min(graphemes, 2) -> MinLimit(scalars, 2).
+    let scalars_before_graphemes = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .min_limit(Unit::Graphemes, 2)
+            .min_limit(Unit::Scalars, 2)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let res = scalars_before_graphemes.evaluate("a", budget);
+    let Outcome::Refuse(refusal) = res.outcome() else {
+        panic!("expected refusal, got {res:?}");
+    };
     assert_eq!(
-        res.verdict,
-        Verdict::Refuse(Refusal::MinLimitNotMet {
+        refusal.deciding_refusal().class(),
+        RefusalClass::MinLimitNotMet
+    );
+    assert_eq!(
+        refusal.deciding_refusal().target(),
+        &DecidingTarget::MinLimit {
             unit: Unit::Scalars,
-            min: 2,
-            actual: 1,
-        })
+            bound: 2,
+        }
     );
-    assert_eq!(res.refusal_source, None);
-    assert!(res.exceeded_limits.is_empty());
+    assert!(matches!(
+        refusal.reason(),
+        RefusalReason::MinLimitNotMet(v)
+            if v.unit() == Unit::Scalars && v.min() == 2 && v.actual() == 1
+    ));
+    assert!(matches!(
+        refusal.attribution(),
+        Attribution::Exact(s) if s.start() == 0 && s.end() == 1
+    ));
 
-    // "a" with min(bytes, 2) and max(graphemes, 0) -> MaxLimitExceeded(graphemes, 0).
-    let max_before_min = Profile::builder()
-        .min_limit(Unit::Bytes, 2)
-        .max_limit(Unit::Graphemes, 0)
-        .build()
-        .unwrap();
-    let res = max_before_min.apply("a", budget).unwrap();
-    assert_eq!(res.verdict, Verdict::Refuse(Refusal::Limits));
+    // "a" with min(bytes, 2) and max(graphemes, 0) -> MaxLimit(graphemes, 0).
+    let max_before_min = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .min_limit(Unit::Bytes, 2)
+            .max_limit(Unit::Graphemes, 0)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let res = max_before_min.evaluate("a", budget);
+    let Outcome::Refuse(refusal) = res.outcome() else {
+        panic!("expected refusal, got {res:?}");
+    };
     assert_eq!(
-        res.deciding_limit(),
-        Some((Length::Unit(Unit::Graphemes), 0))
+        refusal.deciding_refusal().class(),
+        RefusalClass::MaxLimitExceeded
     );
     assert_eq!(
-        res.exceeded_limits
+        refusal.deciding_refusal().target(),
+        &DecidingTarget::MaxLimit {
+            unit: Unit::Graphemes,
+            bound: 0,
+        }
+    );
+    assert!(matches!(
+        refusal.reason(),
+        RefusalReason::MaxLimitExceeded(v)
+            if v.unit() == Unit::Graphemes && v.max() == 0 && v.fit_boundary() == FitBoundary::NoFit
+    ));
+    assert_eq!(
+        res.report()
+            .limits()
             .iter()
-            .map(|limit| limit.length)
+            .filter(|r| r.max().is_some() && r.actual() > r.max())
+            .map(|r| r.unit())
             .collect::<Vec<_>>(),
-        [Length::Unit(Unit::Graphemes)]
+        [Unit::Graphemes]
     );
 
     // Repaired text ("e\u{0301}" -> "é": 2 bytes, 1 scalar, 1 utf16, 1 grapheme):
     // test unit order bytes > scalars > utf16 > graphemes for minima, and maxima-before-minima.
-    let repaired_min_bytes = Profile::builder()
-        .repair(Rule::NonNfc)
-        .min_limit(Unit::Graphemes, 2)
-        .min_limit(Unit::Utf16Units, 2)
-        .min_limit(Unit::Scalars, 2)
-        .min_limit(Unit::Bytes, 3)
-        .build()
-        .unwrap();
+    let repaired_min_bytes = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::NON_NFC_V1])
+            .min_limit(Unit::Graphemes, 2)
+            .min_limit(Unit::Utf16Units, 2)
+            .min_limit(Unit::Scalars, 2)
+            .min_limit(Unit::Bytes, 3)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let bytes_eval = repaired_min_bytes.evaluate("e\u{0301}", budget);
+    let Outcome::Refuse(bytes_refusal) = bytes_eval.outcome() else {
+        panic!("expected refusal, got {bytes_eval:?}");
+    };
     assert_eq!(
-        repaired_min_bytes
-            .apply("e\u{0301}", budget)
-            .unwrap()
-            .verdict,
-        Verdict::Refuse(Refusal::MinLimitNotMet {
+        bytes_refusal.deciding_refusal().target(),
+        &DecidingTarget::MinLimit {
             unit: Unit::Bytes,
-            min: 3,
-            actual: 2,
-        })
+            bound: 3,
+        }
     );
+    assert!(matches!(
+        bytes_refusal.reason(),
+        RefusalReason::MinLimitNotMet(v)
+            if v.unit() == Unit::Bytes && v.min() == 3 && v.actual() == 2
+    ));
 
-    let repaired_min_utf16 = Profile::builder()
-        .repair(Rule::NonNfc)
-        .min_limit(Unit::Graphemes, 2)
-        .min_limit(Unit::Utf16Units, 2)
-        .build()
-        .unwrap();
+    let repaired_min_utf16 = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::NON_NFC_V1])
+            .min_limit(Unit::Graphemes, 2)
+            .min_limit(Unit::Utf16Units, 2)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let utf16_eval = repaired_min_utf16.evaluate("e\u{0301}", budget);
+    let Outcome::Refuse(utf16_refusal) = utf16_eval.outcome() else {
+        panic!("expected refusal, got {utf16_eval:?}");
+    };
     assert_eq!(
-        repaired_min_utf16
-            .apply("e\u{0301}", budget)
-            .unwrap()
-            .verdict,
-        Verdict::Refuse(Refusal::MinLimitNotMet {
+        utf16_refusal.deciding_refusal().target(),
+        &DecidingTarget::MinLimit {
             unit: Unit::Utf16Units,
-            min: 2,
-            actual: 1,
-        })
+            bound: 2,
+        }
     );
+    assert!(matches!(
+        utf16_refusal.reason(),
+        RefusalReason::MinLimitNotMet(v)
+            if v.unit() == Unit::Utf16Units && v.min() == 2 && v.actual() == 1
+    ));
 
-    let repaired_min_graphemes = Profile::builder()
-        .repair(Rule::NonNfc)
-        .min_limit(Unit::Graphemes, 2)
-        .build()
-        .unwrap();
-    let pass = repaired_min_graphemes.apply("e\u{0301}a", budget).unwrap();
-    assert_eq!(pass.verdict, Verdict::Pass);
-    assert_eq!(pass.output.as_deref(), Some("éa"));
+    let repaired_min_graphemes = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::NON_NFC_V1])
+            .min_limit(Unit::Graphemes, 2)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let pass = repaired_min_graphemes.evaluate("e\u{0301}a", budget);
+    assert!(matches!(pass.outcome(), Outcome::Pass(_)));
+    assert_eq!(pass.accepted().unwrap().as_str(), "éa");
 
     // Budget monotonicity when a repaired policy has both min(bytes) and max(graphemes):
-    // low work budgets must return Incomplete(Work) rather than deciding MinLimitNotMet early.
-    let repaired_max_and_min = Profile::builder()
-        .repair(Rule::NonNfc)
-        .min_limit(Unit::Bytes, 3)
-        .max_limit(Unit::Graphemes, 0)
-        .build()
-        .unwrap();
+    // low work budgets must return Incomplete(Work) rather than deciding MinLimit early.
+    let repaired_max_and_min = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::NON_NFC_V1])
+            .min_limit(Unit::Bytes, 3)
+            .max_limit(Unit::Graphemes, 0)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let mut saw_incomplete = false;
     let mut saw_limits = false;
     for work in 0..=64 {
-        let step = repaired_max_and_min
-            .apply("e\u{0301}", budget.with_work(work))
-            .unwrap();
-        if step.verdict == Verdict::Incomplete(Resource::Work) {
-            assert!(!saw_limits, "verdict regressed at work={work}");
+        let step = repaired_max_and_min.evaluate("e\u{0301}", budget.with_work(work));
+        if step.outcome() == &Outcome::Incomplete(Exhaustion::Work) {
+            assert!(!saw_limits, "outcome regressed at work={work}");
             saw_incomplete = true;
         } else {
+            let Outcome::Refuse(limit_refusal) = step.outcome() else {
+                panic!("expected refusal at work={work}, got {step:?}");
+            };
             assert_eq!(
-                step.verdict,
-                Verdict::Refuse(Refusal::Limits),
+                limit_refusal.deciding_refusal().class(),
+                RefusalClass::MaxLimitExceeded,
                 "work={work}"
             );
             assert_eq!(
-                step.deciding_limit(),
-                Some((Length::Unit(Unit::Graphemes), 0))
+                limit_refusal.deciding_refusal().target(),
+                &DecidingTarget::MaxLimit {
+                    unit: Unit::Graphemes,
+                    bound: 0,
+                }
             );
             saw_limits = true;
         }
@@ -1105,590 +1247,189 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
 }
 
 #[test]
-fn destination_presets_stay_outside_core_policy_documents() {
-    let budget = Budget::new()
-        .with_input_bytes(4096)
-        .with_work(262_144)
-        .with_findings(100)
-        .with_output_bytes(4096);
-
-    for id in [
-        "bluesky",
-        "x",
-        "mastodon",
-        "discourse-topic-title",
-        "youtube-tags",
-    ] {
-        let preset = Profile::named(id).unwrap();
-        assert_eq!(preset.edition(), Edition::LATEST);
-        assert_eq!(preset.edition_digest(), Edition::LATEST.digest());
-        assert_eq!(preset.field_id(), None);
-        assert_eq!(
-            preset.resolved_policy(),
-            Err(BuildError::IncompatiblePolicy)
-        );
-        assert_eq!(
-            preset.effective_policy(),
-            Err(BuildError::IncompatiblePolicy)
-        );
-        assert_eq!(
-            preset.policy_digest_hex(),
-            Err(BuildError::IncompatiblePolicy)
-        );
-
-        let result = preset.apply("hello world", budget).unwrap();
-        assert!(result.preset.is_some(), "{id}");
-        assert_eq!(result.edition(), Edition::LATEST);
-        assert_eq!(result.edition_digest(), Edition::LATEST.digest());
-        assert_eq!(result.field_id(), None);
-        assert_eq!(result.policy_digest(), None);
-        assert_eq!(result.policy_digest_hex(), None);
-    }
-
-    let custom_with_dest = Profile::builder()
-        .destination("bluesky")
-        .reject(Rule::BidiControls)
-        .build()
-        .unwrap();
-    assert_eq!(
-        custom_with_dest.resolved_policy(),
-        Err(BuildError::IncompatiblePolicy)
-    );
-    assert_eq!(
-        custom_with_dest.effective_policy(),
-        Err(BuildError::IncompatiblePolicy)
-    );
-    assert_eq!(
-        custom_with_dest.policy_digest_hex(),
-        Err(BuildError::IncompatiblePolicy)
-    );
-
-    // Narrowed preset limits become replaceable defaults in into_builder().
-    for id in ["x", "bluesky"] {
-        let narrowed = Profile::named(id)
-            .unwrap()
-            .limit(Unit::Bytes, 10)
-            .into_builder()
-            .limit(Unit::Bytes, 4)
-            .build()
-            .unwrap();
-        assert_eq!(
-            narrowed.apply("1234", budget).unwrap().verdict,
-            Verdict::Pass
-        );
-        assert_eq!(
-            narrowed.apply("12345", budget).unwrap().verdict,
-            Verdict::Refuse(Refusal::Limits)
-        );
-        assert_eq!(
-            Profile::named(id)
-                .unwrap()
-                .limit(Unit::Bytes, 10)
-                .into_builder()
-                .limit(Unit::Bytes, 4)
-                .limit(Unit::Bytes, 3)
-                .build()
-                .unwrap_err(),
-            BuildError::DuplicateLimit(Unit::Bytes)
-        );
-    }
-}
-
-#[test]
-fn multi_step_into_builder_on_preset_and_emoji_repair_preserves_and_overrides_state() {
-    let budget = Budget::new()
-        .with_input_bytes(4096)
-        .with_work(262_144)
-        .with_findings(100)
-        .with_output_bytes(4096);
-
-    // Multi-step derivation on a destination preset.
-    let step1 = Profile::named("bluesky")
-        .unwrap()
-        .into_builder()
-        .reject(Rule::LineBreaks)
-        .repertoire(latin_repertoire())
-        .limit(Unit::Bytes, 100)
-        .build()
-        .unwrap();
-    assert_eq!(step1.apply("hello", budget).unwrap().verdict, Verdict::Pass);
-    assert!(matches!(
-        step1.apply("hello\n", budget).unwrap().verdict,
-        Verdict::Refuse(Refusal::Rule {
-            rule: Rule::LineBreaks,
-            ..
-        })
-    ));
-
-    let step2 = step1
-        .into_builder()
-        .repertoire(greek_repertoire())
-        .limit(Unit::Bytes, 10)
-        .without(Rule::LineBreaks)
-        .build()
-        .unwrap();
-    assert_eq!(step2.apply("α\n", budget).unwrap().verdict, Verdict::Pass);
-    assert_eq!(
-        step2.apply("hello", budget).unwrap().verdict,
-        Verdict::Refuse(Refusal::Rule {
-            rule: Rule::Repertoire,
-            text: SourceText::Input,
-            kind: text_policy::Kind::OutsideRepertoire { scalar: 'h' },
-        })
-    );
-    assert_eq!(
-        step2.apply("α".repeat(6).as_str(), budget).unwrap().verdict,
-        Verdict::Refuse(Refusal::Limits)
-    );
-
-    // Multi-step derivation on a legacy Rule::Emoji repair profile.
-    let emoji1 = Profile::builder()
-        .repair(Rule::Emoji)
-        .reject(Rule::BidiControls)
-        .repertoire(latin_repertoire())
-        .limit(Unit::Bytes, 20)
-        .build()
-        .unwrap();
-    let emoji2 = emoji1
-        .into_builder()
+fn unsupported_emoji_repair_and_non_core_documents_are_rejected() {
+    let emoji_repair = PolicyBuilder::new()
         .repertoire(Repertoire::unrestricted())
-        .limit(Unit::Bytes, 5)
-        .without(Rule::BidiControls)
+        .repair(&[RuleId::EMOJI_V1])
         .build()
-        .unwrap();
-    let pass = emoji2.apply("😀\u{202E}a", budget).unwrap();
-    assert_eq!(pass.verdict, Verdict::Pass);
-    assert_eq!(pass.output.as_deref(), Some("\u{202E}a"));
-    assert_eq!(
-        emoji2.apply("123456", budget).unwrap().verdict,
-        Verdict::Refuse(Refusal::Limits)
-    );
-}
+        .unwrap_err();
+    assert!(matches!(emoji_repair, BuildError::NoRepair(_)));
 
-#[test]
-fn reject_only_profile_reports_source_examined_for_input_and_mastodon_warning() {
-    let budget = Budget::new()
-        .with_input_bytes(4096)
-        .with_work(262_144)
-        .with_findings(100)
-        .with_output_bytes(4096);
-
-    let core_reject = Profile::builder()
-        .reject(Rule::BidiControls)
-        .build()
-        .unwrap();
-    let res = core_reject.apply("abc\u{202E}", budget).unwrap();
-    assert!(matches!(res.verdict, Verdict::Refuse(Refusal::Rule { .. })));
-    assert!(res.source_examined(SourceText::Input));
-
-    let mastodon_reject = Profile::named("mastodon")
+    let doc_with_emoji_repair = r#"{
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {"mode": "strict", "bom": "text"},
+        "repertoire": {"mode": "unrestricted"},
+        "rules": [
+            {"action": "repair", "id": "emoji@1", "stages": ["repair-input", "output-postcondition"]}
+        ],
+        "limits": {}
+    }"#;
+    let doc_err = PolicySpec::parse_str(doc_with_emoji_repair)
         .unwrap()
-        .into_builder()
-        .reject(Rule::BidiControls)
-        .build()
-        .unwrap();
-    let input = ProfileInput::from("body").with_context(Context::MastodonStatus {
-        warning: Some("cw\u{202E}"),
-        quote: false,
-    });
-    let res = mastodon_reject.apply(input, budget).unwrap();
-    assert!(matches!(
-        res.verdict,
-        Verdict::Refuse(Refusal::Rule {
-            rule: Rule::BidiControls,
-            text: SourceText::MastodonWarning,
-            ..
-        })
-    ));
-    assert!(res.source_examined(SourceText::Input));
-    assert!(res.source_examined(SourceText::MastodonWarning));
+        .resolve()
+        .unwrap_err();
+    assert!(matches!(doc_err, PolicyDocumentError::NoRepair));
+
+    let non_core_doc = r#"{
+        "schema": 1,
+        "semantics": "bluesky@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {"mode": "strict", "bom": "text"},
+        "repertoire": {"mode": "unrestricted"},
+        "rules": [],
+        "limits": {}
+    }"#;
+    assert!(Profile::from_policy_doc(non_core_doc.as_bytes()).is_err());
 }
 
 #[test]
-fn strip_encoded_signature_composes_with_bluesky_facets_and_youtube_tag_ranges() {
+fn strip_encoded_signature_composes_with_edit_map() {
+    struct UnlimitedMeter;
+    impl bounded_unicode::Meter for UnlimitedMeter {
+        type Error = std::convert::Infallible;
+        fn charge(&mut self, _units: u64) -> Result<(), Self::Error> {
+            Ok(())
+        }
+    }
+
     let budget = Budget::new()
         .with_input_bytes(4096)
         .with_work(262_144)
         .with_findings(100)
         .with_output_bytes(4096);
     let strip = IngressConfig::strip_encoded_signature();
+    let opts = ReportOptions::new().edit_map(true);
 
-    // 1. Bluesky with StripEncodedSignature: EF BB BF + "abcdef" with facets [3, 4) and [8, 9).
-    let bluesky_strip = Profile::builder()
-        .destination("bluesky")
-        .ingress(strip)
-        .build()
-        .unwrap();
-
-    for (raw_facet, expected_out_facet) in [([3..4], [0..1]), ([8..9], [5..6])] {
-        let input = ProfileInput::new(b"\xEF\xBB\xBFabcdef")
-            .with_context(Context::BlueskyFacets(&raw_facet));
-        let res = bluesky_strip.apply(input, budget).unwrap();
-        assert_eq!(res.verdict, Verdict::Pass);
-        assert_eq!(res.output.as_deref(), Some("abcdef"));
-        assert_eq!(res.consumed_signature(), Some(0..3));
-        assert_eq!(
-            res.output_context,
-            Some(OutputContext::BlueskyFacets(Cow::Owned(
-                expected_out_facet.to_vec()
-            )))
-        );
-    }
-    let multi = bluesky_strip
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFabcdef")
-                .with_context(Context::BlueskyFacets(&[3..4, 8..9])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(multi.verdict, Verdict::Pass);
-    assert_eq!(multi.output.as_deref(), Some("abcdef"));
-    assert_eq!(multi.consumed_signature(), Some(0..3));
+    // 1. StripEncodedSignature on EF BB BF + "abcdef": raw byte spans shift by -3.
+    let strip_only = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .ingress(strip)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let res =
+        strip_only.evaluate_with_options(Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"), budget, &opts);
+    let Outcome::Pass(acc) = res.outcome() else {
+        panic!("expected pass, got {res:?}");
+    };
+    assert_eq!(acc.as_str(), "abcdef");
     assert_eq!(
-        multi.output_context,
-        Some(OutputContext::BlueskyFacets(Cow::Owned(vec![0..1, 5..6])))
+        acc.consumed_signature().map(|s| s.start()..s.end()),
+        Some(0..3)
     );
+    let map = acc.edit_map().unwrap();
+    let src_id = res.report().sources().first().unwrap().id();
+    let p1 = map
+        .project_span(Span::new(src_id, 3, 4).unwrap(), &mut UnlimitedMeter)
+        .unwrap();
+    let p2 = map
+        .project_span(Span::new(src_id, 8, 9).unwrap(), &mut UnlimitedMeter)
+        .unwrap();
+    assert!(matches!(p1, ProjectedSpan::Exact(s) if s.start() == 0 && s.end() == 1));
+    assert!(matches!(p2, ProjectedSpan::Exact(s) if s.start() == 5 && s.end() == 6));
 
-    // Controls: BomMode::Text on same raw bytes, and decoded &str under StripEncodedSignature.
-    let bluesky_text_reject = Profile::builder()
-        .destination("bluesky")
-        .ingress(IngressConfig::strict_text())
-        .reject(Rule::PasteDebris)
-        .build()
+    // BomMode::Text preserves U+FEFF and keeps raw byte offsets unchanged.
+    let keep_bom = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .ingress(IngressConfig::strict_text())
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let kept =
+        keep_bom.evaluate_with_options(Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"), budget, &opts);
+    let Outcome::Pass(kept_acc) = kept.outcome() else {
+        panic!("expected pass, got {kept:?}");
+    };
+    assert_eq!(kept_acc.as_str(), "\u{FEFF}abcdef");
+    assert_eq!(kept_acc.consumed_signature(), None);
+    let kept_src = kept.report().sources().first().unwrap().id();
+    let kept_proj = kept_acc
+        .edit_map()
+        .unwrap()
+        .project_span(Span::new(kept_src, 3, 4).unwrap(), &mut UnlimitedMeter)
         .unwrap();
-    let ctrl_raw_text = bluesky_text_reject
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFabcdef").with_context(Context::BlueskyFacets(&[3..4])),
-            budget,
-        )
+    assert!(matches!(kept_proj, ProjectedSpan::Exact(s) if s.start() == 3 && s.end() == 4));
+
+    // 2. Composed BOM strip + non-nfc@1 repair: [7, 12) ("@name") -> output [3, 8).
+    let strip_nfc = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .ingress(strip)
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::NON_NFC_V1])
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let nfc_res = strip_nfc.evaluate_with_options(
+        Input::utf8_bytes(b"\xEF\xBB\xBFe\xCC\x81 @name"),
+        budget,
+        &opts,
+    );
+    let Outcome::Pass(nfc_acc) = nfc_res.outcome() else {
+        panic!("expected pass, got {nfc_res:?}");
+    };
+    assert_eq!(nfc_acc.as_str(), "é @name");
+    assert_eq!(
+        nfc_acc.consumed_signature().map(|s| s.start()..s.end()),
+        Some(0..3)
+    );
+    let nfc_src = nfc_res.report().sources().first().unwrap().id();
+    let projected_handle = nfc_acc
+        .edit_map()
+        .unwrap()
+        .project_span(Span::new(nfc_src, 7, 12).unwrap(), &mut UnlimitedMeter)
         .unwrap();
-    assert_eq!(ctrl_raw_text.consumed_signature(), None);
-    assert_eq!(ctrl_raw_text.refusal_source, Some(0..3));
     assert!(matches!(
-        ctrl_raw_text.verdict,
-        Verdict::Refuse(Refusal::Rule {
-            rule: Rule::PasteDebris,
-            text: SourceText::Input,
-            ..
-        })
+        projected_handle,
+        ProjectedSpan::Exact(s) if s.start() == 3 && s.end() == 8
     ));
-
-    let bluesky_text_only = Profile::builder()
-        .destination("bluesky")
-        .ingress(IngressConfig::strict_text())
-        .build()
-        .unwrap();
-    let ctrl_keep_bom = bluesky_text_only
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFabcdef").with_context(Context::BlueskyFacets(&[3..4])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(ctrl_keep_bom.verdict, Verdict::Pass);
-    assert_eq!(ctrl_keep_bom.output.as_deref(), Some("\u{FEFF}abcdef"));
-    assert_eq!(ctrl_keep_bom.consumed_signature(), None);
     assert_eq!(
-        ctrl_keep_bom.output_context,
-        Some(OutputContext::BlueskyFacets(Cow::Borrowed(&[3..4])))
+        nfc_acc
+            .ledger()
+            .records()
+            .iter()
+            .map(|r| {
+                let Attribution::Exact(s) = r.attribution() else {
+                    panic!("expected exact attribution: {:?}", r.attribution());
+                };
+                (r.rule(), s.start()..s.end())
+            })
+            .collect::<Vec<_>>(),
+        [(RuleId::NON_NFC_V1, 3..6)]
     );
 
-    let bluesky_strip_reject_paste = Profile::builder()
-        .destination("bluesky")
-        .ingress(strip)
-        .reject(Rule::PasteDebris)
-        .build()
+    // 3. Spans touching deleted BOM trim to surviving text or Deleted; splitting NFC is Ambiguous.
+    let deleted_bom = map
+        .project_span(Span::new(src_id, 0, 3).unwrap(), &mut UnlimitedMeter)
         .unwrap();
-    let ctrl_str = bluesky_strip_reject_paste
-        .apply(
-            ProfileInput::from("\u{FEFF}abcdef").with_context(Context::BlueskyFacets(&[3..4])),
-            budget,
-        )
+    assert!(matches!(deleted_bom, ProjectedSpan::Deleted(_)));
+    let crosses_bom = map
+        .project_span(Span::new(src_id, 0, 4).unwrap(), &mut UnlimitedMeter)
         .unwrap();
-    assert_eq!(ctrl_str.consumed_signature(), None);
-    assert_eq!(ctrl_str.refusal_source, Some(0..3));
     assert!(matches!(
-        ctrl_str.verdict,
-        Verdict::Refuse(Refusal::Rule {
-            rule: Rule::PasteDebris,
-            text: SourceText::Input,
-            ..
-        })
+        crosses_bom,
+        ProjectedSpan::Exact(s) if s.start() == 0 && s.end() == 1
     ));
-
-    // 2. Composed BOM strip + non-nfc@1 repair + Bluesky facet [7, 12) -> output [3, 8).
-    let bluesky_nfc = Profile::builder()
-        .destination("bluesky")
-        .ingress(strip)
-        .repair(Rule::NonNfc)
-        .build()
+    let crosses_nfc = nfc_acc
+        .edit_map()
+        .unwrap()
+        .project_span(Span::new(nfc_src, 3, 4).unwrap(), &mut UnlimitedMeter)
         .unwrap();
-    let nfc_res = bluesky_nfc
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFe\xCC\x81 @name")
-                .with_context(Context::BlueskyFacets(&[7..12])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(nfc_res.verdict, Verdict::Pass);
-    assert_eq!(nfc_res.output.as_deref(), Some("é @name"));
-    assert_eq!(nfc_res.consumed_signature(), Some(0..3));
-    assert_eq!(
-        nfc_res.output_context,
-        Some(OutputContext::BlueskyFacets(Cow::Owned(vec![3..8])))
-    );
-    assert_eq!(
-        nfc_res.repairs,
-        [Repair {
-            rule: Rule::NonNfc,
-            text: SourceText::Input,
-            source: 3..6,
-        }]
-    );
-
-    // 3. Facets touching or splitting BOM under StripEncodedSignature: [0, 3), [0, 4), [1, 4).
-    let removed_bom = bluesky_strip
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFabcdef").with_context(Context::BlueskyFacets(&[0..3])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(removed_bom.consumed_signature(), Some(0..3));
-    assert_eq!(removed_bom.refusal_source, Some(0..3));
-    assert!(matches!(
-        removed_bom.verdict,
-        Verdict::Refuse(Refusal::DestinationText {
-            text: SourceText::Input,
-            ..
-        })
-    ));
-
-    let crosses_bom = bluesky_strip
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFabcdef").with_context(Context::BlueskyFacets(&[0..4])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(crosses_bom.consumed_signature(), Some(0..3));
-    assert_eq!(crosses_bom.refusal_source, Some(0..4));
-    assert!(matches!(
-        crosses_bom.verdict,
-        Verdict::Refuse(Refusal::DestinationText {
-            text: SourceText::Input,
-            ..
-        })
-    ));
-
-    let splits_bom = bluesky_strip
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFabcdef").with_context(Context::BlueskyFacets(&[1..4])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(splits_bom.consumed_signature(), Some(0..3));
-    assert_eq!(splits_bom.refusal_source, None);
-    assert_eq!(
-        splits_bom.verdict,
-        Verdict::Refuse(Refusal::BlueskyFacet {
-            index: 0,
-            range: 1..4,
-            issue: FacetIssue::SplitsScalar,
-        })
-    );
-
-    // Subsequent repair refusal after stripped BOM must not double-shift refusal_source.
-    let bluesky_emoji = Profile::builder()
-        .destination("bluesky")
-        .ingress(strip)
-        .repair(Rule::Emoji)
-        .build()
-        .unwrap();
-    let emoji_removed = bluesky_emoji
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBF\xF0\x9F\x98\x80 #tag")
-                .with_context(Context::BlueskyFacets(&[3..7])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(emoji_removed.refusal_source, Some(3..7));
-    assert!(matches!(
-        emoji_removed.verdict,
-        Verdict::Refuse(Refusal::DestinationText {
-            text: SourceText::Input,
-            ..
-        })
-    ));
-
-    let nfc_crossed = bluesky_nfc
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFe\xCC\x81")
-                .with_context(Context::BlueskyFacets(&[3..4])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(nfc_crossed.refusal_source, Some(3..4));
-    assert!(matches!(
-        nfc_crossed.verdict,
-        Verdict::Refuse(Refusal::DestinationText {
-            text: SourceText::Input,
-            ..
-        })
-    ));
-
-    // 4. YouTubeTagRanges with StripEncodedSignature.
-    let yt_strip = Profile::builder()
-        .destination("youtube-tags")
-        .ingress(strip)
-        .build()
-        .unwrap();
-
-    // Raw EF BB BF + "abcd" with [0, 5), [5, 7) -> Pass preserving "ab" and "cd".
-    let yt_pass = yt_strip
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFabcd")
-                .with_context(Context::YouTubeTagRanges(&[0..5, 5..7])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(yt_pass.verdict, Verdict::Pass);
-    assert_eq!(yt_pass.output.as_deref(), Some("abcd"));
-    assert_eq!(yt_pass.consumed_signature(), Some(0..3));
-    assert_eq!(
-        yt_pass.output_context,
-        Some(OutputContext::YouTubeTagRanges(Cow::Owned(vec![
-            0..2,
-            2..4
-        ])))
-    );
-
-    // Raw EF BB BF + non-Latin-1 single scalars "\u{3042}\u{3044}" with [0, 6), [6, 9) -> Pass.
-    let yt_non_latin1 = yt_strip
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBF\xE3\x81\x82\xE3\x81\x84")
-                .with_context(Context::YouTubeTagRanges(&[0..6, 6..9])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(yt_non_latin1.verdict, Verdict::Pass);
-    assert_eq!(yt_non_latin1.output.as_deref(), Some("あい"));
-    assert_eq!(
-        yt_non_latin1.output_context,
-        Some(OutputContext::YouTubeTagRanges(Cow::Owned(vec![
-            0..3,
-            3..6
-        ])))
-    );
-
-    // Raw EF BB BF + "ab" with [0, 4), [4, 5) validates boundaries and projects to "a" and "b"
-    // (YouTube drops single Latin-1 tag "a" at tag 0 with tag-relative refusal_source 0..1).
-    let yt_single_latin1 = yt_strip
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFab")
-                .with_context(Context::YouTubeTagRanges(&[0..4, 4..5])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(yt_single_latin1.consumed_signature(), Some(0..3));
-    assert_eq!(yt_single_latin1.refusal_source, Some(0..1));
-    assert!(matches!(
-        yt_single_latin1.verdict,
-        Verdict::Refuse(Refusal::DestinationText {
-            text: SourceText::YouTubeTag(0),
-            ..
-        })
-    ));
-
-    // BOM-only first tag [0, 3) + [3, 5) on EF BB BF + "ab" -> Pass with empty "" + "ab".
-    let yt_empty_bom_tag = yt_strip
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFab")
-                .with_context(Context::YouTubeTagRanges(&[0..3, 3..5])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(yt_empty_bom_tag.verdict, Verdict::Pass);
-    assert_eq!(yt_empty_bom_tag.output.as_deref(), Some("ab"));
-    assert_eq!(yt_empty_bom_tag.consumed_signature(), Some(0..3));
-    assert_eq!(
-        yt_empty_bom_tag.output_context,
-        Some(OutputContext::YouTubeTagRanges(Cow::Owned(vec![
-            0..0,
-            0..2
-        ])))
-    );
-
-    // Repaired tag after stripped BOM: EF BB BF + "e\u{0301}xab" with [0, 7), [7, 9) + NonNfc.
-    let yt_nfc = Profile::builder()
-        .destination("youtube-tags")
-        .ingress(strip)
-        .repair(Rule::NonNfc)
-        .build()
-        .unwrap();
-    let yt_repaired = yt_nfc
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFe\xCC\x81xab")
-                .with_context(Context::YouTubeTagRanges(&[0..7, 7..9])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(yt_repaired.verdict, Verdict::Pass);
-    assert_eq!(yt_repaired.output.as_deref(), Some("éxab"));
-    assert_eq!(
-        yt_repaired.output_context,
-        Some(OutputContext::YouTubeTagRanges(Cow::Owned(vec![
-            0..3,
-            3..5
-        ])))
-    );
-    assert_eq!(
-        yt_repaired.repairs,
-        [Repair {
-            rule: Rule::NonNfc,
-            text: SourceText::YouTubeTag(0),
-            source: 0..3,
-        }]
-    );
-
-    // Repaired single Latin-1 tag after stripped BOM: "e\u{0301}" -> "é" is refused with tag-relative 0..3.
-    let yt_repaired_single = yt_nfc
-        .apply(
-            ProfileInput::new(b"\xEF\xBB\xBFe\xCC\x81ab")
-                .with_context(Context::YouTubeTagRanges(&[0..6, 6..8])),
-            budget,
-        )
-        .unwrap();
-    assert_eq!(yt_repaired_single.refusal_source, Some(0..3));
-    assert!(matches!(
-        yt_repaired_single.verdict,
-        Verdict::Refuse(Refusal::DestinationText {
-            text: SourceText::YouTubeTag(0),
-            ..
-        })
-    ));
-
-    // Invalid YouTube splits/ranges under StripEncodedSignature -> Err(InvalidTagRanges).
-    for bad_ranges in [[1..4, 4..5].as_slice(), &[0..2, 2..5], &[0..4], &[3..5]] {
-        let err = yt_strip
-            .apply(
-                ProfileInput::new(b"\xEF\xBB\xBFab")
-                    .with_context(Context::YouTubeTagRanges(bad_ranges)),
-                budget,
-            )
-            .unwrap_err();
-        assert!(
-            matches!(err, Error::InvalidTagRanges),
-            "expected InvalidTagRanges for {bad_ranges:?}, got {err:?}"
-        );
-    }
+    assert!(matches!(crosses_nfc, ProjectedSpan::Ambiguous { .. }));
 }
 
 #[test]
 fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
-    let budget = Budget::new()
-        .with_input_bytes(4096)
-        .with_work(262_144)
-        .with_findings(100)
-        .with_output_bytes(4096);
-
     for unit in [
         Unit::Bytes,
         Unit::Scalars,
@@ -1733,14 +1474,17 @@ fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
             field_json
         );
 
-        let profile_max = Profile::builder()
-            .edition(Edition::U18_0_2026)
-            .field(FieldId::PROSE_V1)
-            .repertoire(latin_repertoire())
-            .min_limit(unit, MAX_POLICY_INT)
-            .max_limit(unit, MAX_POLICY_INT)
-            .build()
-            .unwrap();
+        let profile_max = Profile::from_resolved_policy(
+            PolicyBuilder::new()
+                .edition(Edition::U18_0_2026)
+                .field(FieldId::PROSE_V1)
+                .repertoire(latin_repertoire())
+                .min_limit(unit, MAX_POLICY_INT)
+                .max_limit(unit, MAX_POLICY_INT)
+                .build()
+                .unwrap(),
+        )
+        .unwrap();
         let eff_json = profile_max.effective_policy().unwrap();
         assert_eq!(eff_json, field_json);
         assert_eq!(
@@ -1758,7 +1502,7 @@ fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
             field_json
         );
 
-        // Derived PolicyBuilder & ProfileBuilder at MAX_POLICY_INT succeed.
+        // Derived PolicyBuilder at MAX_POLICY_INT succeeds.
         let derived_policy = field_max
             .clone()
             .into_builder()
@@ -1771,11 +1515,17 @@ fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
                 .to_canonical_json(),
             derived_policy.to_canonical_json()
         );
-        let derived_profile = profile_max
-            .into_builder()
-            .repertoire(greek_repertoire())
-            .build()
-            .unwrap();
+        let derived_profile = Profile::from_resolved_policy(
+            profile_max
+                .resolved_policy()
+                .unwrap()
+                .clone()
+                .into_builder()
+                .repertoire(greek_repertoire())
+                .build()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             derived_profile.effective_policy().unwrap(),
             derived_policy.to_canonical_json()
@@ -1850,15 +1600,7 @@ fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
             }
 
             assert_eq!(
-                Profile::builder().min_limit(unit, bad).build().unwrap_err(),
-                BuildError::LimitOutOfRange(unit)
-            );
-            assert_eq!(
-                Profile::builder().max_limit(unit, bad).build().unwrap_err(),
-                BuildError::LimitOutOfRange(unit)
-            );
-            assert_eq!(
-                Profile::builder()
+                PolicyBuilder::new()
                     .field(FieldId::PROSE_V1)
                     .repertoire(latin_repertoire())
                     .max_limit(unit, bad)
@@ -1866,75 +1608,6 @@ fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
                     .unwrap_err(),
                 BuildError::LimitOutOfRange(unit)
             );
-            assert_eq!(
-                Profile::named("bluesky")
-                    .unwrap()
-                    .into_builder()
-                    .max_limit(unit, bad)
-                    .build()
-                    .unwrap_err(),
-                BuildError::LimitOutOfRange(unit)
-            );
-            assert_eq!(
-                Profile::named("bluesky")
-                    .unwrap()
-                    .into_builder()
-                    .min_limit(unit, bad)
-                    .build()
-                    .unwrap_err(),
-                BuildError::LimitOutOfRange(unit)
-            );
-        }
-
-        // 64-bit usize boundary tests for ProfileBuilder::limit and Profile::limit.
-        if let Ok(exact_usize) = usize::try_from(MAX_POLICY_INT) {
-            let via_limit = Profile::field("prose@1", Pack::Latin)
-                .unwrap()
-                .limit(unit, exact_usize);
-            let json = via_limit.effective_policy().unwrap();
-            assert_eq!(
-                ResolvedPolicy::from_json_str(&json)
-                    .unwrap()
-                    .to_canonical_json(),
-                json
-            );
-        }
-        if let Ok(over_usize) = usize::try_from(MAX_POLICY_INT + 1) {
-            for bad_usize in [over_usize, usize::MAX] {
-                assert_eq!(
-                    Profile::builder()
-                        .limit(unit, bad_usize)
-                        .build()
-                        .unwrap_err(),
-                    BuildError::LimitOutOfRange(unit)
-                );
-                let out_of_range = Profile::field("prose@1", Pack::Latin)
-                    .unwrap()
-                    .limit(unit, bad_usize);
-                assert_eq!(
-                    out_of_range.resolved_policy(),
-                    Err(BuildError::LimitOutOfRange(unit))
-                );
-                assert_eq!(
-                    out_of_range.effective_policy(),
-                    Err(BuildError::LimitOutOfRange(unit))
-                );
-                assert_eq!(
-                    out_of_range.policy_digest(),
-                    Err(BuildError::LimitOutOfRange(unit))
-                );
-                assert_eq!(
-                    out_of_range.policy_digest_hex(),
-                    Err(BuildError::LimitOutOfRange(unit))
-                );
-                assert_eq!(
-                    out_of_range.clone().into_builder().build().unwrap_err(),
-                    BuildError::LimitOutOfRange(unit)
-                );
-                let applied = out_of_range.apply("abc", budget).unwrap();
-                assert_eq!(applied.policy_digest(), None);
-                assert_eq!(applied.policy_digest_hex(), None);
-            }
         }
     }
 }

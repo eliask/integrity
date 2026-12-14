@@ -1,18 +1,16 @@
 #![forbid(unsafe_code)]
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use bounded_unicode::Edition;
 #[cfg(feature = "edition-u18")]
 use text_policy::{
-    Budget, Execution, IngressConfig, Input, Limits, Outcome, PackSet, ParseLimits, PolicyMatcher,
-    Refusal, RefusalReason, ReportOptions, ResolvedPolicy, Verdict,
+    Budget, Execution, Input, Outcome, PackSet, ParseLimits, PolicyMatcher, RefusalReason,
+    ReportOptions, ResolvedPolicy,
 };
 use text_policy::{
-    BuildError, FieldId, Pack, PackId, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
-    Repertoire, Rule, RuleId,
+    BuildError, FieldId, IngressConfig, Limits, PackId, PolicyBuilder, PolicyDocumentError,
+    PolicySpec, Profile, Repertoire, RuleId,
 };
-#[cfg(not(feature = "edition-u18"))]
-use text_policy::{IngressConfig, Limits};
 
 #[cfg(feature = "edition-u18")]
 fn expanded_single_rule_json(rule_id: &str, action: &str, stages: &str) -> String {
@@ -46,13 +44,9 @@ fn catalogue_identifiers_always_parse_regardless_of_enabled_features() {
         assert_eq!(rule.as_str().parse::<RuleId>(), Ok(rule));
         assert_eq!(RuleId::from_id(rule.as_str()), Some(rule));
     }
-    for &rule in &Rule::ALL {
-        assert_eq!(rule.id().parse::<Rule>(), Ok(rule));
-    }
     for &pack in PackId::ALL {
         assert_eq!(pack.as_str().parse::<PackId>(), Ok(pack));
         assert_eq!(PackId::from_id(pack.as_str()), Some(pack));
-        assert_eq!(pack.as_str().parse::<Pack>(), Ok(pack.as_pack()));
     }
     for &field in FieldId::ALL {
         assert_eq!(field.as_str().parse::<FieldId>(), Ok(field));
@@ -85,17 +79,6 @@ fn disabled_edition_u18_fails_loudly_across_all_builders_and_loaders() {
         Err(expected_build)
     );
     assert_eq!(
-        Profile::builder()
-            .repertoire(Repertoire::unrestricted())
-            .build()
-            .unwrap_err(),
-        expected_build
-    );
-    assert_eq!(
-        Profile::field("prose@1", PackId::LATIN_V1).unwrap_err(),
-        expected_build
-    );
-    assert_eq!(
         Profile::from_field(
             FieldId::PROSE_V1,
             Repertoire::packs(PackId::LATIN_V1.into()),
@@ -105,7 +88,6 @@ fn disabled_edition_u18_fails_loudly_across_all_builders_and_loaders() {
         .unwrap_err(),
         expected_build
     );
-    assert_eq!(Profile::named("x").unwrap_err(), expected_build);
 
     let u18_compact = r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#;
     assert_eq!(
@@ -138,12 +120,8 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
         .reject(RuleId::CONTROLS_V1)
         .build()
         .unwrap();
-    let base_profile = Profile::from_resolved_policy(base_resolved.clone()).unwrap();
 
-    for (rule_id, rule_enum) in [
-        (RuleId::INVISIBLES_V1, Rule::Invisibles),
-        (RuleId::EMOJI_V1, Rule::Emoji),
-    ] {
+    for rule_id in [RuleId::INVISIBLES_V1, RuleId::EMOJI_V1] {
         let policy_res = PolicyBuilder::new()
             .edition(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
@@ -151,17 +129,6 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
             .build();
 
         let resolved_derived_res = base_resolved.clone().into_builder().reject(rule_id).build();
-        let profile_derived_res = base_profile
-            .clone()
-            .into_builder()
-            .reject(rule_enum)
-            .build();
-
-        let profile_reject_res = Profile::builder()
-            .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::unrestricted())
-            .reject(rule_enum)
-            .build();
 
         let expanded_json = expanded_single_rule_json(
             rule_id.as_str(),
@@ -177,8 +144,6 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
             let built = policy_res.unwrap();
             assert!(Profile::from_resolved_policy(built).is_ok());
             assert!(resolved_derived_res.is_ok());
-            assert!(profile_derived_res.is_ok());
-            assert!(profile_reject_res.is_ok());
             assert!(spec_res.is_ok());
             assert!(doc_res.is_ok());
             assert!(doc_limits_res.is_ok());
@@ -193,8 +158,6 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
             };
             assert_eq!(policy_res, Err(expected_build));
             assert_eq!(resolved_derived_res, Err(expected_build));
-            assert_eq!(profile_derived_res.unwrap_err(), expected_build);
-            assert_eq!(profile_reject_res.unwrap_err(), expected_build);
             assert_eq!(spec_res, Err(expected_doc));
             assert_eq!(doc_res.unwrap_err(), expected_doc);
             assert_eq!(doc_limits_res.unwrap_err(), expected_doc);
@@ -213,25 +176,6 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
         }
     }
 
-    // Repairing emoji@1 through ProfileBuilder and derived Profile::into_builder also requires emoji-data.
-    let repair_emoji = Profile::builder()
-        .edition(Edition::U18_0_2026)
-        .repertoire(Repertoire::unrestricted())
-        .repair(Rule::Emoji)
-        .build();
-    let derived_repair_emoji = base_profile.into_builder().repair(Rule::Emoji).build();
-    if cfg!(feature = "emoji-data") {
-        assert!(repair_emoji.is_ok());
-        assert!(derived_repair_emoji.is_ok());
-    } else {
-        let expected = BuildError::FeatureDisabled {
-            feature: "emoji-data",
-            id: "emoji@1",
-        };
-        assert_eq!(repair_emoji.unwrap_err(), expected);
-        assert_eq!(derived_repair_emoji.unwrap_err(), expected);
-    }
-
     // Unknown rule IDs must stay UnknownId rather than FeatureDisabled.
     let unknown_rule_json = expanded_single_rule_json(
         "nonexistent-rule@1",
@@ -247,13 +191,10 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
-    // Only exercise when pack-latin is enabled so prose@1 checks invisibles@1 specifically
-    // without being shadowed by a disabled pack feature.
     if !cfg!(feature = "pack-latin") {
         return;
     }
 
-    let field_res = Profile::field("prose@1", PackId::LATIN_V1);
     let from_field_res = Profile::from_field(
         FieldId::LABEL_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
@@ -272,22 +213,15 @@ fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
         .field(FieldId::PROSE_V1)
         .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
         .build();
-    let profile_builder_res = Profile::builder()
-        .edition(Edition::U18_0_2026)
-        .field(FieldId::LABEL_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
-        .build();
     let compact_json = compact_field_json("prose@1", "latin@1");
     let compact_res = PolicySpec::parse_str(&compact_json).unwrap().resolve();
     let compact_doc_res =
         Profile::from_policy_doc_with_limits(compact_json.as_bytes(), ParseLimits::default());
 
     if cfg!(feature = "emoji-data") {
-        assert!(field_res.is_ok());
         assert!(from_field_res.is_ok());
         assert!(resolved_field_res.is_ok());
         assert!(builder_res.is_ok());
-        assert!(profile_builder_res.is_ok());
         assert!(compact_res.is_ok());
         assert!(compact_doc_res.is_ok());
     } else {
@@ -299,11 +233,9 @@ fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
             feature: "emoji-data",
             id: "invisibles@1",
         };
-        assert_eq!(field_res.unwrap_err(), expected_build);
         assert_eq!(from_field_res.unwrap_err(), expected_build);
         assert_eq!(resolved_field_res, Err(expected_build));
         assert_eq!(builder_res, Err(expected_build));
-        assert_eq!(profile_builder_res.unwrap_err(), expected_build);
         assert_eq!(compact_res, Err(expected_doc));
         assert_eq!(compact_doc_res.unwrap_err(), expected_doc);
     }
@@ -318,7 +250,6 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
         .reject(RuleId::CONTROLS_V1)
         .build()
         .unwrap();
-    let base_profile = Profile::from_resolved_policy(base_resolved.clone()).unwrap();
 
     let cases = [
         (PackId::LATIN_V1, cfg!(feature = "pack-latin"), "pack-latin"),
@@ -349,17 +280,7 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
         let resolved_derived_res = base_resolved
             .clone()
             .into_builder()
-            .repertoire(Repertoire::packs(packs.clone()))
-            .build();
-        let profile_derived_res = base_profile
-            .clone()
-            .into_builder()
-            .repertoire(Repertoire::packs(packs.clone()))
-            .build();
-        let profile_res = Profile::builder()
-            .edition(Edition::U18_0_2026)
             .repertoire(Repertoire::packs(packs))
-            .reject(Rule::Controls)
             .build();
         let expanded_json = expanded_pack_json(pack_id.as_str());
         let spec_res = PolicySpec::parse_str(&expanded_json).unwrap().resolve();
@@ -373,8 +294,6 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
                 "{pack_id} should build when {feature_name} is enabled"
             );
             assert!(resolved_derived_res.is_ok());
-            assert!(profile_derived_res.is_ok());
-            assert!(profile_res.is_ok());
             assert!(spec_res.is_ok());
             assert!(doc_res.is_ok());
             assert!(doc_limits_res.is_ok());
@@ -389,8 +308,6 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
             };
             assert_eq!(policy_res, Err(expected_build));
             assert_eq!(resolved_derived_res, Err(expected_build));
-            assert_eq!(profile_derived_res.unwrap_err(), expected_build);
-            assert_eq!(profile_res.unwrap_err(), expected_build);
             assert_eq!(spec_res, Err(expected_doc));
             assert_eq!(doc_res.unwrap_err(), expected_doc);
             assert_eq!(doc_limits_res.unwrap_err(), expected_doc);
@@ -462,54 +379,36 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
         )
     ));
 
-    // Scalar refusal through Profile::evaluate and Execution.
+    // Scalar refusal formatting through RefusalReason::Display across Profile::evaluate and Execution.
     let bidi_eval = profile.evaluate("a\u{202E}b", Budget::for_max_input(64));
-    assert!(matches!(bidi_eval.outcome(), Outcome::Refuse(_)));
-    if let Outcome::Refuse(refused) = bidi_eval.outcome() {
-        assert!(matches!(
-            refused.reason(),
-            RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
-                ..
-            }
-        ));
-        let desc = refused.reason().to_string();
-        if cfg!(feature = "scalar-names") {
-            assert!(desc.contains("RIGHT-TO-LEFT OVERRIDE"), "got: {desc}");
-        } else {
-            assert!(desc.contains("U+202E"), "got: {desc}");
+    let Outcome::Refuse(refused) = bidi_eval.outcome() else {
+        panic!("expected Refuse for bidi control");
+    };
+    assert!(matches!(
+        refused.reason(),
+        RefusalReason::Rule {
+            matcher: PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
+            ..
         }
+    ));
+    let desc = refused.reason().to_string();
+    if cfg!(feature = "scalar-names") {
+        assert!(desc.contains("RIGHT-TO-LEFT OVERRIDE"), "got: {desc}");
+    } else {
+        assert_eq!(desc, "bidi-controls@1 matched U+202E");
     }
 
     let ctrl_src = exec.register_source(Input::Str("a\x07b")).unwrap();
     let ctrl_eval = profile
         .apply_in(ctrl_src, &mut exec, &ReportOptions::new())
         .unwrap();
-    assert!(matches!(ctrl_eval.outcome(), Outcome::Refuse(_)));
-    if let Outcome::Refuse(refused) = ctrl_eval.outcome() {
-        let desc = refused.reason().to_string();
-        if cfg!(feature = "scalar-names") {
-            assert!(desc.contains("BELL"), "got: {desc}");
-        } else {
-            assert!(desc.contains("U+0007"), "got: {desc}");
-        }
-    }
-
-    // Legacy Profile::apply scalar refusal formatting via Refusal::Display.
-    let legacy = profile
-        .apply("a\u{202E}b", Budget::for_max_input(64))
-        .unwrap();
-    assert!(matches!(
-        legacy.verdict,
-        Verdict::Refuse(Refusal::Rule { .. })
-    ));
-    if let Verdict::Refuse(refusal @ Refusal::Rule { .. }) = legacy.verdict {
-        let msg = refusal.to_string();
-        assert!(msg.contains("U+202E"), "got: {msg}");
-        if cfg!(feature = "scalar-names") {
-            assert!(msg.contains("RIGHT-TO-LEFT OVERRIDE"), "got: {msg}");
-        } else {
-            assert_eq!(msg, "bidi-controls@1 matched U+202E");
-        }
+    let Outcome::Refuse(ctrl_refused) = ctrl_eval.outcome() else {
+        panic!("expected Refuse for BEL control");
+    };
+    let ctrl_desc = ctrl_refused.reason().to_string();
+    if cfg!(feature = "scalar-names") {
+        assert!(ctrl_desc.contains("BELL"), "got: {ctrl_desc}");
+    } else {
+        assert!(ctrl_desc.contains("U+0007"), "got: {ctrl_desc}");
     }
 }

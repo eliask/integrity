@@ -6,8 +6,8 @@ use std::fmt;
 use bounded_unicode::{Edition, Meter};
 use text_policy::{
     ACCOUNTING_EDITION, AdmissionRequirements, Attribution, Budget, DecidingTarget, EditMap,
-    EncodingErrorKind, Execution, Exhaustion, FitBoundary, IngressDecode, Input, Kind, Offset,
-    OffsetUnit, Outcome, ParseLimits, PolicyMatcher, PolicySpec, Profile, ProjectedSpan,
+    EncodingErrorKind, Execution, Exhaustion, FindingKind, FitBoundary, IngressDecode, Input,
+    Offset, OffsetUnit, Outcome, ParseLimits, PolicyMatcher, PolicySpec, Profile, ProjectedSpan,
     RawReplayRecord, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger,
     ReportOptions, RuleId, SectionState, SourceEncoding, SourceId, Span, SpanSet, Unit, Workspace,
     decode_ingress, inspect_input,
@@ -750,7 +750,7 @@ fn verify_refuse_expectations(
                     .as_str()
                     .ok_or_else(|| format!("{ctx}.match_kind: expected string"))?;
                 if mk_str == "crlf" {
-                    ensure_eq(kind, &Kind::CrLf, &format!("{ctx}.reason.kind"))?;
+                    ensure_eq(kind, &FindingKind::CrLf, &format!("{ctx}.reason.kind"))?;
                 } else {
                     return Err(format!("{ctx}: unknown match_kind {mk_str:?}"));
                 }

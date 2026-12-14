@@ -11,7 +11,7 @@ use text_policy::{
     Accepted, AdmissionRequirements, Affinity, Anchor, Budget, DecidingRefusal, DecidingTarget,
     EditMap, Execution, ExecutionError, Exhaustion, IngressConfig, Input, Outcome, PackId,
     PolicyBuilder, Profile, ProjectedSpan, RefusalClass, RefusalReason, RepairLedger, Repertoire,
-    ReportOptions, RuleId, SectionState, Span, Workspace,
+    ReportOptions, RuleId, SectionState, SourceId, Span, Workspace,
 };
 
 #[derive(Debug)]
@@ -605,6 +605,156 @@ fn composite_multi_field_admission_isolates_report_options_at_tight_boundary()
     let mut ws = Workspace::new();
     let foreign_res = profile_f1.apply_into(foreign_handle, &mut exec_side, &mut ws, &disabled);
     assert_eq!(foreign_res, Err(ExecutionError::ForeignSource));
+
+    Ok(())
+}
+
+#[test]
+fn projection_across_deletion_and_normalization_preserves_unedited_annotations()
+-> Result<(), Box<dyn Error>> {
+    let profile = bom_nfc_paste_profile()?;
+    let opts = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .edit_map(false);
+
+    // Original UTF-8:
+    //   [0, 3)   = BOM (EF BB BF)
+    //   [3, 6)   = ZWSP (E2 80 8B) -> deleted by paste-debris@1
+    //   [6, 9)   = "e\u{0301}"     -> NFC to "é" (2 bytes)
+    //   [9, 14)  = " #sky"         -> unedited trailing annotation [10, 14) "#sky"
+    // Output: "é #sky" -> "#sky" at [3, 7).
+    let mut raw = vec![0xEF, 0xBB, 0xBF];
+    raw.extend_from_slice("\u{200B}e\u{0301} #sky".as_bytes());
+
+    let mut exec = Execution::new(generous_budget());
+    let mut ws = Workspace::new();
+    let verdict = admit_field_with_facet(&profile, &raw, 10..14, &mut exec, &mut ws, &opts)?;
+    assert_eq!(
+        verdict,
+        AdapterVerdict::Admitted {
+            text: String::from("é #sky"),
+            facet: 3..7,
+        }
+    );
+    Ok(())
+}
+
+#[test]
+fn metadata_projection_rejects_invalid_or_ambiguous_ranges() -> Result<(), Box<dyn Error>> {
+    let profile = bom_nfc_paste_profile()?;
+    let opts = ReportOptions::new().edit_map(true);
+
+    // Input: "e\u{0301} @name" (no BOM)
+    //   [0, 3) = "e\u{0301}" -> "é" [0, 2)
+    //   [3, 4) = " "         -> " " [2, 3)
+    //   [4, 9) = "@name"     -> "@name" [3, 8)
+    let raw = "e\u{0301} @name".as_bytes();
+    let mut exec = Execution::new(generous_budget());
+    let mut ws = Workspace::new();
+    let handle = exec.register_source(Input::utf8_bytes(raw))?;
+    let orig_id = handle.id();
+    let req = AdmissionRequirements::new().with_require_edit_map(true);
+    let ev = profile.apply_into_with_requirements(handle, &mut exec, &mut ws, &req, &opts)?;
+    let Outcome::Pass(acc) = ev.outcome() else {
+        return Err(err("expected Pass"));
+    };
+    let map = acc.edit_map().ok_or_else(|| err("expected EditMap"))?;
+
+    // Out-of-order / reversed range -> Span::new returns None -> adapter refuses.
+    assert!(Span::new(orig_id, 5, 3).is_none());
+
+    // Out-of-bounds span -> ProjectedSpan::Unavailable -> fail closed.
+    let oob = Span::new(orig_id, 4, 99).ok_or_else(|| err("bad span"))?;
+    assert_eq!(
+        map.project_span(oob, &mut exec.meter())
+            .map_err(|ex| err(format!("{ex}")))?,
+        ProjectedSpan::Unavailable
+    );
+
+    // Foreign SourceId span -> ProjectedSpan::Unavailable -> fail closed.
+    let foreign_id = SourceId::new(999);
+    let foreign_span = Span::new(foreign_id, 4, 9).ok_or_else(|| err("bad span"))?;
+    assert_eq!(
+        map.project_span(foreign_span, &mut exec.meter())
+            .map_err(|ex| err(format!("{ex}")))?,
+        ProjectedSpan::Unavailable
+    );
+    drop(ev);
+    ws.reset();
+
+    #[allow(clippy::reversed_empty_ranges)]
+    let reversed = admit_field_with_facet(&profile, raw, 5..3, &mut exec, &mut ws, &opts)?;
+    assert_eq!(reversed, AdapterVerdict::Refused("invalid facet range"));
+    ws.reset();
+
+    // Ambiguous split inside "e\u{0301}" ([0, 1)) -> adapter refuses rather than accepting covering span.
+    let ambig = admit_field_with_facet(&profile, raw, 0..1, &mut exec, &mut ws, &opts)?;
+    assert_eq!(ambig, AdapterVerdict::Refused("ambiguous facet boundary"));
+
+    Ok(())
+}
+
+#[test]
+fn repeated_metadata_traversals_consume_adapter_budget() -> Result<(), Box<dyn Error>> {
+    let profile = bom_nfc_paste_profile()?;
+    let opts = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .edit_map(false);
+    let raw = "e\u{0301} @name @tag".as_bytes();
+
+    // Probe mandatory admission work + 1 projection.
+    let mut probe_exec = Execution::new(generous_budget());
+    let mut ws = Workspace::new();
+    let h = probe_exec.register_source(Input::utf8_bytes(raw))?;
+    let orig_id = h.id();
+    let req = AdmissionRequirements::new().with_require_edit_map(true);
+    let ev = profile.apply_into_with_requirements(h, &mut probe_exec, &mut ws, &req, &opts)?;
+    let admission_work = probe_exec.usage().work();
+    let Outcome::Pass(acc) = ev.outcome() else {
+        return Err(err("expected Pass"));
+    };
+    let map = acc.edit_map().ok_or_else(|| err("expected EditMap"))?;
+    let span1 = Span::new(orig_id, 4, 9).ok_or_else(|| err("bad span"))?;
+    let _ = map
+        .project_span(span1, &mut probe_exec.meter())
+        .map_err(|ex| err(format!("{ex}")))?;
+    let one_proj_total = probe_exec.usage().work();
+    let per_proj_work = one_proj_total - admission_work;
+    assert!(per_proj_work > 0);
+
+    // Repeating N traversals consumes N * per_proj_work and eventually exhausts Execution budget.
+    let mut bounded_exec = Execution::new(
+        Budget::new()
+            .with_input_bytes(4096)
+            .with_output_bytes(4096)
+            .with_working_storage_bytes(65_536)
+            .with_work(admission_work + per_proj_work * 3),
+    );
+    ws.reset();
+    let hb = bounded_exec.register_source(Input::utf8_bytes(raw))?;
+    let bid = hb.id();
+    let evb = profile.apply_into_with_requirements(hb, &mut bounded_exec, &mut ws, &req, &opts)?;
+    let Outcome::Pass(accb) = evb.outcome() else {
+        return Err(err("expected Pass"));
+    };
+    let mapb = accb.edit_map().ok_or_else(|| err("expected EditMap"))?;
+    let bspan = Span::new(bid, 4, 9).ok_or_else(|| err("bad span"))?;
+
+    for _ in 0..3 {
+        assert!(matches!(
+            mapb.project_span(bspan, &mut bounded_exec.meter())
+                .map_err(|ex| err(format!("{ex}")))?,
+            ProjectedSpan::Exact(_)
+        ));
+    }
+    assert_eq!(
+        mapb.project_span(bspan, &mut bounded_exec.meter()),
+        Err(Exhaustion::Work)
+    );
 
     Ok(())
 }

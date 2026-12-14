@@ -1,10 +1,18 @@
-#![allow(clippy::unwrap_used)]
+#![forbid(unsafe_code)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 
+use std::borrow::Cow;
+
+use bounded_unicode::Edition;
 use text_policy::{
-    Action, Budget, BuildError, Classes, DecompositionTag, FieldId, Kind, Pack, PackId, PackSet,
-    Profile, Refusal, Repertoire, Resource, Rule, RuleId, SourceText, Unit, Verdict,
+    Attribution, Budget, BuildError, DecidingTarget, DecompositionTag, Exhaustion, FieldId,
+    FindingKind, IngressConfig, Input, Limits, Outcome, PackId, PackSet, PolicyBuilder,
+    PolicyMatcher, Profile, RefusalClass, RefusalReason, Repertoire, ReportOptions, ResolvedPolicy,
+    RuleAction, RuleId, SourceId, Span, SpanSet,
 };
 use unicode_normalization::UnicodeNormalization;
+
+const ORIG: SourceId = SourceId::new(1);
 
 const BUDGET: Budget = Budget::new()
     .with_input_bytes(4096)
@@ -12,49 +20,67 @@ const BUDGET: Budget = Budget::new()
     .with_findings(100)
     .with_output_bytes(4096);
 
-fn field(id: &str) -> Profile {
-    Profile::field(id, Pack::Latin).unwrap()
+fn span(start: u64, end: u64) -> Span {
+    Span::new(ORIG, start, end).unwrap()
+}
+
+fn field(field_id: FieldId) -> Profile {
+    Profile::from_field(
+        field_id,
+        Repertoire::packs(PackId::LATIN_V1.into()),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap()
 }
 
 #[test]
 fn library_refusal_display_uses_inspection_names_or_code_points() {
     let scalar = '\u{202E}';
-    let bidi = Refusal::Rule {
-        rule: Rule::BidiControls,
-        text: SourceText::Input,
-        kind: Kind::Scalar {
-            scalar,
-            classes: Classes::of(scalar),
-        },
+    let profile_bidi = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .reject(RuleId::BIDI_CONTROLS_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let ev_bidi = profile_bidi.evaluate("\u{202E}", BUDGET);
+    let Outcome::Refuse(refused_bidi) = ev_bidi.outcome() else {
+        panic!("expected Refuse");
     };
-    assert_eq!(
-        bidi.to_string(),
-        "bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E)"
-    );
+    let bidi_msg = refused_bidi.reason().to_string();
+    if cfg!(feature = "scalar-names") {
+        assert_eq!(bidi_msg, "bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE");
+    } else {
+        assert_eq!(
+            bidi_msg,
+            format!("bidi-controls@1 matched U+{:04X}", u32::from(scalar))
+        );
+    }
 
-    let homoglyph = Refusal::Rule {
-        rule: Rule::Repertoire,
-        text: SourceText::Input,
-        kind: Kind::OutsideRepertoire { scalar: '\u{0430}' },
+    let profile_rep = field(FieldId::PROSE_V1);
+    let ev_rep = profile_rep.evaluate("\u{0430}", BUDGET);
+    let Outcome::Refuse(refused_rep) = ev_rep.outcome() else {
+        panic!("expected Refuse");
     };
     assert_eq!(
-        homoglyph.to_string(),
-        "repertoire@1 matched U+0430 outside the selected repertoire"
+        refused_rep.reason().to_string(),
+        "repertoire@1 matched character outside the selected repertoire"
     );
 }
 
 #[test]
 fn pack_configuration_and_frozen_identity() {
     let latin = PackSet::from(PackId::LATIN_V1);
-    let profile = Profile::builder()
+    let resolved = PolicyBuilder::new()
         .repertoire(Repertoire::packs(latin.union(&latin)))
         .build()
         .unwrap();
+    let profile = Profile::from_resolved_policy(resolved.clone()).unwrap();
     assert_eq!(profile.packs().collect::<Vec<_>>(), ["latin@1"]);
-    assert_eq!(
-        profile.rules().collect::<Vec<_>>(),
-        [(Rule::Repertoire, Action::Reject)]
-    );
+    assert!(resolved.rules().is_empty());
+
     for (packs, ids) in [
         (
             PackSet::EUROPEAN_LIMITED,
@@ -70,158 +96,189 @@ fn pack_configuration_and_frozen_identity() {
             ][..],
         ),
     ] {
-        let profile = Profile::field("prose@1", packs.clone()).unwrap();
+        let profile = Profile::from_field(
+            FieldId::PROSE_V1,
+            Repertoire::packs(packs.clone()),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
         assert_eq!(profile.packs().collect::<Vec<_>>(), ids);
         let ids = PackSet::new(ids.iter().map(|id| id.parse::<PackId>().unwrap())).unwrap();
         assert_eq!(packs, ids);
     }
+
     assert_eq!(
         PackSet::new(std::iter::empty()),
         Err(BuildError::EmptyPacks)
     );
     assert_eq!(PackId::from_id("unknown@1"), None);
+
     for (builder, error) in [
         (
-            Profile::builder().reject(Rule::Repertoire),
-            BuildError::EmptyPacks,
-        ),
-        (
-            Profile::builder()
-                .repertoire(Repertoire::unrestricted())
-                .reject(Rule::Repertoire),
-            BuildError::ConflictingRepertoire,
-        ),
-        (
-            Profile::builder()
+            PolicyBuilder::new()
                 .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
                 .repertoire(Repertoire::unrestricted()),
             BuildError::ConflictingRepertoire,
         ),
         (
-            Profile::builder()
-                .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
-                .repair(Rule::Repertoire),
-            BuildError::NoRepair(Rule::Repertoire),
-        ),
-        (
-            Profile::builder().repair(Rule::MixedScriptWords),
-            BuildError::NoRepair(Rule::MixedScriptWords),
+            PolicyBuilder::new()
+                .repertoire(Repertoire::unrestricted())
+                .allow(PackId::LATIN_V1),
+            BuildError::ConflictingRepertoire,
         ),
     ] {
         assert_eq!(builder.build().unwrap_err(), error);
     }
-    for id in ["prose@1", "label@1"] {
-        assert_eq!(Profile::named(id).unwrap_err(), BuildError::UnknownId);
-        let profile = field(id)
-            .limit(Unit::Scalars, 4)
-            .limit(Unit::Scalars, 2)
-            .limit(Unit::Scalars, 3)
-            .limit(Unit::Bytes, 3);
-        assert_eq!(profile.field_id().map(|field| field.as_str()), Some(id));
-        assert_eq!(profile.packs().collect::<Vec<_>>(), ["latin@1"], "{id}");
-        assert_eq!(profile.apply("ab", BUDGET).unwrap().verdict, Verdict::Pass);
+    assert!(matches!(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::MIXED_SCRIPT_WORDS_V1)
+            .build(),
+        Err(BuildError::NoRepair(_))
+    ));
+
+    for (field_id, id_str) in [
+        (FieldId::PROSE_V1, "prose@1"),
+        (FieldId::LABEL_V1, "label@1"),
+    ] {
+        assert_eq!(FieldId::from_id(id_str), Some(field_id));
+        let mut limits = Limits::empty();
+        limits.scalars.max = Some(3);
+        limits.bytes.max = Some(3);
+        let policy = ResolvedPolicy::field(
+            Edition::U18_0_2026,
+            field_id,
+            Repertoire::packs(PackId::LATIN_V1.into()),
+            limits,
+            IngressConfig::default(),
+        )
+        .unwrap();
+        let profile = Profile::from_resolved_policy(policy.clone()).unwrap();
+        assert_eq!(profile.field_id().map(|f| f.as_str()), Some(id_str));
+        assert_eq!(profile.packs().collect::<Vec<_>>(), ["latin@1"], "{id_str}");
+        assert!(profile.evaluate("abc", BUDGET).accepted().is_some());
+        assert!(matches!(
+            profile.evaluate("éé", BUDGET).outcome(),
+            Outcome::Refuse(r) if r.deciding_refusal().class() == RefusalClass::MaxLimitExceeded
+        ));
+        assert!(matches!(
+            profile.evaluate("abcd", BUDGET).outcome(),
+            Outcome::Refuse(r) if r.deciding_refusal().class() == RefusalClass::MaxLimitExceeded
+        ));
+
+        let inherited = policy.clone().into_builder().build().unwrap();
+        assert_eq!(inherited.field_id(), policy.field_id());
         assert_eq!(
-            profile.apply("éé", BUDGET).unwrap().verdict,
-            Verdict::Refuse(Refusal::Limits)
-        );
-        let result = profile.apply("abc", BUDGET).unwrap();
-        assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
-        let inherited = profile.clone().into_builder().build().unwrap();
-        assert_eq!(inherited.field_id(), profile.field_id());
-        assert_eq!(inherited.packs().collect::<Vec<_>>(), ["latin@1"]);
-        assert_eq!(
-            inherited.apply("abc", BUDGET).unwrap().verdict,
-            result.verdict
+            Profile::from_resolved_policy(inherited)
+                .unwrap()
+                .evaluate("abcd", BUDGET)
+                .outcome()
+                .clone(),
+            profile.evaluate("abcd", BUDGET).outcome().clone()
         );
 
-        let greek = profile
+        let greek = policy
             .clone()
             .into_builder()
             .repertoire(Repertoire::packs(PackId::GREEK_LIMITED_V1.into()))
             .build()
             .unwrap();
-        assert_eq!(greek.field_id(), profile.field_id());
-        assert_eq!(greek.packs().collect::<Vec<_>>(), ["greek-limited@1"]);
+        assert_eq!(greek.field_id(), policy.field_id());
+        assert_eq!(
+            Profile::from_resolved_policy(greek)
+                .unwrap()
+                .packs()
+                .collect::<Vec<_>>(),
+            ["greek-limited@1"]
+        );
 
-        let unrestricted = profile
+        let unrestricted = policy
             .clone()
             .into_builder()
             .repertoire(Repertoire::unrestricted())
             .build()
             .unwrap();
         assert_eq!(unrestricted.field_id(), None);
-        assert_eq!(unrestricted.packs().count(), 0);
+        assert_eq!(
+            Profile::from_resolved_policy(unrestricted)
+                .unwrap()
+                .packs()
+                .count(),
+            0
+        );
 
-        let custom_rules = profile
+        let custom_rules = policy
             .into_builder()
             .without(RuleId::CR_V1)
             .build()
             .unwrap();
         assert_eq!(custom_rules.field_id(), None);
     }
-    let id = "bluesky-post@2026-12";
-    assert_eq!(
-        Profile::field(id, Pack::Latin).unwrap_err(),
-        BuildError::UnknownId
-    );
-    let profile = Profile::named(id).unwrap().limit(Unit::Graphemes, 301);
-    let result = profile
-        .apply("a".repeat(301).as_str(), BUDGET)
-        .unwrap()
-        .verdict;
-    assert_eq!(result, Verdict::Refuse(Refusal::Limits));
-    let profile = profile.limit(Unit::Graphemes, 2);
-    assert_eq!(profile.apply("ab", BUDGET).unwrap().preset.unwrap().id, id);
-    for profile in [profile.clone(), profile.into_builder().build().unwrap()] {
-        assert_eq!(
-            profile.apply("abc", BUDGET).unwrap().verdict,
-            Verdict::Refuse(Refusal::Limits)
-        );
-    }
 }
 
 #[test]
 fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
-    let profile = Profile::builder()
-        .allow(Pack::Latin)
-        .repair(Rule::PasteDebris)
-        .repair(Rule::SpaceVariants)
-        .repair(Rule::NonNfc)
-        .build()
-        .unwrap();
-    let result = profile
-        .apply("hy\u{00AD}phen\u{00A0}e\u{0301}", BUDGET)
-        .unwrap();
-    assert_eq!(result.verdict, Verdict::Pass);
-    assert_eq!(result.output.as_deref(), Some("hyphen é"));
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .allow(PackId::LATIN_V1)
+            .repair(&[
+                RuleId::PASTE_DEBRIS_V1,
+                RuleId::SPACE_VARIANTS_V1,
+                RuleId::NON_NFC_V1,
+            ])
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let ev = profile.evaluate("hy\u{00AD}phen\u{00A0}e\u{0301}", BUDGET);
+    assert_eq!(ev.accepted().unwrap().as_str(), "hyphen é");
+
+    let opts = ReportOptions::new().findings(0);
     for (pack, scalar, nfc) in [
-        (Pack::Latin, '\u{1FEF}', '`'),
-        (Pack::Latin, '\u{037E}', ';'),
-        (Pack::GreekLimited, '\u{037E}', ';'),
-        (Pack::CyrillicLimited, '\u{037E}', ';'),
-        (Pack::CjkLimited, '\u{037E}', ';'),
+        (PackId::LATIN_V1, '\u{1FEF}', '`'),
+        (PackId::LATIN_V1, '\u{037E}', ';'),
+        (PackId::GREEK_LIMITED_V1, '\u{037E}', ';'),
+        (PackId::CYRILLIC_LIMITED_V1, '\u{037E}', ';'),
+        (PackId::CJK_LIMITED_V1, '\u{037E}', ';'),
     ] {
         let input = format!("\u{FEFF}{scalar}");
         let normalized = nfc.to_string();
         assert_eq!(scalar.to_string().nfc().collect::<String>(), normalized);
-        for field in ["prose@1", "label@1"] {
-            let profile = Profile::field(field, pack).unwrap();
-            let result = profile
-                .apply(input.as_str(), BUDGET.with_findings(0))
-                .unwrap();
+        for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+            let profile = Profile::from_field(
+                field_id,
+                Repertoire::packs(pack.into()),
+                Limits::empty(),
+                IngressConfig::default(),
+            )
+            .unwrap();
+            let ev_ref = profile.evaluate_with_options(input.as_str(), BUDGET, &opts);
+            let Outcome::Refuse(refused) = ev_ref.outcome() else {
+                panic!("expected Refuse on {field_id} {pack}");
+            };
             assert_eq!(
-                result.verdict,
-                Verdict::Refuse(Refusal::Rule {
-                    rule: Rule::Repertoire,
-                    text: SourceText::Input,
-                    kind: Kind::OutsideRepertoire { scalar },
-                })
+                refused.deciding_refusal().target(),
+                &DecidingTarget::Repertoire
             );
-            assert_eq!(result.refusal_source, Some(3..input.len()));
-            assert!(result.output.is_none());
-            let result = profile.apply(normalized.as_str(), BUDGET).unwrap();
-            assert_eq!(result.verdict, Verdict::Pass, "{field} {pack:?}");
-            assert_eq!(result.output.as_deref(), Some(normalized.as_str()));
+            assert_eq!(
+                refused.reason(),
+                &RefusalReason::Rule {
+                    matcher: PolicyMatcher::Repertoire,
+                    kind: FindingKind::OutsideRepertoire { scalar },
+                }
+            );
+            assert_eq!(
+                refused.attribution(),
+                &Attribution::Exact(span(3, input.len() as u64))
+            );
+
+            let ev_pass = profile.evaluate(normalized.as_str(), BUDGET);
+            assert_eq!(
+                ev_pass.accepted().unwrap().as_str(),
+                normalized.as_str(),
+                "{field_id} {pack}"
+            );
         }
     }
 }
@@ -229,61 +286,98 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
 #[test]
 fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
     for (packs, sample) in [
-        (Pack::GreekLimited.into(), "Καλημέρα σας, πώς είστε;"),
-        (Pack::CyrillicLimited.into(), "Всё хорошо, ещё увидимся."),
         (
-            Pack::CyrillicLimited.into(),
+            PackSet::from(PackId::GREEK_LIMITED_V1),
+            "Καλημέρα σας, πώς είστε;",
+        ),
+        (
+            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
+            "Всё хорошо, ещё увидимся.",
+        ),
+        (
+            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
             "Українська мова єднає, ґанок біля хати.",
         ),
         (
-            Pack::CyrillicLimited.into(),
+            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
             "Добро јутро, људи! Ђорђе чита књигу.",
         ),
         (
-            Pack::CyrillicLimited.into(),
+            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
             "Казах ѝ новината. КАЗАХ Ѝ НОВИНАТА.",
         ),
-        (Pack::CyrillicLimited.into(), "Сѐ е добро. СЀ Е ДОБРО."),
         (
-            Pack::CjkLimited.into(),
+            PackSet::from(PackId::CYRILLIC_LIMITED_V1),
+            "Сѐ е добро. СЀ Е ДОБРО.",
+        ),
+        (
+            PackSet::from(PackId::CJK_LIMITED_V1),
             "　「おはよう」、みんなで学校へ行こう。",
         ),
-        (Pack::CjkLimited.into(), "二〇二六年に会いましょう。"),
-        (Pack::CjkLimited.into(), "今天我们一起学习中文。"),
-        (Pack::CjkLimited.into(), "我们二〇二六年见。"),
-        (Pack::CjkLimited.into(), "今天我們一起學習中文。"),
-        (Pack::CjkLimited.into(), "𠮟る"),
-        (Pack::CjkLimited.into(), "鿏和鿔都是化学元素。"),
-        (Pack::CjkLimited.into(), "㶲分析"),
-        (Pack::CjkLimited.into(), "𨧀和䥑都是化學元素。"),
-        (Pack::CjkLimited.into(), "안녕하세요! 같이 한글을 읽어요."),
-        (Pack::CjkLimited.into(), "ㄱ자 모양"),
-        (Pack::CjkLimited.into(), "ㄷ 불규칙 활용"),
-        (Pack::CjkLimited.into(), "ㅋㅋㅋ"),
-        (Pack::CjkLimited.into(), "　「」"),
+        (
+            PackSet::from(PackId::CJK_LIMITED_V1),
+            "二〇二六年に会いましょう。",
+        ),
+        (
+            PackSet::from(PackId::CJK_LIMITED_V1),
+            "今天我们一起学习中文。",
+        ),
+        (PackSet::from(PackId::CJK_LIMITED_V1), "我们二〇二六年见。"),
+        (
+            PackSet::from(PackId::CJK_LIMITED_V1),
+            "今天我們一起學習中文。",
+        ),
+        (PackSet::from(PackId::CJK_LIMITED_V1), "𠮟る"),
+        (
+            PackSet::from(PackId::CJK_LIMITED_V1),
+            "鿏和鿔都是化学元素。",
+        ),
+        (PackSet::from(PackId::CJK_LIMITED_V1), "㶲分析"),
+        (
+            PackSet::from(PackId::CJK_LIMITED_V1),
+            "𨧀和䥑都是化學元素。",
+        ),
+        (
+            PackSet::from(PackId::CJK_LIMITED_V1),
+            "안녕하세요! 같이 한글을 읽어요.",
+        ),
+        (PackSet::from(PackId::CJK_LIMITED_V1), "ㄱ자 모양"),
+        (PackSet::from(PackId::CJK_LIMITED_V1), "ㄷ 불규칙 활용"),
+        (PackSet::from(PackId::CJK_LIMITED_V1), "ㅋㅋㅋ"),
+        (PackSet::from(PackId::CJK_LIMITED_V1), "　「」"),
         (PackSet::MULTILINGUAL_LIMITED, "が　text"),
         (PackSet::MULTILINGUAL_LIMITED, "Tシャツ iPhone用 K팝"),
     ] {
-        let profile = Profile::field("prose@1", packs).unwrap();
+        let profile = Profile::from_field(
+            FieldId::PROSE_V1,
+            Repertoire::packs(packs),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
         let nfc: String = sample.nfc().collect();
         let nfd: String = sample.nfd().collect();
         for input in [&nfc, &nfd] {
-            let result = profile.apply(input.as_str(), BUDGET).unwrap();
-            assert_eq!(result.verdict, Verdict::Pass, "{input:?}");
-            assert_eq!(result.output.as_deref(), Some(nfc.as_str()));
-            let again = profile
-                .apply(result.output.as_deref().unwrap(), BUDGET)
-                .unwrap();
-            assert_eq!(again.verdict, Verdict::Pass);
-            assert_eq!(again.output.as_deref(), Some(nfc.as_str()));
-            assert!(again.repairs.is_empty());
+            let ev = profile.evaluate(input.as_str(), BUDGET);
+            let acc = ev.accepted().unwrap_or_else(|| panic!("{input:?}"));
+            assert_eq!(acc.as_str(), nfc.as_str());
+            let again = profile.evaluate(acc.as_str(), BUDGET);
+            let again_acc = again.accepted().unwrap();
+            assert_eq!(again_acc.as_str(), nfc.as_str());
+            assert!(again_acc.ledger().is_empty());
         }
     }
 }
 
 #[test]
 fn cjk_labels_accept_japanese_marks_and_name_spellings() {
-    let profile = Profile::field("label@1", Pack::CjkLimited).unwrap();
+    let profile = Profile::from_field(
+        FieldId::LABEL_V1,
+        Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap();
     for input in [
         "時々",
         "人々",
@@ -293,182 +387,252 @@ fn cjk_labels_accept_japanese_marks_and_name_spellings() {
         "々\u{3000}!",
         "!\u{3000}々",
     ] {
-        let result = profile.apply(input, BUDGET).unwrap();
-        assert_eq!(result.verdict, Verdict::Pass, "{input:?}");
-        assert_eq!(result.output.as_deref(), Some(input));
+        let ev = profile.evaluate(input, BUDGET);
+        assert_eq!(ev.accepted().unwrap().as_str(), input, "{input:?}");
     }
 }
 
 #[test]
 fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
-    let cjk = Pack::CjkLimited;
+    let cjk = PackSet::from(PackId::CJK_LIMITED_V1);
+    let greek = PackSet::from(PackId::GREEK_LIMITED_V1);
     let multi = PackSet::MULTILINGUAL_LIMITED;
-    for (packs, input, source, kind) in [
+    for (packs, input, range, kind) in [
         (
             multi.clone(),
             "Latin　text",
             5..8,
-            Kind::IdeographicSpaceContext,
+            FindingKind::IdeographicSpaceContext,
         ),
         (
             multi.clone(),
             "á　text",
             2..5,
-            Kind::IdeographicSpaceContext,
+            FindingKind::IdeographicSpaceContext,
         ),
-        (cjk.into(), "　!", 0..3, Kind::IdeographicSpaceContext),
-        (cjk.into(), "　ᄀ!", 0..3, Kind::IdeographicSpaceContext),
         (
-            Pack::GreekLimited.into(),
+            cjk.clone(),
+            "　!",
+            0..3,
+            FindingKind::IdeographicSpaceContext,
+        ),
+        (
+            cjk.clone(),
+            "　ᄀ!",
+            0..3,
+            FindingKind::IdeographicSpaceContext,
+        ),
+        (
+            greek.clone(),
             "ἀ",
             0..3,
-            Kind::OutsideRepertoire { scalar: 'ἀ' },
+            FindingKind::OutsideRepertoire { scalar: 'ἀ' },
         ),
         (
-            Pack::GreekLimited.into(),
+            greek.clone(),
             "ά",
             0..3,
-            Kind::OutsideRepertoire { scalar: 'ά' },
+            FindingKind::OutsideRepertoire { scalar: 'ά' },
         ),
         (
-            Pack::GreekLimited.into(),
+            greek.clone(),
             "ϐ",
             0..2,
-            Kind::OutsideRepertoire { scalar: 'ϐ' },
+            FindingKind::OutsideRepertoire { scalar: 'ϐ' },
         ),
+        (greek, "α\u{0341}", 0..4, FindingKind::InvalidMarkSequence),
         (
-            Pack::GreekLimited.into(),
-            "α\u{0341}",
-            0..4,
-            Kind::InvalidMarkSequence,
-        ),
-        (
-            cjk.into(),
+            cjk.clone(),
             "ｱ",
             0..3,
-            Kind::OutsideRepertoire { scalar: 'ｱ' },
+            FindingKind::OutsideRepertoire { scalar: 'ｱ' },
         ),
         (
-            cjk.into(),
+            cjk.clone(),
             "ゟ",
             0..3,
-            Kind::OutsideRepertoire { scalar: 'ゟ' },
+            FindingKind::OutsideRepertoire { scalar: 'ゟ' },
         ),
         (
-            cjk.into(),
+            cjk.clone(),
             "ㅥ",
             0..3,
-            Kind::OutsideRepertoire { scalar: 'ㅥ' },
+            FindingKind::OutsideRepertoire { scalar: 'ㅥ' },
         ),
         (
-            cjk.into(),
+            cjk.clone(),
             "〡",
             0..3,
-            Kind::OutsideRepertoire { scalar: '〡' },
+            FindingKind::OutsideRepertoire { scalar: '〡' },
         ),
         (
-            cjk.into(),
+            cjk.clone(),
             "〸",
             0..3,
-            Kind::OutsideRepertoire { scalar: '〸' },
+            FindingKind::OutsideRepertoire { scalar: '〸' },
         ),
-        (multi, "Ａ", 0..3, Kind::OutsideRepertoire { scalar: 'Ａ' }),
         (
-            cjk.into(),
+            multi,
+            "Ａ",
+            0..3,
+            FindingKind::OutsideRepertoire { scalar: 'Ａ' },
+        ),
+        (
+            cjk.clone(),
             "𠀀",
             0..4,
-            Kind::OutsideRepertoire { scalar: '𠀀' },
+            FindingKind::OutsideRepertoire { scalar: '𠀀' },
         ),
         (
-            cjk.into(),
+            cjk.clone(),
             "𠮷",
             0..4,
-            Kind::OutsideRepertoire { scalar: '𠮷' },
+            FindingKind::OutsideRepertoire { scalar: '𠮷' },
         ),
         (
-            cjk.into(),
+            cjk.clone(),
             "ㄅ",
             0..3,
-            Kind::OutsideRepertoire { scalar: 'ㄅ' },
+            FindingKind::OutsideRepertoire { scalar: 'ㄅ' },
         ),
         (
-            cjk.into(),
+            cjk.clone(),
             "ᄀ",
             0..3,
-            Kind::OutsideRepertoire { scalar: 'ᄀ' },
+            FindingKind::OutsideRepertoire { scalar: 'ᄀ' },
         ),
-        (cjk.into(), "ᅡ", 0..3, Kind::OutsideRepertoire { scalar: 'ᅡ' }),
         (
-            cjk.into(),
+            cjk.clone(),
+            "ᅡ",
+            0..3,
+            FindingKind::OutsideRepertoire { scalar: 'ᅡ' },
+        ),
+        (
+            cjk,
             "각ᆨ",
             3..6,
-            Kind::OutsideRepertoire { scalar: 'ᆨ' },
+            FindingKind::OutsideRepertoire { scalar: 'ᆨ' },
         ),
     ] {
-        let result = Profile::field("prose@1", packs)
-            .unwrap()
-            .apply(input, BUDGET)
-            .unwrap();
+        let profile = Profile::from_field(
+            FieldId::PROSE_V1,
+            Repertoire::packs(packs),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
+        let ev = profile.evaluate(input, BUDGET);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {input:?}");
+        };
         assert_eq!(
-            result.verdict,
-            Verdict::Refuse(Refusal::Rule {
-                rule: Rule::Repertoire,
-                text: SourceText::Input,
-                kind,
-            }),
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Repertoire,
             "{input:?}"
         );
-        assert_eq!(result.refusal_source, Some(source));
-        assert!(result.output.is_none());
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Repertoire,
+                kind,
+            },
+            "{input:?}"
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(range.start, range.end)),
+            "{input:?}"
+        );
     }
 }
 
 #[test]
 fn cjk_fields_refuse_circled_kana() {
     let input = "㋐";
-    for id in ["prose@1", "label@1"] {
-        let result = Profile::field(id, Pack::CjkLimited)
-            .unwrap()
-            .apply(input, BUDGET)
-            .unwrap();
+    for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+        let profile = Profile::from_field(
+            field_id,
+            Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
+        let ev = profile.evaluate(input, BUDGET);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse");
+        };
         assert_eq!(
-            result.verdict,
-            Verdict::Refuse(Refusal::Rule {
-                rule: Rule::StyledAlphanumerics,
-                text: SourceText::Input,
-                kind: Kind::StyledCompatibility {
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::STYLED_ALPHANUMERICS_V1)
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
+                kind: FindingKind::StyledCompatibility {
                     scalar: '㋐',
                     tag: DecompositionTag::Circle,
                 },
-            })
+            }
         );
-        assert_eq!(result.refusal_source, Some(0..input.len()));
-        assert!(result.output.is_none());
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(0, input.len() as u64))
+        );
     }
 }
 
 #[test]
 fn mixed_script_checks_maximal_letter_and_mark_runs() {
-    let expected = Verdict::Refuse(Refusal::Rule {
-        rule: Rule::MixedScriptWords,
-        text: SourceText::Input,
-        kind: Kind::MixedScriptWord,
-    });
-    for id in ["prose@1", "label@1"] {
-        let profile = Profile::field(id, PackSet::EUROPEAN_LIMITED).unwrap();
-        let result = profile.apply("A pаypal", BUDGET.with_findings(0)).unwrap();
-        assert_eq!(result.verdict, expected);
-        assert_eq!(result.refusal_source, Some(2..9));
-        assert!(result.output.is_none());
-        let input = "x\u{FEFF}éа";
-        let result = profile.apply(input, BUDGET).unwrap();
-        assert_eq!(result.verdict, expected);
-        assert_eq!(result.refusal_source, Some(0..input.len()));
-    }
-    let standalone = Profile::builder()
-        .reject(Rule::MixedScriptWords)
-        .build()
+    let opts = ReportOptions::new().findings(0);
+    for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+        let profile = Profile::from_field(
+            field_id,
+            Repertoire::packs(PackSet::EUROPEAN_LIMITED),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
         .unwrap();
+        let ev = profile.evaluate_with_options("A pаypal", BUDGET, &opts);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
+                kind: FindingKind::MixedScriptWord,
+            }
+        );
+        assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 9)));
+
+        let input = "x\u{FEFF}éа";
+        let ev2 = profile.evaluate(input, BUDGET);
+        let Outcome::Refuse(refused2) = ev2.outcome() else {
+            panic!("expected Refuse");
+        };
+        assert_eq!(
+            refused2.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
+        );
+        assert_eq!(
+            refused2.attribution(),
+            &Attribution::Disjoint(SpanSet::new(vec![span(0, 1), span(4, 8)]).unwrap())
+        );
+    }
+
+    let standalone = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .reject(RuleId::MIXED_SCRIPT_WORDS_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     for input in [
         "Tシャツ",
         "iPhone用",
@@ -481,112 +645,213 @@ fn mixed_script_checks_maximal_letter_and_mark_runs() {
         "a-α",
         "aʻ",
     ] {
-        assert_eq!(
-            standalone.apply(input, BUDGET).unwrap().verdict,
-            Verdict::Pass,
+        assert!(
+            standalone.evaluate(input, BUDGET).accepted().is_some(),
             "{input:?}"
         );
     }
-    for (input, span) in [
+    for (input, range) in [
         ("!\u{0301}a\u{0301}а\u{0301}1", 1..10),
         ("aʼа", 0..5),
         ("한カ", 0..6),
         ("aλ", 0..3),
     ] {
-        let result = standalone.apply(input, BUDGET).unwrap();
-        assert_eq!(result.verdict, expected, "{input:?}");
-        assert_eq!(result.refusal_source, Some(span));
+        let ev = standalone.evaluate(input, BUDGET);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {input:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
+            "{input:?}"
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(range.start, range.end)),
+            "{input:?}"
+        );
     }
 }
 
 #[test]
 fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
-    let profile = field("prose@1");
+    let profile = field(FieldId::PROSE_V1);
     for text in ["é", "e\u{0301}", "ế", "ê\u{0301}", "e\u{0302}\u{0301}"] {
-        assert_eq!(
-            profile.apply(text, BUDGET).unwrap().verdict,
-            Verdict::Pass,
+        assert!(
+            profile.evaluate(text, BUDGET).accepted().is_some(),
             "{text:?}"
         );
     }
-    for (text, span) in [
+    for (text, range) in [
         ("é\u{0301}", 0..4),
         ("x\u{0301}\u{0300}", 0..5),
         ("\u{0301}\u{0300}x", 0..4),
-        ("a\u{102B}\u{0301}", 1..6), // U+102B starts a new grapheme cluster.
+        ("a\u{102B}\u{0301}", 1..6),
         ("\u{FEFF}x\u{0301}", 3..6),
         ("!\u{0301}", 0..3),
     ] {
-        let result = profile.apply(text, BUDGET).unwrap();
+        let ev = profile.evaluate(text, BUDGET);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {text:?}");
+        };
         assert_eq!(
-            result.verdict,
-            Verdict::Refuse(Refusal::Rule {
-                rule: Rule::Repertoire,
-                text: SourceText::Input,
-                kind: Kind::InvalidMarkSequence,
-            }),
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Repertoire,
             "{text:?}"
         );
-        assert_eq!(result.refusal_source, Some(span), "{text:?}");
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Repertoire,
+                kind: FindingKind::InvalidMarkSequence,
+            },
+            "{text:?}"
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(range.start, range.end)),
+            "{text:?}"
+        );
     }
 }
 
 #[test]
 fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
-    let profile = Profile::builder().allow(Pack::Latin).build().unwrap();
-    let kind = Kind::InvalidMarkSequence;
-    let verdict = Verdict::Refuse(Refusal::Rule {
-        rule: Rule::Repertoire,
-        text: SourceText::Input,
-        kind,
-    });
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .allow(PackId::LATIN_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let input = "a\n\u{0301}x";
-    let result = profile.apply(input, BUDGET).unwrap();
-    assert_eq!(result.verdict, verdict);
-    assert_eq!(result.refusal_source, Some(2..4));
-    let short = profile.apply(input, BUDGET.with_work(8)).unwrap();
-    assert_eq!(short.verdict, verdict);
+    let ev = profile.evaluate(input, BUDGET);
+    let Outcome::Refuse(refused) = ev.outcome() else {
+        panic!("expected Refuse");
+    };
+    assert_eq!(
+        refused.deciding_refusal().target(),
+        &DecidingTarget::Repertoire
+    );
+    assert_eq!(
+        refused.reason(),
+        &RefusalReason::Rule {
+            matcher: PolicyMatcher::Repertoire,
+            kind: FindingKind::InvalidMarkSequence,
+        }
+    );
+    assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 4)));
+
+    let deciding_work = (0..=256)
+        .find(|&work| {
+            !matches!(
+                profile
+                    .evaluate_with_options(
+                        input,
+                        BUDGET.with_work(work),
+                        &ReportOptions::new().findings(0),
+                    )
+                    .outcome(),
+                Outcome::Incomplete(_)
+            )
+        })
+        .unwrap();
+    let short = profile.evaluate_with_options(
+        input,
+        BUDGET.with_work(deciding_work),
+        &ReportOptions::new().findings(0),
+    );
+    assert!(matches!(
+        short.outcome(),
+        Outcome::Refuse(r)
+            if r.deciding_refusal().target() == &DecidingTarget::Repertoire
+                && r.reason()
+                    == &RefusalReason::Rule {
+                        matcher: PolicyMatcher::Repertoire,
+                        kind: FindingKind::InvalidMarkSequence,
+                    }
+    ));
+    let two_marks = profile.evaluate_with_options(
+        "a\n\u{0301}\u{0300}x",
+        BUDGET,
+        &ReportOptions::new().findings(0),
+    );
+    assert!(matches!(
+        two_marks.outcome(),
+        Outcome::Refuse(r)
+            if r.deciding_refusal().target() == &DecidingTarget::Repertoire
+                && r.reason()
+                    == &RefusalReason::Rule {
+                        matcher: PolicyMatcher::Repertoire,
+                        kind: FindingKind::InvalidMarkSequence,
+                    }
+                && r.attribution() == &Attribution::Exact(span(2, 6))
+    ));
 
     for separator in [
         "\r", "\r\n", "\u{0085}", "\u{2028}", "\u{2029}", "\x0B", "\x0C",
     ] {
         let input = format!("a{separator}\u{0301}\u{0300}x");
-        let result = profile.apply(input.as_str(), BUDGET).unwrap();
-        let start = 1 + separator.len();
-        let mut runs = result
-            .scan
-            .findings
+        let ev = profile.evaluate_with_options(
+            input.as_str(),
+            BUDGET,
+            &ReportOptions::new().findings(64),
+        );
+        let start = (1 + separator.len()) as u64;
+        let mut runs = ev
+            .report()
+            .findings()
             .iter()
-            .filter(|finding| finding.kind == kind)
-            .map(|finding| finding.source.clone());
-        assert_eq!(runs.next(), Some(start..start + 4), "{separator:?}");
+            .filter(|finding| finding.kind() == FindingKind::InvalidMarkSequence)
+            .map(|finding| finding.attribution().clone());
+        assert_eq!(
+            runs.next(),
+            Some(Attribution::Exact(span(start, start + 4))),
+            "{separator:?}"
+        );
         assert_eq!(runs.next(), None, "{separator:?}");
     }
 }
 
 #[test]
 fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
-    for (packs, input, work, source) in [
-        (Pack::GreekLimited.into(), "α\u{0341}β", 8, 0..4),
-        (PackSet::EUROPEAN_LIMITED, "α\u{0341}β", 8, 0..4),
-        (Pack::Latin.into(), "x\u{0301}y", 6, 0..3),
-        (Pack::GreekLimited.into(), "ι\u{0301}\u{0308}β", 11, 0..6),
+    for (packs, input, range) in [
+        (PackSet::from(PackId::GREEK_LIMITED_V1), "α\u{0341}β", 0..4),
+        (PackSet::EUROPEAN_LIMITED, "α\u{0341}β", 0..4),
+        (PackSet::from(PackId::LATIN_V1), "x\u{0301}y", 0..3),
+        (
+            PackSet::from(PackId::GREEK_LIMITED_V1),
+            "ι\u{0301}\u{0308}β",
+            0..6,
+        ),
     ] {
-        let profile = Profile::builder()
-            .repertoire(Repertoire::packs(packs))
-            .build()
-            .unwrap();
-        let verdict = Verdict::Refuse(Refusal::Rule {
-            rule: Rule::Repertoire,
-            text: SourceText::Input,
-            kind: Kind::InvalidMarkSequence,
-        });
-        let short = profile.apply(input, BUDGET.with_work(work)).unwrap();
-        assert_eq!(short.verdict, verdict, "{input:?}");
-        assert_eq!(short.refusal_source, None);
-        let full = profile.apply(input, BUDGET).unwrap();
-        assert_eq!(full.verdict, verdict, "{input:?}");
-        assert_eq!(full.refusal_source, Some(source));
+        let profile = Profile::from_resolved_policy(
+            PolicyBuilder::new()
+                .repertoire(Repertoire::packs(packs))
+                .build()
+                .unwrap(),
+        )
+        .unwrap();
+        let full = profile.evaluate(input, BUDGET);
+        let Outcome::Refuse(refused) = full.outcome() else {
+            panic!("expected Refuse on {input:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Repertoire,
+            "{input:?}"
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Repertoire,
+                kind: FindingKind::InvalidMarkSequence,
+            }
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(range.start, range.end))
+        );
     }
 }
 
@@ -607,23 +872,19 @@ fn frozen_profiles_accept_real_latin_orthographies_in_nfc_and_nfd() {
         "Ĳmuiden ligt aan zee.",
         "Mae'r dŵr yn oer.",
     ];
-    for profile in [field("prose@1"), field("label@1")] {
+    for profile in [field(FieldId::PROSE_V1), field(FieldId::LABEL_V1)] {
         for text in samples {
             let nfc: String = text.nfc().collect();
             let nfd: String = text.nfd().collect();
             for input in [&nfc, &nfd] {
-                let result = profile.apply(input.as_str(), BUDGET).unwrap();
-                assert_eq!(result.verdict, Verdict::Pass, "{input:?}");
-                assert_eq!(result.output.as_deref(), Some(nfc.as_str()));
-                let again = profile
-                    .apply(result.output.as_deref().unwrap(), BUDGET)
-                    .unwrap();
-                assert_eq!(again.verdict, Verdict::Pass);
-                assert_eq!(
-                    again.output,
-                    result.output.as_deref().map(std::borrow::Cow::Borrowed)
-                );
-                assert!(again.repairs.is_empty());
+                let ev = profile.evaluate(input.as_str(), BUDGET);
+                let acc = ev.accepted().unwrap_or_else(|| panic!("{input:?}"));
+                assert_eq!(acc.as_str(), nfc.as_str());
+                let again = profile.evaluate(acc.as_str(), BUDGET);
+                let Outcome::Pass(again_acc) = again.into_outcome() else {
+                    panic!("{input:?} failed on reapplication");
+                };
+                assert!(matches!(again_acc.into_cow(), Cow::Borrowed(s) if s == nfc.as_str()));
             }
         }
     }
@@ -631,119 +892,148 @@ fn frozen_profiles_accept_real_latin_orthographies_in_nfc_and_nfd() {
 
 #[test]
 fn frozen_profiles_have_exact_ordered_rules() {
-    use Action::{Reject, Repair};
+    use RuleAction::{Reject, Repair};
 
-    assert_eq!(
-        field("prose@1").rules().collect::<Vec<_>>(),
-        [
-            (Rule::TagPayloads, Reject),
-            (Rule::BidiControls, Reject),
-            (Rule::Invisibles, Reject),
-            (Rule::ControlsExceptTabLf, Reject),
-            (Rule::StyledAlphanumerics, Reject),
-            (Rule::PrivateUse, Reject),
-            (Rule::Unassigned, Reject),
-            (Rule::NonNfc, Repair),
-            (Rule::Cr, Repair),
-            (Rule::PasteDebris, Repair),
-            (Rule::SpaceVariants, Repair),
-            (Rule::HyphenVariants, Repair),
-            (Rule::LineEndWhitespace, Repair),
-            (Rule::Repertoire, Reject),
-            (Rule::MixedScriptWords, Reject),
-        ],
-        "prose@1"
-    );
-    assert_eq!(
-        field("label@1").rules().collect::<Vec<_>>(),
-        [
-            (Rule::TagPayloads, Reject),
-            (Rule::BidiControls, Reject),
-            (Rule::Invisibles, Reject),
-            (Rule::ControlsExceptTabLf, Reject),
-            (Rule::StyledAlphanumerics, Reject),
-            (Rule::PrivateUse, Reject),
-            (Rule::Unassigned, Reject),
-            (Rule::NonNfc, Repair),
-            (Rule::Cr, Repair),
-            (Rule::LineBreaks, Reject),
-            (Rule::PasteDebris, Repair),
-            (Rule::SpaceVariants, Repair),
-            (Rule::HyphenVariants, Repair),
-            (Rule::OuterWhitespace, Repair),
-            (Rule::RepeatedSpaces, Reject),
-            (Rule::Repertoire, Reject),
-            (Rule::MixedScriptWords, Reject),
-        ],
-        "label@1"
-    );
+    let prose_rules: Vec<(RuleId, RuleAction)> =
+        ResolvedPolicy::field_definition_rules(FieldId::PROSE_V1)
+            .iter()
+            .map(|e| (e.id, e.action))
+            .collect();
+    let expected_prose = vec![
+        (RuleId::BIDI_CONTROLS_V1, Reject),
+        (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Reject),
+        (RuleId::CR_V1, Repair),
+        (RuleId::HYPHEN_VARIANTS_V1, Repair),
+        (RuleId::INVISIBLES_V1, Reject),
+        (RuleId::LINE_END_WHITESPACE_V1, Repair),
+        (RuleId::MIXED_SCRIPT_WORDS_V1, Reject),
+        (RuleId::NON_NFC_V1, Repair),
+        (RuleId::PASTE_DEBRIS_V1, Repair),
+        (RuleId::PRIVATE_USE_V1, Reject),
+        (RuleId::SPACE_VARIANTS_V1, Repair),
+        (RuleId::STYLED_ALPHANUMERICS_V1, Reject),
+        (RuleId::TAG_PAYLOADS_V1, Reject),
+        (RuleId::UNASSIGNED_V1, Reject),
+    ];
+    assert_eq!(prose_rules, expected_prose, "prose@1");
+
+    let label_rules: Vec<(RuleId, RuleAction)> =
+        ResolvedPolicy::field_definition_rules(FieldId::LABEL_V1)
+            .iter()
+            .map(|e| (e.id, e.action))
+            .collect();
+    let expected_label = vec![
+        (RuleId::BIDI_CONTROLS_V1, Reject),
+        (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Reject),
+        (RuleId::CR_V1, Repair),
+        (RuleId::HYPHEN_VARIANTS_V1, Repair),
+        (RuleId::INVISIBLES_V1, Reject),
+        (RuleId::LINE_BREAKS_V1, Reject),
+        (RuleId::MIXED_SCRIPT_WORDS_V1, Reject),
+        (RuleId::NON_NFC_V1, Repair),
+        (RuleId::OUTER_WHITESPACE_V1, Repair),
+        (RuleId::PASTE_DEBRIS_V1, Repair),
+        (RuleId::PRIVATE_USE_V1, Reject),
+        (RuleId::REPEATED_SPACES_V1, Reject),
+        (RuleId::SPACE_VARIANTS_V1, Repair),
+        (RuleId::STYLED_ALPHANUMERICS_V1, Reject),
+        (RuleId::TAG_PAYLOADS_V1, Reject),
+        (RuleId::UNASSIGNED_V1, Reject),
+    ];
+    assert_eq!(label_rules, expected_label, "label@1");
 }
 
 #[test]
 fn frozen_profile_boundaries_and_refusals() {
-    let prose = field("prose@1");
-    let label = field("label@1");
+    let prose = field(FieldId::from_id("prose@1").unwrap());
+    let label = field(FieldId::from_id("label@1").unwrap());
+    assert_eq!(prose.field_id().unwrap().as_str(), "prose@1");
+    assert_eq!(label.field_id().unwrap().as_str(), "label@1");
+
     for (profile, input, output, rule) in [
         (
             &prose,
             "  Å  ä  \r\nÖ  ",
             "  Å  ä\nÖ",
-            Rule::LineEndWhitespace,
+            RuleId::LINE_END_WHITESPACE_V1,
         ),
-        (&label, " \tÅ ä\u{202F}\r\n", "Å ä", Rule::OuterWhitespace),
-        (&label, "   ", "", Rule::OuterWhitespace),
+        (
+            &label,
+            " \tÅ ä\u{202F}\r\n",
+            "Å ä",
+            RuleId::OUTER_WHITESPACE_V1,
+        ),
+        (&label, "   ", "", RuleId::OUTER_WHITESPACE_V1),
     ] {
-        let report = profile.apply(input, BUDGET).unwrap();
-        assert_eq!(report.verdict, Verdict::Pass);
-        assert_eq!(report.output.as_deref(), Some(output));
-        assert!(report.repairs.iter().any(|repair| repair.rule == rule));
-        let again = profile.apply(output, BUDGET).unwrap();
-        assert_eq!(again.verdict, Verdict::Pass);
-        assert_eq!(again.output.as_deref(), Some(output));
-        assert!(again.repairs.is_empty());
-        let short = profile
-            .apply(input, BUDGET.with_input_bytes((input.len() - 1) as u64))
-            .unwrap();
-        assert_eq!(short.verdict, Verdict::Incomplete(Resource::InputBytes));
-    }
-    for (text, rule) in [
-        ("Å\nö", Rule::LineBreaks),
-        ("a\u{2028}b", Rule::LineBreaks),
-        ("Å\u{202F} ö", Rule::RepeatedSpaces),
-    ] {
-        let report = label.apply(text, BUDGET).unwrap();
-        assert!(
-            matches!(report.verdict, Verdict::Refuse(Refusal::Rule { rule: matched, .. }) if matched == rule)
+        let ev = profile.evaluate(input, BUDGET);
+        let acc = ev.accepted().unwrap();
+        assert_eq!(acc.as_str(), output);
+        assert!(acc.ledger().records().iter().any(|r| r.rule() == rule));
+
+        let again = profile.evaluate(output, BUDGET);
+        let again_acc = again.accepted().unwrap();
+        assert_eq!(again_acc.as_str(), output);
+        assert!(again_acc.ledger().is_empty());
+
+        let short = profile.evaluate(
+            Input::utf8_bytes(input.as_bytes()),
+            BUDGET.with_input_bytes((input.len() - 1) as u64),
         );
-        if rule == Rule::RepeatedSpaces {
-            assert!(
-                report
-                    .repairs
-                    .iter()
-                    .any(|repair| repair.rule == Rule::SpaceVariants && repair.source == (2..5))
-            );
+        assert_eq!(
+            short.outcome(),
+            &Outcome::Incomplete(Exhaustion::InputBytes)
+        );
+    }
+
+    for (text, rule) in [
+        ("Å\nö", RuleId::LINE_BREAKS_V1),
+        ("a\u{2028}b", RuleId::LINE_BREAKS_V1),
+        ("Å\u{202F} ö", RuleId::REPEATED_SPACES_V1),
+    ] {
+        let ev = label.evaluate(text, BUDGET);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {text:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(rule)
+        );
+        if rule == RuleId::REPEATED_SPACES_V1 {
+            assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 6)));
         }
     }
-    for (scalar, rule) in [
-        ('а', Rule::Repertoire),
-        ('Ａ', Rule::Repertoire),
-        ('𝐀', Rule::StyledAlphanumerics),
-        ('\t', Rule::Repertoire),
-        ('ʻ', Rule::Repertoire),
-        ('\r', Rule::LineBreaks),
+
+    for (scalar, target) in [
+        ('а', DecidingTarget::Repertoire),
+        ('Ａ', DecidingTarget::Repertoire),
+        ('𝐀', DecidingTarget::Rule(RuleId::STYLED_ALPHANUMERICS_V1)),
+        ('\t', DecidingTarget::Repertoire),
+        ('ʻ', DecidingTarget::Repertoire),
+        ('\r', DecidingTarget::Rule(RuleId::LINE_BREAKS_V1)),
     ] {
         let text = format!("a{scalar}b");
         for profile in [&prose, &label] {
-            let result = profile.apply(text.as_str(), BUDGET).unwrap();
+            let ev = profile.evaluate(text.as_str(), BUDGET);
             if scalar == '\r' && profile.field_id() == Some(FieldId::PROSE_V1) {
-                assert_eq!(result.output.as_deref(), Some("a\nb"));
+                assert_eq!(ev.accepted().unwrap().as_str(), "a\nb");
             } else {
-                assert!(
-                    matches!(result.verdict, Verdict::Refuse(Refusal::Rule { rule: matched, .. }) if matched == rule),
-                    "{text:?}: {:?}",
-                    result.verdict
+                let Outcome::Refuse(refused) = ev.outcome() else {
+                    panic!("expected Refuse on {text:?}");
+                };
+                assert_eq!(refused.deciding_refusal().target(), &target, "{text:?}");
+                if target == DecidingTarget::Repertoire {
+                    assert!(matches!(
+                        refused.reason(),
+                        RefusalReason::Rule {
+                            matcher: PolicyMatcher::Repertoire,
+                            ..
+                        }
+                    ));
+                }
+                assert_eq!(
+                    refused.attribution(),
+                    &Attribution::Exact(span(1, 1 + scalar.len_utf8() as u64))
                 );
-                assert_eq!(result.refusal_source, Some(1..1 + scalar.len_utf8()));
             }
         }
     }

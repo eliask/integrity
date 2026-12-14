@@ -4,9 +4,10 @@
 use std::ops::Range;
 
 use text_policy::{
-    Attribution, Budget, EditMap, FieldId, IngressConfig, Input, Offset, OffsetUnit, PackId,
-    PackSet, Profile, ProvenanceOutcome, RawReplayRecord, RepairImpact, RepairLedger, RepairRecord,
-    ReplayError, Resource, RuleId, SourceEncoding, SourceId, Span, SpanSet,
+    Attribution, Budget, EditMap, Exhaustion, FieldId, IngressConfig, IngressDecode, Input, Limits,
+    Offset, OffsetUnit, Outcome, PackId, PackSet, PolicyBuilder, Profile, RawReplayRecord,
+    RepairImpact, RepairLedger, RepairRecord, Repertoire, ReplayError, ReportOptions, RuleId,
+    SourceEncoding, SourceId, Span, SpanSet, decode_ingress,
 };
 
 const FULL: Budget = Budget::new()
@@ -33,21 +34,28 @@ fn run_pass<'a>(
     input: impl Into<Input<'a>>,
     budget: Budget,
 ) -> (String, String, RepairLedger, EditMap, Option<Span>) {
-    match profile.evaluate_with_ledger(input, budget).unwrap() {
-        ProvenanceOutcome::Pass {
-            decoded,
-            output,
-            ledger,
-            edit_map,
-            consumed_signature,
-            ..
-        } => (
-            decoded.into_owned(),
-            output.into_owned(),
-            ledger,
-            edit_map,
-            consumed_signature,
-        ),
+    let input = input.into();
+    let resolved = profile.resolved_policy().unwrap();
+    let decoded = match decode_ingress(
+        input,
+        resolved.ingress(),
+        SourceId::new(1),
+        SourceId::new(2),
+        budget,
+    ) {
+        IngressDecode::Decoded(d) => d.text().to_owned(),
+        other => panic!("expected Decoded, got {other:?}"),
+    };
+    let opts = ReportOptions::new().edit_map(true);
+    let ev = profile.evaluate_with_options(input, budget, &opts);
+    match ev.into_outcome() {
+        Outcome::Pass(acc) => {
+            let consumed_signature = acc.consumed_signature();
+            let edit_map = acc.edit_map().unwrap().clone();
+            let ledger = acc.ledger().clone();
+            let output = acc.into_cow().into_owned();
+            (decoded, output, ledger, edit_map, consumed_signature)
+        }
         other => panic!("expected Pass, got {other:?}"),
     }
 }
@@ -95,11 +103,23 @@ fn assert_ledger_table(
 }
 
 fn prose_latin() -> Profile {
-    Profile::field(FieldId::PROSE_V1.as_str(), PackId::LATIN_V1).unwrap()
+    Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::packs(PackId::LATIN_V1.into()),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap()
 }
 
 fn label_latin() -> Profile {
-    Profile::field(FieldId::LABEL_V1.as_str(), PackId::LATIN_V1).unwrap()
+    Profile::from_field(
+        FieldId::LABEL_V1,
+        Repertoire::packs(PackId::LATIN_V1.into()),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -354,11 +374,14 @@ fn worked_ledgers_all_eight_through_real_engine() {
     total_records += l5.len();
 
     // 6. -E space-variants -E outer-whitespace, "\u{00A0}\u{2009}" -> "" (2 records)
-    let p6 = Profile::builder()
-        .repair(RuleId::SPACE_VARIANTS_V1.as_rule())
-        .repair(RuleId::OUTER_WHITESPACE_V1.as_rule())
-        .build()
-        .unwrap();
+    let p6 = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::SPACE_VARIANTS_V1, RuleId::OUTER_WHITESPACE_V1])
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let (l6, _) = assert_ledger_table(
         &p6,
         "\u{00A0}\u{2009}",
@@ -385,10 +408,14 @@ fn worked_ledgers_all_eight_through_real_engine() {
     total_records += l6.len();
 
     // 7. -E non-nfc, "q\u{0315}\u{0300}\u{0345}" -> "q\u{0300}\u{0315}\u{0345}" (1 record)
-    let p7 = Profile::builder()
-        .repair(RuleId::NON_NFC_V1.as_rule())
-        .build()
-        .unwrap();
+    let p7 = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::NON_NFC_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let (l7, map7) = assert_ledger_table(
         &p7,
         "q\u{0315}\u{0300}\u{0345}",
@@ -441,11 +468,14 @@ fn worked_ledgers_all_eight_through_real_engine() {
 
 #[test]
 fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
-    let profile = Profile::builder()
-        .repair(RuleId::SPACE_VARIANTS_V1.as_rule())
-        .repair(RuleId::NON_NFC_V1.as_rule())
-        .build()
-        .unwrap();
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::SPACE_VARIANTS_V1, RuleId::NON_NFC_V1])
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let orig = SourceId::new(1);
     assert_ledger_table(
         &profile,
@@ -474,11 +504,15 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
 
 #[test]
 fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
-    let profile = Profile::builder()
-        .repair(RuleId::NON_NFC_V1.as_rule())
-        .ingress(IngressConfig::strip_encoded_signature())
-        .build()
-        .unwrap();
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::NON_NFC_V1)
+            .ingress(IngressConfig::strip_encoded_signature())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let resolved = profile.resolved_policy().unwrap();
 
     // 1. UTF-8 bytes
@@ -558,13 +592,11 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
 
 #[test]
 fn replay_rejects_all_invalid_ledgers() {
-    let policy = Profile::builder()
-        .repair(RuleId::CR_V1.as_rule())
-        .repair(RuleId::SPACE_VARIANTS_V1.as_rule())
-        .reject(RuleId::HYPHEN_VARIANTS_V1.as_rule())
+    let policy = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .repair(&[RuleId::CR_V1, RuleId::SPACE_VARIANTS_V1])
+        .reject(RuleId::HYPHEN_VARIANTS_V1)
         .build()
-        .unwrap()
-        .resolved_policy()
         .unwrap();
 
     let rec = |rule: RuleId, range: Range<usize>, repl: &str| {
@@ -707,10 +739,14 @@ fn replay_rejects_all_invalid_ledgers() {
 
 #[test]
 fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
-    let profile = Profile::builder()
-        .repair(RuleId::CR_V1.as_rule())
-        .build()
-        .unwrap();
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::CR_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
     let resolved = profile.resolved_policy().unwrap();
 
     // 10,000 adjacent \r -> 1 coalesced record
@@ -767,9 +803,11 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
 
 #[test]
 fn ledger_exhaustion_never_returns_pass() {
-    let profile = Profile::field(
-        FieldId::PROSE_V1.as_str(),
-        PackSet::new([PackId::LATIN_V1]).unwrap(),
+    let profile = Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::packs(PackSet::new([PackId::LATIN_V1]).unwrap()),
+        Limits::empty(),
+        IngressConfig::default(),
     )
     .unwrap();
     let input = "a\u{00A0}\u{200B}\u{2009}\r";
@@ -777,26 +815,26 @@ fn ledger_exhaustion_never_returns_pass() {
     // Sweep work budgets from 0 upwards and ensure every non-Pass fails closed.
     let mut saw_incomplete = false;
     let mut saw_pass = false;
+    let opts = ReportOptions::new().edit_map(true);
     for work in 0..500 {
         let budget = Budget::new()
             .with_input_bytes(1024)
             .with_work(work)
             .with_findings(16)
             .with_output_bytes(1024);
-        match profile.evaluate_with_ledger(input, budget).unwrap() {
-            ProvenanceOutcome::Incomplete(Resource::Work) => {
+        match profile
+            .evaluate_with_options(input, budget, &opts)
+            .into_outcome()
+        {
+            Outcome::Incomplete(Exhaustion::Work) => {
                 saw_incomplete = true;
             }
-            ProvenanceOutcome::Pass {
-                decoded,
-                output,
-                ledger,
-                ..
-            } => {
+            Outcome::Pass(acc) => {
                 saw_pass = true;
-                assert_eq!(output, "a\n");
+                assert_eq!(acc.as_str(), "a\n");
                 assert_eq!(
-                    ledger.replay(&decoded, &profile.resolved_policy().unwrap()),
+                    acc.ledger()
+                        .replay(input, &profile.resolved_policy().unwrap()),
                     Ok("a\n".to_owned())
                 );
                 break;

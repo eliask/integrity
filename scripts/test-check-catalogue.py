@@ -113,6 +113,52 @@ fn later() {
                 catalogue.render_row({**row, "reproducer": invalid}, {}, None)
         self.assertIn(link, catalogue.render_row({**row, "reproducer": link}, {}, None))
 
+    def test_result_returning_rust_tests_and_versioned_rule_ids_are_recognized(self):
+        source = catalogue.ROOT / "text-policy/tests/properties.rs"
+        fixture = r'''
+#[test]
+fn commented_only() -> TestResult {
+    // RuleId::PRIVATE_USE_V1
+    /* outer /* nested */ PolicyMatcher::Repertoire */
+    Ok(())
+}
+#[test]
+fn with_result() -> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(rule, RuleId::PRIVATE_USE_V1);
+    Ok(())
+}
+#[test]
+fn with_multiline_result()
+-> Result<(), Box<dyn std::error::Error>> {
+    assert_eq!(matcher, PolicyMatcher::Repertoire);
+    Ok(())
+}
+'''
+        with patch.object(Path, "read_text", return_value=fixture):
+            tests = catalogue.rust_tests.__wrapped__(source)
+        self.assertFalse(catalogue.has_expectation("rule", "private-use@1", tests["commented_only"][0][1]))
+        self.assertFalse(catalogue.has_expectation("rule", "repertoire@1", tests["commented_only"][0][1]))
+        self.assertTrue(catalogue.has_expectation("rule", "private-use@1", tests["with_result"][0][1]))
+        self.assertTrue(catalogue.has_expectation("rule", "repertoire@1", tests["with_multiline_result"][0][1]))
+        for unknown in ["private-use@99", "repertoire@99", "nonexistent@1"]:
+            with self.assertRaisesRegex(ValueError, "invalid test expectation"):
+                catalogue.has_expectation("rule", unknown, tests["with_result"][0][1])
+
+        broken_ids = '''
+impl RuleId {
+    pub const PRIVATE_USE_V1: Self = Self(RuleIdInner::PrivateUseV1);
+    pub const UNASSIGNED_V1: Self = Self(RuleIdInner::UnassignedV1);
+    pub const ALL: &'static [Self] = &[Self::PRIVATE_USE_V1, Self::UNASSIGNED_V1];
+    pub const fn descriptor(&self) -> &'static RuleDescriptor {
+        match self.0 {
+            RuleIdInner::PrivateUseV1 => &RuleDescriptor { id: "private-use@1", matcher_priority: 8, repair_priority: None, impact: None },
+        }
+    }
+}
+'''
+        with self.assertRaisesRegex(ValueError, "do not match|missing RuleDescriptor"):
+            catalogue.parse_rule_id_constants(broken_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

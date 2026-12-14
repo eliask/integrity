@@ -1,18 +1,20 @@
-#![allow(clippy::unwrap_used)]
+#![forbid(unsafe_code)]
+#![allow(clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeSet;
 
-use text_policy::{Budget, PackId, PackSet, Profile, ProfileResult, SourceText, Verdict};
+use text_policy::{
+    Attribution, Budget, DecidingRefusal, FieldId, IngressConfig, Limits, Outcome, PackId, PackSet,
+    Profile, Repertoire, ReportOptions, SectionState,
+};
 use unicode_normalization::UnicodeNormalization;
 
-// Match the inspector's default findings cap. Budget exhaustion is covered in
-// conformance.rs and work_budgets.rs.
 const BUDGET: Budget = Budget::new()
     .with_input_bytes(4096)
     .with_work(1_048_576)
     .with_findings(100)
     .with_output_bytes(4096);
-const IDS: [&str; 2] = ["prose@1", "label@1"];
+const FIELDS: [FieldId; 2] = [FieldId::PROSE_V1, FieldId::LABEL_V1];
 const PACKS: [PackId; 4] = [
     PackId::LATIN_V1,
     PackId::GREEK_LIMITED_V1,
@@ -22,8 +24,6 @@ const PACKS: [PackId; 4] = [
 const PACK_COMBINATIONS: usize = 1 << PACKS.len();
 
 fn inputs() -> BTreeSet<String> {
-    // Field-profile cases from field_profiles.rs, including its NFC and NFD
-    // orthography samples and the inputs it builds from separators and scalars.
     let orthographies = [
         "Καλημέρα σας, πώς είστε;",
         "Всё хорошо, ещё увидимся.",
@@ -151,8 +151,6 @@ fn inputs() -> BTreeSet<String> {
         inputs.insert(format!("a{ch}b"));
     }
 
-    // Pair each fragment with every other fragment, both on its own and
-    // inside a word. This exercises boundaries without a random seed or OS data.
     let fragments = [
         "",
         "a",
@@ -218,7 +216,7 @@ fn inputs() -> BTreeSet<String> {
     inputs
 }
 
-fn configurations(id: &str) -> Vec<Profile> {
+fn configurations(field: FieldId) -> Vec<Profile> {
     (1..PACK_COMBINATIONS)
         .map(|mask| {
             let packs = PackSet::new(
@@ -229,36 +227,60 @@ fn configurations(id: &str) -> Vec<Profile> {
                     .map(|(_, pack)| pack),
             )
             .unwrap();
-            Profile::field(id, packs).unwrap()
+            Profile::from_field(
+                field,
+                Repertoire::packs(packs),
+                Limits::empty(),
+                IngressConfig::default(),
+            )
+            .unwrap()
         })
         .collect()
 }
 
-fn apply<'a>(profile: &Profile, input: &'a str, findings: usize) -> ProfileResult<'a> {
-    let result = profile
-        .apply(input, BUDGET.with_findings(findings))
-        .unwrap();
-    assert!(
-        matches!(result.verdict, Verdict::Pass | Verdict::Refuse(_)) && result.findings_complete(),
-        "{profile:?} on {input:?} with findings cap {findings}: {:?}",
-        result.verdict,
-    );
-    result
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Decision {
+    Pass,
+    Refuse(DecidingRefusal),
+}
+
+fn evaluate_decision(
+    profile: &Profile,
+    input: &str,
+    findings: usize,
+) -> (Decision, Option<String>) {
+    let opts = ReportOptions::new().findings(findings);
+    let ev = profile.evaluate_with_options(input, BUDGET, &opts);
+    if findings > 0 {
+        assert!(
+            matches!(
+                ev.report().findings_state(),
+                SectionState::Complete | SectionState::Omitted
+            ),
+            "{profile:?} on {input:?} findings_state={:?}",
+            ev.report().findings_state()
+        );
+    }
+    match ev.outcome() {
+        Outcome::Pass(acc) => (Decision::Pass, Some(acc.as_str().to_owned())),
+        Outcome::Refuse(refused) => (Decision::Refuse(*refused.deciding_refusal()), None),
+        Outcome::Incomplete(ex) => panic!("{profile:?} on {input:?} incomplete: {ex}"),
+    }
 }
 
 #[test]
 fn adding_a_pack_preserves_a_pass() {
     let inputs = inputs();
     let mut passing_additions = 0;
-    for id in IDS {
-        let profiles = configurations(id);
+    for field in FIELDS {
+        let profiles = configurations(field);
         for input in &inputs {
-            let verdicts: Vec<_> = profiles
+            let decisions: Vec<_> = profiles
                 .iter()
-                .map(|profile| apply(profile, input, BUDGET.findings()).verdict)
+                .map(|profile| evaluate_decision(profile, input, BUDGET.findings()).0)
                 .collect();
-            for (index, (profile, verdict)) in profiles.iter().zip(&verdicts).enumerate() {
-                if *verdict != Verdict::Pass {
+            for (index, (profile, decision)) in profiles.iter().zip(&decisions).enumerate() {
+                if *decision != Decision::Pass {
                     continue;
                 }
                 let mask = index + 1;
@@ -268,9 +290,9 @@ fn adding_a_pack_preserves_a_pass() {
                     }
                     let expanded = mask | (1 << bit);
                     assert_eq!(
-                        verdicts.get(expanded - 1),
-                        Some(&Verdict::Pass),
-                        "{id} {:?} on {input:?} after adding {}",
+                        decisions.get(expanded - 1),
+                        Some(&Decision::Pass),
+                        "{field} {:?} on {input:?} after adding {}",
                         profile.packs().collect::<Vec<_>>(),
                         pack.as_str(),
                     );
@@ -290,27 +312,24 @@ fn adding_a_pack_preserves_a_pass() {
 fn accepted_output_passes_unchanged_on_reapplication() {
     let inputs = inputs();
     let mut accepted = 0;
-    for id in IDS {
-        for profile in configurations(id) {
+    let opts = ReportOptions::new().findings(BUDGET.findings());
+    for field in FIELDS {
+        for profile in configurations(field) {
             for input in &inputs {
-                let result = apply(&profile, input, BUDGET.findings());
-                if result.verdict == Verdict::Pass {
-                    let output = result.output.as_deref().unwrap();
-                    let again = apply(&profile, output, BUDGET.findings());
-                    assert_eq!(
-                        again.verdict,
-                        Verdict::Pass,
-                        "{profile:?}: {input:?} -> {output:?}"
-                    );
-                    assert_eq!(
-                        again.output.as_deref(),
-                        Some(output),
-                        "{profile:?}: {input:?}"
-                    );
+                let ev = profile.evaluate_with_options(input.as_str(), BUDGET, &opts);
+                if let Some(acc) = ev.accepted() {
+                    let output = acc.as_str();
+                    let again = profile.evaluate_with_options(output, BUDGET, &opts);
                     assert!(
-                        again.repairs.is_empty(),
+                        again.accepted().is_some(),
+                        "{profile:?}: {input:?} -> {output:?} failed on reapplication"
+                    );
+                    let again_acc = again.accepted().unwrap();
+                    assert_eq!(again_acc.as_str(), output, "{profile:?}: {input:?}");
+                    assert!(
+                        again_acc.ledger().is_empty(),
                         "{profile:?}: {input:?} -> {output:?} repaired again: {:?}",
-                        again.repairs
+                        again_acc.ledger()
                     );
                     accepted += 1;
                 }
@@ -323,14 +342,14 @@ fn accepted_output_passes_unchanged_on_reapplication() {
 #[test]
 fn retained_findings_cap_preserves_the_verdict() {
     let inputs = inputs();
-    for id in IDS {
-        for profile in configurations(id) {
+    for field in FIELDS {
+        for profile in configurations(field) {
             for input in &inputs {
-                let full = apply(&profile, input, BUDGET.findings());
+                let full = evaluate_decision(&profile, input, BUDGET.findings()).0;
                 for cap in [0, 1] {
-                    let limited = apply(&profile, input, cap);
+                    let limited = evaluate_decision(&profile, input, cap).0;
                     assert_eq!(
-                        limited.verdict, full.verdict,
+                        limited, full,
                         "{profile:?} on {input:?} with findings cap {cap}"
                     );
                 }
@@ -343,17 +362,37 @@ fn retained_findings_cap_preserves_the_verdict() {
 fn repair_ranges_slice_the_original_input() {
     let inputs = inputs();
     let mut repairs = 0;
-    for id in IDS {
-        for profile in configurations(id) {
+    let opts = ReportOptions::new();
+    for field in FIELDS {
+        for profile in configurations(field) {
             for input in &inputs {
-                let result = apply(&profile, input, BUDGET.findings());
-                for repair in result.repairs {
-                    assert_eq!(repair.text, SourceText::Input, "{profile:?}: {input:?}");
-                    assert!(
-                        input.get(repair.source.clone()).is_some(),
-                        "{profile:?} reported {repair:?} on {input:?}"
-                    );
-                    repairs += 1;
+                let ev = profile.evaluate_with_options(input.as_str(), BUDGET, &opts);
+                if let Some(acc) = ev.accepted() {
+                    for record in acc.ledger().records() {
+                        match record.attribution() {
+                            Attribution::Exact(sp) | Attribution::Covering(sp) => {
+                                let start = usize::try_from(sp.start()).unwrap();
+                                let end = usize::try_from(sp.end()).unwrap();
+                                assert!(
+                                    input.get(start..end).is_some(),
+                                    "{profile:?} reported {record:?} on {input:?}"
+                                );
+                            }
+                            Attribution::Disjoint(set) => {
+                                for sp in set.spans() {
+                                    let start = usize::try_from(sp.start()).unwrap();
+                                    let end = usize::try_from(sp.end()).unwrap();
+                                    assert!(
+                                        input.get(start..end).is_some(),
+                                        "{profile:?} reported {record:?} on {input:?}"
+                                    );
+                                }
+                            }
+                            Attribution::Unavailable => {}
+                            other => panic!("unexpected attribution: {other:?}"),
+                        }
+                        repairs += 1;
+                    }
                 }
             }
         }

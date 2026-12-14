@@ -1,10 +1,12 @@
+#![forbid(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
 use std::collections::{BTreeSet, HashSet};
 
 use text_policy::{
-    Action, Budget, BuildError, FieldId, Pack, PackId, PackSet, PolicyMatcher, Profile, Refusal,
-    RepairImpact, Repertoire, Rule, RuleId, UnknownId, Verdict,
+    Budget, BuildError, DecidingTarget, FieldId, Outcome, PackId, PackSet, PolicyBuilder,
+    PolicyMatcher, Profile, RefusalClass, RefusalReason, RepairImpact, Repertoire, RuleAction,
+    RuleEntry, RuleId, UnknownId,
 };
 
 const BUDGET: Budget = Budget::new()
@@ -20,7 +22,6 @@ fn rule_ids_round_trip_and_sort_lexically() {
     assert_eq!(RuleId::from_id("unknown@1"), None);
     assert_eq!(RuleId::from_id(""), None);
     assert_eq!("repertoire@1".parse::<RuleId>(), Err(UnknownId));
-    assert_eq!(RuleId::try_from(Rule::Repertoire), Err(UnknownId));
 
     let mut seen = HashSet::new();
     let mut prev_priority = 0u16;
@@ -29,7 +30,6 @@ fn rule_ids_round_trip_and_sort_lexically() {
         assert_eq!(RuleId::from_id(id.as_str()), Some(id));
         assert_eq!(id.to_string(), id.as_str());
         assert_eq!(id.as_str().parse::<RuleId>(), Ok(id));
-        assert_eq!(RuleId::try_from(Rule::from(id)), Ok(id));
 
         let prio = id.matcher_priority();
         assert!(
@@ -65,7 +65,6 @@ fn pack_and_field_ids_round_trip_and_sort_lexically() {
         assert_eq!(PackId::from_id(id.as_str()), Some(id));
         assert_eq!(id.to_string(), id.as_str());
         assert_eq!(id.as_str().parse::<PackId>(), Ok(id));
-        assert_eq!(PackId::from(Pack::from(id)), id);
     }
     for pair in PackId::ALL.windows(2) {
         assert!(pair[0] < pair[1]);
@@ -216,70 +215,82 @@ fn repertoire_and_builder_reject_conflicts_and_accept_all_rules() {
     assert!(!restricted.is_unrestricted());
     assert_eq!(restricted.pack_set(), Some(&packs));
 
-    let profile = Profile::builder()
+    let resolved = PolicyBuilder::new()
         .repertoire(unrestricted.clone())
         .reject(RuleId::BIDI_CONTROLS_V1)
         .build()
         .unwrap();
-    assert!(profile.repertoire().is_unrestricted());
-    assert_eq!(profile.packs().count(), 0);
+    assert!(resolved.repertoire().is_unrestricted());
+    let profile = Profile::from_resolved_policy(resolved).unwrap();
     assert_eq!(
-        profile.apply("こんにちは", BUDGET).unwrap().verdict,
-        Verdict::Pass
+        profile
+            .evaluate("こんにちは", BUDGET)
+            .accepted()
+            .unwrap()
+            .as_str(),
+        "こんにちは"
     );
+    let ev_bidi = profile.evaluate("a\u{202E}b", BUDGET);
     assert!(matches!(
-        profile.apply("a\u{202E}b", BUDGET).unwrap().verdict,
-        Verdict::Refuse(Refusal::Rule {
-            rule: Rule::BidiControls,
-            ..
-        })
+        ev_bidi.outcome(),
+        Outcome::Refuse(refused) if refused.deciding_refusal().class() == RefusalClass::Rule
+            && refused.deciding_refusal().target() == &DecidingTarget::Rule(RuleId::BIDI_CONTROLS_V1)
+            && matches!(
+                refused.reason(),
+                RefusalReason::Rule {
+                    matcher: PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
+                    ..
+                }
+            )
     ));
 
-    let latin_profile = Profile::builder()
+    let latin_resolved = PolicyBuilder::new()
         .repertoire(restricted.clone())
         .build()
         .unwrap();
-    assert_eq!(latin_profile.repertoire(), &restricted);
-    assert_eq!(latin_profile.packs().collect::<Vec<_>>(), ["latin@1"]);
+    assert_eq!(latin_resolved.repertoire(), &restricted);
+    assert_eq!(latin_resolved.repertoire().pack_set().unwrap(), &packs);
+    assert!(latin_resolved.rules().is_empty());
+    let latin_profile = Profile::from_resolved_policy(latin_resolved).unwrap();
     assert_eq!(
-        latin_profile.rules().collect::<Vec<_>>(),
-        [(Rule::Repertoire, Action::Reject)]
+        latin_profile
+            .evaluate("hello", BUDGET)
+            .accepted()
+            .unwrap()
+            .as_str(),
+        "hello"
     );
-    assert_eq!(
-        latin_profile.apply("hello", BUDGET).unwrap().verdict,
-        Verdict::Pass
-    );
+    let ev_rep = latin_profile.evaluate("pаypal", BUDGET);
     assert!(matches!(
-        latin_profile.apply("pаypal", BUDGET).unwrap().verdict,
-        Verdict::Refuse(Refusal::Rule {
-            rule: Rule::Repertoire,
-            ..
-        })
+        ev_rep.outcome(),
+        Outcome::Refuse(refused) if refused.deciding_refusal().class() == RefusalClass::Rule
+            && refused.deciding_refusal().target() == &DecidingTarget::Repertoire
+            && matches!(
+                refused.reason(),
+                RefusalReason::Rule {
+                    matcher: PolicyMatcher::Repertoire,
+                    ..
+                }
+            )
     ));
 
     for conflicting in [
-        Profile::builder()
+        PolicyBuilder::new()
             .repertoire(unrestricted.clone())
             .repertoire(unrestricted.clone()),
-        Profile::builder()
+        PolicyBuilder::new()
             .repertoire(unrestricted.clone())
             .repertoire(restricted.clone()),
-        Profile::builder()
+        PolicyBuilder::new()
             .repertoire(restricted.clone())
             .repertoire(unrestricted.clone()),
-        Profile::builder()
+        PolicyBuilder::new()
             .repertoire(restricted.clone())
             .repertoire(restricted.clone()),
-        Profile::builder()
-            .repertoire(unrestricted.clone())
-            .reject(Rule::Repertoire),
-        Profile::builder()
-            .reject(Rule::Repertoire)
-            .repertoire(unrestricted.clone()),
-        Profile::builder()
+        PolicyBuilder::new()
             .repertoire(unrestricted)
             .allow(PackId::LATIN_V1),
-        Profile::builder()
+        PolicyBuilder::new()
             .allow(PackId::LATIN_V1)
             .repertoire(Repertoire::unrestricted()),
     ] {
@@ -289,10 +300,16 @@ fn repertoire_and_builder_reject_conflicts_and_accept_all_rules() {
         );
     }
 
-    let all_rules = Profile::builder()
+    let all_rules = PolicyBuilder::new()
         .reject(RuleId::ALL)
         .repertoire(restricted)
         .build()
         .unwrap();
-    assert_eq!(all_rules.rules().count(), 20);
+    assert_eq!(all_rules.rules().len(), 19);
+    assert!(
+        all_rules
+            .rules()
+            .iter()
+            .all(|RuleEntry { action, .. }| *action == RuleAction::Reject)
+    );
 }

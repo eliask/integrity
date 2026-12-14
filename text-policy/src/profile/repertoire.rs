@@ -77,6 +77,30 @@ impl PackId {
             PackIdInner::CjkLimitedV1 => Pack::CjkLimited,
         }
     }
+
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "pack-latin",
+        feature = "pack-greek",
+        feature = "pack-cyrillic",
+        feature = "pack-cjk"
+    ))]
+    pub(crate) fn contains(self, scalar: char) -> bool {
+        self.as_pack().contains(scalar)
+    }
+
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "pack-latin",
+        feature = "pack-greek",
+        feature = "pack-cyrillic",
+        feature = "pack-cjk"
+    ))]
+    pub(crate) const fn marked_spellings(self) -> &'static [&'static str] {
+        self.as_pack().marked_spellings()
+    }
 }
 
 impl Ord for PackId {
