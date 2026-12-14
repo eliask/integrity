@@ -1,0 +1,3550 @@
+{
+  "schema": 1,
+  "kind": "semantic-conformance",
+  "semantics": "core@1",
+  "edition": "u18.0.0-e18.0-cldr49-r1",
+  "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+  "vectors": [
+    {
+      "id": "ingress-str-nfc",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "e\u0301 @name"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9 @name",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                3
+              ]
+            },
+            "final_span": [
+              0,
+              2
+            ]
+          }
+        ],
+        "edit_map_projections": [
+          {
+            "original": [
+              4,
+              9
+            ],
+            "expected": {
+              "kind": "exact",
+              "span": [
+                3,
+                8
+              ]
+            }
+          },
+          {
+            "original": [
+              0,
+              1
+            ],
+            "expected": {
+              "kind": "ambiguous",
+              "covering": [
+                0,
+                2
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf8-bytes-no-bom",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf8_bytes",
+        "bytes": [
+          101,
+          204,
+          129
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                3
+              ]
+            },
+            "final_span": [
+              0,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf8-bytes-bom-stripped",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf8_bytes",
+        "bytes": [
+          239,
+          187,
+          191,
+          101,
+          204,
+          129,
+          32,
+          64,
+          110,
+          97,
+          109,
+          101
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9 @name",
+        "consumed_signature": [
+          0,
+          3
+        ],
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                3,
+                6
+              ]
+            },
+            "final_span": [
+              0,
+              2
+            ]
+          }
+        ],
+        "edit_map_projections": [
+          {
+            "original": [
+              7,
+              12
+            ],
+            "expected": {
+              "kind": "exact",
+              "span": [
+                3,
+                8
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf8-bytes-bom-preserved-as-text",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "paste-debris@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf8_bytes",
+        "bytes": [
+          239,
+          187,
+          191,
+          97
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "paste-debris@1",
+            "impact": "layout",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                3
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf16-units-bom-preserved-as-text",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf16_units",
+        "units": [
+          65279,
+          101,
+          769
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\ufeff\u00e9",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-16-native",
+          "offset_unit": "utf16-units"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              3,
+              6
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                1,
+                3
+              ]
+            },
+            "final_span": [
+              3,
+              5
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf16-units-nfc",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf16_units",
+        "units": [
+          101,
+          769
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-16-native",
+          "offset_unit": "utf16-units"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                2
+              ]
+            },
+            "final_span": [
+              0,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf16le-bytes-bom-stripped",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf16le_bytes",
+        "bytes": [
+          255,
+          254,
+          101,
+          0,
+          1,
+          3
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9",
+        "consumed_signature": [
+          0,
+          2
+        ],
+        "source": {
+          "encoding": "utf-16le",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                2,
+                6
+              ]
+            },
+            "final_span": [
+              0,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf16le-bytes-no-bom",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf16le_bytes",
+        "bytes": [
+          101,
+          0,
+          1,
+          3
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-16le",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                4
+              ]
+            },
+            "final_span": [
+              0,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf16be-bytes-no-bom",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf16be_bytes",
+        "bytes": [
+          0,
+          101,
+          3,
+          1,
+          0,
+          32,
+          0,
+          64,
+          0,
+          110,
+          0,
+          97,
+          0,
+          109,
+          0,
+          101
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9 @name",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-16be",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                4
+              ]
+            },
+            "final_span": [
+              0,
+              2
+            ]
+          }
+        ],
+        "edit_map_projections": [
+          {
+            "original": [
+              6,
+              16
+            ],
+            "expected": {
+              "kind": "exact",
+              "span": [
+                3,
+                8
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ingress-utf16be-bytes-bom-stripped",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf16be_bytes",
+        "bytes": [
+          254,
+          255,
+          0,
+          101,
+          3,
+          1
+        ]
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9",
+        "consumed_signature": [
+          0,
+          2
+        ],
+        "source": {
+          "encoding": "utf-16be",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                2,
+                6
+              ]
+            },
+            "final_span": [
+              0,
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "enc-utf8-invalid-byte",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "utf8_bytes",
+        "bytes": [
+          97,
+          255,
+          98
+        ]
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "invalid_encoding"
+        },
+        "encoding_error_kind": "invalid_utf8",
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            1,
+            2
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "enc-utf8-maximal-subpart-before-rule-and-limit",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          }
+        ],
+        "limits": {
+          "bytes": {
+            "max": 0
+          }
+        }
+      },
+      "input": {
+        "kind": "utf8_bytes",
+        "bytes": [
+          3,
+          226,
+          130
+        ]
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "invalid_encoding"
+        },
+        "encoding_error_kind": "invalid_utf8",
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            1,
+            3
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "enc-utf16-units-lone-low-surrogate",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": []
+      },
+      "input": {
+        "kind": "utf16_units",
+        "units": [
+          97,
+          56320
+        ]
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "invalid_encoding"
+        },
+        "encoding_error_kind": "unpaired_low_surrogate",
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            1,
+            2
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-16-native",
+          "offset_unit": "utf16-units"
+        }
+      }
+    },
+    {
+      "id": "enc-utf16-units-lone-high-surrogate",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": []
+      },
+      "input": {
+        "kind": "utf16_units",
+        "units": [
+          55296,
+          97
+        ]
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "invalid_encoding"
+        },
+        "encoding_error_kind": "unpaired_high_surrogate",
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            0,
+            1
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-16-native",
+          "offset_unit": "utf16-units"
+        }
+      }
+    },
+    {
+      "id": "enc-utf16le-odd-trailing-byte-bom",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": []
+      },
+      "input": {
+        "kind": "utf16le_bytes",
+        "bytes": [
+          255,
+          254,
+          97,
+          0,
+          98
+        ]
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "invalid_encoding"
+        },
+        "encoding_error_kind": "odd_utf16_byte_length",
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            4,
+            5
+          ]
+        },
+        "consumed_signature": [
+          0,
+          2
+        ],
+        "source": {
+          "encoding": "utf-16le",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "enc-utf16be-unpaired-high-surrogate-bom",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "strip-encoded-signature"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": []
+      },
+      "input": {
+        "kind": "utf16be_bytes",
+        "bytes": [
+          254,
+          255,
+          216,
+          0,
+          220
+        ]
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "invalid_encoding"
+        },
+        "encoding_error_kind": "unpaired_high_surrogate",
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            2,
+            4
+          ]
+        },
+        "consumed_signature": [
+          0,
+          2
+        ],
+        "source": {
+          "encoding": "utf-16be",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "enc-utf16be-odd-trailing-byte-no-bom",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": []
+      },
+      "input": {
+        "kind": "utf16be_bytes",
+        "bytes": [
+          0,
+          97,
+          98
+        ]
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "invalid_encoding"
+        },
+        "encoding_error_kind": "odd_utf16_byte_length",
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            2,
+            3
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-16be",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "ledger-1-prose-zwsp-cr-space-lf",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\u200b\r \n"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a\n\n",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "cr@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              4,
+              5
+            ],
+            "replacement": "\n",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                4,
+                5
+              ]
+            },
+            "final_span": [
+              1,
+              2
+            ]
+          },
+          {
+            "rule": "paste-debris@1",
+            "impact": "layout",
+            "pass_input_range": [
+              1,
+              4
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                1,
+                4
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "line-end-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              2,
+              3
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                5,
+                6
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-2-label-tab-nbsp-hyphen-nfd-space-crlf",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "label@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "\t\u00a0a\u2010e\u0301 \r\n"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a-\u00e9",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "cr@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              11,
+              13
+            ],
+            "replacement": "\n",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                11,
+                13
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              1,
+              3
+            ],
+            "replacement": " ",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                1,
+                3
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "hyphen-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              3,
+              6
+            ],
+            "replacement": "-",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                4,
+                7
+              ]
+            },
+            "final_span": [
+              1,
+              2
+            ]
+          },
+          {
+            "rule": "outer-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              0,
+              2
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                3
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "outer-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              7,
+              9
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                10,
+                13
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              2,
+              5
+            ],
+            "replacement": "\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                7,
+                10
+              ]
+            },
+            "final_span": [
+              2,
+              4
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-3-prose-nbsp-zwsp-thinsp-cr",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\u00a0\u200b\u2009\r"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a\n",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "cr@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              9,
+              10
+            ],
+            "replacement": "\n",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                9,
+                10
+              ]
+            },
+            "final_span": [
+              1,
+              2
+            ]
+          },
+          {
+            "rule": "paste-debris@1",
+            "impact": "layout",
+            "pass_input_range": [
+              3,
+              6
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                3,
+                6
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              1,
+              6
+            ],
+            "replacement": "  ",
+            "attribution": {
+              "kind": "disjoint",
+              "spans": [
+                [
+                  1,
+                  3
+                ],
+                [
+                  6,
+                  9
+                ]
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "line-end-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              1,
+              3
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "disjoint",
+              "spans": [
+                [
+                  1,
+                  3
+                ],
+                [
+                  6,
+                  9
+                ]
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-4-label-cr-zwsp-sp-tab-a-nbsp",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "label@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "\r\u200b \ta\u00a0"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "cr@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              1
+            ],
+            "replacement": "\n",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                1
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "paste-debris@1",
+            "impact": "layout",
+            "pass_input_range": [
+              1,
+              4
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                1,
+                4
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              4,
+              6
+            ],
+            "replacement": " ",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                7,
+                9
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "outer-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              0,
+              3
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "disjoint",
+              "spans": [
+                [
+                  0,
+                  1
+                ],
+                [
+                  4,
+                  6
+                ]
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "outer-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              4,
+              5
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                7,
+                9
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-5-prose-two-lines-nbsp-narrownbsp",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\u00a0\r \u202f\r\n"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "a\n\n",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "cr@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              3,
+              4
+            ],
+            "replacement": "\n",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                3,
+                4
+              ]
+            },
+            "final_span": [
+              1,
+              2
+            ]
+          },
+          {
+            "rule": "cr@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              8,
+              10
+            ],
+            "replacement": "\n",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                8,
+                10
+              ]
+            },
+            "final_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              1,
+              3
+            ],
+            "replacement": " ",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                1,
+                3
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              5,
+              8
+            ],
+            "replacement": " ",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                5,
+                8
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "line-end-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              1,
+              2
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                1,
+                3
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "line-end-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              3,
+              5
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                4,
+                8
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-6-space-variants-and-outer-all-ws",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "outer-whitespace@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          },
+          {
+            "id": "space-variants@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u00a0\u2009"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              0,
+              5
+            ],
+            "replacement": "  ",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                5
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "outer-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              0,
+              2
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                5
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-7-nfc-reorder-common-edges",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "q\u0315\u0300\u0345"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "q\u0300\u0315\u0345",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              7
+            ],
+            "replacement": "q\u0300\u0315\u0345",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                7
+              ]
+            },
+            "final_span": [
+              0,
+              7
+            ]
+          }
+        ],
+        "output_attributions": [
+          {
+            "output": [
+              1,
+              3
+            ],
+            "expected": {
+              "kind": "covering",
+              "span": [
+                1,
+                5
+              ]
+            }
+          },
+          {
+            "output": [
+              5,
+              7
+            ],
+            "expected": {
+              "kind": "exact",
+              "span": [
+                5,
+                7
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-8-prose-adjacent-nfc-segments",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "e\u0301e\u0301"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u00e9\u00e9",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              6
+            ],
+            "replacement": "\u00e9\u00e9",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                6
+              ]
+            },
+            "final_span": [
+              0,
+              4
+            ]
+          }
+        ],
+        "output_attributions": [
+          {
+            "output": [
+              0,
+              2
+            ],
+            "expected": {
+              "kind": "exact",
+              "span": [
+                0,
+                3
+              ]
+            }
+          },
+          {
+            "output": [
+              2,
+              4
+            ],
+            "expected": {
+              "kind": "exact",
+              "span": [
+                3,
+                6
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ledger-overlapping-nfc-common-prefix",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          },
+          {
+            "id": "space-variants@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u00a0\u0315\u0300"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": " \u0300\u0315",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              0,
+              2
+            ],
+            "replacement": " ",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                2
+              ]
+            },
+            "final_span": [
+              0,
+              1
+            ]
+          },
+          {
+            "rule": "non-nfc@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              0,
+              5
+            ],
+            "replacement": " \u0300\u0315",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                6
+              ]
+            },
+            "final_span": [
+              0,
+              5
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tiebreak-rule-priority-over-position",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "bidi-controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u0003a\u202e"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "bidi-controls@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            2,
+            5
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-tag-payloads-over-bidi",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "bidi-controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "tag-payloads@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u202ea\udb40\udc61"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "tag-payloads@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            4,
+            8
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-emoji-over-bidi",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "bidi-controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "emoji@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u202ea\ud83d\ude00"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "emoji@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            4,
+            8
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-crlf-line-breaks",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "controls-except-tab-lf@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "line-breaks@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\ta\r\n"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "line-breaks@1"
+        },
+        "match_kind": "crlf",
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            2,
+            4
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-repertoire-before-earlier-mixed-script",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1",
+            "greek-limited@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\u03b1b \u0430"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "repertoire"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            5,
+            7
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "diagnostic_candidate": "a\u03b1b \u0430"
+      }
+    },
+    {
+      "id": "tiebreak-mixed-script-when-repertoire-satisfied",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1",
+            "cyrillic-limited@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "p\u0430ypal"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "mixed-script-words@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            0,
+            7
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-candidate-repertoire-before-nfc",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u212a"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "repertoire"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            0,
+            3
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "diagnostic_candidate": "\u212a"
+      }
+    },
+    {
+      "id": "tiebreak-output-guard-after-nfc",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "invisibles@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u0915\u0301\u094d\u200d"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "invisibles@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            8,
+            11
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-candidate-guard-before-nfc",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "invisibles@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u0915\u094d\u0334\u200d"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "invisibles@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            8,
+            11
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-repair-conflict-before-rule",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "bidi-controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "paste-debris@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u202ea\u200b\u0301"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "repair_conflict",
+          "cause": "changes_grapheme_segmentation",
+          "rule": "paste-debris@1"
+        },
+        "attribution": {
+          "kind": "disjoint",
+          "spans": [
+            [
+              3,
+              4
+            ],
+            [
+              7,
+              9
+            ]
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-line-end-mark-conflict",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a \u0301"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "repair_conflict",
+          "cause": "changes_grapheme_segmentation",
+          "rule": "line-end-whitespace@1"
+        },
+        "attribution": {
+          "kind": "disjoint",
+          "spans": [
+            [
+              0,
+              1
+            ],
+            [
+              2,
+              4
+            ]
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-rule-before-limit",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "bidi-controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          }
+        ],
+        "limits": {
+          "bytes": {
+            "max": 0
+          }
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\u202e"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "bidi-controls@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            1,
+            4
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-multi-limit-repaired-scalars-before-utf16",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ],
+        "limits": {
+          "scalars": {
+            "max": 2
+          },
+          "utf16": {
+            "max": 0
+          }
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "ab\r"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "max_limit_exceeded",
+          "limit": {
+            "unit": "scalars",
+            "bound": 2
+          }
+        },
+        "over_by": 1,
+        "fit_boundary": {
+          "kind": "fits_through",
+          "offset": 2
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            0,
+            3
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-multi-limit-bytes-first",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [],
+        "limits": {
+          "bytes": {
+            "max": 3
+          },
+          "scalars": {
+            "max": 2
+          },
+          "utf16": {
+            "max": 2
+          },
+          "graphemes": {
+            "max": 1
+          }
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "e\u0301a"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "max_limit_exceeded",
+          "limit": {
+            "unit": "bytes",
+            "bound": 3
+          }
+        },
+        "over_by": 1,
+        "fit_boundary": {
+          "kind": "fits_through",
+          "offset": 3
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            0,
+            4
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-multi-limit-maxima-before-minima",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [],
+        "limits": {
+          "bytes": {
+            "min": 2
+          },
+          "graphemes": {
+            "max": 0
+          }
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "max_limit_exceeded",
+          "limit": {
+            "unit": "graphemes",
+            "bound": 0
+          }
+        },
+        "over_by": 1,
+        "fit_boundary": {
+          "kind": "no_fit"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            0,
+            1
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "tiebreak-multi-limit-minima-unit-order",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [],
+        "limits": {
+          "scalars": {
+            "min": 2
+          },
+          "graphemes": {
+            "min": 2
+          }
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "min_limit_not_met",
+          "limit": {
+            "unit": "scalars",
+            "bound": 2
+          }
+        },
+        "actual": 1,
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            0,
+            1
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "limit-max-nofit-multibyte",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [],
+        "limits": {
+          "bytes": {
+            "max": 2
+          }
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "\ud83d\ude00"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "max_limit_exceeded",
+          "limit": {
+            "unit": "bytes",
+            "bound": 2
+          }
+        },
+        "over_by": 2,
+        "fit_boundary": {
+          "kind": "no_fit"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            0,
+            4
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "limit-min-repaired-disjoint-attribution",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "paste-debris@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ],
+        "limits": {
+          "bytes": {
+            "min": 4
+          }
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\u200bb"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "min_limit_not_met",
+          "limit": {
+            "unit": "bytes",
+            "bound": 4
+          }
+        },
+        "actual": 2,
+        "attribution": {
+          "kind": "disjoint",
+          "spans": [
+            [
+              0,
+              1
+            ],
+            [
+              4,
+              5
+            ]
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    }
+  ],
+  "equivalence_pairs": [
+    {
+      "id": "equiv-paste-debris-zwsp-prose",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "a\u200bb"
+      },
+      "second": {
+        "kind": "str",
+        "text": "ab"
+      },
+      "relation": "same"
+    },
+    {
+      "id": "equiv-nfc-label",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "label@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "caf\u00e9"
+      },
+      "second": {
+        "kind": "str",
+        "text": "cafe\u0301"
+      },
+      "relation": "same"
+    },
+    {
+      "id": "equiv-hyphen-variants-prose",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "a\u2011b"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a-b"
+      },
+      "relation": "same"
+    },
+    {
+      "id": "equiv-label-edge-ws-and-space-variants",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "label@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "\t a\u00a0b\r\n"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a b"
+      },
+      "relation": "same"
+    },
+    {
+      "id": "equiv-prose-crlf-vs-lf",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "a\r\nb"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a\nb"
+      },
+      "relation": "same"
+    },
+    {
+      "id": "distinct-prose-crlf-vs-cr-zwsp-lf",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "a\r\nb"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a\r\u200b\nb"
+      },
+      "relation": "different"
+    },
+    {
+      "id": "equiv-prose-cr-zwsp-lf-vs-lf-lf",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "a\r\u200b\nb"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a\n\nb"
+      },
+      "relation": "same"
+    },
+    {
+      "id": "equiv-prose-cr-space-lf-vs-lf-lf",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "a\r \nb"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a\n\nb"
+      },
+      "relation": "same"
+    },
+    {
+      "id": "distinct-prose-cr-space-lf-vs-crlf",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "first": {
+        "kind": "str",
+        "text": "a\r \nb"
+      },
+      "second": {
+        "kind": "str",
+        "text": "a\r\nb"
+      },
+      "relation": "different"
+    }
+  ],
+  "reentry_cases": [
+    {
+      "id": "reentry-non-idempotent-line-end-whitespace",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "line-end-whitespace@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "a \u0301 \n"
+      },
+      "first_pass": {
+        "outcome": "pass",
+        "output": "a \u0301\n",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "line-end-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              4,
+              5
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                4,
+                5
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      },
+      "reentry": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "repair_conflict",
+          "cause": "changes_grapheme_segmentation",
+          "rule": "line-end-whitespace@1"
+        },
+        "attribution": {
+          "kind": "disjoint",
+          "spans": [
+            [
+              0,
+              1
+            ],
+            [
+              2,
+              4
+            ]
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
+      "id": "reentry-idempotent-prose-latin",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\u00a0\r \u202f\r\n"
+      },
+      "first_pass": {
+        "outcome": "pass",
+        "output": "a\n\n",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "cr@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              3,
+              4
+            ],
+            "replacement": "\n",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                3,
+                4
+              ]
+            },
+            "final_span": [
+              1,
+              2
+            ]
+          },
+          {
+            "rule": "cr@1",
+            "impact": "spelling",
+            "pass_input_range": [
+              8,
+              10
+            ],
+            "replacement": "\n",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                8,
+                10
+              ]
+            },
+            "final_span": [
+              2,
+              3
+            ]
+          },
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              1,
+              3
+            ],
+            "replacement": " ",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                1,
+                3
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "space-variants@1",
+            "impact": "layout",
+            "pass_input_range": [
+              5,
+              8
+            ],
+            "replacement": " ",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                5,
+                8
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "line-end-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              1,
+              2
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                1,
+                3
+              ]
+            },
+            "final_span": null
+          },
+          {
+            "rule": "line-end-whitespace@1",
+            "impact": "discarded-whitespace",
+            "pass_input_range": [
+              3,
+              5
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                4,
+                8
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      },
+      "reentry": {
+        "outcome": "pass",
+        "output": "a\n\n",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,709 @@
+{
+  "schema": 1,
+  "kind": "accounting-conformance",
+  "accounting_edition": "text-policy-accounting-v1",
+  "semantics": "core@1",
+  "edition": "u18.0.0-e18.0-cldr49-r1",
+  "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+  "vectors": [
+    {
+      "id": "work-exhaust-pass-boundary",
+      "kind": "work_boundary",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "packs",
+          "packs": [
+            "latin@1"
+          ]
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\u00a0\u200b\u2009\r"
+      },
+      "steps": [
+        {
+          "budget": {
+            "input_bytes": 1024,
+            "output_bytes": 1024,
+            "working_storage_bytes": null,
+            "work": 162,
+            "optional_work": null,
+            "optional_storage_bytes": null
+          },
+          "expected": {
+            "outcome": "incomplete",
+            "exhaustion": "work"
+          }
+        },
+        {
+          "budget": {
+            "input_bytes": 1024,
+            "output_bytes": 1024,
+            "working_storage_bytes": null,
+            "work": 163,
+            "optional_work": null,
+            "optional_storage_bytes": null
+          },
+          "expected": {
+            "outcome": "pass",
+            "output": "a\n",
+            "ledger_len": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "work-exhaust-refuse-evidence-refinement",
+      "kind": "work_boundary",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ],
+        "limits": {
+          "scalars": {
+            "max": 2
+          },
+          "utf16": {
+            "max": 0
+          }
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "ab\rc"
+      },
+      "steps": [
+        {
+          "budget": {
+            "input_bytes": 64,
+            "output_bytes": 64,
+            "working_storage_bytes": null,
+            "work": 19,
+            "optional_work": null,
+            "optional_storage_bytes": null
+          },
+          "expected": {
+            "outcome": "incomplete",
+            "exhaustion": "work"
+          }
+        },
+        {
+          "budget": {
+            "input_bytes": 64,
+            "output_bytes": 64,
+            "working_storage_bytes": null,
+            "work": 20,
+            "optional_work": null,
+            "optional_storage_bytes": null
+          },
+          "expected": {
+            "outcome": "refuse",
+            "deciding_refusal": {
+              "class": "max_limit_exceeded",
+              "limit": {
+                "unit": "scalars",
+                "bound": 2
+              }
+            },
+            "over_by": 1,
+            "fit_boundary": {
+              "kind": "unavailable"
+            },
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                4
+              ]
+            }
+          }
+        },
+        {
+          "budget": {
+            "input_bytes": 64,
+            "output_bytes": 64,
+            "working_storage_bytes": null,
+            "work": 21,
+            "optional_work": null,
+            "optional_storage_bytes": null
+          },
+          "expected": {
+            "outcome": "refuse",
+            "deciding_refusal": {
+              "class": "max_limit_exceeded",
+              "limit": {
+                "unit": "scalars",
+                "bound": 2
+              }
+            },
+            "over_by": 2,
+            "fit_boundary": {
+              "kind": "fits_through",
+              "offset": 2
+            },
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                0,
+                4
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "work-monotonicity-sweep-cr-controls-non-nfc",
+      "kind": "work_monotonicity_sweep",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          },
+          {
+            "id": "non-nfc@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\r\u0344"
+      },
+      "budget": {
+        "input_bytes": 64,
+        "output_bytes": 64,
+        "working_storage_bytes": null,
+        "work": 64,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "work_start": 0,
+      "work_end_inclusive": 64,
+      "first_decided_work": 22,
+      "expected_incomplete_exhaustion": "work",
+      "expected_refusal": {
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "controls@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            1,
+            2
+          ]
+        }
+      }
+    },
+    {
+      "id": "optional-reporting-spaces-exhausted",
+      "kind": "inspect_input",
+      "input": {
+        "kind": "repeat_str",
+        "unit": " ",
+        "count": 65536
+      },
+      "budget": {
+        "input_bytes": 65536,
+        "output_bytes": 0,
+        "working_storage_bytes": null,
+        "work": 1,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "report_options": {
+        "counts": false,
+        "findings": 0,
+        "observations": 1,
+        "refused_candidate": false,
+        "edit_map": false
+      },
+      "expected": {
+        "outcome": "complete",
+        "observations_state": {
+          "state": "incomplete",
+          "exhaustion": "work"
+        },
+        "retained_observations": 0,
+        "omitted_observations": 0
+      }
+    },
+    {
+      "id": "optional-reporting-spaces-pooled",
+      "kind": "inspect_input",
+      "input": {
+        "kind": "repeat_str",
+        "unit": " ",
+        "count": 65536
+      },
+      "budget": {
+        "input_bytes": 65536,
+        "output_bytes": 0,
+        "working_storage_bytes": null,
+        "work": 1,
+        "optional_work": 1000000,
+        "optional_storage_bytes": null
+      },
+      "report_options": {
+        "counts": false,
+        "findings": 0,
+        "observations": 1,
+        "refused_candidate": false,
+        "edit_map": false
+      },
+      "expected": {
+        "outcome": "complete",
+        "observations_state": {
+          "state": "complete"
+        },
+        "retained_observations": 1,
+        "omitted_observations": 65535,
+        "first_observation_scalar": " "
+      }
+    },
+    {
+      "id": "working-storage-execution-boundary",
+      "kind": "working_storage_execution",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          },
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          },
+          {
+            "id": "paste-debris@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "a\r\u200be\u0301b"
+      },
+      "exhaust_budget": {
+        "input_bytes": 1024,
+        "output_bytes": 1024,
+        "working_storage_bytes": 2839,
+        "work": 100000,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "pass_budget": {
+        "input_bytes": 1024,
+        "output_bytes": 1024,
+        "working_storage_bytes": 2840,
+        "work": 100000,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "expected_output": "a\n\u00e9b",
+      "expected_reg_live_bytes": 160,
+      "expected_post_eval_live_bytes": 712,
+      "expected_peak_bytes": 2840,
+      "expected_work": 106,
+      "sweep_start_bytes": 64,
+      "sweep_end_inclusive": 2968,
+      "sweep_step": 8
+    },
+    {
+      "id": "mandatory-edit-map-requirement-exhaustion",
+      "kind": "mandatory_edit_map",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          },
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "repeat_str",
+        "unit": "a\r\ne\u0301",
+        "count": 8
+      },
+      "report_options": {
+        "counts": false,
+        "findings": 0,
+        "observations": 0,
+        "refused_candidate": false,
+        "edit_map": false
+      },
+      "optional_only_pass_budget": {
+        "input_bytes": 1024,
+        "output_bytes": 1024,
+        "working_storage_bytes": 8552,
+        "work": 100000,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "exhaust_required_budget": {
+        "input_bytes": 1024,
+        "output_bytes": 1024,
+        "working_storage_bytes": 10823,
+        "work": 100000,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "pass_required_budget": {
+        "input_bytes": 1024,
+        "output_bytes": 1024,
+        "working_storage_bytes": 10824,
+        "work": 100000,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "expected_peak_bytes": 10824,
+      "expected_work": 445
+    },
+    {
+      "id": "two-field-composite-execution-isolation-pass",
+      "kind": "two_field_isolation",
+      "policy_a": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "controls-except-tab-lf@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          },
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "policy_b": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "bidi-controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ],
+        "limits": {
+          "scalars": {
+            "max": 128
+          }
+        }
+      },
+      "input_a": {
+        "kind": "str",
+        "text": "e\u0301\r\ud83d\ude00\u200c\u0301 "
+      },
+      "input_b": {
+        "kind": "str",
+        "text": "ok\rline"
+      },
+      "budget": {
+        "input_bytes": 1024,
+        "output_bytes": 1024,
+        "working_storage_bytes": 2376,
+        "work": 164,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "optional_pools": [
+        {
+          "optional_work": null,
+          "optional_storage_bytes": null
+        },
+        {
+          "optional_work": 10,
+          "optional_storage_bytes": 64
+        },
+        {
+          "optional_work": 10000,
+          "optional_storage_bytes": 16384
+        }
+      ],
+      "expected_b": {
+        "outcome": "pass",
+        "output": "ok\nline",
+        "ledger_len": 1
+      }
+    },
+    {
+      "id": "two-field-composite-execution-isolation-refuse",
+      "kind": "two_field_isolation",
+      "policy_a": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "controls-except-tab-lf@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          },
+          {
+            "id": "non-nfc@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "policy_b": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "bidi-controls@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "cr@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ],
+        "limits": {
+          "scalars": {
+            "max": 128
+          }
+        }
+      },
+      "input_a": {
+        "kind": "str",
+        "text": "e\u0301\r\ud83d\ude00\u200c\u0301 "
+      },
+      "input_b": {
+        "kind": "str",
+        "text": "bad\u202etxt"
+      },
+      "budget": {
+        "input_bytes": 1024,
+        "output_bytes": 1024,
+        "working_storage_bytes": 2376,
+        "work": 142,
+        "optional_work": null,
+        "optional_storage_bytes": null
+      },
+      "optional_pools": [
+        {
+          "optional_work": null,
+          "optional_storage_bytes": null
+        },
+        {
+          "optional_work": 10,
+          "optional_storage_bytes": 64
+        },
+        {
+          "optional_work": 10000,
+          "optional_storage_bytes": 16384
+        }
+      ],
+      "expected_b": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "bidi-controls@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            3,
+            6
+          ]
+        }
+      }
+    }
+  ]
+}
