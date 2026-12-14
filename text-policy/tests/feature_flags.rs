@@ -361,7 +361,7 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     let mut exec = Execution::new(Budget::for_max_input(64));
     let src = exec.register_source(Input::Str("oke\u{0301}")).unwrap();
     let exec_eval = profile
-        .apply_in(src, &mut exec, &ReportOptions::new())
+        .evaluate_in(src, &mut exec, &ReportOptions::new())
         .unwrap();
     let exec_accepted = exec_eval.accepted().unwrap();
     assert_eq!(exec_accepted.as_str(), "oké");
@@ -400,7 +400,7 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
 
     let ctrl_src = exec.register_source(Input::Str("a\x07b")).unwrap();
     let ctrl_eval = profile
-        .apply_in(ctrl_src, &mut exec, &ReportOptions::new())
+        .evaluate_in(ctrl_src, &mut exec, &ReportOptions::new())
         .unwrap();
     let Outcome::Refuse(ctrl_refused) = ctrl_eval.outcome() else {
         panic!("expected Refuse for BEL control");

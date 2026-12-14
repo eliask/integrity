@@ -8,7 +8,7 @@ use crate::canonical::{
     hex_digest,
 };
 use crate::profile::repertoire::check_repertoire_features;
-use crate::{Action, BuildError, FieldId, PackSet, Repertoire, Rule, RuleId, Unit, UnknownId};
+use crate::{BuildError, FieldId, PackSet, Profile, Repertoire, RuleId, Unit, UnknownId};
 
 /// Input decoding mode for policy ingress.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
@@ -172,13 +172,6 @@ impl RuleAction {
             Self::Repair => REPAIR_STAGES,
         }
     }
-
-    pub const fn as_action(&self) -> Action {
-        match self {
-            Self::Reject => Action::Reject,
-            Self::Repair => Action::Repair,
-        }
-    }
 }
 
 impl fmt::Display for RuleAction {
@@ -195,21 +188,6 @@ impl std::str::FromStr for RuleAction {
             "reject" => Ok(Self::Reject),
             "repair" => Ok(Self::Repair),
             _ => Err(UnknownId),
-        }
-    }
-}
-
-impl From<RuleAction> for Action {
-    fn from(action: RuleAction) -> Self {
-        action.as_action()
-    }
-}
-
-impl From<Action> for RuleAction {
-    fn from(action: Action) -> Self {
-        match action {
-            Action::Reject => Self::Reject,
-            Action::Repair => Self::Repair,
         }
     }
 }
@@ -485,17 +463,6 @@ pub(crate) const fn check_rule_feature_for_edition(
     Ok(())
 }
 
-pub(crate) const fn check_rule_enum_feature_for_edition(
-    edition: Edition,
-    rule: Rule,
-) -> Result<(), BuildError> {
-    if let Some(id) = rule.as_rule_id() {
-        check_rule_feature_for_edition(edition, id)
-    } else {
-        Ok(())
-    }
-}
-
 pub(crate) const fn field_accepts_parameters(
     field: FieldId,
     repertoire: &Repertoire,
@@ -680,10 +647,6 @@ impl ResolvedPolicy {
     pub fn policy_digest_hex(&self) -> String {
         hex_digest(&self.policy_digest())
     }
-
-    pub(crate) fn limits_mut(&mut self) -> &mut Limits {
-        &mut self.limits
-    }
 }
 
 /// Order-independent algebraic builder for [`ResolvedPolicy`].
@@ -833,7 +796,7 @@ impl PolicyBuilder {
 
         for &rule in &self.added_repairs {
             if !rule.descriptor().is_repairable() {
-                return Err(BuildError::NoRepair(rule.as_rule()));
+                return Err(BuildError::NoRepair(rule));
             }
         }
         for &rule in &self.added_rejects {
@@ -938,6 +901,12 @@ impl PolicyBuilder {
             rules,
             limits,
         })
+    }
+
+    /// Build and compile this policy into an executable [`Profile`].
+    pub fn compile(self) -> Result<Profile, BuildError> {
+        let resolved = self.build()?;
+        Profile::from_resolved_policy(resolved)
     }
 }
 

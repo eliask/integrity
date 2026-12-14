@@ -190,7 +190,7 @@ fn policy_vectors_match_compact_builder_and_expanded_round_trip() {
 
         let profile = Profile::from_policy_doc(compact_bytes.as_bytes()).unwrap();
         assert_eq!(
-            profile.resolved_policy().unwrap().to_canonical_json(),
+            profile.resolved_policy().to_canonical_json(),
             expected_canonical
         );
     }
@@ -215,7 +215,7 @@ fn policy_vectors_match_compact_builder_and_expanded_round_trip() {
 
     let custom_profile = Profile::from_policy_doc(expected_canonical.as_bytes()).unwrap();
     assert_eq!(custom_profile.field_id(), None);
-    assert_eq!(custom_profile.resolved_policy().unwrap(), from_expanded);
+    assert_eq!(custom_profile.resolved_policy(), &from_expanded);
 }
 
 #[test]

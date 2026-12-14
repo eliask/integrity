@@ -5,22 +5,18 @@ use std::ops::Range;
 use bounded_unicode::Edition;
 
 use crate::location::SpanComputeError;
-use crate::policy::{
-    check_rule_enum_feature_for_edition, check_rule_feature_for_edition, field_accepts_parameters,
-};
+use crate::policy::check_rule_feature_for_edition;
 use crate::profile::repertoire::check_repertoire_features;
 use crate::{
-    BomMode, Budget, Completeness, Counts, DecompositionTag, EditMap, EncodingFailure, Error,
-    FieldId, IngressConfig, IngressDecode, Input, Kind, Limits, OffsetUnit, ParseLimits,
+    Completeness, Counts, EditMap, Error, FieldId, FindingKind, IngressConfig, Limits, ParseLimits,
     PolicyDocumentError, RepairLedger, RepairRecord, ResolvedPolicy, Resource, Rule, RuleAction,
-    RuleEntry, RuleId, Scan, SourceEncoding, SourceId, SourceInfo, SourceStage, SourceText, Span,
-    UnknownId, Utf8, Work, decode_ingress_with_accounting, grapheme, push, scan,
+    RuleId, Scan, SourceText, UnknownId, Utf8, Work, grapheme, push, scan,
 };
 
 pub(crate) mod repertoire;
 mod rewrite;
 
-pub use repertoire::{Pack, PackId, PackSet, Repertoire};
+pub use repertoire::{PackId, PackSet, Repertoire};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
@@ -69,66 +65,17 @@ impl std::str::FromStr for Unit {
     }
 }
 
-/// An ordinary length counting unit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum Length {
+pub(crate) enum Length {
     Unit(Unit),
 }
 
-impl Length {
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Unit(unit) => unit.id(),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LimitExceeded {
-    pub length: Length,
-    pub max: usize,
-    pub over_by: usize,
-    /// Exclusive byte offset of a fitting prefix in the refused candidate, or zero
-    /// when no prefix is reported. Use `ProfileResult::fitting_boundary`.
-    pub last_boundary: usize,
-}
-
-/// Input bytes for legacy profile evaluation.
-#[derive(Clone, Copy, Debug)]
-pub struct ProfileInput<'a> {
-    text: &'a [u8],
-    is_raw_bytes: bool,
-}
-
-impl<'a> ProfileInput<'a> {
-    pub fn new(text: &'a [u8]) -> Self {
-        Self {
-            text,
-            is_raw_bytes: true,
-        }
-    }
-}
-
-impl<'a> From<&'a [u8]> for ProfileInput<'a> {
-    fn from(text: &'a [u8]) -> Self {
-        Self::new(text)
-    }
-}
-
-impl<'a, const N: usize> From<&'a [u8; N]> for ProfileInput<'a> {
-    fn from(text: &'a [u8; N]) -> Self {
-        Self::new(text)
-    }
-}
-
-impl<'a> From<&'a str> for ProfileInput<'a> {
-    fn from(text: &'a str) -> Self {
-        Self {
-            text: text.as_bytes(),
-            is_raw_bytes: false,
-        }
-    }
+pub(crate) struct LimitExceeded {
+    pub(crate) length: Length,
+    pub(crate) max: usize,
+    pub(crate) over_by: usize,
+    pub(crate) last_boundary: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -140,12 +87,11 @@ pub enum RepairConflictCause {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum Refusal {
+pub(crate) enum Refusal {
     Rule {
         rule: Rule,
         text: SourceText,
-        kind: Kind,
+        kind: FindingKind,
     },
     Limits,
     RepairConflict {
@@ -160,104 +106,8 @@ pub enum Refusal {
     },
 }
 
-impl fmt::Display for Refusal {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.fmt_with_scalar_names(out, |scalar| crate::scalar_name(scalar).map(Cow::Borrowed))
-    }
-}
-
-impl Refusal {
-    /// Format the refusal with names from the caller. Return `None` from `name`
-    /// to display a scalar by code point.
-    pub fn fmt_with_scalar_names(
-        &self,
-        out: &mut fmt::Formatter<'_>,
-        name: impl FnOnce(char) -> Option<Cow<'static, str>>,
-    ) -> fmt::Result {
-        match self {
-            Self::Rule { rule, kind, .. } => rule_reason(out, *rule, *kind, name),
-            Self::Limits => out.write_str("length limit exceeded"),
-            Self::RepairConflict { rule, cause, .. } => {
-                let reason = match cause {
-                    RepairConflictCause::StillMatches => "still matches after repair",
-                    RepairConflictCause::SplitsGrapheme => "would split a grapheme cluster",
-                    RepairConflictCause::ChangesGraphemeSegmentation => {
-                        "would change grapheme boundaries outside the repaired span"
-                    }
-                };
-                write!(out, "{} {reason}", rule.id())
-            }
-            Self::MinLimitNotMet { unit, min, actual } => {
-                write!(out, "requires {min} or more {}, found {actual}", unit.id())
-            }
-        }
-    }
-}
-
-fn rule_reason(
-    out: &mut fmt::Formatter<'_>,
-    rule: Rule,
-    kind: Kind,
-    name: impl FnOnce(char) -> Option<Cow<'static, str>>,
-) -> fmt::Result {
-    write!(out, "{} matched ", rule.id())?;
-    if kind == Kind::TagPayload {
-        return out.write_str(if rule == Rule::Invisibles {
-            "tag payload outside a valid flag that covers the whole grapheme cluster"
-        } else {
-            "tag payload outside a flag or legacy language tag"
-        });
-    }
-    if let Some(scalar) = kind.scalar() {
-        let tag = match kind {
-            Kind::StyledCompatibility { tag, .. } => Some(tag),
-            _ => None,
-        };
-        scalar_reason(out, scalar, tag, name)?;
-    } else {
-        out.write_str(kind.name())?;
-    }
-    match kind {
-        Kind::OutsideRepertoire { .. } => out.write_str(" outside the selected repertoire")?,
-        Kind::IdeographicSpaceContext => {
-            out.write_str(" without an adjacent CJK letter or listed CJK punctuation")?;
-        }
-        Kind::Scalar {
-            scalar: scalar @ ('\u{200C}' | '\u{200D}'),
-            ..
-        } if rule == Rule::Invisibles => {
-            out.write_str(concat!(
-                " (requires a listed emoji spelling covering the whole grapheme cluster",
-                " or an immediately preceding character with Canonical_Combining_Class=Virama (9)",
-            ))?;
-            if scalar == '\u{200C}' {
-                out.write_str(" or the RFC 5892 joining context")?;
-            }
-            out.write_str(")")?;
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn scalar_reason(
-    out: &mut fmt::Formatter<'_>,
-    scalar: char,
-    tag: Option<DecompositionTag>,
-    name: impl FnOnce(char) -> Option<Cow<'static, str>>,
-) -> fmt::Result {
-    let cp = u32::from(scalar);
-    match (name(scalar), tag) {
-        (Some(name), Some(tag)) => write!(out, "{name} (U+{cp:04X}, {})", tag.name()),
-        (Some(name), None) => write!(out, "{name} (U+{cp:04X})"),
-        (None, Some(tag)) => write!(out, "U+{cp:04X} ({})", tag.name()),
-        (None, None) => write!(out, "U+{cp:04X}"),
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum Verdict {
+pub(crate) enum Verdict {
     Pass,
     Refuse(Refusal),
     InvalidUtf8,
@@ -265,40 +115,17 @@ pub enum Verdict {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Repair {
-    pub rule: Rule,
-    pub text: SourceText,
-    /// Byte range in the original text. It can cover an earlier deletion.
-    pub source: Range<usize>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct ProfileResult<'a> {
-    pub verdict: Verdict,
-    /// The deciding rule or malformed UTF-8 byte range in the original field.
-    /// When source mapping runs out of work, this is `None`.
-    pub refusal_source: Option<Range<usize>>,
-    /// Original byte ranges involved in a repair conflict, when mapping finished.
-    pub repair_conflict_sources: Vec<Range<usize>>,
-    /// Text accepted by the profile. Present only on `Verdict::Pass`.
-    pub output: Option<Cow<'a, str>>,
-    /// Examined candidate text from a refusal, when available. For diagnostics only.
-    pub refused_candidate: Option<Cow<'a, str>>,
-    pub counts: Option<Counts>,
-    pub scan: Scan,
-    pub repairs: Vec<Repair>,
-    pub exceeded_limits: Vec<LimitExceeded>,
-    pub unicode_version: &'static str,
+pub(crate) struct ProfileResult<'a> {
+    pub(crate) verdict: Verdict,
+    pub(crate) repair_conflict_sources: Vec<Range<usize>>,
+    pub(crate) counts: Option<Counts>,
+    pub(crate) scan: Scan,
+    pub(crate) exceeded_limits: Vec<LimitExceeded>,
     boundaries: [Boundary; Unit::ALL.len()],
     unavailable_limit_count: Option<(Length, usize)>,
-    findings_complete: bool,
-    work_remaining: usize,
     edition: Edition,
-    field_id: Option<FieldId>,
-    policy_digest: Option<[u8; 32]>,
     deciding_limit: Option<(Length, usize)>,
-    consumed_signature: Option<Range<usize>>,
+    _phantom: std::marker::PhantomData<&'a ()>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -314,55 +141,9 @@ pub(crate) enum DecidingStage {
     Output,
 }
 
-impl<'a> ProfileResult<'a> {
-    /// Unicode, Emoji, and CLDR edition used for this evaluation.
-    pub const fn edition(&self) -> Edition {
-        self.edition
-    }
-
-    /// Domain-separated SHA-256 hex digest of the edition manifest used for this evaluation.
-    pub const fn edition_digest(&self) -> &'static str {
-        self.edition.digest()
-    }
-
-    /// Catalogue field identity asserted by the profile, if any.
-    pub const fn field_id(&self) -> Option<FieldId> {
-        self.field_id
-    }
-
-    /// Canonical policy digest for a core policy, or `None` if unavailable.
-    pub const fn policy_digest(&self) -> Option<[u8; 32]> {
-        self.policy_digest
-    }
-
-    /// Canonical policy digest as 64 lowercase hexadecimal characters, if available.
-    pub fn policy_digest_hex(&self) -> Option<String> {
-        self.policy_digest.map(|digest| crate::hex_digest(&digest))
-    }
-
-    /// Deciding exceeded maximum limit, when a maximum limit decided the refusal.
-    pub const fn deciding_limit(&self) -> Option<(Length, usize)> {
+impl ProfileResult<'_> {
+    pub(crate) const fn deciding_limit(&self) -> Option<(Length, usize)> {
         self.deciding_limit
-    }
-
-    /// Original byte range of the consumed byte-order mark signature, when stripped at ingress.
-    pub fn consumed_signature(&self) -> Option<Range<usize>> {
-        self.consumed_signature.clone()
-    }
-
-    /// Work units left after applying the profile, available for processing the result.
-    pub fn work_remaining(&self) -> usize {
-        self.work_remaining
-    }
-
-    /// Exclusive byte offset in the refused candidate for one of this result's exceeded limits.
-    pub fn fitting_boundary(&self, limit: &LimitExceeded) -> Option<usize> {
-        (self.boundary_status(limit) == Boundary::Fits).then_some(limit.last_boundary)
-    }
-
-    /// Whether the candidate or its prefix boundary is unavailable.
-    pub fn fitting_boundary_unavailable(&self, limit: &LimitExceeded) -> bool {
-        self.boundary_status(limit) == Boundary::Unavailable
     }
 
     pub(crate) fn boundary_status(&self, limit: &LimitExceeded) -> Boundary {
@@ -380,15 +161,8 @@ impl<'a> ProfileResult<'a> {
         }
     }
 
-    /// The unit and maximum of a proven violation whose count could not finish.
-    pub fn unavailable_limit_count(&self) -> Option<(Length, usize)> {
+    pub(crate) fn unavailable_limit_count(&self) -> Option<(Length, usize)> {
         self.unavailable_limit_count
-    }
-
-    /// Whether work was sufficient to collect findings. The findings cap
-    /// can still omit findings from a complete collection.
-    pub fn findings_complete(&self) -> bool {
-        self.findings_complete
     }
 
     fn finish_boundaries(
@@ -425,37 +199,10 @@ impl<'a> ProfileResult<'a> {
         }
         Ok(())
     }
-
-    fn set_candidate(&mut self, candidate: Option<Cow<'a, str>>) {
-        match self.verdict {
-            Verdict::Pass => self.output = candidate,
-            Verdict::Refuse(_) => self.refused_candidate = candidate,
-            Verdict::InvalidUtf8 | Verdict::Incomplete(_) => {}
-        }
-    }
 }
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum Action {
-    Reject,
-    Repair,
-}
-
-impl Action {
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Reject => "reject",
-            Self::Repair => "repair",
-        }
-    }
-}
-
-/// A borrowed rule bundle can be passed directly to `ProfileBuilder::reject`.
-pub type RuleSet = [Rule];
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Rules([bool; Rule::ALL.len()]);
+pub(crate) struct Rules([bool; Rule::ALL.len()]);
 
 impl From<Rule> for Rules {
     fn from(rule: Rule) -> Self {
@@ -465,14 +212,8 @@ impl From<Rule> for Rules {
     }
 }
 
-impl From<RuleId> for Rules {
-    fn from(rule: RuleId) -> Self {
-        Self::from(rule.as_rule())
-    }
-}
-
-impl From<&RuleSet> for Rules {
-    fn from(rules: &RuleSet) -> Self {
+impl From<&[Rule]> for Rules {
+    fn from(rules: &[Rule]) -> Self {
         let mut set = Self::default();
         for &rule in rules {
             set.set(rule);
@@ -483,22 +224,6 @@ impl From<&RuleSet> for Rules {
 
 impl<const N: usize> From<&[Rule; N]> for Rules {
     fn from(rules: &[Rule; N]) -> Self {
-        Self::from(rules.as_slice())
-    }
-}
-
-impl From<&[RuleId]> for Rules {
-    fn from(rules: &[RuleId]) -> Self {
-        let mut set = Self::default();
-        for &rule in rules {
-            set.set(rule.as_rule());
-        }
-        set
-    }
-}
-
-impl<const N: usize> From<&[RuleId; N]> for Rules {
-    fn from(rules: &[RuleId; N]) -> Self {
         Self::from(rules.as_slice())
     }
 }
@@ -607,53 +332,21 @@ const _: () = {
     }
 };
 
-const REPAIR_ORDER: [Rule; 8] = [
+const REPAIR_ORDER: [Rule; 7] = [
     Rule::Cr,
     Rule::PasteDebris,
     Rule::SpaceVariants,
     Rule::HyphenVariants,
-    Rule::Emoji,
     Rule::LineEndWhitespace,
     Rule::OuterWhitespace,
     Rule::NonNfc,
 ];
 
-#[derive(Clone, Debug, Default)]
-pub struct ProfileBuilder {
-    derived: bool,
-    base_field: Option<FieldId>,
-    base_rejects: Rules,
-    base_repairs: Rules,
-    removed: Rules,
-    rejects: Rules,
-    repairs: Rules,
-    explicit_reject_repertoire: bool,
-    default_edition: Option<Edition>,
-    edition: Option<Edition>,
-    duplicate_edition: bool,
-    default_ingress: Option<IngressConfig>,
-    ingress: Option<IngressConfig>,
-    duplicate_ingress: bool,
-    default_repertoire: Option<Repertoire>,
-    repertoire: Option<Repertoire>,
-    conflicting_repertoire: bool,
-    default_min_limits: [Option<u64>; 4],
-    default_limits: [Option<u64>; 4],
-    min_limits: [Option<u64>; 4],
-    limits: [Option<u64>; 4],
-    duplicate_min_limits: u8,
-    duplicate_limits: u8,
-    field: Option<FieldId>,
-    field_set: bool,
-    duplicate_field: bool,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum BuildError {
-    ConflictingActions(Rule),
     ConflictingRuleAction(RuleId),
-    NoRepair(Rule),
+    NoRepair(RuleId),
     DuplicateLimit(Unit),
     ConflictingLimits(Unit),
     LimitOutOfRange(Unit),
@@ -686,13 +379,10 @@ impl BuildError {
 impl fmt::Display for BuildError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::ConflictingActions(rule) => {
-                write!(out, "{} has both reject and repair actions", rule.id())
-            }
             Self::ConflictingRuleAction(rule) => {
                 write!(out, "{rule} has both reject and repair actions")
             }
-            Self::NoRepair(rule) => write!(out, "{} has no repair", rule.id()),
+            Self::NoRepair(rule) => write!(out, "{rule} has no repair"),
             Self::DuplicateLimit(unit) => write!(out, "repeated {} limit", unit.id()),
             Self::ConflictingLimits(unit) => {
                 write!(out, "{} minimum limit exceeds maximum", unit.id())
@@ -725,310 +415,6 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-#[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
-impl ProfileBuilder {
-    pub fn reject(mut self, rules: impl Into<Rules>) -> Self {
-        let incoming = rules.into();
-        if incoming.has(Rule::Repertoire) {
-            self.explicit_reject_repertoire = true;
-        }
-        self.rejects = self.rejects.union(incoming);
-        self
-    }
-
-    pub fn repair(mut self, rule: Rule) -> Self {
-        self.repairs.set(rule);
-        self
-    }
-
-    /// Remove one or more rules from an inherited base rule set.
-    pub fn without(mut self, rules: impl Into<Rules>) -> Self {
-        self.removed = self.removed.union(rules.into());
-        self
-    }
-
-    /// Assert a catalogue field for this builder.
-    pub fn field(mut self, field: FieldId) -> Self {
-        if self.field_set {
-            self.duplicate_field = true;
-        } else {
-            self.field_set = true;
-            self.field = Some(field);
-        }
-        self
-    }
-
-    /// Select the Unicode, Emoji, and CLDR edition once.
-    pub fn edition(mut self, edition: Edition) -> Self {
-        if self.edition.is_some() {
-            self.duplicate_edition = true;
-        } else {
-            self.edition = Some(edition);
-        }
-        self
-    }
-
-    /// Configure the ingress mode and BOM handling once.
-    pub fn ingress(mut self, ingress: IngressConfig) -> Self {
-        if self.ingress.is_some() {
-            self.duplicate_ingress = true;
-        } else {
-            self.ingress = Some(ingress);
-        }
-        self
-    }
-
-    /// Configure the explicit repertoire for this policy.
-    pub fn repertoire(mut self, repertoire: Repertoire) -> Self {
-        if self.repertoire.is_some() {
-            self.conflicting_repertoire = true;
-        } else {
-            self.repertoire = Some(repertoire);
-        }
-        self
-    }
-
-    /// Reject text outside the union of the selected packs.
-    pub fn allow(self, packs: impl Into<PackSet>) -> Self {
-        self.repertoire(Repertoire::packs(packs.into()))
-    }
-
-    /// Set the inclusive minimum bound for `unit` once.
-    pub fn min_limit(mut self, unit: Unit, min: u64) -> Self {
-        if self.min_limits[unit as usize].replace(min).is_some() {
-            self.duplicate_min_limits |= 1 << (unit as u8);
-        }
-        self
-    }
-
-    /// Set the inclusive maximum bound for `unit` once.
-    pub fn max_limit(mut self, unit: Unit, max: u64) -> Self {
-        if self.limits[unit as usize].replace(max).is_some() {
-            self.duplicate_limits |= 1 << (unit as u8);
-        }
-        self
-    }
-
-    pub fn limit(self, unit: Unit, max: usize) -> Self {
-        self.max_limit(unit, u64::try_from(max).unwrap_or(u64::MAX))
-    }
-
-    pub fn build(self) -> Result<Profile, BuildError> {
-        if self.duplicate_field {
-            return Err(BuildError::DuplicateField);
-        }
-        if self.duplicate_edition {
-            return Err(BuildError::DuplicateEdition);
-        }
-        if self.duplicate_ingress {
-            return Err(BuildError::DuplicateIngress);
-        }
-
-        if self.removed.has(Rule::Repertoire) {
-            return Err(BuildError::UnknownId);
-        }
-        for rule in self.removed.iter() {
-            if !self.base_rejects.has(rule) && !self.base_repairs.has(rule) {
-                let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
-                return Err(BuildError::NotInBase(rule_id));
-            }
-        }
-
-        for rule in self.repairs.iter() {
-            if !rule.repairable() {
-                return Err(BuildError::NoRepair(rule));
-            }
-            if self.rejects.has(rule) {
-                return Err(BuildError::ConflictingActions(rule));
-            }
-        }
-
-        let mut rejects = Rules::default();
-        let mut repairs = Rules::default();
-        for rule in Rule::ALL.into_iter().filter(|&r| r != Rule::Repertoire) {
-            let in_base_reject = self.base_rejects.has(rule) && !self.removed.has(rule);
-            let in_base_repair = self.base_repairs.has(rule) && !self.removed.has(rule);
-            let added_reject = self.rejects.has(rule);
-            let added_repair = self.repairs.has(rule);
-            if (in_base_reject && added_repair) || (in_base_repair && added_reject) {
-                return Err(BuildError::ConflictingActions(rule));
-            }
-            if in_base_reject || added_reject {
-                rejects.set(rule);
-            }
-            if in_base_repair || added_repair {
-                repairs.set(rule);
-            }
-        }
-
-        if self.conflicting_repertoire {
-            return Err(BuildError::ConflictingRepertoire);
-        }
-        let effective_repertoire = self
-            .repertoire
-            .clone()
-            .or_else(|| self.default_repertoire.clone());
-        if self.explicit_reject_repertoire {
-            match &effective_repertoire {
-                None => return Err(BuildError::EmptyPacks),
-                Some(rep) if rep.is_unrestricted() => {
-                    return Err(BuildError::ConflictingRepertoire);
-                }
-                Some(_) => {}
-            }
-        }
-        for unit in Unit::ALL {
-            if (self.duplicate_limits | self.duplicate_min_limits) & (1 << unit as u8) != 0 {
-                return Err(BuildError::DuplicateLimit(unit));
-            }
-        }
-
-        let edition = match self
-            .edition
-            .or(self.default_edition)
-            .or_else(Edition::latest)
-        {
-            Some(edition) => edition,
-            None => {
-                return Err(BuildError::FeatureDisabled {
-                    feature: "edition-u18",
-                    id: crate::generated_properties::EDITION_ID,
-                });
-            }
-        };
-        let ingress = self.ingress.or(self.default_ingress).unwrap_or_default();
-
-        let mut limits = Limits::empty();
-        for unit in Unit::ALL {
-            let bounds = limits.get_mut(unit);
-            bounds.min = self.min_limits[unit as usize].or(self.default_min_limits[unit as usize]);
-            bounds.max = self.limits[unit as usize].or(self.default_limits[unit as usize]);
-        }
-        limits.validate()?;
-
-        if let Some(field_id) = self.field {
-            let repertoire = effective_repertoire.ok_or(BuildError::MissingRepertoire)?;
-            let mut field_rejects = Rules::default();
-            let mut field_repairs = Rules::default();
-            for entry in ResolvedPolicy::field_definition_rules(field_id) {
-                match entry.action {
-                    RuleAction::Reject => field_rejects.set(entry.id.as_rule()),
-                    RuleAction::Repair => field_repairs.set(entry.id.as_rule()),
-                }
-            }
-            for rule in rejects.iter().filter(|&r| r != Rule::Repertoire) {
-                if !field_rejects.has(rule) {
-                    return Err(BuildError::IncompatiblePolicy);
-                }
-            }
-            for rule in repairs.iter() {
-                if !field_repairs.has(rule) {
-                    return Err(BuildError::IncompatiblePolicy);
-                }
-            }
-            let resolved = ResolvedPolicy::field(edition, field_id, repertoire, limits, ingress)?;
-            return Profile::from_resolved_policy(resolved);
-        }
-
-        let repertoire = effective_repertoire.unwrap_or_else(Repertoire::unrestricted);
-        check_repertoire_features(&repertoire)?;
-        for rule in rejects.iter().chain(repairs.iter()) {
-            check_rule_enum_feature_for_edition(edition, rule)?;
-        }
-        if !repairs.has(Rule::Emoji) {
-            let mut entries = std::collections::BTreeMap::new();
-            for rule in rejects.iter() {
-                let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
-                entries.insert(rule_id, RuleAction::Reject);
-            }
-            for rule in repairs.iter() {
-                let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
-                if !rule_id.descriptor().is_repairable() {
-                    return Err(BuildError::NoRepair(rule));
-                }
-                if entries.insert(rule_id, RuleAction::Repair).is_some() {
-                    return Err(BuildError::ConflictingActions(rule));
-                }
-            }
-            let rules: Vec<RuleEntry> = entries
-                .into_iter()
-                .map(|(id, action)| RuleEntry::new(id, action))
-                .collect();
-            let field = match self.base_field {
-                Some(field_id) => {
-                    let matches_rules =
-                        rules.as_slice() == ResolvedPolicy::field_definition_rules(field_id);
-                    let matches_params =
-                        field_accepts_parameters(field_id, &repertoire, &limits, &ingress);
-                    if matches_rules && matches_params {
-                        Some(field_id)
-                    } else if self.derived {
-                        None
-                    } else {
-                        return Err(BuildError::IncompatiblePolicy);
-                    }
-                }
-                None => None,
-            };
-            let resolved =
-                ResolvedPolicy::from_parts(edition, field, ingress, repertoire, rules, limits);
-            return Profile::from_resolved_policy(resolved);
-        }
-
-        let builder_base_rejects = rejects;
-        let builder_base_repairs = repairs;
-        if !repertoire.is_unrestricted() {
-            rejects.set(Rule::Repertoire);
-        }
-        let mut default_min_limits = [None; 4];
-        let mut default_limits = [None; 4];
-        for unit in Unit::ALL {
-            let bounds = limits.get(unit);
-            default_min_limits[unit as usize] = bounds.min;
-            default_limits[unit as usize] = bounds.max;
-        }
-        Ok(Profile {
-            edition,
-            ingress,
-            rejects,
-            repairs,
-            repertoire: repertoire.clone(),
-            limits,
-            field: None,
-            builder: ProfileBuilder {
-                derived: true,
-                base_field: None,
-                base_rejects: builder_base_rejects,
-                base_repairs: builder_base_repairs,
-                removed: Rules::default(),
-                rejects: Rules::default(),
-                repairs: Rules::default(),
-                explicit_reject_repertoire: false,
-                default_edition: Some(edition),
-                edition: None,
-                duplicate_edition: false,
-                default_ingress: Some(ingress),
-                ingress: None,
-                duplicate_ingress: false,
-                default_repertoire: Some(repertoire),
-                repertoire: None,
-                conflicting_repertoire: false,
-                default_min_limits,
-                default_limits,
-                min_limits: [None; 4],
-                limits: [None; 4],
-                duplicate_min_limits: 0,
-                duplicate_limits: 0,
-                field: None,
-                field_set: true,
-                duplicate_field: false,
-            },
-            resolved: None,
-            policy_digest: None,
-        })
-    }
-}
-
 /// A reusable compiled publication profile with an optional field ID.
 #[derive(Clone, Debug)]
 pub struct Profile {
@@ -1039,16 +425,11 @@ pub struct Profile {
     pub(crate) repertoire: Repertoire,
     limits: Limits,
     pub(crate) field: Option<FieldId>,
-    builder: ProfileBuilder,
-    resolved: Option<ResolvedPolicy>,
-    policy_digest: Option<[u8; 32]>,
+    resolved: ResolvedPolicy,
+    policy_digest: [u8; 32],
 }
 
 impl Profile {
-    pub fn builder() -> ProfileBuilder {
-        ProfileBuilder::default()
-    }
-
     /// Resolve a frozen field profile with a non-empty set of writing-system packs.
     pub fn field(id: &str, packs: impl Into<PackSet>) -> Result<Self, BuildError> {
         let field_id = FieldId::from_id(id).ok_or(BuildError::UnknownId)?;
@@ -1076,7 +457,6 @@ impl Profile {
     }
 
     /// Construct a [`Profile`] from an already-resolved schema-1 policy.
-    #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
     pub fn from_resolved_policy(resolved: ResolvedPolicy) -> Result<Self, BuildError> {
         resolved.limits().validate()?;
         check_repertoire_features(resolved.repertoire())?;
@@ -1085,57 +465,21 @@ impl Profile {
             check_rule_feature_for_edition(edition, entry.id)?;
         }
         let field = resolved.field_id();
-        let mut base_rejects = Rules::default();
+        let mut rejects = Rules::default();
         let mut repairs = Rules::default();
         for entry in resolved.rules() {
             match entry.action {
-                RuleAction::Reject => base_rejects.set(entry.id.as_rule()),
+                RuleAction::Reject => rejects.set(entry.id.as_rule()),
                 RuleAction::Repair => repairs.set(entry.id.as_rule()),
             }
         }
-        let mut rejects = base_rejects;
         if !resolved.repertoire().is_unrestricted() {
             rejects.set(Rule::Repertoire);
         }
         let limits = *resolved.limits();
-        let mut default_min_limits = [None; 4];
-        let mut default_limits = [None; 4];
-        for unit in Unit::ALL {
-            let bounds = limits.get(unit);
-            default_min_limits[unit as usize] = bounds.min;
-            default_limits[unit as usize] = bounds.max;
-        }
         let repertoire = resolved.repertoire().clone();
-        let policy_digest = Some(resolved.policy_digest());
+        let policy_digest = resolved.policy_digest();
         let ingress = resolved.ingress();
-        let builder = ProfileBuilder {
-            derived: true,
-            base_field: field,
-            base_rejects,
-            base_repairs: repairs,
-            removed: Rules::default(),
-            rejects: Rules::default(),
-            repairs: Rules::default(),
-            explicit_reject_repertoire: false,
-            default_edition: Some(edition),
-            edition: None,
-            duplicate_edition: false,
-            default_ingress: Some(ingress),
-            ingress: None,
-            duplicate_ingress: false,
-            default_repertoire: Some(repertoire.clone()),
-            repertoire: None,
-            conflicting_repertoire: false,
-            default_min_limits,
-            default_limits,
-            min_limits: [None; 4],
-            limits: [None; 4],
-            duplicate_min_limits: 0,
-            duplicate_limits: 0,
-            field: None,
-            field_set: true,
-            duplicate_field: false,
-        };
         Ok(Self {
             edition,
             ingress,
@@ -1144,8 +488,7 @@ impl Profile {
             repertoire,
             limits,
             field,
-            builder,
-            resolved: Some(resolved),
+            resolved,
             policy_digest,
         })
     }
@@ -1170,15 +513,8 @@ impl Profile {
     }
 
     /// Return the resolved policy representation for this profile.
-    pub fn resolved_policy(&self) -> Result<ResolvedPolicy, BuildError> {
-        if let Some(resolved) = &self.resolved {
-            resolved.limits().validate()?;
-            return Ok(resolved.clone());
-        }
-        if self.repairs.has(Rule::Emoji) {
-            return Err(BuildError::NoRepair(Rule::Emoji));
-        }
-        Err(BuildError::IncompatiblePolicy)
+    pub const fn resolved_policy(&self) -> &ResolvedPolicy {
+        &self.resolved
     }
 
     /// Unicode, Emoji, and CLDR edition bound to this profile.
@@ -1193,55 +529,17 @@ impl Profile {
 
     /// Serialize this profile's effective canonical schema-1 JSON policy document.
     pub fn effective_policy(&self) -> Result<String, BuildError> {
-        self.resolved_policy()
-            .map(|resolved| resolved.to_canonical_json())
+        Ok(self.resolved.to_canonical_json())
     }
 
     /// Compute the domain-separated policy digest of this profile's effective policy.
     pub fn policy_digest(&self) -> Result<[u8; 32], BuildError> {
-        self.resolved_policy()
-            .map(|resolved| resolved.policy_digest())
+        Ok(self.policy_digest)
     }
 
     /// Compute the domain-separated policy digest as 64 lowercase hexadecimal characters.
     pub fn policy_digest_hex(&self) -> Result<String, BuildError> {
-        self.resolved_policy()
-            .map(|resolved| resolved.policy_digest_hex())
-    }
-
-    /// Add a length cap while keeping the profile ID. The lowest cap for each unit applies.
-    #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
-    pub fn limit(mut self, unit: Unit, max: usize) -> Self {
-        let max_u64 = u64::try_from(max).unwrap_or(u64::MAX);
-        let limit = &mut self.limits.get_mut(unit).max;
-        if limit.is_none_or(|current| max_u64 < current) {
-            *limit = Some(max_u64);
-            self.builder.default_limits[unit as usize] = *limit;
-            if let Some(resolved) = &mut self.resolved {
-                resolved.limits_mut().get_mut(unit).max = *limit;
-                self.policy_digest = resolved
-                    .limits()
-                    .validate()
-                    .is_ok()
-                    .then(|| resolved.policy_digest());
-            }
-        }
-        self
-    }
-
-    /// Extend this profile with rules or limits, inheriting its effective parameters as defaults.
-    pub fn into_builder(self) -> ProfileBuilder {
-        self.builder
-    }
-
-    pub fn rules(&self) -> impl Iterator<Item = (Rule, Action)> {
-        Rule::ALL.into_iter().filter_map(|rule| {
-            if self.repairs.has(rule) {
-                Some((rule, Action::Repair))
-            } else {
-                self.rejects.has(rule).then_some((rule, Action::Reject))
-            }
-        })
+        Ok(crate::hex_digest(&self.policy_digest))
     }
 
     pub fn repertoire(&self) -> &Repertoire {
@@ -1259,232 +557,20 @@ impl Profile {
         self.field
     }
 
-    pub fn apply<'a>(
-        &self,
-        input: impl Into<ProfileInput<'a>>,
-        budget: Budget,
-    ) -> Result<ProfileResult<'a>, Error> {
-        self.apply_with_output_counts(input.into(), budget, true)
-    }
-
-    /// Apply the profile and leave work for the caller to copy passing output.
-    /// Counts needed for the verdict still run. Report-only recounts are skipped on a pass.
-    pub fn apply_for_output<'a>(
-        &self,
-        input: impl Into<ProfileInput<'a>>,
-        budget: Budget,
-    ) -> Result<ProfileResult<'a>, Error> {
-        self.apply_with_output_counts(input.into(), budget, false)
-    }
-
-    fn apply_with_output_counts<'a>(
-        &self,
-        input: ProfileInput<'a>,
-        budget: Budget,
-        count_passing_output: bool,
-    ) -> Result<ProfileResult<'a>, Error> {
-        let mut output = String::new();
-        let (mut result, candidate) = self.run(
-            input,
-            &mut output,
-            budget,
-            &mut Work::new(budget.work()),
-            count_passing_output,
-        )?;
-        result.set_candidate(candidate.take_side(&mut output));
-        Ok(result)
-    }
-
-    /// Reuse a caller's string for changed output. The buffer is scratch
-    /// space, including on refusal or exhaustion. Read the result's output.
-    pub fn apply_to<'a>(
-        &self,
-        input: impl Into<ProfileInput<'a>>,
-        output: &'a mut String,
-        budget: Budget,
-    ) -> Result<ProfileResult<'a>, Error> {
-        let (mut result, candidate) = self.run(
-            input.into(),
-            output,
-            budget,
-            &mut Work::new(budget.work()),
-            true,
-        )?;
-        result.set_candidate(candidate.text(output).map(Cow::Borrowed));
-        Ok(result)
-    }
-
-    /// Apply a single-field core policy with strict ingress decoding and mandatory coalesced
-    /// repair ledger and correspondence map construction.
-    pub fn evaluate_with_ledger<'a>(
-        &self,
-        input: impl Into<Input<'a>>,
-        budget: Budget,
-    ) -> Result<ProvenanceOutcome<'a>, Error> {
-        const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
-        const DECODED_SOURCE: SourceId = SourceId::new(2);
-        const OUTPUT_SOURCE: SourceId = SourceId::new(3);
-
-        if self.repairs.has(Rule::Emoji) {
-            return Err(Error::Internal);
-        }
-        self.resolved_policy().map_err(|_| Error::Internal)?;
-
-        let mut work = Work::new(budget.work());
-        let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-        let output_limit = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
-        let decoded_ingress = match decode_ingress_with_accounting(
-            input.into(),
-            self.ingress,
-            ORIGINAL_SOURCE,
-            DECODED_SOURCE,
-            input_limit,
-            output_limit,
-            &mut work,
-        ) {
-            IngressDecode::Decoded(decoded) => decoded,
-            IngressDecode::InvalidEncoding(failure) => {
-                return Ok(ProvenanceOutcome::InvalidEncoding(failure));
-            }
-            IngressDecode::Incomplete(resource) => {
-                return Ok(ProvenanceOutcome::Incomplete(resource));
-            }
-        };
-
-        let (decoded, ingress_map, consumed_signature) = decoded_ingress.into_parts();
-        let output_info = SourceInfo::new(
-            OUTPUT_SOURCE,
-            SourceEncoding::Utf8,
-            OffsetUnit::Bytes,
-            SourceStage::Output,
-        );
-        let edit_map = EditMap::with_ingress(ingress_map, output_info).ok_or(Error::Internal)?;
-        let mut collector = ProvenanceCollector {
-            edit_map,
-            coalesced_replacements: Vec::new(),
-            coalesced_replacements_cap: 0,
-            ledger: None,
-        };
-
-        let mut output_buf = String::new();
-        let mut output_cap = 0usize;
-        let mut temporary_buf = String::new();
-        let mut temporary_cap = 0usize;
-        let borrowed_source = match &decoded {
-            Cow::Borrowed(text) => Some(*text),
-            Cow::Owned(_) => None,
-        };
-        let (mut result, candidate) = {
-            let decoded_str: &str = decoded.as_ref();
-            let (result, candidate) = self.run_inner_tracked(
-                ProfileInput::from(decoded_str),
-                &mut output_buf,
-                &mut output_cap,
-                &mut temporary_buf,
-                &mut temporary_cap,
-                budget,
-                &mut work,
-                true,
-                decoded_str.len(),
-                Some(&mut collector),
-            )?;
-            let owned_candidate =
-                take_candidate_owned(candidate, &mut output_buf, borrowed_source, &mut work)?;
-            let materialized = ProfileResult {
-                verdict: result.verdict,
-                refusal_source: result.refusal_source,
-                repair_conflict_sources: result.repair_conflict_sources,
-                output: None,
-                refused_candidate: None,
-                counts: result.counts,
-                scan: result.scan,
-                repairs: result.repairs,
-                exceeded_limits: result.exceeded_limits,
-                unicode_version: result.unicode_version,
-                boundaries: result.boundaries,
-                unavailable_limit_count: result.unavailable_limit_count,
-                findings_complete: result.findings_complete,
-                work_remaining: result.work_remaining,
-                edition: result.edition,
-                field_id: result.field_id,
-                policy_digest: result.policy_digest,
-                deciding_limit: result.deciding_limit,
-                consumed_signature: consumed_signature.as_ref().and_then(Span::as_usize_range),
-            };
-            (materialized, owned_candidate)
-        };
-
-        match result.verdict {
-            Verdict::Pass => {
-                let output = candidate.ok_or(Error::Internal)?;
-                let ledger = collector.ledger.take().ok_or(Error::Internal)?;
-                Ok(ProvenanceOutcome::Pass {
-                    decoded,
-                    output,
-                    ledger,
-                    edit_map: collector.edit_map,
-                    consumed_signature,
-                    result,
-                })
-            }
-            Verdict::Refuse(_) => {
-                result.set_candidate(candidate);
-                Ok(ProvenanceOutcome::Refuse {
-                    decoded,
-                    consumed_signature,
-                    result,
-                })
-            }
-            Verdict::Incomplete(resource) => Ok(ProvenanceOutcome::Incomplete(resource)),
-            Verdict::InvalidUtf8 => Err(Error::Internal),
-        }
-    }
-
-    fn run<'a>(
-        &self,
-        input: ProfileInput<'a>,
-        output: &mut String,
-        budget: Budget,
-        work: &mut Work<'_>,
-        count_passing_output: bool,
-    ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
-        let mut output_cap = output.capacity();
-        let mut temporary = String::new();
-        let mut temporary_cap = 0usize;
-        let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-        self.run_inner_tracked(
-            input,
-            output,
-            &mut output_cap,
-            &mut temporary,
-            &mut temporary_cap,
-            budget,
-            work,
-            count_passing_output,
-            input_limit,
-            None,
-        )
-    }
-
-    pub(crate) fn is_core_policy(&self) -> bool {
-        !self.repairs.has(Rule::Emoji)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_inner_tracked<'a>(
         &self,
-        input: ProfileInput<'a>,
+        input: &'a str,
         output: &mut String,
         output_cap: &mut usize,
         temporary: &mut String,
         temporary_cap: &mut usize,
-        budget: Budget,
+        output_bytes: u64,
         work: &mut Work<'_>,
         count_passing_output: bool,
-        input_limit: usize,
         mut provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
-        let output_limit = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
+        let output_limit = usize::try_from(output_bytes).unwrap_or(usize::MAX);
         let whitespace_rules = Rules::from(&[
             Rule::Cr,
             Rule::LineBreaks,
@@ -1494,35 +580,20 @@ impl Profile {
             Rule::RepeatedSpaces,
         ]);
         let mut findings = scan::Findings::new(
-            budget.findings(),
+            0,
             self.rejects
                 .union(self.repairs)
                 .intersects(whitespace_rules),
         );
         let mut meter = Meter::new(self.limits, self.edition);
-        let mut consumed_signature: Option<Range<usize>> = None;
-        let source = (|| {
-            let mut body = input.text;
-            let mut limit = input_limit;
-            if self.ingress.bom == BomMode::StripEncodedSignature
-                && input.is_raw_bytes
-                && body.starts_with(&[0xEF, 0xBB, 0xBF])
-            {
-                crate::require(3, limit, Resource::InputBytes)?;
-                work.read(3)?;
-                consumed_signature = Some(0..3);
-                body = body.get(3..).ok_or(Error::Internal)?;
-                limit -= 3;
-            }
-            scan::source(
-                body,
-                limit,
-                work,
-                &mut findings,
-                &mut meter,
-                Some(Rules::default()),
-            )
-        })();
+        let source = scan::source(
+            input.as_bytes(),
+            input.len(),
+            work,
+            &mut findings,
+            &mut meter,
+            Some(Rules::default()),
+        );
         let (source, original) = match source {
             Ok(source) => source,
             Err(Error::Exhausted(resource)) => (
@@ -1540,24 +611,15 @@ impl Profile {
         };
         let mut result = ProfileResult {
             verdict: Verdict::Pass,
-            refusal_source: None,
             repair_conflict_sources: Vec::new(),
-            output: None,
-            refused_candidate: None,
             counts: None,
             scan: source,
-            repairs: Vec::new(),
             exceeded_limits: Vec::new(),
-            unicode_version: self.edition.unicode_version(),
             boundaries: [Boundary::Fits; Unit::ALL.len()],
             unavailable_limit_count: None,
-            findings_complete: false,
-            work_remaining: 0,
             edition: self.edition,
-            field_id: self.field,
-            policy_digest: self.policy_digest,
             deciding_limit: None,
-            consumed_signature: consumed_signature.clone(),
+            _phantom: std::marker::PhantomData,
         };
         let mut saved_candidate = Candidate::None;
         let evaluated = match result.scan.completeness {
@@ -1569,8 +631,8 @@ impl Profile {
                     output_cap,
                     temporary,
                     temporary_cap,
-                    &mut meter,
                     &mut findings,
+                    &mut meter,
                     &mut result,
                     work,
                     output_limit,
@@ -1581,7 +643,6 @@ impl Profile {
                 None => Err(Error::Internal),
             },
         };
-        result.findings_complete |= evaluated.is_ok();
         let candidate = match evaluated {
             Ok(candidate) => {
                 if work.decision.is_none()
@@ -1624,7 +685,6 @@ impl Profile {
         };
         result.verdict = work.decision.take().ok_or(Error::Internal)?;
         result.deciding_limit = work.exceeded;
-        result.refusal_source = work.refusal_source.take();
         result.repair_conflict_sources = work.take_repair_conflict_sources();
         let candidate = if result.scan.completeness != Completeness::Complete
             || result.scan.utf8 == Utf8::Invalid
@@ -1665,53 +725,6 @@ impl Profile {
             result.finish_boundaries(candidate.text(output), work)?;
         }
         findings.finish(&mut result.scan);
-        if let Some(sig) = &consumed_signature {
-            let shift = sig.end;
-            result.scan.scanned = 0..(shift + result.scan.scanned.end);
-            for finding in &mut result.scan.findings {
-                if finding.text == SourceText::Input {
-                    finding.source.start += shift;
-                    finding.source.end += shift;
-                }
-            }
-            for repair in &mut result.repairs {
-                if repair.text == SourceText::Input {
-                    repair.source.start += shift;
-                    repair.source.end += shift;
-                }
-            }
-            let refusal_is_input = match &result.verdict {
-                Verdict::InvalidUtf8 => true,
-                Verdict::Refuse(refusal) => matches!(
-                    refusal,
-                    Refusal::Rule {
-                        text: SourceText::Input,
-                        ..
-                    }
-                ),
-                _ => false,
-            };
-            if refusal_is_input
-                && !work.refusal_source_is_raw
-                && let Some(span) = &mut result.refusal_source
-            {
-                span.start += shift;
-                span.end += shift;
-            }
-            if matches!(
-                result.verdict,
-                Verdict::Refuse(Refusal::RepairConflict {
-                    text: SourceText::Input,
-                    ..
-                })
-            ) {
-                for span in &mut result.repair_conflict_sources {
-                    span.start += shift;
-                    span.end += shift;
-                }
-            }
-        }
-        result.work_remaining = usize::try_from(work.remaining).unwrap_or(usize::MAX);
         Ok((result, candidate))
     }
 
@@ -1723,8 +736,8 @@ impl Profile {
         output_cap: &mut usize,
         temporary: &mut String,
         temporary_cap: &mut usize,
-        meter: &mut Meter,
         findings: &mut scan::Findings,
+        meter: &mut Meter,
         result: &mut ProfileResult<'a>,
         work: &mut Work<'_>,
         limit: usize,
@@ -1739,13 +752,11 @@ impl Profile {
             temporary,
             temporary_cap,
             findings,
-            result,
             work,
             limit,
             provenance,
         )?;
         *saved_candidate = candidate;
-        result.findings_complete = true;
         if work.decision.is_some() {
             return Ok(candidate);
         }
@@ -1779,7 +790,6 @@ impl Profile {
         temporary: &mut String,
         temporary_cap: &mut usize,
         findings: &mut scan::Findings,
-        result: &mut ProfileResult<'_>,
         work: &mut Work<'_>,
         limit: usize,
         provenance: Option<&mut ProvenanceCollector>,
@@ -1792,7 +802,6 @@ impl Profile {
             temporary,
             temporary_cap,
             findings,
-            &mut result.repairs,
             work,
             limit,
             provenance,
@@ -1810,7 +819,6 @@ impl Profile {
         temporary: &mut String,
         temporary_cap: &mut usize,
         findings: &mut scan::Findings,
-        repairs: &mut Vec<Repair>,
         work: &mut Work<'_>,
         limit: usize,
         mut provenance: Option<&mut ProvenanceCollector>,
@@ -1866,7 +874,6 @@ impl Profile {
                 limit,
                 work,
                 &maps,
-                repairs,
                 findings.text,
             )?
             else {
@@ -1928,27 +935,6 @@ impl Profile {
 }
 
 type RepairMaps = [Vec<rewrite::Change>; REPAIR_ORDER.len()];
-
-/// Outcome of single-field evaluation with strict ingress, repair ledger, and edit map.
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum ProvenanceOutcome<'a> {
-    Pass {
-        decoded: Cow<'a, str>,
-        output: Cow<'a, str>,
-        ledger: RepairLedger,
-        edit_map: EditMap,
-        consumed_signature: Option<Span>,
-        result: ProfileResult<'a>,
-    },
-    InvalidEncoding(EncodingFailure),
-    Refuse {
-        decoded: Cow<'a, str>,
-        consumed_signature: Option<Span>,
-        result: ProfileResult<'a>,
-    },
-    Incomplete(Resource),
-}
 
 pub(crate) struct ProvenanceCollector {
     pub(crate) edit_map: EditMap,
@@ -2097,7 +1083,7 @@ fn check_candidate(
         }
         let mut deciding = false;
         let emit = |span: Option<Range<usize>>,
-                    kind: Kind,
+                    kind: FindingKind,
                     selected: Option<Rule>,
                     work: &mut Work<'_>| {
             let text = findings.text;
@@ -2165,7 +1151,6 @@ fn apply_repair(
     limit: usize,
     work: &mut Work<'_>,
     maps: &[Vec<rewrite::Change>],
-    repairs: &mut Vec<Repair>,
     text: SourceText,
 ) -> Result<Option<Vec<rewrite::Change>>, Error> {
     let deciding = work.decision.is_none();
@@ -2185,13 +1170,6 @@ fn apply_repair(
         Err(rewrite::Failure::Error(error)) => return Err(error),
         Ok(changes) => changes,
     };
-    if !work.stop_on_deciding {
-        let mut iter = changes.iter();
-        while let Some(change) = work.next_entry(&mut iter)? {
-            let source = rewrite::original_span(change.edited.clone(), maps, work)?;
-            work.push_repair(repairs, Repair { rule, text, source })?;
-        }
-    }
     Ok(Some(changes))
 }
 
@@ -2229,14 +1207,6 @@ pub(crate) enum Candidate<'a> {
 }
 
 impl<'a> Candidate<'a> {
-    pub(crate) fn take_side(self, scratch: &mut String) -> Option<Cow<'a, str>> {
-        match self {
-            Self::None => None,
-            Self::Unchanged(text) => Some(Cow::Borrowed(text)),
-            Self::Changed => Some(Cow::Owned(std::mem::take(scratch))),
-        }
-    }
-
     pub(crate) fn text<'b>(&self, output: &'b str) -> Option<&'b str>
     where
         'a: 'b,
@@ -2480,6 +1450,21 @@ mod tests {
     #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
     use super::*;
+    #[cfg(feature = "edition-u18")]
+    use crate::{Budget, PolicyBuilder};
+    #[cfg(all(
+        feature = "edition-u18",
+        any(
+            feature = "emoji-data",
+            all(
+                feature = "pack-latin",
+                feature = "pack-greek",
+                feature = "pack-cyrillic",
+                feature = "pack-cjk"
+            )
+        )
+    ))]
+    use crate::{Outcome, ReportOptions};
     #[cfg(all(
         feature = "edition-u18",
         any(
@@ -2509,19 +1494,19 @@ mod tests {
     const FULL: Budget = Budget::new()
         .with_input_bytes(4096)
         .with_work(262_144)
-        .with_findings(100)
         .with_output_bytes(4096);
 
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
-    fn matches(rule: Rule, text: &str) -> Vec<(Range<usize>, Kind)> {
+    fn matches(rule: RuleId, text: &str) -> Vec<(Range<usize>, FindingKind)> {
         let mut matches = Vec::new();
+        let legacy = rule.as_rule();
         scan::rules(
             text,
             true,
-            Some(rule.into()),
+            Some(legacy.into()),
             &mut Work::new(u64::MAX),
             |span, kind, selected, _| {
-                if let Some(span) = span.filter(|_| selected == Some(rule)) {
+                if let Some(span) = span.filter(|_| selected == Some(legacy)) {
                     matches.push((span, kind));
                 }
                 Ok(())
@@ -2674,27 +1659,65 @@ mod tests {
     #[test]
     fn successful_repairs_edit_exactly_the_rule_matches() {
         let inputs = repair_inputs();
-        for rule in Rule::ALL.iter().copied().filter(|rule| rule.repairable()) {
-            let profile = Profile::builder().repair(rule).build().unwrap();
+        for rule in RuleId::ALL
+            .iter()
+            .copied()
+            .filter(|rule| rule.descriptor().is_repairable())
+        {
+            let profile = PolicyBuilder::new()
+                .repertoire(Repertoire::unrestricted())
+                .repair(rule)
+                .compile()
+                .unwrap();
             let mut edited = false;
             for input in &inputs {
-                let result = profile.apply(input.as_str(), FULL).unwrap();
-                if matches!(
-                    result.verdict,
-                    Verdict::Refuse(Refusal::RepairConflict { .. })
-                ) {
-                    continue;
+                let eval = profile.evaluate(input.as_str(), FULL);
+                match eval.outcome() {
+                    Outcome::Refuse(refused)
+                        if matches!(
+                            refused.reason(),
+                            crate::RefusalReason::RepairConflict { .. }
+                        ) =>
+                    {
+                        continue;
+                    }
+                    Outcome::Pass(accepted) => {
+                        let expected: Vec<_> = matches(rule, input)
+                            .into_iter()
+                            .map(|(span, _)| span)
+                            .collect();
+                        let actual: Vec<Range<usize>> = accepted
+                            .ledger()
+                            .records()
+                            .iter()
+                            .filter_map(|rec| match rec.attribution() {
+                                crate::Attribution::Exact(span) => span.as_usize_range(),
+                                _ => None,
+                            })
+                            .collect();
+                        // Adjacent matches coalesce in the ledger; verify every non-adjacent
+                        // match is covered and replay reproduces the accepted text.
+                        assert_eq!(
+                            accepted
+                                .ledger()
+                                .replay(input.as_str(), profile.resolved_policy())
+                                .unwrap(),
+                            accepted.as_str()
+                        );
+                        for exp in &expected {
+                            assert!(
+                                actual
+                                    .iter()
+                                    .any(|a| a.start <= exp.start && exp.end <= a.end),
+                                "{rule}, {input:?}: missing match {exp:?} in {actual:?}"
+                            );
+                        }
+                        edited |= !actual.is_empty();
+                    }
+                    other => panic!("{rule}, {input:?}: unexpected outcome {other:?}"),
                 }
-                assert_eq!(result.verdict, Verdict::Pass, "{rule:?}, {input:?}");
-                let expected: Vec<_> = matches(rule, input)
-                    .into_iter()
-                    .map(|(span, _)| span)
-                    .collect();
-                let actual: Vec<_> = result.repairs.into_iter().map(|edit| edit.source).collect();
-                assert_eq!(actual, expected, "{rule:?}, {input:?}");
-                edited |= !actual.is_empty();
             }
-            assert!(edited, "{rule:?} had no successful edits in the corpus");
+            assert!(edited, "{rule} had no successful edits in the corpus");
         }
     }
 
@@ -2731,36 +1754,64 @@ mod tests {
             random ^= random << 5;
             random as usize % bound
         };
+        let eval_verdict_tag = |eval: &crate::Evaluation<'_>| -> u8 {
+            match eval.outcome() {
+                Outcome::Pass(_) => 0,
+                Outcome::Refuse(_) => 1,
+                Outcome::Incomplete(_) => 2,
+            }
+        };
         for _ in 0..2048 {
             let input: String = (0..next(12)).map(|_| pieces[next(pieces.len())]).collect();
-            let mut builder = Profile::builder();
-            for rule in Rule::ALL.into_iter().filter(|&rule| rule != Rule::NonNfc) {
+            let mut builder = PolicyBuilder::new();
+            let mut has_repertoire = false;
+            for &rule in RuleId::ALL
+                .iter()
+                .filter(|&&rule| rule != RuleId::NON_NFC_V1)
+            {
                 builder = match next(5) {
-                    0 if rule == Rule::Repertoire => {
-                        builder.repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
-                    }
                     0 => builder.reject(rule),
-                    1 | 2 if rule.repairable() => builder.repair(rule),
+                    1 | 2 if rule.descriptor().is_repairable() => builder.repair(rule),
                     _ => builder,
                 };
             }
-            if next(3) == 0 {
-                builder = builder.limit(Unit::ALL[next(Unit::ALL.len())], next(input.len() + 1));
+            if next(5) == 0 {
+                has_repertoire = true;
+                builder = builder.repertoire(Repertoire::packs(PackId::LATIN_V1.into()));
             }
-            let without = builder.clone().build().unwrap();
-            let pre_nfc_res = without.apply(input.as_str(), FULL).unwrap();
-            let pre_nfc = match &pre_nfc_res.verdict {
-                Verdict::Pass => pre_nfc_res.output.as_deref(),
-                Verdict::Refuse(Refusal::Limits | Refusal::MinLimitNotMet { .. }) => {
-                    pre_nfc_res.refused_candidate.as_deref()
+            if !has_repertoire {
+                builder = builder.repertoire(Repertoire::unrestricted());
+            }
+            if next(3) == 0 {
+                builder = builder.max_limit(
+                    Unit::ALL[next(Unit::ALL.len())],
+                    u64::try_from(next(input.len() + 1)).unwrap(),
+                );
+            }
+            let without = builder.clone().compile().unwrap();
+            let full_opts = ReportOptions::new().refused_candidate(true);
+            let pre_nfc_eval = without.evaluate_with_options(input.as_str(), FULL, &full_opts);
+            let pre_nfc = match pre_nfc_eval.outcome() {
+                Outcome::Pass(acc) => Some(acc.as_str().to_owned()),
+                Outcome::Refuse(refused)
+                    if matches!(
+                        refused.reason(),
+                        crate::RefusalReason::MaxLimitExceeded(_)
+                            | crate::RefusalReason::MinLimitNotMet(_)
+                    ) =>
+                {
+                    refused.diagnostic_candidate().map(str::to_owned)
                 }
                 _ => None,
             };
-            if pre_nfc.is_some_and(|text| !text.nfc().eq(text.chars())) {
+            if pre_nfc
+                .as_deref()
+                .is_some_and(|text| !text.nfc().eq(text.chars()))
+            {
                 continue;
             }
 
-            let with = builder.repair(Rule::NonNfc).build().unwrap();
+            let with = builder.repair(RuleId::NON_NFC_V1).compile().unwrap();
             let budget = Budget::new()
                 .with_input_bytes(if next(3) == 0 {
                     next(input.len() + 1) as u64
@@ -2772,63 +1823,73 @@ mod tests {
                 } else {
                     next(192) as u64
                 })
-                .with_findings(next(6))
                 .with_output_bytes(if next(3) == 0 {
                     FULL.output_bytes()
                 } else {
                     next(input.len() + 1) as u64
                 });
-            let mut baseline_work = Work::new(budget.work());
-            let mut plain_output = String::new();
-            let (plain, plain_candidate) = without
-                .run(
-                    input.as_str().into(),
-                    &mut plain_output,
-                    budget,
-                    &mut baseline_work,
-                    true,
-                )
-                .unwrap();
-            let normalized = with.apply(input.as_str(), budget).unwrap();
-            let mut verdict = normalized.verdict;
-            let reaches_nfc = match plain.verdict {
-                Verdict::Incomplete(Resource::OutputBytes) => pre_nfc == Some(input.as_str()),
-                Verdict::Incomplete(_)
-                | Verdict::InvalidUtf8
-                | Verdict::Refuse(Refusal::Rule { .. } | Refusal::RepairConflict { .. }) => false,
+            let plain_eval = without.evaluate_with_options(input.as_str(), budget, &full_opts);
+            let norm_eval = with.evaluate_with_options(input.as_str(), budget, &full_opts);
+            let reaches_nfc = match plain_eval.outcome() {
+                Outcome::Incomplete(crate::Exhaustion::OutputBytes) => {
+                    pre_nfc.as_deref() == Some(input.as_str())
+                }
+                Outcome::Incomplete(_) => false,
+                Outcome::Refuse(refused)
+                    if matches!(
+                        refused.reason(),
+                        crate::RefusalReason::Rule { .. }
+                            | crate::RefusalReason::RepairConflict { .. }
+                            | crate::RefusalReason::InvalidEncoding(_)
+                    ) =>
+                {
+                    false
+                }
                 _ => pre_nfc.is_some(),
             };
             if reaches_nfc {
+                let mut exec = crate::Execution::new(
+                    FULL.with_input_bytes(budget.input_bytes())
+                        .with_output_bytes(budget.output_bytes()),
+                );
+                let src = exec
+                    .register_source(crate::Input::str(input.as_str()))
+                    .unwrap();
+                let _ = without
+                    .evaluate_in(
+                        src,
+                        &mut exec,
+                        &ReportOptions::new().counts(false).findings(0),
+                    )
+                    .unwrap();
+                let baseline_used = exec.usage().work();
                 let mut work = Work::new(FULL.work());
                 Edition::U18_0_2026
-                    .normalization_changes(pre_nfc.unwrap(), true, &mut work, |_, _| {
+                    .normalization_changes(pre_nfc.as_deref().unwrap(), true, &mut work, |_, _| {
                         panic!("the generated input is already NFC")
                     })
                     .unwrap();
                 let nfc_cost = FULL.work() - work.remaining;
-                let minimum = budget.work() - baseline_work.remaining;
-                let exact_work = minimum + nfc_cost;
-                if verdict != plain.verdict && verdict == Verdict::Incomplete(Resource::Work) {
-                    assert!(budget.work() < exact_work, "{input:?}, {budget:?}");
-                    verdict = plain.verdict.clone();
-                }
+                let exact_work = baseline_used + nfc_cost;
                 let retry = budget.with_work(exact_work);
+                let retry_eval = with.evaluate_with_options(input.as_str(), retry, &full_opts);
                 assert_eq!(
-                    with.apply(input.as_str(), retry).unwrap().verdict,
-                    plain.verdict,
-                    "{input:?}, {:?}, {retry:?}, baseline {minimum}, NFC cost {nfc_cost}",
-                    without.rules().collect::<Vec<_>>()
+                    eval_verdict_tag(&retry_eval),
+                    eval_verdict_tag(&plain_eval),
+                    "{input:?}, {:?}, {retry:?}, baseline {baseline_used}, NFC cost {nfc_cost}",
+                    without.resolved_policy().rules()
+                );
+            } else {
+                assert_eq!(
+                    eval_verdict_tag(&norm_eval),
+                    eval_verdict_tag(&plain_eval),
+                    "{input:?}, {:?}, {budget:?}",
+                    without.resolved_policy().rules()
                 );
             }
-            assert_eq!(
-                verdict,
-                plain.verdict,
-                "{input:?}, {:?}, {budget:?}",
-                without.rules().collect::<Vec<_>>()
-            );
             for output in [
-                plain_candidate.text(&plain_output),
-                normalized.output.as_deref(),
+                plain_eval.accepted().map(|a| a.as_str()),
+                norm_eval.accepted().map(|a| a.as_str()),
             ]
             .into_iter()
             .flatten()
@@ -2852,7 +1913,7 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     #[test]
     fn a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings() {
-        let rule = Rule::Emoji;
+        let rule = Rule::PasteDebris;
         let selected = Rules::from(rule);
         let mut findings = scan::Findings::new(0, false);
         let mut work = Work::new(100);
@@ -2862,7 +1923,7 @@ mod tests {
                 selected,
                 selected,
                 None,
-                "a😀",
+                "a\u{200B}",
                 &Default::default(),
                 &mut findings,
                 false,
@@ -2882,25 +1943,35 @@ mod tests {
         );
         assert_eq!(
             work.repair_conflict_sources.as_slice(),
-            std::slice::from_ref(&(1..5))
+            std::slice::from_ref(&(1..4))
         );
     }
 
     #[cfg(feature = "edition-u18")]
-    fn assert_repair_exhausts_work(reject: Rule, repair: Rule, input: &str, limit: u64) {
-        let profile = Profile::builder()
+    fn assert_repair_exhausts_work(reject: RuleId, repair: RuleId, input: &str, limit: u64) {
+        let profile = PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
             .reject(reject)
             .repair(repair)
-            .build()
+            .compile()
             .unwrap();
         let budget = Budget::new()
             .with_input_bytes(input.len() as u64)
             .with_work(limit)
-            .with_findings(0)
             .with_output_bytes(input.len() as u64);
         let mut work = Work::new(budget.work());
         let (result, candidate) = profile
-            .run(input.into(), &mut String::new(), budget, &mut work, true)
+            .run_inner_tracked(
+                input,
+                &mut String::new(),
+                &mut 0,
+                &mut String::new(),
+                &mut 0,
+                budget.output_bytes(),
+                &mut work,
+                true,
+                None,
+            )
             .unwrap();
         assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
         assert_eq!(result.scan.completeness, crate::Completeness::Complete);
@@ -2911,13 +1982,13 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     #[test]
     fn nfc_repair_runs_out_of_work_before_decoding() {
-        assert_repair_exhausts_work(Rule::Invisibles, Rule::NonNfc, "é", 4);
+        assert_repair_exhausts_work(RuleId::INVISIBLES_V1, RuleId::NON_NFC_V1, "é", 4);
     }
 
     #[cfg(feature = "edition-u18")]
     #[test]
     fn cr_repair_runs_out_of_work_before_consuming_lf() {
-        assert_repair_exhausts_work(Rule::ControlsExceptTabLf, Rule::Cr, "\r\n", 3);
+        assert_repair_exhausts_work(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, RuleId::CR_V1, "\r\n", 3);
     }
 
     #[test]

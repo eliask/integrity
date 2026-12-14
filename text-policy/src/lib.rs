@@ -41,11 +41,12 @@ pub use policy::{
     BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,
     RuleAction, RuleEntry, RuleIdSet, Stage,
 };
-pub use profile::*;
+pub use profile::{BuildError, PackId, PackSet, Profile, RepairConflictCause, Repertoire, Unit};
 
 use bounded_unicode::{Edition, Meter, ScalarClasses, grapheme, normalization};
 #[cfg(feature = "scalar-names")]
 use generated_properties::SCALAR_NAMES;
+use profile::{Length, Refusal, Verdict};
 
 #[cfg(feature = "edition-u18")]
 pub use bounded_unicode::{CLDR_VERSION, EMOJI_VERSION, UNICODE_VERSION};
@@ -97,15 +98,13 @@ impl fmt::Display for Resource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum Completeness {
+pub(crate) enum Completeness {
     Complete,
     Incomplete(Resource),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum Utf8 {
+pub(crate) enum Utf8 {
     Valid,
     Invalid,
     Undecided,
@@ -137,26 +136,12 @@ impl Default for Counts {
 
 macro_rules! choices {
     ($name:ident { $($variant:ident => $id:literal),+ $(,)? }) => {
-        /// A versioned matcher with fixed match boundaries and exceptions.
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-        #[non_exhaustive]
-        pub enum $name { $($variant),+ }
+        pub(crate) enum $name { $($variant),+ }
 
         impl $name {
             /// Rules in deciding-finding order.
-            pub const ALL: [Self; [$($id),+].len()] = [$(Self::$variant),+];
-
-            pub const fn id(self) -> &'static str {
-                match self { $(Self::$variant => $id),+ }
-            }
-        }
-
-        impl std::str::FromStr for $name {
-            type Err = UnknownId;
-
-            fn from_str(id: &str) -> Result<Self, Self::Err> {
-                match id { $($id => Ok(Self::$variant),)+ _ => Err(UnknownId) }
-            }
+            pub(crate) const ALL: [Self; [$($id),+].len()] = [$(Self::$variant),+];
         }
     };
 }
@@ -194,22 +179,6 @@ choices!(Rule {
     Repertoire => "repertoire@1",
     MixedScriptWords => "mixed-script-words@1",
 });
-
-impl Rule {
-    pub const fn repairable(self) -> bool {
-        matches!(
-            self,
-            Self::Cr
-                | Self::Emoji
-                | Self::NonNfc
-                | Self::PasteDebris
-                | Self::SpaceVariants
-                | Self::HyphenVariants
-                | Self::LineEndWhitespace
-                | Self::OuterWhitespace
-        )
-    }
-}
 
 pub(crate) fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: char) -> T {
     let cp = u32::from(scalar);
@@ -378,7 +347,7 @@ impl DecompositionTag {
 /// A finding names its original character or sequence.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum Kind {
+pub enum FindingKind {
     Scalar { scalar: char, classes: Classes },
     StyledCompatibility { scalar: char, tag: DecompositionTag },
     MalformedUtf8,
@@ -399,7 +368,7 @@ pub enum Kind {
     MixedScriptWord,
 }
 
-impl Kind {
+impl FindingKind {
     /// The scalar for a single-character finding.
     pub fn scalar(self) -> Option<char> {
         match self {
@@ -463,62 +432,29 @@ pub(crate) fn scalar_name(scalar: char) -> Option<&'static str> {
     }
 }
 
-/// The original text a finding or repair is relative to.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum SourceText {
-    #[default]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum SourceText {
     Input,
 }
 
-impl fmt::Display for SourceText {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Input => out.write_str("source"),
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Finding {
-    pub text: SourceText,
+pub(crate) struct Finding {
+    pub(crate) text: SourceText,
     /// Half-open byte range in `text`.
-    pub source: Range<usize>,
-    pub kind: Kind,
+    pub(crate) source: Range<usize>,
+    pub(crate) kind: FindingKind,
     /// The matching rule, or `None` for an inspection fact.
-    pub rule: Option<Rule>,
+    pub(crate) rule: Option<Rule>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Scan {
-    pub scanned: Range<usize>,
-    pub utf8: Utf8,
-    pub completeness: Completeness,
-    pub counts: Option<Counts>,
-    pub findings: Vec<Finding>,
-    pub omitted_findings: usize,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub struct InspectReport<'a> {
-    pub input: &'a [u8],
-    pub scan: Scan,
-    pub unicode_version: &'static str,
-    malformed_source: Option<Range<usize>>,
-    work_remaining: usize,
-}
-
-impl InspectReport<'_> {
-    /// Byte range of the first malformed UTF-8 sequence, independent of the findings cap.
-    pub fn malformed_source(&self) -> Option<&Range<usize>> {
-        self.malformed_source.as_ref()
-    }
-
-    /// Work units left after inspection, available for processing the report.
-    pub fn work_remaining(&self) -> usize {
-        self.work_remaining
-    }
+pub(crate) struct Scan {
+    pub(crate) scanned: Range<usize>,
+    pub(crate) utf8: Utf8,
+    pub(crate) completeness: Completeness,
+    pub(crate) counts: Option<Counts>,
+    pub(crate) findings: Vec<Finding>,
+    pub(crate) omitted_findings: usize,
 }
 
 #[derive(Debug)]
@@ -541,41 +477,6 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
-
-/// Inspect input without changing its bytes or applying a destination rule.
-pub fn inspect(input: &[u8], budget: Budget) -> Result<InspectReport<'_>, Error> {
-    let edition = Edition::latest().ok_or(Error::Internal)?;
-    let mut work = Work::new(budget.work());
-    let mut findings = scan::Findings::new(budget.findings(), false);
-    let mut meter = profile::Meter::for_edition(edition);
-    let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-    let (mut scan, _) = scan::source(
-        input,
-        input_limit,
-        &mut work,
-        &mut findings,
-        &mut meter,
-        None,
-    )?;
-    findings.finish(&mut scan);
-    Ok(InspectReport {
-        input,
-        scan,
-        unicode_version: edition.unicode_version(),
-        malformed_source: work.refusal_source,
-        work_remaining: usize::try_from(work.remaining).unwrap_or(usize::MAX),
-    })
-}
-
-/// Measure valid text without collecting findings.
-pub fn measure(input: &str, budget: Budget) -> Result<Counts, Error> {
-    let edition = Edition::latest().ok_or(Error::Internal)?;
-    let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-    require(input.len(), input_limit, Resource::InputBytes)?;
-    let mut meter = profile::Meter::for_edition(edition);
-    meter.run(input, &mut Work::new(budget.work()))?;
-    Ok(meter.counts)
-}
 
 /// A printable ASCII view of source bytes. Backslashes are doubled, valid
 /// non-ASCII and non-printing scalars use \u{...}, and malformed bytes use \xNN.
@@ -605,10 +506,8 @@ pub(crate) struct Work<'w> {
     pub(crate) remaining: u64,
     pub(crate) decision: Option<Verdict>,
     pub(crate) refusal_source: Option<Range<usize>>,
-    refusal_source_is_raw: bool,
     pub(crate) repair_conflict_sources: Vec<Range<usize>>,
     pub(crate) repair_conflict_sources_cap: usize,
-    pub(crate) repairs_cap: usize,
     pub(crate) exceeded: Option<(Length, usize)>,
     pub(crate) deciding_stage: Option<profile::DecidingStage>,
     pub(crate) deciding_pass_index: Option<usize>,
@@ -646,10 +545,8 @@ impl<'w> Work<'w> {
             remaining: work,
             decision: None,
             refusal_source: None,
-            refusal_source_is_raw: false,
             repair_conflict_sources: Vec::new(),
             repair_conflict_sources_cap: 0,
-            repairs_cap: 0,
             exceeded: None,
             deciding_stage: None,
             deciding_pass_index: None,
@@ -843,30 +740,6 @@ impl<'w> Work<'w> {
             acc.release(bytes);
         }
         std::mem::take(&mut self.repair_conflict_sources)
-    }
-
-    pub(crate) fn push_repair(
-        &mut self,
-        repairs: &mut Vec<Repair>,
-        repair: Repair,
-    ) -> Result<(), Error> {
-        let needed = repairs.len().checked_add(1).ok_or_else(|| {
-            self.exhaustion_override = Some(Exhaustion::WorkingStorage);
-            Error::Exhausted(Resource::Work)
-        })?;
-        if needed > self.repairs_cap
-            && let Err(sf) = grow_tracked_vec(
-                repairs,
-                &mut self.repairs_cap,
-                needed,
-                true,
-                self.mandatory_storage.as_deref_mut(),
-            )
-        {
-            return Err(self.map_storage_fail(sf));
-        }
-        repairs.push(repair);
-        Ok(())
     }
 
     pub(crate) fn release_tracked_vec<T>(&mut self, vec: &mut Vec<T>, requested_cap: &mut usize) {

@@ -3,8 +3,8 @@ use std::ops::Range;
 use bounded_unicode::Edition;
 
 use crate::{
-    Class, Classes, Completeness, Error, Finding, Kind, Resource, Rule, Scan, SourceText, Utf8,
-    Work, checks, emoji,
+    Class, Classes, Completeness, Error, Finding, FindingKind, Resource, Rule, Scan, SourceText,
+    Utf8, Work, checks, emoji,
     profile::{Meter, Rules},
     push,
 };
@@ -33,11 +33,11 @@ impl Findings {
     pub(super) fn add(
         &mut self,
         source: Range<usize>,
-        kind: Kind,
+        kind: FindingKind,
         rule: Option<Rule>,
         work: &mut Work<'_>,
     ) -> Result<(), Error> {
-        let priority = rule.is_some() || matches!(kind, Kind::MalformedUtf8);
+        let priority = rule.is_some() || matches!(kind, FindingKind::MalformedUtf8);
         if !priority {
             // The step that found the observation also pays for one move
             // to put it after the priority findings, regardless of the cap.
@@ -141,7 +141,7 @@ impl Scanner<'_, '_> {
                 {
                     self.findings.add(
                         at..at + scalar.len_utf8(),
-                        Kind::Scalar { scalar, classes },
+                        FindingKind::Scalar { scalar, classes },
                         None,
                         self.work,
                     )?;
@@ -151,7 +151,7 @@ impl Scanner<'_, '_> {
             self.at = start + text.len();
             if !malformed.is_empty() && !cut {
                 self.findings
-                    .add(self.at..next, Kind::MalformedUtf8, None, self.work)?;
+                    .add(self.at..next, FindingKind::MalformedUtf8, None, self.work)?;
                 self.at = next;
                 self.run_rules(text, start, true)?;
                 self.meter.reset_boundary();
@@ -196,7 +196,12 @@ pub(super) fn rules(
     selected_rules: Option<Rules>,
     work: &mut Work<'_>,
     // A missing span means the match is proven but its full range is still being read.
-    emit: impl FnMut(Option<Range<usize>>, Kind, Option<Rule>, &mut Work<'_>) -> Result<(), Error>,
+    emit: impl FnMut(
+        Option<Range<usize>>,
+        FindingKind,
+        Option<Rule>,
+        &mut Work<'_>,
+    ) -> Result<(), Error>,
 ) -> Result<(), Error> {
     rules_for_edition(
         Edition::U18_0_2026,
@@ -215,7 +220,12 @@ pub(super) fn rules_for_edition(
     selected_rules: Option<Rules>,
     work: &mut Work<'_>,
     // A missing span means the match is proven but its full range is still being read.
-    mut emit: impl FnMut(Option<Range<usize>>, Kind, Option<Rule>, &mut Work<'_>) -> Result<(), Error>,
+    mut emit: impl FnMut(
+        Option<Range<usize>>,
+        FindingKind,
+        Option<Rule>,
+        &mut Work<'_>,
+    ) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let selected = |policy| {
         selected_rules
@@ -240,14 +250,19 @@ pub(super) fn rules_for_edition(
     }
     if selected_rules.is_none() && edition.has_emoji_data() {
         emoji::matches(edition, text, closed, work, |_, matched, work| {
-            emit(Some(matched), Kind::Emoji, None, work)
+            emit(Some(matched), FindingKind::Emoji, None, work)
         })?;
     } else if selected(Rule::Emoji).is_some() {
         if !edition.has_emoji_data() {
             return Err(Error::Internal);
         }
         emoji::matches(edition, text, closed, work, |_, matched, work| {
-            emit(Some(matched), Kind::Emoji, selected(Rule::Emoji), work)
+            emit(
+                Some(matched),
+                FindingKind::Emoji,
+                selected(Rule::Emoji),
+                work,
+            )
         })?;
     }
     if let Some(selected_rules) = selected_rules {
@@ -272,7 +287,7 @@ pub(super) fn rules_for_edition(
         edition.normalization_changes(text, closed, work, |change, work| {
             emit(
                 Some(change.start()..change.start() + change.source().len()),
-                Kind::NonNfc,
+                FindingKind::NonNfc,
                 Some(policy),
                 work,
             )
@@ -282,7 +297,7 @@ pub(super) fn rules_for_edition(
     let line_breaks_rule = selected(Rule::LineBreaks);
     if selected_rules.is_none() || cr.is_some() || line_breaks_rule.is_some() {
         line_breaks(text, closed, work, |span, kind, work| {
-            if let Some(rule) = cr.filter(|_| !matches!(kind, Kind::HardBreak { .. })) {
+            if let Some(rule) = cr.filter(|_| !matches!(kind, FindingKind::HardBreak { .. })) {
                 emit(Some(span.clone()), kind, Some(rule), work)?;
             }
             if selected_rules.is_none() || line_breaks_rule.is_some() {
@@ -294,7 +309,7 @@ pub(super) fn rules_for_edition(
     for rule in [Rule::PasteDebris, Rule::SpaceVariants, Rule::HyphenVariants] {
         if selected(rule).is_some() {
             paste_scalars(rule, text, work, |span, scalar, _, work| {
-                let kind = Kind::Scalar {
+                let kind = FindingKind::Scalar {
                     scalar,
                     classes: Classes::for_edition(edition, scalar),
                 };
@@ -304,22 +319,22 @@ pub(super) fn rules_for_edition(
     }
     if let Some(rule) = selected(Rule::LineEndWhitespace) {
         line_end_whitespace(edition, text, closed, work, |span, work| {
-            emit(Some(span), Kind::LineEndWhitespace, Some(rule), work)
+            emit(Some(span), FindingKind::LineEndWhitespace, Some(rule), work)
         })?;
     }
     if let Some(rule) = selected(Rule::OuterWhitespace) {
         outer_whitespace(edition, text, closed, work, |span, work| {
-            emit(span, Kind::OuterWhitespace, Some(rule), work)
+            emit(span, FindingKind::OuterWhitespace, Some(rule), work)
         })?;
     }
     if let Some(rule) = selected(Rule::RepeatedSpaces) {
         repeated_spaces(edition, text, closed, work, |span, work| {
-            emit(span, Kind::RepeatedSpaces, Some(rule), work)
+            emit(span, FindingKind::RepeatedSpaces, Some(rule), work)
         })?;
     }
     if let Some(rule) = selected(Rule::MixedScriptWords) {
         checks::mixed_script_words(edition, text, closed, work, |span, work| {
-            emit(span, Kind::MixedScriptWord, Some(rule), work)
+            emit(span, FindingKind::MixedScriptWord, Some(rule), work)
         })?;
     }
     Ok(())
@@ -487,7 +502,7 @@ fn tags(
     text: &str,
     closed: bool,
     work: &mut Work<'_>,
-    mut emit: impl FnMut(Range<usize>, Kind, bool, &mut Work<'_>) -> Result<(), Error>,
+    mut emit: impl FnMut(Range<usize>, FindingKind, bool, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut previous = None;
     let mut chars = text.char_indices();
@@ -551,13 +566,13 @@ fn tags(
                 .get(..len)
                 .and_then(|id| std::str::from_utf8(id).ok())
                 .is_some_and(|id| edition.is_flag_id(id));
-        emit(at..end, Kind::TagPayload, !flag && !legacy, work)?;
+        emit(at..end, FindingKind::TagPayload, !flag && !legacy, work)?;
         if let Some((before, _)) = previous {
             if flag {
-                emit(before..end + 4, Kind::FlagTagSequence, false, work)?;
+                emit(before..end + 4, FindingKind::FlagTagSequence, false, work)?;
             }
             if legacy {
-                emit(before..end, Kind::LegacyLanguageTag, false, work)?;
+                emit(before..end, FindingKind::LegacyLanguageTag, false, work)?;
             }
         }
         previous = Some((at, c));
@@ -569,7 +584,7 @@ pub(super) fn line_breaks(
     text: &str,
     closed: bool,
     work: &mut Work<'_>,
-    mut visit: impl FnMut(Range<usize>, Kind, &mut Work<'_>) -> Result<(), Error>,
+    mut visit: impl FnMut(Range<usize>, FindingKind, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut chars = text.char_indices();
     while let Some((at, c)) = work.next_char_index(&mut chars)? {
@@ -579,14 +594,14 @@ pub(super) fn line_breaks(
                 work.record_reads(usize::from(next.is_some()));
                 if next == Some(&b'\n') {
                     work.next_char_index(&mut chars)?;
-                    (at + 2, Kind::CrLf)
+                    (at + 2, FindingKind::CrLf)
                 } else if next.is_none() && !closed {
                     break;
                 } else {
-                    (at + 1, Kind::Cr)
+                    (at + 1, FindingKind::Cr)
                 }
             }
-            _ if is_line_break(c) => (at + c.len_utf8(), Kind::HardBreak { scalar: c }),
+            _ if is_line_break(c) => (at + c.len_utf8(), FindingKind::HardBreak { scalar: c }),
             _ => continue,
         };
         visit(at..end, kind, work)?;
@@ -625,7 +640,7 @@ fn malformed_source_prepays_findings_consolidation_at_any_retention_cap() {
             assert_eq!(scan.findings.as_ptr(), allocation);
             assert_eq!(
                 scan.findings.first().map(|finding| finding.kind),
-                Some(Kind::MalformedUtf8)
+                Some(FindingKind::MalformedUtf8)
             );
         }
     }

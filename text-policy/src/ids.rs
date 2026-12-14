@@ -260,7 +260,7 @@ impl RuleId {
         self.descriptor().impact
     }
 
-    pub const fn as_rule(&self) -> Rule {
+    pub(crate) const fn as_rule(&self) -> Rule {
         match self.0 {
             RuleIdInner::TagPayloadsV1 => Rule::TagPayloads,
             RuleIdInner::EmojiV1 => Rule::Emoji,
@@ -317,22 +317,8 @@ impl std::str::FromStr for RuleId {
     }
 }
 
-impl From<RuleId> for Rule {
-    fn from(id: RuleId) -> Self {
-        id.as_rule()
-    }
-}
-
-impl TryFrom<Rule> for RuleId {
-    type Error = UnknownId;
-
-    fn try_from(rule: Rule) -> Result<Self, Self::Error> {
-        rule.as_rule_id().ok_or(UnknownId)
-    }
-}
-
 impl Rule {
-    pub const fn as_rule_id(self) -> Option<RuleId> {
+    pub(crate) const fn as_rule_id(self) -> Option<RuleId> {
         match self {
             Self::TagPayloads => Some(RuleId::TAG_PAYLOADS_V1),
             Self::Emoji => Some(RuleId::EMOJI_V1),

@@ -9,10 +9,10 @@ use text_policy::{
 };
 use unicode_normalization::UnicodeNormalization;
 
+const FINDINGS_CAP: usize = 100;
 const BUDGET: Budget = Budget::new()
     .with_input_bytes(4096)
     .with_work(1_048_576)
-    .with_findings(100)
     .with_output_bytes(4096);
 const FIELDS: [FieldId; 2] = [FieldId::PROSE_V1, FieldId::LABEL_V1];
 const PACKS: [PackId; 4] = [
@@ -277,7 +277,7 @@ fn adding_a_pack_preserves_a_pass() {
         for input in &inputs {
             let decisions: Vec<_> = profiles
                 .iter()
-                .map(|profile| evaluate_decision(profile, input, BUDGET.findings()).0)
+                .map(|profile| evaluate_decision(profile, input, FINDINGS_CAP).0)
                 .collect();
             for (index, (profile, decision)) in profiles.iter().zip(&decisions).enumerate() {
                 if *decision != Decision::Pass {
@@ -312,7 +312,7 @@ fn adding_a_pack_preserves_a_pass() {
 fn accepted_output_passes_unchanged_on_reapplication() {
     let inputs = inputs();
     let mut accepted = 0;
-    let opts = ReportOptions::new().findings(BUDGET.findings());
+    let opts = ReportOptions::new().findings(FINDINGS_CAP);
     for field in FIELDS {
         for profile in configurations(field) {
             for input in &inputs {
@@ -345,7 +345,7 @@ fn retained_findings_cap_preserves_the_verdict() {
     for field in FIELDS {
         for profile in configurations(field) {
             for input in &inputs {
-                let full = evaluate_decision(&profile, input, BUDGET.findings()).0;
+                let full = evaluate_decision(&profile, input, FINDINGS_CAP).0;
                 for cap in [0, 1] {
                     let limited = evaluate_decision(&profile, input, cap).0;
                     assert_eq!(

@@ -8,17 +8,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use text_policy::{
-    Budget, Class, Classes, Completeness, Counts, DecompositionTag, Error, Finding, Kind, Profile,
-    ProfileResult, Refusal, RepairConflictCause, Resource, Rule, SourceText, UNICODE_VERSION, Unit,
-    Utf8, Verdict, escape, inspect, measure,
+    Attribution, Budget, BuildError, Class, Classes, Counts, DecidingTarget, DecompositionTag,
+    EncodingErrorKind, Evaluation, Exhaustion, FindingKind, Input, MeasureOutcome, Outcome,
+    PolicyBuilder, PolicyMatcher, RefusalClass, RefusalReason, Repertoire, ReportOptions, RuleId,
+    SectionState, UNICODE_VERSION, Unit, escape, inspect_input, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
 const FULL: Budget = Budget::new()
     .with_input_bytes(10_000_000)
     .with_work(100_000_000)
-    .with_findings(100_000)
     .with_output_bytes(10_000_000);
+
+const ALL_FINDINGS: ReportOptions = ReportOptions::new().findings(100_000);
+const ALL_OBSERVATIONS: ReportOptions = ReportOptions::new().observations(100_000);
 
 macro_rules! data {
     ($name:literal) => {
@@ -46,45 +49,60 @@ fn tag(text: &str) -> String {
         .collect()
 }
 
-fn checked(input: &[u8], rule: Rule, budget: Budget) -> ProfileResult<'_> {
-    Profile::builder()
+fn exact_range(attr: &Attribution) -> std::ops::Range<usize> {
+    match attr {
+        Attribution::Exact(span) => span.as_usize_range().unwrap(),
+        other => panic!("expected Attribution::Exact, got {other:?}"),
+    }
+}
+
+fn checked(input: &[u8], rule: RuleId, budget: Budget) -> Evaluation<'_> {
+    PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
         .reject(rule)
-        .build()
+        .compile()
         .unwrap()
-        .apply(input, budget)
-        .unwrap()
+        .evaluate_with_options(Input::utf8_bytes(input), budget, &ALL_FINDINGS)
 }
 
-fn refusals(text: &str, rule: Rule) -> impl Iterator<Item = Finding> {
-    let result = checked(text.as_bytes(), rule, FULL);
-    assert!(matches!(result.verdict, Verdict::Pass | Verdict::Refuse(_)));
-    result
-        .scan
-        .findings
-        .into_iter()
-        .filter(|finding| finding.rule.is_some())
+fn refusals(text: &str, rule: RuleId) -> Vec<(std::ops::Range<usize>, FindingKind)> {
+    let eval = checked(text.as_bytes(), rule, FULL);
+    assert!(matches!(
+        eval.outcome(),
+        Outcome::Pass(_) | Outcome::Refuse(_)
+    ));
+    eval.report()
+        .findings()
+        .iter()
+        .map(|finding| {
+            assert_eq!(finding.matcher(), PolicyMatcher::Rule(rule));
+            (exact_range(finding.attribution()), finding.kind())
+        })
+        .collect()
 }
 
-fn edited(input: &str, edit: Rule, budget: Budget) -> ProfileResult<'_> {
-    Profile::builder()
+fn edited(input: &str, edit: RuleId, budget: Budget) -> Evaluation<'_> {
+    PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
         .repair(edit)
-        .build()
+        .compile()
         .unwrap()
-        .apply(input, budget)
-        .unwrap()
+        .evaluate_with_options(Input::str(input), budget, &ALL_FINDINGS)
 }
 
-fn hidden(text: &str) -> Verdict {
-    checked(text.as_bytes(), Rule::TagPayloads, FULL).verdict
+fn hidden_passes(text: &str) -> bool {
+    matches!(
+        checked(text.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL).outcome(),
+        Outcome::Pass(_)
+    )
 }
 
 fn emoji(text: &str) -> Vec<std::ops::Range<usize>> {
-    checked(text.as_bytes(), Rule::Emoji, FULL)
-        .scan
-        .findings
-        .into_iter()
-        .filter(|f| f.rule.is_some())
-        .map(|f| f.source)
+    checked(text.as_bytes(), RuleId::EMOJI_V1, FULL)
+        .report()
+        .findings()
+        .iter()
+        .map(|f| exact_range(f.attribution()))
         .collect()
 }
 
@@ -112,22 +130,29 @@ fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
         "\u{FFFD}",
         &format!("é{}", "\u{301}\u{308}".repeat(8192)),
     ] {
-        let report = inspect(s.as_bytes(), FULL).unwrap();
-        assert_eq!(report.input, s.as_bytes());
-        assert_eq!(report.scan.utf8, Utf8::Valid, "{s:?}");
-        assert_eq!(hidden(s), Verdict::Pass, "{s:?}");
+        assert!(
+            matches!(
+                inspect_input(Input::utf8_bytes(s.as_bytes()), FULL, &ALL_OBSERVATIONS),
+                MeasureOutcome::Complete(_)
+            ),
+            "{s:?}"
+        );
+        assert!(hidden_passes(s), "{s:?}");
     }
-    let report = inspect("é\u{202E}x".as_bytes(), FULL).unwrap();
-    let finding = report
-        .scan
-        .findings
+    let MeasureOutcome::Complete(report) =
+        inspect_input(Input::str("é\u{202E}x"), FULL, &ALL_OBSERVATIONS)
+    else {
+        panic!("expected complete measurement");
+    };
+    let obs = report
+        .observations()
         .iter()
-        .find(|f| f.source == (2..5))
+        .find(|o| exact_range(o.attribution()) == (2..5))
         .unwrap();
-    let Kind::Scalar { classes, .. } = finding.kind else {
+    let FindingKind::Scalar { classes, .. } = obs.kind() else {
         panic!("expected scalar")
     };
-    assert_eq!(finding.kind.name(), "RIGHT-TO-LEFT OVERRIDE");
+    assert_eq!(obs.kind().name(), "RIGHT-TO-LEFT OVERRIDE");
     for class in [Class::Format, Class::BidiControl, Class::DefaultIgnorable] {
         assert!(classes.contains(class));
     }
@@ -226,13 +251,18 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
     let mut tested = 0;
     for start in (0..0x110000).step_by(4096) {
         let text: String = (start..start + 4096).filter_map(char::from_u32).collect();
-        let report = inspect(text.as_bytes(), FULL).unwrap();
-        let mut findings = report
-            .scan
-            .findings
+        let MeasureOutcome::Complete(report) =
+            inspect_input(Input::str(&text), FULL, &ALL_OBSERVATIONS)
+        else {
+            panic!("expected complete measurement");
+        };
+        let mut observations = report
+            .observations()
             .iter()
-            .filter_map(|f| match f.kind {
-                Kind::Scalar { scalar, classes } => Some((f.source.clone(), scalar, classes)),
+            .filter_map(|o| match o.kind() {
+                FindingKind::Scalar { scalar, classes } => {
+                    Some((exact_range(o.attribution()), scalar, classes))
+                }
                 _ => None,
             })
             .peekable();
@@ -240,9 +270,12 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             tested += 1;
             let wanted = expected[c as usize];
             if wanted == 0 {
-                assert!(findings.peek().is_none_or(|&(_, cp, _)| cp != c), "{c:?}");
+                assert!(
+                    observations.peek().is_none_or(|&(_, cp, _)| cp != c),
+                    "{c:?}"
+                );
             } else {
-                let (range, reported, actual) = findings.next().unwrap();
+                let (range, reported, actual) = observations.next().unwrap();
                 assert_eq!((range, reported), (start..start + c.len_utf8(), c));
                 for (i, &class) in classes.iter().enumerate() {
                     assert_eq!(
@@ -253,20 +286,20 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                 }
             }
         }
-        assert!(findings.next().is_none());
+        assert!(observations.next().is_none());
 
         // Space separates adjacent code points so none can supply an exception.
         let isolated: String = text.chars().flat_map(|c| [c, ' ']).collect();
         for rule in [
-            Rule::BidiControls,
-            Rule::Invisibles,
-            Rule::Controls,
-            Rule::ControlsExceptTabLf,
-            Rule::StyledAlphanumerics,
-            Rule::PrivateUse,
-            Rule::Unassigned,
+            RuleId::BIDI_CONTROLS_V1,
+            RuleId::INVISIBLES_V1,
+            RuleId::CONTROLS_V1,
+            RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
+            RuleId::STYLED_ALPHANUMERICS_V1,
+            RuleId::PRIVATE_USE_V1,
+            RuleId::UNASSIGNED_V1,
         ] {
-            let mut actual = refusals(&isolated, rule);
+            let mut actual = refusals(&isolated, rule).into_iter();
             for (at, c) in isolated.char_indices().step_by(2) {
                 let mask = expected[c as usize];
                 let has = |class| {
@@ -274,43 +307,39 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                     mask & (1 << i) != 0
                 };
                 let refuses = match rule {
-                    Rule::BidiControls => has(Class::BidiControl),
-                    Rule::Invisibles => has(Class::Format) || has(Class::DefaultIgnorable),
-                    Rule::Controls => has(Class::Control),
-                    Rule::ControlsExceptTabLf => has(Class::Control) && !matches!(c, '\t' | '\n'),
-                    Rule::PrivateUse => has(Class::PrivateUse),
-                    Rule::Unassigned => has(Class::Unassigned) || has(Class::Noncharacter),
-                    Rule::StyledAlphanumerics => styles.contains_key(&(c as usize)),
-                    _ => panic!("unexpected rule {}", rule.id()),
+                    RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl),
+                    RuleId::INVISIBLES_V1 => has(Class::Format) || has(Class::DefaultIgnorable),
+                    RuleId::CONTROLS_V1 => has(Class::Control),
+                    RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
+                        has(Class::Control) && !matches!(c, '\t' | '\n')
+                    }
+                    RuleId::PRIVATE_USE_V1 => has(Class::PrivateUse),
+                    RuleId::UNASSIGNED_V1 => has(Class::Unassigned) || has(Class::Noncharacter),
+                    RuleId::STYLED_ALPHANUMERICS_V1 => styles.contains_key(&(c as usize)),
+                    _ => panic!("unexpected rule {rule}"),
                 };
                 if refuses {
-                    let kind = if rule == Rule::StyledAlphanumerics {
-                        Kind::StyledCompatibility {
+                    let kind = if rule == RuleId::STYLED_ALPHANUMERICS_V1 {
+                        FindingKind::StyledCompatibility {
                             scalar: c,
                             tag: styles[&(c as usize)],
                         }
-                    } else if rule == Rule::Invisibles && has(Class::TagPayload) {
-                        Kind::TagPayload
+                    } else if rule == RuleId::INVISIBLES_V1 && has(Class::TagPayload) {
+                        FindingKind::TagPayload
                     } else {
-                        Kind::Scalar {
+                        FindingKind::Scalar {
                             scalar: c,
                             classes: Classes::of(c),
                         }
                     };
                     assert_eq!(
                         actual.next(),
-                        Some(Finding {
-                            text: SourceText::Input,
-                            source: at..at + c.len_utf8(),
-                            kind,
-                            rule: Some(rule)
-                        }),
-                        "{} {c:?}",
-                        rule.id(),
+                        Some((at..at + c.len_utf8(), kind)),
+                        "{rule} {c:?}"
                     );
                 }
             }
-            assert!(actual.next().is_none(), "{} {start:X}", rule.id());
+            assert!(actual.next().is_none(), "{rule} {start:X}");
         }
     }
     assert_eq!(tested, 1_112_064);
@@ -368,8 +397,9 @@ fn contextj_scalar_predicates_match_unicode_data() {
                 text.push(' ');
             }
         }
-        let refused: BTreeSet<_> = refusals(&text, Rule::Invisibles)
-            .map(|finding| finding.source.start)
+        let refused: BTreeSet<_> = refusals(&text, RuleId::INVISIBLES_V1)
+            .into_iter()
+            .map(|(source, _)| source.start)
             .collect();
         for (at, c, allowed) in positions {
             assert_eq!(
@@ -419,14 +449,17 @@ fn complete_flag_and_legacy_tag_contexts() {
     assert_eq!(codes.len(), 5684);
     for id in codes {
         let flag = format!("🏴{}\u{E007F}", tag(&id));
-        assert_eq!(hidden(&flag), Verdict::Pass, "{id}");
+        assert!(hidden_passes(&flag), "{id}");
         assert_eq!(emoji(&flag), [0..flag.len()], "{id}");
-        assert!(refusals(&flag, Rule::Invisibles).next().is_none(), "{id}");
+        assert!(refusals(&flag, RuleId::INVISIBLES_V1).is_empty(), "{id}");
         let extended = format!("{flag}\u{0301}");
-        let payload = refusals(&extended, Rule::Invisibles).next().unwrap();
+        let (payload_source, payload_kind) = refusals(&extended, RuleId::INVISIBLES_V1)
+            .into_iter()
+            .next()
+            .unwrap();
         assert_eq!(
-            (payload.source, payload.kind),
-            (4..flag.len() - 4, Kind::TagPayload),
+            (payload_source, payload_kind),
+            (4..flag.len() - 4, FindingKind::TagPayload),
             "{id}"
         );
     }
@@ -439,7 +472,7 @@ fn complete_flag_and_legacy_tag_contexts() {
         "\u{E002}".into(),
         "\u{E0002}".into(),
     ] {
-        assert_eq!(hidden(&s), Verdict::Pass);
+        assert!(hidden_passes(&s));
     }
     for (before, payload, after) in [
         ("ok", "secret", ""),
@@ -456,31 +489,45 @@ fn complete_flag_and_legacy_tag_contexts() {
     ] {
         let encoded = tag(payload);
         let input = format!("{before}{encoded}{after}");
-        let decision = checked(input.as_bytes(), Rule::TagPayloads, FULL);
+        let decision = checked(input.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL);
         let extra = usize::from(after == "\u{E007E}") * after.len();
-        let finding = Finding {
-            text: SourceText::Input,
-            source: before.len()..before.len() + encoded.len() + extra,
-            kind: Kind::TagPayload,
-            rule: Some(Rule::TagPayloads),
+        let expected_range = before.len()..before.len() + encoded.len() + extra;
+        let Outcome::Refuse(refused) = decision.outcome() else {
+            panic!("expected refusal for {input:?}");
         };
         assert_eq!(
-            decision.verdict,
-            Verdict::Refuse(Refusal::Rule {
-                rule: Rule::TagPayloads,
-                text: finding.text,
-                kind: finding.kind,
-            }),
+            refused.deciding_refusal().class(),
+            RefusalClass::Rule,
             "{input:?}"
         );
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::TAG_PAYLOADS_V1),
+            "{input:?}"
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
+                kind: FindingKind::TagPayload,
+            },
+            "{input:?}"
+        );
+        assert_eq!(exact_range(refused.attribution()), expected_range);
         let causes: Vec<_> = decision
-            .scan
-            .findings
+            .report()
+            .findings()
             .iter()
-            .filter(|f| f.rule.is_some())
+            .map(|f| (f.matcher(), f.kind(), exact_range(f.attribution())))
             .collect();
-        assert_eq!(causes, [&finding]);
-        assert_eq!(decision.refusal_source, Some(finding.source));
+        assert_eq!(
+            causes,
+            [(
+                PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
+                FindingKind::TagPayload,
+                expected_range
+            )]
+        );
     }
 }
 
@@ -493,7 +540,7 @@ fn every_registered_variation_pair_and_unlisted_selectors_pass_hidden_content() 
     ] {
         for row in rows(corpus) {
             let input = spelling(row.split_once(';').unwrap().0);
-            assert_eq!(hidden(&input), Verdict::Pass, "{row}");
+            assert!(hidden_passes(&input), "{row}");
         }
     }
     for input in [
@@ -502,7 +549,7 @@ fn every_registered_variation_pair_and_unlisted_selectors_pass_hidden_content() 
         "\u{3402}\u{E0100}",
         "A\u{180F}",
     ] {
-        assert_eq!(hidden(input), Verdict::Pass);
+        assert!(hidden_passes(input));
     }
 }
 
@@ -513,8 +560,8 @@ fn emoji_18_rows_and_presentation_pairs() {
     for row in rows(data!("emoji-test.txt")) {
         let (hex, status) = row.split_once(';').unwrap();
         let s = spelling(hex);
-        assert_eq!(hidden(&s), Verdict::Pass, "{row}");
-        assert!(refusals(&s, Rule::Invisibles).next().is_none(), "{row}");
+        assert!(hidden_passes(&s), "{row}");
+        assert!(refusals(&s, RuleId::INVISIBLES_V1).is_empty(), "{row}");
         let joiners_and_selectors: Vec<_> = s
             .char_indices()
             .filter(|&(_, c)| matches!(c, '\u{200D}' | '\u{FE0E}' | '\u{FE0F}'))
@@ -522,8 +569,9 @@ fn emoji_18_rows_and_presentation_pairs() {
             .collect();
         if !joiners_and_selectors.is_empty() {
             let extended = format!("{s}\u{0301}");
-            let refused: Vec<_> = refusals(&extended, Rule::Invisibles)
-                .map(|finding| finding.source)
+            let refused: Vec<_> = refusals(&extended, RuleId::INVISIBLES_V1)
+                .into_iter()
+                .map(|(source, _)| source)
                 .collect();
             assert_eq!(refused, joiners_and_selectors, "{row}");
         }
@@ -540,10 +588,11 @@ fn emoji_18_rows_and_presentation_pairs() {
     for row in rows(data!("emoji-variation-sequences.txt")) {
         let (hex, style) = row.split_once(';').unwrap();
         let s = spelling(hex);
-        assert!(refusals(&s, Rule::Invisibles).next().is_none(), "{row}");
+        assert!(refusals(&s, RuleId::INVISIBLES_V1).is_empty(), "{row}");
         let extended = format!("{s}\u{0301}");
-        let refused: Vec<_> = refusals(&extended, Rule::Invisibles)
-            .map(|finding| finding.source)
+        let refused: Vec<_> = refusals(&extended, RuleId::INVISIBLES_V1)
+            .into_iter()
+            .map(|(source, _)| source)
             .collect();
         assert_eq!(refused, [s.len() - 3..s.len()], "{row}");
         if style.trim_start().starts_with("text style") {
@@ -563,71 +612,40 @@ fn emoji_18_rows_and_presentation_pairs() {
 }
 
 #[test]
-fn emoji_removal_preserves_other_bytes_and_reports_conflicts() {
-    let input = "\u{FEFF} é\r\n👩\u{200D}🔬A\u{301} سلام\t";
-    let removal = edited(input, Rule::Emoji, FULL).output.unwrap();
-    assert_eq!(removal, "\u{FEFF} é\r\nA\u{301} سلام\t");
-    assert!(emoji(&removal).is_empty());
-    assert_eq!(edited(&removal, Rule::Emoji, FULL).output.unwrap(), removal);
-    for (input, cause, sources) in [
-        (
-            "👩\u{200D}⚕\u{FE0E}",
-            RepairConflictCause::SplitsGrapheme,
-            vec![0..13],
-        ),
-        ("😀\u{301}", RepairConflictCause::SplitsGrapheme, vec![0..6]),
-        (
-            "🇫😀🇮",
-            RepairConflictCause::ChangesGraphemeSegmentation,
-            vec![0..4, 8..12],
-        ),
-        (
-            "🇦😀🇦",
-            RepairConflictCause::ChangesGraphemeSegmentation,
-            vec![0..4, 8..12],
-        ),
-        (
-            "\r😀\n",
-            RepairConflictCause::ChangesGraphemeSegmentation,
-            vec![0..1, 5..6],
-        ),
-        (
-            "\u{1100}😀\u{1161}",
-            RepairConflictCause::ChangesGraphemeSegmentation,
-            vec![0..3, 7..10],
-        ),
-    ] {
-        let result = edited(input, Rule::Emoji, FULL);
-        assert_eq!(
-            result.verdict,
-            Verdict::Refuse(Refusal::RepairConflict {
-                rule: Rule::Emoji,
-                cause,
-                text: SourceText::Input,
-            }),
-            "{input:?}"
-        );
-        assert_eq!(result.repair_conflict_sources, sources);
-    }
+fn emoji_repair_is_rejected_by_builder() {
+    assert_eq!(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::EMOJI_V1)
+            .compile()
+            .unwrap_err(),
+        BuildError::NoRepair(RuleId::EMOJI_V1)
+    );
 }
 
 #[test]
 fn nfc_lines_and_count_units() {
     let input = "\u{1100}\u{1161} e\u{301} \u{16D63}\u{16D68} \u{0344}";
-    let normalized = edited(input, Rule::NonNfc, FULL).output.unwrap();
+    let normalized = edited(input, RuleId::NON_NFC_V1, FULL)
+        .accepted()
+        .unwrap()
+        .as_str()
+        .to_owned();
     assert_eq!(normalized, "가 é \u{16D6A} \u{0308}\u{0301}");
     assert_eq!(normalized, input.nfc().collect::<String>());
     assert_eq!(
-        edited(&normalized, Rule::NonNfc, FULL).output.unwrap(),
+        edited(&normalized, RuleId::NON_NFC_V1, FULL)
+            .accepted()
+            .unwrap()
+            .as_str(),
         normalized
     );
-    let decision = checked(input.as_bytes(), Rule::NonNfc, FULL);
+    let decision = checked(input.as_bytes(), RuleId::NON_NFC_V1, FULL);
     let refused: Vec<_> = decision
-        .scan
-        .findings
+        .report()
+        .findings()
         .iter()
-        .filter(|f| f.rule.is_some())
-        .map(|f| &input[f.source.clone()])
+        .map(|f| &input[exact_range(f.attribution())])
         .collect();
     assert_eq!(
         refused,
@@ -638,45 +656,62 @@ fn nfc_lines_and_count_units() {
             " \u{0344}"
         ]
     );
-    assert_eq!(
-        checked(normalized.as_bytes(), Rule::NonNfc, FULL).verdict,
-        Verdict::Pass
-    );
-    assert_eq!(
-        checked("\u{0301}".as_bytes(), Rule::NonNfc, FULL).verdict,
-        Verdict::Pass
-    );
+    assert!(matches!(
+        checked(normalized.as_bytes(), RuleId::NON_NFC_V1, FULL).outcome(),
+        Outcome::Pass(_)
+    ));
+    assert!(matches!(
+        checked("\u{0301}".as_bytes(), RuleId::NON_NFC_V1, FULL).outcome(),
+        Outcome::Pass(_)
+    ));
 
     let input = "\r\n\ra\n\x0B\x0C\u{0085}\u{2028}\u{2029}";
     for (rule, expected) in [
-        (Rule::Cr, vec![0..2, 2..3]),
+        (RuleId::CR_V1, vec![0..2, 2..3]),
         (
-            Rule::LineBreaks,
+            RuleId::LINE_BREAKS_V1,
             vec![0..2, 2..3, 4..5, 5..6, 6..7, 7..9, 9..12, 12..15],
         ),
     ] {
         let decision = checked(input.as_bytes(), rule, FULL);
-        assert!(
-            matches!(decision.verdict, Verdict::Refuse(Refusal::Rule { rule: matched, .. }) if matched == rule)
+        let Outcome::Refuse(refused) = decision.outcome() else {
+            panic!("expected refusal for {rule}");
+        };
+        assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(rule)
         );
         let breaks: Vec<_> = decision
-            .scan
-            .findings
-            .into_iter()
-            .filter(|f| f.rule.is_some())
-            .map(|f| f.source)
+            .report()
+            .findings()
+            .iter()
+            .map(|f| exact_range(f.attribution()))
             .collect();
         assert_eq!(breaks, expected);
     }
-    let lf = edited(input, Rule::Cr, FULL).output.unwrap();
+    let lf = edited(input, RuleId::CR_V1, FULL)
+        .accepted()
+        .unwrap()
+        .as_str()
+        .to_owned();
     assert_eq!(lf, "\n\na\n\x0B\x0C\u{0085}\u{2028}\u{2029}");
-    assert_eq!(edited(&lf, Rule::Cr, FULL).output.unwrap(), lf);
     assert_eq!(
-        checked(lf.as_bytes(), Rule::Cr, FULL).verdict,
-        Verdict::Pass
+        edited(&lf, RuleId::CR_V1, FULL)
+            .accepted()
+            .unwrap()
+            .as_str(),
+        lf
     );
+    assert!(matches!(
+        checked(lf.as_bytes(), RuleId::CR_V1, FULL).outcome(),
+        Outcome::Pass(_)
+    ));
     let text = "👩\u{200D}🔬";
-    let counts = measure(text, FULL).unwrap();
+    let MeasureOutcome::Complete(report) = measure_input(Input::str(text), FULL) else {
+        panic!("expected complete measurement");
+    };
+    let counts = *report.counts().unwrap();
     assert_eq!(
         (
             counts.bytes,
@@ -687,14 +722,11 @@ fn nfc_lines_and_count_units() {
         (11, 3, 5, 1)
     );
     assert_eq!(counts.unicode_version, UNICODE_VERSION);
-    let report = inspect(text.as_bytes(), FULL).unwrap();
-    assert_eq!(report.unicode_version, UNICODE_VERSION);
-    assert_eq!(report.scan.counts, Some(counts));
-    assert_eq!(
-        inspect(b"\xff", FULL).unwrap().unicode_version,
-        UNICODE_VERSION
-    );
-    assert_eq!(measure("", FULL).unwrap(), Counts::default());
+    assert_eq!(report.edition().unicode_version(), UNICODE_VERSION);
+    let MeasureOutcome::Complete(empty) = measure_input(Input::str(""), FULL) else {
+        panic!("expected complete measurement");
+    };
+    assert_eq!(empty.counts().copied(), Some(Counts::default()));
 }
 
 #[test]
@@ -708,51 +740,69 @@ fn normalization_budgets_cover_alternating_classes_and_decomposition() {
     ] {
         let short = FULL.with_work(3 * input.len() as u64);
         assert_eq!(
-            edited(&input, Rule::NonNfc, short).verdict,
-            Verdict::Incomplete(Resource::Work)
+            edited(&input, RuleId::NON_NFC_V1, short).outcome(),
+            &Outcome::Incomplete(Exhaustion::Work)
         );
-        let full = edited(&input, Rule::NonNfc, FULL);
-        assert_eq!(full.verdict, Verdict::Pass);
-        assert_eq!(full.output.as_deref(), Some(normalized.as_str()));
+        let full = edited(&input, RuleId::NON_NFC_V1, FULL);
+        assert_eq!(full.accepted().unwrap().as_str(), normalized);
     }
 }
 
 #[test]
 fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
     let input = "\u{1100}".repeat(4096);
-    let counts = measure(&input, FULL).unwrap();
+    let MeasureOutcome::Complete(measured) = measure_input(Input::str(&input), FULL) else {
+        panic!("expected complete measurement");
+    };
+    let counts = *measured.counts().unwrap();
     assert_eq!(
         (counts.bytes, counts.scalars, counts.graphemes),
         (12288, 4096, 1)
     );
     let short = FULL.with_work((counts.scalars - 1) as u64);
-    assert!(matches!(
-        measure(&input, short),
-        Err(Error::Exhausted(Resource::Work))
-    ));
-
-    let limit = Profile::builder().limit(Unit::Graphemes, 1);
-    let graphemes = limit.clone().build().unwrap();
     assert_eq!(
-        graphemes.apply(input.as_str(), FULL).unwrap().verdict,
-        Verdict::Pass
+        measure_input(Input::str(&input), short),
+        MeasureOutcome::Incomplete(Exhaustion::Work)
     );
-    let bytes = limit.limit(Unit::Bytes, input.len() - 1).build().unwrap();
+
+    let limit = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .limit(Unit::Graphemes, 1);
+    let graphemes = limit.clone().compile().unwrap();
+    assert!(matches!(
+        graphemes.evaluate(Input::str(&input), FULL).outcome(),
+        Outcome::Pass(_)
+    ));
+    let bytes = limit
+        .limit(Unit::Bytes, (input.len() - 1) as u64)
+        .compile()
+        .unwrap();
+    let eval = bytes.evaluate(Input::str(&input), FULL);
+    let Outcome::Refuse(refused) = eval.outcome() else {
+        panic!("expected limit refusal");
+    };
     assert_eq!(
-        bytes.apply(input.as_str(), FULL).unwrap().verdict,
-        Verdict::Refuse(Refusal::Limits)
+        refused.deciding_refusal().class(),
+        RefusalClass::MaxLimitExceeded
     );
 }
 
 #[test]
 fn surrogate_encodings_are_invalid_utf8() {
     for bytes in [b"\xED\xA0\x80", b"\xED\xBF\xBF"] {
-        let report = inspect(bytes, FULL).unwrap();
-        assert_eq!(report.scan.utf8, Utf8::Invalid);
-        assert_eq!(report.input, bytes);
-        let check = checked(bytes, Rule::Controls, FULL);
-        assert_eq!(check.verdict, Verdict::InvalidUtf8);
-        assert!(check.output.is_none());
+        assert!(matches!(
+            inspect_input(Input::utf8_bytes(bytes), FULL, &ALL_OBSERVATIONS),
+            MeasureOutcome::InvalidEncoding(failure) if failure.kind() == EncodingErrorKind::InvalidUtf8
+        ));
+        let check = checked(bytes, RuleId::CONTROLS_V1, FULL);
+        let Outcome::Refuse(refused) = check.outcome() else {
+            panic!("expected invalid encoding refusal");
+        };
+        assert_eq!(
+            refused.deciding_refusal().class(),
+            RefusalClass::InvalidEncoding
+        );
+        assert_eq!(refused.deciding_refusal().target(), &DecidingTarget::Absent);
     }
 }
 
@@ -793,13 +843,12 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
                 random.to_le_bytes()[0]
             })
             .collect();
-        let report = inspect(&bytes, FULL).unwrap();
-        assert_eq!(report.input, bytes);
+        let outcome = inspect_input(Input::utf8_bytes(&bytes), FULL, &ALL_OBSERVATIONS);
         assert_eq!(
-            report.scan.utf8 == Utf8::Valid,
+            matches!(outcome, MeasureOutcome::Complete(_)),
             std::str::from_utf8(&bytes).is_ok()
         );
-        let ascii = escape(report.input).to_string();
+        let ascii = escape(&bytes).to_string();
         assert!(ascii.bytes().all(|b| (0x20..=0x7E).contains(&b)));
         assert_eq!(unescape(&ascii), bytes);
     }
@@ -816,94 +865,115 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     for text in fixtures {
         for cut in 0..text.len() {
             let budget = FULL.with_input_bytes(cut as u64);
-            let report = inspect(text.as_bytes(), budget).unwrap();
-            assert_eq!(report.input, text.as_bytes());
             assert_eq!(
-                report.scan.completeness,
-                Completeness::Incomplete(Resource::InputBytes)
+                inspect_input(
+                    Input::utf8_bytes(text.as_bytes()),
+                    budget,
+                    &ALL_OBSERVATIONS
+                ),
+                MeasureOutcome::Incomplete(Exhaustion::InputBytes)
             );
-            assert_eq!(report.scan.utf8, Utf8::Undecided);
-            assert!(report.scan.counts.is_none());
-            assert!(text.is_char_boundary(report.scan.scanned.end));
             for rule in [
-                Rule::TagPayloads,
-                Rule::Emoji,
-                Rule::NonNfc,
-                Rule::Cr,
-                Rule::LineBreaks,
+                RuleId::TAG_PAYLOADS_V1,
+                RuleId::EMOJI_V1,
+                RuleId::NON_NFC_V1,
+                RuleId::CR_V1,
+                RuleId::LINE_BREAKS_V1,
             ] {
                 assert_eq!(
-                    checked(text.as_bytes(), rule, budget).verdict,
-                    Verdict::Incomplete(Resource::InputBytes)
+                    checked(text.as_bytes(), rule, budget).outcome(),
+                    &Outcome::Incomplete(Exhaustion::InputBytes)
                 );
             }
             if !text.is_char_boundary(cut) {
-                let eof = inspect(&text.as_bytes()[..cut], FULL).unwrap();
-                assert_eq!(eof.scan.utf8, Utf8::Invalid);
+                assert!(matches!(
+                    inspect_input(
+                        Input::utf8_bytes(&text.as_bytes()[..cut]),
+                        FULL,
+                        &ALL_OBSERVATIONS
+                    ),
+                    MeasureOutcome::InvalidEncoding(_)
+                ));
             }
         }
     }
     let overlong = b"\xC0\xAF";
-    let report = inspect(overlong, FULL).unwrap();
-    assert_eq!(report.input, overlong);
-    assert_eq!(report.scan.utf8, Utf8::Invalid);
+    assert!(matches!(
+        inspect_input(Input::utf8_bytes(overlong), FULL, &ALL_OBSERVATIONS),
+        MeasureOutcome::InvalidEncoding(failure) if failure.kind() == EncodingErrorKind::InvalidUtf8
+    ));
+    let overlong_check = checked(overlong, RuleId::CONTROLS_V1, FULL);
+    let Outcome::Refuse(refused) = overlong_check.outcome() else {
+        panic!("expected invalid encoding refusal");
+    };
     assert_eq!(
-        checked(overlong, Rule::Controls, FULL).verdict,
-        Verdict::InvalidUtf8
+        refused.deciding_refusal().class(),
+        RefusalClass::InvalidEncoding
     );
 
     let raw = b"e\xF0\x9F\x92\xe2\x80\xae\xFF";
-    let report = inspect(raw, FULL).unwrap();
-    assert_eq!(unescape(&escape(report.input).to_string()), raw);
-    assert!(
-        report
-            .scan
-            .findings
-            .iter()
-            .any(|f| f.source == (4..7) && f.kind.name() == "RIGHT-TO-LEFT OVERRIDE")
-    );
+    assert_eq!(unescape(&escape(raw).to_string()), raw);
+    assert!(matches!(
+        inspect_input(Input::utf8_bytes(raw), FULL, &ALL_OBSERVATIONS),
+        MeasureOutcome::InvalidEncoding(failure) if failure.span().as_usize_range() == Some(1..4)
+    ));
     let separated = format!("🇫{}🇮", char::REPLACEMENT_CHARACTER);
     let mut split = "🇫".as_bytes().to_vec();
     split.push(0xFF);
     split.extend_from_slice("🇮".as_bytes());
     assert!(emoji(&separated).is_empty());
-    assert!(
-        !checked(&split, Rule::Emoji, FULL)
-            .scan
-            .findings
-            .iter()
-            .any(|f| f.kind == Kind::Emoji)
+    let split_eval = checked(&split, RuleId::EMOJI_V1, FULL);
+    assert!(matches!(
+        split_eval.outcome(),
+        Outcome::Refuse(refused)
+            if refused.deciding_refusal().class() == RefusalClass::InvalidEncoding
+    ));
+    assert!(split_eval.report().findings().is_empty());
+
+    let encoded = format!("{} {}", tag("secret"), tag("hidden"));
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .reject(RuleId::TAG_PAYLOADS_V1)
+        .compile()
+        .unwrap();
+    let observed =
+        profile.evaluate_with_options(Input::utf8_bytes(encoded.as_bytes()), FULL, &ALL_FINDINGS);
+    let capped = profile.evaluate_with_options(
+        Input::utf8_bytes(encoded.as_bytes()),
+        FULL,
+        &ReportOptions::new().findings(1),
     );
-
-    let encoded = tag("secret");
-    let zero = FULL.with_findings(0);
-    let observed = checked(encoded.as_bytes(), Rule::TagPayloads, FULL);
-    let dropped = checked(encoded.as_bytes(), Rule::TagPayloads, zero);
-    assert_eq!(dropped.verdict, observed.verdict);
-    assert_eq!(dropped.scan.omitted_findings, observed.scan.findings.len());
-    assert!(dropped.scan.findings.is_empty());
-
-    let short = FULL.with_work(2);
-    let cut = inspect(raw, short).unwrap();
-    assert_eq!(cut.scan.utf8, Utf8::Undecided);
-    assert_eq!(cut.scan.scanned, 0..1);
-    let early = inspect(raw, FULL.with_work(5)).unwrap();
-    assert_eq!(early.scan.utf8, Utf8::Invalid);
+    let omitted = profile.evaluate_with_options(
+        Input::utf8_bytes(encoded.as_bytes()),
+        FULL,
+        &ReportOptions::new().findings(0),
+    );
+    assert_eq!(capped.outcome(), observed.outcome());
+    assert_eq!(omitted.outcome(), observed.outcome());
+    assert_eq!(capped.report().findings().len(), 1);
     assert_eq!(
-        early.scan.completeness,
-        Completeness::Incomplete(Resource::Work)
+        capped.report().omitted_findings(),
+        observed.report().findings().len() - 1
+    );
+    assert_eq!(omitted.report().findings_state(), SectionState::Omitted);
+    assert!(omitted.report().findings().is_empty());
+
+    let short = FULL.with_work(1);
+    assert_eq!(
+        inspect_input(Input::utf8_bytes(raw), short, &ALL_OBSERVATIONS),
+        MeasureOutcome::Incomplete(Exhaustion::Work)
     );
     assert!(matches!(
-        edited("é", Rule::NonNfc, FULL.with_output_bytes(0)).verdict,
-        Verdict::Incomplete(Resource::OutputBytes)
+        edited("é", RuleId::NON_NFC_V1, FULL.with_output_bytes(0)).outcome(),
+        &Outcome::Incomplete(Exhaustion::OutputBytes)
     ));
     assert!(matches!(
-        edited("\u{0344}", Rule::NonNfc, FULL.with_output_bytes(3)).verdict,
-        Verdict::Incomplete(Resource::OutputBytes)
+        edited("\u{0344}", RuleId::NON_NFC_V1, FULL.with_output_bytes(3)).outcome(),
+        &Outcome::Incomplete(Exhaustion::OutputBytes)
     ));
     assert!(matches!(
-        edited("😀text", Rule::Emoji, short).verdict,
-        Verdict::Incomplete(Resource::Work)
+        edited("a\r\ntext", RuleId::CR_V1, FULL.with_work(2)).outcome(),
+        &Outcome::Incomplete(Exhaustion::Work)
     ));
 }
 
@@ -918,10 +988,10 @@ fn arbitrary_text_without_tag_payload_passes_hidden_content() {
                     .filter(|c| !('\u{E0020}'..='\u{E007E}').contains(c))
             })
             .collect();
-        assert_eq!(hidden(&text), Verdict::Pass);
-        assert_eq!(
-            inspect(text.as_bytes(), FULL).unwrap().input,
-            text.as_bytes()
-        );
+        assert!(hidden_passes(&text));
+        assert!(matches!(
+            inspect_input(Input::utf8_bytes(text.as_bytes()), FULL, &ALL_OBSERVATIONS),
+            MeasureOutcome::Complete(_)
+        ));
     }
 }

@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use crate::{
-    Class, Classes, Error, Kind, Rule, Work, emoji,
+    Class, Classes, Error, FindingKind, Rule, Work, emoji,
     generated_properties::{STYLED_COMPATIBILITY, WORD_SCRIPT_GROUPS},
     profile::Rules,
     range_value,
@@ -120,7 +120,7 @@ pub(super) fn scalars(
     closed: bool,
     rules: Rules,
     work: &mut Work<'_>,
-    mut emit: impl FnMut(Range<usize>, Kind, Rule, &mut Work<'_>) -> Result<(), Error>,
+    mut emit: impl FnMut(Range<usize>, FindingKind, Rule, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let bidi = rules.has(Rule::BidiControls);
     let strict_controls = rules.has(Rule::Controls);
@@ -136,7 +136,7 @@ pub(super) fn scalars(
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
         let end = at + scalar.len_utf8();
         let classes = Classes::for_edition(edition, scalar);
-        let kind = Kind::Scalar { scalar, classes };
+        let kind = FindingKind::Scalar { scalar, classes };
         if bidi && classes.contains(Class::BidiControl) {
             emit(at..end, kind, Rule::BidiControls, work)?;
         }
@@ -163,7 +163,7 @@ pub(super) fn scalars(
         if styled && let Some(tag) = range_value(STYLED_COMPATIBILITY, scalar) {
             emit(
                 at..end,
-                Kind::StyledCompatibility { scalar, tag },
+                FindingKind::StyledCompatibility { scalar, tag },
                 Rule::StyledAlphanumerics,
                 work,
             )?;
@@ -206,7 +206,7 @@ pub(super) fn invisible(
     text: &str,
     closed: bool,
     work: &mut Work<'_>,
-    mut emit: impl FnMut(Range<usize>, Kind, &mut Work<'_>) -> Result<(), Error>,
+    mut emit: impl FnMut(Range<usize>, FindingKind, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut previous = None;
     let mut left = JoiningType::NonJoining;
@@ -228,7 +228,7 @@ pub(super) fn invisible(
                 left = joining;
             }
             if !tag_payload && let Some(start) = payload_start.take() {
-                emit(start..at, Kind::TagPayload, work)?;
+                emit(start..at, FindingKind::TagPayload, work)?;
             }
             if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
                 || after_virama
@@ -258,12 +258,12 @@ pub(super) fn invisible(
                 if tag_payload {
                     payload_start.get_or_insert(at);
                 } else {
-                    emit(at..end, Kind::Scalar { scalar, classes }, work)?;
+                    emit(at..end, FindingKind::Scalar { scalar, classes }, work)?;
                 }
             }
         }
         if let Some(start) = payload_start {
-            emit(start..base + cluster.len(), Kind::TagPayload, work)?;
+            emit(start..base + cluster.len(), FindingKind::TagPayload, work)?;
         }
         Ok(())
     })

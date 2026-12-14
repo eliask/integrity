@@ -41,7 +41,6 @@ fn full_budget() -> Budget {
         .with_input_bytes(1_048_576)
         .with_output_bytes(1_048_576)
         .with_work(16_777_216)
-        .with_findings(100)
 }
 
 fn minimal_options() -> ReportOptions {
@@ -934,7 +933,7 @@ fn provisional_run_match_stops_after_required_evidence() {
         let mut ex_only = Execution::new(full_budget());
         let h_only = ex_only.register_source(Input::str(&input)).unwrap();
         let ev_only = p_only
-            .apply_in(h_only, &mut ex_only, &minimal_options())
+            .evaluate_in(h_only, &mut ex_only, &minimal_options())
             .unwrap();
         let Outcome::Refuse(r_only) = ev_only.outcome() else {
             panic!("expected Refuse on p_only");
@@ -945,7 +944,7 @@ fn provisional_run_match_stops_after_required_evidence() {
         let mut ex_both = Execution::new(full_budget());
         let h_both = ex_both.register_source(Input::str(&input)).unwrap();
         let ev_both = p_both
-            .apply_in(h_both, &mut ex_both, &minimal_options())
+            .evaluate_in(h_both, &mut ex_both, &minimal_options())
             .unwrap();
         let Outcome::Refuse(r_both) = ev_both.outcome() else {
             panic!("expected Refuse on p_both");
@@ -986,7 +985,7 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
             let mut exec = Execution::new(budget);
             let handle = exec.register_source(Input::str(&input)).unwrap();
             let ev = profile
-                .apply_in(handle, &mut exec, &minimal_options())
+                .evaluate_in(handle, &mut exec, &minimal_options())
                 .unwrap();
             assert_eq!(ev.outcome(), &Outcome::Incomplete(Exhaustion::Work));
         }
@@ -999,7 +998,7 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
         let mut exec = Execution::new(generous);
         let handle = exec.register_source(Input::str(&input)).unwrap();
         let ev = profile
-            .apply_in(handle, &mut exec, &minimal_options())
+            .evaluate_in(handle, &mut exec, &minimal_options())
             .unwrap();
         let acc = ev.accepted().unwrap_or_else(|| {
             panic!(
@@ -1022,7 +1021,7 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
         let mut exec_below = Execution::new(just_below);
         let h_below = exec_below.register_source(Input::str(&input)).unwrap();
         let ev_below = profile
-            .apply_in(h_below, &mut exec_below, &minimal_options())
+            .evaluate_in(h_below, &mut exec_below, &minimal_options())
             .unwrap();
         assert_eq!(ev_below.outcome(), &Outcome::Incomplete(Exhaustion::Work));
     }
@@ -1072,7 +1071,7 @@ fn repairs_preflight_output_capacity_before_materialization() {
         let mut exec = Execution::new(budget);
         let handle = exec.register_source(Input::str(input)).unwrap();
         let ev = profile
-            .apply_in(handle, &mut exec, &minimal_options())
+            .evaluate_in(handle, &mut exec, &minimal_options())
             .unwrap();
         assert_eq!(
             ev.outcome(),
@@ -2094,8 +2093,7 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
     let acc = ev.accepted().unwrap();
     assert_eq!(acc.as_str(), "\nxΩ\u{0915}\u{093C}");
     assert_eq!(
-        acc.ledger()
-            .replay(input, &profile_pass.resolved_policy().unwrap()),
+        acc.ledger().replay(input, profile_pass.resolved_policy()),
         Ok(acc.as_str().to_owned())
     );
     let attrs: Vec<_> = acc
@@ -2149,7 +2147,7 @@ fn workspace_reuse_preserves_accepted_output() {
 
     let h1 = exec.register_source(Input::str("a\r\ne\u{0301}")).unwrap();
     let ev1 = profile
-        .apply_into(h1, &mut exec, &mut ws, &minimal_options())
+        .evaluate_into(h1, &mut exec, &mut ws, &minimal_options())
         .unwrap();
     assert_eq!(ev1.accepted().unwrap().as_str(), "a\né");
     drop(ev1);
@@ -2157,7 +2155,7 @@ fn workspace_reuse_preserves_accepted_output() {
 
     let h2 = exec.register_source(Input::str("plain")).unwrap();
     let ev2 = profile
-        .apply_into(h2, &mut exec, &mut ws, &minimal_options())
+        .evaluate_into(h2, &mut exec, &mut ws, &minimal_options())
         .unwrap();
     assert_eq!(ev2.accepted().unwrap().as_str(), "plain");
     drop(ev2);
@@ -2165,7 +2163,7 @@ fn workspace_reuse_preserves_accepted_output() {
 
     let h3 = exec.register_source(Input::str("bad\u{202E}")).unwrap();
     let ev3 = profile
-        .apply_into(h3, &mut exec, &mut ws, &minimal_options())
+        .evaluate_into(h3, &mut exec, &mut ws, &minimal_options())
         .unwrap();
     assert!(matches!(ev3.outcome(), Outcome::Refuse(_)));
 }

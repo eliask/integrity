@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bounded_unicode::{Edition, Meter};
 
 use crate::evaluation::{
-    Evaluation, MeasureOutcome, PolicyIdentity, apply_in_execution, inspect_in_execution,
+    Evaluation, MeasureOutcome, PolicyIdentity, evaluate_in_execution, inspect_in_execution,
 };
 use crate::ingress::Input;
 use crate::location::{Attribution, EditMap, Offset, SourceId, SourceInfo, Span, SpanSet};
@@ -35,13 +35,12 @@ pub struct Budget {
     work: u64,
     optional_work: Option<u64>,
     optional_storage_bytes: Option<u64>,
-    findings: usize,
 }
 
 impl Budget {
     /// Construct a zeroed baseline budget with unconstrained working storage and unset optional pools.
     ///
-    /// `input_bytes`, `output_bytes`, `work`, and `findings` start at `0`,
+    /// `input_bytes`, `output_bytes`, and `work` start at `0`,
     /// `working_storage_bytes` defaults to `u64::MAX` unless narrowed with
     /// [`Budget::with_working_storage_bytes`], and `optional_work` / `optional_storage_bytes`
     /// start as `None`:
@@ -51,7 +50,8 @@ impl Budget {
     /// - On shared [`Execution`], `None` gives `0` optional work / storage so optional reporting
     ///   never steals mandatory resources reserved for other calls.
     ///
-    /// For production entry points, prefer [`Budget::for_max_input`].
+    /// For production entry points, prefer [`Budget::for_max_input`]; for a truly zero-initialized,
+    /// fail-closed budget, use [`Budget::zero`].
     pub const fn new() -> Self {
         Self {
             input_bytes: 0,
@@ -60,7 +60,21 @@ impl Budget {
             work: 0,
             optional_work: None,
             optional_storage_bytes: None,
-            findings: 0,
+        }
+    }
+
+    /// Construct a truly zero-initialized, fail-closed budget.
+    ///
+    /// All mandatory bounds (`input_bytes`, `output_bytes`, `working_storage_bytes`, `work`)
+    /// are `0`, and optional reporting pools (`optional_work`, `optional_storage_bytes`) are `Some(0)`.
+    pub const fn zero() -> Self {
+        Self {
+            input_bytes: 0,
+            output_bytes: 0,
+            working_storage_bytes: 0,
+            work: 0,
+            optional_work: Some(0),
+            optional_storage_bytes: Some(0),
         }
     }
 
@@ -76,7 +90,6 @@ impl Budget {
     /// - `work`: `256 * max_input_bytes + 65_536`
     /// - `optional_work`: `Some(128 * max_input_bytes + 65_536)`
     /// - `optional_storage_bytes`: `Some(64 * max_input_bytes + 65_536)`
-    /// - `findings`: `64`
     pub const fn for_max_input(max_input_bytes: u64) -> Self {
         Self {
             input_bytes: max_input_bytes,
@@ -85,7 +98,6 @@ impl Budget {
             work: max_input_bytes.saturating_mul(256).saturating_add(65_536),
             optional_work: Some(max_input_bytes.saturating_mul(128).saturating_add(65_536)),
             optional_storage_bytes: Some(max_input_bytes.saturating_mul(64).saturating_add(65_536)),
-            findings: 64,
         }
     }
 
@@ -125,12 +137,6 @@ impl Budget {
         self
     }
 
-    /// Set the legacy `findings` cap for `inspect`, `apply`, and `ProfileResult`.
-    pub const fn with_findings(mut self, findings: usize) -> Self {
-        self.findings = findings;
-        self
-    }
-
     /// Configured aggregate input byte allowance.
     pub const fn input_bytes(&self) -> u64 {
         self.input_bytes
@@ -159,11 +165,6 @@ impl Budget {
     /// Configured separate optional reporting storage allowance in bytes, if explicitly set.
     pub const fn optional_storage_bytes(&self) -> Option<u64> {
         self.optional_storage_bytes
-    }
-
-    /// Configured legacy findings retention cap.
-    pub const fn findings(&self) -> usize {
-        self.findings
     }
 }
 
@@ -752,18 +753,21 @@ impl TrackedString {
 
 /// Caller-owned reusable text workspace backing one live [`Evaluation`] at a time.
 ///
-/// Passing a `Workspace` to [`Profile::apply_into`] binds the returned [`Evaluation`] to
+/// Passing a `Workspace` to [`Profile::evaluate_into`] binds the returned [`Evaluation`] to
 /// the workspace's mutable borrow, preventing [`Workspace::reset`] or [`Workspace::release_storage`]
 /// while the evaluation is alive:
 ///
 /// ```compile_fail
-/// use text_policy::{Budget, Execution, Input, Profile, ReportOptions, Workspace};
+/// use text_policy::{Budget, Execution, Input, PolicyBuilder, Repertoire, ReportOptions, Workspace};
 ///
-/// let profile = Profile::builder().build().unwrap();
+/// let profile = PolicyBuilder::new()
+///     .repertoire(Repertoire::unrestricted())
+///     .compile()
+///     .unwrap();
 /// let mut exec = Execution::new(Budget::for_max_input(64));
 /// let src = exec.register_source(Input::str("hello")).unwrap();
 /// let mut ws = Workspace::new();
-/// let eval = profile.apply_into(src, &mut exec, &mut ws, &ReportOptions::new()).unwrap();
+/// let eval = profile.evaluate_into(src, &mut exec, &mut ws, &ReportOptions::new()).unwrap();
 /// ws.reset(); // Cannot reset while `eval` borrows `ws`.
 /// let _ = eval.accepted();
 /// ```
@@ -772,13 +776,16 @@ impl TrackedString {
 /// allocations without new heap growth:
 ///
 /// ```
-/// use text_policy::{Budget, Execution, Input, Profile, ReportOptions, Workspace};
+/// use text_policy::{Budget, Execution, Input, PolicyBuilder, Repertoire, ReportOptions, Workspace};
 ///
-/// let profile = Profile::builder().build().unwrap();
+/// let profile = PolicyBuilder::new()
+///     .repertoire(Repertoire::unrestricted())
+///     .compile()
+///     .unwrap();
 /// let mut exec = Execution::new(Budget::for_max_input(64));
 /// let src = exec.register_source(Input::str("hello")).unwrap();
 /// let mut ws = Workspace::new();
-/// let eval = profile.apply_into(src, &mut exec, &mut ws, &ReportOptions::new()).unwrap();
+/// let eval = profile.evaluate_into(src, &mut exec, &mut ws, &ReportOptions::new()).unwrap();
 /// assert_eq!(eval.accepted().unwrap().as_str(), "hello");
 /// drop(eval);
 /// ws.reset();
@@ -1022,7 +1029,6 @@ impl Meter for ExecutionMeter<'_, '_> {
 /// and multi-step provenance across chained operations.
 pub struct Execution<'c> {
     identity: ExecutionIdentity,
-    budget: Budget,
     remaining_input_bytes: u64,
     used_input_bytes: u64,
     remaining_output_bytes: u64,
@@ -1108,7 +1114,6 @@ impl<'c> Execution<'c> {
     ) -> Self {
         Self {
             identity,
-            budget,
             remaining_input_bytes: budget.input_bytes(),
             used_input_bytes: 0,
             remaining_output_bytes: budget.output_bytes(),
@@ -1130,10 +1135,6 @@ impl<'c> Execution<'c> {
 
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancel.is_cancelled()
-    }
-
-    pub(crate) const fn budget(&self) -> Budget {
-        self.budget
     }
 
     /// Resource accounting edition identifier for this execution.
@@ -1962,28 +1963,26 @@ impl<'c, 'id> ExecutionScope<'c, 'id> {
     }
 
     /// Evaluate `profile` over `source` using default [`AdmissionRequirements`].
-    pub fn apply_in<'a>(
+    pub fn evaluate_in<'a>(
         &mut self,
         profile: &Profile,
         source: BrandedSourceHandle<'a, 'id>,
         options: &ReportOptions,
     ) -> Result<BrandedEvaluation<'a, 'id>, ExecutionError> {
-        self.apply_in_with_requirements(profile, source, &AdmissionRequirements::new(), options)
+        self.evaluate_in_with_requirements(profile, source, &AdmissionRequirements::new(), options)
     }
 
     /// Evaluate `profile` over `source` with explicit [`AdmissionRequirements`].
-    pub fn apply_in_with_requirements<'a>(
+    pub fn evaluate_in_with_requirements<'a>(
         &mut self,
         profile: &Profile,
         source: BrandedSourceHandle<'a, 'id>,
         requirements: &AdmissionRequirements,
         options: &ReportOptions,
     ) -> Result<BrandedEvaluation<'a, 'id>, ExecutionError> {
-        let evaluation = apply_in_execution(
-            profile,
+        let evaluation = profile.evaluate_in_with_requirements(
             source.handle,
             &mut self.execution,
-            None,
             requirements,
             options,
         )?;
@@ -1994,14 +1993,14 @@ impl<'c, 'id> ExecutionScope<'c, 'id> {
     }
 
     /// Evaluate `profile` over `source` into caller-owned `workspace`.
-    pub fn apply_into<'ws>(
+    pub fn evaluate_into<'ws>(
         &mut self,
         profile: &Profile,
         source: BrandedSourceHandle<'_, 'id>,
         workspace: &'ws mut Workspace,
         options: &ReportOptions,
     ) -> Result<BrandedEvaluation<'ws, 'id>, ExecutionError> {
-        self.apply_into_with_requirements(
+        self.evaluate_into_with_requirements(
             profile,
             source,
             workspace,
@@ -2011,7 +2010,7 @@ impl<'c, 'id> ExecutionScope<'c, 'id> {
     }
 
     /// Evaluate `profile` over `source` into caller-owned `workspace` with explicit [`AdmissionRequirements`].
-    pub fn apply_into_with_requirements<'ws>(
+    pub fn evaluate_into_with_requirements<'ws>(
         &mut self,
         profile: &Profile,
         source: BrandedSourceHandle<'_, 'id>,
@@ -2019,7 +2018,7 @@ impl<'c, 'id> ExecutionScope<'c, 'id> {
         requirements: &AdmissionRequirements,
         options: &ReportOptions,
     ) -> Result<BrandedEvaluation<'ws, 'id>, ExecutionError> {
-        let evaluation = apply_in_execution(
+        let evaluation = evaluate_in_execution(
             profile,
             source.handle,
             &mut self.execution,

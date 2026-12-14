@@ -19,7 +19,6 @@ fn full_budget() -> Budget {
     Budget::new()
         .with_input_bytes(1_000_000)
         .with_work(1_000_000)
-        .with_findings(1_000)
         .with_output_bytes(1_000_000)
 }
 
@@ -797,7 +796,6 @@ fn empty_and_bom_only_inputs() {
     let zero = Budget::new()
         .with_input_bytes(0)
         .with_work(0)
-        .with_findings(0)
         .with_output_bytes(0);
 
     for input in [

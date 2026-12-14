@@ -3,10 +3,13 @@
 Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, size a `Budget::for_max_input` cap from your maximum accepted input length, and call `evaluate`. [Rust quick start](../README.md#use-it-in-rust) · [Field profiles and rules](policies.md) · [Guarantees and sizing](guarantees.md) · [Ingress guard demo](../examples/ingress_guard_demo.rs) · [Resource profiler](../examples/resource_profile.rs)
 
 ```rust
-use text_policy::{Budget, Outcome, Pack, Profile, Unit};
+use text_policy::{Budget, FieldId, Outcome, PackId, PolicyBuilder, Unit};
 
-let profile = Profile::field("prose@1", Pack::Latin)?
-    .limit(Unit::Bytes, 4096);
+let profile = PolicyBuilder::new()
+    .field(FieldId::PROSE_V1)
+    .allow(PackId::LATIN_V1)
+    .max_limit(Unit::Bytes, 4096)
+    .compile()?;
 let budget = Budget::for_max_input(4096);
 let eval = profile.evaluate(draft, budget);
 match eval.outcome() {
@@ -18,17 +21,15 @@ match eval.outcome() {
 
 The first decided refusal in `core@1` rule priority order wins. `evaluate` decodes ingress bytes (optionally stripping a leading byte-order mark when configured), runs selected pre-normalization repairs, and checks rejected rules before applying canonical normalization (NFC) if selected. It then re-checks the normalized candidate and applies length limits. Exhaustion of mandatory resources before a verdict yields `Outcome::Incomplete`, whereas exhaustion while collecting optional report sections leaves the admission verdict intact and marks those sections `SectionState::Incomplete`. [`evaluate` in evaluation.rs](../src/evaluation.rs) · [Rule order and match boundaries](policies.md#first-principles-rules)
 
-Use `Profile::field("prose@1", Pack::Latin)` or `PolicyBuilder::new().field(FieldId::PROSE_V1).allow(PackId::LATIN_V1).build()` to resolve a frozen field with a writing-system pack. Call `profile.limit(unit, max)` to cap the result length while keeping the selected ID; the lowest cap for each unit applies. Use `into_builder()` on `Profile` or `ResolvedPolicy` to derive a customized policy: it retains the edition, rules, repertoire, ingress configuration, and limits as defaults, keeping the frozen field ID when the resolved rules and parameters still match the base field definition and clearing it only when changed away. [Field profiles](policies.md#field-profiles)
-
-Note: `Profile::apply`, `apply_to`, and `apply_for_output` remain available for legacy callers expecting `ProfileResult`.
+Use `Profile::field("prose@1", PackId::LATIN_V1)` or `PolicyBuilder::new().field(FieldId::PROSE_V1).allow(PackId::LATIN_V1).compile()` to resolve a frozen field with a writing-system pack. Use `profile.resolved_policy().clone().into_builder()` (or `ResolvedPolicy::into_builder()`) to derive a customized policy: it retains the edition, rules, repertoire, ingress configuration, and limits as defaults, keeping the frozen field ID when the resolved rules and parameters still match the base field definition and clearing it only when changed away. [Field profiles](policies.md#field-profiles)
 
 ## Use the output
 
 `Outcome::Pass(accepted)` provides an `Accepted` value bound to the resolved `PolicyIdentity`. `accepted.as_str()` and `accepted.into_cow()` borrow the input when the UTF-8 spelling stayed unchanged and own repaired or transcoded text otherwise. `accepted.ledger()` holds a coalesced `RepairLedger` whose `replay` method reproduces the accepted output from the decoded input and resolved policy. NFC can expand a spelling, for example U+0958 grows from three UTF-8 bytes to six. [`RepairLedger::replay` in ledger.rs](../src/ledger.rs) · [Canonical normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
-To reuse scratch buffers across calls or evaluate multiple fields under one resource cap, register sources on an `Execution` and pass a `Workspace` to `apply_into` or `apply_into_with_requirements`. Drop the returned `Evaluation` before calling `workspace.reset()` so the next call reuses capacities without new heap growth. A `Workspace` retains its capacity until `release_storage()` is called, and mandatory scratch allocations are bounded by `working_storage_bytes`. [`Execution` in execution.rs](../src/execution.rs)
+To reuse scratch buffers across calls or evaluate multiple fields under one resource cap, register sources on an `Execution` and pass a `Workspace` to `evaluate_into` or `evaluate_into_with_requirements`. Drop the returned `Evaluation` before calling `workspace.reset()` so the next call reuses capacities without new heap growth. A `Workspace` retains its capacity until `release_storage()` is called, and mandatory scratch allocations are bounded by `working_storage_bytes`. [`Execution` in execution.rs](../src/execution.rs)
 
-`Outcome::Refuse(refused)` carries `refused.deciding_refusal()` (the `(class, target, source)` tuple), `refused.reason()`, and `refused.attribution()` pointing back to the original input coordinates. Enable `ReportOptions::new().refused_candidate(true)` when you need `refused.diagnostic_candidate()` for diagnostics. Note: legacy `Profile::apply_to(draft, &mut buffer, budget)` leaves scratch text in `buffer` on exhaustion, and `ProfileResult` exposes `refusal_source` and `refused_candidate`. [`apply_to` in profile.rs](../src/profile.rs)
+`Outcome::Refuse(refused)` carries `refused.deciding_refusal()` (the `(class, target, source)` tuple), `refused.reason()`, and `refused.attribution()` pointing back to the original input coordinates. Enable `ReportOptions::new().refused_candidate(true)` when you need `refused.diagnostic_candidate()` for diagnostics. [`evaluate_into` in evaluation.rs](../src/evaluation.rs)
 
 ## Project spans and share an execution across fields
 
@@ -58,7 +59,7 @@ let orig_id = body.id();
 
 let req = AdmissionRequirements::new().with_require_edit_map(true);
 let opts = ReportOptions::new().counts(false).findings(0).observations(0);
-let eval = profile.apply_into_with_requirements(body, &mut exec, &mut ws, &req, &opts)?;
+let eval = profile.evaluate_into_with_requirements(body, &mut exec, &mut ws, &req, &opts)?;
 if let Outcome::Pass(accepted) = eval.outcome() {
     if let Some(map) = accepted.edit_map() {
         if let Some(span) = Span::new(orig_id, 7, 13) {
@@ -75,7 +76,7 @@ ws.reset();
 exec.charge_output_bytes(12)?;
 exec.release_working_storage(scratch);
 
-let title_eval = profile.apply_into(title, &mut exec, &mut ws, &opts)?;
+let title_eval = profile.evaluate_into(title, &mut exec, &mut ws, &opts)?;
 ```
 
 See the full runnable ingress-guard demonstration for trap handling, `RepairLedger::replay`, mention projection, and multi-field isolation. [Ingress guard demo](../examples/ingress_guard_demo.rs)
@@ -84,11 +85,11 @@ See the full runnable ingress-guard demonstration for trap handling, `RepairLedg
 
 In `"é\u{202E}x"`, RIGHT-TO-LEFT OVERRIDE spans `2..5` because `é` takes the first two UTF-8 bytes. `PolicyFinding` and `Refused::attribution()` point back to the original input (`Attribution::{Exact, Disjoint, Covering, Inserted, Unavailable}`) using zero-based, exclusive-end byte ranges (or UTF-16 code units when `Input::utf16_units` is supplied). Enable `ReportOptions::new().observations(cap)` to collect neutral `TextObservation` entries alongside policy findings.
 
-Use `inspect_input` to decode and examine source bytes independently of publication rules, returning `MeasureOutcome::{Complete, InvalidEncoding, Incomplete}`. For raw or malformed UTF-8 byte diagnostics, legacy `inspect` (which returns `InspectReport`) resumes after malformed bytes, and `escape` formats the original source order using `\u{202E}` for non-ASCII/non-printing scalars and `\xFF` for malformed bytes. [`inspect_input` in evaluation.rs](../src/evaluation.rs) · [`inspect` and `escape` in lib.rs](../src/lib.rs)
+Use `inspect_input` to decode and examine source bytes independently of publication rules, returning `MeasureOutcome::{Complete, InvalidEncoding, Incomplete}`. For lossless raw-byte diagnostics, `escape` formats original bytes using `\u{202E}` for non-ASCII/non-printing scalars and `\xFF` for malformed bytes. [`inspect_input` in evaluation.rs](../src/evaluation.rs) · [`escape` in lib.rs](../src/lib.rs)
 
 ## Choose a count
 
-Use `measure_input` when you only need length counts without applying publication rules, or `measure_in` inside a shared `Execution`. Match the unit to the receiver's field. Both `measure_input` and `inspect_input` report the pinned `Edition`, which identifies the Unicode version used to count grapheme clusters. Note: legacy `measure` takes `&str` directly and returns `Counts`. [`measure_input` in evaluation.rs](../src/evaluation.rs) · [`measure` and `inspect` in lib.rs](../src/lib.rs)
+Use `measure_input` when you only need length counts without applying publication rules, or `measure_in` inside a shared `Execution`. Match the unit to the receiver's field. Both `measure_input` and `inspect_input` report the pinned `Edition`, which identifies the Unicode version used to count grapheme clusters. [`measure_input` in evaluation.rs](../src/evaluation.rs)
 
 The example in the table is the woman scientist emoji: WOMAN (U+1F469) and MICROSCOPE (U+1F52C) joined by ZERO WIDTH JOINER (U+200D). Each emoji takes four UTF-8 bytes and two UTF-16 units, and the joiner takes three bytes and one unit.
 
@@ -99,7 +100,7 @@ The example in the table is the woman scientist emoji: WOMAN (U+1F469) and MICRO
 | `Utf16Units` | 16-bit pieces of a UTF-16 encoding | 5 |
 | `Graphemes` | Extended grapheme clusters, such as a base letter plus its accents | 1 |
 
-A limit refusal returns `RefusalReason::MaxLimitExceeded(MaxLimitViolation)` or `RefusalReason::MinLimitNotMet(MinLimitViolation)` and populates `Report::limits()` with per-unit `LimitReport` entries. On a maximum failure, `fit_boundary()` returns `FitBoundary::FitsThrough(offset)` for a non-empty prefix that fits the limit at a grapheme boundary (for `Unit::Graphemes`) or a scalar boundary (otherwise), `FitBoundary::NoFit` when even the first unit exceeds the cap, or `FitBoundary::Unavailable` if prefix computation ran out of resources. Check any cut prefix again before submission. Note: legacy callers read `ProfileResult::fitting_boundary` and `fitting_boundary_unavailable`. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
+A limit refusal returns `RefusalReason::MaxLimitExceeded(MaxLimitViolation)` or `RefusalReason::MinLimitNotMet(MinLimitViolation)` and populates `Report::limits()` with per-unit `LimitReport` entries. On a maximum failure, `fit_boundary()` returns `FitBoundary::FitsThrough(offset)` for a non-empty prefix that fits the limit at a grapheme boundary (for `Unit::Graphemes`) or a scalar boundary (otherwise), `FitBoundary::NoFit` when even the first unit exceeds the cap, or `FitBoundary::Unavailable` if prefix computation ran out of resources. Check any cut prefix again before submission. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
 ## Set processing budgets
 
@@ -115,7 +116,6 @@ Mandatory admission (`input_bytes`, `output_bytes`, `working_storage_bytes`, `wo
 | `work` | Mandatory processing across ingress decoding, scanning, repairs, rules, and output assembly |
 | `optional_work` | Optional report sections (`counts`, `findings`, `observations`, `refused_candidate`, optional `edit_map`) |
 | `optional_storage_bytes` | Optional report retention storage in bytes |
-| `findings` | Retained findings cap for legacy `inspect`, `apply`, and `ProfileResult` (`0` still yields a verdict) |
 
 Any diagnostic candidate text returned with a refusal fits within `output_bytes`.
 

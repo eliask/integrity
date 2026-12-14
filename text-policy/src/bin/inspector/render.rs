@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use bounded_unicode::Edition;
 use text_policy::{
     Affinity, Attribution, Counts, DecidingRefusal, DecidingTarget, EncodingFailure, Evaluation,
-    Exhaustion, FitBoundary, Kind, LimitReport, MeasureReport, Offset, OffsetUnit, Outcome,
+    Exhaustion, FindingKind, FitBoundary, LimitReport, MeasureReport, Offset, OffsetUnit, Outcome,
     PolicyFinding, PolicyIdentity, PolicyMatcher, RefusalClass, RefusalReason, RepairConflictCause,
     RepairImpact, RepairRecord, ResolvedPolicy, SectionState, SourceEncoding, SourceId, SourceInfo,
     SourceStage, Span, TextObservation, escape,
@@ -322,7 +322,7 @@ impl fmt::Display for ReasonFmt<'_> {
                     _ => "unknown",
                 };
                 write!(out, "{name} matched ")?;
-                if *kind == Kind::TagPayload {
+                if *kind == FindingKind::TagPayload {
                     let is_invisibles =
                         matches!(matcher, PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1");
                     return out.write_str(if is_invisibles {
@@ -333,7 +333,7 @@ impl fmt::Display for ReasonFmt<'_> {
                 }
                 if let Some(scalar) = kind.scalar() {
                     let tag = match kind {
-                        Kind::StyledCompatibility { tag, .. } => Some(*tag),
+                        FindingKind::StyledCompatibility { tag, .. } => Some(*tag),
                         _ => None,
                     };
                     let cp = u32::from(scalar);
@@ -349,13 +349,13 @@ impl fmt::Display for ReasonFmt<'_> {
                     out.write_str(kind.name())?;
                 }
                 match kind {
-                    Kind::OutsideRepertoire { .. } => {
+                    FindingKind::OutsideRepertoire { .. } => {
                         out.write_str(" outside the selected repertoire")?;
                     }
-                    Kind::IdeographicSpaceContext => {
+                    FindingKind::IdeographicSpaceContext => {
                         out.write_str(" without an adjacent CJK letter or listed CJK punctuation")?;
                     }
-                    Kind::Scalar {
+                    FindingKind::Scalar {
                         scalar: scalar @ ('\u{200C}' | '\u{200D}'),
                         ..
                     } if matches!(matcher, PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1") =>
@@ -821,7 +821,7 @@ fn json_finding(out: &mut impl Write, finding: &PolicyFinding) -> io::Result<()>
     } else {
         json_string(out, kind.name())?;
     }
-    if let Kind::Scalar { classes, .. } = kind {
+    if let FindingKind::Scalar { classes, .. } = kind {
         write!(out, ",\"classes\":[")?;
         for (i, class) in classes.iter().enumerate() {
             comma(out, i)?;
@@ -829,7 +829,7 @@ fn json_finding(out: &mut impl Write, finding: &PolicyFinding) -> io::Result<()>
         }
         write!(out, "]")?;
     }
-    if let Kind::StyledCompatibility { tag, .. } = kind {
+    if let FindingKind::StyledCompatibility { tag, .. } = kind {
         write!(out, ",\"decomposition_tag\":")?;
         json_string(out, tag.name())?;
     }
@@ -868,7 +868,7 @@ fn json_raw_observation(out: &mut impl Write, obs: &RawObservation) -> io::Resul
     } else {
         json_string(out, obs.kind.name())?;
     }
-    if let Kind::Scalar { classes, .. } = obs.kind {
+    if let FindingKind::Scalar { classes, .. } = obs.kind {
         write!(out, ",\"classes\":[")?;
         for (i, class) in classes.iter().enumerate() {
             comma(out, i)?;
@@ -887,26 +887,26 @@ fn json_raw_observation(out: &mut impl Write, obs: &RawObservation) -> io::Resul
     write!(out, "}}")
 }
 
-fn kind_id(kind: Kind) -> &'static str {
+fn kind_id(kind: FindingKind) -> &'static str {
     match kind {
-        Kind::Scalar { .. } => "scalar",
-        Kind::StyledCompatibility { .. } => "styled_compatibility",
-        Kind::MalformedUtf8 => "malformed_utf8",
-        Kind::TagPayload => "tag_payload",
-        Kind::FlagTagSequence => "flag_tag_sequence",
-        Kind::LegacyLanguageTag => "legacy_language_tag",
-        Kind::Emoji => "emoji",
-        Kind::NonNfc => "non_nfc",
-        Kind::CrLf => "crlf",
-        Kind::Cr => "cr",
-        Kind::HardBreak { .. } => "hard_break",
-        Kind::LineEndWhitespace => "line_end_whitespace",
-        Kind::OuterWhitespace => "outer_whitespace",
-        Kind::RepeatedSpaces => "repeated_spaces",
-        Kind::OutsideRepertoire { .. } => "outside_repertoire",
-        Kind::InvalidMarkSequence => "invalid_mark_sequence",
-        Kind::IdeographicSpaceContext => "ideographic_space_context",
-        Kind::MixedScriptWord => "mixed_script_word",
+        FindingKind::Scalar { .. } => "scalar",
+        FindingKind::StyledCompatibility { .. } => "styled_compatibility",
+        FindingKind::MalformedUtf8 => "malformed_utf8",
+        FindingKind::TagPayload => "tag_payload",
+        FindingKind::FlagTagSequence => "flag_tag_sequence",
+        FindingKind::LegacyLanguageTag => "legacy_language_tag",
+        FindingKind::Emoji => "emoji",
+        FindingKind::NonNfc => "non_nfc",
+        FindingKind::CrLf => "crlf",
+        FindingKind::Cr => "cr",
+        FindingKind::HardBreak { .. } => "hard_break",
+        FindingKind::LineEndWhitespace => "line_end_whitespace",
+        FindingKind::OuterWhitespace => "outer_whitespace",
+        FindingKind::RepeatedSpaces => "repeated_spaces",
+        FindingKind::OutsideRepertoire { .. } => "outside_repertoire",
+        FindingKind::InvalidMarkSequence => "invalid_mark_sequence",
+        FindingKind::IdeographicSpaceContext => "ideographic_space_context",
+        FindingKind::MixedScriptWord => "mixed_script_word",
         _ => "unknown",
     }
 }
@@ -1022,18 +1022,18 @@ fn human_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
     Ok(())
 }
 
-fn human_kind_detail(out: &mut impl Write, kind: Kind) -> io::Result<()> {
+fn human_kind_detail(out: &mut impl Write, kind: FindingKind) -> io::Result<()> {
     if let Some(scalar) = kind.scalar() {
         write!(out, "{} (U+{:04X}", names::name(scalar), u32::from(scalar))?;
-        if let Kind::Scalar { classes, .. } = kind {
+        if let FindingKind::Scalar { classes, .. } = kind {
             for class in classes.iter() {
                 write!(out, ", {}", class.name())?;
             }
         }
-        if let Kind::StyledCompatibility { tag, .. } = kind {
+        if let FindingKind::StyledCompatibility { tag, .. } = kind {
             write!(out, ", {}", tag.name())?;
         }
-        if kind == Kind::IdeographicSpaceContext {
+        if kind == FindingKind::IdeographicSpaceContext {
             write!(out, ", {}", kind.name())?;
         }
         write!(out, ")")
@@ -1493,7 +1493,9 @@ pub(super) fn measure_report(
                         } else {
                             raw.observations
                                 .iter()
-                                .find(|obs| !matches!(obs.kind, Kind::Scalar { scalar: ' ', .. }))
+                                .find(|obs| {
+                                    !matches!(obs.kind, FindingKind::Scalar { scalar: ' ', .. })
+                                })
                                 .map_or(&[][..], std::slice::from_ref)
                         };
                         for obs in selected {

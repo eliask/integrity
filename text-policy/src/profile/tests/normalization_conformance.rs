@@ -26,7 +26,6 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let budget = Budget::new()
         .with_input_bytes(u64::MAX)
         .with_work(u64::MAX)
-        .with_findings(0)
         .with_output_bytes(u64::MAX);
     let opts = ReportOptions::new().counts(false).findings(0);
     let reject_profiles: Vec<(RuleId, Profile)> = RuleId::ALL
@@ -130,7 +129,6 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
     let budget = Budget::new()
         .with_input_bytes(u64::MAX)
         .with_work(u64::MAX)
-        .with_findings(0)
         .with_output_bytes(u64::MAX);
     let profile = Profile::from_resolved_policy(
         PolicyBuilder::new()

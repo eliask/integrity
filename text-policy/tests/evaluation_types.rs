@@ -18,7 +18,6 @@ fn full_budget() -> Budget {
     Budget::new()
         .with_input_bytes(1_000_000)
         .with_work(10_000_000)
-        .with_findings(1_000)
         .with_output_bytes(1_000_000)
 }
 
@@ -247,7 +246,6 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
     let zero = Budget::new()
         .with_input_bytes(0)
         .with_work(0)
-        .with_findings(0)
         .with_output_bytes(0);
     let ev_inc = profile_text.evaluate("hello", zero);
     assert!(ev_inc.accepted().is_none());
@@ -583,7 +581,6 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
         let b = Budget::new()
             .with_input_bytes(64)
             .with_work(w)
-            .with_findings(10)
             .with_output_bytes(64);
         let ev = lim_recount.evaluate(input, b);
         if let Outcome::Refuse(refused) = ev.outcome()
@@ -678,7 +675,6 @@ fn report_options_never_alter_verdict_or_deciding_refusal() {
             let budget = Budget::new()
                 .with_input_bytes(64)
                 .with_work(work_limit)
-                .with_findings(0)
                 .with_output_bytes(64);
             let baseline = profile.evaluate_with_options(input, budget, &option_sets[0]);
             for opts in &option_sets[1..] {
@@ -789,7 +785,6 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
     let zero_work = Budget::new()
         .with_input_bytes(100)
         .with_work(0)
-        .with_findings(0)
         .with_output_bytes(100);
     assert_eq!(
         measure_input("abc", zero_work),
@@ -803,7 +798,6 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
     let tiny_out = Budget::new()
         .with_input_bytes(100)
         .with_work(100)
-        .with_findings(0)
         .with_output_bytes(1);
     assert_eq!(
         measure_input(Input::utf16_units(&[0x00E9]), tiny_out),
@@ -1080,7 +1074,7 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
         .register_source(Input::str(spaces.as_str()))
         .unwrap();
     let ev_probe = profile
-        .apply_in(h, &mut probe_exec, &probe_disabled)
+        .evaluate_in(h, &mut probe_exec, &probe_disabled)
         .unwrap();
     assert!(matches!(ev_probe.outcome(), Outcome::Pass(_)));
     let min_work = probe_exec.usage().work() - 1;

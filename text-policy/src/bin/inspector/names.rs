@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use text_policy::{Classes, Kind};
+use text_policy::{Classes, FindingKind};
 
 #[path = "generated_names.rs"]
 mod generated_names;
@@ -39,7 +39,7 @@ pub(super) fn opt_name(scalar: char) -> Option<Cow<'static, str>> {
 pub(super) fn name(scalar: char) -> Cow<'static, str> {
     opt_name(scalar).unwrap_or_else(|| {
         Cow::Borrowed(
-            Kind::Scalar {
+            FindingKind::Scalar {
                 scalar,
                 classes: Classes::of(scalar),
             }

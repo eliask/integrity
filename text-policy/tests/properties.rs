@@ -145,7 +145,7 @@ fn refusal_signature(deciding: &DecidingRefusal) -> RefusalSignature {
     }
 }
 
-fn eval_via_apply_in<'a>(
+fn eval_via_evaluate_in<'a>(
     profile: &Profile,
     input: Input<'a>,
     budget: Budget,
@@ -157,12 +157,12 @@ fn eval_via_apply_in<'a>(
         .map_err(|err| format!("register_source failed: {err:?}"))?;
     let source_id = handle.id();
     let eval = profile
-        .apply_in(handle, &mut exec, options)
-        .map_err(|err| format!("apply_in failed: {err:?}"))?;
+        .evaluate_in(handle, &mut exec, options)
+        .map_err(|err| format!("evaluate_in failed: {err:?}"))?;
     Ok((source_id, snapshot_evaluation(&eval)))
 }
 
-fn eval_via_apply_into<'a>(
+fn eval_via_evaluate_into<'a>(
     profile: &Profile,
     input: Input<'a>,
     budget: Budget,
@@ -175,8 +175,8 @@ fn eval_via_apply_into<'a>(
         .map_err(|err| format!("register_source failed: {err:?}"))?;
     let source_id = handle.id();
     let eval = profile
-        .apply_into(handle, &mut exec, &mut ws, options)
-        .map_err(|err| format!("apply_into failed: {err:?}"))?;
+        .evaluate_into(handle, &mut exec, &mut ws, options)
+        .map_err(|err| format!("evaluate_into failed: {err:?}"))?;
     Ok((source_id, snapshot_evaluation(&eval)))
 }
 
@@ -258,9 +258,9 @@ fn pack_union_never_turns_pass_into_refuse() -> TestResult {
             let mut snapshots = Vec::with_capacity(profiles.len());
             for (idx, profile) in profiles.iter().enumerate() {
                 let eval_snap = snapshot_evaluation(&profile.evaluate(input, budget));
-                let (_, in_snap) = eval_via_apply_in(profile, Input::str(input), budget, &opts)?;
+                let (_, in_snap) = eval_via_evaluate_in(profile, Input::str(input), budget, &opts)?;
                 let (_, into_snap) =
-                    eval_via_apply_into(profile, Input::str(input), budget, &opts)?;
+                    eval_via_evaluate_into(profile, Input::str(input), budget, &opts)?;
                 assert_eq!(
                     eval_snap,
                     in_snap,
@@ -332,7 +332,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                 };
                 let accepted_str = acc.as_str();
 
-                // Re-enter via evaluate, apply_in, and apply_into under a fresh budget.
+                // Re-enter via evaluate, evaluate_in, and evaluate_into under a fresh budget.
                 let re_eval = profile.evaluate(accepted_str, budget);
                 let Some(re_acc) = re_eval.accepted() else {
                     return Err(format!(
@@ -344,25 +344,25 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                 assert!(re_acc.ledger().is_empty());
 
                 let (_, re_in) =
-                    eval_via_apply_in(&profile, Input::str(accepted_str), budget, &opts)?;
+                    eval_via_evaluate_in(&profile, Input::str(accepted_str), budget, &opts)?;
                 assert_eq!(
                     re_in,
                     DecidingSnapshot::Pass {
                         output: accepted_str.as_bytes().to_vec(),
                         ledger: Vec::new(),
                     },
-                    "{field} mask={mask} apply_in re-entry for {input:?}"
+                    "{field} mask={mask} evaluate_in re-entry for {input:?}"
                 );
 
                 let (_, re_into) =
-                    eval_via_apply_into(&profile, Input::str(accepted_str), budget, &opts)?;
+                    eval_via_evaluate_into(&profile, Input::str(accepted_str), budget, &opts)?;
                 assert_eq!(
                     re_into,
                     DecidingSnapshot::Pass {
                         output: accepted_str.as_bytes().to_vec(),
                         ledger: Vec::new(),
                     },
-                    "{field} mask={mask} apply_into re-entry for {input:?}"
+                    "{field} mask={mask} evaluate_into re-entry for {input:?}"
                 );
             }
         }
@@ -389,8 +389,8 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     assert_eq!(first_acc.as_str(), "a \u{0301}\n");
     assert_eq!(first_acc.ledger().len(), 1);
 
-    let (_, first_in) = eval_via_apply_in(&custom, Input::str(sample), budget, &opts)?;
-    let (_, first_into) = eval_via_apply_into(&custom, Input::str(sample), budget, &opts)?;
+    let (_, first_in) = eval_via_evaluate_in(&custom, Input::str(sample), budget, &opts)?;
+    let (_, first_into) = eval_via_evaluate_into(&custom, Input::str(sample), budget, &opts)?;
     assert_eq!(snapshot_evaluation(&first), first_in);
     assert_eq!(snapshot_evaluation(&first), first_into);
 
@@ -406,15 +406,15 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     for (entry_name, re_eval) in [
         ("evaluate", custom.evaluate(first_acc.as_str(), budget)),
         (
-            "apply_in",
+            "evaluate_in",
             custom
-                .apply_in(h_in, &mut exec_in, &opts)
+                .evaluate_in(h_in, &mut exec_in, &opts)
                 .map_err(|e| format!("{e:?}"))?,
         ),
         (
-            "apply_into",
+            "evaluate_into",
             custom
-                .apply_into(h_into, &mut exec_into, &mut ws_into, &opts)
+                .evaluate_into(h_into, &mut exec_into, &mut ws_into, &opts)
                 .map_err(|e| format!("{e:?}"))?,
         ),
     ] {
@@ -528,7 +528,7 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
         }
     }
 
-    // Two-field shared Execution (both apply_in and apply_into, with and without tight budget).
+    // Two-field shared Execution (both evaluate_in and evaluate_into, with and without tight budget).
     for &(field_a_in, field_b_in) in &[
         ("e\u{0301}\u{200B}", "ok"),
         ("a\u{00A0}b", "\t\u{2010}e\u{0301} "),
@@ -553,7 +553,7 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
             let mut baseline_into: Option<(DecidingSnapshot, DecidingSnapshot)> = None;
 
             for opts in &all_options {
-                // apply_in two-field shared Execution (including re-entry when A passes)
+                // evaluate_in two-field shared Execution (including re-entry when A passes)
                 let mut exec_in = Execution::new(budget);
                 let ha = exec_in
                     .register_source(Input::str(field_a_in))
@@ -562,21 +562,21 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
                     .register_source(Input::str(field_b_in))
                     .map_err(|e| format!("{e:?}"))?;
                 let eva_in = profile_a
-                    .apply_in(ha, &mut exec_in, opts)
+                    .evaluate_in(ha, &mut exec_in, opts)
                     .map_err(|e| format!("{e:?}"))?;
                 let snap_a_in = snapshot_evaluation(&eva_in);
                 let evb_in = if let Some(acc_a) = eva_in.accepted() {
                     if let Some(reentry_handle) = acc_a.as_source_handle() {
                         let _re = profile_b
-                            .apply_in(reentry_handle, &mut exec_in, opts)
+                            .evaluate_in(reentry_handle, &mut exec_in, opts)
                             .map_err(|e| format!("{e:?}"))?;
                     }
                     profile_b
-                        .apply_in(hb, &mut exec_in, opts)
+                        .evaluate_in(hb, &mut exec_in, opts)
                         .map_err(|e| format!("{e:?}"))?
                 } else {
                     profile_b
-                        .apply_in(hb, &mut exec_in, opts)
+                        .evaluate_in(hb, &mut exec_in, opts)
                         .map_err(|e| format!("{e:?}"))?
                 };
                 let snap_b_in = snapshot_evaluation(&evb_in);
@@ -588,7 +588,7 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
                     baseline_in = Some((snap_a_in, snap_b_in));
                 }
 
-                // apply_into two-field shared Execution
+                // evaluate_into two-field shared Execution
                 let mut exec_into = Execution::new(budget);
                 let mut ws_a = Workspace::new();
                 let mut ws_b = Workspace::new();
@@ -599,11 +599,11 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
                     .register_source(Input::str(field_b_in))
                     .map_err(|e| format!("{e:?}"))?;
                 let eva_into = profile_a
-                    .apply_into(ha2, &mut exec_into, &mut ws_a, opts)
+                    .evaluate_into(ha2, &mut exec_into, &mut ws_a, opts)
                     .map_err(|e| format!("{e:?}"))?;
                 let snap_a_into = snapshot_evaluation(&eva_into);
                 let evb_into = profile_b
-                    .apply_into(hb2, &mut exec_into, &mut ws_b, opts)
+                    .evaluate_into(hb2, &mut exec_into, &mut ws_b, opts)
                     .map_err(|e| format!("{e:?}"))?;
                 let snap_b_into = snapshot_evaluation(&evb_into);
 
@@ -695,11 +695,11 @@ fn decision_monotonicity_and_output_stability_across_entrypoints() -> TestResult
         );
 
         for (form_name, input) in forms {
-            // Sweep Budget::work across evaluate, apply_in, and apply_into.
+            // Sweep Budget::work across evaluate, evaluate_in, and evaluate_into.
             let mut work_steps: Vec<u64> = (0..=40).collect();
             work_steps.extend([48, 64, 96, 128, 256, 1024, 16_384]);
 
-            for entrypoint in ["evaluate", "apply_in", "apply_into"] {
+            for entrypoint in ["evaluate", "evaluate_in", "evaluate_into"] {
                 let mut decided: Option<MonotonicDecision> = None;
 
                 for &work in &work_steps {
@@ -712,12 +712,12 @@ fn decision_monotonicity_and_output_stability_across_entrypoints() -> TestResult
                     let mut ws = Workspace::new();
                     let eval_opt = match entrypoint {
                         "evaluate" => Some(profile.evaluate_with_options(input, budget, &opts)),
-                        "apply_in" => {
+                        "evaluate_in" => {
                             let mut exec = Execution::new(budget);
                             match exec.register_source(input) {
                                 Ok(h) => Some(
                                     profile
-                                        .apply_in(h, &mut exec, &opts)
+                                        .evaluate_in(h, &mut exec, &opts)
                                         .map_err(|e| format!("{e:?}"))?,
                                 ),
                                 Err(text_policy::RegisterError::WorkExhausted) => {
@@ -732,12 +732,12 @@ fn decision_monotonicity_and_output_stability_across_entrypoints() -> TestResult
                                 }
                             }
                         }
-                        "apply_into" => {
+                        "evaluate_into" => {
                             let mut exec = Execution::new(budget);
                             match exec.register_source(input) {
                                 Ok(h) => Some(
                                     profile
-                                        .apply_into(h, &mut exec, &mut ws, &opts)
+                                        .evaluate_into(h, &mut exec, &mut ws, &opts)
                                         .map_err(|e| format!("{e:?}"))?,
                                 ),
                                 Err(text_policy::RegisterError::WorkExhausted) => {
@@ -804,11 +804,11 @@ fn decision_monotonicity_and_output_stability_across_entrypoints() -> TestResult
                 );
             }
 
-            // Sweep Budget::working_storage_bytes across evaluate, apply_in, and apply_into.
+            // Sweep Budget::working_storage_bytes across evaluate, evaluate_in, and evaluate_into.
             let mut storage_steps: Vec<u64> = (0..=16).map(|i| i * 16).collect();
             storage_steps.extend([320, 512, 1024, 4096, 65_536]);
 
-            for entrypoint in ["evaluate", "apply_in", "apply_into"] {
+            for entrypoint in ["evaluate", "evaluate_in", "evaluate_into"] {
                 let mut decided: Option<MonotonicDecision> = None;
 
                 for &ws_bytes in &storage_steps {
@@ -821,12 +821,12 @@ fn decision_monotonicity_and_output_stability_across_entrypoints() -> TestResult
                     let mut ws = Workspace::new();
                     let eval_opt = match entrypoint {
                         "evaluate" => Some(profile.evaluate_with_options(input, budget, &opts)),
-                        "apply_in" => {
+                        "evaluate_in" => {
                             let mut exec = Execution::new(budget);
                             match exec.register_source(input) {
                                 Ok(h) => Some(
                                     profile
-                                        .apply_in(h, &mut exec, &opts)
+                                        .evaluate_in(h, &mut exec, &opts)
                                         .map_err(|e| format!("{e:?}"))?,
                                 ),
                                 Err(text_policy::RegisterError::WorkingStorageExhausted) => {
@@ -841,12 +841,12 @@ fn decision_monotonicity_and_output_stability_across_entrypoints() -> TestResult
                                 }
                             }
                         }
-                        "apply_into" => {
+                        "evaluate_into" => {
                             let mut exec = Execution::new(budget);
                             match exec.register_source(input) {
                                 Ok(h) => Some(
                                     profile
-                                        .apply_into(h, &mut exec, &mut ws, &opts)
+                                        .evaluate_into(h, &mut exec, &mut ws, &opts)
                                         .map_err(|e| format!("{e:?}"))?,
                                 ),
                                 Err(text_policy::RegisterError::WorkingStorageExhausted) => {
@@ -1106,9 +1106,7 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
     ];
 
     for profile in [&prose, &label, &label_strip, &custom_nfc] {
-        let resolved = profile
-            .resolved_policy()
-            .map_err(|e| format!("resolved_policy: {e:?}"))?;
+        let resolved = profile.resolved_policy();
 
         for &decoded_x in &inputs {
             let units: Vec<u16> = decoded_x.encode_utf16().collect();
@@ -1130,22 +1128,22 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
                         decoded_x,
                         acc.as_str(),
                         acc.ledger(),
-                        &resolved,
+                        resolved,
                     )?;
                 }
 
-                // Also verify via apply_in and apply_into.
+                // Also verify via evaluate_in and evaluate_into.
                 let mut exec = Execution::new(budget);
                 let h = exec.register_source(input).map_err(|e| format!("{e:?}"))?;
                 let ev_in = profile
-                    .apply_in(h, &mut exec, &opts)
+                    .evaluate_in(h, &mut exec, &opts)
                     .map_err(|e| format!("{e:?}"))?;
                 if let Some(acc) = ev_in.accepted() {
                     verify_ledger_splice_invariants(
                         decoded_x,
                         acc.as_str(),
                         acc.ledger(),
-                        &resolved,
+                        resolved,
                     )?;
                 }
 
@@ -1153,14 +1151,14 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
                 let mut ws = Workspace::new();
                 let h2 = exec2.register_source(input).map_err(|e| format!("{e:?}"))?;
                 let ev_into = profile
-                    .apply_into(h2, &mut exec2, &mut ws, &opts)
+                    .evaluate_into(h2, &mut exec2, &mut ws, &opts)
                     .map_err(|e| format!("{e:?}"))?;
                 if let Some(acc) = ev_into.accepted() {
                     verify_ledger_splice_invariants(
                         decoded_x,
                         acc.as_str(),
                         acc.ledger(),
-                        &resolved,
+                        resolved,
                     )?;
                 }
             }
@@ -1551,8 +1549,8 @@ fn no_laundering_through_nfc_alone() -> TestResult {
         for &input in inputs {
             for snap in [
                 snapshot_evaluation(&profile.evaluate(input, budget)),
-                eval_via_apply_in(&profile, Input::str(input), budget, &opts)?.1,
-                eval_via_apply_into(&profile, Input::str(input), budget, &opts)?.1,
+                eval_via_evaluate_in(&profile, Input::str(input), budget, &opts)?.1,
+                eval_via_evaluate_into(&profile, Input::str(input), budget, &opts)?.1,
             ] {
                 match snap {
                     DecidingSnapshot::Refuse {
@@ -1613,8 +1611,8 @@ fn no_laundering_through_nfc_alone() -> TestResult {
         for &input in inputs {
             for snap in [
                 snapshot_evaluation(&profile.evaluate(input, budget)),
-                eval_via_apply_in(&profile, Input::str(input), budget, &opts)?.1,
-                eval_via_apply_into(&profile, Input::str(input), budget, &opts)?.1,
+                eval_via_evaluate_in(&profile, Input::str(input), budget, &opts)?.1,
+                eval_via_evaluate_into(&profile, Input::str(input), budget, &opts)?.1,
             ] {
                 match snap {
                     DecidingSnapshot::Refuse {
@@ -2382,8 +2380,8 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
 
             for (name, input, enc, expected_sig) in inputs {
                 let ev = profile.evaluate(input, budget);
-                let (_, snap_in) = eval_via_apply_in(profile, input, budget, &opts)?;
-                let (_, snap_into) = eval_via_apply_into(profile, input, budget, &opts)?;
+                let (_, snap_in) = eval_via_evaluate_in(profile, input, budget, &opts)?;
+                let (_, snap_into) = eval_via_evaluate_into(profile, input, budget, &opts)?;
                 let snap = snapshot_evaluation(&ev);
 
                 assert_eq!(snap, baseline, "{bom_mode}/{name}/{text:?}");

@@ -21,7 +21,6 @@ const ORIG: SourceId = SourceId::new(1);
 const BUDGET: Budget = Budget::new()
     .with_input_bytes(4096)
     .with_work(1_000_000)
-    .with_findings(100)
     .with_output_bytes(4096);
 
 const FULL_OPTIONS: ReportOptions = ReportOptions::new()
@@ -896,7 +895,7 @@ fn limit_cases() {
         // MaxLimitExceeded refusal at its exact boundary.
         let mut actual_first_refuse = None;
         for w in 0..=40u64 {
-            let b = BUDGET.with_findings(proj.pre_core1_findings).with_work(w);
+            let b = BUDGET.with_work(w);
             let ev = profile.evaluate_with_options(Input::utf8_bytes(&input), b, &MINIMAL_OPTIONS);
             if matches!(ev.outcome(), Outcome::Refuse(_)) {
                 actual_first_refuse = Some(w);
@@ -909,9 +908,7 @@ fn limit_cases() {
             "{id}: expected transition at work={}, actual={actual_first_refuse:?}",
             proj.core1_refuse_work
         );
-        let low = BUDGET
-            .with_findings(proj.pre_core1_findings)
-            .with_work(proj.core1_incomplete_work);
+        let low = BUDGET.with_work(proj.core1_incomplete_work);
         let ev_low =
             profile.evaluate_with_options(Input::utf8_bytes(&input), low, &MINIMAL_OPTIONS);
         assert_eq!(
@@ -921,9 +918,7 @@ fn limit_cases() {
             proj.core1_incomplete_work
         );
 
-        let high = BUDGET
-            .with_findings(proj.pre_core1_findings)
-            .with_work(proj.core1_refuse_work);
+        let high = BUDGET.with_work(proj.core1_refuse_work);
         let ev_high =
             profile.evaluate_with_options(Input::utf8_bytes(&input), high, &MINIMAL_OPTIONS);
         let Outcome::Refuse(refused) = ev_high.outcome() else {
@@ -958,13 +953,13 @@ fn limit_cases() {
             let text = std::str::from_utf8(&input).unwrap();
             let ev_19 = profile.evaluate_with_options(
                 Input::str(text),
-                BUDGET.with_findings(0).with_work(19),
+                BUDGET.with_work(19),
                 &MINIMAL_OPTIONS,
             );
             assert_eq!(ev_19.outcome(), &Outcome::Incomplete(Exhaustion::Work));
             let ev_20 = profile.evaluate_with_options(
                 Input::str(text),
-                BUDGET.with_findings(0).with_work(20),
+                BUDGET.with_work(20),
                 &MINIMAL_OPTIONS,
             );
             assert!(matches!(

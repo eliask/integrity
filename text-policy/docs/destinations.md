@@ -4,7 +4,7 @@ Core `core@1` policies in `text-policy` are single-field and platform-free. They
 
 ## Expressible ordinary limits
 
-When a receiving system limits length in UTF-8 bytes, Unicode scalars, UTF-16 code units, or extended grapheme clusters, set those inclusive bounds directly via `PolicyBuilder::min_limit` and `PolicyBuilder::max_limit`, `Profile::limit`, or the `limits` object in a schema-1 policy document.
+When a receiving system limits length in UTF-8 bytes, Unicode scalars, UTF-16 code units, or extended grapheme clusters, set those inclusive bounds directly via `PolicyBuilder::min_limit` and `PolicyBuilder::max_limit` or the `limits` object in a schema-1 policy document.
 
 | Need | Core configuration | Notes |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ When a receiving system limits length in UTF-8 bytes, Unicode scalars, UTF-16 co
 
 ## Adapter-specific checks
 
-Platform rules that go beyond single-field `core@1` semantics—such as weighted URL/emoji counting, combining a body with a separate warning field, serializing tag lists, or enforcing platform-specific character filters—belong in an outer adapter layer around `text-policy`. Adapters compose `Execution::register_source`, `Profile::apply_in` or `Profile::apply_into_with_requirements`, `Execution::charge_input_bytes`, `Execution::charge_output_bytes`, and `EditMap::project_span`. [Project spans and share an execution](design.md#project-spans-and-share-an-execution-across-fields) · [Adapter seam tests](../tests/adapter_seam.rs) · [Ingress guard demo](../examples/ingress_guard_demo.rs)
+Platform rules that go beyond single-field `core@1` semantics—such as weighted URL/emoji counting, combining a body with a separate warning field, serializing tag lists, or enforcing platform-specific character filters—belong in an outer adapter layer around `text-policy`. Adapters compose `Execution::register_source`, `Profile::evaluate_in` or `Profile::evaluate_into_with_requirements`, `Execution::charge_input_bytes`, `Execution::charge_output_bytes`, and `EditMap::project_span`. [Project spans and share an execution](design.md#project-spans-and-share-an-execution-across-fields) · [Adapter seam tests](../tests/adapter_seam.rs) · [Ingress guard demo](../examples/ingress_guard_demo.rs)
 
 ## Preset IDs
 

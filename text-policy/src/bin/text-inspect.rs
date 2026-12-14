@@ -9,8 +9,8 @@ use std::process::ExitCode;
 
 use bounded_unicode::Edition;
 use text_policy::{
-    Budget, BuildError, Classes, Exhaustion, FieldId, Input, Kind, MeasureOutcome, Outcome, PackId,
-    PackSet, ParseLimits, PolicyBuilder, PolicySpec, Profile, Repertoire, ReportOptions,
+    Budget, BuildError, Classes, Exhaustion, FieldId, FindingKind, Input, MeasureOutcome, Outcome,
+    PackId, PackSet, ParseLimits, PolicyBuilder, PolicySpec, Profile, Repertoire, ReportOptions,
     ResolvedPolicy, RuleId, SectionState, Unit, inspect_input, measure_input,
 };
 
@@ -23,10 +23,11 @@ mod terminal;
 
 type ByteSpan = Range<usize>;
 
+const DEFAULT_FINDINGS: usize = 100;
+
 const DEFAULTS: Budget = Budget::new()
     .with_input_bytes(131_072)
     .with_work(8_388_608)
-    .with_findings(100)
     .with_output_bytes(2_097_152);
 
 const HELP: &str = "\
@@ -63,6 +64,7 @@ Exit status: 0 pass, 1 refuse/invalid/different/attention, 2 usage or system err
 struct Args {
     operation: Operation,
     budget: Budget,
+    findings_cap: usize,
     json: bool,
     detail: bool,
     write: bool,
@@ -105,6 +107,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let mut options = Args {
         operation: Operation::Help,
         budget: DEFAULTS,
+        findings_cap: DEFAULT_FINDINGS,
         json: false,
         detail: false,
         write: false,
@@ -193,7 +196,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                         options.budget = options.budget.with_input_bytes(value as u64);
                     }
                     Some("--work") => options.budget = options.budget.with_work(value as u64),
-                    Some("--findings") => options.budget = options.budget.with_findings(value),
+                    Some("--findings") => options.findings_cap = value,
                     _ => options.budget = options.budget.with_output_bytes(value as u64),
                 }
             }
@@ -437,7 +440,7 @@ struct RawDiagnostics {
 
 struct RawObservation {
     span: ByteSpan,
-    kind: Kind,
+    kind: FindingKind,
 }
 
 fn raw_diagnostics(
@@ -473,7 +476,7 @@ fn raw_diagnostics(
                     if observations.len() < findings_cap {
                         observations.push(RawObservation {
                             span: span_start..span_end,
-                            kind: Kind::Scalar { scalar, classes },
+                            kind: FindingKind::Scalar { scalar, classes },
                         });
                     } else {
                         omitted += 1;
@@ -500,7 +503,7 @@ fn raw_diagnostics(
             if observations.len() < findings_cap {
                 observations.push(RawObservation {
                     span: span_start..span_end,
-                    kind: Kind::MalformedUtf8,
+                    kind: FindingKind::MalformedUtf8,
                 });
             } else {
                 omitted += 1;
@@ -544,8 +547,8 @@ fn eval_report_options(args: &Args) -> ReportOptions {
     } else {
         ReportOptions::new()
             .counts(true)
-            .findings(args.budget.findings())
-            .observations(args.budget.findings())
+            .findings(args.findings_cap)
+            .observations(args.findings_cap)
             .refused_candidate(args.detail)
             .edit_map(false)
     }
@@ -665,7 +668,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             let input = read(file, input_cap)?;
             let options = ReportOptions::new()
                 .counts(true)
-                .observations(budget.findings());
+                .observations(args.findings_cap);
             match inspect_input(Input::utf8_bytes(&input), budget, &options) {
                 MeasureOutcome::Complete(report) => {
                     let status = Status::Clear;
@@ -685,7 +688,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 }
                 MeasureOutcome::InvalidEncoding(failure) => {
                     let status = Status::Invalid;
-                    let raw = raw_diagnostics(&input, input_cap, work_cap, budget.findings());
+                    let raw = raw_diagnostics(&input, input_cap, work_cap, args.findings_cap);
                     render::measure_report(
                         &mut out,
                         &args,
@@ -825,7 +828,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             let bytes = read(file, input_cap)?;
             let cost = 2usize;
             let reserved = bytes.len().min(input_cap).min(work_cap / cost);
-            let check = terminal_check(&bytes, budget, reserved)?;
+            let check = terminal_check(&bytes, budget, args.findings_cap, reserved)?;
             let remaining = work_cap - reserved * cost;
             render::terminal(
                 &mut out,
@@ -851,12 +854,17 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
     Ok(exit)
 }
 
-fn terminal_check(bytes: &[u8], budget: Budget, reserved: usize) -> Result<Check, (u8, String)> {
+fn terminal_check(
+    bytes: &[u8],
+    budget: Budget,
+    findings_cap: usize,
+    reserved: usize,
+) -> Result<Check, (u8, String)> {
     let complete = reserved == bytes.len();
     if complete {
-        return Ok(terminal::check(bytes, budget.findings()));
+        return Ok(terminal::check(bytes, findings_cap));
     }
-    let mut check = Check::new(budget.findings());
+    let mut check = Check::new(findings_cap);
     let prefix = bytes
         .get(..reserved)
         .ok_or_else(|| (2, "internal bounds failure".into()))?;

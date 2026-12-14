@@ -519,9 +519,7 @@ fn verify_pass_expectations(
     }
 
     // Verify canonical ledger replay against decoded x.
-    let resolved = profile
-        .resolved_policy()
-        .map_err(|err| format!("{ctx}: resolved_policy failed: {err}"))?;
+    let resolved = profile.resolved_policy();
     let decoded = match decode_ingress(
         input,
         resolved.ingress(),
@@ -538,7 +536,7 @@ fn verify_pass_expectations(
     };
     let replayed = acc
         .ledger()
-        .replay(decoded.text(), &resolved)
+        .replay(decoded.text(), resolved)
         .map_err(|err| format!("{ctx}: RepairLedger::replay failed: {err}"))?;
     ensure_eq(
         &replayed.as_str(),
@@ -547,7 +545,7 @@ fn verify_pass_expectations(
     )?;
 
     let raw_records: Vec<RawReplayRecord> = acc.ledger().records().iter().map(Into::into).collect();
-    let replayed_raw = RepairLedger::replay_raw(&raw_records, decoded.text(), &resolved)
+    let replayed_raw = RepairLedger::replay_raw(&raw_records, decoded.text(), resolved)
         .map_err(|err| format!("{ctx}: RepairLedger::replay_raw failed: {err}"))?;
     ensure_eq(
         &replayed_raw.as_str(),
@@ -1047,9 +1045,7 @@ fn verify_work_boundary(vobj: &text_policy::JcsObject, id: &str) -> Result<(), S
                 let exp_len = usize::try_from(jcs_u64(expected, "ledger_len", &sctx)?)
                     .map_err(|_| format!("{sctx}: ledger_len overflow"))?;
                 ensure_eq(&acc.ledger().len(), &exp_len, &format!("{sctx}.ledger_len"))?;
-                let resolved = profile
-                    .resolved_policy()
-                    .map_err(|err| format!("{sctx}: resolved_policy failed: {err}"))?;
+                let resolved = profile.resolved_policy();
                 let decoded = match decode_ingress(
                     input,
                     resolved.ingress(),
@@ -1064,7 +1060,7 @@ fn verify_work_boundary(vobj: &text_policy::JcsObject, id: &str) -> Result<(), S
                 };
                 let replayed = acc
                     .ledger()
-                    .replay(decoded.text(), &resolved)
+                    .replay(decoded.text(), resolved)
                     .map_err(|err| format!("{sctx}: replay failed: {err}"))?;
                 ensure_eq(
                     &replayed.as_str(),
@@ -1244,8 +1240,8 @@ fn verify_working_storage_execution(vobj: &text_policy::JcsObject, id: &str) -> 
         )?;
         let mut ws_fail = Workspace::new();
         let ev_fail = profile
-            .apply_into(h_fail, &mut ex_fail, &mut ws_fail, &opts)
-            .map_err(|err| format!("{id}: apply_into error: {err}"))?;
+            .evaluate_into(h_fail, &mut ex_fail, &mut ws_fail, &opts)
+            .map_err(|err| format!("{id}: evaluate_into error: {err}"))?;
         ensure_eq(
             ev_fail.outcome(),
             &Outcome::Incomplete(Exhaustion::WorkingStorage),
@@ -1263,8 +1259,8 @@ fn verify_working_storage_execution(vobj: &text_policy::JcsObject, id: &str) -> 
             .map_err(|err| format!("{id}: register_source failed at pass_budget: {err}"))?;
         let mut ws_pass = Workspace::new();
         let ev_pass = profile
-            .apply_into(h_pass, &mut ex_pass, &mut ws_pass, &opts)
-            .map_err(|err| format!("{id}: apply_into pass error: {err}"))?;
+            .evaluate_into(h_pass, &mut ex_pass, &mut ws_pass, &opts)
+            .map_err(|err| format!("{id}: evaluate_into pass error: {err}"))?;
         let acc = ev_pass.accepted().ok_or_else(|| {
             format!(
                 "{id}: expected Pass at pass_budget, got {:?}",
@@ -1307,8 +1303,8 @@ fn verify_working_storage_execution(vobj: &text_policy::JcsObject, id: &str) -> 
         let baseline = ex.usage().live_working_storage_bytes();
         let mut ws = Workspace::new();
         let ev = profile
-            .apply_into(src, &mut ex, &mut ws, &opts)
-            .map_err(|err| format!("{id} cap={cap}: apply_into failed: {err}"))?;
+            .evaluate_into(src, &mut ex, &mut ws, &opts)
+            .map_err(|err| format!("{id} cap={cap}: evaluate_into failed: {err}"))?;
         match ev.outcome() {
             Outcome::Incomplete(Exhaustion::WorkingStorage) => {
                 ensure(!saw_pass, || {
@@ -1358,8 +1354,8 @@ fn verify_mandatory_edit_map(vobj: &text_policy::JcsObject, id: &str) -> Result<
             .register_source(owned_input.as_input())
             .map_err(|err| format!("{id}: register_source opt failed: {err}"))?;
         let ev_opt = profile
-            .apply_in(h_opt, &mut ex_opt, &opts)
-            .map_err(|err| format!("{id}: apply_in opt failed: {err}"))?;
+            .evaluate_in(h_opt, &mut ex_opt, &opts)
+            .map_err(|err| format!("{id}: evaluate_in opt failed: {err}"))?;
         ensure(ev_opt.accepted().is_some(), || {
             format!("{id}: expected Pass without require_edit_map at opt_only_budget")
         })?;
@@ -1374,8 +1370,10 @@ fn verify_mandatory_edit_map(vobj: &text_policy::JcsObject, id: &str) -> Result<
                 .register_source(owned_input.as_input())
                 .map_err(|err| format!("{id}/{label}: register_source failed: {err}"))?;
             let ev_req_fail = profile
-                .apply_in_with_requirements(h_req_fail, &mut ex_req_fail, &req_edit, &opts)
-                .map_err(|err| format!("{id}/{label}: apply_in_with_requirements failed: {err}"))?;
+                .evaluate_in_with_requirements(h_req_fail, &mut ex_req_fail, &req_edit, &opts)
+                .map_err(|err| {
+                    format!("{id}/{label}: evaluate_in_with_requirements failed: {err}")
+                })?;
             ensure(ev_req_fail.accepted().is_none(), || {
                 format!("{id}/{label}: mandatory EditMap exhaustion must not return Pass")
             })?;
@@ -1391,8 +1389,8 @@ fn verify_mandatory_edit_map(vobj: &text_policy::JcsObject, id: &str) -> Result<
             .register_source(owned_input.as_input())
             .map_err(|err| format!("{id}: register_source pass failed: {err}"))?;
         let ev_pass = profile
-            .apply_in_with_requirements(h_pass, &mut ex_pass, &req_edit, &opts)
-            .map_err(|err| format!("{id}: apply_in_with_requirements pass failed: {err}"))?;
+            .evaluate_in_with_requirements(h_pass, &mut ex_pass, &req_edit, &opts)
+            .map_err(|err| format!("{id}: evaluate_in_with_requirements pass failed: {err}"))?;
         ensure(ev_pass.accepted().is_some(), || {
             format!(
                 "{id}: expected Pass at pass_required_budget, got {:?}",
@@ -1421,8 +1419,8 @@ fn verify_mandatory_edit_map(vobj: &text_policy::JcsObject, id: &str) -> Result<
             .register_source(owned_input.as_input())
             .map_err(|err| format!("{id}: probe register_source failed: {err}"))?;
         let evp = profile
-            .apply_in_with_requirements(hp, &mut probe, &req_edit, &opts)
-            .map_err(|err| format!("{id}: probe apply failed: {err}"))?;
+            .evaluate_in_with_requirements(hp, &mut probe, &req_edit, &opts)
+            .map_err(|err| format!("{id}: probe evaluate_in_with_requirements failed: {err}"))?;
         ensure(evp.accepted().is_some(), || format!("{id}: probe failed"))?;
         let tight = probe.usage().peak_working_storage_bytes().saturating_sub(1);
         let mut ex_tight = Execution::new(pass_req_budget.with_working_storage_bytes(tight));
@@ -1430,8 +1428,8 @@ fn verify_mandatory_edit_map(vobj: &text_policy::JcsObject, id: &str) -> Result<
             .register_source(owned_input.as_input())
             .map_err(|err| format!("{id}: tight register_source failed: {err}"))?;
         let evt = profile
-            .apply_in_with_requirements(ht, &mut ex_tight, &req_edit, &opts)
-            .map_err(|err| format!("{id}: tight apply failed: {err}"))?;
+            .evaluate_in_with_requirements(ht, &mut ex_tight, &req_edit, &opts)
+            .map_err(|err| format!("{id}: tight evaluate_in_with_requirements failed: {err}"))?;
         ensure_eq(
             evt.outcome(),
             &Outcome::Incomplete(Exhaustion::WorkingStorage),
@@ -1461,10 +1459,10 @@ fn verify_two_field_isolation(vobj: &text_policy::JcsObject, id: &str) -> Result
             .register_source(input_b.as_input())
             .map_err(|err| format!("{id}: probe hb failed: {err}"))?;
         let _ = profile_a
-            .apply_in(ha, &mut probe_exec, &disabled)
+            .evaluate_in(ha, &mut probe_exec, &disabled)
             .map_err(|err| format!("{id}: probe a failed: {err}"))?;
         let _ = profile_b
-            .apply_in(hb, &mut probe_exec, &disabled)
+            .evaluate_in(hb, &mut probe_exec, &disabled)
             .map_err(|err| format!("{id}: probe b failed: {err}"))?;
         base_budget = base_budget
             .with_work(probe_exec.usage().work())
@@ -1509,8 +1507,10 @@ fn verify_two_field_isolation(vobj: &text_policy::JcsObject, id: &str) -> Result
                 .register_source(input_b.as_input())
                 .map_err(|err| format!("{id}/{opt_label}/pool{p_idx}: reg hb failed: {err}"))?;
             let eva = profile_a
-                .apply_in(ha, &mut exec, opts_a)
-                .map_err(|err| format!("{id}/{opt_label}/pool{p_idx}: apply a failed: {err}"))?;
+                .evaluate_in(ha, &mut exec, opts_a)
+                .map_err(|err| {
+                    format!("{id}/{opt_label}/pool{p_idx}: evaluate_in a failed: {err}")
+                })?;
             ensure(eva.accepted().is_some(), || {
                 format!(
                     "{id}/{opt_label}/pool{p_idx}: field A must pass: {:?}",
@@ -1530,8 +1530,10 @@ fn verify_two_field_isolation(vobj: &text_policy::JcsObject, id: &str) -> Result
             }
 
             let evb = profile_b
-                .apply_in(hb, &mut exec, &disabled)
-                .map_err(|err| format!("{id}/{opt_label}/pool{p_idx}: apply b failed: {err}"))?;
+                .evaluate_in(hb, &mut exec, &disabled)
+                .map_err(|err| {
+                    format!("{id}/{opt_label}/pool{p_idx}: evaluate_in b failed: {err}")
+                })?;
             let b_ctx = format!("{id}/{opt_label}/pool{p_idx}.field_b");
             match jcs_str(expected_b, "outcome", &b_ctx)? {
                 "pass" => {

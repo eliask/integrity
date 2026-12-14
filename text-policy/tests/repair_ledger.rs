@@ -13,7 +13,6 @@ use text_policy::{
 const FULL: Budget = Budget::new()
     .with_input_bytes(1_000_000)
     .with_work(10_000_000)
-    .with_findings(1_000)
     .with_output_bytes(1_000_000);
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
@@ -35,7 +34,7 @@ fn run_pass<'a>(
     budget: Budget,
 ) -> (String, String, RepairLedger, EditMap, Option<Span>) {
     let input = input.into();
-    let resolved = profile.resolved_policy().unwrap();
+    let resolved = profile.resolved_policy();
     let decoded = match decode_ingress(
         input,
         resolved.ingress(),
@@ -90,12 +89,12 @@ fn assert_ledger_table(
         );
     }
 
-    let resolved = profile.resolved_policy().unwrap();
-    assert_eq!(ledger.replay(&decoded_x, &resolved), Ok(output_y));
+    let resolved = profile.resolved_policy();
+    assert_eq!(ledger.replay(&decoded_x, resolved), Ok(output_y));
 
     let raw_records: Vec<RawReplayRecord> = ledger.records().iter().map(Into::into).collect();
     assert_eq!(
-        RepairLedger::replay_raw(&raw_records, &decoded_x, &resolved),
+        RepairLedger::replay_raw(&raw_records, &decoded_x, resolved),
         Ok(expected_y.to_owned())
     );
 
@@ -513,7 +512,7 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
             .unwrap(),
     )
     .unwrap();
-    let resolved = profile.resolved_policy().unwrap();
+    let resolved = profile.resolved_policy();
 
     // 1. UTF-8 bytes
     let (dec_u8, out_u8, led_u8, map_u8, sig_u8) =
@@ -535,7 +534,7 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
         rec_u8.final_span(),
         Some(span(map_u8.output_source().id(), 0, 2))
     );
-    assert_eq!(led_u8.replay(&dec_u8, &resolved), Ok(out_u8));
+    assert_eq!(led_u8.replay(&dec_u8, resolved), Ok(out_u8));
 
     // 2. Native UTF-16 code units
     let utf16_units = [0x0065u16, 0x0301u16];
@@ -564,7 +563,7 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
         rec_u16.final_span(),
         Some(span(map_u16.output_source().id(), 0, 2))
     );
-    assert_eq!(led_u16.replay(&dec_u16, &resolved), Ok(out_u16));
+    assert_eq!(led_u16.replay(&dec_u16, resolved), Ok(out_u16));
 
     // 3. BOM-prefixed UTF-16LE bytes under BomMode::StripEncodedSignature
     let bom_utf16le = [0xFFu8, 0xFE, 0x65, 0x00, 0x01, 0x03];
@@ -587,7 +586,7 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
         rec_le.final_span(),
         Some(span(map_le.output_source().id(), 0, 2))
     );
-    assert_eq!(led_le.replay(&dec_le, &resolved), Ok(out_le));
+    assert_eq!(led_le.replay(&dec_le, resolved), Ok(out_le));
 }
 
 #[test]
@@ -747,7 +746,7 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
             .unwrap(),
     )
     .unwrap();
-    let resolved = profile.resolved_policy().unwrap();
+    let resolved = profile.resolved_policy();
 
     // 10,000 adjacent \r -> 1 coalesced record
     let adjacent_in = "\r".repeat(10_000);
@@ -768,7 +767,7 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
         r1.final_span(),
         Some(span(map1.output_source().id(), 0, 10_000))
     );
-    assert_eq!(led1.replay(&dec1, &resolved), Ok(out1));
+    assert_eq!(led1.replay(&dec1, resolved), Ok(out1));
 
     // 100 separated "a\r" -> 100 coalesced records
     let separated_in = "a\r".repeat(100);
@@ -798,7 +797,7 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
             ))
         );
     }
-    assert_eq!(led2.replay(&dec2, &resolved), Ok(out2));
+    assert_eq!(led2.replay(&dec2, resolved), Ok(out2));
 }
 
 #[test]
@@ -820,7 +819,6 @@ fn ledger_exhaustion_never_returns_pass() {
         let budget = Budget::new()
             .with_input_bytes(1024)
             .with_work(work)
-            .with_findings(16)
             .with_output_bytes(1024);
         match profile
             .evaluate_with_options(input, budget, &opts)
@@ -833,8 +831,7 @@ fn ledger_exhaustion_never_returns_pass() {
                 saw_pass = true;
                 assert_eq!(acc.as_str(), "a\n");
                 assert_eq!(
-                    acc.ledger()
-                        .replay(input, &profile.resolved_policy().unwrap()),
+                    acc.ledger().replay(input, profile.resolved_policy()),
                     Ok("a\n".to_owned())
                 );
                 break;

@@ -59,8 +59,13 @@ fn measure_single(
     let mut exec = Execution::new(budget);
     let mut ws = Workspace::new();
     let handle = exec.register_source(input)?;
-    let eval =
-        profile.apply_into_with_requirements(handle, &mut exec, &mut ws, requirements, options)?;
+    let eval = profile.evaluate_into_with_requirements(
+        handle,
+        &mut exec,
+        &mut ws,
+        requirements,
+        options,
+    )?;
 
     let (outcome_label, ledger_len, accepted_preview) = match eval.outcome() {
         Outcome::Pass(accepted) => (
@@ -278,7 +283,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     print_measurement(&m4, dos_default, 12_289);
     println!();
 
-    // 5. UTF-16LE BOM + NFC under ApplyIn with mandatory EditMap
+    // 5. UTF-16LE BOM + NFC under evaluate_in with mandatory EditMap
     let utf16_profile = Profile::from_field(
         FieldId::PROSE_V1,
         Repertoire::packs(PackSet::new([PackId::LATIN_V1])?),
@@ -298,7 +303,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut ws5 = Workspace::new();
     let h5 = exec5.register_source(Input::utf16_le_bytes(&utf16le_bytes))?;
     let root5_id = h5.id();
-    let eval5 = utf16_profile.apply_into_with_requirements(
+    let eval5 = utf16_profile.evaluate_into_with_requirements(
         h5,
         &mut exec5,
         &mut ws5,
@@ -359,7 +364,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let h6a = exec6.register_source(Input::str(field_a))?;
     let h6b = exec6.register_source(Input::str(field_b))?;
 
-    let eval6a = label_latin.apply_into(h6a, &mut exec6, &mut ws6, &default_opts)?;
+    let eval6a = label_latin.evaluate_into(h6a, &mut exec6, &mut ws6, &default_opts)?;
     let ledger6a = match eval6a.outcome() {
         Outcome::Pass(acc) => acc.ledger().len(),
         other => return fail(format!("expected composite field 1 to Pass, got {other:?}")),
@@ -368,7 +373,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let retained_after_a = ws6.retained_bytes();
     ws6.reset();
 
-    let eval6b = prose_latin.apply_into(h6b, &mut exec6, &mut ws6, &default_opts)?;
+    let eval6b = prose_latin.evaluate_into(h6b, &mut exec6, &mut ws6, &default_opts)?;
     let ledger6b = match eval6b.outcome() {
         Outcome::Pass(acc) => acc.ledger().len(),
         other => return fail(format!("expected composite field 2 to Pass, got {other:?}")),

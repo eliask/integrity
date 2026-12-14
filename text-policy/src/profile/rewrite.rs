@@ -6,8 +6,8 @@ use std::{
 use bounded_unicode::Edition;
 
 use crate::{
-    EditBlock, EditPass, Error, Kind, Offset, Refusal, RepairConflictCause, Resource, Rule, RuleId,
-    SourceText, Work, append_tracked, emoji, grapheme, require, scan,
+    EditBlock, EditPass, Error, FindingKind, Offset, Refusal, RepairConflictCause, Resource, Rule,
+    RuleId, SourceText, Work, append_tracked, grapheme, require, scan,
 };
 
 pub(super) struct Change {
@@ -189,7 +189,7 @@ pub(super) fn apply_for_edition(
     };
     match rule {
         Rule::Cr => scan::line_breaks(input, true, work, |span, kind, work| {
-            if !matches!(kind, Kind::HardBreak { .. }) {
+            if !matches!(kind, FindingKind::HardBreak { .. }) {
                 rewrite.replace(span, ['\n'], 1, work)?;
             }
             Ok(())
@@ -199,41 +199,6 @@ pub(super) fn apply_for_edition(
                 rewrite.replace(span, replacement.chars(), replacement.len(), work)?;
                 Ok(())
             })?;
-        }
-        Rule::Emoji => {
-            // Validate every original cluster before constructing the output.
-            let mut deleted = Vec::new();
-            let mut deleted_cap = 0usize;
-            let match_res = emoji::matches(edition, input, true, work, |cluster, matched, work| {
-                if cluster == matched {
-                    work.charge(1)?;
-                    work.push_tracked(&mut deleted, &mut deleted_cap, cluster)?;
-                    Ok(())
-                } else {
-                    decide_conflict(RepairConflictCause::SplitsGrapheme, work);
-                    let mut sources = ConflictSources::new();
-                    if let Err(err) = sources.push(cluster, work) {
-                        sources.release(work);
-                        return Err(Failure::Error(err));
-                    }
-                    Err(Failure::Conflict(sources))
-                }
-            });
-            if let Err(err) = match_res {
-                work.release_tracked_vec(&mut deleted, &mut deleted_cap);
-                return Err(err);
-            }
-            for span in &deleted {
-                if let Err(err) = work.read(1) {
-                    work.release_tracked_vec(&mut deleted, &mut deleted_cap);
-                    return Err(err.into());
-                }
-                if let Err(err) = rewrite.replace(span.clone(), [], 0, work) {
-                    work.release_tracked_vec(&mut deleted, &mut deleted_cap);
-                    return Err(err.into());
-                }
-            }
-            work.release_tracked_vec(&mut deleted, &mut deleted_cap);
         }
         Rule::LineEndWhitespace => {
             check_line_end_marks(edition, input, work, |work| {

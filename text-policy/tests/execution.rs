@@ -67,7 +67,7 @@ fn two_field_reentry_and_provenance_across_dropped_first_evaluation() {
     let mut ws_b = Workspace::new();
 
     let eval_a = policy_a
-        .apply_into(root, &mut exec, &mut ws_a, &ReportOptions::new())
+        .evaluate_into(root, &mut exec, &mut ws_a, &ReportOptions::new())
         .unwrap();
     let acc_a = eval_a.accepted().expect("policy_a should pass");
     assert_eq!(acc_a.as_str(), "e\u{0301}\nx\u{202E}");
@@ -78,7 +78,7 @@ fn two_field_reentry_and_provenance_across_dropped_first_evaluation() {
 
     // Re-enter eval_a output into policy_b using ws_b.
     let eval_b = policy_b
-        .apply_into(handle_a, &mut exec, &mut ws_b, &ReportOptions::new())
+        .evaluate_into(handle_a, &mut exec, &mut ws_b, &ReportOptions::new())
         .unwrap();
 
     // Drop eval_a and reset ws_a while keeping eval_b alive!
@@ -140,11 +140,11 @@ fn two_field_reentry_and_provenance_across_dropped_first_evaluation() {
         .unwrap();
     let root2_id = root2.id();
     let ev1 = policy_a
-        .apply_into(root2, &mut exec, &mut ws_a2, &ReportOptions::new())
+        .evaluate_into(root2, &mut exec, &mut ws_a2, &ReportOptions::new())
         .unwrap();
     let h1 = ev1.accepted().unwrap().as_source_handle().unwrap();
     let ev2 = policy_b
-        .apply_into(h1, &mut exec, &mut ws_b2, &ReportOptions::new())
+        .evaluate_into(h1, &mut exec, &mut ws_b2, &ReportOptions::new())
         .unwrap();
     drop(ev1);
     ws_a2.reset();
@@ -207,7 +207,7 @@ fn workspace_reuse_and_storage_accounting_trace() {
     assert_eq!(ws.retained_bytes(), 0);
 
     let eval = profile
-        .apply_into(
+        .evaluate_into(
             src,
             &mut exec,
             &mut ws,
@@ -235,7 +235,7 @@ fn workspace_reuse_and_storage_accounting_trace() {
     // Reusing the reset workspace across another evaluation works cleanly after dropping `eval`.
     let src2 = exec.register_source(Input::str("x\ry")).unwrap();
     let eval2 = profile
-        .apply_into(src2, &mut exec, &mut ws, &ReportOptions::new())
+        .evaluate_into(src2, &mut exec, &mut ws, &ReportOptions::new())
         .unwrap();
     assert_eq!(eval2.accepted().unwrap().as_str(), "x\ny");
     drop(eval2);
@@ -320,8 +320,12 @@ fn optional_reporting_isolation_preserves_second_field_on_tight_mandatory_bounda
         let mut probe_exec = Execution::new(probe_budget);
         let ha = probe_exec.register_source(Input::str(field_a)).unwrap();
         let hb = probe_exec.register_source(Input::str(b_text)).unwrap();
-        let eva = profile_a.apply_in(ha, &mut probe_exec, &disabled).unwrap();
-        let evb = profile_b.apply_in(hb, &mut probe_exec, &disabled).unwrap();
+        let eva = profile_a
+            .evaluate_in(ha, &mut probe_exec, &disabled)
+            .unwrap();
+        let evb = profile_b
+            .evaluate_in(hb, &mut probe_exec, &disabled)
+            .unwrap();
         assert!(
             matches!(eva.outcome(), Outcome::Pass(_)),
             "probe_exec field A failed: {:?}",
@@ -359,8 +363,12 @@ fn optional_reporting_isolation_preserves_second_field_on_tight_mandatory_bounda
         let mut base_exec = Execution::new(baseline_budget);
         let ha0 = base_exec.register_source(Input::str(field_a)).unwrap();
         let hb0 = base_exec.register_source(Input::str(b_text)).unwrap();
-        let _eva0 = profile_a.apply_in(ha0, &mut base_exec, &disabled).unwrap();
-        let evb0 = profile_b.apply_in(hb0, &mut base_exec, &disabled).unwrap();
+        let _eva0 = profile_a
+            .evaluate_in(ha0, &mut base_exec, &disabled)
+            .unwrap();
+        let evb0 = profile_b
+            .evaluate_in(hb0, &mut base_exec, &disabled)
+            .unwrap();
 
         for opts_a in &option_variants {
             for opt_pool in [None, Some((10, 64)), Some((10_000, 16_384))] {
@@ -373,7 +381,7 @@ fn optional_reporting_isolation_preserves_second_field_on_tight_mandatory_bounda
                 let mut exec = Execution::new(tight_budget);
                 let ha = exec.register_source(Input::str(field_a)).unwrap();
                 let hb = exec.register_source(Input::str(b_text)).unwrap();
-                let eva = profile_a.apply_in(ha, &mut exec, opts_a).unwrap();
+                let eva = profile_a.evaluate_in(ha, &mut exec, opts_a).unwrap();
                 assert!(
                     matches!(eva.outcome(), Outcome::Pass(_)),
                     "field A mandatory admission must succeed even if optional sections cannot complete"
@@ -386,7 +394,7 @@ fn optional_reporting_isolation_preserves_second_field_on_tight_mandatory_bounda
                     ));
                 }
 
-                let evb = profile_b.apply_in(hb, &mut exec, &disabled).unwrap();
+                let evb = profile_b.evaluate_in(hb, &mut exec, &disabled).unwrap();
                 match (evb0.outcome(), evb.outcome()) {
                     (Outcome::Pass(a), Outcome::Pass(b)) => {
                         assert_eq!(a.as_str(), b.as_str());
@@ -448,14 +456,14 @@ fn foreign_and_stale_source_handles_are_rejected() {
 
     assert_eq!(
         profile
-            .apply_in(handle_a.clone(), &mut exec_b, &opts)
+            .evaluate_in(handle_a.clone(), &mut exec_b, &opts)
             .unwrap_err(),
         ExecutionError::ForeignSource
     );
     let mut ws = Workspace::new();
     assert_eq!(
         profile
-            .apply_into(handle_a.clone(), &mut exec_b, &mut ws, &opts)
+            .evaluate_into(handle_a.clone(), &mut exec_b, &mut ws, &opts)
             .unwrap_err(),
         ExecutionError::ForeignSource
     );
@@ -477,7 +485,7 @@ fn foreign_and_stale_source_handles_are_rejected() {
         let mut fresh_exec = Execution::new(full_budget());
         assert_eq!(
             profile
-                .apply_in(stale_handle.clone(), &mut fresh_exec, &opts)
+                .evaluate_in(stale_handle.clone(), &mut fresh_exec, &opts)
                 .unwrap_err(),
             ExecutionError::ForeignSource
         );
@@ -552,7 +560,7 @@ fn portable_cancellation_across_local_atomic_and_cross_thread_tokens() {
         exec_local.register_source(Input::str("late")).unwrap_err(),
         RegisterError::Cancelled
     );
-    let ev = profile.apply_in(h_ok, &mut exec_local, &opts).unwrap();
+    let ev = profile.evaluate_in(h_ok, &mut exec_local, &opts).unwrap();
     assert_eq!(ev.outcome(), &Outcome::Incomplete(Exhaustion::Cancelled));
 
     // 2. CancelFlag (AtomicBool) tripped mid-evaluation via custom cooperative CancelSignal & CancelFlag.
@@ -571,7 +579,7 @@ fn portable_cancellation_across_local_atomic_and_cross_thread_tokens() {
     let mut exec_mid = Execution::with_cancel_signal(full_budget(), signal.as_ref());
     let long_input = "a".repeat(256);
     let h_long = exec_mid.register_source(Input::str(&long_input)).unwrap();
-    let ev_mid = profile.apply_in(h_long, &mut exec_mid, &opts).unwrap();
+    let ev_mid = profile.evaluate_in(h_long, &mut exec_mid, &opts).unwrap();
     assert_eq!(
         ev_mid.outcome(),
         &Outcome::Incomplete(Exhaustion::Cancelled)
@@ -586,7 +594,7 @@ fn portable_cancellation_across_local_atomic_and_cross_thread_tokens() {
         let src = exec.register_source(Input::str("abc")).unwrap();
         ready_tx.send(()).unwrap();
         loop {
-            let ev = profile.apply_in(src.clone(), &mut exec, &opts).unwrap();
+            let ev = profile.evaluate_in(src.clone(), &mut exec, &opts).unwrap();
             if matches!(ev.outcome(), Outcome::Incomplete(Exhaustion::Cancelled)) {
                 return true;
             }
@@ -624,12 +632,16 @@ fn branded_execution_scope_chains_sources_without_identity_allocation() {
         let mut ws_a = Workspace::new();
         let mut ws_b = Workspace::new();
 
-        let ev_a = scope.apply_into(&profile_a, src, &mut ws_a, &opts).unwrap();
+        let ev_a = scope
+            .evaluate_into(&profile_a, src, &mut ws_a, &opts)
+            .unwrap();
         let acc_a = ev_a.accepted().unwrap();
         assert_eq!(acc_a.as_str(), "e\u{0301}\n");
         let h_a = acc_a.as_source_handle().unwrap();
 
-        let ev_b = scope.apply_into(&profile_b, h_a, &mut ws_b, &opts).unwrap();
+        let ev_b = scope
+            .evaluate_into(&profile_b, h_a, &mut ws_b, &opts)
+            .unwrap();
         drop(ev_a);
         ws_a.reset();
 
@@ -672,7 +684,7 @@ fn mandatory_edit_map_requirement_fails_closed_when_budget_is_tight() {
     let mut probe_exec = Execution::new(full_budget());
     let h_probe = probe_exec.register_source(Input::str(&input)).unwrap();
     let ev_probe = profile
-        .apply_in_with_requirements(h_probe, &mut probe_exec, &req_edit, &opts_no_edit)
+        .evaluate_in_with_requirements(h_probe, &mut probe_exec, &req_edit, &opts_no_edit)
         .unwrap();
     assert!(matches!(ev_probe.outcome(), Outcome::Pass(_)));
     assert!(ev_probe.report().edit_map().is_some());
@@ -693,7 +705,7 @@ fn mandatory_edit_map_requirement_fails_closed_when_budget_is_tight() {
     );
     let h_tight = tight_exec.register_source(Input::str(&input)).unwrap();
     let ev_tight = profile
-        .apply_in_with_requirements(h_tight, &mut tight_exec, &req_edit, &opts_no_edit)
+        .evaluate_in_with_requirements(h_tight, &mut tight_exec, &req_edit, &opts_no_edit)
         .unwrap();
     assert!(
         matches!(
@@ -749,11 +761,17 @@ fn multipass_attribution_tight_storage_zero_leak_and_no_mandatory_edit_map_clone
     let mut probe_exec = Execution::new(full_budget());
     let s0 = probe_exec.register_source(Input::str(raw)).unwrap();
     let root_id = s0.id();
-    let ev1 = profile_1.apply_in(s0, &mut probe_exec, &opts_off).unwrap();
+    let ev1 = profile_1
+        .evaluate_in(s0, &mut probe_exec, &opts_off)
+        .unwrap();
     let h1 = ev1.accepted().unwrap().as_source_handle().unwrap();
-    let ev2 = profile_2.apply_in(h1, &mut probe_exec, &opts_off).unwrap();
+    let ev2 = profile_2
+        .evaluate_in(h1, &mut probe_exec, &opts_off)
+        .unwrap();
     let h2 = ev2.accepted().unwrap().as_source_handle().unwrap();
-    let ev3 = profile_3.apply_in(h2, &mut probe_exec, &opts_off).unwrap();
+    let ev3 = profile_3
+        .evaluate_in(h2, &mut probe_exec, &opts_off)
+        .unwrap();
     let out3_id = ev3.accepted().unwrap().source_id().unwrap();
     let exact_chain_peak = probe_exec.usage().peak_working_storage_bytes();
     let pre_attr_live = probe_exec.usage().live_working_storage_bytes();
@@ -788,7 +806,7 @@ fn multipass_attribution_tight_storage_zero_leak_and_no_mandatory_edit_map_clone
     let s0 = tight_exec.register_source(Input::str(raw)).unwrap();
     let root_id = s0.id();
     let ev1 = profile_1
-        .apply_in(s0, &mut tight_exec, &opts_edit_map)
+        .evaluate_in(s0, &mut tight_exec, &opts_edit_map)
         .unwrap();
     assert!(matches!(ev1.outcome(), Outcome::Pass(_)));
     assert_eq!(
@@ -797,12 +815,12 @@ fn multipass_attribution_tight_storage_zero_leak_and_no_mandatory_edit_map_clone
     );
     let h1 = ev1.accepted().unwrap().as_source_handle().unwrap();
     let ev2 = profile_2
-        .apply_in(h1, &mut tight_exec, &opts_edit_map)
+        .evaluate_in(h1, &mut tight_exec, &opts_edit_map)
         .unwrap();
     assert!(matches!(ev2.outcome(), Outcome::Pass(_)));
     let h2 = ev2.accepted().unwrap().as_source_handle().unwrap();
     let ev3 = profile_3
-        .apply_in(h2, &mut tight_exec, &opts_edit_map)
+        .evaluate_in(h2, &mut tight_exec, &opts_edit_map)
         .unwrap();
     let out3_id = ev3.accepted().unwrap().source_id().unwrap();
     let live_before_walks = tight_exec.usage().live_working_storage_bytes();
@@ -848,8 +866,8 @@ fn commit_pass_provenance_failure_keeps_live_storage_exact_on_retry() {
     // Probe peak working storage across 2 commits to ensure our sweep spans commit_pass_provenance boundary.
     let mut probe = Execution::new(full_budget());
     let s1 = probe.register_source(Input::str(text)).unwrap();
-    let _ = profile.apply_in(s1.clone(), &mut probe, &opts).unwrap();
-    let _ = profile.apply_in(s1, &mut probe, &opts).unwrap();
+    let _ = profile.evaluate_in(s1.clone(), &mut probe, &opts).unwrap();
+    let _ = profile.evaluate_in(s1, &mut probe, &opts).unwrap();
     let max_cap = probe.usage().peak_working_storage_bytes() + 128;
 
     let mut saw_incomplete = false;
@@ -866,7 +884,7 @@ fn commit_pass_provenance_failure_keeps_live_storage_exact_on_retry() {
             continue;
         };
         let baseline = exec.usage().live_working_storage_bytes();
-        let ev1 = profile.apply_in(h1.clone(), &mut exec, &opts).unwrap();
+        let ev1 = profile.evaluate_in(h1.clone(), &mut exec, &opts).unwrap();
         match ev1.outcome() {
             Outcome::Incomplete(Exhaustion::WorkingStorage) => {
                 saw_incomplete = true;
@@ -887,7 +905,7 @@ fn commit_pass_provenance_failure_keeps_live_storage_exact_on_retry() {
             Outcome::Pass(_) => {
                 saw_pass = true;
                 let after_first = exec.usage().live_working_storage_bytes();
-                let ev2 = profile.apply_in(h1, &mut exec, &opts).unwrap();
+                let ev2 = profile.evaluate_in(h1, &mut exec, &opts).unwrap();
                 if matches!(
                     ev2.outcome(),
                     Outcome::Incomplete(Exhaustion::WorkingStorage)
@@ -924,4 +942,31 @@ fn branded_scope_reserves_and_releases_within_single_scope() {
             during.peak_working_storage_bytes()
         );
     });
+}
+
+#[test]
+fn budget_zero_fails_closed() {
+    let zero = Budget::zero();
+    assert_eq!(zero.input_bytes(), 0);
+    assert_eq!(zero.output_bytes(), 0);
+    assert_eq!(zero.working_storage_bytes(), 0);
+    assert_eq!(zero.work(), 0);
+    assert_eq!(zero.optional_work(), Some(0));
+    assert_eq!(zero.optional_storage_bytes(), Some(0));
+
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .compile()
+        .unwrap();
+    let non_empty = profile.evaluate(Input::str("a"), zero);
+    assert!(matches!(
+        non_empty.outcome(),
+        Outcome::Incomplete(Exhaustion::InputBytes)
+    ));
+
+    let mut exec = Execution::new(zero);
+    assert!(exec.register_source(Input::str("")).is_err());
+    assert!(exec.charge_input_bytes(1).is_err());
+    assert!(exec.charge_output_bytes(1).is_err());
+    assert!(exec.reserve_working_storage(1).is_err());
 }

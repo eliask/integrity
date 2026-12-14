@@ -17,7 +17,6 @@ const ORIG: SourceId = SourceId::new(1);
 const BUDGET: Budget = Budget::new()
     .with_input_bytes(4096)
     .with_work(262_144)
-    .with_findings(100)
     .with_output_bytes(4096);
 
 fn span(start: u64, end: u64) -> Span {

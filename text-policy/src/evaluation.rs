@@ -14,23 +14,20 @@ use crate::execution::{
 use crate::ingress::decode_ingress_tracked;
 use crate::location::SpanComputeError;
 use crate::profile::{
-    Boundary, DecidingStage, Meter, ProvenanceCollector, Rules, take_candidate_owned,
+    Boundary, DecidingStage, Length, Meter, ProfileResult, ProvenanceCollector, Refusal, Rules,
+    Verdict, take_candidate_owned,
 };
 use crate::{
     Attribution, BomMode, Budget, Classes, Counts, EditMap, EncodingFailure, Error, FieldId,
-    IngressConfig, IngressDecode, Input, Kind, Length, Offset, OffsetUnit, PolicyMatcher, Profile,
-    ProfileInput, RepairConflictCause, RepairLedger, RepairRecord, ResolvedPolicy, Resource, Rule,
-    RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, SpanSet, Unit, Work, scan,
+    FindingKind, IngressConfig, IngressDecode, Input, Offset, OffsetUnit, PolicyMatcher, Profile,
+    RepairConflictCause, RepairLedger, RepairRecord, ResolvedPolicy, Resource, Rule, RuleId,
+    SourceEncoding, SourceId, SourceInfo, SourceStage, Span, SpanSet, Unit, Work, scan,
 };
 
 const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
 const DECODED_SOURCE: SourceId = SourceId::new(2);
 const OUTPUT_SOURCE: SourceId = SourceId::new(3);
 const REFUSED_CANDIDATE_SOURCE: SourceId = SourceId::new(4);
-
-/// Alias for finding classification payloads across [`PolicyFinding`], [`TextObservation`], and
-/// [`RefusalReason`].
-pub type FindingKind = Kind;
 
 /// Complete result of an infallible single-field [`Profile::evaluate`] call.
 #[must_use]
@@ -124,7 +121,7 @@ impl<'a> Accepted<'a> {
     }
 
     /// Assigned [`SourceId`] for this accepted output within its [`Execution`], if evaluated
-    /// via [`Profile::apply_in`] or [`Profile::apply_into`].
+    /// via [`Profile::evaluate_in`] or [`Profile::evaluate_into`].
     pub const fn source_id(&self) -> Option<SourceId> {
         self.source_id
     }
@@ -326,7 +323,7 @@ impl fmt::Display for RefusalReason {
                     PolicyMatcher::Rule(id) => id.as_str(),
                     PolicyMatcher::Repertoire => "repertoire@1",
                 };
-                if let Kind::Scalar { scalar, .. } = kind
+                if let FindingKind::Scalar { scalar, .. } = kind
                     && crate::scalar_name(*scalar).is_none()
                 {
                     #[cfg(not(feature = "scalar-names"))]
@@ -1043,32 +1040,7 @@ impl Profile {
         let input = input.into();
         let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
 
-        if !self.is_core_policy() {
-            let policy = PolicyIdentity {
-                edition: self.edition,
-                field: self.field,
-                policy_digest: None,
-            };
-            return incomplete_evaluation(Exhaustion::Internal, policy, vec![orig_info], options);
-        }
-
-        let resolved = match self.resolved_policy() {
-            Ok(resolved) => resolved,
-            Err(_) => {
-                let policy = PolicyIdentity {
-                    edition: self.edition,
-                    field: self.field,
-                    policy_digest: None,
-                };
-                return incomplete_evaluation(
-                    Exhaustion::Internal,
-                    policy,
-                    vec![orig_info],
-                    options,
-                );
-            }
-        };
-
+        let resolved = self.resolved_policy();
         let policy = PolicyIdentity {
             edition: resolved.edition(),
             field: resolved.field_id(),
@@ -1141,7 +1113,6 @@ impl Profile {
             ledger: None,
         };
 
-        let mandatory_budget = budget.with_findings(0);
         let mut output_buf = String::new();
         let mut output_cap = 0usize;
         let mut temporary_buf = String::new();
@@ -1154,15 +1125,14 @@ impl Profile {
         let (result, owned_candidate) = {
             let decoded_str: &str = decoded.as_ref();
             match self.run_inner_tracked(
-                ProfileInput::from(decoded_str),
+                decoded_str,
                 &mut output_buf,
                 &mut output_cap,
                 &mut temporary_buf,
                 &mut temporary_cap,
-                mandatory_budget,
+                budget.output_bytes(),
                 &mut work,
                 false,
-                decoded_str.len(),
                 Some(&mut collector),
             ) {
                 Ok((result, candidate)) => {
@@ -1197,7 +1167,7 @@ impl Profile {
 
         let verdict = result.verdict.clone();
         match verdict {
-            crate::Verdict::Pass => {
+            Verdict::Pass => {
                 let Some(output_text) = owned_candidate else {
                     return incomplete_evaluation(
                         Exhaustion::Internal,
@@ -1224,7 +1194,7 @@ impl Profile {
                     Work::with_execution(opt_work_limit, None, Some(&mut opt_storage));
 
                 self.finish_pass_evaluation(
-                    &resolved,
+                    resolved,
                     &policy,
                     &decoded,
                     output_text,
@@ -1242,13 +1212,13 @@ impl Profile {
                     &mut opt_work,
                 )
             }
-            crate::Verdict::Refuse(refusal) => {
+            Verdict::Refuse(refusal) => {
                 let mut opt_storage = StorageAccount::new(0);
                 let mut opt_work_holder = None;
                 let mut opt_storage_holder = None;
                 let eval = self.finish_refusal_evaluation(
                     refusal,
-                    &resolved,
+                    resolved,
                     &policy,
                     &decoded,
                     owned_candidate,
@@ -1270,14 +1240,14 @@ impl Profile {
                 let _ = (opt_work_holder, opt_storage_holder);
                 eval
             }
-            crate::Verdict::Incomplete(resource) => incomplete_evaluation(
+            Verdict::Incomplete(resource) => incomplete_evaluation(
                 work.exhaustion_override
                     .unwrap_or_else(|| map_resource(resource)),
                 policy,
                 vec![orig_info, dec_info],
                 options,
             ),
-            crate::Verdict::InvalidUtf8 => incomplete_evaluation(
+            Verdict::InvalidUtf8 => incomplete_evaluation(
                 Exhaustion::Internal,
                 policy,
                 vec![orig_info, dec_info],
@@ -1288,18 +1258,23 @@ impl Profile {
 
     /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and default
     /// [`AdmissionRequirements`].
-    pub fn apply_in<'a>(
+    pub fn evaluate_in<'a>(
         &self,
         source: SourceHandle<'a>,
         execution: &mut Execution<'_>,
         options: &ReportOptions,
     ) -> Result<Evaluation<'a>, ExecutionError> {
-        self.apply_in_with_requirements(source, execution, &AdmissionRequirements::new(), options)
+        self.evaluate_in_with_requirements(
+            source,
+            execution,
+            &AdmissionRequirements::new(),
+            options,
+        )
     }
 
     /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and explicit
     /// [`AdmissionRequirements`].
-    pub fn apply_in_with_requirements<'a>(
+    pub fn evaluate_in_with_requirements<'a>(
         &self,
         source: SourceHandle<'a>,
         execution: &mut Execution<'_>,
@@ -1307,7 +1282,7 @@ impl Profile {
         options: &ReportOptions,
     ) -> Result<Evaluation<'a>, ExecutionError> {
         execution.validate_handle(&source)?;
-        Ok(apply_in_direct(
+        Ok(evaluate_in_direct(
             self,
             source,
             execution,
@@ -1318,14 +1293,14 @@ impl Profile {
 
     /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and caller-owned
     /// reusable [`Workspace`] with default [`AdmissionRequirements`].
-    pub fn apply_into<'ws>(
+    pub fn evaluate_into<'ws>(
         &self,
         source: SourceHandle<'_>,
         execution: &mut Execution<'_>,
         workspace: &'ws mut Workspace,
         options: &ReportOptions,
     ) -> Result<Evaluation<'ws>, ExecutionError> {
-        self.apply_into_with_requirements(
+        self.evaluate_into_with_requirements(
             source,
             execution,
             workspace,
@@ -1336,7 +1311,7 @@ impl Profile {
 
     /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and caller-owned
     /// reusable [`Workspace`] with explicit [`AdmissionRequirements`].
-    pub fn apply_into_with_requirements<'ws>(
+    pub fn evaluate_into_with_requirements<'ws>(
         &self,
         source: SourceHandle<'_>,
         execution: &mut Execution<'_>,
@@ -1344,7 +1319,7 @@ impl Profile {
         requirements: &AdmissionRequirements,
         options: &ReportOptions,
     ) -> Result<Evaluation<'ws>, ExecutionError> {
-        apply_in_execution(
+        evaluate_in_execution(
             self,
             source,
             execution,
@@ -1364,7 +1339,7 @@ impl Profile {
         ledger: RepairLedger,
         consumed_signature: Option<Span>,
         edit_map: &EditMap,
-        result: &crate::ProfileResult<'r>,
+        result: &ProfileResult<'r>,
         orig_info: SourceInfo,
         dec_info: SourceInfo,
         output_info: SourceInfo,
@@ -1488,14 +1463,14 @@ impl Profile {
     #[allow(clippy::too_many_arguments)]
     fn finish_refusal_evaluation<'a, 'r>(
         &self,
-        refusal: crate::Refusal,
+        refusal: Refusal,
         resolved: &ResolvedPolicy,
         policy: &PolicyIdentity,
         decoded: &str,
         owned_candidate: Option<Cow<'a, str>>,
         consumed_signature: Option<Span>,
         collector: &ProvenanceCollector,
-        result: &crate::ProfileResult<'r>,
+        result: &ProfileResult<'r>,
         work: &mut Work<'_>,
         orig_info: SourceInfo,
         dec_info: SourceInfo,
@@ -1512,7 +1487,7 @@ impl Profile {
         let mut sources = vec![orig_info.clone(), dec_info.clone()];
         let is_prelim_conflict = matches!(
             refusal,
-            crate::Refusal::RepairConflict {
+            Refusal::RepairConflict {
                 cause: RepairConflictCause::ChangesGraphemeSegmentation
                     | RepairConflictCause::SplitsGrapheme,
                 ..
@@ -1520,7 +1495,7 @@ impl Profile {
         );
 
         let (reason, deciding_refusal, attribution, stage_for_findings) = match refusal {
-            crate::Refusal::Rule { rule, kind, .. } => {
+            Refusal::Rule { rule, kind, .. } => {
                 let Some(pass_idx) = work.deciding_pass_index else {
                     return incomplete_evaluation(
                         Exhaustion::Internal,
@@ -1563,7 +1538,7 @@ impl Profile {
                     work.deciding_stage,
                 )
             }
-            crate::Refusal::RepairConflict { rule, cause, .. } => {
+            Refusal::RepairConflict { rule, cause, .. } => {
                 let Some(rule_id) = rule.as_rule_id() else {
                     return incomplete_evaluation(
                         Exhaustion::Internal,
@@ -1631,7 +1606,7 @@ impl Profile {
                     stage,
                 )
             }
-            crate::Refusal::Limits => {
+            Refusal::Limits => {
                 let Some((Length::Unit(unit), max_usize)) = result.deciding_limit() else {
                     return incomplete_evaluation(
                         Exhaustion::Internal,
@@ -1707,7 +1682,7 @@ impl Profile {
                     None,
                 )
             }
-            crate::Refusal::MinLimitNotMet { unit, min, actual } => {
+            Refusal::MinLimitNotMet { unit, min, actual } => {
                 let out_bytes = result
                     .counts
                     .map(|c| c.bytes)
@@ -1923,7 +1898,7 @@ impl Profile {
     }
 }
 
-pub(crate) fn apply_in_execution<'ws>(
+pub(crate) fn evaluate_in_execution<'ws>(
     profile: &Profile,
     source: SourceHandle<'_>,
     execution: &mut Execution<'_>,
@@ -1935,7 +1910,7 @@ pub(crate) fn apply_in_execution<'ws>(
     let Some(ws) = workspace else {
         return Err(ExecutionError::InvalidSource);
     };
-    Ok(apply_in_workspace(
+    Ok(evaluate_in_workspace(
         profile,
         source,
         execution,
@@ -1945,17 +1920,17 @@ pub(crate) fn apply_in_execution<'ws>(
     ))
 }
 
-fn apply_in_direct<'a>(
+fn evaluate_in_direct<'a>(
     profile: &Profile,
     source: SourceHandle<'a>,
     execution: &mut Execution<'_>,
     requirements: &AdmissionRequirements,
     options: &ReportOptions,
 ) -> Evaluation<'a> {
-    apply_in_shared(profile, source, execution, None, requirements, options)
+    evaluate_in_shared(profile, source, execution, None, requirements, options)
 }
 
-fn apply_in_workspace<'ws>(
+fn evaluate_in_workspace<'ws>(
     profile: &Profile,
     source: SourceHandle<'_>,
     execution: &mut Execution<'_>,
@@ -1963,10 +1938,10 @@ fn apply_in_workspace<'ws>(
     requirements: &AdmissionRequirements,
     options: &ReportOptions,
 ) -> Evaluation<'ws> {
-    apply_in_shared_ws(profile, source, execution, workspace, requirements, options)
+    evaluate_in_shared_ws(profile, source, execution, workspace, requirements, options)
 }
 
-fn apply_in_shared<'a>(
+fn evaluate_in_shared<'a>(
     profile: &Profile,
     source: SourceHandle<'a>,
     execution: &mut Execution<'_>,
@@ -1978,53 +1953,16 @@ fn apply_in_shared<'a>(
     let input = source.input();
     let orig_info = input.source_info(orig_id, SourceStage::Original);
 
-    if execution.is_cancelled() {
-        return incomplete_evaluation(
-            Exhaustion::Cancelled,
-            PolicyIdentity {
-                edition: profile.edition,
-                field: profile.field,
-                policy_digest: None,
-            },
-            vec![orig_info],
-            options,
-        );
-    }
-
-    if !profile.is_core_policy() {
-        return incomplete_evaluation(
-            Exhaustion::Internal,
-            PolicyIdentity {
-                edition: profile.edition,
-                field: profile.field,
-                policy_digest: None,
-            },
-            vec![orig_info],
-            options,
-        );
-    }
-
-    let resolved = match profile.resolved_policy() {
-        Ok(resolved) => resolved,
-        Err(_) => {
-            return incomplete_evaluation(
-                Exhaustion::Internal,
-                PolicyIdentity {
-                    edition: profile.edition,
-                    field: profile.field,
-                    policy_digest: None,
-                },
-                vec![orig_info],
-                options,
-            );
-        }
-    };
-
+    let resolved = profile.resolved_policy();
     let policy = PolicyIdentity {
         edition: resolved.edition(),
         field: resolved.field_id(),
         policy_digest: Some(resolved.policy_digest()),
     };
+
+    if execution.is_cancelled() {
+        return incomplete_evaluation(Exhaustion::Cancelled, policy, vec![orig_info], options);
+    }
 
     let Some(dec_id) = execution.alloc_source_id() else {
         return incomplete_evaluation(Exhaustion::WorkingStorage, policy, vec![orig_info], options);
@@ -2124,10 +2062,7 @@ fn apply_in_shared<'a>(
         ledger: None,
     };
 
-    let mandatory_budget = execution
-        .budget()
-        .with_findings(0)
-        .with_output_bytes(execution.remaining_output_bytes());
+    let mandatory_output_bytes = execution.remaining_output_bytes();
     let mut output_buf = String::new();
     let mut output_cap = 0usize;
     let mut temporary_buf = String::new();
@@ -2144,15 +2079,14 @@ fn apply_in_shared<'a>(
 
     let decoded_str: &str = decoded.as_ref();
     let run_res = profile.run_inner_tracked(
-        ProfileInput::from(decoded_str),
+        decoded_str,
         &mut output_buf,
         &mut output_cap,
         &mut temporary_buf,
         &mut temporary_cap,
-        mandatory_budget,
+        mandatory_output_bytes,
         &mut work,
         false,
-        decoded_str.len(),
         Some(&mut collector),
     );
 
@@ -2205,7 +2139,7 @@ fn apply_in_shared<'a>(
     };
 
     match result.verdict.clone() {
-        crate::Verdict::Pass => {
+        Verdict::Pass => {
             let Some(output_text) = owned_candidate else {
                 let rem = work.remaining;
                 execution.set_remaining_work(rem);
@@ -2337,7 +2271,7 @@ fn apply_in_shared<'a>(
                 );
             };
             let eval = profile.finish_pass_evaluation(
-                &resolved,
+                resolved,
                 &policy,
                 &decoded,
                 output_text,
@@ -2359,13 +2293,13 @@ fn apply_in_shared<'a>(
             execution.optional_storage_mut().restore_live(0);
             eval
         }
-        crate::Verdict::Refuse(refusal) => {
+        Verdict::Refuse(refusal) => {
             let mut opt_work_left = None;
             let mut opt_storage_unused = None;
             let mut temp_opt_storage = StorageAccount::new(0);
             let eval = profile.finish_refusal_evaluation(
                 refusal,
-                &resolved,
+                resolved,
                 &policy,
                 &decoded,
                 owned_candidate,
@@ -2397,7 +2331,7 @@ fn apply_in_shared<'a>(
                 .restore_live(baseline_live);
             eval
         }
-        crate::Verdict::Incomplete(resource) => {
+        Verdict::Incomplete(resource) => {
             let ex = work
                 .exhaustion_override
                 .unwrap_or_else(|| map_resource(resource));
@@ -2408,7 +2342,7 @@ fn apply_in_shared<'a>(
                 .restore_live(baseline_live);
             incomplete_evaluation(ex, policy, vec![orig_info, dec_info], options)
         }
-        crate::Verdict::InvalidUtf8 => {
+        Verdict::InvalidUtf8 => {
             let rem = work.remaining;
             execution.set_remaining_work(rem);
             execution
@@ -2424,7 +2358,7 @@ fn apply_in_shared<'a>(
     }
 }
 
-fn apply_in_shared_ws<'ws>(
+fn evaluate_in_shared_ws<'ws>(
     profile: &Profile,
     source: SourceHandle<'_>,
     execution: &mut Execution<'_>,
@@ -2436,53 +2370,16 @@ fn apply_in_shared_ws<'ws>(
     let input = source.input();
     let orig_info = input.source_info(orig_id, SourceStage::Original);
 
-    if execution.is_cancelled() {
-        return incomplete_evaluation(
-            Exhaustion::Cancelled,
-            PolicyIdentity {
-                edition: profile.edition,
-                field: profile.field,
-                policy_digest: None,
-            },
-            vec![orig_info],
-            options,
-        );
-    }
-
-    if !profile.is_core_policy() {
-        return incomplete_evaluation(
-            Exhaustion::Internal,
-            PolicyIdentity {
-                edition: profile.edition,
-                field: profile.field,
-                policy_digest: None,
-            },
-            vec![orig_info],
-            options,
-        );
-    }
-
-    let resolved = match profile.resolved_policy() {
-        Ok(resolved) => resolved,
-        Err(_) => {
-            return incomplete_evaluation(
-                Exhaustion::Internal,
-                PolicyIdentity {
-                    edition: profile.edition,
-                    field: profile.field,
-                    policy_digest: None,
-                },
-                vec![orig_info],
-                options,
-            );
-        }
-    };
-
+    let resolved = profile.resolved_policy();
     let policy = PolicyIdentity {
         edition: resolved.edition(),
         field: resolved.field_id(),
         policy_digest: Some(resolved.policy_digest()),
     };
+
+    if execution.is_cancelled() {
+        return incomplete_evaluation(Exhaustion::Cancelled, policy, vec![orig_info], options);
+    }
 
     let Some(dec_id) = execution.alloc_source_id() else {
         return incomplete_evaluation(Exhaustion::WorkingStorage, policy, vec![orig_info], options);
@@ -2595,10 +2492,7 @@ fn apply_in_shared_ws<'ws>(
         ledger: None,
     };
 
-    let mandatory_budget = execution
-        .budget()
-        .with_findings(0)
-        .with_output_bytes(execution.remaining_output_bytes());
+    let mandatory_output_bytes = execution.remaining_output_bytes();
 
     let rem_opt_work = execution.remaining_optional_work();
     let rem_opt_storage = execution.optional_storage_mut().remaining();
@@ -2607,15 +2501,14 @@ fn apply_in_shared_ws<'ws>(
 
     let decoded_str: &str = decoded.as_ref();
     let run_res = profile.run_inner_tracked(
-        ProfileInput::from(decoded_str),
+        decoded_str,
         &mut workspace.output.inner,
         &mut workspace.output.requested_cap,
         &mut workspace.temporary.inner,
         &mut workspace.temporary.requested_cap,
-        mandatory_budget,
+        mandatory_output_bytes,
         &mut work,
         false,
-        decoded_str.len(),
         Some(&mut collector),
     );
 
@@ -2637,7 +2530,7 @@ fn apply_in_shared_ws<'ws>(
     };
 
     match result.verdict.clone() {
-        crate::Verdict::Pass => {
+        Verdict::Pass => {
             if candidate_changed {
                 let bytes = u64::try_from(workspace.output.inner.len()).unwrap_or(u64::MAX);
                 if bytes > u64::try_from(output_limit).unwrap_or(u64::MAX) {
@@ -2802,7 +2695,7 @@ fn apply_in_shared_ws<'ws>(
             };
             let output_text: Cow<'ws, str> = Cow::Borrowed(workspace.output.as_str());
             let eval = profile.finish_pass_evaluation(
-                &resolved,
+                resolved,
                 &policy,
                 &decoded,
                 output_text,
@@ -2824,7 +2717,7 @@ fn apply_in_shared_ws<'ws>(
             execution.optional_storage_mut().restore_live(0);
             eval
         }
-        crate::Verdict::Refuse(refusal) => {
+        Verdict::Refuse(refusal) => {
             let owned_candidate: Option<Cow<'ws, str>> = if candidate_changed {
                 Some(Cow::Borrowed(workspace.output.as_str()))
             } else {
@@ -2835,7 +2728,7 @@ fn apply_in_shared_ws<'ws>(
             let mut temp_opt_storage = StorageAccount::new(0);
             let eval = profile.finish_refusal_evaluation(
                 refusal,
-                &resolved,
+                resolved,
                 &policy,
                 &decoded,
                 owned_candidate,
@@ -2867,7 +2760,7 @@ fn apply_in_shared_ws<'ws>(
                 .restore_live(baseline_live);
             eval
         }
-        crate::Verdict::Incomplete(resource) => {
+        Verdict::Incomplete(resource) => {
             let ex = work
                 .exhaustion_override
                 .unwrap_or_else(|| map_resource(resource));
@@ -2878,7 +2771,7 @@ fn apply_in_shared_ws<'ws>(
                 .restore_live(baseline_live);
             incomplete_evaluation(ex, policy, vec![orig_info, dec_info], options)
         }
-        crate::Verdict::InvalidUtf8 => {
+        Verdict::InvalidUtf8 => {
             let rem = work.remaining;
             execution.set_remaining_work(rem);
             execution
@@ -3448,41 +3341,43 @@ fn collect_policy_findings(
     let mut state = SectionState::Complete;
 
     for rule in selected.iter() {
-        let mut emit =
-            |span: Option<Range<usize>>, kind: Kind, matched: Option<Rule>, work: &mut Work<'_>| {
-                let (Some(span), Some(matched_rule)) = (span, matched) else {
-                    return Ok(());
-                };
-                if findings.len() >= cap {
-                    omitted += 1;
-                    return Ok(());
-                }
-                let matcher = if matched_rule == Rule::Repertoire {
-                    PolicyMatcher::Repertoire
-                } else {
-                    let Some(rule_id) = matched_rule.as_rule_id() else {
-                        return Err(Error::Internal);
-                    };
-                    PolicyMatcher::Rule(rule_id)
-                };
-                let attribution = match attribute_pass_span(edit_map, pass_idx, &span, work) {
-                    Ok(attr) => attr,
-                    Err(ex) => {
-                        state = SectionState::Incomplete(ex);
-                        Attribution::Unavailable
-                    }
-                };
-                work.push_tracked(
-                    &mut findings,
-                    &mut findings_cap,
-                    PolicyFinding {
-                        matcher,
-                        kind,
-                        attribution,
-                    },
-                )?;
-                Ok(())
+        let mut emit = |span: Option<Range<usize>>,
+                        kind: FindingKind,
+                        matched: Option<Rule>,
+                        work: &mut Work<'_>| {
+            let (Some(span), Some(matched_rule)) = (span, matched) else {
+                return Ok(());
             };
+            if findings.len() >= cap {
+                omitted += 1;
+                return Ok(());
+            }
+            let matcher = if matched_rule == Rule::Repertoire {
+                PolicyMatcher::Repertoire
+            } else {
+                let Some(rule_id) = matched_rule.as_rule_id() else {
+                    return Err(Error::Internal);
+                };
+                PolicyMatcher::Rule(rule_id)
+            };
+            let attribution = match attribute_pass_span(edit_map, pass_idx, &span, work) {
+                Ok(attr) => attr,
+                Err(ex) => {
+                    state = SectionState::Incomplete(ex);
+                    Attribution::Unavailable
+                }
+            };
+            work.push_tracked(
+                &mut findings,
+                &mut findings_cap,
+                PolicyFinding {
+                    matcher,
+                    kind,
+                    attribution,
+                },
+            )?;
+            Ok(())
+        };
 
         let res = if rule == Rule::Repertoire {
             let Some(packs) = packs else {
@@ -3567,7 +3462,7 @@ fn collect_observations(
                 &mut observations,
                 &mut observations_cap,
                 TextObservation {
-                    kind: Kind::Scalar { scalar, classes },
+                    kind: FindingKind::Scalar { scalar, classes },
                     scalar: Some(scalar),
                     classes,
                     attribution,
@@ -3588,7 +3483,7 @@ fn collect_observations(
 
 fn build_limit_reports(
     resolved: &ResolvedPolicy,
-    result: &crate::ProfileResult<'_>,
+    result: &ProfileResult<'_>,
     counts: Option<Counts>,
     output_bytes: Option<usize>,
 ) -> Vec<LimitReport> {

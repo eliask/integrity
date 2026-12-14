@@ -338,7 +338,7 @@ fn incompatible_policy_on_direct_field_construction_with_unrestricted() {
     .unwrap();
     assert_eq!(profile.field_id(), Some(FieldId::LABEL_V1));
     assert_eq!(
-        profile.resolved_policy().unwrap().field_id(),
+        profile.resolved_policy().field_id(),
         Some(FieldId::LABEL_V1)
     );
 }
@@ -557,7 +557,7 @@ fn allow_and_repertoire_are_symmetric_and_single_assignment() {
         IngressConfig::default(),
     )
     .unwrap();
-    assert_eq!(profile.resolved_policy().unwrap(), prose_max_100());
+    assert_eq!(profile.resolved_policy(), &prose_max_100());
 
     let custom = PolicyBuilder::new()
         .repertoire(Repertoire::unrestricted())
@@ -600,7 +600,6 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     let budget = Budget::new()
         .with_input_bytes(4096)
         .with_work(262_144)
-        .with_findings(100)
         .with_output_bytes(4096);
 
     // 1. prose@1 + latin@1
@@ -779,7 +778,6 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     let kept_profile = Profile::from_resolved_policy(
         base_profile
             .resolved_policy()
-            .unwrap()
             .clone()
             .into_builder()
             .repertoire(greek_repertoire())
@@ -788,28 +786,19 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     )
     .unwrap();
     assert_eq!(kept_profile.field_id(), Some(FieldId::PROSE_V1));
+    assert_eq!(kept_profile.resolved_policy().ingress(), strip_ingress);
     assert_eq!(
-        kept_profile.resolved_policy().unwrap().ingress(),
-        strip_ingress
-    );
-    assert_eq!(
-        kept_profile
-            .resolved_policy()
-            .unwrap()
-            .limits()
-            .graphemes
-            .min,
+        kept_profile.resolved_policy().limits().graphemes.min,
         Some(2)
     );
     assert_eq!(
-        kept_profile.resolved_policy().unwrap().repertoire(),
+        kept_profile.resolved_policy().repertoire(),
         &greek_repertoire()
     );
 
     let dropped_by_rule = Profile::from_resolved_policy(
         base_profile
             .resolved_policy()
-            .unwrap()
             .clone()
             .into_builder()
             .without(RuleId::CR_V1)
@@ -822,7 +811,6 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     let derived_profile = Profile::from_resolved_policy(
         base_profile
             .resolved_policy()
-            .unwrap()
             .clone()
             .into_builder()
             .repertoire(Repertoire::unrestricted())
@@ -831,7 +819,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     )
     .unwrap();
     assert_eq!(derived_profile.field_id(), None);
-    let derived_resolved = derived_profile.resolved_policy().unwrap();
+    let derived_resolved = derived_profile.resolved_policy();
     assert_eq!(derived_resolved.ingress(), strip_ingress);
     assert_eq!(derived_resolved.limits().graphemes.min, Some(2));
     assert_eq!(derived_resolved.repertoire(), &Repertoire::unrestricted());
@@ -862,7 +850,6 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     let budget = Budget::new()
         .with_input_bytes(4096)
         .with_work(262_144)
-        .with_findings(100)
         .with_output_bytes(4096);
 
     let strip_prose = Profile::from_field(
@@ -1055,7 +1042,6 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
     let budget = Budget::new()
         .with_input_bytes(4096)
         .with_work(262_144)
-        .with_findings(100)
         .with_output_bytes(4096);
 
     // Examples from spec/core-1.md tie-break section:
@@ -1301,7 +1287,6 @@ fn strip_encoded_signature_composes_with_edit_map() {
     let budget = Budget::new()
         .with_input_bytes(4096)
         .with_work(262_144)
-        .with_findings(100)
         .with_output_bytes(4096);
     let strip = IngressConfig::strip_encoded_signature();
     let opts = ReportOptions::new().edit_map(true);
@@ -1518,7 +1503,6 @@ fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
         let derived_profile = Profile::from_resolved_policy(
             profile_max
                 .resolved_policy()
-                .unwrap()
                 .clone()
                 .into_builder()
                 .repertoire(greek_repertoire())
@@ -1610,4 +1594,34 @@ fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
             );
         }
     }
+}
+
+#[test]
+fn policy_builder_compile_matches_build_and_exposes_resolved_policy() {
+    let builder = PolicyBuilder::new()
+        .field(FieldId::PROSE_V1)
+        .repertoire(latin_repertoire())
+        .max_limit(Unit::Graphemes, 64)
+        .repair(RuleId::NON_NFC_V1);
+
+    let resolved = builder.clone().build().unwrap();
+    let compiled = builder.compile().unwrap();
+    let from_resolved = Profile::from_resolved_policy(resolved.clone()).unwrap();
+
+    assert_eq!(compiled.resolved_policy(), &resolved);
+    assert_eq!(from_resolved.resolved_policy(), &resolved);
+    assert_eq!(compiled.policy_digest().unwrap(), resolved.policy_digest());
+    assert_eq!(
+        compiled.effective_policy().unwrap(),
+        resolved.to_canonical_json()
+    );
+
+    assert_eq!(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::EMOJI_V1)
+            .compile()
+            .unwrap_err(),
+        BuildError::NoRepair(RuleId::EMOJI_V1)
+    );
 }

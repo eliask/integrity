@@ -6,8 +6,8 @@ Choose a configuration for the field you’re adding.
 | --- | --- |
 | Multiline body text such as comments, posts and descriptions | `prose@1` with writing-system packs for the languages your site accepts. |
 | One-line titles, tags and labels | `label@1` with writing-system packs for the languages your site accepts. |
-| A display name | `Profile::builder()` without `.allow()`, with the rules the field needs. A no-pack field profile is planned. |
-| Anything else | `Profile::builder()`. |
+| A display name | `PolicyBuilder::new()` with `Repertoire::unrestricted()` and the rules the field needs. A no-pack field profile is planned. |
+| Anything else | `PolicyBuilder::new()`. |
 
 Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
 
@@ -15,7 +15,7 @@ On refusal, show the user which character or span of text was refused and where 
 
 ## Field profiles
 
-Resolve a field with `Profile::field("prose@1", Pack::Latin)` or `Profile::field("label@1", Pack::Latin)`. Pass a non-empty set of packs. To cap length at runtime, call `profile.limit(unit, max)`. The field keeps its frozen ID and the lowest cap for each unit applies. Calling `into_builder()` gives an ad hoc profile builder with the selected rules, packs and limits.
+Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::field("label@1", PackId::LATIN_V1)`. Pass a non-empty set of packs. To cap length, use `PolicyBuilder::min_limit` or `PolicyBuilder::max_limit`. Calling `ResolvedPolicy::into_builder()` gives a builder seeded with the resolved rules, repertoire, ingress configuration, and limits.
 
 `prose@1` assumes each line feed (LF) produces a line break and spacing within lines and at the start is visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 
@@ -42,7 +42,7 @@ Resolve a field with `Profile::field("prose@1", Pack::Latin)` or `Profile::field
 
 ## Writing-system packs
 
-`repertoire@1` rejects text outside the union of the selected packs. A pack ID fixes the set of characters and spellings the pack admits. Any change to that set, including one caused by a Unicode upgrade, gets a new ID. Use `Profile::builder().allow(Pack::Latin)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. `profile.packs()` lists the selected pack IDs in sorted order. The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
+`repertoire@1` rejects text outside the union of the selected packs. A pack ID fixes the set of characters and spellings the pack admits. Any change to that set, including one caused by a Unicode upgrade, gets a new ID. Use `PolicyBuilder::new().allow(PackId::LATIN_V1)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. `profile.repertoire()` reports the selected repertoire (`PackSet` or unrestricted). The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
 
 `PackSet::EUROPEAN_LIMITED` selects Latin, Greek and Cyrillic. `PackSet::MULTILINGUAL_LIMITED` also selects CJK. Use either with `Profile::field` to apply the mixed-script word rule alongside the repertoire.
 
@@ -74,7 +74,7 @@ For Han-script characters outside the unified ideographs, `cjk-limited@1` also a
 
 For unified ideographs, `cjk-limited@1` admits letters marked `Allowed` or listed in `kUnihanCore2020` or `kJIS0213`, subject to the same exclusions. Core 2020 covers common-use ideographs such as `㶲` in `㶲分析` and `𠮟` in `𠮟る`. The JIS X 0213 mapping adds characters such as `﨑` in `山﨑`. Unicode classifies U+FA11 as unified and it has no canonical decomposition. The NFC rule excludes compatibility ideographs whose canonical decomposition is a single unified ideograph. [Unicode 18.0.0 Han repertoire](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-18/) · [PropList.txt](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Unihan_DictionaryLikeData.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_DictionaryLikeData.txt) · [Unihan_OtherMappings.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_OtherMappings.txt)
 
-`cjk-limited@1` refuses `𠮷` (U+20BB7), so it refuses the surname `𠮷田`. `𠮷` is a variant of `吉` that Japan's family register accepts in names, and it is on none of the three lists above. A user whose name is written this way cannot correct it, so leave out packs for display names. If a pack refuses a character, show it to the user. The refusal reports it as `Kind::OutsideRepertoire { scalar }`, with its original byte range in `result.refusal_source`. [MJ032129 family-register entry](https://moji.or.jp/mojikibansearch/info?MJ%E6%96%87%E5%AD%97%E5%9B%B3%E5%BD%A2%E5%90%8D=MJ032129)
+`cjk-limited@1` refuses `𠮷` (U+20BB7), so it refuses the surname `𠮷田`. `𠮷` is a variant of `吉` that Japan's family register accepts in names, and it is on none of the three lists above. A user whose name is written this way cannot correct it, so leave out packs for display names. If a pack refuses a character, show it to the user. The refusal reports it as `FindingKind::OutsideRepertoire { scalar }`, with its original attribution in `refused.attribution()`. [MJ032129 family-register entry](https://moji.or.jp/mojikibansearch/info?MJ%E6%96%87%E5%AD%97%E5%9B%B3%E5%BD%A2%E5%90%8D=MJ032129)
 
 The limited packs also admit these letters required by modern orthographies, together with their NFD spellings. [Pinned Unicode categories and decompositions](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
@@ -97,9 +97,9 @@ Hangul admits the conjoining jamo that spell an admitted syllable, including a p
 
 ## First-principles rules
 
-Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Use `limit(Unit, max)` to set a length limit. Build errors identify conflicting actions, rules without repairs and duplicate limits. [`build` in profile.rs](../src/profile.rs)
+Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Use `min_limit(unit, min)` and `max_limit(unit, max)` to set length bounds. Build errors identify missing repertoire selections, rules without repairs and out-of-range or inverted limits. [`build` in policy.rs](../src/policy.rs)
 
-After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `emoji@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before emoji removal and lets trimming see any whitespace exposed by deletion. The guard checks every rejected rule on that text before NFC. The output must pass every rule. [Pipeline and result](design.md)
+After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before line-end and outer trimming. The guard checks every rejected rule on that text before NFC. The output must pass every rule. [Pipeline and result](design.md)
 
 At each check, the first matching rule in the table supplies the deciding finding. Control, invisible and line-break rules precede the paste rules. Paste character matches take precedence over layout so a specific character can explain the refusal. Line-end whitespace comes before outer whitespace so a trailing run is identified by its line position. Both come before repeated spaces so a run to trim is identified first. Repertoire follows these rules and precedes mixed-script words so a refused character or mark sequence can explain the refusal before a whole word is flagged.
 
@@ -108,7 +108,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | Rule | Matches | Repair | Data |
 | --- | --- | --- | --- |
 | `tag-payloads@1` | Unexplained tag payloads | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
-| `emoji@1` | Emoji spellings defined below | Remove matched grapheme clusters | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `emoji@1` | Emoji spellings defined below | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `bidi-controls@1` | Unicode direction controls | | Unicode 18.0.0 |
 | `invisibles@1` | Format and default-ignorable characters outside the allowed contexts below | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `controls@1` | All Unicode control characters (`Cc`) | | Unicode 18.0.0 |
@@ -139,13 +139,13 @@ Unicode tag characters encode ASCII and usually stay invisible. A payload is a m
 
 The language and cancellation markers themselves pass. So do controls that affect text direction or join letters, variation selectors that choose a glyph form, and other format characters such as zero-width break hints and byte-order marks. Use inspection when the supplied text is a fragment or deliberately quotes a bare payload. [Directional formatting](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters) · [Special characters](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
-## Emoji matching and removal
+## Emoji matching
 
 `emoji@1` matches the Unicode repertoire recommended for general interchange (RGI), valid flag tag sequences, registered emoji-presentation pairs, and multi-scalar minimally qualified or unqualified entries in the Emoji 18 test data. Both keycap spellings and standalone skin-tone or hair components from `Basic_Emoji` count. Plain digits, bare © and a lone regional indicator pass. [Emoji definitions](https://www.unicode.org/reports/tr51/tr51-31.html#Definitions) · [Emoji 18 spellings](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt)
 
 Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
-Repairing `emoji@1` deletes a cluster only if one match covers it in full. An attached combining mark can leave a partial match and cause `SplitsGrapheme`. [`matches` in emoji.rs](../src/emoji.rs)
+`emoji@1` is reject-only (`BuildError::NoRepair(RuleId::EMOJI_V1)` is returned if repair is requested). Matching stops at the first non-emoji scalar in a cluster such as an attached combining mark. [`matches` in emoji.rs](../src/emoji.rs)
 
 ## Copy-paste repairs and spacing
 
@@ -163,7 +163,7 @@ Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085,
 
 `repeated-spaces@1` rejects runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Enable it for single-spaced fields such as compact labels.
 
-A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries outside the repaired span. This can happen when deleting the zero-width space from `e\u{200B}\u{0301}`, attempting to trim the space with an attached accent in `"a \u{0301}\n"`, or removing 😀 from `🇫😀🇮`. The conflict gives the original byte ranges involved. [`check_segmentation` in rewrite.rs](../src/profile/rewrite.rs)
+A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries outside the repaired span. This can happen when deleting the zero-width space from `e\u{200B}\u{0301}` or attempting to trim the space with an attached accent in `"a \u{0301}\n"`. The conflict gives the original byte ranges involved, and `RepairConflictCause::SplitsGrapheme` is reserved in the conflict taxonomy for repairs that split a grapheme cluster. [`check_segmentation` in rewrite.rs](../src/profile/rewrite.rs)
 
 ### Hidden channels in whitespace
 

@@ -7,30 +7,30 @@ Use `prose@1` for multiline body text and `label@1` for single-line titles, tags
 Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size a [processing budget](docs/design.md#set-processing-budgets) with `Budget::for_max_input` and evaluate drafts with `Profile::evaluate`.
 
 ```rust
-use text_policy::{Budget, Outcome, Pack, Profile};
+use text_policy::{Budget, Outcome, PackId, Profile};
 
 let budget = Budget::for_max_input(4096);
-let prose = Profile::field("prose@1", Pack::Latin)?;
+let prose = Profile::field("prose@1", PackId::LATIN_V1)?;
 let eval = prose.evaluate("Hyvää päivää!\nKuinka voit?", budget);
 assert!(matches!(eval.outcome(), Outcome::Pass(_)));
 ```
 
 ```rust
-use text_policy::{Budget, Outcome, Pack, Profile};
+use text_policy::{Budget, Outcome, PackId, Profile};
 
 let budget = Budget::for_max_input(4096);
-let label = Profile::field("label@1", Pack::Latin)?;
+let label = Profile::field("label@1", PackId::LATIN_V1)?;
 let eval = label.evaluate("  Café de Paris  ", budget);
 if let Outcome::Pass(accepted) = eval.outcome() {
     assert_eq!(accepted.as_str(), "Café de Paris");
 }
 ```
 
-The label returns `Café de Paris`. Pass at least one pack to `Profile::field`. Call `profile.limit(unit, max)` to cap length while keeping the frozen ID. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
+The label returns `Café de Paris`. Pass at least one pack to `Profile::field`, or use `PolicyBuilder` to set length limits and custom rules. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
 
 ## Rules
 
-Use `Profile::builder()` to select rules and actions for other fields. For a display name, choose the rules the field needs and leave `.allow()` unset. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a custom field with a pack, `.allow(Pack::Latin).repair(Rule::NonNfc)` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect_input` (or `text_policy::inspect` for raw malformed-UTF-8 inspection) to examine original bytes without applying publication rules. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
+Use `PolicyBuilder::new()` to select rules and actions for other fields. For a display name, choose the rules the field needs with `Repertoire::unrestricted()`. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a custom field with a pack, `.allow(PackId::LATIN_V1).repair(RuleId::NON_NFC_V1).compile()` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect_input` (and `text_policy::escape` for raw byte formatting) to examine original bytes without applying publication rules. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
 
 ## Inspect a file
 

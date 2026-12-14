@@ -74,7 +74,7 @@ fn admit_field_with_facet(
     };
     let orig_id = handle.id();
     let req = AdmissionRequirements::new().with_require_edit_map(true);
-    let eval = profile.apply_into_with_requirements(handle, exec, ws, &req, options)?;
+    let eval = profile.evaluate_into_with_requirements(handle, exec, ws, &req, options)?;
 
     let accepted: &Accepted<'_> = match eval.outcome() {
         Outcome::Pass(acc) => acc,
@@ -284,7 +284,7 @@ fn adapter_wrapper_refuses_ambiguous_or_deleted_and_returns_incomplete_on_unavai
     // Tight work exhaustion leaving zero work for `project_span` -> Incomplete(Work)
     let mut probe_exec = Execution::new(generous_budget());
     let probe_handle = probe_exec.register_source(Input::utf8_bytes(&raw))?;
-    let probe_eval = profile.apply_into_with_requirements(
+    let probe_eval = profile.evaluate_into_with_requirements(
         probe_handle,
         &mut probe_exec,
         &mut ws,
@@ -309,7 +309,7 @@ fn adapter_wrapper_refuses_ambiguous_or_deleted_and_returns_incomplete_on_unavai
     // Mandatory EditMap requirement fails closed to Incomplete when storage cannot hold EditMap clones.
     let mut probe_no_req = Execution::new(generous_budget());
     let h_no_req = probe_no_req.register_source(Input::utf8_bytes(&raw))?;
-    let ev_no_req = profile.apply_into_with_requirements(
+    let ev_no_req = profile.evaluate_into_with_requirements(
         h_no_req,
         &mut probe_no_req,
         &mut ws,
@@ -391,7 +391,7 @@ fn run_composite_admission(
     let orig1_id = h1.id();
 
     let req1 = AdmissionRequirements::new().with_require_edit_map(true);
-    let ev1 = profile_f1.apply_into_with_requirements(h1, &mut exec, &mut ws, &req1, opts_f1)?;
+    let ev1 = profile_f1.evaluate_into_with_requirements(h1, &mut exec, &mut ws, &req1, opts_f1)?;
     let obs_state_1 = ev1.report().observations_state();
 
     let projected_facet = match ev1.outcome() {
@@ -431,7 +431,7 @@ fn run_composite_admission(
         .findings(0)
         .observations(0)
         .edit_map(false);
-    let ev2 = profile_f2.apply_into(h2, &mut exec, &mut ws, &opts_f2)?;
+    let ev2 = profile_f2.evaluate_into(h2, &mut exec, &mut ws, &opts_f2)?;
     let snap2 = match ev2.outcome() {
         Outcome::Pass(acc) => SecondFieldSnapshot::Pass {
             text: acc.as_str().to_owned(),
@@ -603,7 +603,7 @@ fn composite_multi_field_admission_isolates_report_options_at_tight_boundary()
     let mut foreign_exec = Execution::new(generous_budget());
     let foreign_handle = foreign_exec.register_source(Input::str("abc"))?;
     let mut ws = Workspace::new();
-    let foreign_res = profile_f1.apply_into(foreign_handle, &mut exec_side, &mut ws, &disabled);
+    let foreign_res = profile_f1.evaluate_into(foreign_handle, &mut exec_side, &mut ws, &disabled);
     assert_eq!(foreign_res, Err(ExecutionError::ForeignSource));
 
     Ok(())
@@ -656,7 +656,7 @@ fn metadata_projection_rejects_invalid_or_ambiguous_ranges() -> Result<(), Box<d
     let handle = exec.register_source(Input::utf8_bytes(raw))?;
     let orig_id = handle.id();
     let req = AdmissionRequirements::new().with_require_edit_map(true);
-    let ev = profile.apply_into_with_requirements(handle, &mut exec, &mut ws, &req, &opts)?;
+    let ev = profile.evaluate_into_with_requirements(handle, &mut exec, &mut ws, &req, &opts)?;
     let Outcome::Pass(acc) = ev.outcome() else {
         return Err(err("expected Pass"));
     };
@@ -712,7 +712,7 @@ fn repeated_metadata_traversals_consume_adapter_budget() -> Result<(), Box<dyn E
     let h = probe_exec.register_source(Input::utf8_bytes(raw))?;
     let orig_id = h.id();
     let req = AdmissionRequirements::new().with_require_edit_map(true);
-    let ev = profile.apply_into_with_requirements(h, &mut probe_exec, &mut ws, &req, &opts)?;
+    let ev = profile.evaluate_into_with_requirements(h, &mut probe_exec, &mut ws, &req, &opts)?;
     let admission_work = probe_exec.usage().work();
     let Outcome::Pass(acc) = ev.outcome() else {
         return Err(err("expected Pass"));
@@ -737,7 +737,8 @@ fn repeated_metadata_traversals_consume_adapter_budget() -> Result<(), Box<dyn E
     ws.reset();
     let hb = bounded_exec.register_source(Input::utf8_bytes(raw))?;
     let bid = hb.id();
-    let evb = profile.apply_into_with_requirements(hb, &mut bounded_exec, &mut ws, &req, &opts)?;
+    let evb =
+        profile.evaluate_into_with_requirements(hb, &mut bounded_exec, &mut ws, &req, &opts)?;
     let Outcome::Pass(accb) = evb.outcome() else {
         return Err(err("expected Pass"));
     };

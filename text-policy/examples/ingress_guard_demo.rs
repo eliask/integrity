@@ -233,7 +233,7 @@ fn evaluate_two_fields(
     let h2 = exec.register_source(Input::str("ok\r\nline"))?;
 
     let req_edit_map = AdmissionRequirements::new().with_require_edit_map(true);
-    let ev1 = profile.apply_into_with_requirements(
+    let ev1 = profile.evaluate_into_with_requirements(
         h1,
         &mut exec,
         &mut ws,
@@ -263,7 +263,7 @@ fn evaluate_two_fields(
     drop(ev1);
     ws.reset();
 
-    let ev2 = profile.apply_into(h2, &mut exec, &mut ws, &ReportOptions::new())?;
+    let ev2 = profile.evaluate_into(h2, &mut exec, &mut ws, &ReportOptions::new())?;
     let out2 = match ev2.outcome() {
         Outcome::Pass(acc) => acc.as_str().to_owned(),
         _ => return fail("expected field 2 to pass"),

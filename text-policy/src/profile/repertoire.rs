@@ -13,7 +13,7 @@ use crate::generated_properties::{CYRILLIC_LIMITED_LETTERS, CYRILLIC_LIMITED_MAR
 use crate::generated_properties::{GREEK_LIMITED_LETTERS, GREEK_LIMITED_MARKED};
 #[cfg(feature = "pack-latin")]
 use crate::generated_properties::{LATIN_LETTERS, LATIN_MARKED};
-use crate::{BuildError, Error, Kind, UnknownId, Work, range_value};
+use crate::{BuildError, Error, FindingKind, UnknownId, Work, range_value};
 
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const IDEOGRAPHIC_SPACE: char = '\u{3000}';
@@ -69,7 +69,7 @@ impl PackId {
         None
     }
 
-    pub const fn as_pack(&self) -> Pack {
+    const fn as_pack(&self) -> Pack {
         match self.0 {
             PackIdInner::LatinV1 => Pack::Latin,
             PackIdInner::GreekLimitedV1 => Pack::GreekLimited,
@@ -135,10 +135,8 @@ impl std::str::FromStr for PackId {
     }
 }
 
-/// A versioned writing-system repertoire.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum Pack {
+enum Pack {
     Latin,
     GreekLimited,
     CyrillicLimited,
@@ -146,28 +144,7 @@ pub enum Pack {
 }
 
 impl Pack {
-    // Keep this array in ID order, including when adding versions.
-    const ALL: [Self; 4] = [
-        Self::CjkLimited,
-        Self::CyrillicLimited,
-        Self::GreekLimited,
-        Self::Latin,
-    ];
-
-    pub const fn id(self) -> &'static str {
-        self.as_pack_id().as_str()
-    }
-
-    pub const fn as_pack_id(self) -> PackId {
-        match self {
-            Self::Latin => PackId::LATIN_V1,
-            Self::GreekLimited => PackId::GREEK_LIMITED_V1,
-            Self::CyrillicLimited => PackId::CYRILLIC_LIMITED_V1,
-            Self::CjkLimited => PackId::CJK_LIMITED_V1,
-        }
-    }
-
-    pub(super) fn contains(self, scalar: char) -> bool {
+    fn contains(self, scalar: char) -> bool {
         shared(scalar)
             || (self == Self::CjkLimited && CJK_PUNCTUATION.contains(scalar))
             || range_value(self.repertoire().letters, scalar)
@@ -231,29 +208,6 @@ impl Pack {
     }
 }
 
-impl From<PackId> for Pack {
-    fn from(id: PackId) -> Self {
-        id.as_pack()
-    }
-}
-
-impl From<Pack> for PackId {
-    fn from(pack: Pack) -> Self {
-        pack.as_pack_id()
-    }
-}
-
-impl std::str::FromStr for Pack {
-    type Err = UnknownId;
-
-    fn from_str(id: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|pack| pack.id() == id)
-            .ok_or(UnknownId)
-    }
-}
-
 const fn str_lt_ascii(a: &str, b: &str) -> bool {
     let mut a = a.as_bytes();
     let mut b = b.as_bytes();
@@ -289,12 +243,6 @@ pub struct PackSet {
 impl From<PackId> for PackSet {
     fn from(pack: PackId) -> Self {
         Self::single(pack)
-    }
-}
-
-impl From<Pack> for PackSet {
-    fn from(pack: Pack) -> Self {
-        Self::single(pack.as_pack_id())
     }
 }
 
@@ -509,7 +457,7 @@ pub(crate) fn matches(
     packs: &PackSet,
     text: &str,
     work: &mut Work<'_>,
-    mut emit: impl FnMut(Option<Range<usize>>, Kind, &mut Work<'_>) -> Result<(), Error>,
+    mut emit: impl FnMut(Option<Range<usize>>, FindingKind, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;
@@ -526,7 +474,7 @@ pub(crate) fn matches(
         {
             emit(
                 Some(start..start + scalar.len_utf8()),
-                Kind::OutsideRepertoire { scalar },
+                FindingKind::OutsideRepertoire { scalar },
                 work,
             )?;
             previous_cjk = false;
@@ -535,7 +483,7 @@ pub(crate) fn matches(
         }
         let mut invalid = detached;
         if invalid {
-            emit(None, Kind::InvalidMarkSequence, work)?;
+            emit(None, FindingKind::InvalidMarkSequence, work)?;
         }
         next = work.next_char_index(&mut chars)?;
         let mut last_base = scalar;
@@ -551,7 +499,7 @@ pub(crate) fn matches(
         } else if hangul_lead {
             emit(
                 Some(start..start + scalar.len_utf8()),
-                Kind::OutsideRepertoire { scalar },
+                FindingKind::OutsideRepertoire { scalar },
                 work,
             )?;
             previous_cjk = false;
@@ -560,7 +508,7 @@ pub(crate) fn matches(
         if space && !previous_cjk && !cjk_on_right(edition, next, &chars, work)? {
             emit(
                 Some(start..start + scalar.len_utf8()),
-                Kind::IdeographicSpaceContext,
+                FindingKind::IdeographicSpaceContext,
                 work,
             )?;
             previous_cjk = false;
@@ -596,7 +544,7 @@ pub(crate) fn matches(
                 }
                 // Once no spelling can extend this prefix, only the range needs lookahead.
                 if invalid {
-                    emit(None, Kind::InvalidMarkSequence, work)?;
+                    emit(None, FindingKind::InvalidMarkSequence, work)?;
                 }
             }
             next = work.next_char_index(&mut chars)?;
@@ -604,7 +552,7 @@ pub(crate) fn matches(
         previous_cjk = accepted && current_cjk;
         if !accepted {
             let end = next.map_or(text.len(), |(at, _)| at);
-            emit(Some(start..end), Kind::InvalidMarkSequence, work)?;
+            emit(Some(start..end), FindingKind::InvalidMarkSequence, work)?;
         }
     }
     Ok(())
