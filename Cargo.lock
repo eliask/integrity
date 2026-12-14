@@ -15,6 +15,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "text-policy-ffi"
+version = "0.1.0"
+dependencies = [
+ "text-policy",
+]
+
+[[package]]
 name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

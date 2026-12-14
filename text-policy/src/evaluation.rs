@@ -75,6 +75,21 @@ impl<'a> Evaluation<'a> {
             Outcome::Refuse(_) | Outcome::Incomplete(_) => &EMPTY_LEDGER,
         }
     }
+
+    /// Convert any borrowed input slices into owned storage fallibly without cloning reports.
+    pub fn try_into_owned(self) -> Result<Evaluation<'static>, Exhaustion> {
+        let outcome = match self.outcome {
+            Outcome::Pass(accepted) => Outcome::Pass(accepted.try_into_owned()?),
+            Outcome::Refuse(refused) => Outcome::Refuse(refused.try_into_owned()?),
+            Outcome::Incomplete(ex) => Outcome::Incomplete(ex),
+        };
+        Ok(Evaluation {
+            outcome,
+            report: self.report,
+            policy: self.policy,
+            _borrow: PhantomData,
+        })
+    }
 }
 
 /// Exhaustive admission outcome (`Pass`, `Refuse`, or `Incomplete`).
@@ -144,6 +159,18 @@ impl<'a> Accepted<'a> {
         let identity = self.execution_identity.as_ref()?.to_handle_identity();
         Some(SourceHandle::new(id, Input::Str(self.as_str()), identity))
     }
+
+    fn try_into_owned(self) -> Result<Accepted<'static>, Exhaustion> {
+        Ok(Accepted {
+            text: try_cow_into_owned(self.text)?,
+            policy: self.policy,
+            ledger: self.ledger,
+            edit_map: self.edit_map,
+            consumed_signature: self.consumed_signature,
+            source_id: self.source_id,
+            execution_identity: self.execution_identity,
+        })
+    }
 }
 
 /// Admission refusal with its deciding refusal tuple, attribution, and optional candidate text.
@@ -180,6 +207,34 @@ impl<'a> Refused<'a> {
     /// Original-coordinate span of a consumed leading byte-order mark, if any.
     pub const fn consumed_signature(&self) -> Option<Span> {
         self.consumed_signature
+    }
+
+    fn try_into_owned(self) -> Result<Refused<'static>, Exhaustion> {
+        let diagnostic_candidate = match self.diagnostic_candidate {
+            Some(candidate) => Some(try_cow_into_owned(candidate)?),
+            None => None,
+        };
+        Ok(Refused {
+            reason: self.reason,
+            deciding_refusal: self.deciding_refusal,
+            attribution: self.attribution,
+            diagnostic_candidate,
+            consumed_signature: self.consumed_signature,
+        })
+    }
+}
+
+fn try_cow_into_owned(cow: Cow<'_, str>) -> Result<Cow<'static, str>, Exhaustion> {
+    match cow {
+        Cow::Owned(owned) => Ok(Cow::Owned(owned)),
+        Cow::Borrowed(borrowed) => {
+            let mut owned = String::new();
+            owned
+                .try_reserve_exact(borrowed.len())
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+            owned.push_str(borrowed);
+            Ok(Cow::Owned(owned))
+        }
     }
 }
 

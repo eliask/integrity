@@ -43,12 +43,13 @@ pub use policy::{
 };
 pub use profile::{BuildError, PackId, PackSet, Profile, RepairConflictCause, Repertoire, Unit};
 
-use bounded_unicode::{Edition, ScalarClasses};
+use bounded_unicode::ScalarClasses;
 #[cfg(feature = "scalar-names")]
 use generated_properties::SCALAR_NAMES;
 
 #[cfg(feature = "edition-u18")]
 pub use bounded_unicode::{CLDR_VERSION, EMOJI_VERSION, UNICODE_VERSION};
+pub use bounded_unicode::{Edition, Meter, WorkBudget, WorkExhausted};
 
 const fn str_eq(a: &str, b: &str) -> bool {
     let mut a = a.as_bytes();

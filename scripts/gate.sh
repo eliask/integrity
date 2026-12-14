@@ -120,6 +120,16 @@ for package in metadata["packages"]:
             and dependency.get("path") == str(root / "bounded-unicode")
         ):
             continue
+        # text-policy-ffi exposes the versioned C ABI and WebAssembly exports over text-policy.
+        if (
+            package["name"] == "text-policy-ffi"
+            and Path(package["manifest_path"]) == root / "text-policy-ffi/Cargo.toml"
+            and name == "text-policy"
+            and dependency["kind"] is None
+            and dependency["source"] is None
+            and dependency.get("path") == str(root / "text-policy")
+        ):
+            continue
         if dependency["kind"] != "dev":
             raise SystemExit(f"{context}: all direct dependencies must be test-only")
         if name not in allowed:
