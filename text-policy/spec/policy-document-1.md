@@ -20,7 +20,7 @@ Presence of `rules` selects the expanded form, including when its value is an em
 | `semantics` | Optional, defaults to `"core@1"` | Required | String matching `semantics-id`. Always emitted. Schema 1 in 1.0 supports `core@1`. A well-formed unsupported value gives `UnsupportedSemantics`. |
 | `edition` | Required edition ID string | Required edition ID string | Always emitted. The string must match `edition-id`. |
 | `edition_digest` | Optional digest string, filled from the installed edition if absent | Required digest string | Always emitted. A string that fails `sha256-hex` gives `InvalidDigest`. A syntactically valid string that differs from the installed digest gives `EditionDigestMismatch`. |
-| `field` | Required field ID string. `null` gives `WrongType`. | Required field ID string or `null` | Always emitted, including explicit `null` for an unnamed policy. Resolve a string as a catalogue assertion and validate the resolved rules and actions. `prose@1` and `label@1` require a packs repertoire. |
+| `field` | Required field ID string. `null` gives `WrongType`. | Required field ID string or `null` | Always emitted, including explicit `null` for an unnamed policy. Resolve a string as a catalogue assertion and validate the resolved rules and actions. `prose@1` and `label@1` accept packs or `"unrestricted"`. |
 | `ingress` | Optional object, each absent member defaults independently | Required object, both members required | Always emit both members. Accept only the modes below. |
 | `repertoire` | Required object | Required object | Always emitted. Explicitly select packs or unrestricted. Normalize the pack set as specified below. |
 | `rules` | Absent | Required array of rule objects, including `[]` | Always emitted. Sort by decoded ID in ASCII order. A repeated Rule ID gives `DuplicateRule` regardless of action or exceptions. |
@@ -73,7 +73,7 @@ First validate UTF-8 and JSON, decoded-key uniqueness, integer tokens and ranges
 
 Resolve the edition against the intersection of editions supported by both crates in the build. An uninstalled edition ID gives `UnsupportedEdition` at resolution. For an installed ID, compare any supplied `edition_digest` to the installed manifest digest and give `EditionDigestMismatch` if they differ. Use `UnknownId` for a well-formed Rule, Pack or Field ID absent from its catalogue. Use `DuplicateRule` for repeated IDs in `rules`. A known definition incompatible with the selected edition or configuration gives `IncompatiblePolicy`. A required feature omitted from the build gives `FeatureDisabled`. Normalize set arrays and resolve catalogue definitions, then validate actions, limits and the field assertion. An implementation may choose any applicable error when a document contains multiple independent defects.
 
-Compact requests supply a concrete edition ID. Resolution fills in `edition_digest` if absent, expands the named field's rules and fills in stages. Repertoire, limits and ingress are field parameters. Selecting `"unrestricted"` for `prose@1` or `label@1` gives `IncompatiblePolicy` in either form, including when expanded rules and actions match exactly. An expanded document whose normalized rules or actions differ from the asserted field's gives `FieldRuleMismatch`. A valid expanded assertion retains its field. An unnamed policy stays unnamed even if it matches a catalogue field.
+Compact requests supply a concrete edition ID. Resolution fills in `edition_digest` if absent, expands the named field's rules and fills in stages. Repertoire, limits and ingress are field parameters. Both `prose@1` and `label@1` accept `"unrestricted"` as well as packs. An expanded document whose normalized rules or actions differ from the asserted field's gives `FieldRuleMismatch`. A valid expanded assertion retains its field. An unnamed policy stays unnamed even if it matches a catalogue field.
 
 Canonical expanded bytes round-trip byte for byte through parse, resolution and writing against a compatible catalogue. Valid requests may differ in JSON whitespace, object member order, string escaping, pack order and duplicates, rule order, stage order and duplicates, empty extensions, empty `limits` or unit objects, and use of compact form and its defaults. The original request bytes are a separate value. Policy identity records the schema and semantics through the document, the asserted field if present, the edition ID and digest, and the digest of the expanded policy. Applications that need to reload a policy store the expanded document.
 
@@ -85,7 +85,7 @@ New editions and definitions arrive in minor releases. Editions, definition IDs 
 
 `into_builder()` inherits the profile's repertoire, ingress and each limit bound as defaults. On any builder, each of these parameters can be set once, with minimum and maximum counted separately for each unit. On a derived builder, the first assignment replaces the inherited default. A second assignment to the same parameter is a build error, even if it repeats the same value.
 
-A derived builder retains the field ID if its resolved rules and actions match the field definition and its resolved parameters satisfy that definition. Removing a base rule and restoring it with the same action preserves this match. Removing a rule outside the base gives `NotInBase`. An otherwise valid policy that fails to satisfy the field definition builds as an unnamed custom policy with `"field":null`. For example, an unrestricted repertoire drops the `prose@1` identity on a derived builder. Direct field construction via `Profile::field` with incompatible parameters gives `IncompatiblePolicy`, including `prose@1` with an unrestricted repertoire.
+A derived builder retains the field ID if its resolved rules and actions match the field definition and its resolved parameters satisfy that definition. Removing a base rule and restoring it with the same action preserves this match. Removing a rule outside the base gives `NotInBase`. An otherwise valid policy that fails to satisfy the field definition builds as an unnamed custom policy with `"field":null`. For example, dropping a base rule drops the `prose@1` identity on a derived builder, whereas switching between packs and `"unrestricted"` retains it. Direct field construction via `Profile::field` with incompatible parameters gives `IncompatiblePolicy`.
 
 ## Identifier grammars
 
@@ -189,13 +189,16 @@ Expanded document
   "repertoire": {"mode":"packs","packs":["latin@1"]},
   "rules": [
     {"action":"reject","id":"bidi-controls@1","stages":["candidate-rejection","output-rejection"]},
-    {"action":"reject","id":"controls-except-tab-lf@1","stages":["candidate-rejection","output-rejection"]},
+    {"action":"reject","id":"controls-except-lf@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"cr@1","stages":["repair-input","output-postcondition"]},
+    {"action":"reject","id":"detached-marks@1","stages":["candidate-rejection","output-rejection"]},
+    {"action":"reject","id":"excessive-marks@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"hyphen-variants@1","stages":["repair-input","output-postcondition"]},
     {"action":"reject","id":"invisibles@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"line-end-whitespace@1","stages":["repair-input","output-postcondition"]},
     {"action":"reject","id":"mixed-script-words@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"non-nfc@1","stages":["repair-input","output-postcondition"]},
+    {"action":"reject","id":"nonstandard-separators@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"paste-debris@1","stages":["repair-input","output-postcondition"]},
     {"action":"reject","id":"private-use@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"space-variants@1","stages":["repair-input","output-postcondition"]},
@@ -208,7 +211,7 @@ Expanded document
 }
 ```
 
-Policy digest `28f1839c037f825c52f0324dbbdfed7e311e5e655388f8c8e96bfc30259a4b38`.
+Policy digest `9484364a56ae7edc0bf2d1672eb1493b2fb7640aa3963be9cceaf020959385d0`.
 
 ### `label@1`
 
@@ -247,13 +250,17 @@ Expanded document
   "repertoire": {"mode":"packs","packs":["greek-limited@1","latin@1"]},
   "rules": [
     {"action":"reject","id":"bidi-controls@1","stages":["candidate-rejection","output-rejection"]},
-    {"action":"reject","id":"controls-except-tab-lf@1","stages":["candidate-rejection","output-rejection"]},
+    {"action":"reject","id":"blank@1","stages":["candidate-rejection","output-rejection"]},
+    {"action":"reject","id":"controls-except-lf@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"cr@1","stages":["repair-input","output-postcondition"]},
+    {"action":"reject","id":"detached-marks@1","stages":["candidate-rejection","output-rejection"]},
+    {"action":"reject","id":"excessive-marks@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"hyphen-variants@1","stages":["repair-input","output-postcondition"]},
     {"action":"reject","id":"invisibles@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"reject","id":"line-breaks@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"reject","id":"mixed-script-words@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"non-nfc@1","stages":["repair-input","output-postcondition"]},
+    {"action":"reject","id":"nonstandard-separators@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"outer-whitespace@1","stages":["repair-input","output-postcondition"]},
     {"action":"repair","id":"paste-debris@1","stages":["repair-input","output-postcondition"]},
     {"action":"reject","id":"private-use@1","stages":["candidate-rejection","output-rejection"]},
@@ -268,7 +275,7 @@ Expanded document
 }
 ```
 
-Policy digest `82e2902226364eea48035394a318dc52202496181936f7ec7319327ee024fd58`.
+Policy digest `fc5ce7817e6bea769b9fcddeebab55334e7b57b9f75173e8a5e19119321c5cef`.
 
 ### Custom builder
 
@@ -315,7 +322,7 @@ Each example starts from `prose@1` with `latin@1` and a grapheme maximum of 100.
 | --- | --- |
 | Replace the repertoire with the `greek-limited@1` pack. | `prose@1` with the Greek pack and a grapheme maximum of 100. |
 | Replace the repertoire with the `greek-limited@1` pack and set the grapheme maximum to 80. | `prose@1` with the Greek pack and a grapheme maximum of 80. |
-| Set the repertoire to unrestricted. | An unnamed policy with the inherited rules and grapheme maximum of 100. |
+| Set the repertoire to unrestricted. | `prose@1` with an unrestricted repertoire and a grapheme maximum of 100. |
 | Set the grapheme maximum to 80 twice. | `DuplicateLimit` for the grapheme maximum. |
 
 ## Malformed documents
@@ -335,7 +342,6 @@ These examples assume the UCD 18 catalogue above is installed and the UCD 19 edi
 | `{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@999","repertoire":{"mode":"packs","packs":["latin@1"]}}` | `UnknownId` for the field. |
 | `{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1"}` | `MissingRepertoire`. |
 | `{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"packs","packs":[]}}` | `EmptyPacks`. |
-| `{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"}}` | `IncompatiblePolicy`. |
 | `{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"packs","packs":["latin@1"]},"limits":{"bytes":{"min":2,"max":1}}}` | `ConflictingLimits` for bytes. |
 | `{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"packs","packs":["latin@1"]},"limits":{"bytes":{"max":9007199254740992}}}` | `IntegerOutOfRange`. |
 | `{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"packs","packs":["latin@1"]},"patterns":[{}]}` | `UnsupportedExtension`. |
@@ -359,4 +365,3 @@ For the following malformed expanded documents, start with the listed worked exp
 | Custom | Duplicate the `bidi-controls@1` rule object. | `DuplicateRule`. |
 | Custom | Change the repair's `id` in `rules` to `emoji@1`. | `NoRepair`. |
 | Prose | Remove `bidi-controls@1` from `rules`. | `FieldRuleMismatch`. |
-| Prose | Replace `repertoire` with `{"mode":"unrestricted"}`. | `IncompatiblePolicy`. |

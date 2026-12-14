@@ -229,6 +229,45 @@ fn independent_cr_matches(input: &str) -> Vec<Range<usize>> {
     out
 }
 
+fn is_se_asian_zwsp_context(prev: Option<char>, rest: &str) -> bool {
+    let edition = Edition::U18_0_2026;
+    let se_asian = edition
+        .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
+        .unwrap();
+    let prev_ok = prev.is_some_and(|ch| {
+        edition
+            .letter_scripts(ch)
+            .is_some_and(|s| s.intersects(se_asian))
+            || edition
+                .mark_scripts(ch)
+                .is_some_and(|s| s.intersects(se_asian))
+    });
+    let next_ok = rest.chars().next().is_some_and(|ch| {
+        edition
+            .letter_scripts(ch)
+            .is_some_and(|s| s.intersects(se_asian))
+    });
+    prev_ok && next_ok
+}
+
+fn independent_paste_debris_matches(input: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut prev = None;
+    let mut chars = input.char_indices();
+    while let Some((at, ch)) = chars.next() {
+        let is_match = match ch {
+            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => true,
+            '\u{200B}' => !is_se_asian_zwsp_context(prev, chars.as_str()),
+            _ => false,
+        };
+        if is_match {
+            out.push(at..at + ch.len_utf8());
+        }
+        prev = Some(ch);
+    }
+    out
+}
+
 fn independent_scalar_matches(input: &str, pred: impl Fn(char) -> bool) -> Vec<Range<usize>> {
     input
         .char_indices()
@@ -281,7 +320,13 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         return out;
     }
     if rule == RuleId::PASTE_DEBRIS_V1 {
-        return scalar_findings(|c| matches!(c, '\u{00AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}'));
+        return independent_paste_debris_matches(input)
+            .into_iter()
+            .map(|r| {
+                let ch = input[r.clone()].chars().next().unwrap();
+                (r, scalar_kind(ch))
+            })
+            .collect();
     }
     if rule == RuleId::SPACE_VARIANTS_V1 {
         return scalar_findings(|c| {
@@ -475,9 +520,7 @@ impl ReferenceField {
         } else if rule == RuleId::CR_V1 {
             independent_cr_matches(input)
         } else if rule == RuleId::PASTE_DEBRIS_V1 {
-            independent_scalar_matches(input, |c| {
-                matches!(c, '\u{00AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}')
-            })
+            independent_paste_debris_matches(input)
         } else if rule == RuleId::SPACE_VARIANTS_V1 {
             independent_scalar_matches(input, |c| {
                 matches!(
@@ -1335,6 +1378,8 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     );
     assert_eq!(refused.attribution(), &Attribution::Exact(span(0, 3)));
 
+    // Single U+200B between Southeast Asian letters/marks is preserved by paste-debris@1
+    // and invisibles@1, while U+200B beside non-SE-Asian text is deleted/rejected.
     let thai = "สวัสดี\u{200B}ครับ";
     let passthrough = Profile::from_resolved_policy(
         PolicyBuilder::new()
@@ -1351,15 +1396,13 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
             .as_str(),
         thai
     );
-
-    let end = "สวัสดี".len() as u64;
-    let ev_thai = repair.evaluate(thai, full_budget());
-    let acc_thai = ev_thai.accepted().unwrap();
-    assert_eq!(acc_thai.as_str(), "สวัสดีครับ");
-    assert_eq!(acc_thai.ledger().len(), 1);
     assert_eq!(
-        acc_thai.ledger().records()[0].attribution(),
-        &Attribution::Exact(span(end, end + 3))
+        repair
+            .evaluate(thai, full_budget())
+            .accepted()
+            .unwrap()
+            .as_str(),
+        thai
     );
 
     let invisibles = Profile::from_resolved_policy(
@@ -1370,7 +1413,27 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
             .unwrap(),
     )
     .unwrap();
-    let ev_inv = invisibles.evaluate(thai, full_budget());
+    assert_eq!(
+        invisibles
+            .evaluate(thai, full_budget())
+            .accepted()
+            .unwrap()
+            .as_str(),
+        thai
+    );
+
+    let thai_punct = "สวัสดี\u{200B}!";
+    let end = "สวัสดี".len() as u64;
+    let ev_thai = repair.evaluate(thai_punct, full_budget());
+    let acc_thai = ev_thai.accepted().unwrap();
+    assert_eq!(acc_thai.as_str(), "สวัสดี!");
+    assert_eq!(acc_thai.ledger().len(), 1);
+    assert_eq!(
+        acc_thai.ledger().records()[0].attribution(),
+        &Attribution::Exact(span(end, end + 3))
+    );
+
+    let ev_inv = invisibles.evaluate(thai_punct, full_budget());
     let Outcome::Refuse(inv_ref) = ev_inv.outcome() else {
         panic!("expected Refuse");
     };
@@ -2545,5 +2608,618 @@ fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
     assert_eq!(
         ev_capped.report().findings_state(),
         text_policy::SectionState::Complete
+    );
+}
+
+fn eval_unrestricted_reject(rule: RuleId) -> Profile {
+    Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .reject(rule)
+            .build()
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
+    let profile = eval_unrestricted_reject(RuleId::CONTROLS_EXCEPT_LF_V1);
+
+    for ok in ["", "hello\nworld\n", "a b c"] {
+        assert_eq!(
+            profile
+                .evaluate(ok, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            ok
+        );
+    }
+
+    for (bad, range, scalar) in [
+        ("a\tb", 1..2, '\t'),
+        ("a\rb", 1..2, '\r'),
+        ("a\r\nb", 1..2, '\r'),
+        ("a\0b", 1..2, '\0'),
+        ("a\x0Bb", 1..2, '\x0B'),
+        ("a\u{0085}b", 1..3, '\u{0085}'),
+        ("a\u{009F}b", 1..3, '\u{009F}'),
+    ] {
+        let ev = profile.evaluate_with_options(bad, full_budget(), &minimal_options());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {bad:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::CONTROLS_EXCEPT_LF_V1)
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(range.start, range.end))
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
+                kind: FindingKind::Scalar {
+                    scalar,
+                    classes: Classes::of(scalar),
+                },
+            }
+        );
+    }
+
+    let with_cr = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::CR_V1)
+            .reject(RuleId::CONTROLS_EXCEPT_LF_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        with_cr
+            .evaluate("a\r\nb\rc", full_budget())
+            .accepted()
+            .unwrap()
+            .as_str(),
+        "a\nb\nc"
+    );
+    assert!(with_cr.evaluate("a\tb", full_budget()).accepted().is_none());
+}
+
+#[test]
+fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions() {
+    let profile = eval_unrestricted_reject(RuleId::NONSTANDARD_SEPARATORS_V1);
+
+    for ok in [
+        "",
+        "plain ascii",
+        "ᚁ\u{1680}ᚂ",
+        "ᚁ\u{1680}a",
+        "a\u{1680}ᚂ",
+        "ᚁ\u{0301}\u{1680}a",
+        "ᚁ\u{1680}\u{1680}ᚂ",
+        "東\u{3000}京",
+        "𠮷\u{3000}田",
+        "〇\u{3000}x",
+        "x\u{3000}〇",
+        "、\u{3000}x",
+        "x\u{3000}。",
+        "か\u{3099}\u{3000}x",
+        "が\u{3000}x",
+        "x\u{3000}か\u{3099}",
+        "\u{1100}\u{1161}\u{3000}x",
+        "x\u{3000}\u{1100}\u{1161}",
+        "ㄅ\u{3000}x",
+        "東\u{3000}\u{3000}京",
+    ] {
+        assert_eq!(
+            profile
+                .evaluate(ok, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            ok,
+            "expected pass for {ok:?}"
+        );
+    }
+
+    for (bad, range, kind) in [
+        (
+            "a\u{2028}b",
+            1..4,
+            FindingKind::Scalar {
+                scalar: '\u{2028}',
+                classes: Classes::of('\u{2028}'),
+            },
+        ),
+        (
+            "a\u{2029}b",
+            1..4,
+            FindingKind::Scalar {
+                scalar: '\u{2029}',
+                classes: Classes::of('\u{2029}'),
+            },
+        ),
+        (
+            "\u{1680}",
+            0..3,
+            FindingKind::Scalar {
+                scalar: '\u{1680}',
+                classes: Classes::of('\u{1680}'),
+            },
+        ),
+        (
+            "a\u{1680}b",
+            1..4,
+            FindingKind::Scalar {
+                scalar: '\u{1680}',
+                classes: Classes::of('\u{1680}'),
+            },
+        ),
+        (
+            "᚛\u{1680}᚜",
+            3..6,
+            FindingKind::Scalar {
+                scalar: '\u{1680}',
+                classes: Classes::of('\u{1680}'),
+            },
+        ),
+        (
+            "ᚁ\u{1680}\u{1680}\u{1680}b",
+            6..9,
+            FindingKind::Scalar {
+                scalar: '\u{1680}',
+                classes: Classes::of('\u{1680}'),
+            },
+        ),
+        ("\u{3000}", 0..3, FindingKind::IdeographicSpaceContext),
+        ("a\u{3000}b", 1..4, FindingKind::IdeographicSpaceContext),
+        (
+            "a\u{3099}\u{3000}b",
+            4..7,
+            FindingKind::IdeographicSpaceContext,
+        ),
+        (
+            "x\u{3000}\u{3099}",
+            1..4,
+            FindingKind::IdeographicSpaceContext,
+        ),
+    ] {
+        let ev = profile.evaluate_with_options(bad, full_budget(), &minimal_options());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {bad:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
+            "{bad:?}"
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(range.start, range.end)),
+            "{bad:?}"
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
+                kind,
+            },
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotonicity() {
+    let profile = eval_unrestricted_reject(RuleId::EXCESSIVE_MARKS_V1);
+
+    for ok in [
+        "",
+        "a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}",
+        "á\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}",
+        "ᾧ\u{0301}\u{0302}\u{0303}",
+        "\u{09CB}\u{09CB}\u{09CB}",
+        "क\u{094D}\u{094D}\u{094D}\u{094D}\u{094D}\u{094D}ष\u{094D}\u{094D}",
+    ] {
+        assert_eq!(
+            profile
+                .evaluate(ok, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            ok,
+            "expected pass for {ok:?}"
+        );
+    }
+
+    for (bad, range) in [
+        (
+            "a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}",
+            1usize..15usize,
+        ),
+        ("á\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}", 0..14),
+        ("ᾧ\u{0301}\u{0302}\u{0303}\u{0304}", 0..11),
+        ("\u{09CB}\u{09CB}\u{09CB}\u{09CB}", 0..12),
+        (
+            "b a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307} c",
+            3..17,
+        ),
+    ] {
+        let ev = profile.evaluate_with_options(bad, full_budget(), &minimal_options());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {bad:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::EXCESSIVE_MARKS_V1)
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(range.start as u64, range.end as u64)),
+            "{bad:?}"
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
+                kind: FindingKind::ExcessiveMarks,
+            }
+        );
+
+        let utf16: Vec<u16> = bad.encode_utf16().collect();
+        let ev16 = profile.evaluate_with_options(
+            Input::utf16_units(&utf16),
+            full_budget(),
+            &minimal_options(),
+        );
+        let Outcome::Refuse(ref16) = ev16.outcome() else {
+            panic!("expected UTF-16 Refuse on {bad:?}");
+        };
+        let expected_u16_start = bad[..range.start].encode_utf16().count() as u64;
+        let expected_u16_end = bad[..range.end].encode_utf16().count() as u64;
+        assert_eq!(
+            ref16.attribution(),
+            &Attribution::Exact(Span::new(ORIG, expected_u16_start, expected_u16_end).unwrap())
+        );
+    }
+
+    // Budget monotonicity: tight work budgets yield Incomplete(Work), never Pass,
+    // and every larger budget preserves the deciding refusal.
+    let sample = "b a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307} c";
+    let mut saw_incomplete = false;
+    let mut saw_refuse = false;
+    for work in 0..=80u64 {
+        let budget = Budget::new()
+            .with_input_bytes(sample.len() as u64)
+            .with_output_bytes(sample.len() as u64)
+            .with_work(work);
+        match profile
+            .evaluate_with_options(sample, budget, &minimal_options())
+            .outcome()
+        {
+            Outcome::Incomplete(Exhaustion::Work) => {
+                assert!(!saw_refuse, "work {work} reverted to Incomplete");
+                saw_incomplete = true;
+            }
+            Outcome::Refuse(refused) => {
+                assert_eq!(
+                    refused.deciding_refusal().target(),
+                    &DecidingTarget::Rule(RuleId::EXCESSIVE_MARKS_V1)
+                );
+                saw_refuse = true;
+            }
+            other => panic!("unexpected outcome at work {work}: {other:?}"),
+        }
+    }
+    assert!(saw_incomplete && saw_refuse);
+}
+
+#[test]
+fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_idempotence() {
+    let profile = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
+
+    for ok in [
+        "",
+        "ကာ",
+        "#\u{FE0F}\u{20E3}",
+        "#\u{20E3}",
+        "1\u{FE0F}\u{20E3}",
+        "1\u{20E3}",
+        "‼️",
+        "⁉️",
+        "〰️",
+        "〽️",
+        "e\u{0301}\u{0302}",
+        "=\u{0338}",
+        "≠",
+        "☺\u{FE0F}",
+        "☺\u{FE0E}",
+        "①\u{FE0F}",
+        "🏳\u{FE0F}\u{200D}🌈",
+        "👩\u{200D}🔬",
+        "क\u{094D}\u{200D}ष",
+        "می\u{200C}خواهم",
+        "שָׁלֹום",
+        "عَرَبِيّ",
+        "བོད་ཡིག",
+        "tiếng Việt",
+        "กรุงเทพฯ",
+    ] {
+        assert_eq!(
+            profile
+                .evaluate(ok, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            ok,
+            "expected pass for {ok:?}"
+        );
+    }
+
+    for (bad, range) in [
+        ("\u{0301}", 0..2),
+        (" ာ", 1..4),
+        ("a \u{0301}\n", 2..4),
+        ("!\u{0301}", 1..3),
+        ("#\u{0301}", 1..3),
+        ("*\u{0301}", 1..3),
+        ("#\u{FE0F}\u{0301}", 4..6),
+        ("#\u{FE0F}\u{20E3}\u{0301}", 7..9),
+        ("1\u{FE0F}\u{20E3}\u{0301}", 7..9),
+        ("‼️\u{0301}", 6..8),
+        ("‼\u{0301}", 3..5),
+        ("\t\u{0301}", 1..3),
+        ("\u{200B}\u{0301}", 3..5),
+        ("\u{200D}\u{0301}", 3..5),
+    ] {
+        let ev = profile.evaluate_with_options(bad, full_budget(), &minimal_options());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {bad:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1),
+            "{bad:?}"
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(range.start, range.end)),
+            "{bad:?}"
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
+                kind: FindingKind::InvalidMarkSequence,
+            }
+        );
+    }
+
+    // Unrestricted prose@1 combination: line-end-whitespace@1 + detached-marks@1
+    // refuses "a \u{0301} \n" instead of accepting "a \u{0301}\n".
+    let prose_like = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::LINE_END_WHITESPACE_V1)
+            .reject(RuleId::DETACHED_MARKS_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let ev = prose_like.evaluate("a \u{0301} \n", full_budget());
+    let Outcome::Refuse(refused) = ev.outcome() else {
+        panic!("expected Refuse");
+    };
+    assert_eq!(
+        refused.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
+    );
+    assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 4)));
+}
+
+#[test]
+fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors() {
+    let combined = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::PASTE_DEBRIS_V1)
+            .reject(RuleId::INVISIBLES_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let invis = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
+    let debris = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::PASTE_DEBRIS_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+
+    for ok in [
+        "สวัสดี\u{200B}ครับ",
+        "สួស្តី\u{200B}កម្ពុជា",
+        "ສະບາຍດີ\u{200B}ລາວ",
+        "မင်္ဂလာ\u{200B}ပါ",
+    ] {
+        let acc = combined
+            .evaluate(ok, full_budget())
+            .accepted()
+            .unwrap()
+            .clone();
+        assert_eq!(acc.as_str(), ok);
+        assert!(acc.ledger().is_empty());
+        assert_eq!(
+            invis
+                .evaluate(ok, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            ok
+        );
+    }
+
+    for (input, repaired, first_bad_zwsp) in [
+        ("ไทย\u{200B}\u{200B}ลาว", "ไทยลาว", 9..12),
+        ("a\u{200B}b", "ab", 1..4),
+        ("ส\u{200B}a", "สa", 3..6),
+        ("a\u{200B}ส", "aส", 1..4),
+        ("\u{200B}ส", "ส", 0..3),
+        ("ส\u{200B}", "ส", 3..6),
+    ] {
+        assert_eq!(
+            combined
+                .evaluate(input, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            repaired,
+            "{input:?}"
+        );
+        let ev_invis = invis.evaluate(input, full_budget());
+        let Outcome::Refuse(refused) = ev_invis.outcome() else {
+            panic!("expected invisibles@1 Refuse on {input:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(first_bad_zwsp.start, first_bad_zwsp.end))
+        );
+    }
+
+    // Soft hyphen, word joiner, BOM are still deleted even in Thai text.
+    assert_eq!(
+        combined
+            .evaluate("ส\u{00AD}ค\u{2060}ก\u{FEFF}ข", full_budget())
+            .accepted()
+            .unwrap()
+            .as_str(),
+        "สคกข"
+    );
+
+    // Deleting U+200B before a Thai combining mark changes grapheme segmentation.
+    let ev_conflict = debris.evaluate("ส\u{200B}\u{0E35}", full_budget());
+    let Outcome::Refuse(conflict) = ev_conflict.outcome() else {
+        panic!("expected RepairConflict");
+    };
+    assert_eq!(
+        conflict.deciding_refusal().class(),
+        RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+    );
+
+    // paste-debris@1 runs before outer-whitespace@1 so "\u{200B} a" trims to "a".
+    let label_repairs = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::PASTE_DEBRIS_V1)
+            .repair(RuleId::OUTER_WHITESPACE_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        label_repairs
+            .evaluate("\u{200B} a", full_budget())
+            .accepted()
+            .unwrap()
+            .as_str(),
+        "a"
+    );
+}
+
+#[test]
+fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_and_nonblank() {
+    let profile = eval_unrestricted_reject(RuleId::BLANK_V1);
+
+    for ok in ["", "\u{2800}x", " x ", "a\u{200B}b"] {
+        assert_eq!(
+            profile
+                .evaluate(ok, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            ok,
+            "{ok:?}"
+        );
+    }
+
+    for blank in [
+        "   ",
+        "\t\n",
+        "\u{2800}",
+        "\u{3164}",
+        "\u{115F}\u{1160}\u{FFA0}",
+        "\u{180E}\u{034F}",
+        "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}",
+        " \u{2800}\u{200B}",
+    ] {
+        let ev = profile.evaluate_with_options(blank, full_budget(), &minimal_options());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {blank:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::BLANK_V1)
+        );
+        assert_eq!(
+            refused.attribution(),
+            &Attribution::Exact(span(0, blank.len() as u64))
+        );
+        assert_eq!(
+            refused.reason(),
+            &RefusalReason::Rule {
+                matcher: PolicyMatcher::Rule(RuleId::BLANK_V1),
+                kind: FindingKind::BlankField,
+            }
+        );
+
+        let utf16: Vec<u16> = blank.encode_utf16().collect();
+        let ev16 = profile.evaluate_with_options(
+            Input::utf16_units(&utf16),
+            full_budget(),
+            &minimal_options(),
+        );
+        let Outcome::Refuse(ref16) = ev16.outcome() else {
+            panic!("expected UTF-16 Refuse on {blank:?}");
+        };
+        assert_eq!(
+            ref16.attribution(),
+            &Attribution::Exact(Span::new(ORIG, 0, utf16.len() as u64).unwrap())
+        );
+    }
+
+    // After outer-whitespace@1 trims "   " to "", blank@1 does not match "".
+    let trimmed = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::OUTER_WHITESPACE_V1)
+            .reject(RuleId::BLANK_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        trimmed
+            .evaluate("   ", full_budget())
+            .accepted()
+            .unwrap()
+            .as_str(),
+        ""
+    );
+    assert!(
+        trimmed
+            .evaluate("\u{2800}", full_budget())
+            .accepted()
+            .is_none()
     );
 }

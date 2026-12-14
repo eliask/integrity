@@ -197,7 +197,14 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                     && !excluded;
                 continue;
             }
-            letters[0][i] = scripts[i] == "Latn" && (!excluded || matches!(value, 0xAA | 0xBA));
+            letters[0][i] = (scripts[i] == "Latn" && (!excluded || matches!(value, 0xAA | 0xBA)))
+                || (!excluded
+                    && ((matches!(scripts[i], "Zyyy" | "Zinh")
+                        && IDENTIFIER_ALLOWED.contains(&value)
+                        && extensions.get(&i).is_some_and(|options| {
+                            options.split_whitespace().any(|sc| sc == "Latn")
+                        }))
+                        || value == 0x02BB));
             if excluded {
                 continue;
             }
@@ -214,7 +221,7 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
                     Some('ѝ' | 'Ѝ' | 'ѐ' | 'Ѐ' | 'ㄱ'..='ㅣ')
                 )
             {
-                for (set, wanted) in letters.iter_mut().zip(PACK_SCRIPTS).skip(1) {
+                for (set, wanted) in letters.iter_mut().zip(PACK_SCRIPTS).skip(1).take(3) {
                     set[i] = wanted.contains(&scripts[i])
                         || (matches!(scripts[i], "Zyyy" | "Zinh")
                             && extensions.get(&i).is_some_and(|options| {
@@ -831,5 +838,22 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
             assert_eq!(eval.accepted().unwrap().as_str(), name.as_str());
         }
         assert_eq!(additions, expected_additions);
+    }
+}
+
+#[test]
+fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
+    assert!(PackId::LATIN_V1.contains('\u{02BB}'));
+    assert!(PackId::LATIN_V1.contains('\u{02BC}'));
+
+    let latin = PolicyBuilder::new()
+        .allow(PackId::LATIN_V1)
+        .compile()
+        .unwrap();
+    for word in ["Hawai\u{02BB}i", "O\u{02BB}ahu", "a\u{02BC}b"] {
+        assert_eq!(
+            latin.evaluate(word, FULL).accepted().unwrap().as_str(),
+            word
+        );
     }
 }

@@ -353,11 +353,10 @@ def render(catalogue, allowed, passed):
         "Choose a configuration for your field and renderer, then use the tables to find "
         "the failure you need to prevent or reproduce. [Paste model](../paste/docs/model.md)",
         "## Choose a configuration",
-        "1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels.\n"
-        "2. Select the writing-system packs the field accepts. Both field profiles require at least one pack. "
-        "For display names or unrestricted repertoires, use `PolicyBuilder::new().repertoire(Repertoire::unrestricted())` "
-        "and select the rules you need. Use a separate identifier policy "
-        "such as PRECIS or UTS #39 for account identifiers, and inspect legal name records "
+        "1. Use `prose@1` for multiline body text and `label@1` for compact single-line labels and display names.\n"
+        "2. Choose a `Repertoire`. Both `prose@1` and `label@1` accept either writing-system packs (`PackSet`, "
+        "including `latin@1` with Hawaiian ʻokina) or `Repertoire::unrestricted()`. "
+        "Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records "
         "without repairs to preserve their exact spelling.\n"
         "3. Match the renderer. `prose@1` assumes LF makes a line break and interior spacing is visible. "
         "`label@1` assumes trimmed edges and one visible space between words. Check whether trailing "

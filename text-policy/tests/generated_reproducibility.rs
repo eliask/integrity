@@ -112,11 +112,21 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
             .filter(|line| line.contains("@1  "))
             .collect::<Vec<_>>(),
         [
-            "latin@1  +0 -0",
+            "latin@1  +2 -0",
             "greek-limited@1  +0 -0",
             "cyrillic-limited@1  +4 -0",
             "cjk-limited@1  +3484 -0",
         ]
+    );
+    assert!(
+        audit
+            .lines()
+            .any(|line| line == "  + U+02BB ʻ MODIFIER LETTER TURNED COMMA")
+    );
+    assert!(
+        audit
+            .lines()
+            .any(|line| line == "  + U+02BC ʼ MODIFIER LETTER APOSTROPHE")
     );
     assert!(
         audit

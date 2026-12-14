@@ -153,13 +153,14 @@ pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 6] = [
     RuleId::OUTER_WHITESPACE_V1,
 ];
 
-const ALL_MATCHERS: [PolicyMatcher; 20] = [
+const ALL_MATCHERS: [PolicyMatcher; 25] = [
     PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
     PolicyMatcher::Rule(RuleId::EMOJI_V1),
     PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
     PolicyMatcher::Rule(RuleId::INVISIBLES_V1),
     PolicyMatcher::Rule(RuleId::CONTROLS_V1),
     PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
+    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
     PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
     PolicyMatcher::Rule(RuleId::PRIVATE_USE_V1),
     PolicyMatcher::Rule(RuleId::UNASSIGNED_V1),
@@ -169,9 +170,13 @@ const ALL_MATCHERS: [PolicyMatcher; 20] = [
     PolicyMatcher::Rule(RuleId::PASTE_DEBRIS_V1),
     PolicyMatcher::Rule(RuleId::SPACE_VARIANTS_V1),
     PolicyMatcher::Rule(RuleId::HYPHEN_VARIANTS_V1),
+    PolicyMatcher::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
     PolicyMatcher::Rule(RuleId::LINE_END_WHITESPACE_V1),
     PolicyMatcher::Rule(RuleId::OUTER_WHITESPACE_V1),
     PolicyMatcher::Rule(RuleId::REPEATED_SPACES_V1),
+    PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
+    PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
+    PolicyMatcher::Rule(RuleId::BLANK_V1),
     PolicyMatcher::Repertoire,
     PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
 ];
@@ -201,7 +206,7 @@ pub(crate) struct CompiledPlan {
     pub(crate) repair_nfc: bool,
     candidate_matchers: [Option<CompiledMatcher>; ALL_MATCHERS.len()],
     candidate_matchers_len: usize,
-    postcondition_matchers: [Option<CompiledMatcher>; 5],
+    postcondition_matchers: [Option<CompiledMatcher>; PRELIMINARY_REPAIR_ORDER.len()],
     postcondition_matchers_len: usize,
     output_matchers_after_nfc: [Option<CompiledMatcher>; ALL_MATCHERS.len()],
     output_matchers_after_nfc_len: usize,
@@ -211,7 +216,7 @@ pub(crate) struct CompiledPlan {
 }
 
 impl CompiledPlan {
-    #[allow(clippy::indexing_slicing)] // Priorities 1..=20 and Unit::ALL 0..4 are compile-time bounded.
+    #[allow(clippy::indexing_slicing)] // Priorities 1..=25 and Unit::ALL 0..4 are compile-time bounded.
     fn from_resolved(resolved: &ResolvedPolicy) -> Self {
         let mut rejects = [false; ALL_MATCHERS.len()];
         let mut repairs = [false; ALL_MATCHERS.len()];
@@ -238,7 +243,7 @@ impl CompiledPlan {
 
         let mut candidate_matchers = [None; ALL_MATCHERS.len()];
         let mut candidate_matchers_len = 0usize;
-        let mut postcondition_matchers = [None; 5];
+        let mut postcondition_matchers = [None; PRELIMINARY_REPAIR_ORDER.len()];
         let mut postcondition_matchers_len = 0usize;
         let mut output_matchers_after_nfc = [None; ALL_MATCHERS.len()];
         let mut output_matchers_after_nfc_len = 0usize;
@@ -651,15 +656,10 @@ mod tests {
 
     #[cfg(all(
         feature = "edition-u18",
-        any(
-            feature = "emoji-data",
-            all(
-                feature = "pack-latin",
-                feature = "pack-greek",
-                feature = "pack-cyrillic",
-                feature = "pack-cjk"
-            )
-        )
+        feature = "pack-latin",
+        feature = "pack-greek",
+        feature = "pack-cyrillic",
+        feature = "pack-cjk"
     ))]
     fn clusters(text: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();

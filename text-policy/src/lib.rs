@@ -315,6 +315,8 @@ pub enum FindingKind {
     RepeatedSpaces,
     OutsideRepertoire { scalar: char },
     InvalidMarkSequence,
+    ExcessiveMarks,
+    BlankField,
     IdeographicSpaceContext,
     MixedScriptWord,
 }
@@ -361,6 +363,8 @@ impl FindingKind {
             Self::RepeatedSpaces => "repeated spaces",
             Self::OutsideRepertoire { .. } => "character outside the selected repertoire",
             Self::InvalidMarkSequence => "invalid combining mark sequence",
+            Self::ExcessiveMarks => "excessive combining marks",
+            Self::BlankField => "blank field",
             Self::IdeographicSpaceContext => "ideographic space without CJK context",
             Self::MixedScriptWord => "word with incompatible scripts",
         }

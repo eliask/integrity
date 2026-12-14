@@ -4,9 +4,9 @@ Choose a configuration for the field you’re adding.
 
 | Field | Configuration |
 | --- | --- |
-| Multiline body text such as comments, posts and descriptions | `prose@1` with writing-system packs for the languages your site accepts. |
-| One-line titles, tags and labels | `label@1` with writing-system packs for the languages your site accepts. |
-| A display name | `PolicyBuilder::new()` with `Repertoire::unrestricted()` and the rules the field needs. A no-pack field profile is planned. |
+| Multiline body text such as comments, posts and descriptions | `prose@1` with `Repertoire::unrestricted()` or writing-system packs. |
+| One-line titles, tags and labels | `label@1` with `Repertoire::unrestricted()` or writing-system packs. |
+| A display name | `label@1` with `Repertoire::unrestricted()`. |
 | Anything else | `PolicyBuilder::new()`. |
 
 Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
@@ -15,26 +15,30 @@ On refusal, show the user which character or span of text was refused and where 
 
 ## Field profiles
 
-Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::field("label@1", PackId::LATIN_V1)`. Pass a non-empty set of packs. To cap length, use `PolicyBuilder::min_limit` or `PolicyBuilder::max_limit`. Calling `ResolvedPolicy::into_builder()` gives a builder seeded with the resolved rules, repertoire, ingress configuration, and limits.
+Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::field("label@1", PackId::LATIN_V1)` for pack-restricted fields, or use `Profile::from_field(FieldId::PROSE_V1, Repertoire::unrestricted(), Limits::empty(), IngressConfig::default())` or `PolicyBuilder::new().field(FieldId::LABEL_V1).repertoire(Repertoire::unrestricted()).compile()` (or pass packs). To cap or require length, use `PolicyBuilder::min_limit` or `PolicyBuilder::max_limit`. Calling `ResolvedPolicy::into_builder()` gives a builder seeded with the resolved rules, repertoire, ingress configuration, and limits.
 
 `prose@1` assumes each line feed (LF) produces a line break and spacing within lines and at the start is visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 
 | Rule | Action | What it stops |
 | --- | --- | --- |
 | `cr@1` | Repairs | Windows (`\r\n`) and old Mac (`\r`) line endings, which give the same text another byte form. They become `\n`. |
-| `paste-debris@1` | Repairs | Soft hyphens, zero-width spaces, word joiners and byte-order marks left over from copying. They are deleted. |
+| `paste-debris@1` | Repairs | Soft hyphens, word joiners, byte-order marks, and zero-width spaces outside Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter/mark context. They are deleted. |
 | `space-variants@1` | Repairs | Look-alike spaces such as the no-break space, which give the same visible text another spelling. They become ordinary spaces. |
 | `hyphen-variants@1` | Repairs | Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers. They become `-`. |
 | `non-nfc@1` | Repairs | Two spellings of one accented letter, such as `é` and `e` followed by a separate accent, which compare as different text. |
 | `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
 | `mixed-script-words@1` | Refuses | Words that mix writing systems to pass as another word, such as `pаypal` with a Cyrillic `а`. |
 | `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in `.exe` can appear to end in `.png`. |
-| `invisibles@1` | Refuses | Zero-width characters that hide data or split a word so a filter misses it. |
-| `controls-except-tab-lf@1` | Refuses | Control characters that programs can act on as commands, such as backspace or U+0003, the Ctrl+C character from this repository's incident. |
+| `invisibles@1` | Refuses | Zero-width characters that hide data or split a word so a filter misses it, while keeping valid emoji ZWJ, Virama joiners, RFC 5892 ZWNJ, and U+200B between Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letters/marks and letters. |
+| `controls-except-lf@1` | Refuses | All Unicode control characters other than LF, including TAB. |
 | `tag-payloads@1` | Refuses | Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass. |
 | `private-use@1` | Refuses | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
 | `unassigned@1` | Refuses | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
 | `styled-alphanumerics@1` | Refuses | Letters and digits in encoded styles, such as bold `𝐀` or circled `①`, which filters can miss and screen readers read poorly. |
+| `nonstandard-separators@1` | Refuses | Line/paragraph separators U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside CJK letter/punctuation context. |
+| `detached-marks@1` | Refuses | Combining or spacing marks not attached to a letter/number/symbol base or complete recognized keycap/emoji variation structure. |
+| `excessive-marks@1` | Refuses | Runs of seven or more consecutive marks (`Mn`, `Mc`, `Me`) in NFD. |
+| `blank@1` | Refuses (labels only) | Nonempty candidates made solely of `White_Space` and the 12 explicit non-`White_Space` blank scalars (`U+2800`, `U+3164`, `U+115F`, `U+1160`, `U+FFA0`, `U+180E`, `U+034F`, `U+200B`, `U+200C`, `U+200D`, `U+2060`, `U+FEFF`). Empty strings do not match; use `min_limit` for required fields. |
 | `line-end-whitespace@1` | Repairs, prose only | Spaces or tabs at line ends, which the display hides and which can carry hidden data. They are trimmed. |
 | `outer-whitespace@1` | Repairs, labels only | Spaces and line breaks around a label, which the display discards and which can carry hidden data. They are trimmed. |
 | `line-breaks@1` | Refuses, labels only | Line breaks inside a one-line label. |
@@ -61,10 +65,11 @@ TAB is outside the shared set because HTML collapses it like a space. CR is outs
 | Additional members of `latin@1` | Reason |
 | --- | --- |
 | Unicode letters (`L*`) with primary script Latin | Covers Latin orthographies while keeping Common and Inherited closed by default. |
+| Shared `Latn` `Script_Extensions` (`U+02BC`) and Hawaiian ʻokina (`U+02BB`) | Admits Hawaiian ʻokina and `Identifier_Status=Allowed` shared modifier letters intersecting `Latn`. |
 | Ordinals `ª º` | Keep the letters used in conventional ordinal abbreviations. |
 | Ordinary compatibility letters such as Dutch `Ĳ` | Preserve orthographic letters with established uses. |
 
-All packs exclude default ignorables, letters that change under NFC, and letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`, with the Latin ordinal exceptions above. Hawaiian ʻokina (U+02BB, Script=Common) is a known gap in `latin@1`. [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Scripts.txt](../../bounded-unicode/tools/ucd-18.0.0/Scripts.txt) · [DerivedCoreProperties.txt](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt) · [DerivedNormalizationProps.txt](../../bounded-unicode/tools/ucd-18.0.0/DerivedNormalizationProps.txt)
+All packs exclude default ignorables, letters that change under NFC, and letters tagged `<font>`, `<super>`, `<sub>`, `<circle>`, `<square>`, `<wide>` or `<narrow>`, with the Latin ordinal exceptions above. [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Scripts.txt](../../bounded-unicode/tools/ucd-18.0.0/Scripts.txt) · [DerivedCoreProperties.txt](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt) · [DerivedNormalizationProps.txt](../../bounded-unicode/tools/ucd-18.0.0/DerivedNormalizationProps.txt)
 
 `greek-limited@1` covers Greek, `cyrillic-limited@1` covers Cyrillic, and `cjk-limited@1` covers Han, Hiragana, Katakana and Hangul. Each selects letters (`L*`) by primary script, or by `Script_Extensions` for Common and Inherited letters. Bopomofo is reserved for a later pack revision.
 
@@ -110,21 +115,26 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `tag-payloads@1` | Unexplained tag payloads | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `emoji@1` | Emoji spellings defined below | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `bidi-controls@1` | Unicode direction controls | | Unicode 18.0.0 |
-| `invisibles@1` | Format and default-ignorable characters outside the allowed contexts below | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `invisibles@1` | Format and default-ignorable characters outside the allowed emoji, joining, and Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) U+200B word-break contexts | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `controls@1` | All Unicode control characters (`Cc`) | | Unicode 18.0.0 |
 | `controls-except-tab-lf@1` | Unicode control characters other than TAB, LF and CRLF | | Unicode 18.0.0 |
+| `controls-except-lf@1` | Unicode control characters other than LF (including TAB) | | Unicode 18.0.0 |
 | `styled-alphanumerics@1` | Letters and digits encoded using selected compatibility styles | | Unicode 18.0.0 |
 | `private-use@1` | Private-use scalars (`Co`) | | Unicode 18.0.0 |
 | `unassigned@1` | Unassigned scalars (`Cn`), including noncharacters | | Unicode 18.0.0 |
 | `non-nfc@1` | Text that differs from its Unicode Normalization Form C (NFC) spelling | Normalize to NFC | Unicode 18.0.0 |
 | `cr@1` | Carriage return (CR), alone or followed by line feed (LF) | Replace with one LF | Fixed scalar set |
 | `line-breaks@1` | Hard line breaks | | Fixed scalar set |
-| `paste-debris@1` | U+00AD, U+200B, U+2060 and U+FEFF | Delete each match | Fixed scalar set |
+| `paste-debris@1` | U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter/mark context | Delete each match | Unicode 18.0.0 |
 | `space-variants@1` | U+00A0, U+2000–U+200A, U+202F and U+205F | Replace each with U+0020 SPACE | Fixed scalar set |
 | `hyphen-variants@1` | U+2010 and U+2011 | Replace each with `-` (U+002D) | Fixed scalar set |
+| `nonstandard-separators@1` | U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside CJK letter/punctuation context | | Unicode 18.0.0 |
 | `line-end-whitespace@1` | Horizontal whitespace immediately before a hard line break or at field end | Delete each run | Unicode 18.0.0 |
 | `outer-whitespace@1` | Leading and trailing `White_Space` | Trim each edge run | Unicode 18.0.0 |
 | `repeated-spaces@1` | A run of two or more horizontal whitespace characters | | Unicode 18.0.0 |
+| `detached-marks@1` | Marks (`Mn`, `Mc`, `Me`) without a valid letter/number/symbol base or complete recognized keycap/emoji variation structure | | Unicode 18.0.0, Emoji 18.0 |
+| `excessive-marks@1` | Seventh and subsequent consecutive marks (`Mn`, `Mc`, `Me`) in NFD | | Unicode 18.0.0 |
+| `blank@1` | Nonempty candidates consisting only of `White_Space` and 12 explicit non-`White_Space` blank scalars (`U+2800`, `U+3164`, `U+115F`, `U+1160`, `U+FFA0`, `U+180E`, `U+034F`, `U+200B`, `U+200C`, `U+200D`, `U+2060`, `U+FEFF`) | | Unicode 18.0.0, fixed list |
 | `repertoire@1` | Scalars and combining sequences outside the selected pack union | | [Writing-system packs](#writing-system-packs) |
 | `mixed-script-words@1` | Letter and mark runs with incompatible scripts | | [Mixed-script words](#mixed-script-words) |
 

@@ -88,6 +88,16 @@ fn disabled_edition_u18_fails_loudly_across_all_builders_and_loaders() {
         .unwrap_err(),
         expected_build
     );
+    assert_eq!(
+        Profile::from_field(
+            FieldId::PROSE_V1,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap_err(),
+        expected_build
+    );
 
     let u18_compact = r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#;
     assert_eq!(
@@ -191,6 +201,58 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
+    let unrestricted_from_field = Profile::from_field(
+        FieldId::LABEL_V1,
+        Repertoire::unrestricted(),
+        Limits::empty(),
+        IngressConfig::default(),
+    );
+    let unrestricted_resolved = ResolvedPolicy::field(
+        Edition::U18_0_2026,
+        FieldId::PROSE_V1,
+        Repertoire::unrestricted(),
+        Limits::empty(),
+        IngressConfig::default(),
+    );
+    let unrestricted_builder = PolicyBuilder::new()
+        .edition(Edition::U18_0_2026)
+        .field(FieldId::PROSE_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build();
+    let compact_unrestricted_json = format!(
+        r#"{{"schema":1,"edition":"{}","field":"label@1","repertoire":{{"mode":"unrestricted"}}}}"#,
+        Edition::U18_0_2026.id(),
+    );
+    let compact_unrestricted_res = PolicySpec::parse_str(&compact_unrestricted_json)
+        .unwrap()
+        .resolve();
+    let compact_unrestricted_doc_res = Profile::from_policy_doc_with_limits(
+        compact_unrestricted_json.as_bytes(),
+        ParseLimits::default(),
+    );
+
+    if cfg!(feature = "emoji-data") {
+        assert!(unrestricted_from_field.is_ok());
+        assert!(unrestricted_resolved.is_ok());
+        assert!(unrestricted_builder.is_ok());
+        assert!(compact_unrestricted_res.is_ok());
+        assert!(compact_unrestricted_doc_res.is_ok());
+    } else {
+        let expected_build = BuildError::FeatureDisabled {
+            feature: "emoji-data",
+            id: "invisibles@1",
+        };
+        let expected_doc = PolicyDocumentError::FeatureDisabled {
+            feature: "emoji-data",
+            id: "invisibles@1",
+        };
+        assert_eq!(unrestricted_from_field.unwrap_err(), expected_build);
+        assert_eq!(unrestricted_resolved, Err(expected_build));
+        assert_eq!(unrestricted_builder, Err(expected_build));
+        assert_eq!(compact_unrestricted_res, Err(expected_doc));
+        assert_eq!(compact_unrestricted_doc_res.unwrap_err(), expected_doc);
+    }
+
     if !cfg!(feature = "pack-latin") {
         return;
     }
@@ -213,7 +275,7 @@ fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
         .field(FieldId::PROSE_V1)
         .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
         .build();
-    let compact_json = compact_field_json("prose@1", "latin@1");
+    let compact_json = compact_field_json("prose@1", PackId::LATIN_V1.as_str());
     let compact_res = PolicySpec::parse_str(&compact_json).unwrap().resolve();
     let compact_doc_res =
         Profile::from_policy_doc_with_limits(compact_json.as_bytes(), ParseLimits::default());
@@ -410,5 +472,66 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
         assert!(ctrl_desc.contains("BELL"), "got: {ctrl_desc}");
     } else {
         assert!(ctrl_desc.contains("U+0007"), "got: {ctrl_desc}");
+    }
+}
+
+#[cfg(feature = "edition-u18")]
+#[test]
+fn common_rules_without_emoji_data_work_under_minimal_edition() {
+    let profile = PolicyBuilder::new()
+        .edition(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .repair(RuleId::PASTE_DEBRIS_V1)
+        .reject(&[
+            RuleId::CONTROLS_EXCEPT_LF_V1,
+            RuleId::NONSTANDARD_SEPARATORS_V1,
+            RuleId::DETACHED_MARKS_V1,
+            RuleId::EXCESSIVE_MARKS_V1,
+            RuleId::BLANK_V1,
+        ])
+        .compile()
+        .unwrap();
+
+    for ok in [
+        "hello\n",
+        "#\u{FE0F}\u{20E3}",
+        "ကာ",
+        "สวัสดี\u{200B}ครับ",
+        "𠮷\u{3000}田",
+        "ᚁ\u{1680}ᚂ",
+    ] {
+        assert_eq!(
+            profile
+                .evaluate(ok, Budget::for_max_input(64))
+                .accepted()
+                .unwrap()
+                .as_str(),
+            ok,
+            "{ok:?}"
+        );
+    }
+
+    for (bad, expected_rule) in [
+        ("a\tb", RuleId::CONTROLS_EXCEPT_LF_V1),
+        ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS_V1),
+        ("a\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),
+        ("#\u{FE0F}\u{20E3}\u{0301}", RuleId::DETACHED_MARKS_V1),
+        ("a \u{0301}\n", RuleId::DETACHED_MARKS_V1),
+        ("!\u{0301}", RuleId::DETACHED_MARKS_V1),
+        (
+            "a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}",
+            RuleId::EXCESSIVE_MARKS_V1,
+        ),
+        ("\u{2800}", RuleId::BLANK_V1),
+    ] {
+        let ev = profile.evaluate(bad, Budget::for_max_input(64));
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse on {bad:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &text_policy::DecidingTarget::Rule(expected_rule),
+            "{bad:?}"
+        );
     }
 }

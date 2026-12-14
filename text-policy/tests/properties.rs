@@ -239,6 +239,14 @@ fn pack_union_corpus() -> Vec<&'static str> {
         "\u{E000}",
         "\u{0378}",
         "😀",
+        "a \u{0301} \n",
+        "Kalāʻau",
+        "𠮷田",
+        "𠮷\u{3000}田",
+        "สวัสดี\u{200B}ครับ",
+        "#\u{FE0F}\u{20E3}",
+        "\u{2800}",
+        "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
     ]
 }
 
@@ -365,6 +373,75 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                     "{field} mask={mask} evaluate_into re-entry for {input:?}"
                 );
             }
+        }
+    }
+
+    // Unrestricted field profiles (prose@1, label@1): idempotent on all accepted outputs,
+    // and "a \u{0301} \n" is refused on the first pass of unrestricted prose@1 by detached-marks@1.
+    for &field in FieldId::ALL {
+        let profile = Profile::from_field(
+            field,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .map_err(|err| format!("Profile::from_field({field}, unrestricted) failed: {err:?}"))?;
+
+        for &input in &corpus {
+            let eval = profile.evaluate(input, budget);
+            if field == FieldId::PROSE_V1 && input == "a \u{0301} \n" {
+                match eval.outcome() {
+                    Outcome::Refuse(refused) => {
+                        assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
+                        assert_eq!(
+                            refused.deciding_refusal().target(),
+                            &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
+                        );
+                    }
+                    other => {
+                        return Err(format!(
+                            "prose@1 unrestricted on \"a \\u{{0301}} \\n\": expected detached-marks@1 refusal, got {other:?}"
+                        ));
+                    }
+                }
+            }
+
+            let Some(acc) = eval.accepted() else {
+                continue;
+            };
+            let accepted_str = acc.as_str();
+
+            let re_eval = profile.evaluate(accepted_str, budget);
+            let Some(re_acc) = re_eval.accepted() else {
+                return Err(format!(
+                    "{field} unrestricted re-entry via evaluate failed on {input:?}: {:?}",
+                    re_eval.outcome()
+                ));
+            };
+            assert_eq!(re_acc.as_str().as_bytes(), accepted_str.as_bytes());
+            assert!(re_acc.ledger().is_empty());
+
+            let (_, re_in) =
+                eval_via_evaluate_in(&profile, Input::str(accepted_str), budget, &opts)?;
+            assert_eq!(
+                re_in,
+                DecidingSnapshot::Pass {
+                    output: accepted_str.as_bytes().to_vec(),
+                    ledger: Vec::new(),
+                },
+                "{field} unrestricted evaluate_in re-entry for {input:?}"
+            );
+
+            let (_, re_into) =
+                eval_via_evaluate_into(&profile, Input::str(accepted_str), budget, &opts)?;
+            assert_eq!(
+                re_into,
+                DecidingSnapshot::Pass {
+                    output: accepted_str.as_bytes().to_vec(),
+                    ledger: Vec::new(),
+                },
+                "{field} unrestricted evaluate_into re-entry for {input:?}"
+            );
         }
     }
 
@@ -1798,17 +1875,47 @@ fn is_horiz_ws(ch: char) -> bool {
     is_edition_ws(ch) && !is_hard_break_scalar(ch)
 }
 
-fn substitute_declared_spellings(raw: &str) -> String {
+fn is_se_asian_zwsp(prev: Option<char>, rest: &str) -> Result<bool, String> {
+    let se_asian = Edition::U18_0_2026
+        .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
+        .ok_or_else(|| "missing SE Asian scripts in Edition::U18_0_2026".to_owned())?;
+    let prev_ok = prev.is_some_and(|ch| {
+        Edition::U18_0_2026
+            .letter_scripts(ch)
+            .is_some_and(|s| s.intersects(se_asian))
+            || Edition::U18_0_2026
+                .mark_scripts(ch)
+                .is_some_and(|s| s.intersects(se_asian))
+    });
+    if !prev_ok {
+        return Ok(false);
+    }
+    Ok(rest.chars().next().is_some_and(|next| {
+        Edition::U18_0_2026
+            .letter_scripts(next)
+            .is_some_and(|s| s.intersects(se_asian))
+    }))
+}
+
+fn substitute_declared_spellings(raw: &str) -> Result<String, String> {
     let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
+    let mut prev = None;
+    let mut chars = raw.char_indices();
+    while let Some((_, ch)) = chars.next() {
         match ch {
-            '\u{00AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}' => {}
+            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => {}
+            '\u{200B}' => {
+                if is_se_asian_zwsp(prev, chars.as_str())? {
+                    out.push(ch);
+                }
+            }
             '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => out.push(' '),
             '\u{2010}' | '\u{2011}' => out.push('-'),
             other => out.push(other),
         }
+        prev = Some(ch);
     }
-    out
+    Ok(out)
 }
 
 fn reference_equivalence_normalize(field: FieldId, input: &str) -> Result<String, String> {
@@ -1829,7 +1936,7 @@ fn reference_equivalence_normalize(field: FieldId, input: &str) -> Result<String
             let body = input
                 .get(body_start..i)
                 .ok_or_else(|| "body slice failed".to_owned())?;
-            segments.push(RefSegment::Body(substitute_declared_spellings(body)));
+            segments.push(RefSegment::Body(substitute_declared_spellings(body)?));
             segments.push(RefSegment::Break(RefBreak::Line));
             i += 2;
             body_start = i;
@@ -1837,7 +1944,7 @@ fn reference_equivalence_normalize(field: FieldId, input: &str) -> Result<String
             let body = input
                 .get(body_start..i)
                 .ok_or_else(|| "body slice failed".to_owned())?;
-            segments.push(RefSegment::Body(substitute_declared_spellings(body)));
+            segments.push(RefSegment::Body(substitute_declared_spellings(body)?));
             let brk = if ch == '\r' || ch == '\n' {
                 RefBreak::Line
             } else {
@@ -1853,7 +1960,7 @@ fn reference_equivalence_normalize(field: FieldId, input: &str) -> Result<String
     let tail = input
         .get(body_start..)
         .ok_or_else(|| "tail slice failed".to_owned())?;
-    segments.push(RefSegment::Body(substitute_declared_spellings(tail)));
+    segments.push(RefSegment::Body(substitute_declared_spellings(tail)?));
 
     // Step 2: Apply profile renderer equation.
     match field {
@@ -2021,13 +2128,34 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         );
     }
 
+    for &field in FieldId::ALL {
+        let profile = Profile::from_field(
+            field,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let (total, accepted) = check_completeness_and_soundness(
+            field,
+            &profile,
+            all_strings.iter().map(String::as_str),
+            "exhaustive_0_to_3_unrestricted",
+        )?;
+        assert_eq!(total, 4369);
+        assert!(
+            accepted > 1000,
+            "{field} unrestricted: expected >1000 accepted, got {accepted}"
+        );
+    }
+
     Ok(())
 }
 
 // 10b. Canonical completeness & soundness over structure-aware fragments.
 #[test]
 fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResult {
-    let base_fragments: [&str; 42] = [
+    let base_fragments: [&str; 54] = [
         // Line break structures (CRLF vs CR+ZWSP+LF vs CR+space+LF)
         "a\r\nb",
         "a\r\u{200B}\nb",
@@ -2075,6 +2203,19 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         "今日は-東京",
         "안녕하세요\u{200B}감사합니다",
         "안녕하세요감사합니다",
+        // Southeast Asian ZWSP preservation vs non-SE-Asian neighbor deletion
+        "สวัสดี\u{200B}ครับ",
+        "สวัสดีครับ",
+        "สวัสดี\u{200B}!",
+        "สวัสดี!",
+        "!\u{200B}ครับ",
+        "!ครับ",
+        "សួស្តី\u{200B}កម្ពុជា",
+        "សួស្តីកម្ពុជា",
+        "ສະບາຍ\u{200B}ດີ",
+        "ສະບາຍດີ",
+        "မင်္ဂလာ\u{200B}ပါ",
+        "မင်္ဂလာပါ",
     ];
 
     let mut generated = Vec::new();
@@ -2113,6 +2254,66 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         assert!(acc_multi > acc_latin);
     }
 
+    let budget = generous_budget();
+    for &field in FieldId::ALL {
+        let unrestricted = Profile::from_field(
+            field,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let (_, acc_unrestricted) = check_completeness_and_soundness(
+            field,
+            &unrestricted,
+            generated.iter().map(String::as_str),
+            "structure_unrestricted",
+        )?;
+        assert!(acc_unrestricted > 100);
+
+        // Soundness: SE-Asian letter/mark + U+200B + SE-Asian letter stays distinct from ZWSP-free text.
+        for (with_zwsp, without_zwsp) in [
+            ("สวัสดี\u{200B}ครับ", "สวัสดีครับ"),
+            ("សួស្តី\u{200B}កម្ពុជា", "សួស្តីកម្ពុជា"),
+            ("ສະບາຍ\u{200B}ດີ", "ສະບາຍດີ"),
+            ("မင်္ဂလာ\u{200B}ပါ", "မင်္ဂလာပါ"),
+        ] {
+            let out_with = unrestricted
+                .evaluate(with_zwsp, budget)
+                .accepted()
+                .ok_or_else(|| format!("{field} rejected {with_zwsp:?}"))?
+                .as_str()
+                .to_owned();
+            let out_without = unrestricted
+                .evaluate(without_zwsp, budget)
+                .accepted()
+                .ok_or_else(|| format!("{field} rejected {without_zwsp:?}"))?
+                .as_str()
+                .to_owned();
+            assert_eq!(out_with, with_zwsp);
+            assert_eq!(out_without, without_zwsp);
+            assert_ne!(out_with, out_without);
+        }
+
+        // Completeness: U+200B with non-SE-Asian neighbor is deleted and matches the ZWSP-free form.
+        for (with_zwsp, without_zwsp) in [("สวัสดี\u{200B}!", "สวัสดี!"), ("!\u{200B}ครับ", "!ครับ")]
+        {
+            let out_with = unrestricted
+                .evaluate(with_zwsp, budget)
+                .accepted()
+                .ok_or_else(|| format!("{field} rejected {with_zwsp:?}"))?
+                .as_str()
+                .to_owned();
+            let out_without = unrestricted
+                .evaluate(without_zwsp, budget)
+                .accepted()
+                .ok_or_else(|| format!("{field} rejected {without_zwsp:?}"))?
+                .as_str()
+                .to_owned();
+            assert_eq!(out_with, out_without);
+        }
+    }
+
     Ok(())
 }
 
@@ -2142,6 +2343,27 @@ fn policy_spec_round_trip_and_canonicalization() -> TestResult {
                 .map_err(|e| format!("{e:?}"))?;
                 policies.push(resolved);
             }
+        }
+    }
+    for &field in FieldId::ALL {
+        for &ingress in &[
+            IngressConfig::strict_text(),
+            IngressConfig::strip_encoded_signature(),
+        ] {
+            let mut limits = Limits::empty();
+            limits.bytes.min = Some(0);
+            limits.bytes.max = Some(256);
+            limits.graphemes.min = Some(1);
+            limits.graphemes.max = Some(80);
+            let resolved = ResolvedPolicy::field(
+                Edition::U18_0_2026,
+                field,
+                Repertoire::unrestricted(),
+                limits,
+                ingress,
+            )
+            .map_err(|e| format!("{e:?}"))?;
+            policies.push(resolved);
         }
     }
 
@@ -2709,6 +2931,105 @@ fn edition_stability_and_manifest_identity() -> TestResult {
             .accepted()
             .is_some()
     );
+
+    Ok(())
+}
+
+// 14. Repertoire relaxation and mode consistency for field profiles (prose@1, label@1).
+#[test]
+fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
+    let budget = generous_budget();
+    let opts = default_report_options();
+
+    let mut inputs: Vec<&'static str> = pack_union_corpus();
+    inputs.extend([
+        "Tie\u{0302}\u{0301}ng Vie\u{0323}\u{0302}t",
+        "שָׁלוֹם",
+        "مُحَمَّدٌ",
+        "བོད་སྐད།",
+        "ཀ\u{0F71}\u{0F72}\u{0F7A}\u{0F7C}\u{0F80}\u{0F74}",
+        "t\u{0361}ʃəˈnɪtɪk n\u{0329}",
+        "ἀρχή",
+        "محمد",
+        "שלום",
+        "ကာ",
+        "a\u{200B}b",
+        "a\u{2010}e\u{0301}",
+        "   ",
+        "a\tb",
+        "a \t\n",
+        "a\u{3000}b",
+        "a\u{2028}b",
+        "!\u{0301}",
+        "#\u{FE0F}\u{20E3}\u{0301}",
+        " \u{102C}",
+        "\u{24B6}dmin",
+    ]);
+
+    let pack_sets: Vec<PackSet> = (1..PACK_COMBINATIONS)
+        .map(pack_set_for_mask)
+        .collect::<Result<_, _>>()?;
+
+    for &field in FieldId::ALL {
+        let unrestricted = Profile::from_field(
+            field,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+
+        let mut unrestricted_snaps = Vec::with_capacity(inputs.len());
+        for &input in &inputs {
+            let eval_snap = snapshot_evaluation(&unrestricted.evaluate(input, budget));
+            let (_, in_snap) =
+                eval_via_evaluate_in(&unrestricted, Input::str(input), budget, &opts)?;
+            let (_, into_snap) =
+                eval_via_evaluate_into(&unrestricted, Input::str(input), budget, &opts)?;
+            assert_eq!(eval_snap, in_snap, "{field} unrestricted on {input:?}");
+            assert_eq!(eval_snap, into_snap, "{field} unrestricted on {input:?}");
+            unrestricted_snaps.push(eval_snap);
+        }
+
+        for packs in &pack_sets {
+            let pack_profile = Profile::from_field(
+                field,
+                Repertoire::packs(packs.clone()),
+                Limits::empty(),
+                IngressConfig::strict_text(),
+            )
+            .map_err(|e| format!("{e:?}"))?;
+
+            for (idx, &input) in inputs.iter().enumerate() {
+                let pack_snap = snapshot_evaluation(&pack_profile.evaluate(input, budget));
+                let DecidingSnapshot::Pass {
+                    output: pack_out, ..
+                } = pack_snap
+                else {
+                    continue;
+                };
+
+                let Some(unr_snap) = unrestricted_snaps.get(idx) else {
+                    return Err("missing unrestricted snapshot".to_owned());
+                };
+                match unr_snap {
+                    DecidingSnapshot::Pass {
+                        output: unr_out, ..
+                    } => {
+                        assert_eq!(
+                            unr_out, &pack_out,
+                            "{field} mode consistency mismatch for {input:?} with {packs:?}"
+                        );
+                    }
+                    other => {
+                        return Err(format!(
+                            "{field} repertoire relaxation violated for {input:?} with {packs:?}: packs passed, unrestricted gave {other:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
 
     Ok(())
 }

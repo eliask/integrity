@@ -43,20 +43,25 @@ Read the table from highest to lowest priority. Each rule's catalogue descriptor
 | 4 | `invisibles@1` |
 | 5 | `controls@1` |
 | 6 | `controls-except-tab-lf@1` |
-| 7 | `styled-alphanumerics@1` |
-| 8 | `private-use@1` |
-| 9 | `unassigned@1` |
-| 10 | `non-nfc@1` |
-| 11 | `cr@1` |
-| 12 | `line-breaks@1` |
-| 13 | `paste-debris@1` |
-| 14 | `space-variants@1` |
-| 15 | `hyphen-variants@1` |
-| 16 | `line-end-whitespace@1` |
-| 17 | `outer-whitespace@1` |
-| 18 | `repeated-spaces@1` |
-| 19 | Repertoire |
-| 20 | `mixed-script-words@1` |
+| 7 | `controls-except-lf@1` |
+| 8 | `styled-alphanumerics@1` |
+| 9 | `private-use@1` |
+| 10 | `unassigned@1` |
+| 11 | `non-nfc@1` |
+| 12 | `cr@1` |
+| 13 | `line-breaks@1` |
+| 14 | `paste-debris@1` |
+| 15 | `space-variants@1` |
+| 16 | `hyphen-variants@1` |
+| 17 | `nonstandard-separators@1` |
+| 18 | `line-end-whitespace@1` |
+| 19 | `outer-whitespace@1` |
+| 20 | `repeated-spaces@1` |
+| 21 | `detached-marks@1` |
+| 22 | `excessive-marks@1` |
+| 23 | `blank@1` |
+| 24 | Repertoire |
+| 25 | `mixed-script-words@1` |
 
 `core@1` derives the order at each decision stage by taking the active matchers in this fixed order. [`RuleId::ALL` and `PolicyMatcher`](../src/ids.rs) · [`CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
 
@@ -107,7 +112,7 @@ The guard annotations in rows 12, 17 and 18 give the normative evaluation stage.
 | 8 | `\ufdd0a\ue000` | `-R private-use -R unassigned` | `(Rule, private-use@1, input)` | `[4,7)` |
 | 9 | `p\u0430ypal` | `P` | `(Rule, Repertoire, input)` | `[1,3)` |
 | 10 | `p\u0430ypal` | `P -A cyrillic-limited` | `(Rule, mixed-script-words@1, input)` | `[0,7)` |
-| 11 | `\u0301a` | `P` | `(Rule, Repertoire, input)` | `[0,2)` |
+| 11 | `\u0301a` | `P` | `(Rule, detached-marks@1, input)` | `[0,2)` |
 | 12 | `\u212a` | `P` | `(Rule, Repertoire, input)` | `[0,3)`, candidate |
 | 13 | `a  b\nc` | `L` | `(Rule, line-breaks@1, input)` | `[4,5)` |
 | 14 | `a \u0301` | `P` | `(RepairConflict(ChangesGraphemeSegmentation), line-end-whitespace@1, input)` | `[0,1)` and `[2,4)` |
@@ -161,7 +166,7 @@ Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+202
 | Rule | Elementary replacement |
 | --- | --- |
 | `cr@1` | One LF per original CRLF pair or lone CR in the pass input. |
-| `paste-debris@1` | Delete each matched scalar. |
+| `paste-debris@1` | Delete U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian letter/mark context (`Thai`, `Khmr`, `Laoo`, `Mymr`). |
 | `space-variants@1` | One U+0020 per matched scalar. |
 | `hyphen-variants@1` | One U+002D per matched scalar. |
 | `line-end-whitespace@1` | Delete each maximal horizontal whitespace run immediately before a hard-break scalar or the end of the pass input. |
@@ -176,7 +181,7 @@ For NFC, start a segment at the first scalar and before every subsequent scalar 
 
 For paste, variant and whitespace repairs, require default extended grapheme boundary status to agree at every scalar boundary of each nonempty unchanged run, including both edges. At a deletion both unchanged edges can map to the same output position. Compare in ascending input order. The first mismatch gives `ChangesGraphemeSegmentation`. CRLF and CR are already whole line-break clusters. NFC preserves grapheme boundaries under canonical equivalence. Both passes are exempt from the run comparison. [`check_segmentation`](../src/profile/rewrite.rs) · [UAX #29 revision 49](https://www.unicode.org/reports/tr29/tr29-49.html)
 
-`SplitsGrapheme` is unreachable in 1.0. The pre-1.0 emoji repair raised it when the matched emoji occupied only part of its enclosing grapheme cluster. Schema 1 excludes that repair, and the seven supported repairs use the structural rules above and the line-end preflight below. [`apply_repair`](../src/profile/rewrite.rs)
+`SplitsGrapheme` is unreachable in 1.0. The pre-1.0 emoji repair raised it when the matched emoji occupied only part of its enclosing grapheme cluster. Schema 1 excludes that repair, and the supported repairs use the structural rules above and the line-end preflight below. [`apply_repair`](../src/profile/rewrite.rs)
 
 Line-end trimming first examines each line's final grapheme cluster for an attached non-whitespace scalar after a horizontal run that began at a grapheme boundary. Such a final cluster gives `ChangesGraphemeSegmentation` even if the run alone would escape the line-end matcher. Test each run with the segmentation state from before its first whitespace scalar. If the following scalar joins the previous cluster under that state, the current evidence includes that preceding cluster and the suffix from the attached scalar. Otherwise the evidence starts at the final cluster. A subsequent cluster start clears the pending preflight conflict, and a hard break or end of field finalizes it. [`check_line_end_marks`](../src/profile/rewrite.rs)
 
@@ -279,9 +284,9 @@ The examples use the same `P` and `L` as the refusal table. All ranges count UTF
 
 ## Idempotence
 
-Only named field profiles guarantee idempotence. Given a fresh, sufficient budget, re-entering their accepted output as decoded text under the same effective policy and edition passes with identical output and an empty repair ledger.
+Only named field profiles (`prose@1`, `label@1`) guarantee idempotence. Given a fresh, sufficient budget, re-entering their accepted output as decoded text under the same effective policy and edition passes with identical output and an empty repair ledger.
 
-An unrestricted custom policy with only `repair(line-end-whitespace@1)` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end. The second pass refuses with `ChangesGraphemeSegmentation`.
+An unrestricted custom policy with only `repair(line-end-whitespace@1)` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end. The second pass refuses with `ChangesGraphemeSegmentation`. Unrestricted `prose@1` refuses `"a \u{0301} \n"` on the first pass via `detached-marks@1`, preserving idempotence.
 
 Run from the repository root after building `text-inspect` in a UTF-8 locale. The first command shows the accepted bytes in hex. The second feeds those bytes back to the same policy.
 
@@ -309,10 +314,10 @@ The domain of each guarantee is pairs of accepted texts under one effective fiel
 
 Define the relation on decoded strings as follows. First parse a sequence of line bodies and break tokens, including empty bodies. Scan from left to right. An adjacent CRLF is one token. Each other hard-break scalar is its own token. Identify CRLF, CR and LF as the same break type. Parse once. A later deletion cannot fuse two break tokens.
 
-In each body identify U+00AD, U+200B, U+2060 and U+FEFF with the empty spelling. Identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the profile's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
+In each body identify U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian letter/mark context (`Thai`, `Khmr`, `Laoo`, `Mymr`) with the empty spelling. Identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the profile's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
 
-- **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant.
-- **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation.
+- **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant. U+200B in Southeast Asian letter/mark context (`Thai`, `Khmr`, `Laoo`, `Mymr`) stays distinct from empty.
+- **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. U+200B in Southeast Asian letter/mark context stays distinct from empty.
 
 | Field | Pair | Equivalent? |
 | --- | --- | --- |
@@ -332,4 +337,4 @@ The accepted-domain restriction matters. For example `"\u{212A}"` and `"K"` are 
 
 The table pairs were checked with the current inspector and `latin@1`, using `--write` to compare accepted output bytes. The last label row returned a `repeated-spaces@1` refusal for the first input.
 
-The schema vectors pin `prose@1` plus `latin@1` to edition digest `8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7` and policy digest `28f1839c037f825c52f0324dbbdfed7e311e5e655388f8c8e96bfc30259a4b38`. [Independent vectors](vectors/vectors.json)
+The schema vectors pin `prose@1` plus `latin@1` to edition digest `8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7` and policy digest `9484364a56ae7edc0bf2d1672eb1493b2fb7640aa3963be9cceaf020959385d0`, alongside vectors for `label@1` and custom/derived policies. [Independent vectors](vectors/vectors.json)

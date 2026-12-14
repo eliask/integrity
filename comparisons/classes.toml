@@ -2,7 +2,7 @@
 # Regenerate with uv run --offline --no-project python -I scripts/check-catalogue.py --write.
 
 gaps = [
-    "Pick a pack and field profile for the writing and renderer you support. The current packs can refuse legitimate text, including Hawaiian ʻokina, polytonic Greek and some Japanese names.",
+    "Pick a pack or unrestricted field profile (`prose@1` or `label@1`) for the writing and renderer you support. Limited packs can refuse legitimate text including polytonic Greek and some Japanese names; use `Repertoire::unrestricted()` for multilingual display names and prose.",
     "Set input, work and output budgets for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.",
     "Paste guards and the experimental broker cover particular paths. Recipient binding across forwarders, cancellation and fresh keystrokes need end-to-end checks.",
 ]
@@ -114,13 +114,14 @@ class = "Zero-width characters"
 description = "Break hints and byte-order marks may survive copying."
 example = "a\\u{200B}b"
 consequence = "Identical-looking values can compare unequal."
-handling = "With text-policy, reject invisibles@1, or use paste-debris@1 repair for fields that can give up the enumerated hints."
+handling = "With text-policy, reject invisibles@1 or use paste-debris@1 repair; both preserve U+200B in Southeast Asian word-break contexts."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "invisibles@1", scalar = "U+200B" },
+    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", id = "label@1", scalar = "U+200B" },
 ]
 incidents = []
-gaps = "Thai and Khmer use zero-width spaces for word breaks."
+gaps = "Thai, Khmer, Lao and Myanmar use zero-width spaces for word breaks and are preserved in word-break contexts."
 
 [[classes]]
 family = "Contextual invisibles"
@@ -431,13 +432,14 @@ class = "Misleading combining marks"
 description = "Marks can obscure or visually modify a base."
 example = "\\u{00E9}\\u{0301}"
 consequence = "Distinct spellings can resemble the same text."
-handling = "With text-policy, repertoire@1 limits stacks to admitted spellings in the selected pack."
+handling = "With text-policy, repertoire@1 limits stacks to admitted spellings in the selected pack, and prose@1 and label@1 enforce excessive-marks@1 (refusing 7 or more consecutive NFD marks) even when Unrestricted."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges", rule = "repertoire@1", scalar = "U+0301" },
+    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "excessive-marks@1" },
 ]
 incidents = []
-gaps = "Legitimate marks outside the pack can be refused, and admitted spellings can still look alike."
+gaps = "Legitimate marks outside a pack can be refused under limited packs, and up to six marks can still alter appearance when Unrestricted."
 
 [[classes]]
 family = "Repertoire"
@@ -445,14 +447,15 @@ class = "Unsupported scripts and spellings"
 description = "A field encounters letters outside its selected pack."
 example = "Latin pack with \\u{0430}"
 consequence = "A spelling can fall outside the field contract."
-handling = "With text-policy, configure repertoire@1 with the packs the field accepts."
+handling = "With text-policy, configure repertoire@1 with the packs the field accepts (latin@1 admits Hawaiian ʻokina), or use prose@1 or label@1 with Unrestricted for multilingual names."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "repertoire@1", scalar = "U+0430" },
     { test = "text-policy/tests/field_profiles.rs::limited_packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1" },
+    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", id = "label@1" },
 ]
 incidents = []
-gaps = "Known omissions include Hawaiian ʻokina, polytonic Greek ἀ, and Japanese name character 𠮷."
+gaps = "Limited packs omit polytonic Greek ἀ and Japanese name character 𠮷; use Unrestricted fields where needed."
 
 [[classes]]
 family = "Repertoire"
@@ -460,14 +463,15 @@ class = "Invalid mark combinations"
 description = "A detached mark or an unlisted stack has no admitted spelling."
 example = "a\\n\\u{0301}x or x\\u{0301}\\u{0300}"
 consequence = "A field can contain ambiguous or unsupported letter spellings."
-handling = "With text-policy, repertoire@1 checks source scalars and canonical spellings."
+handling = "With text-policy, repertoire@1 checks source scalars and canonical spellings in packs, and prose@1 and label@1 reject detached-marks@1 even when Unrestricted."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges", rule = "repertoire@1" },
     { test = "text-policy/tests/field_profiles.rs::hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal", scalar = "U+0301" },
+    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "detached-marks@1" },
 ]
 incidents = []
-gaps = "Stand-alone marks and some valid scholarly or multilingual spellings need a different policy."
+gaps = "Stand-alone marks and some valid scholarly spellings outside base+mark structure need a custom policy."
 
 [[classes]]
 family = "Repertoire"
@@ -659,13 +663,14 @@ class = "Tabs"
 description = "A tab can expand or collapse depending on the renderer."
 example = "a\\tb"
 consequence = "The visible spacing can differ from the stored text."
-handling = "With text-policy, the packs reject remaining tabs in prose@1 and label@1."
+handling = "With text-policy, controls-except-lf@1 rejects remaining tabs in prose@1 and label@1 regardless of repertoire."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "repertoire@1" },
+    { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "controls-except-lf@1" },
+    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "controls-except-lf@1" },
 ]
 incidents = []
-gaps = "Tabs in indentation or tabular data need another profile. Label edge trimming can remove tabs first."
+gaps = "Tabs in indentation or tabular data need another profile. Line-end or label edge trimming can remove edge tabs first."
 
 [[classes]]
 family = "Controls and layout"
@@ -701,7 +706,7 @@ class = "Paste debris"
 description = "Formatting hints remain when text is copied into a plain field."
 example = "hy\\u{00AD}phen, \\u{FEFF}word, a\\u{2060}b or a\\u{200B}b"
 consequence = "A hidden scalar can propagate into storage or comparison."
-handling = "With text-policy, repair paste-debris@1 to delete its four enumerated characters."
+handling = "With text-policy, repair paste-debris@1 to delete soft hyphens, word joiners, BOMs, and U+200B outside Southeast Asian word-break contexts."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+2060" },
@@ -787,14 +792,29 @@ class = "Inappropriate ideographic spaces"
 description = "A full-width space appears without its required CJK context."
 example = "Latin\\u{3000}text"
 consequence = "A field can retain an unexpected alternate space spelling."
-handling = "With text-policy, cjk-limited@1 requires an immediate CJK pack letter or listed punctuation next to U+3000."
+handling = "With text-policy, cjk-limited@1 requires an immediate CJK pack letter or listed punctuation next to U+3000, and prose@1 and label@1 enforce nonstandard-separators@1 (for U+3000, U+1680, U+2028, and U+2029) even when Unrestricted."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::limited_packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire@1", scalar = "U+3000" },
     { test = "text-policy/tests/field_profiles.rs::cjk_labels_accept_japanese_marks_and_name_spellings", scalar = "U+3000" },
+    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "nonstandard-separators@1", scalar = "U+3000" },
 ]
 incidents = []
 gaps = "Japanese indent use is supported in context. Deliberate full-width space in mixed text can be refused."
+
+[[classes]]
+family = "Hidden whitespace"
+class = "Blank-only fields"
+description = "A field contains only whitespace and blank pattern characters such as Braille Pattern Blank."
+example = "\\u{2800}"
+consequence = "An apparently empty label can pass non-empty display checks."
+handling = "With text-policy, label@1 rejects blank@1 after trimming outer whitespace. Pair with min_limit for non-empty labels."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "blank@1", scalar = "U+2800" },
+]
+incidents = []
+gaps = "The empty string does not match blank@1; set min_limit on graphemes or bytes when required."
 
 [[classes]]
 family = "Length and boundaries"

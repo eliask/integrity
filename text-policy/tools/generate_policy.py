@@ -162,6 +162,13 @@ def repertoire_tables(data, out, unicode_data):
             if script == "Latn" and (compatible or cp in (0xAA, 0xBA)):
                 assert "Latn" in options, hex(cp)
                 letters["LATIN"][cp] = 1
+            # latin@1 extends Latn letters with Identifier_Status=Allowed shared letters
+            # whose Script_Extensions intersect Latn (U+02BC) plus Hawaiian okina (U+02BB).
+            if compatible and ((script in neutral and "Latn" in options and allowed[cp]) or cp == 0x02BB):
+                assert allowed[cp], hex(cp)
+                assert letters["LATIN"][cp] == 0, hex(cp)
+                letters["LATIN"][cp] = 1
+                membership_changes["LATIN"].append((True, cp, unicode_name))
             if not compatible:
                 continue
             membership = options if script in neutral else {script}
@@ -183,7 +190,8 @@ def repertoire_tables(data, out, unicode_data):
     print("Repertoire changes from the default L* and Identifier_Status=Allowed selector with decomposition exclusions")
     for name, changes in membership_changes.items():
         added = sum(admitted for admitted, _, _ in changes)
-        print(f"{name.lower().replace('_', '-')}@1  +{added} -{len(changes) - added}")
+        pack_label = f"{name.lower().replace('_', '-')}@1"
+        print(f"{pack_label}  +{added} -{len(changes) - added}")
         for admitted, cp, unicode_name in changes:
             print(f"  {'+' if admitted else '-'} U+{cp:04X} {chr(cp)} {unicode_name}")
 

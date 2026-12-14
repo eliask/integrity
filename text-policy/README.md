@@ -1,6 +1,6 @@
 # Inspect and check text in Rust
 
-Use `prose@1` for multiline body text and `label@1` for single-line titles, tags and labels. Choose from `latin@1`, `greek-limited@1`, `cyrillic-limited@1` and `cjk-limited@1`, or combine packs for multilingual fields. [Field profiles and rules](docs/policies.md)
+Use `prose@1` for multiline body text and `label@1` for single-line titles, tags, labels and display names, with `Repertoire::unrestricted()` or writing-system packs (`latin@1`, `greek-limited@1`, `cyrillic-limited@1`, `cjk-limited@1`). [Field profiles and rules](docs/policies.md)
 
 ## Use it in Rust
 
@@ -26,15 +26,15 @@ if let Outcome::Pass(accepted) = eval.outcome() {
 }
 ```
 
-The label returns `Café de Paris`. Pass at least one pack to `Profile::field`, or use `PolicyBuilder` to set length limits and custom rules. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
+The label returns `Café de Paris`. Pass a `Repertoire` (`Repertoire::unrestricted()` or `Repertoire::packs(...)`) to `Profile::from_field` for `prose@1` or `label@1`, pass at least one pack to `Profile::field` for pack-restricted fields, or use `PolicyBuilder` to set length limits and custom rules. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
 
 ## Rules
 
-Use `PolicyBuilder::new()` to select rules and actions for other fields. For a display name, choose the rules the field needs with `Repertoire::unrestricted()`. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a custom field with a pack, `.allow(PackId::LATIN_V1).repair(RuleId::NON_NFC_V1).compile()` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect_input` (and `text_policy::escape` for raw byte formatting) to examine original bytes without applying publication rules. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
+Use `FieldId::LABEL_V1` with `Repertoire::unrestricted()` for a display name, or use `PolicyBuilder::new()` to select rules and actions for other fields. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a custom field with a pack, `.allow(PackId::LATIN_V1).repair(RuleId::NON_NFC_V1).compile()` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect_input` (and `text_policy::escape` for raw byte formatting) to examine original bytes without applying publication rules. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
 
 ## Inspect a file
 
-Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the repository root. Add `--field prose@1 --allow latin@1` to check a prose draft. [Inspector guide](docs/inspector.md) · [Unicode data and regeneration](tools/README.md) · [Redistribution notices](../bounded-unicode/src/normalization/LICENSES.md)
+Run `cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt` from the repository root. Add `--field prose@1 --unrestricted` (or `--field prose@1 --allow latin@1`) to check a prose draft. [Inspector guide](docs/inspector.md) · [Unicode data and regeneration](tools/README.md) · [Redistribution notices](../bounded-unicode/src/normalization/LICENSES.md)
 
 ## Prior art
 

@@ -6,7 +6,7 @@ use crate::{
     generated_properties::{STYLED_COMPATIBILITY, WORD_SCRIPT_GROUPS},
     range_value,
 };
-use bounded_unicode::{Edition, JoiningType, ScriptSet};
+use bounded_unicode::{Edition, JoiningType, MajorCategory, Script, ScriptSet};
 
 const fn resolve_word_script_groups_for(edition: Edition) -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
     let mut out = [ScriptSet::EMPTY; WORD_SCRIPT_GROUPS.len()];
@@ -161,6 +161,9 @@ pub(super) fn scalar_rule(
                 }
                 emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
             }
+            RuleId::CONTROLS_EXCEPT_LF_V1 if classes.contains(Class::Control) && scalar != '\n' => {
+                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+            }
             RuleId::STYLED_ALPHANUMERICS_V1 => {
                 if let Some(tag) = range_value(STYLED_COMPATIBILITY, scalar) {
                     emit(
@@ -210,6 +213,48 @@ fn joins_on_right(
     Ok(closed.then_some(false))
 }
 
+pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet {
+    let mut set = ScriptSet::EMPTY;
+    for &name in names {
+        if let Some(script) = edition.script_from_name(name) {
+            set = set.insert(script);
+        }
+    }
+    set
+}
+
+pub(crate) fn se_asian_zwsp_context(
+    edition: Edition,
+    prev: Option<char>,
+    rest: &str,
+    closed: bool,
+    work: &mut WorkMeter<'_>,
+) -> Result<Option<bool>, Exhaustion> {
+    let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
+    let prev_ok = prev.is_some_and(|ch| {
+        edition
+            .letter_scripts(ch)
+            .is_some_and(|s| s.intersects(se_asian))
+            || edition
+                .mark_scripts(ch)
+                .is_some_and(|s| s.intersects(se_asian))
+    });
+    if !prev_ok {
+        return Ok(Some(false));
+    }
+    if rest.is_empty() {
+        return Ok(closed.then_some(false));
+    }
+    let Some((_, next)) = work.next_char_index(&mut rest.char_indices())? else {
+        return Ok(closed.then_some(false));
+    };
+    Ok(Some(
+        edition
+            .letter_scripts(next)
+            .is_some_and(|s| s.intersects(se_asian)),
+    ))
+}
+
 pub(super) fn invisible(
     edition: Edition,
     text: &str,
@@ -234,8 +279,9 @@ pub(super) fn invisible(
             let tag_payload = classes.contains(Class::TagPayload);
             let joining = edition.joining_type(scalar);
             let joins_left = matches!(left, JoiningType::Left | JoiningType::Dual);
+            let prev_scalar = previous;
             let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
-                && previous.is_some_and(|c| edition.combining_class(c) == 9);
+                && prev_scalar.is_some_and(|c| edition.combining_class(c) == 9);
             previous = Some(scalar);
             if joining != JoiningType::Transparent {
                 left = joining;
@@ -251,6 +297,17 @@ pub(super) fn invisible(
             }
             if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
                 || after_virama
+            {
+                continue;
+            }
+            if scalar == '\u{200B}'
+                && se_asian_zwsp_context(
+                    edition,
+                    prev_scalar,
+                    text.get(end..).ok_or(Exhaustion::Internal)?,
+                    closed,
+                    work,
+                )? != Some(false)
             {
                 continue;
             }
@@ -299,4 +356,386 @@ pub(super) fn invisible(
         Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
         Err(MatchBreak::Exhausted(ex)) => Err(ex),
     }
+}
+
+const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
+
+fn is_ogham_letter(edition: Edition, ogam: Option<Script>, scalar: char) -> bool {
+    ogam.is_some_and(|ogam| {
+        edition
+            .letter_scripts(scalar)
+            .is_some_and(|scripts| scripts.contains(ogam))
+    })
+}
+
+fn is_cjk_context_scalar(edition: Edition, cjk_scripts: ScriptSet, scalar: char) -> bool {
+    scalar == '\u{3007}'
+        || CJK_PUNCTUATION.contains(scalar)
+        || edition
+            .letter_scripts(scalar)
+            .is_some_and(|scripts| scripts.intersects(cjk_scripts))
+}
+
+pub(super) fn nonstandard_separators(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    work: &mut WorkMeter<'_>,
+    mut emit: impl FnMut(
+        Range<usize>,
+        FindingKind,
+        &mut WorkMeter<'_>,
+    ) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
+    let ogam = edition.script_from_name("Ogam");
+    let cjk_scripts = resolve_script_set(edition, &["Hani", "Hira", "Kana", "Hang", "Bopo"]);
+    let mut prev_ogam = false;
+    let mut prev_cjk = false;
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        let end = at + scalar.len_utf8();
+        match scalar {
+            '\u{2028}' | '\u{2029}' => {
+                prev_ogam = false;
+                prev_cjk = false;
+                let classes = Classes::for_edition(edition, scalar);
+                if matches!(
+                    emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
+                    MatchControl::Decided(())
+                ) {
+                    return Ok(MatchControl::Decided(()));
+                }
+            }
+            '\u{1680}' => {
+                let has_ogam = if prev_ogam {
+                    true
+                } else {
+                    let rest = chars.as_str();
+                    if rest.is_empty() {
+                        if !closed {
+                            break;
+                        }
+                        false
+                    } else {
+                        let mut lookahead = rest.char_indices();
+                        work.next_char_index(&mut lookahead)?
+                            .is_some_and(|(_, next)| is_ogham_letter(edition, ogam, next))
+                    }
+                };
+                prev_ogam = false;
+                prev_cjk = false;
+                if !has_ogam {
+                    let classes = Classes::for_edition(edition, scalar);
+                    if matches!(
+                        emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
+                        MatchControl::Decided(())
+                    ) {
+                        return Ok(MatchControl::Decided(()));
+                    }
+                }
+            }
+            '\u{3000}' => {
+                let has_cjk = if prev_cjk {
+                    true
+                } else {
+                    let rest = chars.as_str();
+                    if rest.is_empty() {
+                        if !closed {
+                            break;
+                        }
+                        false
+                    } else {
+                        let mut lookahead = rest.char_indices();
+                        work.next_char_index(&mut lookahead)?
+                            .is_some_and(|(_, next)| {
+                                is_cjk_context_scalar(edition, cjk_scripts, next)
+                            })
+                    }
+                };
+                prev_ogam = false;
+                prev_cjk = false;
+                if !has_cjk
+                    && matches!(
+                        emit(at..end, FindingKind::IdeographicSpaceContext, work)?,
+                        MatchControl::Decided(())
+                    )
+                {
+                    return Ok(MatchControl::Decided(()));
+                }
+            }
+            _ if edition.is_mark(scalar) => {}
+            _ => {
+                prev_ogam = is_ogham_letter(edition, ogam, scalar);
+                prev_cjk = is_cjk_context_scalar(edition, cjk_scripts, scalar);
+            }
+        }
+    }
+    Ok(MatchControl::Continue)
+}
+
+const MAX_CONSECUTIVE_NFD_MARKS: usize = 6;
+
+fn visit_nfd_leaves(
+    edition: Edition,
+    scalar: char,
+    depth: u8,
+    work: &mut WorkMeter<'_>,
+    visit: &mut impl FnMut(char, &mut WorkMeter<'_>) -> Result<(), MatchBreak>,
+) -> Result<(), MatchBreak> {
+    if depth > 32 {
+        return Err(MatchBreak::Exhausted(Exhaustion::Internal));
+    }
+    work.charge_u64(1)?;
+    let values = edition
+        .decomposition_values(scalar)
+        .map_err(|_| MatchBreak::Exhausted(Exhaustion::Internal))?;
+    if let Some(values) = values {
+        for &value in values {
+            let sub = char::from_u32(value).ok_or(MatchBreak::Exhausted(Exhaustion::Internal))?;
+            visit_nfd_leaves(edition, sub, depth + 1, work, visit)?;
+        }
+        Ok(())
+    } else {
+        visit(scalar, work)
+    }
+}
+
+pub(super) fn excessive_marks(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    work: &mut WorkMeter<'_>,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
+    let mut mark_count = 0usize;
+    let mut run_start: Option<usize> = None;
+    let mut failed = false;
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        let res = visit_nfd_leaves(edition, scalar, 0, work, &mut |leaf, work| {
+            if edition.is_mark(leaf) {
+                run_start.get_or_insert(at);
+                mark_count += 1;
+                if mark_count > MAX_CONSECUTIVE_NFD_MARKS && !failed {
+                    failed = true;
+                    if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                        return Err(MatchBreak::Decided);
+                    }
+                }
+            } else {
+                if failed {
+                    let start = run_start
+                        .take()
+                        .ok_or(MatchBreak::Exhausted(Exhaustion::Internal))?;
+                    if matches!(emit(Some(start..at), work)?, MatchControl::Decided(())) {
+                        return Err(MatchBreak::Decided);
+                    }
+                }
+                mark_count = 0;
+                run_start = None;
+                failed = false;
+            }
+            Ok(())
+        });
+        match res {
+            Ok(()) => {}
+            Err(MatchBreak::Decided) => return Ok(MatchControl::Decided(())),
+            Err(MatchBreak::Exhausted(ex)) => return Err(ex),
+        }
+    }
+    if closed
+        && failed
+        && let Some(start) = run_start.take()
+        && matches!(
+            emit(Some(start..text.len()), work)?,
+            MatchControl::Decided(())
+        )
+    {
+        return Ok(MatchControl::Decided(()));
+    }
+    Ok(MatchControl::Continue)
+}
+
+#[derive(Clone, Copy)]
+enum MarkAttachState {
+    Detached,
+    Attached,
+    KeycapBase { is_digit: bool },
+    KeycapAfterVs { allow_enclosing: bool },
+    EmojiVariationBase,
+}
+
+pub(super) fn detached_marks(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    work: &mut WorkMeter<'_>,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
+    let mut state = MarkAttachState::Detached;
+    let mut bad_start: Option<usize> = None;
+    let mut failed = false;
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        if edition.is_mark(scalar) {
+            match state {
+                MarkAttachState::Attached => {}
+                MarkAttachState::KeycapBase { is_digit } => match scalar {
+                    '\u{20E3}' => {
+                        state = MarkAttachState::Detached;
+                    }
+                    '\u{FE0F}' => {
+                        state = MarkAttachState::KeycapAfterVs {
+                            allow_enclosing: true,
+                        };
+                    }
+                    '\u{FE0E}' => {
+                        state = MarkAttachState::KeycapAfterVs {
+                            allow_enclosing: false,
+                        };
+                    }
+                    _ if is_digit => {
+                        state = MarkAttachState::Attached;
+                    }
+                    _ => {
+                        bad_start.get_or_insert(at);
+                        if !failed {
+                            failed = true;
+                            if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                                return Ok(MatchControl::Decided(()));
+                            }
+                        }
+                        state = MarkAttachState::Detached;
+                    }
+                },
+                MarkAttachState::KeycapAfterVs { allow_enclosing } => {
+                    if allow_enclosing && scalar == '\u{20E3}' {
+                        state = MarkAttachState::Detached;
+                    } else {
+                        bad_start.get_or_insert(at);
+                        if !failed {
+                            failed = true;
+                            if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                                return Ok(MatchControl::Decided(()));
+                            }
+                        }
+                        state = MarkAttachState::Detached;
+                    }
+                }
+                MarkAttachState::EmojiVariationBase => {
+                    if matches!(scalar, '\u{FE0E}' | '\u{FE0F}') {
+                        state = MarkAttachState::Detached;
+                    } else {
+                        bad_start.get_or_insert(at);
+                        if !failed {
+                            failed = true;
+                            if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                                return Ok(MatchControl::Decided(()));
+                            }
+                        }
+                        state = MarkAttachState::Detached;
+                    }
+                }
+                MarkAttachState::Detached => {
+                    bad_start.get_or_insert(at);
+                    if !failed {
+                        failed = true;
+                        if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                            return Ok(MatchControl::Decided(()));
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+
+        if failed {
+            let start = bad_start.take().ok_or(Exhaustion::Internal)?;
+            if matches!(emit(Some(start..at), work)?, MatchControl::Decided(())) {
+                return Ok(MatchControl::Decided(()));
+            }
+            failed = false;
+        }
+
+        state = match scalar {
+            '0'..='9' => MarkAttachState::KeycapBase { is_digit: true },
+            '#' | '*' => MarkAttachState::KeycapBase { is_digit: false },
+            '\u{203C}' | '\u{2049}' | '\u{3030}' | '\u{303D}' => {
+                MarkAttachState::EmojiVariationBase
+            }
+            _ => {
+                let classes = Classes::for_edition(edition, scalar);
+                let cat = edition.major_category(scalar);
+                if cat == MajorCategory::Punctuation
+                    && edition.has_emoji_data()
+                    && edition.text_presentation_base(scalar)
+                {
+                    MarkAttachState::EmojiVariationBase
+                } else if !classes.contains(Class::WhiteSpace)
+                    && !classes.contains(Class::DefaultIgnorable)
+                    && matches!(
+                        cat,
+                        MajorCategory::Letter | MajorCategory::Number | MajorCategory::Symbol
+                    )
+                {
+                    MarkAttachState::Attached
+                } else {
+                    MarkAttachState::Detached
+                }
+            }
+        };
+    }
+
+    if closed
+        && failed
+        && let Some(start) = bad_start.take()
+        && matches!(
+            emit(Some(start..text.len()), work)?,
+            MatchControl::Decided(())
+        )
+    {
+        return Ok(MatchControl::Decided(()));
+    }
+    Ok(MatchControl::Continue)
+}
+
+fn is_blank_scalar(edition: Edition, scalar: char) -> bool {
+    Classes::for_edition(edition, scalar).contains(Class::WhiteSpace)
+        || matches!(
+            scalar,
+            '\u{2800}'
+                | '\u{3164}'
+                | '\u{115F}'
+                | '\u{1160}'
+                | '\u{FFA0}'
+                | '\u{180E}'
+                | '\u{034F}'
+                | '\u{200B}'
+                | '\u{200C}'
+                | '\u{200D}'
+                | '\u{2060}'
+                | '\u{FEFF}'
+        )
+}
+
+pub(super) fn blank(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    work: &mut WorkMeter<'_>,
+    mut emit: impl FnMut(Range<usize>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
+    if text.is_empty() {
+        return Ok(MatchControl::Continue);
+    }
+    let mut chars = text.char_indices();
+    while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
+        if !is_blank_scalar(edition, scalar) {
+            return Ok(MatchControl::Continue);
+        }
+    }
+    if closed {
+        return emit(0..text.len(), work);
+    }
+    Ok(MatchControl::Continue)
 }

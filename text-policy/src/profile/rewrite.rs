@@ -6,7 +6,7 @@ use std::{
 use bounded_unicode::{Edition, grapheme};
 
 use crate::accounting::{Accounting, WorkMeter, require_output_bytes};
-use crate::{EditBlock, EditPass, Exhaustion, Offset, RepairConflictCause, RuleId, scan};
+use crate::{EditBlock, EditPass, Exhaustion, Offset, RepairConflictCause, RuleId, checks, scan};
 
 pub(crate) struct ConflictSources {
     pub(crate) vec: Vec<Range<Offset>>,
@@ -277,13 +277,26 @@ fn run_rewrite(
             }
         }
         RuleId::PASTE_DEBRIS_V1 | RuleId::SPACE_VARIANTS_V1 | RuleId::HYPHEN_VARIANTS_V1 => {
+            let mut prev = None;
             let mut chars = input.char_indices();
             while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
+                let previous = prev;
+                prev = Some(scalar);
                 let replacement = match (rule, scalar) {
-                    (
-                        RuleId::PASTE_DEBRIS_V1,
-                        '\u{00AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}',
-                    ) => "",
+                    (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
+                    (RuleId::PASTE_DEBRIS_V1, '\u{200B}') => {
+                        if checks::se_asian_zwsp_context(
+                            edition,
+                            previous,
+                            chars.as_str(),
+                            true,
+                            &mut acct.work,
+                        )? == Some(true)
+                        {
+                            continue;
+                        }
+                        ""
+                    }
                     (
                         RuleId::SPACE_VARIANTS_V1,
                         '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}',

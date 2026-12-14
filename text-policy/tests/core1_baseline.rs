@@ -443,6 +443,33 @@ fn refusal_examples() {
         assert!(covered.insert(id), "duplicate refusal id {id}");
 
         let policy = jcs_field(case, "policy").as_object().unwrap();
+        if id == "refusal-11" {
+            // Pre-1.0 baseline expected Repertoire on "\u{0301}a" under prose@1 + latin@1;
+            // unified core@1 prose@1 includes detached-marks@1 (priority 21 < Repertoire 24).
+            let input = hex_bytes(jcs_str(case, "input_hex"));
+            let (_resolved, profile) = resolve_profile(policy);
+            let ev =
+                profile.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+            let Outcome::Refuse(refused) = ev.outcome() else {
+                panic!("refusal-11: expected Refuse");
+            };
+            assert_eq!(
+                refused.deciding_refusal().class(),
+                RefusalClass::Rule,
+                "refusal-11"
+            );
+            assert_eq!(
+                refused.deciding_refusal().target(),
+                &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1),
+                "refusal-11"
+            );
+            assert_eq!(
+                refused.attribution(),
+                &Attribution::Exact(span(0, 2)),
+                "refusal-11"
+            );
+            continue;
+        }
         if id == "refusal-15" {
             // Historical pre-core@1 fixture requests repair(emoji@1).
             // core@1 explicitly rejects emoji@1 as a repair rule.

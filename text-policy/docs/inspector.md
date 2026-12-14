@@ -1,6 +1,6 @@
 # Inspect a text file
 
-Run `text-inspect --detail copied.txt` to see unusual characters and the original source order in printable ASCII. Use `--field prose@1 --allow latin@1` to check a multiline field, or `--policy policy.json` to load a schema-1 policy document. Use `compare` to see whether two files have the same bytes.
+Run `text-inspect --detail copied.txt` to see unusual characters and the original source order in printable ASCII. Use `--field prose@1 --unrestricted` (or `--field prose@1 --allow latin@1` for pack-restricted checking) to check a multiline field, `--field label@1 --unrestricted` for a display name, or `--policy policy.json` to load a schema-1 policy document. Use `compare` to see whether two files have the same bytes.
 
 From the repository root with Rust 1.95 and a system linker, run the following command with the path to your copy in place of `copied.txt`.
 
@@ -29,8 +29,10 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `FILE` | UTF-8 validity, counts, and scalar observations |
 | `measure FILE` | Strict UTF-8 validity and the four counts without diagnostic recovery |
 | `--policy POLICY_FILE FILE` | Evaluate against a canonical or compact schema-1 policy JSON document |
-| `--field prose@1 --allow latin@1 FILE` | Check multiline prose and report coalesced paste repairs |
-| `--field label@1 --allow latin@1 FILE` | Check a single-line title or label |
+| `--field prose@1 --unrestricted FILE` | Check unrestricted multiline prose |
+| `--field label@1 --unrestricted FILE` | Check an unrestricted display name or single-line label |
+| `--field prose@1 --allow latin@1 FILE` | Check multiline prose restricted to `latin@1` and report coalesced paste repairs |
+| `--field label@1 --allow latin@1 FILE` | Check a single-line title or label restricted to `latin@1` |
 | `--allow latin@1 FILE` | Check the Latin repertoire on its own |
 | `--field prose@1 --allow cjk-limited@1 --allow latin@1 FILE` | Check prose that uses CJK and Latin. Repeat `--allow` for additional packs. |
 | `--reject tag-payloads@1 FILE` | Refuse an unexplained Unicode tag payload |
@@ -39,7 +41,7 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `target code-bidi FILE` | Refusal for literal controls that affect text direction. ASCII escape spellings pass. |
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
 
-Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs (when `--field` is omitted, omitted `--allow` selects an unrestricted repertoire). Field profiles require at least one pack selection and allow length limits. `--policy FILE` cannot be combined with `--field`, `--allow`, `--reject`, `--repair`, or `--limit`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
+Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs (when `--field` is omitted, omitted `--allow` selects an unrestricted repertoire). Field profiles (`prose@1`, `label@1`) accept either `--allow PACK` or `--unrestricted` (not both, and `--unrestricted` requires `--field`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
 
 ## Exit codes
 

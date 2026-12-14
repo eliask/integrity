@@ -109,10 +109,7 @@ fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
     assert_eq!(finding.field("kind").text(), "ideographic_space_context");
 
     for (args, reason) in [
-        (
-            &["--field", "label@1"][..],
-            "select at least one repertoire pack",
-        ),
+        (&["--field", "label@1"][..], "missing repertoire selection"),
         (&["--allow", "latin"][..], "invalid value"),
         (
             &["--field", "label@1", "--repair", "non-nfc@1"][..],
@@ -1106,4 +1103,152 @@ fn unsafe_path_names_are_escaped_in_errors() {
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
     assert!(stderr.contains(r"\u{001B}"));
     assert!(!stderr.contains('\x1B'));
+}
+
+#[test]
+fn cli_supports_unrestricted_fields_and_flag_validation() {
+    // --field label@1 --unrestricted passes multilingual display names and refuses violations.
+    for input in [
+        "𠮷田",
+        "Kalāʻau",
+        "สวัสดี\u{200B}ครับ",
+        "#\u{FE0F}\u{20E3}",
+        "𠮷\u{3000}田",
+    ] {
+        let output = pipe(
+            &["--field", "label@1", "--unrestricted", "--json"],
+            input.as_bytes(),
+        );
+        assert_eq!(output.status.code(), Some(0), "label@1 on {input:?}");
+        let report = Json::parse(&output.stdout);
+        assert_eq!(report.field("operation").text(), "label@1");
+        assert_eq!(report.field("outcome").text(), "pass");
+        let policy = report.field("policy");
+        assert_eq!(policy.field("field").text(), "label@1");
+        assert_eq!(
+            policy.field("repertoire").field("mode").text(),
+            "unrestricted"
+        );
+    }
+
+    for (input, expected_rule) in [
+        ("p\u{0430}ypal", "mixed-script-words@1"),
+        ("\u{2800}", "blank@1"),
+        ("a\tb", "controls-except-lf@1"),
+        ("!\u{0301}", "detached-marks@1"),
+        ("a\u{3000}b", "nonstandard-separators@1"),
+    ] {
+        let output = pipe(
+            &["--field", "label@1", "--unrestricted", "--json"],
+            input.as_bytes(),
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "label@1 refusal on {input:?}"
+        );
+        let report = Json::parse(&output.stdout);
+        assert_eq!(report.field("outcome").text(), "refuse");
+        assert_eq!(
+            report
+                .field("deciding_refusal")
+                .field("target")
+                .field("id")
+                .text(),
+            expected_rule
+        );
+    }
+
+    // --field prose@1 --unrestricted passes multiline prose and refuses "a \u{0301} \n".
+    let prose_pass = pipe(
+        &["--field", "prose@1", "--unrestricted", "--detail", "--json"],
+        "𠮷田\nKalāʻau\nสวัสดี\u{200B}ครับ".as_bytes(),
+    );
+    assert_eq!(prose_pass.status.code(), Some(0));
+    let report = Json::parse(&prose_pass.stdout);
+    assert_eq!(report.field("operation").text(), "prose@1");
+    assert_eq!(report.field("outcome").text(), "pass");
+    assert_eq!(report.field("policy").field("field").text(), "prose@1");
+    assert_eq!(
+        report
+            .field("policy")
+            .field("repertoire")
+            .field("mode")
+            .text(),
+        "unrestricted"
+    );
+
+    let prose_refuse = pipe(
+        &["--field", "prose@1", "--unrestricted", "--json"],
+        "a \u{0301} \n".as_bytes(),
+    );
+    assert_eq!(prose_refuse.status.code(), Some(1));
+    let report = Json::parse(&prose_refuse.stdout);
+    assert_eq!(
+        report
+            .field("deciding_refusal")
+            .field("target")
+            .field("id")
+            .text(),
+        "detached-marks@1"
+    );
+
+    // --field prose@1 --allow latin@1 accepts Hawaiian ʻokina and reports latin@1.
+    let latin_v1 = pipe(
+        &["--field", "prose@1", "--allow", "latin@1", "--json"],
+        "Kalāʻau\r\n".as_bytes(),
+    );
+    assert_eq!(latin_v1.status.code(), Some(0));
+    let report = Json::parse(&latin_v1.stdout);
+    assert_eq!(report.field("operation").text(), "prose@1");
+    assert_eq!(report.field("outcome").text(), "pass");
+    assert_eq!(report.field("policy").field("field").text(), "prose@1");
+    assert_eq!(
+        report
+            .field("policy")
+            .field("repertoire")
+            .field("mode")
+            .text(),
+        "packs"
+    );
+    let packs = report
+        .field("policy")
+        .field("repertoire")
+        .field("packs")
+        .list();
+    assert!(packs.iter().map(Json::text).eq(["latin@1"]));
+
+    // Invalid flag combinations fail with exit status 2.
+    let policy_path = temp_file("policy-unrestricted-conflict.json");
+    std::fs::write(
+        &policy_path,
+        r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"}}"#,
+    )
+    .unwrap();
+    let policy_str = policy_path.to_str().unwrap();
+
+    for (args, expected_err) in [
+        (
+            &["--field", "label@1", "--unrestricted", "--allow", "latin@1"][..],
+            "--unrestricted cannot be combined with --allow",
+        ),
+        (&["--unrestricted"][..], "--unrestricted requires --field"),
+        (
+            &["--unrestricted", "--reject", "controls@1"][..],
+            "--unrestricted requires --field",
+        ),
+        (
+            &["--policy", policy_str, "--unrestricted"][..],
+            "--policy cannot be combined",
+        ),
+    ] {
+        let output = pipe(args, b"");
+        assert_eq!(output.status.code(), Some(2), "args {args:?}");
+        let stderr = std::str::from_utf8(&output.stderr).unwrap();
+        assert!(
+            stderr.contains(expected_err),
+            "expected `{expected_err}` in stderr `{stderr}` for args {args:?}"
+        );
+    }
+    let _ = std::fs::remove_file(policy_path);
 }

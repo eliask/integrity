@@ -97,14 +97,14 @@ fn derived_builders_match_spec_vectors() {
         ResolvedPolicy::field_definition_rules(FieldId::PROSE_V1)
     );
 
-    // 3. Set repertoire to unrestricted -> drops field to None, keeps rules and max 100.
+    // 3. Set repertoire to unrestricted -> retains prose@1, keeps rules and max 100.
     let unrestricted = base
         .clone()
         .into_builder()
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    assert_eq!(unrestricted.field_id(), None);
+    assert_eq!(unrestricted.field_id(), Some(FieldId::PROSE_V1));
     assert_eq!(unrestricted.repertoire(), &Repertoire::unrestricted());
     assert_eq!(
         unrestricted.limits().graphemes,
@@ -298,18 +298,18 @@ fn custom_builder_never_infers_field_id_and_dropped_field_stays_none() {
 }
 
 #[test]
-fn incompatible_policy_on_direct_field_construction_with_unrestricted() {
-    for &field in FieldId::ALL {
-        assert_eq!(
-            ResolvedPolicy::field(
-                Edition::LATEST,
-                field,
-                Repertoire::unrestricted(),
-                Limits::empty(),
-                IngressConfig::default(),
-            ),
-            Err(BuildError::IncompatiblePolicy)
-        );
+fn direct_field_construction_accepts_both_packs_and_unrestricted() {
+    for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+        let resolved = ResolvedPolicy::field(
+            Edition::LATEST,
+            field,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(resolved.field_id(), Some(field));
+        assert!(resolved.repertoire().is_unrestricted());
         assert_eq!(
             Profile::from_field(
                 field,
@@ -317,15 +317,18 @@ fn incompatible_policy_on_direct_field_construction_with_unrestricted() {
                 Limits::empty(),
                 IngressConfig::default(),
             )
-            .unwrap_err(),
-            BuildError::IncompatiblePolicy
+            .unwrap()
+            .field_id(),
+            Some(field)
         );
         assert_eq!(
             PolicyBuilder::new()
                 .field(field)
                 .repertoire(Repertoire::unrestricted())
-                .build(),
-            Err(BuildError::IncompatiblePolicy)
+                .build()
+                .unwrap()
+                .field_id(),
+            Some(field)
         );
     }
 
@@ -624,7 +627,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         IngressConfig::strict_text(),
     )
     .unwrap();
-    let expected_prose_digest = "28f1839c037f825c52f0324dbbdfed7e311e5e655388f8c8e96bfc30259a4b38";
+    let expected_prose_digest = "9484364a56ae7edc0bf2d1672eb1493b2fb7640aa3963be9cceaf020959385d0";
 
     for profile in [&prose_from_spec, &prose_from_doc, &prose_from_field] {
         assert_eq!(profile.edition(), Edition::U18_0_2026);
@@ -683,7 +686,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         IngressConfig::default(),
     )
     .unwrap();
-    let expected_label_digest = "82e2902226364eea48035394a318dc52202496181936f7ec7319327ee024fd58";
+    let expected_label_digest = "fc5ce7817e6bea769b9fcddeebab55334e7b57b9f75173e8a5e19119321c5cef";
 
     assert_eq!(
         label_from_doc.policy_digest_hex().as_deref(),
@@ -818,7 +821,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(derived_profile.field_id(), None);
+    assert_eq!(derived_profile.field_id(), Some(FieldId::PROSE_V1));
     let derived_resolved = derived_profile.resolved_policy();
     assert_eq!(derived_resolved.ingress(), strip_ingress);
     assert_eq!(derived_resolved.limits().graphemes.min, Some(2));
@@ -1624,4 +1627,62 @@ fn policy_builder_compile_matches_build_and_exposes_resolved_policy() {
             .unwrap_err(),
         BuildError::NoRepair(RuleId::EMOJI_V1)
     );
+}
+
+#[test]
+fn fields_retain_identity_across_packs_and_unrestricted_derived_builders() {
+    let latin = Repertoire::packs(PackId::LATIN_V1.into());
+    for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+        let mut limits = Limits::empty();
+        limits.graphemes.min = Some(1);
+        limits.graphemes.max = Some(80);
+        let from_packs = ResolvedPolicy::field(
+            Edition::U18_0_2026,
+            field,
+            latin.clone(),
+            limits,
+            IngressConfig::strip_encoded_signature(),
+        )
+        .unwrap();
+        assert_eq!(from_packs.field_id(), Some(field));
+
+        let switched_unrestricted = from_packs
+            .clone()
+            .into_builder()
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
+        assert_eq!(switched_unrestricted.field_id(), Some(field));
+        assert!(switched_unrestricted.repertoire().is_unrestricted());
+        assert_eq!(switched_unrestricted.limits(), &limits);
+        assert_eq!(
+            switched_unrestricted.ingress(),
+            IngressConfig::strip_encoded_signature()
+        );
+
+        let net_zero = switched_unrestricted
+            .clone()
+            .into_builder()
+            .without(RuleId::PASTE_DEBRIS_V1)
+            .repair(RuleId::PASTE_DEBRIS_V1)
+            .repertoire(latin.clone())
+            .build()
+            .unwrap();
+        assert_eq!(net_zero, from_packs);
+        assert_eq!(net_zero.field_id(), Some(field));
+
+        let dropped_rule = switched_unrestricted
+            .clone()
+            .into_builder()
+            .without(RuleId::DETACHED_MARKS_V1)
+            .build()
+            .unwrap();
+        assert_eq!(dropped_rule.field_id(), None);
+
+        let profile = Profile::from_resolved_policy(switched_unrestricted.clone()).unwrap();
+        assert_eq!(profile.field_id(), Some(field));
+        assert_eq!(profile.resolved_policy(), &switched_unrestricted);
+        let reparsed = ResolvedPolicy::from_json_str(&profile.effective_policy().unwrap()).unwrap();
+        assert_eq!(reparsed, switched_unrestricted);
+    }
 }

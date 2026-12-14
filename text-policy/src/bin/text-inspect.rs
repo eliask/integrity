@@ -37,7 +37,7 @@ Usage:
   text-inspect [FILE|-]
   text-inspect measure [FILE|-]
   text-inspect --policy POLICY_FILE [FILE|-]
-  text-inspect --field ID --allow PACK [--limit UNIT=MAX] [FILE|-]
+  text-inspect --field ID (--allow PACK... | --unrestricted) [--limit UNIT=MAX] [FILE|-]
   text-inspect [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=MAX] [FILE|-]
   text-inspect compare BEFORE AFTER
   text-inspect target code-bidi FILE
@@ -51,7 +51,9 @@ Budgets: --input-bytes 131072 (intake to EOF or cap), --work 8388608 (processing
          --findings 100, --output-bytes 2097152.
 Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
 --policy FILE loads a canonical or compact schema-1 JSON policy document.
---field ID selects a catalogue field profile and requires at least one --allow PACK.
+--field ID selects a catalogue field profile (prose@1 or label@1,
+           accepting --allow PACK or --unrestricted).
+--unrestricted selects an unrestricted repertoire for --field prose@1 or --field label@1.
 Packs: latin@1, greek-limited@1, cyrillic-limited@1, cjk-limited@1.
 Repeat --allow to select a union of writing-system packs (defaults to unrestricted when no --field is given).
 Repairs run in fixed core@1 order: cr@1, paste-debris@1, space-variants@1, hyphen-variants@1,
@@ -117,6 +119,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let mut policy_file: Option<OsString> = None;
     let mut field: Option<OsString> = None;
     let mut packs: Option<PackSet> = None;
+    let mut unrestricted = false;
     let mut limits = Vec::new();
     let mut positional = false;
     let mut words = Vec::new();
@@ -130,6 +133,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             Some("--json") => options.json = true,
             Some("--detail") => options.detail = true,
             Some("--write") => options.write = true,
+            Some("--unrestricted") => unrestricted = true,
             Some("--policy") => {
                 if policy_file.is_some() {
                     return Err("select one policy file".into());
@@ -213,9 +217,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         return Err("--write requires stdout for the result bytes".into());
     }
     if let Some(policy_path) = policy_file {
-        if custom_rules || field.is_some() || packs.is_some() || !limits.is_empty() {
+        if custom_rules || field.is_some() || packs.is_some() || unrestricted || !limits.is_empty()
+        {
             return Err(
-                "--policy cannot be combined with --field, --allow, --reject, --repair, or --limit"
+                "--policy cannot be combined with --field, --allow, --unrestricted, --reject, --repair, or --limit"
                     .into(),
             );
         }
@@ -241,28 +246,40 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         };
         return Ok(options);
     }
-    if custom_rules || field.is_some() || packs.is_some() || !limits.is_empty() {
+    if custom_rules || field.is_some() || packs.is_some() || unrestricted || !limits.is_empty() {
         let path = match words.as_slice() {
             [] => "-".into(),
             [(path, _)] => path.clone(),
             _ => return Err("a profile takes one input path".into()),
         };
+        if unrestricted && packs.is_some() {
+            return Err("--unrestricted cannot be combined with --allow".into());
+        }
         let resolved = if let Some(field) = field {
             if custom_rules {
-                return Err("--field accepts only --allow and --limit profile options".into());
+                return Err(
+                    "--field accepts only --allow, --unrestricted, and --limit profile options"
+                        .into(),
+                );
             }
             let invalid = || format!("invalid value {} for \"--field\"", quote(&field));
             let id = field.to_str().ok_or_else(invalid)?;
             let field_id = id.parse::<FieldId>().map_err(|_| invalid())?;
-            let packs = packs.ok_or_else(|| BuildError::EmptyPacks.to_string())?;
-            let mut builder = PolicyBuilder::new()
-                .field(field_id)
-                .repertoire(Repertoire::packs(packs));
+            let repertoire = if unrestricted {
+                Repertoire::unrestricted()
+            } else {
+                let missing = || BuildError::MissingRepertoire.to_string();
+                Repertoire::packs(packs.ok_or_else(missing)?)
+            };
+            let mut builder = PolicyBuilder::new().field(field_id).repertoire(repertoire);
             for (unit, max) in limits {
                 builder = builder.max_limit(unit, max);
             }
             builder.build().map_err(|error| error.to_string())?
         } else {
+            if unrestricted {
+                return Err("--unrestricted requires --field prose@1 or --field label@1".into());
+            }
             let repertoire = match packs {
                 Some(packs) => Repertoire::packs(packs),
                 None => Repertoire::unrestricted(),

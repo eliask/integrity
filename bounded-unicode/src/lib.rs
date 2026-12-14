@@ -214,9 +214,11 @@ pub(crate) struct EditionBackend {
     pub emoji_version: &'static str,
     pub cldr_version: &'static str,
     pub scalar_classes: &'static [(u32, u32, u16)],
+    pub major_category: &'static [(u32, u32, MajorCategory)],
     pub marks: &'static [(u32, u32, bool)],
     pub script_names: &'static [(&'static str, Script)],
     pub letter_scripts: &'static [(u32, u32, Option<ScriptSet>)],
+    pub mark_scripts: &'static [(u32, u32, Option<ScriptSet>)],
     pub joining_type: &'static [(u32, u32, JoiningType)],
     pub flag_ids: &'static [&'static str],
     pub grapheme_break: &'static [(u32, u32, u8)],
@@ -248,9 +250,11 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     emoji_version: "18.0",
     cldr_version: "49",
     scalar_classes: generated_properties::SCALAR_CLASSES,
+    major_category: generated_properties::MAJOR_CATEGORY,
     marks: generated_properties::MARKS,
     script_names: generated_properties::SCRIPT_NAMES,
     letter_scripts: generated_properties::LETTER_SCRIPTS,
+    mark_scripts: generated_properties::MARK_SCRIPTS,
     joining_type: generated_properties::JOINING_TYPE,
     flag_ids: generated_properties::FLAG_IDS,
     grapheme_break: generated_properties::GRAPHEME_BREAK,
@@ -374,6 +378,11 @@ impl Edition {
         ScalarClasses(range_value(self.backend.scalar_classes, scalar))
     }
 
+    /// Major `General_Category` group of `scalar` under this edition.
+    pub fn major_category(&self, scalar: char) -> MajorCategory {
+        range_value(self.backend.major_category, scalar)
+    }
+
     /// Whether `scalar` is a combining mark (`Mn`, `Mc` or `Me`) under this edition.
     pub fn is_mark(&self, scalar: char) -> bool {
         range_value(self.backend.marks, scalar)
@@ -415,6 +424,11 @@ impl Edition {
     /// Effective scripts for a letter, excluding Common and Inherited, under this edition.
     pub fn letter_scripts(&self, scalar: char) -> Option<ScriptSet> {
         range_value(self.backend.letter_scripts, scalar)
+    }
+
+    /// Effective scripts for a combining mark, excluding Common and Inherited, under this edition.
+    pub fn mark_scripts(&self, scalar: char) -> Option<ScriptSet> {
+        range_value(self.backend.mark_scripts, scalar)
     }
 
     /// Joining type of `scalar` under this edition.
@@ -612,6 +626,20 @@ impl Meter for WorkBudget {
     }
 }
 
+/// Major Unicode `General_Category` group of a scalar value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MajorCategory {
+    Letter,
+    Mark,
+    Number,
+    Punctuation,
+    Symbol,
+    Separator,
+    #[default]
+    Other,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum JoiningType {
@@ -718,6 +746,8 @@ mod tests {
 
     static TEST_SCALAR_CLASSES: &[(u32, u32, u16)] =
         &[(0x41, 0x41, generated_properties::CLASS_WHITE_SPACE)];
+    static TEST_MAJOR_CATEGORY: &[(u32, u32, MajorCategory)] =
+        &[(0x41, 0x41, MajorCategory::Symbol)];
     static TEST_MARKS: &[(u32, u32, bool)] = &[(0x5A, 0x5A, true)];
     static TEST_SCRIPT_NAMES: &[(&str, Script)] = &[
         ("TestA", Script::from_bit(4)),
@@ -727,6 +757,8 @@ mod tests {
         (0x31, 0x31, Some(ScriptSet::from_raw([0x20, 0, 0]))),
         (0x41, 0x41, Some(ScriptSet::from_raw([0x10, 0, 0]))),
     ];
+    static TEST_MARK_SCRIPTS: &[(u32, u32, Option<ScriptSet>)] =
+        &[(0x5A, 0x5A, Some(ScriptSet::from_raw([0x10, 0, 0])))];
     static TEST_JOINING_TYPE: &[(u32, u32, JoiningType)] = &[(0x41, 0x41, JoiningType::Dual)];
     static TEST_FLAG_IDS: &[&str] = &["zz01", "zz99"];
 
@@ -794,9 +826,11 @@ mod tests {
         emoji_version: "99.0",
         cldr_version: "99",
         scalar_classes: TEST_SCALAR_CLASSES,
+        major_category: TEST_MAJOR_CATEGORY,
         marks: TEST_MARKS,
         script_names: TEST_SCRIPT_NAMES,
         letter_scripts: TEST_LETTER_SCRIPTS,
+        mark_scripts: TEST_MARK_SCRIPTS,
         joining_type: TEST_JOINING_TYPE,
         flag_ids: TEST_FLAG_IDS,
         grapheme_break: TEST_GRAPHEME_BREAK,
@@ -902,6 +936,45 @@ mod tests {
             Some(ScriptSet::singleton(test_b))
         );
         assert_eq!(TEST_EDITION.letter_scripts('a'), None);
+        assert_eq!(
+            TEST_EDITION.mark_scripts('Z'),
+            Some(ScriptSet::singleton(test_a))
+        );
+        assert_eq!(TEST_EDITION.mark_scripts('\u{0E35}'), None);
+        let thai = Edition::U18_0_2026.script_from_name("Thai").unwrap();
+        assert_eq!(
+            Edition::U18_0_2026.mark_scripts('\u{0E35}'),
+            Some(ScriptSet::singleton(thai))
+        );
+        assert_eq!(TEST_EDITION.major_category('A'), MajorCategory::Symbol);
+        assert_eq!(
+            Edition::U18_0_2026.major_category('A'),
+            MajorCategory::Letter
+        );
+        assert_eq!(
+            Edition::U18_0_2026.major_category('\u{0301}'),
+            MajorCategory::Mark
+        );
+        assert_eq!(
+            Edition::U18_0_2026.major_category('1'),
+            MajorCategory::Number
+        );
+        assert_eq!(
+            Edition::U18_0_2026.major_category('#'),
+            MajorCategory::Punctuation
+        );
+        assert_eq!(
+            Edition::U18_0_2026.major_category('='),
+            MajorCategory::Symbol
+        );
+        assert_eq!(
+            Edition::U18_0_2026.major_category(' '),
+            MajorCategory::Separator
+        );
+        assert_eq!(
+            Edition::U18_0_2026.major_category('\n'),
+            MajorCategory::Other
+        );
         assert_ne!(
             Edition::U18_0_2026.letter_scripts('A'),
             TEST_EDITION.letter_scripts('A')

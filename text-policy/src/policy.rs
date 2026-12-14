@@ -380,13 +380,16 @@ impl FromIterator<RuleId> for RuleIdSet {
 
 const PROSE_V1_RULES: &[RuleEntry] = &[
     RuleEntry::new(RuleId::BIDI_CONTROLS_V1, RuleAction::Reject),
-    RuleEntry::new(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, RuleAction::Reject),
+    RuleEntry::new(RuleId::CONTROLS_EXCEPT_LF_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::CR_V1, RuleAction::Repair),
+    RuleEntry::new(RuleId::DETACHED_MARKS_V1, RuleAction::Reject),
+    RuleEntry::new(RuleId::EXCESSIVE_MARKS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::HYPHEN_VARIANTS_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::INVISIBLES_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::LINE_END_WHITESPACE_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::MIXED_SCRIPT_WORDS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::NON_NFC_V1, RuleAction::Repair),
+    RuleEntry::new(RuleId::NONSTANDARD_SEPARATORS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::PASTE_DEBRIS_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::PRIVATE_USE_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::SPACE_VARIANTS_V1, RuleAction::Repair),
@@ -397,13 +400,17 @@ const PROSE_V1_RULES: &[RuleEntry] = &[
 
 const LABEL_V1_RULES: &[RuleEntry] = &[
     RuleEntry::new(RuleId::BIDI_CONTROLS_V1, RuleAction::Reject),
-    RuleEntry::new(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, RuleAction::Reject),
+    RuleEntry::new(RuleId::BLANK_V1, RuleAction::Reject),
+    RuleEntry::new(RuleId::CONTROLS_EXCEPT_LF_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::CR_V1, RuleAction::Repair),
+    RuleEntry::new(RuleId::DETACHED_MARKS_V1, RuleAction::Reject),
+    RuleEntry::new(RuleId::EXCESSIVE_MARKS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::HYPHEN_VARIANTS_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::INVISIBLES_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::LINE_BREAKS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::MIXED_SCRIPT_WORDS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::NON_NFC_V1, RuleAction::Repair),
+    RuleEntry::new(RuleId::NONSTANDARD_SEPARATORS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::OUTER_WHITESPACE_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::PASTE_DEBRIS_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::PRIVATE_USE_V1, RuleAction::Reject),
@@ -465,12 +472,12 @@ pub(crate) const fn check_rule_feature_for_edition(
 
 pub(crate) const fn field_accepts_parameters(
     field: FieldId,
-    repertoire: &Repertoire,
+    _repertoire: &Repertoire,
     _limits: &Limits,
     _ingress: &IngressConfig,
 ) -> bool {
     match field {
-        FieldId::PROSE_V1 | FieldId::LABEL_V1 => !repertoire.is_unrestricted(),
+        FieldId::PROSE_V1 | FieldId::LABEL_V1 => true,
     }
 }
 

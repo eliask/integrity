@@ -119,8 +119,9 @@ def rule_entries(reject, repair):
 def policy_examples(edition_sha256):
     field_rejects = [
         "tag-payloads@1", "bidi-controls@1", "invisibles@1",
-        "controls-except-tab-lf@1", "styled-alphanumerics@1", "private-use@1",
-        "unassigned@1", "mixed-script-words@1",
+        "controls-except-lf@1", "nonstandard-separators@1",
+        "styled-alphanumerics@1", "private-use@1", "unassigned@1",
+        "excessive-marks@1", "detached-marks@1", "mixed-script-words@1",
     ]
     paste_repairs = ["cr@1", "paste-debris@1", "space-variants@1", "hyphen-variants@1"]
     for field in ("prose@1", "label@1", None):
@@ -137,7 +138,11 @@ def policy_examples(edition_sha256):
                 limits={"graphemes": {"max": 80}},
             )
             reject = [
-                *field_rejects[:-1], "line-breaks@1", "repeated-spaces@1", field_rejects[-1],
+                *field_rejects[:-1],
+                "line-breaks@1",
+                "repeated-spaces@1",
+                "blank@1",
+                field_rejects[-1],
             ]
             repair = [*paste_repairs, "outer-whitespace@1", "non-nfc@1"]
         else:
@@ -148,6 +153,9 @@ def policy_examples(edition_sha256):
         if compact is None:
             repertoire = {"mode": "unrestricted"}
             limits = {"bytes": {"max": 96}, "graphemes": {"min": 1}}
+        elif compact["repertoire"]["mode"] == "unrestricted":
+            repertoire = {"mode": "unrestricted"}
+            limits = compact.get("limits", {})
         else:
             repertoire = {"mode": "packs", "packs": sorted(set(compact["repertoire"]["packs"]))}
             limits = compact.get("limits", {})
@@ -185,7 +193,7 @@ def derived_builder_examples(prose):
     cases = (
         ("greek-packs", [greek], greek),
         ("greek-packs-max-80", [greek, max_80], {**greek, **max_80}),
-        ("unrestricted", [unrestricted], {**unrestricted, "field": None}),
+        ("unrestricted", [unrestricted], unrestricted),
     )
     for name, assignments, resolved in cases:
         expanded = {**prose["expanded"], "limits": base["limits"], **resolved}

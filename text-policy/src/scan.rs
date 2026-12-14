@@ -46,6 +46,7 @@ pub(super) fn run_rule(
         RuleId::BIDI_CONTROLS_V1
         | RuleId::CONTROLS_V1
         | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
+        | RuleId::CONTROLS_EXCEPT_LF_V1
         | RuleId::STYLED_ALPHANUMERICS_V1
         | RuleId::PRIVATE_USE_V1
         | RuleId::UNASSIGNED_V1 => {
@@ -92,11 +93,23 @@ pub(super) fn run_rule(
             emit(Some(span), kind, work)
         }),
         RuleId::PASTE_DEBRIS_V1 | RuleId::SPACE_VARIANTS_V1 | RuleId::HYPHEN_VARIANTS_V1 => {
-            paste_scalars(rule, text, work, |span, scalar, _, work| {
-                let kind = FindingKind::Scalar {
-                    scalar,
-                    classes: Classes::for_edition(edition, scalar),
-                };
+            paste_scalars(
+                edition,
+                rule,
+                text,
+                closed,
+                work,
+                |span, scalar, _, work| {
+                    let kind = FindingKind::Scalar {
+                        scalar,
+                        classes: Classes::for_edition(edition, scalar),
+                    };
+                    emit(Some(span), kind, work)
+                },
+            )
+        }
+        RuleId::NONSTANDARD_SEPARATORS_V1 => {
+            checks::nonstandard_separators(edition, text, closed, work, |span, kind, work| {
                 emit(Some(span), kind, work)
             })
         }
@@ -113,6 +126,19 @@ pub(super) fn run_rule(
         RuleId::REPEATED_SPACES_V1 => repeated_spaces(edition, text, closed, work, |span, work| {
             emit(span, FindingKind::RepeatedSpaces, work)
         }),
+        RuleId::DETACHED_MARKS_V1 => {
+            checks::detached_marks(edition, text, closed, work, |span, work| {
+                emit(span, FindingKind::InvalidMarkSequence, work)
+            })
+        }
+        RuleId::EXCESSIVE_MARKS_V1 => {
+            checks::excessive_marks(edition, text, closed, work, |span, work| {
+                emit(span, FindingKind::ExcessiveMarks, work)
+            })
+        }
+        RuleId::BLANK_V1 => checks::blank(edition, text, closed, work, |span, work| {
+            emit(Some(span), FindingKind::BlankField, work)
+        }),
         RuleId::MIXED_SCRIPT_WORDS_V1 => {
             checks::mixed_script_words(edition, text, closed, work, |span, work| {
                 emit(span, FindingKind::MixedScriptWord, work)
@@ -122,8 +148,10 @@ pub(super) fn run_rule(
 }
 
 pub(super) fn paste_scalars(
+    edition: Edition,
     rule: RuleId,
     text: &str,
+    closed: bool,
     work: &mut WorkMeter<'_>,
     mut emit: impl FnMut(
         Range<usize>,
@@ -132,10 +160,21 @@ pub(super) fn paste_scalars(
         &mut WorkMeter<'_>,
     ) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
+    let mut prev = None;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        let previous = prev;
+        prev = Some(scalar);
         let replacement = match (rule, scalar) {
-            (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}') => "",
+            (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
+            (RuleId::PASTE_DEBRIS_V1, '\u{200B}') => {
+                if checks::se_asian_zwsp_context(edition, previous, chars.as_str(), closed, work)?
+                    != Some(false)
+                {
+                    continue;
+                }
+                ""
+            }
             (
                 RuleId::SPACE_VARIANTS_V1,
                 '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}',

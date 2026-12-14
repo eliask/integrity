@@ -178,11 +178,14 @@ const FROZEN_FIELD_RULES = {
     "prose@1": [
         { id: "bidi-controls@1", action: "reject" },
         { id: "invisibles@1", action: "reject" },
-        { id: "controls-except-tab-lf@1", action: "reject" },
+        { id: "controls-except-lf@1", action: "reject" },
         { id: "tag-payloads@1", action: "reject" },
         { id: "private-use@1", action: "reject" },
         { id: "unassigned@1", action: "reject" },
         { id: "styled-alphanumerics@1", action: "reject" },
+        { id: "nonstandard-separators@1", action: "reject" },
+        { id: "excessive-marks@1", action: "reject" },
+        { id: "detached-marks@1", action: "reject" },
         { id: "mixed-script-words@1", action: "reject" },
         { id: "cr@1", action: "repair" },
         { id: "paste-debris@1", action: "repair" },
@@ -194,11 +197,14 @@ const FROZEN_FIELD_RULES = {
     "label@1": [
         { id: "bidi-controls@1", action: "reject" },
         { id: "invisibles@1", action: "reject" },
-        { id: "controls-except-tab-lf@1", action: "reject" },
+        { id: "controls-except-lf@1", action: "reject" },
         { id: "tag-payloads@1", action: "reject" },
         { id: "private-use@1", action: "reject" },
         { id: "unassigned@1", action: "reject" },
         { id: "styled-alphanumerics@1", action: "reject" },
+        { id: "nonstandard-separators@1", action: "reject" },
+        { id: "excessive-marks@1", action: "reject" },
+        { id: "detached-marks@1", action: "reject" },
         { id: "mixed-script-words@1", action: "reject" },
         { id: "cr@1", action: "repair" },
         { id: "paste-debris@1", action: "repair" },
@@ -208,6 +214,7 @@ const FROZEN_FIELD_RULES = {
         { id: "outer-whitespace@1", action: "repair" },
         { id: "line-breaks@1", action: "reject" },
         { id: "repeated-spaces@1", action: "reject" },
+        { id: "blank@1", action: "reject" },
     ],
 };
 
@@ -245,7 +252,7 @@ function normalizeLimits(limits) {
     return Object.keys(out).length > 0 ? out : undefined;
 }
 
-const FIELD_REQUIRES_PACKS = new Set(["prose@1", "label@1"]);
+const FIELD_REQUIRES_PACKS = new Set();
 
 function expandCompactPolicy(compact, installedEditionDigest) {
     assert.equal(compact.schema, 1);
@@ -473,8 +480,8 @@ const checks = [
 
 const PINNED_SHA256 = {
     edition: "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
-    "prose@1": "28f1839c037f825c52f0324dbbdfed7e311e5e655388f8c8e96bfc30259a4b38",
-    "label@1": "82e2902226364eea48035394a318dc52202496181936f7ec7319327ee024fd58",
+    "prose@1": "9484364a56ae7edc0bf2d1672eb1493b2fb7640aa3963be9cceaf020959385d0",
+    "label@1": "fc5ce7817e6bea769b9fcddeebab55334e7b57b9f75173e8a5e19119321c5cef",
     custom: "90efe81c0a699a31175475959e793d136ded53ec92a3061a8b42ac77845fc1a9",
 };
 
@@ -582,7 +589,7 @@ for (const entry of derivedCases) {
 }
 assert.ok(derivedMatched, "one or more derived-builder vectors mismatched");
 
-// Order independence for greek-packs-max-80 and direct IncompatiblePolicy check
+// Order independence for greek-packs-max-80 and direct unrestricted prose@1 check
 const reversedMax80 = resolveDerivedBuilder(
     derivedBase,
     [...derivedCases[1].set].reverse(),
@@ -593,11 +600,21 @@ assert.equal(
     refVectors.derived_builders["greek-packs-max-80"].canonical,
     "derived builder order independence failed",
 );
-assert.throws(
-    () => expandCompactPolicy({ ...derivedBase, repertoire: { mode: "unrestricted" } }, editionSha256),
-    /IncompatiblePolicy/,
+const directUnrestrictedProse = expandCompactPolicy(
+    { ...derivedBase, repertoire: { mode: "unrestricted" } },
+    editionSha256,
 );
-console.log("DERIVED_BUILDERS: 3/3 digests matched, duplicate-graphemes-max=DuplicateLimit, direct-unrestricted-prose=IncompatiblePolicy, order-independence=passed");
+assert.deepEqual(
+    directUnrestrictedProse,
+    refVectors.derived_builders.unrestricted.expanded,
+    "direct unrestricted prose@1 mismatch",
+);
+assert.equal(
+    serializeJcs(directUnrestrictedProse),
+    refVectors.derived_builders.unrestricted.canonical,
+    "direct unrestricted prose@1 canonical mismatch",
+);
+console.log("DERIVED_BUILDERS: 3/3 digests matched, duplicate-graphemes-max=DuplicateLimit, direct-unrestricted-prose=prose@1, order-independence=passed");
 
 // ---------------------------------------------------------------------------
 // 4. Adversarial RFC 8785 / JCS edge tests (UTF-16 order, escaping, integers)

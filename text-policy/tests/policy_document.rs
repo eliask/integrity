@@ -174,6 +174,10 @@ fn policy_vectors_match_compact_builder_and_expanded_round_trip() {
         let compact_spec = PolicySpec::parse(compact_bytes.as_bytes()).unwrap();
         assert!(compact_spec.is_compact());
         let resolved_compact = compact_spec.resolve().unwrap();
+        assert_eq!(
+            resolved_compact.field_id(),
+            Some(name.parse::<FieldId>().unwrap())
+        );
         assert_eq!(resolved_compact.to_canonical_json(), expected_canonical);
         assert_eq!(resolved_compact.policy_digest_hex(), expected_sha256);
         assert_eq!(
@@ -309,7 +313,7 @@ fn derived_builder_vectors_match_canonical_digests_and_errors() {
 }
 
 #[test]
-fn all_18_malformed_compact_examples_return_exact_spec_errors() {
+fn malformed_compact_examples_return_exact_spec_errors() {
     let cases: &[(&str, PolicyDocumentError)] = &[
         (
             r#"{"schema":1,"sch\u0065ma":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#,
@@ -356,10 +360,6 @@ fn all_18_malformed_compact_examples_return_exact_spec_errors() {
             PolicyDocumentError::EmptyPacks,
         ),
         (
-            r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"}}"#,
-            PolicyDocumentError::IncompatiblePolicy,
-        ),
-        (
             r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"packs","packs":["latin@1"]},"limits":{"bytes":{"min":2,"max":1}}}"#,
             PolicyDocumentError::ConflictingLimits,
         ),
@@ -392,7 +392,7 @@ fn all_18_malformed_compact_examples_return_exact_spec_errors() {
 }
 
 #[test]
-fn all_13_malformed_expanded_examples_return_exact_spec_errors() {
+fn malformed_expanded_examples_return_exact_spec_errors() {
     let v = vectors();
     let policies = v
         .as_object()
@@ -623,7 +623,7 @@ fn all_13_malformed_expanded_examples_return_exact_spec_errors() {
         PolicyDocumentError::FieldRuleMismatch
     );
 
-    // 13. Prose: Replace repertoire with {"mode":"unrestricted"} -> IncompatiblePolicy.
+    // 13. Prose: Replace repertoire with {"mode":"unrestricted"} -> succeeds as unrestricted prose@1.
     let doc13 = mutate_object(prose_base, |e| {
         set_key(
             e,
@@ -631,10 +631,9 @@ fn all_13_malformed_expanded_examples_return_exact_spec_errors() {
             jcs_obj_with(vec![("mode", JcsValue::String("unrestricted".into()))]),
         );
     });
-    assert_eq!(
-        parse_policy_from_jcs(&doc13).unwrap_err(),
-        PolicyDocumentError::IncompatiblePolicy
-    );
+    let resolved13 = parse_policy_from_jcs(&doc13).unwrap();
+    assert_eq!(resolved13.field_id(), Some(FieldId::PROSE_V1));
+    assert!(resolved13.repertoire().is_unrestricted());
 }
 
 #[test]
@@ -1051,5 +1050,152 @@ fn jcs_int_enforces_max_policy_int_at_construction_and_round_trips() {
     assert_eq!(
         JcsValue::integer(u64::MAX),
         Err(PolicyDocumentError::IntegerOutOfRange)
+    );
+}
+
+#[test]
+fn compact_expansion_and_field_rule_mismatch() {
+    let v = vectors();
+    let policies = v
+        .as_object()
+        .unwrap()
+        .get("policies")
+        .unwrap()
+        .as_object()
+        .unwrap();
+
+    // Compact requests for prose@1 (unrestricted and latin@1) and label@1 (unrestricted and latin@1).
+    for (field_name, field_id, rep_json, expected_rep) in [
+        (
+            "prose@1",
+            FieldId::PROSE_V1,
+            r#"{"mode":"unrestricted"}"#,
+            Repertoire::unrestricted(),
+        ),
+        (
+            "prose@1",
+            FieldId::PROSE_V1,
+            r#"{"mode":"packs","packs":["latin@1"]}"#,
+            Repertoire::packs(PackId::LATIN_V1.into()),
+        ),
+        (
+            "label@1",
+            FieldId::LABEL_V1,
+            r#"{"mode":"unrestricted"}"#,
+            Repertoire::unrestricted(),
+        ),
+        (
+            "label@1",
+            FieldId::LABEL_V1,
+            r#"{"mode":"packs","packs":["latin@1"]}"#,
+            Repertoire::packs(PackId::LATIN_V1.into()),
+        ),
+    ] {
+        let compact = format!(
+            r#"{{"schema":1,"edition":"{}","field":"{field_name}","repertoire":{rep_json}}}"#,
+            Edition::U18_0_2026.id(),
+        );
+        let resolved = ResolvedPolicy::from_json_str(&compact).unwrap();
+        assert_eq!(resolved.field_id(), Some(field_id));
+        assert_eq!(resolved.repertoire(), &expected_rep);
+        assert_eq!(
+            resolved.rules(),
+            ResolvedPolicy::field_definition_rules(field_id)
+        );
+        let canonical = resolved.to_canonical_json();
+        let profile = Profile::from_policy_doc(canonical.as_bytes()).unwrap();
+        assert_eq!(profile.field_id(), Some(field_id));
+        assert_eq!(profile.effective_policy().unwrap(), canonical);
+    }
+
+    // Expanded prose@1 / label@1 rule mismatches return FieldRuleMismatch.
+    let prose_base = policies
+        .get("prose@1")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("expanded")
+        .unwrap()
+        .clone();
+    let label_base = policies
+        .get("label@1")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("expanded")
+        .unwrap()
+        .clone();
+
+    let prose_missing_rule = mutate_object(prose_base.clone(), |e| {
+        let rules = e
+            .iter()
+            .find(|(k, _)| k == "rules")
+            .unwrap()
+            .1
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| {
+                r.as_object().unwrap().get("id").unwrap().as_str().unwrap()
+                    != "nonstandard-separators@1"
+            })
+            .cloned()
+            .collect();
+        set_key(e, "rules", JcsValue::Array(rules));
+    });
+    assert_eq!(
+        parse_policy_from_jcs(&prose_missing_rule).unwrap_err(),
+        PolicyDocumentError::FieldRuleMismatch
+    );
+
+    let prose_wrong_rule = mutate_object(prose_base, |e| {
+        let rules = e
+            .iter()
+            .find(|(k, _)| k == "rules")
+            .unwrap()
+            .1
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                if r.as_object().unwrap().get("id").unwrap().as_str().unwrap()
+                    == "controls-except-lf@1"
+                {
+                    mutate_object(r.clone(), |re| {
+                        set_key(
+                            re,
+                            "id",
+                            JcsValue::String("controls-except-tab-lf@1".into()),
+                        );
+                    })
+                } else {
+                    r.clone()
+                }
+            })
+            .collect();
+        set_key(e, "rules", JcsValue::Array(rules));
+    });
+    assert_eq!(
+        parse_policy_from_jcs(&prose_wrong_rule).unwrap_err(),
+        PolicyDocumentError::FieldRuleMismatch
+    );
+
+    let label_missing_blank = mutate_object(label_base, |e| {
+        let rules = e
+            .iter()
+            .find(|(k, _)| k == "rules")
+            .unwrap()
+            .1
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r.as_object().unwrap().get("id").unwrap().as_str().unwrap() != "blank@1")
+            .cloned()
+            .collect();
+        set_key(e, "rules", JcsValue::Array(rules));
+    });
+    assert_eq!(
+        parse_policy_from_jcs(&label_missing_blank).unwrap_err(),
+        PolicyDocumentError::FieldRuleMismatch
     );
 }

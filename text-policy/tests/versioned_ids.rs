@@ -16,7 +16,7 @@ const BUDGET: Budget = Budget::new()
 
 #[test]
 fn rule_ids_round_trip_and_sort_lexically() {
-    assert_eq!(RuleId::ALL.len(), 19);
+    assert_eq!(RuleId::ALL.len(), 24);
     assert_eq!(RuleId::from_id("repertoire@1"), None);
     assert_eq!(RuleId::from_id("unknown@1"), None);
     assert_eq!(RuleId::from_id(""), None);
@@ -79,7 +79,10 @@ fn pack_and_field_ids_round_trip_and_sort_lexically() {
         assert_eq!(id.to_string(), id.as_str());
         assert_eq!(id.as_str().parse::<FieldId>(), Ok(id));
     }
-    assert!(FieldId::LABEL_V1 < FieldId::PROSE_V1);
+    for pair in FieldId::ALL.windows(2) {
+        assert!(pair[0] < pair[1]);
+        assert!(pair[0].as_str() < pair[1].as_str());
+    }
 }
 
 #[test]
@@ -91,19 +94,24 @@ fn rule_descriptors_and_policy_matcher_priorities_match_core_1() {
         (RuleId::INVISIBLES_V1, 4),
         (RuleId::CONTROLS_V1, 5),
         (RuleId::CONTROLS_EXCEPT_TAB_LF_V1, 6),
-        (RuleId::STYLED_ALPHANUMERICS_V1, 7),
-        (RuleId::PRIVATE_USE_V1, 8),
-        (RuleId::UNASSIGNED_V1, 9),
-        (RuleId::NON_NFC_V1, 10),
-        (RuleId::CR_V1, 11),
-        (RuleId::LINE_BREAKS_V1, 12),
-        (RuleId::PASTE_DEBRIS_V1, 13),
-        (RuleId::SPACE_VARIANTS_V1, 14),
-        (RuleId::HYPHEN_VARIANTS_V1, 15),
-        (RuleId::LINE_END_WHITESPACE_V1, 16),
-        (RuleId::OUTER_WHITESPACE_V1, 17),
-        (RuleId::REPEATED_SPACES_V1, 18),
-        (RuleId::MIXED_SCRIPT_WORDS_V1, 20),
+        (RuleId::CONTROLS_EXCEPT_LF_V1, 7),
+        (RuleId::STYLED_ALPHANUMERICS_V1, 8),
+        (RuleId::PRIVATE_USE_V1, 9),
+        (RuleId::UNASSIGNED_V1, 10),
+        (RuleId::NON_NFC_V1, 11),
+        (RuleId::CR_V1, 12),
+        (RuleId::LINE_BREAKS_V1, 13),
+        (RuleId::PASTE_DEBRIS_V1, 14),
+        (RuleId::SPACE_VARIANTS_V1, 15),
+        (RuleId::HYPHEN_VARIANTS_V1, 16),
+        (RuleId::NONSTANDARD_SEPARATORS_V1, 17),
+        (RuleId::LINE_END_WHITESPACE_V1, 18),
+        (RuleId::OUTER_WHITESPACE_V1, 19),
+        (RuleId::REPEATED_SPACES_V1, 20),
+        (RuleId::DETACHED_MARKS_V1, 21),
+        (RuleId::EXCESSIVE_MARKS_V1, 22),
+        (RuleId::BLANK_V1, 23),
+        (RuleId::MIXED_SCRIPT_WORDS_V1, 25),
     ];
     for (id, prio) in expected_priorities {
         let desc = id.descriptor();
@@ -112,12 +120,40 @@ fn rule_descriptors_and_policy_matcher_priorities_match_core_1() {
         assert_eq!(PolicyMatcher::from(id).matcher_priority(), prio);
     }
 
-    assert_eq!(PolicyMatcher::REPERTOIRE_MATCHER_PRIORITY, 19);
-    assert_eq!(PolicyMatcher::Repertoire.matcher_priority(), 19);
-    assert!(
-        RuleId::REPEATED_SPACES_V1.matcher_priority()
-            < PolicyMatcher::Repertoire.matcher_priority()
-    );
+    let relative_order = [
+        PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
+        PolicyMatcher::Rule(RuleId::EMOJI_V1),
+        PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
+        PolicyMatcher::Rule(RuleId::INVISIBLES_V1),
+        PolicyMatcher::Rule(RuleId::CONTROLS_V1),
+        PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
+        PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
+        PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
+        PolicyMatcher::Rule(RuleId::PRIVATE_USE_V1),
+        PolicyMatcher::Rule(RuleId::UNASSIGNED_V1),
+        PolicyMatcher::Rule(RuleId::NON_NFC_V1),
+        PolicyMatcher::Rule(RuleId::CR_V1),
+        PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1),
+        PolicyMatcher::Rule(RuleId::PASTE_DEBRIS_V1),
+        PolicyMatcher::Rule(RuleId::SPACE_VARIANTS_V1),
+        PolicyMatcher::Rule(RuleId::HYPHEN_VARIANTS_V1),
+        PolicyMatcher::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
+        PolicyMatcher::Rule(RuleId::LINE_END_WHITESPACE_V1),
+        PolicyMatcher::Rule(RuleId::OUTER_WHITESPACE_V1),
+        PolicyMatcher::Rule(RuleId::REPEATED_SPACES_V1),
+        PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
+        PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
+        PolicyMatcher::Rule(RuleId::BLANK_V1),
+        PolicyMatcher::Repertoire,
+        PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
+    ];
+    for pair in relative_order.windows(2) {
+        assert!(pair[0].matcher_priority() < pair[1].matcher_priority());
+    }
+
+    assert_eq!(PolicyMatcher::REPERTOIRE_MATCHER_PRIORITY, 24);
+    assert_eq!(PolicyMatcher::Repertoire.matcher_priority(), 24);
+    assert!(RuleId::BLANK_V1.matcher_priority() < PolicyMatcher::Repertoire.matcher_priority());
     assert!(
         PolicyMatcher::Repertoire.matcher_priority()
             < RuleId::MIXED_SCRIPT_WORDS_V1.matcher_priority()
@@ -304,7 +340,7 @@ fn repertoire_and_builder_reject_conflicts_and_accept_all_rules() {
         .repertoire(restricted)
         .build()
         .unwrap();
-    assert_eq!(all_rules.rules().len(), 19);
+    assert_eq!(all_rules.rules().len(), 24);
     assert!(
         all_rules
             .rules()

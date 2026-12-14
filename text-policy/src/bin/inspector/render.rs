@@ -323,8 +323,10 @@ impl fmt::Display for ReasonFmt<'_> {
                 };
                 write!(out, "{name} matched ")?;
                 if *kind == FindingKind::TagPayload {
-                    let is_invisibles =
-                        matches!(matcher, PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1");
+                    let is_invisibles = matches!(
+                        matcher,
+                        PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1"
+                    );
                     return out.write_str(if is_invisibles {
                         "tag payload outside a valid flag that covers the whole grapheme cluster"
                     } else {
@@ -358,7 +360,10 @@ impl fmt::Display for ReasonFmt<'_> {
                     FindingKind::Scalar {
                         scalar: scalar @ ('\u{200C}' | '\u{200D}'),
                         ..
-                    } if matches!(matcher, PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1") =>
+                    } if matches!(
+                        matcher,
+                        PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1"
+                    ) =>
                     {
                         out.write_str(concat!(
                             " (requires a listed emoji spelling covering the whole grapheme cluster",
@@ -905,6 +910,8 @@ fn kind_id(kind: FindingKind) -> &'static str {
         FindingKind::RepeatedSpaces => "repeated_spaces",
         FindingKind::OutsideRepertoire { .. } => "outside_repertoire",
         FindingKind::InvalidMarkSequence => "invalid_mark_sequence",
+        FindingKind::ExcessiveMarks => "excessive_marks",
+        FindingKind::BlankField => "blank_field",
         FindingKind::IdeographicSpaceContext => "ideographic_space_context",
         FindingKind::MixedScriptWord => "mixed_script_word",
         _ => "unknown",
