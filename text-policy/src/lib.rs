@@ -9,6 +9,7 @@ mod checks;
 mod emoji;
 mod generated_properties;
 mod ids;
+mod location;
 mod policy;
 mod profile;
 mod scan;
@@ -20,6 +21,11 @@ pub use canonical::{
     hex_digest, sha256, sha256_hex, write_jcs_string,
 };
 pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
+pub use location::{
+    Affinity, Anchor, Attribution, CoalescedRecord, EditBlock, EditMap, EditPass, IngressMap,
+    Offset, OffsetUnit, ProjectedSpan, SourceEncoding, SourceId, SourceInfo, SourceStage, Span,
+    SpanSet,
+};
 pub use policy::{
     BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,
     RuleAction, RuleEntry, RuleIdSet, Stage,
