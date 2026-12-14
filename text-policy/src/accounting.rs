@@ -167,14 +167,24 @@ impl Meter for WorkMeter<'_> {
     }
 }
 
-/// `bounded_unicode::Meter` adapter that propagates `MatchControl::Decided` cleanly.
-pub(crate) struct MatchMeter<'a, 'b>(pub(crate) &'a mut WorkMeter<'b>);
+/// `bounded_unicode::Meter` adapter that charges both work and storage via `Accounting`.
+pub(crate) struct AccountingMatchMeter<'a, 'b>(pub(crate) &'a mut Accounting<'b>);
 
-impl Meter for MatchMeter<'_, '_> {
+impl Meter for AccountingMatchMeter<'_, '_> {
     type Error = MatchBreak;
 
     fn charge(&mut self, units: u64) -> Result<(), MatchBreak> {
-        self.0.charge_u64(units).map_err(MatchBreak::Exhausted)
+        self.0.work.charge_u64(units).map_err(MatchBreak::Exhausted)
+    }
+
+    fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), MatchBreak> {
+        self.0
+            .reserve_scratch_bytes(delta_bytes)
+            .map_err(MatchBreak::Exhausted)
+    }
+
+    fn release_scratch_bytes(&mut self, delta_bytes: usize) {
+        self.0.release_scratch_bytes(delta_bytes);
     }
 }
 
@@ -184,12 +194,21 @@ impl Meter for Accounting<'_> {
     fn charge(&mut self, units: u64) -> Result<(), Exhaustion> {
         self.work.charge_u64(units)
     }
+
+    fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Exhaustion> {
+        self.reserve_scratch_bytes(delta_bytes)
+    }
+
+    fn release_scratch_bytes(&mut self, delta_bytes: usize) {
+        self.release_scratch_bytes(delta_bytes);
+    }
 }
 
 impl From<normalization::NormalizationError> for Exhaustion {
     fn from(err: normalization::NormalizationError) -> Self {
         match err {
             normalization::NormalizationError::Allocation => Self::AllocationFailed,
+            normalization::NormalizationError::SegmentTooLarge { .. } => Self::WorkingStorage,
             _ => Self::Internal,
         }
     }
@@ -220,6 +239,29 @@ impl<'a> Accounting<'a> {
         match fail {
             StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
             StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
+        }
+    }
+
+    pub(crate) fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Exhaustion> {
+        if delta_bytes == 0 {
+            return Ok(());
+        }
+        self.work.record_scratch_bytes(delta_bytes);
+        let bytes = u64::try_from(delta_bytes).map_err(|_| Exhaustion::WorkingStorage)?;
+        if let Some(acc) = self.storage.as_deref_mut() {
+            acc.reserve(bytes)
+                .map_err(|()| Exhaustion::WorkingStorage)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn release_scratch_bytes(&mut self, delta_bytes: usize) {
+        if delta_bytes == 0 {
+            return;
+        }
+        let bytes = u64::try_from(delta_bytes).unwrap_or(u64::MAX);
+        if let Some(acc) = self.storage.as_deref_mut() {
+            acc.release(bytes);
         }
     }
 

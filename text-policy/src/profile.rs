@@ -89,6 +89,7 @@ pub enum BuildError {
     IncompatiblePolicy,
     UnknownPack,
     UnknownId,
+    AllocationFailed,
     FeatureDisabled {
         feature: &'static str,
         id: &'static str,
@@ -134,6 +135,7 @@ impl fmt::Display for BuildError {
             }
             Self::UnknownPack => out.write_str("unknown repertoire pack ID"),
             Self::UnknownId => out.write_str("expected a single known profile ID"),
+            Self::AllocationFailed => out.write_str("memory allocation failed"),
             Self::FeatureDisabled { feature, id } => write!(
                 out,
                 "{id} requires the `{feature}` crate feature, which is disabled in this build"
@@ -404,6 +406,7 @@ impl Profile {
     ) -> Result<Self, PolicyDocumentError> {
         let resolved = ResolvedPolicy::from_json_with_limits(bytes, limits)?;
         Self::from_resolved_policy(resolved).map_err(|err| match err {
+            BuildError::AllocationFailed => PolicyDocumentError::AllocationFailed,
             BuildError::FeatureDisabled { feature, id } => {
                 PolicyDocumentError::FeatureDisabled { feature, id }
             }
@@ -637,6 +640,15 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     fn matches(rule: RuleId, text: &str) -> Vec<(Range<usize>, FindingKind)> {
         let mut matches = Vec::new();
+        if rule == RuleId::NON_NFC_V1 {
+            let mut acct = crate::accounting::Accounting::new(WorkMeter::new(u64::MAX), None);
+            crate::scan::run_non_nfc(Edition::U18_0_2026, text, true, &mut acct, |span, _| {
+                matches.push((span, FindingKind::NonNfc));
+                Ok(MatchControl::Continue)
+            })
+            .unwrap();
+            return matches;
+        }
         crate::scan::run_rule(
             Edition::U18_0_2026,
             text,

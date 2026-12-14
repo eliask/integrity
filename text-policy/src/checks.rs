@@ -595,7 +595,7 @@ pub(super) fn detached_marks(
     let mut failed = false;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
-        if edition.is_mark(scalar) {
+        if edition.is_mark(scalar) || edition.is_grapheme_extender(scalar) {
             match state {
                 MarkAttachState::Attached => {}
                 MarkAttachState::KeycapBase { is_digit } => match scalar {

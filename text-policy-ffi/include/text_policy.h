@@ -15,7 +15,9 @@ extern "C" {
  * - Zero C `enum` types: all status, outcome, encoding, exhaustion, refusal,
  *   and projection discriminants use fixed-width `uint32_t` typedefs with
  *   explicit `#define` constants. Zero-initialized structs fail closed
- *   (`TP_OUTCOME_INVALID = 0`, `TP_PROJECTION_INVALID = 0`).
+ *   (`TP_OUTCOME_INVALID = 0`, `TP_PROJECTION_INVALID = 0`, and a zeroed
+ *   `tp_budget_t` returns `TP_OUTCOME_INCOMPLETE` with
+ *   `TP_EXHAUSTION_INPUT_BYTES` for any non-empty input).
  * - Pointer-and-length inputs allow embedded NUL bytes. Output byte slices and
  *   UTF-8 buffers are exact byte ranges without implicit NUL termination.
  * - Thread safety:

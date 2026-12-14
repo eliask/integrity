@@ -303,9 +303,16 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC span projection and embedded NUL", (
       evNulRef.dispose();
     }
 
-    // Zero-initialized Budget fails closed with Incomplete.
+    // Zero-initialized Budget passes empty input when the policy permits empty, and fails closed
+    // with Incomplete(InputBytes) for any non-empty input.
     const zeroProj = new Uint8Array(40);
     assert.equal(zeroProj[0], PROJECTION_INVALID);
+    const evEmpty = prose.evaluate("", new Budget());
+    try {
+      assert.equal(evEmpty.outcome, OUTCOME_PASS);
+    } finally {
+      evEmpty.dispose();
+    }
     const evInc = prose.evaluate("hello", new Budget());
     try {
       assert.equal(evInc.outcome, OUTCOME_INCOMPLETE);
@@ -318,6 +325,15 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC span projection and embedded NUL", (
     } finally {
       evInc.dispose();
     }
+
+    // Repeated invalid-budget calls must not leak WASM linear memory.
+    const memBefore = tp.wasm.memory.buffer.byteLength;
+    for (let i = 0; i < 10_000; i += 1) {
+      const badBudget = new Budget();
+      badBudget.work = -1;
+      assert.throws(() => prose.evaluate("a", badBudget), (err) => err instanceof TextPolicyError);
+    }
+    assert.equal(tp.wasm.memory.buffer.byteLength, memBefore);
   } finally {
     prose.dispose();
     allowNul.dispose();

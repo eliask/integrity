@@ -2,8 +2,30 @@ use std::ops::Range;
 
 use bounded_unicode::Edition;
 
-use crate::accounting::{MatchBreak, MatchControl, MatchMeter, WorkMeter};
+use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl, WorkMeter};
 use crate::{Class, Classes, Exhaustion, FindingKind, RuleId, checks, emoji};
+
+pub(crate) fn run_non_nfc(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    acct: &mut Accounting<'_>,
+    mut emit: impl FnMut(Range<usize>, &mut Accounting<'_>) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
+    let mut match_acct = AccountingMatchMeter(acct);
+    let res = edition.normalization_changes(text, closed, &mut match_acct, |change, match_acct| {
+        let span = change.start()..change.start() + change.source().len();
+        match emit(span, match_acct.0)? {
+            MatchControl::Continue => Ok(()),
+            MatchControl::Decided(()) => Err(MatchBreak::Decided),
+        }
+    });
+    match res {
+        Ok(()) => Ok(MatchControl::Continue),
+        Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
+        Err(MatchBreak::Exhausted(ex)) => Err(ex),
+    }
+}
 
 pub(super) fn run_rule(
     edition: Edition,
@@ -62,26 +84,8 @@ pub(super) fn run_rule(
                 emit(Some(span), kind, work)
             })
         }
-        RuleId::NON_NFC_V1 => {
-            let mut match_work = MatchMeter(work);
-            let res = edition.normalization_changes(
-                text,
-                closed,
-                &mut match_work,
-                |change, match_work| {
-                    let span = change.start()..change.start() + change.source().len();
-                    match emit(Some(span), FindingKind::NonNfc, match_work.0)? {
-                        MatchControl::Continue => Ok(()),
-                        MatchControl::Decided(()) => Err(MatchBreak::Decided),
-                    }
-                },
-            );
-            match res {
-                Ok(()) => Ok(MatchControl::Continue),
-                Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
-                Err(MatchBreak::Exhausted(ex)) => Err(ex),
-            }
-        }
+        // NFC normalization allocates scratch and must run through `run_non_nfc` with `Accounting`.
+        RuleId::NON_NFC_V1 => Err(Exhaustion::Internal),
         RuleId::CR_V1 => line_breaks(text, closed, work, |span, kind, work| {
             if matches!(kind, FindingKind::HardBreak { .. }) {
                 Ok(MatchControl::Continue)

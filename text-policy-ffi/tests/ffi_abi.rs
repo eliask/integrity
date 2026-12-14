@@ -90,6 +90,60 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!(opts.observations, 0);
     assert_eq!(opts.refused_candidate, 0);
     assert_eq!(opts.edit_map, 0);
+
+    let doc = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"unrestricted"}}"#;
+    let mut policy: *mut TpPolicy = ptr::null_mut();
+    // SAFETY: Valid schema-1 policy JSON and stack pointer.
+    let status = unsafe {
+        tp_policy_compile(
+            doc.as_ptr(),
+            doc.len(),
+            &raw mut policy,
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+        )
+    };
+    assert_eq!(status, TP_STATUS_OK);
+    let zero_budget = tp_budget_t::default();
+    let mut eval_empty: *mut TpEvaluation = ptr::null_mut();
+    let mut eval_non_empty: *mut TpEvaluation = ptr::null_mut();
+    // SAFETY: `policy`, `zero_budget`, and evaluation slots are valid.
+    unsafe {
+        assert_eq!(
+            tp_evaluate_bytes(
+                policy,
+                TP_ENCODING_UTF8,
+                ptr::null(),
+                0,
+                &raw const zero_budget,
+                ptr::null(),
+                &raw mut eval_empty,
+            ),
+            TP_STATUS_OK
+        );
+        assert_eq!(tp_evaluation_outcome(eval_empty), TP_OUTCOME_PASS);
+        assert_eq!(
+            tp_evaluate_bytes(
+                policy,
+                TP_ENCODING_UTF8,
+                b"a".as_ptr(),
+                1,
+                &raw const zero_budget,
+                ptr::null(),
+                &raw mut eval_non_empty,
+            ),
+            TP_STATUS_OK
+        );
+        assert_eq!(tp_evaluation_outcome(eval_non_empty), TP_OUTCOME_INCOMPLETE);
+        assert_eq!(
+            tp_evaluation_exhaustion(eval_non_empty),
+            TP_EXHAUSTION_INPUT_BYTES
+        );
+        tp_evaluation_free(eval_non_empty);
+        tp_evaluation_free(eval_empty);
+        tp_policy_free(policy);
+    }
 }
 
 #[test]

@@ -246,7 +246,7 @@ fn repertoire_and_builder_reject_conflicts_and_accept_all_rules() {
     assert_eq!(unrestricted.pack_set(), None);
 
     let packs = PackSet::single(PackId::LATIN_V1);
-    let restricted = Repertoire::packs(packs.clone());
+    let restricted = Repertoire::packs(packs);
     assert!(!restricted.is_unrestricted());
     assert_eq!(restricted.pack_set(), Some(&packs));
 

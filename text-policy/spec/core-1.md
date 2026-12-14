@@ -286,7 +286,7 @@ The examples use the same `P` and `L` as the refusal table. All ranges count UTF
 
 Only named field profiles (`prose@1`, `label@1`) guarantee idempotence. Given a fresh, sufficient budget, re-entering their accepted output as decoded text under the same effective policy and edition passes with identical output and an empty repair ledger.
 
-An unrestricted custom policy with only `repair(line-end-whitespace@1)` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end. The second pass refuses with `ChangesGraphemeSegmentation`. Unrestricted `prose@1` refuses `"a \u{0301} \n"` on the first pass via `detached-marks@1`, preserving idempotence.
+An unrestricted custom policy with only `repair(line-end-whitespace@1)` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end. The second pass refuses with `ChangesGraphemeSegmentation`. Unrestricted `prose@1` refuses `"a \u{0301} \n"`—as well as non-mark grapheme extenders after whitespace or start-of-field such as `" \u{0E33}\u{3000}"`, `"a \u{0EB3} \nb"`, `"a \u{FF9E} \n"`, and `"\u{00A0}\u{1F3FB}\u{2009}"`—on the first pass via `detached-marks@1`, preserving idempotence.
 
 Run from the repository root after building `text-inspect` in a UTF-8 locale. The first command shows the accepted bytes in hex. The second feeds those bytes back to the same policy.
 

@@ -2090,7 +2090,7 @@ fn merge_sorted_intervals(intervals: &mut Vec<Interval>) {
     if intervals.len() <= 1 {
         return;
     }
-    intervals.sort_by_key(|r| (r.start, r.end));
+    intervals.sort_unstable_by_key(|r| (r.start, r.end));
     let mut write = 0usize;
     for read in 1..intervals.len() {
         let Some(next) = intervals.get(read).copied() else {

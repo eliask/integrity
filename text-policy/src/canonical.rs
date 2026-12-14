@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use bounded_unicode::Edition;
@@ -454,6 +453,7 @@ pub enum PolicyDocumentError {
     InvalidStages,
     UnsupportedExtension,
     FieldRuleMismatch,
+    AllocationFailed,
     FeatureDisabled {
         feature: &'static str,
         id: &'static str,
@@ -508,6 +508,7 @@ impl fmt::Display for PolicyDocumentError {
             Self::InvalidStages => "invalid or mismatched rule stages",
             Self::UnsupportedExtension => "non-empty extension arrays are unsupported in 1.0",
             Self::FieldRuleMismatch => "expanded rules do not match the asserted field definition",
+            Self::AllocationFailed => "memory allocation failed",
             Self::FeatureDisabled { .. } => "required crate feature is disabled in this build",
         })
     }
@@ -515,19 +516,70 @@ impl fmt::Display for PolicyDocumentError {
 
 impl std::error::Error for PolicyDocumentError {}
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct JcsOrdKey(String);
+fn try_vec_with_capacity<T>(cap: usize) -> Result<Vec<T>, PolicyDocumentError> {
+    let mut vec = Vec::new();
+    vec.try_reserve_exact(cap)
+        .map_err(|_| PolicyDocumentError::AllocationFailed)?;
+    Ok(vec)
+}
 
-impl Ord for JcsOrdKey {
-    fn cmp(&self, other: &Self) -> Ordering {
-        cmp_utf16(&self.0, &other.0)
+fn try_push_vec<T>(vec: &mut Vec<T>, item: T) -> Result<(), PolicyDocumentError> {
+    if vec.len() == vec.capacity() {
+        let extra = vec.len().max(4);
+        if vec.try_reserve_exact(extra).is_err() {
+            vec.try_reserve_exact(1)
+                .map_err(|_| PolicyDocumentError::AllocationFailed)?;
+        }
+    }
+    vec.push(item);
+    Ok(())
+}
+
+pub(crate) fn try_vec_from_slice<T: Copy>(slice: &[T]) -> Result<Vec<T>, BuildError> {
+    let mut vec = Vec::new();
+    vec.try_reserve_exact(slice.len())
+        .map_err(|_| BuildError::AllocationFailed)?;
+    vec.extend_from_slice(slice);
+    Ok(vec)
+}
+
+fn try_push_str(out: &mut String, s: &str) -> Result<(), PolicyDocumentError> {
+    out.try_reserve(s.len())
+        .map_err(|_| PolicyDocumentError::AllocationFailed)?;
+    out.push_str(s);
+    Ok(())
+}
+
+fn try_push_char(out: &mut String, ch: char) -> Result<(), PolicyDocumentError> {
+    out.try_reserve(ch.len_utf8())
+        .map_err(|_| PolicyDocumentError::AllocationFailed)?;
+    out.push(ch);
+    Ok(())
+}
+
+fn try_clone_str(s: &str) -> Result<String, PolicyDocumentError> {
+    let mut out = String::new();
+    try_push_str(&mut out, s)?;
+    Ok(out)
+}
+
+struct FallibleJsonString(String);
+
+impl fmt::Write for FallibleJsonString {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.0.try_reserve(s.len()).map_err(|_| fmt::Error)?;
+        self.0.push_str(s);
+        Ok(())
     }
 }
 
-impl PartialOrd for JcsOrdKey {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
+pub(crate) fn try_resolved_policy_canonical_json(
+    policy: &ResolvedPolicy,
+) -> Result<String, PolicyDocumentError> {
+    let mut out = FallibleJsonString(String::new());
+    write_resolved_policy_canonical(policy, &mut out)
+        .map_err(|_| PolicyDocumentError::AllocationFailed)?;
+    Ok(out.0)
 }
 
 /// JSON object whose decoded keys are unique and sorted in RFC 8785 UTF-16 code unit order.
@@ -575,15 +627,17 @@ impl JcsObject {
         match self.entries.binary_search_by(|(k, _)| cmp_utf16(k, &key)) {
             Ok(_) => Err(PolicyDocumentError::DuplicateKey),
             Err(pos) => {
+                if self.entries.len() == self.entries.capacity() {
+                    let extra = self.entries.len().max(4);
+                    if self.entries.try_reserve_exact(extra).is_err() {
+                        self.entries
+                            .try_reserve_exact(1)
+                            .map_err(|_| PolicyDocumentError::AllocationFailed)?;
+                    }
+                }
                 self.entries.insert(pos, (key, value));
                 Ok(())
             }
-        }
-    }
-
-    fn from_sorted_btree(map: BTreeMap<JcsOrdKey, JcsValue>) -> Self {
-        Self {
-            entries: map.into_iter().map(|(k, v)| (k.0, v)).collect(),
         }
     }
 }
@@ -955,7 +1009,7 @@ impl JsonParser<'_> {
                 {
                     let s =
                         std::str::from_utf8(bytes).map_err(|_| PolicyDocumentError::InvalidJson)?;
-                    out.push_str(s);
+                    try_push_str(&mut out, s)?;
                 }
                 self.pos += 1;
                 return Ok(out);
@@ -969,7 +1023,7 @@ impl JsonParser<'_> {
                 {
                     let s =
                         std::str::from_utf8(bytes).map_err(|_| PolicyDocumentError::InvalidJson)?;
-                    out.push_str(s);
+                    try_push_str(&mut out, s)?;
                 }
                 self.pos += 1;
                 let Some(esc) = self.peek() else {
@@ -977,14 +1031,14 @@ impl JsonParser<'_> {
                 };
                 self.pos += 1;
                 match esc {
-                    b'"' => out.push('"'),
-                    b'\\' => out.push('\\'),
-                    b'/' => out.push('/'),
-                    b'b' => out.push('\x08'),
-                    b'f' => out.push('\x0C'),
-                    b'n' => out.push('\n'),
-                    b'r' => out.push('\r'),
-                    b't' => out.push('\t'),
+                    b'"' => try_push_char(&mut out, '"')?,
+                    b'\\' => try_push_char(&mut out, '\\')?,
+                    b'/' => try_push_char(&mut out, '/')?,
+                    b'b' => try_push_char(&mut out, '\x08')?,
+                    b'f' => try_push_char(&mut out, '\x0C')?,
+                    b'n' => try_push_char(&mut out, '\n')?,
+                    b'r' => try_push_char(&mut out, '\r')?,
+                    b't' => try_push_char(&mut out, '\t')?,
                     b'u' => {
                         let u1 = self.parse_hex4()?;
                         if (0xD800..=0xDBFF).contains(&u1) {
@@ -1000,13 +1054,13 @@ impl JsonParser<'_> {
                                 + (((u32::from(u1) - 0xD800) << 10) | (u32::from(u2) - 0xDC00));
                             let ch =
                                 char::from_u32(cp).ok_or(PolicyDocumentError::InvalidString)?;
-                            out.push(ch);
+                            try_push_char(&mut out, ch)?;
                         } else if (0xDC00..=0xDFFF).contains(&u1) {
                             return Err(PolicyDocumentError::InvalidString);
                         } else {
                             let ch = char::from_u32(u32::from(u1))
                                 .ok_or(PolicyDocumentError::InvalidString)?;
-                            out.push(ch);
+                            try_push_char(&mut out, ch)?;
                         }
                     }
                     _ => return Err(PolicyDocumentError::InvalidJson),
@@ -1035,7 +1089,8 @@ impl JsonParser<'_> {
             if self.array_elements_seen > self.limits.max_array_elements {
                 return Err(PolicyDocumentError::ConstructionLimitExceeded);
             }
-            items.push(self.parse_value(depth)?);
+            let item = self.parse_value(depth)?;
+            try_push_vec(&mut items, item)?;
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,
@@ -1051,10 +1106,10 @@ impl JsonParser<'_> {
     fn parse_object(&mut self, depth: usize) -> Result<JcsValue, PolicyDocumentError> {
         self.pos += 1; // '{'
         self.skip_ws();
-        let mut map = BTreeMap::new();
+        let mut obj = JcsObject::new();
         if self.peek() == Some(b'}') {
             self.pos += 1;
-            return Ok(JcsValue::Object(JcsObject::from_sorted_btree(map)));
+            return Ok(JcsValue::Object(obj));
         }
 
         loop {
@@ -1074,18 +1129,14 @@ impl JsonParser<'_> {
             self.pos += 1;
             self.skip_ws();
             let val = self.parse_value(depth)?;
-            let ord_key = JcsOrdKey(key);
-            if map.contains_key(&ord_key) {
-                return Err(PolicyDocumentError::DuplicateKey);
-            }
-            map.insert(ord_key, val);
+            obj.insert_unique(key, val)?;
 
             self.skip_ws();
             match self.peek() {
                 Some(b',') => self.pos += 1,
                 Some(b'}') => {
                     self.pos += 1;
-                    return Ok(JcsValue::Object(JcsObject::from_sorted_btree(map)));
+                    return Ok(JcsValue::Object(obj));
                 }
                 _ => return Err(PolicyDocumentError::InvalidJson),
             }
@@ -1299,7 +1350,7 @@ impl PolicySpec {
                 if !is_abnf_edition_id(s) {
                     return Err(PolicyDocumentError::InvalidId);
                 }
-                s.clone()
+                try_clone_str(s)?
             }
             Some(_) => return Err(PolicyDocumentError::WrongType),
         };
@@ -1315,7 +1366,7 @@ impl PolicySpec {
                 if !is_sha256_hex(s) {
                     return Err(PolicyDocumentError::InvalidDigest);
                 }
-                Some(s.clone())
+                Some(try_clone_str(s)?)
             }
             Some(_) => return Err(PolicyDocumentError::WrongType),
         };
@@ -1333,7 +1384,7 @@ impl PolicySpec {
                 if !is_abnf_definition_id(s) {
                     return Err(PolicyDocumentError::InvalidId);
                 }
-                Some(s.clone())
+                Some(try_clone_str(s)?)
             }
             Some(_) => return Err(PolicyDocumentError::WrongType),
         };
@@ -1414,7 +1465,7 @@ impl PolicySpec {
         let repertoire = match &self.repertoire {
             SpecRepertoire::Unrestricted => Repertoire::unrestricted(),
             SpecRepertoire::Packs(pack_ids) => {
-                let mut resolved = Vec::with_capacity(pack_ids.len());
+                let mut resolved = try_vec_with_capacity(pack_ids.len())?;
                 for id in pack_ids {
                     let pack_id = PackId::from_id(id).ok_or(PolicyDocumentError::UnknownId)?;
                     if let Err(BuildError::FeatureDisabled { feature, id }) =
@@ -1440,6 +1491,7 @@ impl PolicySpec {
                         BuildError::ConflictingLimits(_) => PolicyDocumentError::ConflictingLimits,
                         BuildError::LimitOutOfRange(_) => PolicyDocumentError::IntegerOutOfRange,
                         BuildError::IncompatiblePolicy => PolicyDocumentError::IncompatiblePolicy,
+                        BuildError::AllocationFailed => PolicyDocumentError::AllocationFailed,
                         BuildError::FeatureDisabled { feature, id } => {
                             PolicyDocumentError::FeatureDisabled { feature, id }
                         }
@@ -1452,7 +1504,7 @@ impl PolicySpec {
                     _ => PolicyDocumentError::ConflictingLimits,
                 })?;
 
-                let mut resolved_rules = Vec::with_capacity(rule_specs.len());
+                let mut resolved_rules = try_vec_with_capacity(rule_specs.len())?;
                 for entry in rule_specs {
                     let rule_id =
                         RuleId::from_id(&entry.id).ok_or(PolicyDocumentError::UnknownId)?;
@@ -1466,7 +1518,7 @@ impl PolicySpec {
                     }
                     resolved_rules.push(RuleEntry::new(rule_id, entry.action));
                 }
-                resolved_rules.sort_by_key(|a| a.id);
+                resolved_rules.sort_unstable_by_key(|a| a.id);
 
                 if let Some(field_id) = field {
                     if resolved_rules.as_slice() != ResolvedPolicy::field_definition_rules(field_id)
@@ -1585,7 +1637,7 @@ fn parse_repertoire(value: &JcsValue) -> Result<SpecRepertoire, PolicyDocumentEr
         return Err(PolicyDocumentError::EmptyPacks);
     }
 
-    let mut packs = Vec::with_capacity(items.len());
+    let mut packs = try_vec_with_capacity(items.len())?;
     for item in items {
         let Some(s) = item.as_str() else {
             return Err(PolicyDocumentError::WrongType);
@@ -1593,7 +1645,7 @@ fn parse_repertoire(value: &JcsValue) -> Result<SpecRepertoire, PolicyDocumentEr
         if !is_abnf_definition_id(s) {
             return Err(PolicyDocumentError::InvalidId);
         }
-        packs.push(s.to_string());
+        packs.push(try_clone_str(s)?);
     }
     packs.sort_unstable();
     packs.dedup();
@@ -1604,8 +1656,7 @@ fn parse_rules(value: &JcsValue) -> Result<Vec<SpecRule>, PolicyDocumentError> {
     let Some(items) = value.as_array() else {
         return Err(PolicyDocumentError::WrongType);
     };
-    let mut rules = Vec::with_capacity(items.len());
-    let mut seen_ids = BTreeSet::new();
+    let mut rules: Vec<SpecRule> = try_vec_with_capacity(items.len())?;
 
     for item in items {
         let Some(obj) = item.as_object() else {
@@ -1624,7 +1675,7 @@ fn parse_rules(value: &JcsValue) -> Result<Vec<SpecRule>, PolicyDocumentError> {
                 if !is_abnf_definition_id(s) {
                     return Err(PolicyDocumentError::InvalidId);
                 }
-                s.clone()
+                try_clone_str(s)?
             }
             Some(_) => return Err(PolicyDocumentError::WrongType),
         };
@@ -1671,13 +1722,13 @@ fn parse_rules(value: &JcsValue) -> Result<Vec<SpecRule>, PolicyDocumentError> {
 
         parse_empty_extension_array(obj, "exceptions")?;
 
-        if !seen_ids.insert(id.clone()) {
+        if rules.iter().any(|existing| existing.id == id) {
             return Err(PolicyDocumentError::DuplicateRule);
         }
         rules.push(SpecRule { id, action });
     }
 
-    rules.sort_by(|a, b| a.id.cmp(&b.id));
+    rules.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     Ok(rules)
 }
 
@@ -1801,8 +1852,22 @@ pub(crate) fn write_resolved_policy_canonical(
     }
 
     out.write_str(",\"rules\":[")?;
-    let mut rules: Vec<RuleEntry> = policy.rules().to_vec();
-    rules.sort_by_key(|a| a.id);
+    let policy_rules = policy.rules();
+    if policy_rules.is_sorted_by_key(|a| a.id) {
+        write_canonical_rule_entries(policy_rules, out)?;
+    } else {
+        let mut rules: Vec<RuleEntry> = Vec::new();
+        rules
+            .try_reserve_exact(policy_rules.len())
+            .map_err(|_| fmt::Error)?;
+        rules.extend_from_slice(policy_rules);
+        rules.sort_unstable_by_key(|a| a.id);
+        write_canonical_rule_entries(&rules, out)?;
+    }
+    out.write_str("],\"schema\":1,\"semantics\":\"core@1\"}")
+}
+
+fn write_canonical_rule_entries(rules: &[RuleEntry], out: &mut impl fmt::Write) -> fmt::Result {
     for (i, entry) in rules.iter().enumerate() {
         if i > 0 {
             out.write_char(',')?;
@@ -1820,5 +1885,5 @@ pub(crate) fn write_resolved_policy_canonical(
         }
         out.write_str("]}")?;
     }
-    out.write_str("],\"schema\":1,\"semantics\":\"core@1\"}")
+    Ok(())
 }

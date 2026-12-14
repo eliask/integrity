@@ -36,7 +36,7 @@ Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::
 | `unassigned@1` | Refuses | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
 | `styled-alphanumerics@1` | Refuses | Letters and digits in encoded styles, such as bold `𝐀` or circled `①`, which filters can miss and screen readers read poorly. |
 | `nonstandard-separators@1` | Refuses | Line/paragraph separators U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside contiguous runs adjacent to CJK script, listed punctuation, or U+3007 context. |
-| `detached-marks@1` | Refuses | Combining or spacing marks not attached to a letter/number/symbol base or complete recognized keycap/emoji variation structure. |
+| `detached-marks@1` | Refuses | Combining or spacing marks (`Mn`, `Mc`, `Me`) and other UAX #29 grapheme extenders (`Grapheme_Cluster_Break=Extend` or `SpacingMark`, such as `U+0E33`, `U+0EB3`, `U+FF9E`–`U+FF9F`, `U+1F3FB`–`U+1F3FF`) not attached to a letter/number/symbol base or complete recognized keycap/emoji variation structure. |
 | `excessive-marks@1` | Refuses | Runs of seven or more consecutive marks (`Mn`, `Mc`, `Me`) in NFD. |
 | `blank@1` | Refuses (labels only) | Nonempty candidates made solely of `White_Space` and the 12 explicit non-`White_Space` blank scalars (`U+2800`, `U+3164`, `U+115F`, `U+1160`, `U+FFA0`, `U+180E`, `U+034F`, `U+200B`, `U+200C`, `U+200D`, `U+2060`, `U+FEFF`). Empty strings do not match; use `min_limit` for required fields. |
 | `line-end-whitespace@1` | Repairs, prose only | Spaces or tabs at line ends, which the display hides and which can carry hidden data. They are trimmed. |

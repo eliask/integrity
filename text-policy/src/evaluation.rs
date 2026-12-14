@@ -2493,13 +2493,7 @@ fn run_core(
 
     // Candidate guard runs before authorized NFC.
     let cand_pass_idx = provenance.edit_map.passes().len();
-    match check_matchers(
-        edition,
-        plan.candidate_matchers(),
-        packs,
-        candidate,
-        &mut acct.work,
-    ) {
+    match check_matchers(edition, plan.candidate_matchers(), packs, candidate, acct) {
         Ok(Some(m)) => {
             let attr = match attribute_pass_span(&provenance.edit_map, cand_pass_idx, &m.span, acct)
             {
@@ -2561,7 +2555,7 @@ fn run_core(
             plan.output_matchers_after_nfc(),
             packs,
             candidate,
-            &mut acct.work,
+            acct,
         )
     } else {
         check_matchers(
@@ -2569,7 +2563,7 @@ fn run_core(
             plan.postcondition_matchers(),
             packs,
             candidate,
-            &mut acct.work,
+            acct,
         )
     };
     match out_match_res {
@@ -2686,7 +2680,13 @@ pub(crate) fn check_matchers_for_test(
     candidate: &str,
     work: &mut WorkMeter<'_>,
 ) -> Result<Option<DecidingMatch>, Exhaustion> {
-    check_matchers(edition, matchers, packs, candidate, work)
+    let mut acct = Accounting::new(WorkMeter::with_cancel(work.remaining(), None), None);
+    let res = check_matchers(edition, matchers, packs, candidate, &mut acct);
+    let spent = acct.work.spent();
+    if spent > 0 {
+        let _ = work.charge_u64(spent);
+    }
+    res
 }
 
 fn check_matchers(
@@ -2694,33 +2694,67 @@ fn check_matchers(
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
     packs: Option<&crate::PackSet>,
     candidate: &str,
-    work: &mut WorkMeter<'_>,
+    acct: &mut Accounting<'_>,
 ) -> Result<Option<DecidingMatch>, Exhaustion> {
     for entry in matchers {
         let mut pending_kind: Option<FindingKind> = None;
         let mut decided: Option<DecidingMatch> = None;
-        let emit = |span: Option<Range<usize>>, kind: FindingKind, _work: &mut WorkMeter<'_>| {
-            if let Some(span) = span {
-                decided = Some(DecidingMatch {
-                    matcher: entry.matcher,
-                    kind: pending_kind.unwrap_or(kind),
-                    is_repair_postcondition: entry.is_repair_postcondition,
-                    span,
-                });
-                Ok(MatchControl::Decided(()))
-            } else {
-                pending_kind.get_or_insert(kind);
-                Ok(MatchControl::Continue)
-            }
-        };
         let control = match entry.matcher {
             PolicyMatcher::Repertoire => {
                 let packs = packs.ok_or(Exhaustion::Internal)?;
-                crate::profile::repertoire::matches(edition, packs, candidate, work, emit)?
+                crate::profile::repertoire::matches(
+                    edition,
+                    packs,
+                    candidate,
+                    &mut acct.work,
+                    |span, kind, _| {
+                        if let Some(span) = span {
+                            decided = Some(DecidingMatch {
+                                matcher: entry.matcher,
+                                kind: pending_kind.unwrap_or(kind),
+                                is_repair_postcondition: entry.is_repair_postcondition,
+                                span,
+                            });
+                            Ok(MatchControl::Decided(()))
+                        } else {
+                            pending_kind.get_or_insert(kind);
+                            Ok(MatchControl::Continue)
+                        }
+                    },
+                )?
             }
-            PolicyMatcher::Rule(rule) => {
-                scan::run_rule(edition, candidate, true, rule, work, emit)?
+            PolicyMatcher::Rule(RuleId::NON_NFC_V1) => {
+                scan::run_non_nfc(edition, candidate, true, acct, |span, _| {
+                    decided = Some(DecidingMatch {
+                        matcher: entry.matcher,
+                        kind: pending_kind.unwrap_or(FindingKind::NonNfc),
+                        is_repair_postcondition: entry.is_repair_postcondition,
+                        span,
+                    });
+                    Ok(MatchControl::Decided(()))
+                })?
             }
+            PolicyMatcher::Rule(rule) => scan::run_rule(
+                edition,
+                candidate,
+                true,
+                rule,
+                &mut acct.work,
+                |span, kind, _| {
+                    if let Some(span) = span {
+                        decided = Some(DecidingMatch {
+                            matcher: entry.matcher,
+                            kind: pending_kind.unwrap_or(kind),
+                            is_repair_postcondition: entry.is_repair_postcondition,
+                            span,
+                        });
+                        Ok(MatchControl::Decided(()))
+                    } else {
+                        pending_kind.get_or_insert(kind);
+                        Ok(MatchControl::Continue)
+                    }
+                },
+            )?,
         };
         if matches!(control, MatchControl::Decided(())) {
             return Ok(Some(decided.ok_or(Exhaustion::Internal)?));
@@ -3761,6 +3795,62 @@ fn compute_refuse_counts(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn record_collected_finding(
+    matcher: PolicyMatcher,
+    span: Option<Range<usize>>,
+    kind: FindingKind,
+    pass_idx: usize,
+    edit_map: &EditMap,
+    cap: usize,
+    findings: &mut Vec<PolicyFinding>,
+    findings_cap: &mut usize,
+    omitted: &mut usize,
+    state: &mut SectionState,
+    work: &mut WorkMeter<'_>,
+    mut storage: Option<&mut StorageAccount>,
+) -> Result<MatchControl, Exhaustion> {
+    let Some(span) = span else {
+        return Ok(MatchControl::Continue);
+    };
+    if findings.len() >= cap {
+        *omitted += 1;
+        return Ok(MatchControl::Continue);
+    }
+    let attribution = match (Offset::try_from(span.start), Offset::try_from(span.end)) {
+        (Ok(start), Ok(end)) => {
+            match edit_map.try_attribute_pass_range_tracked(
+                pass_idx,
+                start,
+                end,
+                work,
+                storage.as_deref_mut(),
+            ) {
+                Ok(attr) => attr,
+                Err(err) => {
+                    *state = SectionState::Incomplete(map_span_compute_err(err));
+                    Attribution::Unavailable
+                }
+            }
+        }
+        _ => Attribution::Unavailable,
+    };
+    let needed = findings
+        .len()
+        .checked_add(1)
+        .ok_or(Exhaustion::WorkingStorage)?;
+    if needed > *findings_cap {
+        crate::execution::grow_tracked_vec(findings, findings_cap, needed, true, storage)
+            .map_err(Accounting::map_storage_fail)?;
+    }
+    findings.push(PolicyFinding {
+        matcher,
+        kind,
+        attribution,
+    });
+    Ok(MatchControl::Continue)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn collect_policy_findings(
     edition: Edition,
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
@@ -3777,54 +3867,6 @@ fn collect_policy_findings(
     let mut state = SectionState::Complete;
 
     for entry in matchers {
-        let emit = |span: Option<Range<usize>>, kind: FindingKind, work: &mut WorkMeter<'_>| {
-            let Some(span) = span else {
-                return Ok(MatchControl::Continue);
-            };
-            if findings.len() >= cap {
-                omitted += 1;
-                return Ok(MatchControl::Continue);
-            }
-            let attribution = match (Offset::try_from(span.start), Offset::try_from(span.end)) {
-                (Ok(start), Ok(end)) => {
-                    match edit_map.try_attribute_pass_range_tracked(
-                        pass_idx,
-                        start,
-                        end,
-                        work,
-                        acct.storage.as_deref_mut(),
-                    ) {
-                        Ok(attr) => attr,
-                        Err(err) => {
-                            state = SectionState::Incomplete(map_span_compute_err(err));
-                            Attribution::Unavailable
-                        }
-                    }
-                }
-                _ => Attribution::Unavailable,
-            };
-            let needed = findings
-                .len()
-                .checked_add(1)
-                .ok_or(Exhaustion::WorkingStorage)?;
-            if needed > findings_cap {
-                crate::execution::grow_tracked_vec(
-                    &mut findings,
-                    &mut findings_cap,
-                    needed,
-                    true,
-                    acct.storage.as_deref_mut(),
-                )
-                .map_err(Accounting::map_storage_fail)?;
-            }
-            findings.push(PolicyFinding {
-                matcher: entry.matcher,
-                kind,
-                attribution,
-            });
-            Ok(MatchControl::Continue)
-        };
-
         let res = match entry.matcher {
             PolicyMatcher::Repertoire => {
                 let Some(packs) = packs else {
@@ -3839,12 +3881,65 @@ fn collect_policy_findings(
                     packs,
                     stage_text,
                     &mut acct.work,
-                    emit,
+                    |span, kind, work| {
+                        record_collected_finding(
+                            entry.matcher,
+                            span,
+                            kind,
+                            pass_idx,
+                            edit_map,
+                            cap,
+                            &mut findings,
+                            &mut findings_cap,
+                            &mut omitted,
+                            &mut state,
+                            work,
+                            acct.storage.as_deref_mut(),
+                        )
+                    },
                 )
             }
-            PolicyMatcher::Rule(rule) => {
-                scan::run_rule(edition, stage_text, true, rule, &mut acct.work, emit)
+            PolicyMatcher::Rule(RuleId::NON_NFC_V1) => {
+                scan::run_non_nfc(edition, stage_text, true, acct, |span, acct| {
+                    record_collected_finding(
+                        entry.matcher,
+                        Some(span),
+                        FindingKind::NonNfc,
+                        pass_idx,
+                        edit_map,
+                        cap,
+                        &mut findings,
+                        &mut findings_cap,
+                        &mut omitted,
+                        &mut state,
+                        &mut acct.work,
+                        acct.storage.as_deref_mut(),
+                    )
+                })
             }
+            PolicyMatcher::Rule(rule) => scan::run_rule(
+                edition,
+                stage_text,
+                true,
+                rule,
+                &mut acct.work,
+                |span, kind, work| {
+                    record_collected_finding(
+                        entry.matcher,
+                        span,
+                        kind,
+                        pass_idx,
+                        edit_map,
+                        cap,
+                        &mut findings,
+                        &mut findings_cap,
+                        &mut omitted,
+                        &mut state,
+                        work,
+                        acct.storage.as_deref_mut(),
+                    )
+                },
+            ),
         };
 
         if let Err(ex) = res {

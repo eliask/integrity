@@ -97,7 +97,7 @@ fn pack_configuration_and_frozen_identity() {
     ] {
         let profile = Profile::from_field(
             FieldId::PROSE_V1,
-            Repertoire::packs(packs.clone()),
+            Repertoire::packs(packs),
             Limits::empty(),
             IngressConfig::default(),
         )
@@ -398,74 +398,59 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
     let multi = PackSet::MULTILINGUAL_LIMITED;
     for (packs, input, range, kind) in [
         (
-            multi.clone(),
+            multi,
             "Latin　text",
             5..8,
             FindingKind::IdeographicSpaceContext,
         ),
+        (multi, "á　text", 2..5, FindingKind::IdeographicSpaceContext),
+        (cjk, "　!", 0..3, FindingKind::IdeographicSpaceContext),
+        (cjk, "　ᄀ!", 0..3, FindingKind::IdeographicSpaceContext),
         (
-            multi.clone(),
-            "á　text",
-            2..5,
-            FindingKind::IdeographicSpaceContext,
-        ),
-        (
-            cjk.clone(),
-            "　!",
-            0..3,
-            FindingKind::IdeographicSpaceContext,
-        ),
-        (
-            cjk.clone(),
-            "　ᄀ!",
-            0..3,
-            FindingKind::IdeographicSpaceContext,
-        ),
-        (
-            greek.clone(),
+            greek,
             "ἀ",
             0..3,
             FindingKind::OutsideRepertoire { scalar: 'ἀ' },
         ),
         (
-            greek.clone(),
+            greek,
             "ά",
             0..3,
             FindingKind::OutsideRepertoire { scalar: 'ά' },
         ),
         (
-            greek.clone(),
+            greek,
             "ϐ",
             0..2,
             FindingKind::OutsideRepertoire { scalar: 'ϐ' },
         ),
         (greek, "α\u{0341}", 0..4, FindingKind::InvalidMarkSequence),
         (
-            cjk.clone(),
+            cjk,
             "ｱ",
             0..3,
             FindingKind::OutsideRepertoire { scalar: 'ｱ' },
         ),
         (
-            cjk.clone(),
+            cjk,
             "ゟ",
             0..3,
             FindingKind::OutsideRepertoire { scalar: 'ゟ' },
         ),
         (
-            cjk.clone(),
+            cjk,
             "ㅥ",
             0..3,
             FindingKind::OutsideRepertoire { scalar: 'ㅥ' },
         ),
         (
-            cjk.clone(),
+            cjk,
             "〡",
             0..3,
             FindingKind::OutsideRepertoire { scalar: '〡' },
         ),
         (
-            cjk.clone(),
+            cjk,
             "〸",
             0..3,
             FindingKind::OutsideRepertoire { scalar: '〸' },
@@ -477,35 +462,30 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
             FindingKind::OutsideRepertoire { scalar: 'Ａ' },
         ),
         (
-            cjk.clone(),
+            cjk,
             "𠀀",
             0..4,
             FindingKind::OutsideRepertoire { scalar: '𠀀' },
         ),
         (
-            cjk.clone(),
+            cjk,
             "𠮷",
             0..4,
             FindingKind::OutsideRepertoire { scalar: '𠮷' },
         ),
         (
-            cjk.clone(),
+            cjk,
             "ㄅ",
             0..3,
             FindingKind::OutsideRepertoire { scalar: 'ㄅ' },
         ),
         (
-            cjk.clone(),
+            cjk,
             "ᄀ",
             0..3,
             FindingKind::OutsideRepertoire { scalar: 'ᄀ' },
         ),
-        (
-            cjk.clone(),
-            "ᅡ",
-            0..3,
-            FindingKind::OutsideRepertoire { scalar: 'ᅡ' },
-        ),
+        (cjk, "ᅡ", 0..3, FindingKind::OutsideRepertoire { scalar: 'ᅡ' }),
         (
             cjk,
             "각ᆨ",
@@ -515,7 +495,7 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
     ] {
         let profile = Profile::from_field(
             FieldId::PROSE_V1,
-            Repertoire::packs(packs.clone()),
+            Repertoire::packs(packs),
             Limits::empty(),
             IngressConfig::default(),
         )

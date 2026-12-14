@@ -133,6 +133,10 @@ impl RuleId {
         self.descriptor().id
     }
 
+    pub(crate) const fn index(self) -> usize {
+        self.0 as usize
+    }
+
     pub const fn from_id(id: &str) -> Option<Self> {
         let mut cursor = Self::ALL;
         while let [candidate, rest @ ..] = cursor {

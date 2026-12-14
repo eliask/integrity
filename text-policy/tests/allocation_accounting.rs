@@ -7,10 +7,10 @@ use std::sync::Mutex;
 
 use bounded_unicode::Edition;
 use text_policy::{
-    AdmissionRequirements, Attribution, Budget, DecidingTarget, Execution, Exhaustion,
-    IngressConfig, IngressDecode, Input, MeasureOutcome, Outcome, PolicyBuilder, Repertoire,
-    ReportOptions, RuleId, SectionState, SourceId, Unit, Workspace, decode_ingress, inspect_in,
-    measure_in,
+    AdmissionRequirements, Attribution, Budget, BuildError, DecidingTarget, Execution, Exhaustion,
+    FieldId, IngressConfig, IngressDecode, Input, Limits, MeasureOutcome, Outcome, PackId, PackSet,
+    PolicyBuilder, PolicyDocumentError, Profile, Repertoire, ReportOptions, RuleId, SectionState,
+    SourceId, Unit, Workspace, decode_ingress, inspect_in, measure_in,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -725,5 +725,197 @@ fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
         "observed tight peak requested {} exceeded budget {}",
         stats_tight.peak_requested,
         tight_budget.working_storage_bytes()
+    );
+}
+
+#[test]
+fn probe_7_policy_compilation_and_execution_new_oom_sweep() {
+    let (_, exec_stats) = run_with_probe(None, || {
+        let mut exec = Execution::new(Budget::for_max_input(1024));
+        let _ = exec.register_source(Input::str("abc")).unwrap();
+    });
+    assert!(
+        exec_stats.total_requested <= 256,
+        "Execution::new + 1 source should only allocate tiny source metadata, saw {}",
+        exec_stats.total_requested
+    );
+    let (_, empty_exec_stats) =
+        run_with_probe(None, || Execution::new(Budget::for_max_input(1024)));
+    assert_eq!(empty_exec_stats.alloc_calls, 0);
+
+    let (field_ok, field_stats) = run_with_probe(None, || {
+        Profile::from_field(
+            FieldId::PROSE_V1,
+            Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+    });
+    assert!(field_ok.is_ok());
+    assert!(field_stats.alloc_calls > 0);
+    for nth in 0..field_stats.alloc_calls {
+        let (res, _) = run_with_probe(Some(nth), || {
+            Profile::from_field(
+                FieldId::PROSE_V1,
+                Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
+                Limits::empty(),
+                IngressConfig::strict_text(),
+            )
+        });
+        assert!(
+            matches!(res, Err(BuildError::AllocationFailed)),
+            "from_field fail#{nth} returned unexpected result: {res:?}"
+        );
+    }
+
+    let doc_bytes = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"limits":{"bytes":{"max":128}}}"#;
+    let (doc_ok, doc_stats) = run_with_probe(None, || Profile::from_policy_doc(doc_bytes));
+    let expanded_json = doc_ok
+        .unwrap()
+        .resolved_policy()
+        .try_to_canonical_json()
+        .unwrap();
+    let mut doc_ooms = 0usize;
+    for nth in 0..doc_stats.alloc_calls {
+        let (res, _) = run_with_probe(Some(nth), || Profile::from_policy_doc(doc_bytes));
+        match res {
+            Ok(_) => {}
+            Err(PolicyDocumentError::AllocationFailed) => doc_ooms += 1,
+            Err(other) => {
+                panic!("compact from_policy_doc fail#{nth} returned unexpected error: {other:?}")
+            }
+        }
+    }
+    assert!(doc_ooms > 0);
+
+    let (exp_ok, exp_stats) =
+        run_with_probe(None, || Profile::from_policy_doc(expanded_json.as_bytes()));
+    assert!(exp_ok.is_ok());
+    let mut exp_ooms = 0usize;
+    for nth in 0..exp_stats.alloc_calls {
+        let (res, _) = run_with_probe(Some(nth), || {
+            Profile::from_policy_doc(expanded_json.as_bytes())
+        });
+        match res {
+            Ok(_) => {}
+            Err(PolicyDocumentError::AllocationFailed) => exp_ooms += 1,
+            Err(other) => {
+                panic!("expanded from_policy_doc fail#{nth} returned unexpected error: {other:?}")
+            }
+        }
+    }
+    assert!(exp_ooms > 0);
+}
+
+#[test]
+fn probe_8_large_span_sort_oom_and_working_storage_bound() {
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .repair(&[RuleId::CR_V1, RuleId::PASTE_DEBRIS_V1, RuleId::NON_NFC_V1])
+        .max_limit(Unit::Graphemes, 3)
+        .compile()
+        .unwrap();
+    let payload_cr = "a\r".repeat(200);
+    let opts = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .edit_map(false);
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_output_bytes(4096)
+        .with_working_storage_bytes(1 << 20)
+        .with_work(1 << 20)
+        .with_optional_work(0)
+        .with_optional_storage_bytes(0);
+
+    let (peak_tracked, stats_peak) = run_with_probe(None, || {
+        Execution::with_scope(budget, |scope| {
+            let src = scope.register_source(Input::str(&payload_cr)).unwrap();
+            let ev = scope.evaluate_in(&profile, src, &opts).unwrap();
+            assert!(matches!(ev.outcome(), Outcome::Refuse(_)));
+            scope.usage().peak_working_storage_bytes()
+        })
+    });
+    assert!(
+        u64::try_from(stats_peak.peak_requested).unwrap() <= peak_tracked,
+        "observed peak requested {} exceeded tracked peak {peak_tracked}",
+        stats_peak.peak_requested
+    );
+
+    let payload_zwsp = "a\u{200B}".repeat(300);
+    let (_, zwsp_stats) = run_with_probe(None, || {
+        profile.evaluate_with_options(payload_zwsp.as_str(), budget, &opts)
+    });
+    for nth in 0..zwsp_stats.alloc_calls {
+        let (ev, _) = run_with_probe(Some(nth), || {
+            profile.evaluate_with_options(payload_zwsp.as_str(), budget, &opts)
+        });
+        assert!(
+            matches!(
+                ev.outcome(),
+                Outcome::Refuse(_) | Outcome::Incomplete(Exhaustion::AllocationFailed)
+            ),
+            "fail#{nth} produced unexpected outcome: {:?}",
+            ev.outcome()
+        );
+    }
+}
+
+#[test]
+fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
+    let marks = "\u{0301}".repeat(4_000);
+    let reject_nfc = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .reject(RuleId::NON_NFC_V1)
+        .compile()
+        .unwrap();
+    let opts = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .edit_map(false);
+    let zero_storage = Budget::new()
+        .with_input_bytes(64_000)
+        .with_output_bytes(64_000)
+        .with_working_storage_bytes(0)
+        .with_work(1_000_000)
+        .with_optional_work(0)
+        .with_optional_storage_bytes(0);
+
+    let (ev_zero, stats_zero) = run_with_probe(None, || {
+        reject_nfc.evaluate_with_options(marks.as_str(), zero_storage, &opts)
+    });
+    assert_eq!(
+        ev_zero.outcome(),
+        &Outcome::Incomplete(Exhaustion::WorkingStorage)
+    );
+    assert_eq!(stats_zero.peak_requested, 0);
+
+    let repair_nfc = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .repair(RuleId::NON_NFC_V1)
+        .compile()
+        .unwrap();
+    let repair_marks = format!("a{}", "\u{0301}".repeat(4_000));
+    let cap_budget = Budget::new()
+        .with_input_bytes(64_000)
+        .with_output_bytes(64_000)
+        .with_working_storage_bytes(16_384)
+        .with_work(1_000_000)
+        .with_optional_work(0)
+        .with_optional_storage_bytes(0);
+    let (ev_cap, stats_cap) = run_with_probe(None, || {
+        repair_nfc.evaluate_with_options(repair_marks.as_str(), cap_budget, &opts)
+    });
+    assert_eq!(
+        ev_cap.outcome(),
+        &Outcome::Incomplete(Exhaustion::WorkingStorage)
+    );
+    assert!(
+        u64::try_from(stats_cap.peak_requested).unwrap() <= cap_budget.working_storage_bytes(),
+        "NFC repair spilled past storage cap: {} > {}",
+        stats_cap.peak_requested,
+        cap_budget.working_storage_bytes()
     );
 }

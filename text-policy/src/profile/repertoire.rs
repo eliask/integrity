@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fmt;
 use std::ops::Range;
@@ -57,6 +56,10 @@ impl PackId {
             PackIdInner::CyrillicLimitedV1 => "cyrillic-limited@1",
             PackIdInner::CjkLimitedV1 => "cjk-limited@1",
         }
+    }
+
+    const fn bit(self) -> u8 {
+        1u8 << (self.0 as u8)
     }
 
     pub const fn from_id(id: &str) -> Option<Self> {
@@ -235,10 +238,14 @@ const fn is_strictly_sorted_packs(packs: &[PackId]) -> bool {
     true
 }
 
+const _: () = {
+    assert!(is_strictly_sorted_packs(PackId::ALL));
+};
+
 /// A non-empty union of pack selections in canonical ASCII ID order.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct PackSet {
-    packs: Cow<'static, [PackId]>,
+    mask: u8,
 }
 
 impl From<PackId> for PackSet {
@@ -247,83 +254,65 @@ impl From<PackId> for PackSet {
     }
 }
 
-const EUROPEAN_LIMITED_PACKS: &[PackId] = &[
-    PackId::CYRILLIC_LIMITED_V1,
-    PackId::GREEK_LIMITED_V1,
-    PackId::LATIN_V1,
-];
+const EUROPEAN_LIMITED_MASK: u8 =
+    PackId::CYRILLIC_LIMITED_V1.bit() | PackId::GREEK_LIMITED_V1.bit() | PackId::LATIN_V1.bit();
 
-const MULTILINGUAL_LIMITED_PACKS: &[PackId] = &[
-    PackId::CJK_LIMITED_V1,
-    PackId::CYRILLIC_LIMITED_V1,
-    PackId::GREEK_LIMITED_V1,
-    PackId::LATIN_V1,
-];
-
-const _: () = {
-    assert!(is_strictly_sorted_packs(PackId::ALL));
-    assert!(is_strictly_sorted_packs(EUROPEAN_LIMITED_PACKS));
-    assert!(is_strictly_sorted_packs(MULTILINGUAL_LIMITED_PACKS));
-};
+const MULTILINGUAL_LIMITED_MASK: u8 = PackId::CJK_LIMITED_V1.bit() | EUROPEAN_LIMITED_MASK;
 
 impl PackSet {
     /// Latin, Greek and Cyrillic.
     pub const EUROPEAN_LIMITED: Self = Self {
-        packs: Cow::Borrowed(EUROPEAN_LIMITED_PACKS),
+        mask: EUROPEAN_LIMITED_MASK,
     };
 
     /// Latin, Greek, Cyrillic and CJK.
     pub const MULTILINGUAL_LIMITED: Self = Self {
-        packs: Cow::Borrowed(MULTILINGUAL_LIMITED_PACKS),
+        mask: MULTILINGUAL_LIMITED_MASK,
     };
 
     /// Construct a non-empty pack set, sorting and deduplicating IDs.
     pub fn new(packs: impl IntoIterator<Item = PackId>) -> Result<Self, BuildError> {
-        let mut list: Vec<PackId> = packs.into_iter().collect();
-        list.sort_unstable();
-        list.dedup();
-        if list.is_empty() {
+        let mut mask = 0u8;
+        for pack in packs {
+            mask |= pack.bit();
+        }
+        if mask == 0 {
             return Err(BuildError::EmptyPacks);
         }
-        Ok(Self {
-            packs: Cow::Owned(list),
-        })
+        Ok(Self { mask })
     }
 
-    pub fn single(pack: PackId) -> Self {
+    pub const fn single(pack: PackId) -> Self {
+        Self { mask: pack.bit() }
+    }
+
+    pub const fn insert(&mut self, pack: PackId) {
+        self.mask |= pack.bit();
+    }
+
+    pub const fn union(&self, other: &Self) -> Self {
         Self {
-            packs: Cow::Owned(vec![pack]),
+            mask: self.mask | other.mask,
         }
     }
 
-    pub fn insert(&mut self, pack: PackId) {
-        if let Err(index) = self.packs.binary_search(&pack) {
-            self.packs.to_mut().insert(index, pack);
-        }
-    }
-
-    pub fn union(&self, other: &Self) -> Self {
-        let mut merged = self.clone();
-        for pack in other.iter() {
-            merged.insert(pack);
-        }
-        merged
-    }
-
-    pub fn contains(&self, pack: PackId) -> bool {
-        self.packs.binary_search(&pack).is_ok()
+    pub const fn contains(&self, pack: PackId) -> bool {
+        (self.mask & pack.bit()) != 0
     }
 
     pub fn iter(&self) -> impl Iterator<Item = PackId> + '_ {
-        self.packs.iter().copied()
+        PackId::ALL
+            .iter()
+            .copied()
+            .filter(|&pack| self.contains(pack))
     }
 
-    pub fn len(&self) -> usize {
-        self.packs.len()
+    pub const fn len(&self) -> usize {
+        self.mask.count_ones() as usize
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.packs.is_empty()
+    pub const fn is_empty(&self) -> bool {
+        self.mask == 0
     }
 }
 
@@ -598,14 +587,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pack_set_storage_is_not_capped_at_32_entries() {
-        let mut packs = PackSet {
-            packs: Cow::Owned(vec![PackId::LATIN_V1; 40]),
-        };
-        assert_eq!(packs.len(), 40);
+    fn pack_set_bitmask_is_copy_and_preserves_canonical_order() {
+        let mut packs = PackSet::single(PackId::LATIN_V1);
+        assert_eq!(packs.len(), 1);
         packs.insert(PackId::CJK_LIMITED_V1);
-        assert_eq!(packs.len(), 41);
+        packs.insert(PackId::LATIN_V1);
+        assert_eq!(packs.len(), 2);
         assert!(packs.contains(PackId::CJK_LIMITED_V1));
         assert!(packs.contains(PackId::LATIN_V1));
+        assert_eq!(
+            packs.iter().collect::<Vec<_>>(),
+            vec![PackId::CJK_LIMITED_V1, PackId::LATIN_V1]
+        );
+        assert_eq!(
+            PackSet::new([
+                PackId::LATIN_V1,
+                PackId::GREEK_LIMITED_V1,
+                PackId::CYRILLIC_LIMITED_V1
+            ]),
+            Ok(PackSet::EUROPEAN_LIMITED)
+        );
+        assert_eq!(
+            PackSet::EUROPEAN_LIMITED.union(&PackSet::single(PackId::CJK_LIMITED_V1)),
+            PackSet::MULTILINGUAL_LIMITED
+        );
     }
 }

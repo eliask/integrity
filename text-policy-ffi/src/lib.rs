@@ -441,6 +441,9 @@ pub unsafe extern "C" fn tp_policy_compile(
         let profile = match Profile::from_policy_doc(doc_bytes) {
             Ok(profile) => profile,
             Err(err) => {
+                if matches!(err, text_policy::PolicyDocumentError::AllocationFailed) {
+                    return TP_STATUS_ALLOCATION_FAILED;
+                }
                 let mut msg = FallibleString::new();
                 if write!(msg, "{err}").is_err() {
                     return TP_STATUS_ALLOCATION_FAILED;
@@ -455,14 +458,9 @@ pub unsafe extern "C" fn tp_policy_compile(
             }
         };
 
-        let mut canonical_json = FallibleString::new();
-        if profile
-            .resolved_policy()
-            .write_canonical(&mut canonical_json)
-            .is_err()
-        {
+        let Ok(canonical_json) = profile.resolved_policy().try_to_canonical_json() else {
             return TP_STATUS_ALLOCATION_FAILED;
-        }
+        };
 
         let Ok(digest_bytes) = profile.policy_digest() else {
             return TP_STATUS_INTERNAL_ERROR;
@@ -473,7 +471,7 @@ pub unsafe extern "C" fn tp_policy_compile(
 
         let Some(handle) = try_box(TpPolicy {
             profile,
-            canonical_json: canonical_json.into_string(),
+            canonical_json,
             digest_hex,
         }) else {
             return TP_STATUS_ALLOCATION_FAILED;

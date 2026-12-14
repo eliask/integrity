@@ -49,6 +49,13 @@ impl Break {
     }
 }
 
+pub(crate) fn is_extender_in(backend: &EditionBackend, c: char) -> bool {
+    matches!(
+        Break::of(backend.grapheme_break, c),
+        Break::Extend | Break::SpacingMark
+    )
+}
+
 #[derive(Clone, Copy)]
 pub struct Boundaries {
     backend: &'static EditionBackend,

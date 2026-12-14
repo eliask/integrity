@@ -877,77 +877,86 @@ impl Workspace {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 enum ExecutionIdentity {
-    #[cfg(target_has_atomic = "ptr")]
-    Shared(std::sync::Arc<()>),
-    #[cfg(not(target_has_atomic = "ptr"))]
-    Shared(std::rc::Rc<()>),
+    Shared(std::num::NonZeroU64),
     Scoped,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WeakIdentity {
-    #[cfg(target_has_atomic = "ptr")]
-    weak: std::sync::Weak<()>,
-    #[cfg(not(target_has_atomic = "ptr"))]
-    weak: std::rc::Weak<()>,
+    id: std::num::NonZeroU64,
 }
-
-impl PartialEq for WeakIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        #[cfg(target_has_atomic = "ptr")]
-        {
-            std::sync::Weak::ptr_eq(&self.weak, &other.weak)
-        }
-        #[cfg(not(target_has_atomic = "ptr"))]
-        {
-            std::rc::Weak::ptr_eq(&self.weak, &other.weak)
-        }
-    }
-}
-
-impl Eq for WeakIdentity {}
 
 impl WeakIdentity {
-    pub(crate) fn to_handle_identity(&self) -> SourceIdentity {
-        SourceIdentity::Shared(self.clone())
+    pub(crate) fn to_handle_identity(self) -> SourceIdentity {
+        SourceIdentity::Shared(self)
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum SourceIdentity {
     Shared(WeakIdentity),
     Scoped,
 }
 
+#[cfg(target_has_atomic = "64")]
+fn next_execution_id() -> std::num::NonZeroU64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_EXECUTION_ID: AtomicU64 = AtomicU64::new(1);
+    loop {
+        let id = NEXT_EXECUTION_ID.fetch_add(1, Ordering::Relaxed);
+        if let Some(nz) = std::num::NonZeroU64::new(id) {
+            return nz;
+        }
+    }
+}
+
+#[cfg(all(not(target_has_atomic = "64"), target_has_atomic = "32"))]
+fn next_execution_id() -> std::num::NonZeroU64 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT_EXECUTION_ID: AtomicU32 = AtomicU32::new(1);
+    loop {
+        let id = NEXT_EXECUTION_ID.fetch_add(1, Ordering::Relaxed);
+        if let Some(nz) = std::num::NonZeroU64::new(u64::from(id)) {
+            return nz;
+        }
+    }
+}
+
+#[cfg(all(not(target_has_atomic = "64"), not(target_has_atomic = "32")))]
+fn next_execution_id() -> std::num::NonZeroU64 {
+    use std::cell::Cell;
+
+    std::thread_local! {
+        static NEXT_EXECUTION_ID: Cell<u64> = const { Cell::new(1) };
+    }
+    NEXT_EXECUTION_ID.with(|cell| {
+        loop {
+            let id = cell.get();
+            cell.set(id.wrapping_add(1));
+            if let Some(nz) = std::num::NonZeroU64::new(id) {
+                return nz;
+            }
+        }
+    })
+}
+
 impl ExecutionIdentity {
     fn new_shared() -> Self {
-        #[cfg(target_has_atomic = "ptr")]
-        {
-            Self::Shared(std::sync::Arc::new(()))
-        }
-        #[cfg(not(target_has_atomic = "ptr"))]
-        {
-            Self::Shared(std::rc::Rc::new(()))
-        }
+        Self::Shared(next_execution_id())
     }
 
     fn weak(&self) -> Option<WeakIdentity> {
-        match self {
-            #[cfg(target_has_atomic = "ptr")]
-            Self::Shared(arc) => Some(WeakIdentity {
-                weak: std::sync::Arc::downgrade(arc),
-            }),
-            #[cfg(not(target_has_atomic = "ptr"))]
-            Self::Shared(rc) => Some(WeakIdentity {
-                weak: std::rc::Rc::downgrade(rc),
-            }),
+        match *self {
+            Self::Shared(id) => Some(WeakIdentity { id }),
             Self::Scoped => None,
         }
     }
 
-    fn to_source_identity(&self) -> SourceIdentity {
+    fn to_source_identity(self) -> SourceIdentity {
         match self.weak() {
             Some(weak) => SourceIdentity::Shared(weak),
             None => SourceIdentity::Scoped,
@@ -956,20 +965,7 @@ impl ExecutionIdentity {
 
     fn matches(&self, other: &SourceIdentity) -> bool {
         match (self, other) {
-            (Self::Shared(strong), SourceIdentity::Shared(weak)) => {
-                #[cfg(target_has_atomic = "ptr")]
-                {
-                    weak.weak
-                        .upgrade()
-                        .is_some_and(|up| std::sync::Arc::ptr_eq(strong, &up))
-                }
-                #[cfg(not(target_has_atomic = "ptr"))]
-                {
-                    weak.weak
-                        .upgrade()
-                        .is_some_and(|up| std::rc::Rc::ptr_eq(strong, &up))
-                }
-            }
+            (Self::Shared(id), SourceIdentity::Shared(weak)) => *id == weak.id,
             (Self::Scoped, SourceIdentity::Scoped) => true,
             _ => false,
         }
@@ -1316,24 +1312,7 @@ impl<'c> Execution<'c> {
     /// Release a [`StorageReservation`] acquired from [`Execution::reserve_working_storage`].
     pub fn release_working_storage(&mut self, reservation: StorageReservation) {
         let matches = match &self.identity {
-            ExecutionIdentity::Shared(strong) => {
-                #[cfg(target_has_atomic = "ptr")]
-                {
-                    reservation
-                        .identity
-                        .weak
-                        .upgrade()
-                        .is_some_and(|up| std::sync::Arc::ptr_eq(strong, &up))
-                }
-                #[cfg(not(target_has_atomic = "ptr"))]
-                {
-                    reservation
-                        .identity
-                        .weak
-                        .upgrade()
-                        .is_some_and(|up| std::rc::Rc::ptr_eq(strong, &up))
-                }
-            }
+            ExecutionIdentity::Shared(id) => *id == reservation.identity.id,
             ExecutionIdentity::Scoped => false,
         };
         if matches {
@@ -1812,7 +1791,9 @@ fn merge_attributed_spans(
     approximate: bool,
     mut storage: Option<&mut StorageAccount>,
 ) -> Result<ChainState, Exhaustion> {
-    spans.inner.sort_by_key(|s| (s.start(), s.end()));
+    spans
+        .inner
+        .sort_unstable_by_key(|s| (s.source(), s.start(), s.end()));
     let mut merged = TrackedVec::<Span>::new();
     for span in spans.as_slice().iter().copied() {
         if let Some(last) = merged.as_slice().last().copied()

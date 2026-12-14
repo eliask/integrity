@@ -388,6 +388,11 @@ impl Edition {
         range_value(self.backend.marks, scalar)
     }
 
+    /// Whether `scalar` extends a preceding grapheme cluster (`Extend` or `SpacingMark` under UAX #29).
+    pub fn is_grapheme_extender(&self, scalar: char) -> bool {
+        grapheme::is_extender_in(self.backend, scalar)
+    }
+
     /// Look up a concrete script handle by its UCD short script name (for example `"Latn"`).
     pub const fn script_from_name(&self, name: &str) -> Option<Script> {
         let mut entries = self.backend.script_names;
@@ -565,6 +570,14 @@ pub trait Meter {
     type Error;
 
     fn charge(&mut self, units: u64) -> Result<(), Self::Error>;
+
+    /// Request `delta_bytes` of additional scratch heap capacity prior to allocation.
+    fn reserve_scratch_bytes(&mut self, _delta_bytes: usize) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    /// Release `delta_bytes` of previously reserved scratch heap capacity.
+    fn release_scratch_bytes(&mut self, _delta_bytes: usize) {}
 }
 
 impl<M: Meter + ?Sized> Meter for &mut M {
@@ -572,6 +585,14 @@ impl<M: Meter + ?Sized> Meter for &mut M {
 
     fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
         (**self).charge(units)
+    }
+
+    fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Self::Error> {
+        (**self).reserve_scratch_bytes(delta_bytes)
+    }
+
+    fn release_scratch_bytes(&mut self, delta_bytes: usize) {
+        (**self).release_scratch_bytes(delta_bytes);
     }
 }
 
@@ -1052,6 +1073,32 @@ mod tests {
         let mut b_default = grapheme::Boundaries::for_edition(Edition::U18_0_2026);
         assert_eq!(b_latest.starts_cluster('B'), b_default.starts_cluster('B'));
         assert_eq!(b_latest.starts_cluster('A'), b_default.starts_cluster('A'));
+
+        let u18 = Edition::U18_0_2026;
+        for ch in [
+            '\u{0E33}',
+            '\u{0EB3}',
+            '\u{FF9E}',
+            '\u{FF9F}',
+            '\u{1F3FB}',
+            '\u{1F3FF}',
+            '\u{200C}',
+            '\u{E0020}',
+            '\u{0301}',
+        ] {
+            assert!(
+                u18.is_grapheme_extender(ch),
+                "expected grapheme extender: U+{:04X}",
+                u32::from(ch)
+            );
+        }
+        for ch in ['a', ' ', '\u{200D}', '\u{102B}'] {
+            assert!(
+                !u18.is_grapheme_extender(ch),
+                "expected non-extender: U+{:04X}",
+                u32::from(ch)
+            );
+        }
     }
 
     #[cfg(feature = "edition-u18")]

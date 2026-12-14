@@ -336,7 +336,7 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
         let packs = PackSet::single(pack_id);
         let policy_res = PolicyBuilder::new()
             .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(packs.clone()))
+            .repertoire(Repertoire::packs(packs))
             .reject(RuleId::CONTROLS_V1)
             .build();
         let resolved_derived_res = base_resolved

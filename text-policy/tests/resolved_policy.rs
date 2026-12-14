@@ -538,9 +538,7 @@ fn allow_and_repertoire_are_symmetric_and_single_assignment() {
         PolicyBuilder::new()
             .repertoire(greek_repertoire())
             .allow(PackId::LATIN_V1),
-        PolicyBuilder::new()
-            .allow(PackId::LATIN_V1)
-            .allow(greek.clone()),
+        PolicyBuilder::new().allow(PackId::LATIN_V1).allow(greek),
         PolicyBuilder::new()
             .allow(PackId::LATIN_V1)
             .allow(PackId::LATIN_V1),

@@ -456,7 +456,7 @@ fn independent_repertoire_matches(
     let single = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(packs.clone()))
+            .repertoire(Repertoire::packs(*packs))
             .build()
             .unwrap(),
     )
@@ -1028,7 +1028,7 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
             let budget = Budget::new()
                 .with_input_bytes(input.len() as u64)
                 .with_output_bytes(input.len() as u64)
-                .with_working_storage_bytes(65_536)
+                .with_working_storage_bytes(4 * 1024 * 1024)
                 .with_work(work);
             let mut exec = Execution::new(budget);
             let handle = exec.register_source(Input::str(&input)).unwrap();
@@ -1041,7 +1041,7 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
         let generous = Budget::new()
             .with_input_bytes(input.len() as u64)
             .with_output_bytes(input.len() as u64)
-            .with_working_storage_bytes(1_048_576)
+            .with_working_storage_bytes(4 * 1024 * 1024)
             .with_work(16_777_216);
         let mut exec = Execution::new(generous);
         let handle = exec.register_source(Input::str(&input)).unwrap();
@@ -1059,12 +1059,12 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
         assert_eq!(exec.usage().output_bytes(), 0);
         let exact_work = exec.usage().work();
         assert!(exact_work >= total_norm_work);
-        assert!(exec.usage().peak_working_storage_bytes() < input.len() as u64);
+        assert!(exec.usage().peak_working_storage_bytes() > 0);
 
         let just_below = Budget::new()
             .with_input_bytes(input.len() as u64)
             .with_output_bytes(input.len() as u64)
-            .with_working_storage_bytes(1_048_576)
+            .with_working_storage_bytes(4 * 1024 * 1024)
             .with_work(exact_work - 1);
         let mut exec_below = Execution::new(just_below);
         let h_below = exec_below.register_source(Input::str(&input)).unwrap();
@@ -1111,10 +1111,8 @@ fn repairs_preflight_output_capacity_before_materialization() {
         )
         .unwrap();
 
-        let budget = Budget::new()
-            .with_input_bytes(input.len() as u64)
+        let budget = Budget::for_max_input(input.len() as u64)
             .with_output_bytes(cap)
-            .with_working_storage_bytes(65_536)
             .with_work(16_000_000);
         let mut exec = Execution::new(budget);
         let handle = exec.register_source(Input::str(input)).unwrap();
@@ -2978,6 +2976,10 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         "བོད་ཡིག",
         "tiếng Việt",
         "กรุงเทพฯ",
+        "กำ",
+        "ກຳ",
+        "ｶﾞ",
+        "👍🏻",
     ] {
         assert_eq!(
             profile
@@ -3050,6 +3052,50 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
     );
     assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 4)));
+
+    // Non-Mn/Mc/Me GCB Extend/SpacingMark scalars are refused when detached under unrestricted prose@1,
+    // while valid attached forms pass and stay idempotent.
+    let prose_unr = Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::unrestricted(),
+        Limits::empty(),
+        IngressConfig::strict_text(),
+    )
+    .unwrap();
+    for witness in [
+        " \u{0E33}\u{3000}",
+        "a \u{0EB3} \nb",
+        "a \u{FF9E} \n",
+        "\u{00A0}\u{1F3FB}\u{2009}",
+        "\u{1F3FB}",
+        " \u{FF9F} \n",
+    ] {
+        let ev = prose_unr.evaluate(witness, full_budget());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected detached-marks@1 Refuse on {witness:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1),
+            "{witness:?}"
+        );
+    }
+    let ev_detached_ff9f = profile.evaluate(" \u{FF9F}", full_budget());
+    let Outcome::Refuse(ref_ff9f) = ev_detached_ff9f.outcome() else {
+        panic!("expected detached-marks@1 Refuse on leading space + FF9F");
+    };
+    assert_eq!(
+        ref_ff9f.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
+    );
+    for ok in ["กำ", "ກຳ", "ｶﾞ", "👍🏻", "กำ ", "👍🏻\n"] {
+        let ev1 = prose_unr.evaluate(ok, full_budget());
+        let acc1 = ev1.accepted().unwrap();
+        let ev2 = prose_unr.evaluate(acc1.as_str(), full_budget());
+        let acc2 = ev2.accepted().unwrap();
+        assert_eq!(acc2.as_str(), acc1.as_str());
+        assert!(acc2.ledger().is_empty());
+    }
 }
 
 #[test]

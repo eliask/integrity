@@ -300,26 +300,27 @@ class WasmRuntime {
     if (!(budget instanceof Budget)) {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "budget must be an instance of Budget");
     }
+    const inputBytes = toU64BigInt(budget.inputBytes, "inputBytes");
+    const outputBytes = toU64BigInt(budget.outputBytes, "outputBytes");
+    const workingStorageBytes = toU64BigInt(budget.workingStorageBytes, "workingStorageBytes");
+    const work = toU64BigInt(budget.work, "work");
+    const optionalWork = toU64BigInt(budget.optionalWork, "optionalWork");
+    const optionalStorageBytes = toU64BigInt(budget.optionalStorageBytes, "optionalStorageBytes");
+    const hasOptionalWork = budget.hasOptionalWork ? 1 : 0;
+    const hasOptionalStorageBytes = budget.hasOptionalStorageBytes ? 1 : 0;
+
     const ptr = this.alloc(BUDGET_STRUCT_SIZE);
     const view = new Uint8Array(this.memory.buffer, ptr, BUDGET_STRUCT_SIZE);
     view.fill(0);
     const dv = new DataView(this.memory.buffer);
-    dv.setBigUint64(ptr + 0, toU64BigInt(budget.inputBytes, "inputBytes"), true);
-    dv.setBigUint64(ptr + 8, toU64BigInt(budget.outputBytes, "outputBytes"), true);
-    dv.setBigUint64(
-      ptr + 16,
-      toU64BigInt(budget.workingStorageBytes, "workingStorageBytes"),
-      true,
-    );
-    dv.setBigUint64(ptr + 24, toU64BigInt(budget.work, "work"), true);
-    dv.setUint8(ptr + 32, budget.hasOptionalWork ? 1 : 0);
-    dv.setUint8(ptr + 33, budget.hasOptionalStorageBytes ? 1 : 0);
-    dv.setBigUint64(ptr + 40, toU64BigInt(budget.optionalWork, "optionalWork"), true);
-    dv.setBigUint64(
-      ptr + 48,
-      toU64BigInt(budget.optionalStorageBytes, "optionalStorageBytes"),
-      true,
-    );
+    dv.setBigUint64(ptr + 0, inputBytes, true);
+    dv.setBigUint64(ptr + 8, outputBytes, true);
+    dv.setBigUint64(ptr + 16, workingStorageBytes, true);
+    dv.setBigUint64(ptr + 24, work, true);
+    dv.setUint8(ptr + 32, hasOptionalWork);
+    dv.setUint8(ptr + 33, hasOptionalStorageBytes);
+    dv.setBigUint64(ptr + 40, optionalWork, true);
+    dv.setBigUint64(ptr + 48, optionalStorageBytes, true);
     return ptr;
   }
 
@@ -366,14 +367,16 @@ class WasmRuntime {
         "options must be an instance of ReportOptions",
       );
     }
+    const findings = toU32(options.findings, "findings");
+    const observations = toU32(options.observations, "observations");
     const ptr = this.alloc(REPORT_OPTIONS_STRUCT_SIZE);
     new Uint8Array(this.memory.buffer, ptr, REPORT_OPTIONS_STRUCT_SIZE).fill(0);
     const dv = new DataView(this.memory.buffer);
     dv.setUint8(ptr + 0, options.counts ? 1 : 0);
     dv.setUint8(ptr + 1, options.refusedCandidate ? 1 : 0);
     dv.setUint8(ptr + 2, options.editMap ? 1 : 0);
-    dv.setUint32(ptr + 4, toU32(options.findings, "findings"), true);
-    dv.setUint32(ptr + 8, toU32(options.observations, "observations"), true);
+    dv.setUint32(ptr + 4, findings, true);
+    dv.setUint32(ptr + 8, observations, true);
     return ptr;
   }
 
@@ -702,13 +705,14 @@ class WasmPolicy {
       );
     }
 
-    const budgetPtr = this.#rt.writeBudgetToWasm(budget);
+    let budgetPtr = 0;
     let optsPtr = 0;
     let outEvalPtr = 0;
     let inPtr = 0;
     let inAllocSize = 0;
 
     try {
+      budgetPtr = this.#rt.writeBudgetToWasm(budget);
       if (reportOptions !== null) {
         optsPtr = this.#rt.writeReportOptionsToWasm(reportOptions);
       }

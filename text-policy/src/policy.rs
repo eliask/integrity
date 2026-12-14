@@ -1,11 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use bounded_unicode::Edition;
 
 use crate::canonical::{
     self, CANONICAL_POLICY_DIGEST_DOMAIN, ParseLimits, PolicyDocumentError, PolicySpec, Sha256,
-    hex_digest,
+    hex_digest, try_vec_from_slice,
 };
 use crate::profile::repertoire::check_repertoire_features;
 use crate::{BuildError, FieldId, PackSet, Profile, Repertoire, RuleId, Unit, UnknownId};
@@ -319,38 +318,53 @@ impl Limits {
 }
 
 /// A set of versioned rule IDs accepted by [`PolicyBuilder`] rule methods.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct RuleIdSet(BTreeSet<RuleId>);
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RuleIdSet(u32);
 
 impl RuleIdSet {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self(0)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub const fn is_empty(&self) -> bool {
+        self.0 == 0
     }
 
-    pub fn len(&self) -> usize {
-        self.0.len()
+    pub const fn len(&self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    pub(crate) const fn contains(&self, rule: RuleId) -> bool {
+        (self.0 & (1u32 << rule.index())) != 0
+    }
+
+    pub(crate) const fn insert(&mut self, rule: RuleId) {
+        self.0 |= 1u32 << rule.index();
     }
 
     pub fn iter(&self) -> impl Iterator<Item = RuleId> + '_ {
-        self.0.iter().copied()
+        RuleId::ALL
+            .iter()
+            .copied()
+            .filter(|&rule| self.contains(rule))
     }
 }
 
 impl From<RuleId> for RuleIdSet {
     fn from(rule: RuleId) -> Self {
-        let mut set = BTreeSet::new();
+        let mut set = Self::new();
         set.insert(rule);
-        Self(set)
+        set
     }
 }
 
 impl From<&[RuleId]> for RuleIdSet {
     fn from(rules: &[RuleId]) -> Self {
-        Self(rules.iter().copied().collect())
+        let mut set = Self::new();
+        for &rule in rules {
+            set.insert(rule);
+        }
+        set
     }
 }
 
@@ -362,7 +376,7 @@ impl<const N: usize> From<&[RuleId; N]> for RuleIdSet {
 
 impl From<Vec<RuleId>> for RuleIdSet {
     fn from(rules: Vec<RuleId>) -> Self {
-        Self(rules.into_iter().collect())
+        Self::from(rules.as_slice())
     }
 }
 
@@ -374,7 +388,11 @@ impl From<&Vec<RuleId>> for RuleIdSet {
 
 impl FromIterator<RuleId> for RuleIdSet {
     fn from_iter<T: IntoIterator<Item = RuleId>>(iter: T) -> Self {
-        Self(iter.into_iter().collect())
+        let mut set = Self::new();
+        for rule in iter {
+            set.insert(rule);
+        }
+        set
     }
 }
 
@@ -526,7 +544,7 @@ impl ResolvedPolicy {
             field: Some(field),
             ingress,
             repertoire,
-            rules: field_rules.to_vec(),
+            rules: try_vec_from_slice(field_rules)?,
             limits,
         })
     }
@@ -534,20 +552,21 @@ impl ResolvedPolicy {
     /// Derive a new policy builder inheriting this policy's edition, repertoire,
     /// ingress, limits, rules, and field identity as defaults.
     pub fn into_builder(self) -> PolicyBuilder {
-        let base_rules = self
-            .rules
-            .iter()
-            .map(|entry| (entry.id, entry.action))
-            .collect();
+        let mut base_rules = [None; RULE_TABLE_LEN];
+        for entry in &self.rules {
+            if let Some(slot) = base_rules.get_mut(entry.id.index()) {
+                *slot = Some(entry.action);
+            }
+        }
         PolicyBuilder {
             derived: true,
             base_field: self.field,
             base_rules,
             field_set: true,
             duplicate_field: false,
-            removed: BTreeSet::new(),
-            added_rejects: BTreeSet::new(),
-            added_repairs: BTreeSet::new(),
+            removed: RuleIdSet::new(),
+            added_rejects: RuleIdSet::new(),
+            added_repairs: RuleIdSet::new(),
             default_edition: Some(self.edition),
             default_repertoire: Some(self.repertoire),
             default_ingress: Some(self.ingress),
@@ -634,6 +653,12 @@ impl ResolvedPolicy {
         canonical::write_resolved_policy_canonical(self, out)
     }
 
+    /// Serialize to the expanded RFC 8785 canonical schema-1 JSON string,
+    /// returning [`PolicyDocumentError::AllocationFailed`] if memory allocation fails.
+    pub fn try_to_canonical_json(&self) -> Result<String, PolicyDocumentError> {
+        canonical::try_resolved_policy_canonical_json(self)
+    }
+
     /// Serialize to the expanded RFC 8785 canonical schema-1 JSON string.
     pub fn to_canonical_json(&self) -> String {
         let mut out = String::new();
@@ -656,17 +681,19 @@ impl ResolvedPolicy {
     }
 }
 
+const RULE_TABLE_LEN: usize = RuleId::ALL.len();
+
 /// Order-independent algebraic builder for [`ResolvedPolicy`].
 #[derive(Clone, Debug, Default)]
 pub struct PolicyBuilder {
     derived: bool,
     base_field: Option<FieldId>,
-    base_rules: BTreeMap<RuleId, RuleAction>,
+    base_rules: [Option<RuleAction>; RULE_TABLE_LEN],
     field_set: bool,
     duplicate_field: bool,
-    removed: BTreeSet<RuleId>,
-    added_rejects: BTreeSet<RuleId>,
-    added_repairs: BTreeSet<RuleId>,
+    removed: RuleIdSet,
+    added_rejects: RuleIdSet,
+    added_repairs: RuleIdSet,
     default_edition: Option<Edition>,
     default_repertoire: Option<Repertoire>,
     default_ingress: Option<IngressConfig>,
@@ -695,10 +722,11 @@ impl PolicyBuilder {
         } else {
             self.field_set = true;
             self.base_field = Some(field);
-            self.base_rules = ResolvedPolicy::field_definition_rules(field)
-                .iter()
-                .map(|entry| (entry.id, entry.action))
-                .collect();
+            for entry in ResolvedPolicy::field_definition_rules(field) {
+                if let Some(slot) = self.base_rules.get_mut(entry.id.index()) {
+                    *slot = Some(entry.action);
+                }
+            }
         }
         self
     }
@@ -767,19 +795,25 @@ impl PolicyBuilder {
 
     /// Add one or more rules with action `reject`.
     pub fn reject(mut self, rules: impl Into<RuleIdSet>) -> Self {
-        self.added_rejects.extend(rules.into().iter());
+        for rule in rules.into().iter() {
+            self.added_rejects.insert(rule);
+        }
         self
     }
 
     /// Add one or more rules with action `repair`.
     pub fn repair(mut self, rules: impl Into<RuleIdSet>) -> Self {
-        self.added_repairs.extend(rules.into().iter());
+        for rule in rules.into().iter() {
+            self.added_repairs.insert(rule);
+        }
         self
     }
 
     /// Remove one or more rules from the inherited base rule set.
     pub fn without(mut self, rules: impl Into<RuleIdSet>) -> Self {
-        self.removed.extend(rules.into().iter());
+        for rule in rules.into().iter() {
+            self.removed.insert(rule);
+        }
         self
     }
 
@@ -801,43 +835,51 @@ impl PolicyBuilder {
             .or(self.default_repertoire)
             .ok_or(BuildError::MissingRepertoire)?;
 
-        for &rule in &self.added_repairs {
+        for rule in self.added_repairs.iter() {
             if !rule.descriptor().is_repairable() {
                 return Err(BuildError::NoRepair(rule));
             }
         }
-        for &rule in &self.added_rejects {
-            if self.added_repairs.contains(&rule) {
+        for rule in self.added_rejects.iter() {
+            if self.added_repairs.contains(rule) {
                 return Err(BuildError::ConflictingRuleAction(rule));
             }
         }
-        for &rule in &self.removed {
-            if !self.base_rules.contains_key(&rule) {
+        for rule in self.removed.iter() {
+            if !matches!(self.base_rules.get(rule.index()), Some(Some(_))) {
                 return Err(BuildError::NotInBase(rule));
             }
         }
 
-        let mut resolved_map = BTreeMap::new();
-        for (&rule, &action) in &self.base_rules {
-            if !self.removed.contains(&rule) {
-                resolved_map.insert(rule, action);
+        let mut resolved_map = [None; RULE_TABLE_LEN];
+        for (idx, action) in self.base_rules.iter().enumerate() {
+            if let Some(action) = *action
+                && let Some(&rule) = RuleId::ALL.get(idx)
+                && !self.removed.contains(rule)
+                && let Some(slot) = resolved_map.get_mut(idx)
+            {
+                *slot = Some(action);
             }
         }
-        for &rule in &self.added_rejects {
-            if let Some(&existing) = resolved_map.get(&rule)
-                && existing != RuleAction::Reject
+        for rule in self.added_rejects.iter() {
+            if let Some(Some(existing)) = resolved_map.get(rule.index())
+                && *existing != RuleAction::Reject
             {
                 return Err(BuildError::ConflictingRuleAction(rule));
             }
-            resolved_map.insert(rule, RuleAction::Reject);
+            if let Some(slot) = resolved_map.get_mut(rule.index()) {
+                *slot = Some(RuleAction::Reject);
+            }
         }
-        for &rule in &self.added_repairs {
-            if let Some(&existing) = resolved_map.get(&rule)
-                && existing != RuleAction::Repair
+        for rule in self.added_repairs.iter() {
+            if let Some(Some(existing)) = resolved_map.get(rule.index())
+                && *existing != RuleAction::Repair
             {
                 return Err(BuildError::ConflictingRuleAction(rule));
             }
-            resolved_map.insert(rule, RuleAction::Repair);
+            if let Some(slot) = resolved_map.get_mut(rule.index()) {
+                *slot = Some(RuleAction::Repair);
+            }
         }
 
         let mut limits = Limits::empty();
@@ -873,10 +915,19 @@ impl PolicyBuilder {
             .or(self.default_ingress)
             .unwrap_or_else(IngressConfig::strict_text);
 
-        let rules: Vec<RuleEntry> = resolved_map
-            .into_iter()
-            .map(|(id, action)| RuleEntry::new(id, action))
-            .collect();
+        let count = resolved_map.iter().filter(|entry| entry.is_some()).count();
+        let mut rules = Vec::new();
+        rules
+            .try_reserve_exact(count)
+            .map_err(|_| BuildError::AllocationFailed)?;
+        for (idx, action) in resolved_map.iter().enumerate() {
+            if let Some(action) = *action
+                && let Some(&id) = RuleId::ALL.get(idx)
+            {
+                rules.push(RuleEntry::new(id, action));
+            }
+        }
+        rules.sort_unstable_by_key(|entry| entry.id);
 
         let field = match self.base_field {
             Some(field) => {

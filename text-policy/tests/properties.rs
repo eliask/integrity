@@ -247,6 +247,14 @@ fn pack_union_corpus() -> Vec<&'static str> {
         "#\u{FE0F}\u{20E3}",
         "\u{2800}",
         "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
+        " \u{0E33}\u{3000}",
+        "a \u{0EB3} \nb",
+        "a \u{FF9E} \n",
+        "\u{00A0}\u{1F3FB}\u{2009}",
+        "กำ",
+        "ກຳ",
+        "ｶﾞ",
+        "👍🏻",
     ]
 }
 
@@ -1728,7 +1736,7 @@ fn builder_and_derived_order_independence() -> TestResult {
 
     let c1 = PolicyBuilder::new()
         .edition(Edition::U18_0_2026)
-        .allow(packs_a.clone())
+        .allow(packs_a)
         .ingress(IngressConfig::strip_encoded_signature())
         .reject(RuleId::CONTROLS_V1)
         .reject(RuleId::BIDI_CONTROLS_V1)
@@ -2152,6 +2160,57 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         );
     }
 
+    // Exhaustive length 0..=3 idempotence check including non-mark GCB Extend/SpacingMark scalars.
+    let ext_alphabet: [char; 10] = [
+        'a',
+        ' ',
+        '\u{3000}',
+        '\n',
+        '\u{0E33}',
+        '\u{0EB3}',
+        '\u{FF9E}',
+        '\u{1F3FB}',
+        'ก',
+        '👍',
+    ];
+    let mut ext_strings = Vec::with_capacity(1 + 10 + 100 + 1000);
+    ext_strings.push(String::new());
+    for &c0 in &ext_alphabet {
+        let mut s1 = String::new();
+        s1.push(c0);
+        ext_strings.push(s1.clone());
+        for &c1 in &ext_alphabet {
+            let mut s2 = s1.clone();
+            s2.push(c1);
+            ext_strings.push(s2.clone());
+            for &c2 in &ext_alphabet {
+                let mut s3 = s2.clone();
+                s3.push(c2);
+                ext_strings.push(s3);
+            }
+        }
+    }
+    let ext_budget = generous_budget();
+    for &field in FieldId::ALL {
+        let profile = Profile::from_field(
+            field,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        for input in &ext_strings {
+            if let Some(acc) = profile.evaluate(input.as_str(), ext_budget).accepted() {
+                let re_ev = profile.evaluate(acc.as_str(), ext_budget);
+                let re_acc = re_ev
+                    .accepted()
+                    .ok_or_else(|| format!("{field} extender idempotence failed on {input:?}"))?;
+                assert_eq!(re_acc.as_str(), acc.as_str());
+                assert!(re_acc.ledger().is_empty());
+            }
+        }
+    }
+
     Ok(())
 }
 
@@ -2339,7 +2398,7 @@ fn policy_spec_round_trip_and_canonicalization() -> TestResult {
                 let resolved = ResolvedPolicy::field(
                     Edition::U18_0_2026,
                     field,
-                    Repertoire::packs(packs.clone()),
+                    Repertoire::packs(packs),
                     limits,
                     ingress,
                 )
@@ -2997,7 +3056,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
         for packs in &pack_sets {
             let pack_profile = Profile::from_field(
                 field,
-                Repertoire::packs(packs.clone()),
+                Repertoire::packs(*packs),
                 Limits::empty(),
                 IngressConfig::strict_text(),
             )

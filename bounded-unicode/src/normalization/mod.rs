@@ -110,6 +110,8 @@ pub struct NormalizationScratch {
     decomposed: Vec<(u8, usize, char)>,
     composed: Vec<char>,
     max_bytes: Option<usize>,
+    decomposed_accounted_cap: usize,
+    composed_accounted_cap: usize,
 }
 
 impl NormalizationScratch {
@@ -119,6 +121,8 @@ impl NormalizationScratch {
             decomposed: Vec::new(),
             composed: Vec::new(),
             max_bytes: None,
+            decomposed_accounted_cap: 0,
+            composed_accounted_cap: 0,
         }
     }
 
@@ -128,6 +132,8 @@ impl NormalizationScratch {
             decomposed: Vec::new(),
             composed: Vec::new(),
             max_bytes: Some(max_bytes),
+            decomposed_accounted_cap: 0,
+            composed_accounted_cap: 0,
         }
     }
 
@@ -148,6 +154,19 @@ impl NormalizationScratch {
     pub fn clear(&mut self) {
         self.decomposed.clear();
         self.composed.clear();
+    }
+
+    fn take_accounted_bytes(&mut self) -> usize {
+        let total = self
+            .decomposed_accounted_cap
+            .saturating_mul(size_of::<(u8, usize, char)>())
+            .saturating_add(
+                self.composed_accounted_cap
+                    .saturating_mul(size_of::<char>()),
+            );
+        self.decomposed_accounted_cap = 0;
+        self.composed_accounted_cap = 0;
+        total
     }
 
     fn required_bytes(
@@ -171,28 +190,35 @@ impl NormalizationScratch {
             })
     }
 
-    fn reserve_for_push<T, U>(
+    #[allow(clippy::too_many_arguments)]
+    fn reserve_for_push<T, U, M: Meter + ?Sized>(
         target: &mut Vec<T>,
+        target_accounted_cap: &mut usize,
         other: &mut Vec<U>,
+        other_accounted_cap: &mut usize,
         max_bytes: Option<usize>,
         decomposed_len: usize,
         composed_len: usize,
-    ) -> Result<(), NormalizationError> {
+        meter: &mut M,
+    ) -> Result<(), M::Error>
+    where
+        M::Error: From<NormalizationError>,
+    {
         if target.len() < target.capacity() {
             return Ok(());
         }
-        let required_bytes = Self::required_bytes(decomposed_len, composed_len)?;
-        let additional = if let Some(max) = max_bytes {
+        let next_len =
+            target
+                .len()
+                .checked_add(1)
+                .ok_or(NormalizationError::ArithmeticOverflow {
+                    operation: "normalization scratch length",
+                })?;
+        let desired_cap = if let Some(max) = max_bytes {
+            let required_bytes = Self::required_bytes(decomposed_len, composed_len)?;
             if required_bytes > max {
-                return Err(NormalizationError::SegmentTooLarge { required_bytes });
+                return Err(NormalizationError::SegmentTooLarge { required_bytes }.into());
             }
-            let next_len =
-                target
-                    .len()
-                    .checked_add(1)
-                    .ok_or(NormalizationError::ArithmeticOverflow {
-                        operation: "normalization scratch length",
-                    })?;
             let min_target_bytes = next_len.checked_mul(size_of::<T>()).ok_or(
                 NormalizationError::ArithmeticOverflow {
                     operation: "normalization scratch size",
@@ -201,35 +227,81 @@ impl NormalizationScratch {
             let other_reserved = other.capacity().saturating_mul(size_of::<U>());
             if min_target_bytes.saturating_add(other_reserved) > max {
                 other.shrink_to_fit();
+                let shrunk_cap = other.capacity();
+                if shrunk_cap < *other_accounted_cap {
+                    let freed = (*other_accounted_cap - shrunk_cap).saturating_mul(size_of::<U>());
+                    *other_accounted_cap = shrunk_cap;
+                    meter.release_scratch_bytes(freed);
+                }
             }
             let current_other_reserved = other.capacity().saturating_mul(size_of::<U>());
             let min_total_reserved = min_target_bytes.saturating_add(current_other_reserved);
             if min_total_reserved > max {
                 return Err(NormalizationError::SegmentTooLarge {
                     required_bytes: min_total_reserved,
-                });
+                }
+                .into());
             }
             let headroom = max.saturating_sub(current_other_reserved);
             let max_elems = headroom / size_of::<T>();
-            let target_cap = target
+            target
                 .len()
                 .saturating_mul(2)
                 .max(4)
                 .max(next_len)
-                .min(max_elems);
-            target_cap.saturating_sub(target.len())
+                .min(max_elems)
         } else {
-            target.len().max(4)
+            target.len().saturating_mul(2).max(4).max(next_len)
         };
+
+        let additional = desired_cap.saturating_sub(target.len());
+        let old_accounted_bytes = (*target_accounted_cap).saturating_mul(size_of::<T>());
+        let desired_bytes = desired_cap.checked_mul(size_of::<T>()).ok_or(
+            NormalizationError::ArithmeticOverflow {
+                operation: "normalization scratch size",
+            },
+        )?;
+        let delta_bytes = desired_bytes.saturating_sub(old_accounted_bytes);
+        if delta_bytes > 0 {
+            meter.reserve_scratch_bytes(delta_bytes)?;
+        }
         if target.try_reserve_exact(additional).is_err() {
-            target
-                .try_reserve_exact(1)
-                .map_err(|_| NormalizationError::Allocation)?;
+            if delta_bytes > 0 {
+                meter.release_scratch_bytes(delta_bytes);
+            }
+            if additional <= 1 {
+                return Err(NormalizationError::Allocation.into());
+            }
+            let min_bytes = next_len.checked_mul(size_of::<T>()).ok_or(
+                NormalizationError::ArithmeticOverflow {
+                    operation: "normalization scratch size",
+                },
+            )?;
+            let min_delta = min_bytes.saturating_sub(old_accounted_bytes);
+            if min_delta > 0 {
+                meter.reserve_scratch_bytes(min_delta)?;
+            }
+            if target.try_reserve_exact(1).is_err() {
+                if min_delta > 0 {
+                    meter.release_scratch_bytes(min_delta);
+                }
+                return Err(NormalizationError::Allocation.into());
+            }
+            *target_accounted_cap = (*target_accounted_cap).max(next_len);
+        } else {
+            *target_accounted_cap = (*target_accounted_cap).max(desired_cap);
         }
         Ok(())
     }
 
-    fn push_decomposed(&mut self, value: (u8, usize, char)) -> Result<(), NormalizationError> {
+    fn push_decomposed<M: Meter + ?Sized>(
+        &mut self,
+        value: (u8, usize, char),
+        meter: &mut M,
+    ) -> Result<(), M::Error>
+    where
+        M::Error: From<NormalizationError>,
+    {
         let next_len =
             self.decomposed
                 .len()
@@ -240,16 +312,26 @@ impl NormalizationScratch {
         let composed_len = self.composed.len();
         Self::reserve_for_push(
             &mut self.decomposed,
+            &mut self.decomposed_accounted_cap,
             &mut self.composed,
+            &mut self.composed_accounted_cap,
             self.max_bytes,
             next_len,
             composed_len,
+            meter,
         )?;
         self.decomposed.push(value);
         Ok(())
     }
 
-    fn push_composed(&mut self, value: char) -> Result<(), NormalizationError> {
+    fn push_composed<M: Meter + ?Sized>(
+        &mut self,
+        value: char,
+        meter: &mut M,
+    ) -> Result<(), M::Error>
+    where
+        M::Error: From<NormalizationError>,
+    {
         let next_len =
             self.composed
                 .len()
@@ -260,10 +342,13 @@ impl NormalizationScratch {
         let decomposed_len = self.decomposed.len();
         Self::reserve_for_push(
             &mut self.composed,
+            &mut self.composed_accounted_cap,
             &mut self.decomposed,
+            &mut self.decomposed_accounted_cap,
             self.max_bytes,
             decomposed_len,
             next_len,
+            meter,
         )?;
         self.composed.push(value);
         Ok(())
@@ -306,7 +391,11 @@ where
     M::Error: From<NormalizationError>,
 {
     let mut scratch = NormalizationScratch::new();
-    changes_for_edition_with_scratch(edition, text, closed, meter, &mut scratch, visit)
+    let res = changes_for_edition_with_scratch(edition, text, closed, meter, &mut scratch, visit);
+    let accounted = scratch.take_accounted_bytes();
+    drop(scratch);
+    meter.release_scratch_bytes(accounted);
+    res
 }
 
 pub(crate) fn changes_for_edition_with_scratch<M: Meter + ?Sized>(
@@ -458,8 +547,16 @@ where
     M::Error: From<NormalizationError>,
 {
     let mut scratch = NormalizationScratch::new();
-    nfc_scalars_in_with_scratch(edition.backend, input, meter, &mut scratch)?;
-    Ok(scratch.composed)
+    let res = nfc_scalars_in_with_scratch(edition.backend, input, meter, &mut scratch);
+    let accounted = scratch.take_accounted_bytes();
+    let composed = if res.is_ok() {
+        scratch.composed
+    } else {
+        Vec::new()
+    };
+    meter.release_scratch_bytes(accounted);
+    res?;
+    Ok(composed)
 }
 
 pub(crate) fn nfc_scalars_into_for_edition<M: Meter + ?Sized>(
@@ -513,7 +610,7 @@ where
         if class == 0 {
             starter = Some(scratch.composed.len());
         }
-        scratch.push_composed(ch)?;
+        scratch.push_composed(ch, meter)?;
         last_class = class;
     }
 
@@ -542,7 +639,7 @@ where
         for &value in values.get(..len).ok_or(NormalizationError::Invariant)? {
             let scalar = char::from_u32(value).ok_or(NormalizationError::Invariant)?;
             let order = scratch.decomposed.len();
-            scratch.push_decomposed((0, order, scalar))?;
+            scratch.push_decomposed((0, order, scalar), meter)?;
         }
     } else if let Some((start, len)) = tables::decomposition_in(backend, ch)? {
         let mut values = tables::decomposition_values_in(backend, start, len)?.iter();
@@ -557,7 +654,7 @@ where
         }
     } else {
         let order = scratch.decomposed.len();
-        scratch.push_decomposed((tables::combining_class_in(backend, ch), order, ch))?;
+        scratch.push_decomposed((tables::combining_class_in(backend, ch), order, ch), meter)?;
     }
     Ok(())
 }
