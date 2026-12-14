@@ -3,7 +3,6 @@
 - Keep the [project MIT notice](#project-mit-notice) with the crate's code and documentation.
 - Keep the [upstream MIT notice](#upstream-mit-notice) and the [upstream Unicode notice](#upstream-unicode-notice) with the normalizer adapted from `unicode-normalization` 0.1.26.
 - Keep the separate [Unicode 18 notice](#bundled-unicode-18-data) with the bundled data and the tables generated from it.
-- Keep the [twitter-text Apache-2.0 notice](../../../text-policy/src/profile/x/licenses/twitter-text.txt) and the [twemoji-parser MIT notice](../../../text-policy/src/profile/x/licenses/twemoji-parser.txt) with the X preset.
 
 ## project MIT notice
 

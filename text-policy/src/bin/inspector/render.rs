@@ -1,14 +1,17 @@
-use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, Write};
 
+use bounded_unicode::Edition;
 use text_policy::{
-    Counts, Kind, Length, OutputContext, Profile, ProfileResult, Refusal, Resource, Scan,
-    SourceText, Unit, Utf8, Verdict, escape,
+    Affinity, Attribution, Counts, DecidingRefusal, DecidingTarget, EncodingFailure, Evaluation,
+    Exhaustion, FitBoundary, Kind, LimitReport, MeasureReport, Offset, OffsetUnit, Outcome,
+    PolicyFinding, PolicyIdentity, PolicyMatcher, RefusalClass, RefusalReason, RepairConflictCause,
+    RepairImpact, RepairRecord, ResolvedPolicy, SectionState, SourceEncoding, SourceId, SourceInfo,
+    SourceStage, Span, TextObservation, escape,
 };
 
-use super::{Args, Check, Detail, Status, Target, hn, names, repaired_warning, terminal};
+use super::{Args, Check, RawDiagnostics, RawObservation, Status, Target, names};
 
 pub(super) struct Output {
     bytes: Vec<u8>,
@@ -29,20 +32,20 @@ impl Output {
         &self.bytes
     }
 
-    pub(super) fn render(
+    fn render_doc(
         &mut self,
         args: &Args,
         id: &str,
         status: Status,
         decision: Option<Decision<'_>>,
-        findings_unavailable: bool,
-        render: impl Fn(&mut Fields<'_>) -> io::Result<()>,
+        findings_incomplete: bool,
+        render_body: impl Fn(&mut Fields<'_>) -> io::Result<()>,
     ) -> Result<(), (u8, String)> {
         let render_fields = |out: &mut Self, compact| {
             let mut fields = Fields { out, compact };
-            render(&mut fields)?;
+            render_body(&mut fields)?;
             fields.retain(|out, compact| {
-                if !findings_unavailable {
+                if !findings_incomplete {
                     Ok(())
                 } else if args.json {
                     write!(out, ",\"findings_complete\":false")
@@ -65,11 +68,11 @@ impl Output {
                 headline(out, id, status)
             }
         };
-        let write_decision = |out: &mut Self, decision: Decision<'_>, field_only| {
+        let write_decision = |out: &mut Self, decision: Decision<'_>, omit_loc| {
             if args.json {
-                decision.json(out)
+                decision.json(out, omit_loc)
             } else {
-                decision.human(out, field_only)
+                decision.human(out, omit_loc)
             }
         };
         let end: &[u8] = if args.json { b"}\n" } else { b"\n" };
@@ -94,13 +97,9 @@ impl Output {
                     return Ok(false);
                 }
                 if let Some(decision) = decision.map(Decision::abbreviated) {
-                    for (decision, field_only) in [
-                        (Some(decision), false),
-                        (decision.field_only(), true),
-                        (decision.without_location(), false),
-                    ] {
+                    for (decision, omit_loc) in [(Some(decision), false), (Some(decision), true)] {
                         if let Some(decision) = decision
-                            && self.try_field(0, |out| write_decision(out, decision, field_only))?
+                            && self.try_field(0, |out| write_decision(out, decision, omit_loc))?
                         {
                             break;
                         }
@@ -136,7 +135,25 @@ impl Output {
     }
 }
 
-pub(super) struct Fields<'a> {
+impl Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > self.cap.saturating_sub(self.bytes.len()) {
+            self.exhausted = true;
+            return Err(io::Error::other("output byte budget exhausted"));
+        }
+        self.bytes
+            .try_reserve(bytes.len())
+            .map_err(io::Error::other)?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct Fields<'a> {
     out: &'a mut Output,
     compact: bool,
 }
@@ -163,128 +180,129 @@ impl Fields<'_> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Decision<'a> {
-    Reason(Reason<'a>, Option<(SourceText, &'a [super::Span])>),
+enum Decision<'a> {
+    Core {
+        reason: &'a RefusalReason,
+        deciding: &'a DecidingRefusal,
+        attribution: &'a Attribution,
+        abbreviated: bool,
+    },
+    Encoding {
+        failure: &'a EncodingFailure,
+    },
+    Terminal {
+        rule: &'a str,
+        span: Option<&'a super::ByteSpan>,
+    },
     Difference(usize),
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Reason<'a> {
-    Rule(&'a str),
-    TargetCharacter(&'a str, Kind),
-    Refusal(&'a Refusal),
-}
-
-impl fmt::Display for Reason<'_> {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Rule(id) => out.write_str(id),
-            Self::TargetCharacter(id, kind) => {
-                out.write_str(id)?;
-                if let Some(scalar) = kind.scalar() {
-                    write!(
-                        out,
-                        " matched {} (U+{:04X})",
-                        names::name(scalar),
-                        u32::from(scalar)
-                    )?;
-                }
-                Ok(())
-            }
-            Self::Refusal(reason) => reason.fmt_with_scalar_names(out, names::opt_name),
-        }
-    }
-}
-
 impl<'a> Decision<'a> {
-    pub(super) fn malformed(span: &'a super::Span) -> Self {
-        Self::Reason(
-            Reason::Rule("malformed_utf8"),
-            Some((SourceText::Input, std::slice::from_ref(span))),
-        )
-    }
-
-    pub(super) fn profile(result: &'a ProfileResult<'_>) -> Option<Self> {
-        match &result.verdict {
-            Verdict::Refuse(reason) => Some(Self::Reason(
-                Reason::Refusal(reason),
-                refusal_location(result, reason),
-            )),
-            Verdict::InvalidUtf8 => result.refusal_source.as_ref().map(Self::malformed),
-            _ => None,
-        }
-    }
-
-    pub(super) fn target(check: &'a Check) -> Option<Self> {
-        let (rule, span, character) = check.deciding.as_ref()?;
-        Some(Self::Reason(
-            character.map_or(Reason::Rule(rule), |kind| {
-                Reason::TargetCharacter(rule, kind)
-            }),
-            Some((SourceText::Input, span.as_slice())),
-        ))
-    }
-
     fn abbreviated(self) -> Self {
         match self {
-            Self::Reason(
-                Reason::Refusal(Refusal::Rule { rule, .. } | Refusal::RepairConflict { rule, .. }),
-                location,
-            ) => Self::Reason(Reason::Rule(rule.id()), location),
-            Self::Reason(Reason::TargetCharacter(rule, _), location) => {
-                Self::Reason(Reason::Rule(rule), location)
-            }
-            Self::Reason(
-                Reason::Refusal(Refusal::DestinationText {
-                    reason: rule,
-                    scalar: Some(_),
-                    ..
-                }),
-                location,
-            ) => Self::Reason(Reason::Rule(rule), location),
-            _ => self,
+            Self::Core {
+                reason,
+                deciding,
+                attribution,
+                ..
+            } => Self::Core {
+                reason,
+                deciding,
+                attribution,
+                abbreviated: true,
+            },
+            other => other,
         }
     }
 
-    fn field_only(self) -> Option<Self> {
-        match self {
-            Self::Reason(reason, Some((text, _))) => Some(Self::Reason(reason, Some((text, &[])))),
-            _ => None,
-        }
-    }
-
-    fn without_location(self) -> Option<Self> {
-        match self {
-            Self::Reason(reason, Some(_)) => Some(Self::Reason(reason, None)),
-            _ => None,
-        }
-    }
-
-    fn json(self, out: &mut impl Write) -> io::Result<()> {
+    fn json(self, out: &mut impl Write, omit_loc: bool) -> io::Result<()> {
         match self {
             Self::Difference(offset) => write!(out, ",\"first_difference\":{offset}"),
-            Self::Reason(reason, location) => {
+            Self::Encoding { failure } => {
                 write!(out, ",\"reason\":")?;
-                json_string(out, &reason.to_string())?;
-                if let Some((text, spans)) = location {
-                    json_refusal_location(out, text, spans)?;
+                json_string(out, &failure.to_string())?;
+                if !omit_loc {
+                    let attr = Attribution::Exact(failure.span());
+                    write!(out, ",\"attribution\":")?;
+                    json_attribution(out, &attr)?;
+                }
+                Ok(())
+            }
+            Self::Terminal { rule, span } => {
+                write!(out, ",\"reason\":")?;
+                json_string(out, rule)?;
+                if !omit_loc
+                    && let Some(span) = span
+                    && let Some(s) = Span::new(
+                        SourceId::new(1),
+                        Offset::try_from(span.start).unwrap_or(Offset::MAX),
+                        Offset::try_from(span.end).unwrap_or(Offset::MAX),
+                    )
+                {
+                    let attr = Attribution::Exact(s);
+                    write!(out, ",\"attribution\":")?;
+                    json_attribution(out, &attr)?;
+                }
+                Ok(())
+            }
+            Self::Core {
+                reason,
+                deciding,
+                attribution,
+                abbreviated,
+            } => {
+                write!(out, ",\"reason\":")?;
+                if abbreviated {
+                    json_string(out, &short_reason(reason))?;
+                } else {
+                    json_string(out, &ReasonFmt(reason).to_string())?;
+                }
+                write!(out, ",\"deciding_refusal\":")?;
+                json_deciding_refusal(out, deciding)?;
+                if !omit_loc {
+                    write!(out, ",\"attribution\":")?;
+                    json_attribution(out, attribution)?;
                 }
                 Ok(())
             }
         }
     }
 
-    fn human(self, out: &mut impl Write, compact: bool) -> io::Result<()> {
+    fn human(self, out: &mut impl Write, omit_loc: bool) -> io::Result<()> {
         match self {
             Self::Difference(offset) => write!(out, " at byte {offset}"),
-            Self::Reason(reason, location) => {
-                write!(out, " ({reason}")?;
-                if let Some((text, spans)) = location {
-                    if compact && spans.is_empty() {
-                        write!(out, " in {text}")?;
-                    } else {
-                        human_location(out, text, spans)?;
-                    }
+            Self::Encoding { failure } => {
+                write!(out, " ({}", failure.kind())?;
+                if !omit_loc {
+                    write!(
+                        out,
+                        " at source bytes {}..{}",
+                        failure.span().start(),
+                        failure.span().end()
+                    )?;
+                }
+                write!(out, ")")
+            }
+            Self::Terminal { rule, span } => {
+                write!(out, " ({rule}")?;
+                if !omit_loc && let Some(span) = span {
+                    write!(out, " at source bytes {}..{}", span.start, span.end)?;
+                }
+                write!(out, ")")
+            }
+            Self::Core {
+                reason,
+                attribution,
+                abbreviated,
+                ..
+            } => {
+                if abbreviated {
+                    write!(out, " ({}", short_reason(reason))?;
+                } else {
+                    write!(out, " ({}", ReasonFmt(reason))?;
+                }
+                if !omit_loc {
+                    human_attribution(out, attribution)?;
                 }
                 write!(out, ")")
             }
@@ -292,43 +310,110 @@ impl<'a> Decision<'a> {
     }
 }
 
-impl Write for Output {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > self.cap.saturating_sub(self.bytes.len()) {
-            self.exhausted = true;
-            return Err(io::Error::other("output byte budget exhausted"));
+struct ReasonFmt<'a>(&'a RefusalReason);
+
+impl fmt::Display for ReasonFmt<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            RefusalReason::Rule { matcher, kind } => {
+                let name = match matcher {
+                    PolicyMatcher::Rule(id) => id.as_str(),
+                    PolicyMatcher::Repertoire => "repertoire@1",
+                    _ => "unknown",
+                };
+                write!(out, "{name} matched ")?;
+                if *kind == Kind::TagPayload {
+                    let is_invisibles =
+                        matches!(matcher, PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1");
+                    return out.write_str(if is_invisibles {
+                        "tag payload outside a valid flag that covers the whole grapheme cluster"
+                    } else {
+                        "tag payload outside a flag or legacy language tag"
+                    });
+                }
+                if let Some(scalar) = kind.scalar() {
+                    let tag = match kind {
+                        Kind::StyledCompatibility { tag, .. } => Some(*tag),
+                        _ => None,
+                    };
+                    let cp = u32::from(scalar);
+                    match (names::opt_name(scalar), tag) {
+                        (Some(sname), Some(tag)) => {
+                            write!(out, "{sname} (U+{cp:04X}, {})", tag.name())?
+                        }
+                        (Some(sname), None) => write!(out, "{sname} (U+{cp:04X})")?,
+                        (None, Some(tag)) => write!(out, "U+{cp:04X} ({})", tag.name())?,
+                        (None, None) => write!(out, "U+{cp:04X}")?,
+                    }
+                } else {
+                    out.write_str(kind.name())?;
+                }
+                match kind {
+                    Kind::OutsideRepertoire { .. } => {
+                        out.write_str(" outside the selected repertoire")?;
+                    }
+                    Kind::IdeographicSpaceContext => {
+                        out.write_str(" without an adjacent CJK letter or listed CJK punctuation")?;
+                    }
+                    Kind::Scalar {
+                        scalar: scalar @ ('\u{200C}' | '\u{200D}'),
+                        ..
+                    } if matches!(matcher, PolicyMatcher::Rule(id) if id.as_str() == "invisibles@1") =>
+                    {
+                        out.write_str(concat!(
+                            " (requires a listed emoji spelling covering the whole grapheme cluster",
+                            " or an immediately preceding character with Canonical_Combining_Class=Virama (9)",
+                        ))?;
+                        if *scalar == '\u{200C}' {
+                            out.write_str(" or the RFC 5892 joining context")?;
+                        }
+                        out.write_str(")")?;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+            other => write!(out, "{other}"),
         }
-        self.bytes
-            .try_reserve(bytes.len())
-            .map_err(io::Error::other)?;
-        self.bytes.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
     }
 }
 
-fn status_id(status: Status) -> &'static str {
-    match status {
-        Status::Clear => "pass",
-        Status::Invalid => "invalid_utf8",
-        Status::Refused => "refused",
-        Status::Attention => "attention",
-        Status::Unknown => "unknown",
-        Status::Different => "different",
-        Status::Incomplete(_) => "incomplete",
+fn short_reason(reason: &RefusalReason) -> String {
+    match reason {
+        RefusalReason::Rule { matcher, .. } => match matcher {
+            PolicyMatcher::Rule(id) => id.as_str().to_owned(),
+            PolicyMatcher::Repertoire => "repertoire@1".to_owned(),
+            _ => "unknown".to_owned(),
+        },
+        RefusalReason::RepairConflict { rule, .. } => rule.as_str().to_owned(),
+        RefusalReason::MaxLimitExceeded(v) => format!("max {} limit exceeded", v.unit().id()),
+        RefusalReason::MinLimitNotMet(v) => format!("min {} limit not met", v.unit().id()),
+        RefusalReason::InvalidEncoding(f) => f.kind().to_string(),
+        _ => reason.to_string(),
     }
 }
 
-fn limit_id(limit: Resource) -> &'static str {
-    match limit {
-        Resource::InputBytes => "input_bytes",
-        Resource::Work => "work",
-        Resource::OutputBytes => "output_bytes",
+fn exhaustion_id(ex: Exhaustion) -> &'static str {
+    match ex {
+        Exhaustion::InputBytes => "input_bytes",
+        Exhaustion::OutputBytes => "output_bytes",
+        Exhaustion::WorkingStorage => "working_storage",
+        Exhaustion::Work => "work",
+        Exhaustion::Cancelled => "cancelled",
+        Exhaustion::AllocationFailed => "allocation_failed",
+        Exhaustion::Internal => "internal",
         _ => "unknown",
     }
+}
+
+fn json_start(out: &mut impl Write, operation: &str, status: Status) -> io::Result<()> {
+    write!(out, "{{\"schema\":5,\"operation\":")?;
+    json_string(out, operation)?;
+    write!(out, ",\"outcome\":\"{}\"", status.outcome_id())?;
+    if let Status::Incomplete(ex) = status {
+        write!(out, ",\"exhaustion\":\"{}\"", exhaustion_id(ex))?;
+    }
+    Ok(())
 }
 
 fn headline(out: &mut impl Write, id: &str, status: Status) -> io::Result<()> {
@@ -338,16 +423,19 @@ fn headline(out: &mut impl Write, id: &str, status: Status) -> io::Result<()> {
 
 fn headline_verdict(out: &mut impl Write, id: &str, status: Status) -> io::Result<()> {
     match status {
-        Status::Clear if id == "inspect" => write!(out, "valid UTF-8"),
+        Status::Clear if id == "inspect" || id == "measure" => write!(out, "valid UTF-8"),
         Status::Clear if id == "compare" => write!(out, "identical bytes"),
         Status::Clear => write!(out, "pass"),
         Status::Invalid => write!(out, "malformed UTF-8"),
         Status::Refused => write!(out, "refused"),
         Status::Attention => write!(out, "attention needed"),
-        Status::Unknown => write!(out, "destination behavior uncertain"),
         Status::Different => write!(out, "bytes differ"),
-        Status::Incomplete(limit) => write!(out, "incomplete ({limit} budget exhausted)"),
+        Status::Incomplete(ex) => write!(out, "incomplete ({ex})"),
     }
+}
+
+pub(super) fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 fn human_counts(out: &mut impl Write, counts: Counts) -> io::Result<()> {
@@ -365,11 +453,7 @@ fn human_counts(out: &mut impl Write, counts: Counts) -> io::Result<()> {
     )
 }
 
-pub(super) fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
-}
-
-fn json_counts(out: &mut impl Write, counts: Option<Counts>) -> io::Result<()> {
+fn json_counts(out: &mut impl Write, counts: Option<&Counts>) -> io::Result<()> {
     if let Some(counts) = counts {
         write!(
             out,
@@ -419,14 +503,13 @@ fn json_escaped(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     write!(out, "\"")
 }
 
-fn json_start(out: &mut impl Write, operation: &str, status: Status) -> io::Result<()> {
-    write!(out, "{{\"schema_version\":4,\"operation\":")?;
-    json_string(out, operation)?;
-    write!(out, ",\"status\":\"{}\"", status_id(status))?;
-    if let Status::Incomplete(limit) = status {
-        write!(out, ",\"limit\":\"{}\"", limit_id(limit))?;
-    }
-    Ok(())
+fn json_source(out: &mut impl Write, key: &str, bytes: &[u8]) -> io::Result<()> {
+    write!(out, ",\"{key}\":")?;
+    json_escaped(out, bytes)
+}
+
+fn comma(out: &mut impl Write, i: usize) -> io::Result<()> {
+    if i > 0 { write!(out, ",") } else { Ok(()) }
 }
 
 fn show_complete_source(args: &Args, status: Status) -> bool {
@@ -485,677 +568,970 @@ impl DetailWork {
     }
 }
 
-fn length_name(length: text_policy::Length) -> &'static str {
-    match length {
-        Length::Unit(Unit::Bytes) => "UTF-8 byte limit",
-        Length::Unit(Unit::Scalars) => "Unicode scalar limit",
-        Length::Unit(Unit::Utf16Units) => "UTF-16 unit limit",
-        Length::Unit(Unit::Graphemes) => "Grapheme cluster limit",
-        Length::XWeighted => "Weighted character limit",
-        Length::MastodonWeighted => "Mastodon weighted grapheme limit",
-        Length::TelegramText => "Telegram cleaned scalar limit",
-        Length::YouTubeTags => "YouTube tag list character limit",
-        _ => "Length limit",
+fn json_section_state(out: &mut impl Write, state: SectionState) -> io::Result<()> {
+    match state {
+        SectionState::Complete => write!(out, "\"complete\""),
+        SectionState::Omitted => write!(out, "\"omitted\""),
+        SectionState::Incomplete(ex) => write!(out, "{{\"incomplete\":\"{}\"}}", exhaustion_id(ex)),
+        _ => write!(out, "\"unknown\""),
     }
 }
 
-fn json_text(out: &mut impl Write, text: SourceText) -> io::Result<()> {
-    match text {
-        SourceText::Input => write!(out, ",\"text\":\"input\""),
-        SourceText::MastodonWarning => write!(out, ",\"text\":\"mastodon_warning\""),
-        SourceText::YouTubeTag(index) => {
-            write!(out, ",\"text\":\"youtube_tag\",\"tag_index\":{index}")
-        }
-        _ => Err(io::Error::other("unknown source text")),
-    }
+fn json_encoding(out: &mut impl Write, encoding: SourceEncoding) -> io::Result<()> {
+    let s = match encoding {
+        SourceEncoding::Utf8 => "utf-8",
+        SourceEncoding::Utf16Le => "utf-16le",
+        SourceEncoding::Utf16Be => "utf-16be",
+        SourceEncoding::Utf16Native => "utf-16",
+        _ => "unknown",
+    };
+    write!(out, "\"{s}\"")
 }
 
-fn field_bytes(out: &mut impl Write, text: SourceText) -> io::Result<()> {
-    if text != SourceText::Input {
-        write!(out, "{text} ")?;
-    }
-    write!(out, "bytes")
+fn json_offset_unit(out: &mut impl Write, unit: OffsetUnit) -> io::Result<()> {
+    let s = match unit {
+        OffsetUnit::Bytes => "bytes",
+        OffsetUnit::Utf16Units => "utf16_units",
+        _ => "unknown",
+    };
+    write!(out, "\"{s}\"")
 }
 
-fn refusal_location<'a>(
-    result: &'a ProfileResult<'_>,
-    reason: &'a Refusal,
-) -> Option<(SourceText, &'a [super::Span])> {
-    match reason {
-        Refusal::Rule { text, .. } | Refusal::DestinationText { text, .. } => {
-            Some((*text, result.refusal_source.as_slice()))
-        }
-        Refusal::RepairConflict { text, .. } => Some((*text, &result.repair_conflict_sources)),
-        Refusal::InvalidXCharacter { .. } => {
-            Some((SourceText::Input, result.refusal_source.as_slice()))
-        }
-        Refusal::BlueskyFacet { range, .. } => Some((
-            SourceText::Input,
-            if range.start < range.end && range.end <= result.scan.scanned.end {
-                std::slice::from_ref(range)
-            } else {
-                &[]
-            },
-        )),
-        Refusal::EmptyXPost
-        | Refusal::DestinationMinimum { .. }
-        | Refusal::MinLimitNotMet { .. } => Some((SourceText::Input, &[])),
-        _ => None,
-    }
+fn json_source_stage(out: &mut impl Write, stage: SourceStage) -> io::Result<()> {
+    let s = match stage {
+        SourceStage::Original => "original",
+        SourceStage::Decoded => "decoded",
+        SourceStage::Output => "output",
+        SourceStage::RefusedCandidate => "refused_candidate",
+        _ => "unknown",
+    };
+    write!(out, "\"{s}\"")
 }
 
-fn human_location(out: &mut impl Write, text: SourceText, spans: &[super::Span]) -> io::Result<()> {
-    if spans.is_empty() {
-        return write!(out, " in {text} (source location unavailable)");
-    }
-    write!(out, " at {text} bytes ")?;
-    for (i, span) in spans.iter().enumerate() {
-        if i != 0 {
-            write!(out, ", ")?;
-        }
-        write!(out, "{}..{}", span.start, span.end)?;
-    }
-    Ok(())
-}
-
-fn json_refusal_location(
-    out: &mut impl Write,
-    text: SourceText,
-    spans: &[super::Span],
-) -> io::Result<()> {
-    write!(out, ",\"refusal_location\":{{\"spans\":")?;
-    if spans.is_empty() {
-        write!(out, "null")?;
-    } else {
-        write!(out, "[")?;
-        for (i, span) in spans.iter().enumerate() {
-            comma(out, i)?;
-            write!(out, "[{},{}]", span.start, span.end)?;
-        }
-        write!(out, "]")?;
-    }
-    json_text(out, text)?;
-    write!(out, "}}")
-}
-
-fn json_profile(out: &mut impl Write, result: &ProfileResult<'_>) -> io::Result<()> {
-    if let Some(preset) = result.preset {
-        write!(out, ",\"preset\":")?;
-        json_string(out, preset.id)?;
-        write!(out, ",\"destination_assurance\":")?;
-        json_string(out, preset.destination_assurance.id())?;
-    }
-    if let Some((length, count)) = result.destination_length {
-        write!(
-            out,
-            ",\"destination_length\":{{\"unit\":\"{}\",\"count\":{count}",
-            length.id()
-        )?;
-        write!(out, "}}")?;
-    }
-    write!(out, ",\"output_counts\":")?;
-    json_counts(out, result.counts)?;
-    write!(out, ",\"repairs\":[")?;
-    for (i, repair) in result.repairs.iter().enumerate() {
+fn json_sources(out: &mut impl Write, sources: &[SourceInfo]) -> io::Result<()> {
+    write!(out, "[")?;
+    for (i, info) in sources.iter().enumerate() {
         comma(out, i)?;
-        write!(
-            out,
-            "{{\"id\":\"{}\",\"source\":[{},{}]",
-            repair.rule.id(),
-            repair.source.start,
-            repair.source.end
-        )?;
-        json_text(out, repair.text)?;
+        write!(out, "{{\"id\":{},\"encoding\":", info.id().raw())?;
+        json_encoding(out, info.encoding())?;
+        write!(out, ",\"offset_unit\":")?;
+        json_offset_unit(out, info.offset_unit())?;
+        write!(out, ",\"stage\":")?;
+        json_source_stage(out, info.stage())?;
         write!(out, "}}")?;
     }
     write!(out, "]")
 }
 
-fn report_limits(
-    fields: &mut Fields<'_>,
-    json: bool,
-    result: &ProfileResult<'_>,
-) -> io::Result<()> {
-    if let Some((length, max)) = result.unavailable_limit_count() {
-        fields.retain(|out, compact| {
-            if json {
+fn json_attribution(out: &mut impl Write, attr: &Attribution) -> io::Result<()> {
+    match attr {
+        Attribution::Exact(span) => write!(
+            out,
+            "{{\"kind\":\"exact\",\"source\":{},\"span\":[{},{}]}}",
+            span.source().raw(),
+            span.start(),
+            span.end()
+        ),
+        Attribution::Disjoint(spans) => {
+            write!(out, "{{\"kind\":\"disjoint\",\"spans\":[")?;
+            for (i, span) in spans.spans().iter().enumerate() {
+                comma(out, i)?;
                 write!(
                     out,
-                    ",\"unavailable_limit_count\":{{\"unit\":\"{}\",\"max\":{max}}}",
-                    length.id()
-                )
-            } else if compact {
-                write!(
-                    out,
-                    " ({} of {max}, final count and fitting prefix unavailable)",
-                    length_name(length)
-                )
-            } else {
-                writeln!(
-                    out,
-                    "  {} of {max} exceeded. Final count and fitting prefix unavailable within the work budget.",
-                    length_name(length),
-                )
+                    "{{\"source\":{},\"span\":[{},{}]}}",
+                    span.source().raw(),
+                    span.start(),
+                    span.end()
+                )?;
             }
-        })?;
+            write!(out, "]}}")
+        }
+        Attribution::Covering(span) => write!(
+            out,
+            "{{\"kind\":\"covering\",\"source\":{},\"span\":[{},{}]}}",
+            span.source().raw(),
+            span.start(),
+            span.end()
+        ),
+        Attribution::Inserted(anchor) => {
+            let aff = match anchor.affinity() {
+                Affinity::Left => "left",
+                Affinity::Right => "right",
+            };
+            write!(
+                out,
+                "{{\"kind\":\"inserted\",\"source\":{},\"offset\":{},\"affinity\":\"{aff}\"}}",
+                anchor.source().raw(),
+                anchor.offset()
+            )
+        }
+        Attribution::Unavailable => write!(out, "{{\"kind\":\"unavailable\"}}"),
+        _ => write!(out, "{{\"kind\":\"unavailable\"}}"),
     }
-    let limits = |compact: bool| {
-        result
-            .exceeded_limits
-            .iter()
-            .filter(move |limit| !compact || result.fitting_boundary_unavailable(limit))
-    };
-    if json {
-        return fields.retain(|out, compact| {
-            let start = out.bytes.len();
-            write!(out, ",\"exceeded_limits\":[")?;
-            let mut count = 0;
-            for limit in limits(compact) {
-                let entry = |out: &mut Output| {
-                    comma(out, count)?;
-                    json_limit(out, result, limit)
-                };
-                if compact {
-                    count += usize::from(out.try_field(1, entry)?);
-                } else {
-                    entry(out)?;
-                    count += 1;
-                }
-            }
-            if compact && count == 0 {
-                out.bytes.truncate(start);
-                Ok(())
-            } else {
-                write!(out, "]")
-            }
-        });
-    }
-    for limit in limits(fields.compact) {
-        fields.retain(|out, compact| {
-            let name = length_name(limit.length);
-            let max = limit.max;
-            if compact {
-                return write!(out, " ({name} of {max}, fitting prefix unavailable)");
-            }
-            human_limit(out, result, limit)
-        })?;
-    }
-    Ok(())
 }
 
-fn json_limit(
+fn human_attribution(out: &mut impl Write, attr: &Attribution) -> io::Result<()> {
+    match attr {
+        Attribution::Exact(span) => write!(
+            out,
+            " at source {} bytes {}..{}",
+            span.source().raw(),
+            span.start(),
+            span.end()
+        ),
+        Attribution::Covering(span) => write!(
+            out,
+            " covering source {} bytes {}..{}",
+            span.source().raw(),
+            span.start(),
+            span.end()
+        ),
+        Attribution::Disjoint(spans) => {
+            write!(out, " at source bytes ")?;
+            for (i, span) in spans.spans().iter().enumerate() {
+                if i != 0 {
+                    write!(out, ", ")?;
+                }
+                write!(out, "{}..{}", span.start(), span.end())?;
+            }
+            Ok(())
+        }
+        Attribution::Inserted(anchor) => write!(
+            out,
+            " at source {} offset {}",
+            anchor.source().raw(),
+            anchor.offset()
+        ),
+        Attribution::Unavailable => write!(out, " (source location unavailable)"),
+        _ => write!(out, " (source location unavailable)"),
+    }
+}
+
+fn json_deciding_refusal(out: &mut impl Write, deciding: &DecidingRefusal) -> io::Result<()> {
+    let class = match deciding.class() {
+        RefusalClass::Rule => "rule",
+        RefusalClass::RepairConflict(_) => "repair_conflict",
+        RefusalClass::MaxLimitExceeded => "max_limit_exceeded",
+        RefusalClass::MinLimitNotMet => "min_limit_not_met",
+        RefusalClass::InvalidEncoding => "invalid_encoding",
+        _ => "unknown",
+    };
+    write!(out, "{{\"class\":\"{class}\"")?;
+    if let RefusalClass::RepairConflict(cause) = deciding.class() {
+        let c = match cause {
+            RepairConflictCause::StillMatches => "still_matches",
+            RepairConflictCause::SplitsGrapheme => "splits_grapheme",
+            RepairConflictCause::ChangesGraphemeSegmentation => "changes_grapheme_segmentation",
+            _ => "unknown",
+        };
+        write!(out, ",\"cause\":\"{c}\"")?;
+    }
+    write!(out, ",\"target\":")?;
+    match deciding.target() {
+        DecidingTarget::Rule(id) => {
+            write!(out, "{{\"kind\":\"rule\",\"id\":\"{}\"}}", id.as_str())?
+        }
+        DecidingTarget::Repertoire => write!(out, "{{\"kind\":\"repertoire\"}}")?,
+        DecidingTarget::MaxLimit { unit, bound } => {
+            write!(
+                out,
+                "{{\"kind\":\"max_limit\",\"unit\":\"{}\",\"bound\":{bound}}}",
+                unit.id()
+            )?;
+        }
+        DecidingTarget::MinLimit { unit, bound } => {
+            write!(
+                out,
+                "{{\"kind\":\"min_limit\",\"unit\":\"{}\",\"bound\":{bound}}}",
+                unit.id()
+            )?;
+        }
+        DecidingTarget::Absent => write!(out, "{{\"kind\":\"absent\"}}")?,
+        _ => write!(out, "{{\"kind\":\"absent\"}}")?,
+    }
+    write!(out, ",\"source\":{}}}", deciding.source().raw())
+}
+
+fn json_policy(
     out: &mut impl Write,
-    result: &ProfileResult<'_>,
-    limit: &text_policy::LimitExceeded,
+    identity: &PolicyIdentity,
+    resolved: &ResolvedPolicy,
 ) -> io::Result<()> {
+    let ed = identity.edition();
+    write!(out, "{{\"semantics\":\"core@1\",\"edition\":")?;
+    json_string(out, ed.id())?;
+    write!(out, ",\"edition_digest\":")?;
+    json_string(out, ed.digest())?;
     write!(
         out,
-        "{{\"unit\":\"{}\",\"max\":{},\"over_by\":{},\"last_boundary\":",
-        limit.length.id(),
-        limit.max,
-        limit.over_by
+        ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\",\"field\":",
+        ed.unicode_version(),
+        ed.emoji_version(),
+        ed.cldr_version()
     )?;
-    if let Some(end) = result.fitting_boundary(limit) {
-        write!(out, "{end}")?;
+    if let Some(field) = identity.field() {
+        json_string(out, field.as_str())?;
     } else {
         write!(out, "null")?;
     }
-    if let Some(tags) = result.fitting_tags(limit) {
-        write!(out, ",\"fitting_tags\":{tags}")?;
+    write!(out, ",\"policy_digest\":")?;
+    if let Some(hex) = identity.policy_digest_hex() {
+        json_string(out, &hex)?;
+    } else {
+        write!(out, "null")?;
     }
-    if result.fitting_boundary_unavailable(limit) {
-        write!(out, ",\"fitting_boundary_unavailable\":true")?;
+    write!(out, ",\"repertoire\":")?;
+    if let Some(packs) = resolved.repertoire().pack_set() {
+        write!(out, "{{\"mode\":\"packs\",\"packs\":[")?;
+        for (i, pack) in packs.iter().enumerate() {
+            comma(out, i)?;
+            json_string(out, pack.as_str())?;
+        }
+        write!(out, "]}}")?;
+    } else {
+        write!(out, "{{\"mode\":\"unrestricted\"}}")?;
+    }
+    write!(out, ",\"rules\":[")?;
+    for (i, entry) in resolved.rules().iter().enumerate() {
+        comma(out, i)?;
+        write!(
+            out,
+            "{{\"id\":\"{}\",\"action\":\"{}\"}}",
+            entry.id.as_str(),
+            entry.action.as_str()
+        )?;
+    }
+    write!(out, "]}}")
+}
+
+fn json_finding(out: &mut impl Write, finding: &PolicyFinding) -> io::Result<()> {
+    write!(out, "{{\"matcher\":")?;
+    match finding.matcher() {
+        PolicyMatcher::Rule(id) => write!(out, "{{\"kind\":\"rule\",\"id\":\"{}\"}}", id.as_str())?,
+        PolicyMatcher::Repertoire => write!(out, "{{\"kind\":\"repertoire\"}}")?,
+        _ => write!(out, "{{\"kind\":\"unknown\"}}")?,
+    }
+    let kind = finding.kind();
+    write!(out, ",\"kind\":")?;
+    json_string(out, kind_id(kind))?;
+    write!(out, ",\"name\":")?;
+    if let Some(scalar) = kind.scalar() {
+        json_string(out, &names::name(scalar))?;
+        write!(out, ",\"scalar\":{}", u32::from(scalar))?;
+    } else {
+        json_string(out, kind.name())?;
+    }
+    if let Kind::Scalar { classes, .. } = kind {
+        write!(out, ",\"classes\":[")?;
+        for (i, class) in classes.iter().enumerate() {
+            comma(out, i)?;
+            json_string(out, class.name())?;
+        }
+        write!(out, "]")?;
+    }
+    if let Kind::StyledCompatibility { tag, .. } = kind {
+        write!(out, ",\"decomposition_tag\":")?;
+        json_string(out, tag.name())?;
+    }
+    write!(out, ",\"attribution\":")?;
+    json_attribution(out, finding.attribution())?;
+    write!(out, "}}")
+}
+
+fn json_observation(out: &mut impl Write, obs: &TextObservation) -> io::Result<()> {
+    write!(out, "{{\"kind\":")?;
+    json_string(out, kind_id(obs.kind()))?;
+    write!(out, ",\"name\":")?;
+    if let Some(scalar) = obs.scalar() {
+        json_string(out, &names::name(scalar))?;
+        write!(out, ",\"scalar\":{}", u32::from(scalar))?;
+    } else {
+        json_string(out, obs.kind().name())?;
+    }
+    write!(out, ",\"classes\":[")?;
+    for (i, class) in obs.classes().iter().enumerate() {
+        comma(out, i)?;
+        json_string(out, class.name())?;
+    }
+    write!(out, "],\"attribution\":")?;
+    json_attribution(out, obs.attribution())?;
+    write!(out, "}}")
+}
+
+fn json_raw_observation(out: &mut impl Write, obs: &RawObservation) -> io::Result<()> {
+    write!(out, "{{\"kind\":")?;
+    json_string(out, kind_id(obs.kind))?;
+    write!(out, ",\"name\":")?;
+    if let Some(scalar) = obs.kind.scalar() {
+        json_string(out, &names::name(scalar))?;
+        write!(out, ",\"scalar\":{}", u32::from(scalar))?;
+    } else {
+        json_string(out, obs.kind.name())?;
+    }
+    if let Kind::Scalar { classes, .. } = obs.kind {
+        write!(out, ",\"classes\":[")?;
+        for (i, class) in classes.iter().enumerate() {
+            comma(out, i)?;
+            json_string(out, class.name())?;
+        }
+        write!(out, "]")?;
+    }
+    let attr = Span::new(
+        SourceId::new(1),
+        Offset::try_from(obs.span.start).unwrap_or(Offset::MAX),
+        Offset::try_from(obs.span.end).unwrap_or(Offset::MAX),
+    )
+    .map_or(Attribution::Unavailable, Attribution::Exact);
+    write!(out, ",\"attribution\":")?;
+    json_attribution(out, &attr)?;
+    write!(out, "}}")
+}
+
+fn kind_id(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Scalar { .. } => "scalar",
+        Kind::StyledCompatibility { .. } => "styled_compatibility",
+        Kind::MalformedUtf8 => "malformed_utf8",
+        Kind::TagPayload => "tag_payload",
+        Kind::FlagTagSequence => "flag_tag_sequence",
+        Kind::LegacyLanguageTag => "legacy_language_tag",
+        Kind::Emoji => "emoji",
+        Kind::NonNfc => "non_nfc",
+        Kind::CrLf => "crlf",
+        Kind::Cr => "cr",
+        Kind::HardBreak { .. } => "hard_break",
+        Kind::LineEndWhitespace => "line_end_whitespace",
+        Kind::OuterWhitespace => "outer_whitespace",
+        Kind::RepeatedSpaces => "repeated_spaces",
+        Kind::OutsideRepertoire { .. } => "outside_repertoire",
+        Kind::InvalidMarkSequence => "invalid_mark_sequence",
+        Kind::IdeographicSpaceContext => "ideographic_space_context",
+        Kind::MixedScriptWord => "mixed_script_word",
+        _ => "unknown",
+    }
+}
+
+fn impact_id(impact: RepairImpact) -> &'static str {
+    match impact {
+        RepairImpact::Spelling => "spelling",
+        RepairImpact::Layout => "layout",
+        RepairImpact::DiscardedWhitespace => "discarded_whitespace",
+        _ => "unknown",
+    }
+}
+
+fn json_repair(out: &mut impl Write, record: &RepairRecord) -> io::Result<()> {
+    let range = record.pass_input_range();
+    write!(
+        out,
+        "{{\"rule\":\"{}\",\"impact\":\"{}\",\"pass_input_range\":[{},{}],\"replacement\":",
+        record.rule().as_str(),
+        impact_id(record.impact()),
+        range.start,
+        range.end,
+    )?;
+    json_escaped(out, record.replacement().as_bytes())?;
+    write!(out, ",\"attribution\":")?;
+    json_attribution(out, record.attribution())?;
+    write!(out, ",\"final_span\":")?;
+    if let Some(final_span) = record.final_span() {
+        write!(
+            out,
+            "{{\"source\":{},\"span\":[{},{}]}}",
+            final_span.source().raw(),
+            final_span.start(),
+            final_span.end()
+        )?;
+    } else {
+        write!(out, "null")?;
     }
     write!(out, "}}")
 }
 
-fn human_limit(
-    out: &mut impl Write,
-    result: &ProfileResult<'_>,
-    limit: &text_policy::LimitExceeded,
-) -> io::Result<()> {
-    write!(
-        out,
-        "  {} of {} exceeded by {}.",
-        length_name(limit.length),
-        limit.max,
-        limit.over_by
-    )?;
-    if let Some(end) = result.fitting_boundary(limit) {
-        if let Some(tags) = result.fitting_tags(limit) {
-            let unit = if tags == 1 { "tag" } else { "tags" };
-            writeln!(
-                out,
-                " A fitting prefix contains {tags} {unit} and ends at candidate byte offset {end}."
-            )
-        } else {
-            writeln!(
-                out,
-                " A fitting prefix ends at candidate byte offset {end}."
-            )
+fn json_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
+    write!(out, "{{\"unit\":\"{}\",\"min\":", limit.unit().id())?;
+    match limit.min() {
+        Some(min) => write!(out, "{min}")?,
+        None => write!(out, "null")?,
+    }
+    write!(out, ",\"max\":")?;
+    match limit.max() {
+        Some(max) => write!(out, "{max}")?,
+        None => write!(out, "null")?,
+    }
+    write!(out, ",\"actual\":")?;
+    match limit.actual() {
+        Some(actual) => write!(out, "{actual}")?,
+        None => write!(out, "null")?,
+    }
+    write!(out, ",\"fit_boundary\":")?;
+    match limit.fit_boundary() {
+        FitBoundary::FitsThrough(offset) => {
+            write!(out, "{{\"kind\":\"fits_through\",\"offset\":{offset}}}")
         }
-    } else if result.fitting_boundary_unavailable(limit) {
-        let reason = if result.refused_candidate.is_none() {
-            "because no candidate text was returned"
-        } else {
-            "within the work budget"
-        };
-        writeln!(out, " Fitting prefix unavailable {reason}.")
-    } else {
+        FitBoundary::NoFit => write!(out, "{{\"kind\":\"no_fit\"}}"),
+        FitBoundary::Unavailable => write!(out, "{{\"kind\":\"unavailable\"}}"),
+        _ => write!(out, "{{\"kind\":\"unavailable\"}}"),
+    }?;
+    write!(out, "}}")
+}
+
+fn human_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
+    let unit = limit.unit().id();
+    if let Some(max) = limit.max()
+        && let Some(actual) = limit.actual()
+        && actual > max
+    {
+        write!(
+            out,
+            "  Maximum {unit} limit of {max} exceeded by {}.",
+            actual - max
+        )?;
+        match limit.fit_boundary() {
+            FitBoundary::FitsThrough(offset) => writeln!(
+                out,
+                " A fitting prefix ends at candidate byte offset {offset}."
+            ),
+            FitBoundary::NoFit => {
+                writeln!(
+                    out,
+                    " No fitting prefix found before the limit was exceeded."
+                )
+            }
+            FitBoundary::Unavailable => writeln!(out, " Fitting prefix unavailable."),
+            _ => writeln!(out),
+        }?;
+    } else if let Some(max) = limit.max()
+        && limit.actual().is_none()
+        && limit.fit_boundary() == FitBoundary::Unavailable
+    {
         writeln!(
             out,
-            " No fitting prefix found before the limit was exceeded."
-        )
-    }
-}
-
-pub(super) fn scan(
-    out: &mut Output,
-    args: &Args,
-    id: &str,
-    file: &OsStr,
-    input: &[u8],
-    scan: &Scan,
-    status: Status,
-    profile: Option<(&Profile, &ProfileResult<'_>)>,
-    warning: Option<&[u8]>,
-    remaining: usize,
-    decision: Option<Decision<'_>>,
-    findings_unavailable: bool,
-) -> Result<(), (u8, String)> {
-    let result = profile.map(|(_, result)| result);
-    let mut detail = DetailWork::new(remaining);
-    let complete_detail = show_complete_source(args, status);
-    let source = if args.detail {
-        let partial = scan.scanned.end < input.len();
-        detail.unavailable = partial;
-        let examined =
-            result.is_none_or(|result| partial || result.source_examined(SourceText::Input));
-        let available = examined && (complete_detail || !args.json);
-        detail.source(
-            input
-                .get(scan.scanned.clone())
-                .filter(|bytes| available && !(partial && bytes.is_empty())),
-        )
-    } else {
-        None
-    };
-    let warning = warning.filter(|_| args.detail).and_then(|warning| {
-        let examined =
-            result.is_some_and(|result| result.source_examined(SourceText::MastodonWarning));
-        detail.source((examined && complete_detail).then_some(warning))
-    });
-    let refused = result.is_some_and(|result| matches!(result.verdict, Verdict::Refuse(_)));
-    let output = result.and_then(|result| {
-        match result.output.as_ref().or(result.refused_candidate.as_ref()) {
-            Some(Cow::Owned(output)) if complete_detail => detail.source(Some(output.as_bytes())),
-            _ => None,
-        }
-    });
-    let context = result.and_then(|result| {
-        result
-            .output_context
-            .as_ref()
-            .or(result.refused_candidate_context.as_ref())
-    });
-    let warning_output = repaired_warning(context)
-        .filter(|_| complete_detail)
-        .and_then(|warning| detail.source(Some(warning.as_bytes())));
-    let tag_ranges = match context {
-        Some(OutputContext::YouTubeTagRanges(ranges)) => Some(ranges.as_ref()),
-        _ => None,
-    };
-    let human_tags = if output.is_some() && !args.json {
-        let ranges = tag_ranges.unwrap_or_default();
-        let shown = ranges
-            .iter()
-            .take_while(|range| detail.charge(range.len().max(1)))
-            .count();
-        ranges.get(..shown).unwrap_or_default()
-    } else {
-        &[]
-    };
-    out.render(args, id, status, decision, findings_unavailable, |fields| {
-        fields.full(|out| {
-            if args.json {
-                let (unicode_ver, emoji_ver, cldr_ver) = bounded_unicode::Edition::latest()
-                    .map_or(("none", "none", "none"), |edition| {
-                        (
-                            edition.unicode_version(),
-                            edition.emoji_version(),
-                            edition.cldr_version(),
-                        )
-                    });
-                write!(
-                    out,
-                    ",\"unicode\":\"{unicode_ver}\",\"emoji\":\"{emoji_ver}\",\"cldr\":\"{cldr_ver}\",\"path\":"
-                )?;
-                json_escaped(out, file.as_encoded_bytes())?;
-                let utf8 = match scan.utf8 {
-                    Utf8::Valid => "valid",
-                    Utf8::Invalid => "invalid",
-                    _ => "undecided",
-                };
-                write!(
-                    out,
-                    ",\"scanned\":[0,{}],\"utf8\":\"{utf8}\",\"counts\":",
-                    scan.scanned.end
-                )?;
-                json_counts(out, scan.counts)?;
-                write!(out, ",\"rules\":[")?;
-                if let Some((profile, _)) = profile {
-                    for (i, (rule, action)) in profile.rules().enumerate() {
-                        comma(out, i)?;
-                        write!(
-                            out,
-                            "{{\"id\":\"{}\",\"action\":\"{}\"}}",
-                            rule.id(),
-                            action.id()
-                        )?;
-                    }
-                }
-                write!(out, "]")?;
-                if let Some((profile, _)) = profile {
-                    let mut packs = profile.packs().peekable();
-                    if packs.peek().is_some() {
-                        write!(out, ",\"packs\":[")?;
-                        for (i, id) in packs.enumerate() {
-                            comma(out, i)?;
-                            json_string(out, id)?;
-                        }
-                        write!(out, "]")?;
-                    }
-                }
-                write!(
-                    out,
-                    ",\"omitted_findings\":{},\"findings\":[",
-                    scan.omitted_findings
-                )?;
-                for (i, finding) in scan.findings.iter().enumerate() {
-                    comma(out, i)?;
-                    write!(
-                        out,
-                        "{{\"source\":[{},{}]",
-                        finding.source.start, finding.source.end,
-                    )?;
-                    json_text(out, finding.text)?;
-                    write!(out, ",\"rule\":")?;
-                    if let Some(rule) = finding.rule {
-                        json_string(out, rule.id())?;
-                    } else {
-                        write!(out, "null")?;
-                    }
-                    write!(out, ",\"name\":")?;
-                    if let Some(scalar) = finding.kind.scalar() {
-                        json_string(out, &names::name(scalar))?;
-                        write!(out, ",\"scalar\":{}", u32::from(scalar))?;
-                    } else {
-                        json_string(out, finding.kind.name())?;
-                    }
-                    if let Kind::Scalar { classes, .. } = finding.kind {
-                        write!(out, ",\"classes\":[")?;
-                        for (i, class) in classes.iter().enumerate() {
-                            comma(out, i)?;
-                            json_string(out, class.name())?;
-                        }
-                        write!(out, "]")?;
-                    }
-                    if let Kind::StyledCompatibility { tag, .. } = finding.kind {
-                        write!(out, ",\"decomposition_tag\":")?;
-                        json_string(out, tag.name())?;
-                    }
-                    if finding.kind == Kind::IdeographicSpaceContext {
-                        write!(out, ",\"kind\":")?;
-                        json_string(out, finding.kind.name())?;
-                    }
-                    write!(out, "}}")?;
-                }
-                write!(out, "]")?;
-                if let Some(source) = source {
-                    json_source(out, "source", source)?;
-                }
-                if let Some(warning) = warning {
-                    json_source(out, "warning_source", warning)?;
-                }
-                if let Some(result) = result {
-                    json_profile(out, result)?;
-                }
-                return Ok(());
-            }
-            human_scan_headline(out, scan, result)
-        })?;
-        if let Some(result) = result {
-            report_limits(fields, args.json, result)?;
-        }
-        fields.full(|out| {
-            if args.json {
-                if let Some(output) = output {
-                    let key = if refused {
-                        "refused_candidate"
-                    } else {
-                        "output"
-                    };
-                    json_source(out, key, output)?;
-                    if let Some(ranges) = tag_ranges {
-                        let key = if refused {
-                            "refused_candidate_tag_ranges"
-                        } else {
-                            "output_tag_ranges"
-                        };
-                        write!(out, ",\"{key}\":[")?;
-                        for (i, range) in ranges.iter().enumerate() {
-                            comma(out, i)?;
-                            write!(out, "[{},{}]", range.start, range.end)?;
-                        }
-                        write!(out, "]")?;
-                    }
-                }
-                if let Some(warning) = warning_output {
-                    let key = if refused {
-                        "refused_candidate_warning"
-                    } else {
-                        "warning_output"
-                    };
-                    json_source(out, key, warning)?;
-                }
-                return Ok(());
-            }
-            human_scan_details(
-                out,
-                args,
-                file,
-                scan,
-                result,
-                source,
-                warning,
-                output,
-                warning_output,
-                human_tags,
-            )
-        })?;
-        detail.finish(fields, args.json)
-    })
-}
-
-fn human_scan_headline(
-    out: &mut impl Write,
-    scan: &Scan,
-    profile: Option<&ProfileResult<'_>>,
-) -> io::Result<()> {
-    if let Some(result) = profile
-        && result.counts.is_none()
-        && let Some(Cow::Owned(text)) = result.output.as_ref().or(result.refused_candidate.as_ref())
-    {
-        let label = if result.verdict == Verdict::Pass {
-            "output"
-        } else {
-            "candidate"
-        };
-        write!(
-            out,
-            " | {} {label} byte{} | scalar, UTF-16 and grapheme counts unavailable",
-            text.len(),
-            plural(text.len())
-        )?;
-    } else if let Some(counts) = profile.map_or(scan.counts, |result| result.counts.or(scan.counts))
-    {
-        human_counts(out, counts)?;
-    } else {
-        write!(
-            out,
-            " | {} byte{} examined",
-            scan.scanned.end,
-            plural(scan.scanned.end)
+            "  Maximum {unit} limit of {max}: count and fitting prefix unavailable."
         )?;
     }
-    if let Some(result) = profile {
-        if let Some((length, count)) = result.destination_length {
-            let unit = match length {
-                Length::XWeighted => "weighted characters",
-                Length::MastodonWeighted => "weighted graphemes",
-                Length::TelegramText => "scalars after Telegram cleanup",
-                Length::YouTubeTags => "YouTube tag list characters",
-                Length::Unit(Unit::Scalars) => "scalars after Zulip trimming",
-                _ => length.id(),
-            };
-            write!(out, " | {count} {unit}")?;
-        }
-        write!(out, " | Unicode {}", result.unicode_version)?;
-        if let Some(preset) = result.preset {
-            write!(
-                out,
-                " | {} for destination checks",
-                preset.destination_assurance
-            )?;
-        }
-    }
-    writeln!(out)
-}
-
-fn human_scan_details(
-    out: &mut impl Write,
-    args: &Args,
-    file: &OsStr,
-    scan: &Scan,
-    profile: Option<&ProfileResult<'_>>,
-    source: Option<&[u8]>,
-    warning: Option<&[u8]>,
-    output: Option<&[u8]>,
-    warning_output: Option<&[u8]>,
-    tags: &[super::Span],
-) -> io::Result<()> {
-    if let Some(result) = profile {
-        for repair in &result.repairs {
-            write!(out, "  ")?;
-            field_bytes(out, repair.text)?;
-            writeln!(
-                out,
-                " {}..{}  repaired {}",
-                repair.source.start,
-                repair.source.end,
-                repair.rule.id()
-            )?;
-        }
-    }
-    let interesting =
-        |finding: &&text_policy::Finding| !matches!(finding.kind, Kind::Scalar { scalar: ' ', .. });
-    let prioritized = scan.findings.iter().find(|f| {
-        f.rule.is_some() || matches!(f.kind, Kind::MalformedUtf8 | Kind::XInvalidCharacter { .. })
-    });
-    let primary = prioritized.or_else(|| scan.findings.iter().find(interesting));
-    let selected = if args.detail {
-        scan.findings.as_slice()
-    } else {
-        let deciding = profile.and_then(|result| match result.verdict {
-            Verdict::Refuse(Refusal::Rule { rule, kind, text }) => {
-                Some((rule, kind, text, result.refusal_source.as_ref()?))
-            }
-            _ => None,
-        });
-        primary
-            .filter(|finding| {
-                !deciding.is_some_and(|(rule, kind, text, span)| {
-                    finding.rule == Some(rule)
-                        && finding.kind == kind
-                        && finding.text == text
-                        && &finding.source == span
-                })
-            })
-            .map_or(&[][..], std::slice::from_ref)
-    };
-    for finding in selected {
-        write!(out, "  ")?;
-        field_bytes(out, finding.text)?;
-        write!(out, " {}..{}  ", finding.source.start, finding.source.end)?;
-        if let Some(scalar) = finding.kind.scalar() {
-            write!(out, "{} (U+{:04X}", names::name(scalar), u32::from(scalar))?;
-            if let Kind::Scalar { classes, .. } = finding.kind {
-                for class in classes.iter() {
-                    write!(out, ", {}", class.name())?;
-                }
-            }
-            if let Kind::StyledCompatibility { tag, .. } = finding.kind {
-                write!(out, ", {}", tag.name())?;
-            }
-            if matches!(
-                finding.kind,
-                Kind::XInvalidCharacter { .. } | Kind::IdeographicSpaceContext
-            ) {
-                write!(out, ", {}", finding.kind.name())?;
-            }
-            write!(out, ")")?;
-        } else {
-            write!(out, "{}", finding.kind.name())?;
-        }
-        if let Some(rule) = finding.rule {
-            write!(out, " ({})", rule.id())?;
-        }
-        writeln!(out)?;
-    }
-    omitted(out, scan.omitted_findings)?;
-    if let Some(source) = source {
-        writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
-    }
-    if let Some(warning) = warning {
-        writeln!(out, "  Content warning  {}", escape(warning))?;
-    }
-    let refused = profile.is_some_and(|result| matches!(result.verdict, Verdict::Refuse(_)));
-    if let Some(output) = output {
-        let label = if refused {
-            "Refused candidate"
-        } else {
-            "Output"
-        };
-        writeln!(out, "  {label}  {}", escape(output))?;
-        for (i, range) in tags.iter().enumerate() {
-            let tag = output
-                .get(range.clone())
-                .ok_or_else(|| io::Error::other("invalid output tag range"))?;
-            writeln!(out, "  {label} tag {}  \"{}\"", i + 1, escape(tag))?;
-        }
-    }
-    if let Some(warning) = warning_output {
-        let label = if refused {
-            "Refused candidate content warning"
-        } else {
-            "Repaired content warning"
-        };
-        writeln!(out, "  {label}  {}", escape(warning))?;
+    if let Some(min) = limit.min()
+        && let Some(actual) = limit.actual()
+        && actual < min
+    {
+        writeln!(
+            out,
+            "  Minimum {unit} limit of {min} not met (actual {actual})."
+        )?;
     }
     Ok(())
 }
 
-pub(super) fn target(
-    fields: &mut Fields<'_>,
+fn human_kind_detail(out: &mut impl Write, kind: Kind) -> io::Result<()> {
+    if let Some(scalar) = kind.scalar() {
+        write!(out, "{} (U+{:04X}", names::name(scalar), u32::from(scalar))?;
+        if let Kind::Scalar { classes, .. } = kind {
+            for class in classes.iter() {
+                write!(out, ", {}", class.name())?;
+            }
+        }
+        if let Kind::StyledCompatibility { tag, .. } = kind {
+            write!(out, ", {}", tag.name())?;
+        }
+        if kind == Kind::IdeographicSpaceContext {
+            write!(out, ", {}", kind.name())?;
+        }
+        write!(out, ")")
+    } else {
+        write!(out, "{}", kind.name())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn evaluation(
+    out: &mut Output,
     args: &Args,
-    target: &Target,
+    op_name: &str,
+    file: &OsStr,
+    input: &[u8],
+    resolved: &ResolvedPolicy,
+    eval: &Evaluation<'_>,
+    status: Status,
+    detail_allowance: usize,
+) -> Result<(), (u8, String)> {
+    let report = eval.report();
+    let policy = eval.policy();
+    let findings_incomplete = matches!(report.findings_state(), SectionState::Incomplete(_))
+        || report.omitted_findings() > 0;
+
+    let decision = match eval.outcome() {
+        Outcome::Refuse(refused) => Some(Decision::Core {
+            reason: refused.reason(),
+            deciding: refused.deciding_refusal(),
+            attribution: refused.attribution(),
+            abbreviated: false,
+        }),
+        _ => None,
+    };
+
+    let mut detail = DetailWork::new(detail_allowance);
+    let complete_detail = show_complete_source(args, status);
+    let source = if args.detail {
+        detail.source(complete_detail.then_some(input))
+    } else {
+        None
+    };
+    let accepted_output = if complete_detail {
+        eval.accepted()
+            .and_then(|acc| detail.source(Some(acc.as_str().as_bytes())))
+    } else {
+        None
+    };
+    let refused_candidate = if complete_detail {
+        match eval.outcome() {
+            Outcome::Refuse(refused) => refused
+                .diagnostic_candidate()
+                .and_then(|cand| detail.source(Some(cand.as_bytes()))),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    out.render_doc(
+        args,
+        op_name,
+        status,
+        decision,
+        findings_incomplete,
+        |fields| {
+            fields.full(|out| {
+                if args.json {
+                    write!(out, ",\"path\":")?;
+                    json_escaped(out, file.as_encoded_bytes())?;
+                    write!(out, ",\"policy\":")?;
+                    json_policy(out, policy, resolved)?;
+                    write!(out, ",\"sources\":")?;
+                    json_sources(out, report.sources())?;
+                    write!(out, ",\"sections\":{{\"counts\":")?;
+                    json_section_state(out, report.counts_state())?;
+                    write!(out, ",\"findings\":")?;
+                    json_section_state(out, report.findings_state())?;
+                    write!(out, ",\"observations\":")?;
+                    json_section_state(out, report.observations_state())?;
+                    write!(out, ",\"edit_map\":")?;
+                    json_section_state(out, report.edit_map_state())?;
+                    write!(out, "}},\"input_counts\":")?;
+                    json_counts(out, report.input_counts())?;
+                    write!(out, ",\"candidate_counts\":")?;
+                    json_counts(out, report.candidate_counts())?;
+                    write!(out, ",\"output_counts\":")?;
+                    json_counts(out, report.output_counts())?;
+
+                    let sig = match eval.outcome() {
+                        Outcome::Pass(acc) => acc.consumed_signature(),
+                        Outcome::Refuse(refu) => refu.consumed_signature(),
+                        Outcome::Incomplete(_) => None,
+                    };
+                    write!(out, ",\"consumed_signature\":")?;
+                    if let Some(sig) = sig {
+                        write!(out, "[{},{}]", sig.start(), sig.end())?;
+                    } else {
+                        write!(out, "null")?;
+                    }
+
+                    write!(
+                        out,
+                        ",\"omitted_findings\":{},\"findings\":[",
+                        report.omitted_findings()
+                    )?;
+                    for (i, finding) in report.findings().iter().enumerate() {
+                        comma(out, i)?;
+                        json_finding(out, finding)?;
+                    }
+                    write!(out, "]")?;
+
+                    write!(
+                        out,
+                        ",\"omitted_observations\":{},\"observations\":[",
+                        report.omitted_observations()
+                    )?;
+                    for (i, obs) in report.observations().iter().enumerate() {
+                        comma(out, i)?;
+                        json_observation(out, obs)?;
+                    }
+                    write!(out, "]")?;
+
+                    write!(out, ",\"repairs\":[")?;
+                    for (i, rec) in report.ledger().records().iter().enumerate() {
+                        comma(out, i)?;
+                        json_repair(out, rec)?;
+                    }
+                    write!(out, "]")?;
+                    return Ok(());
+                }
+
+                // Human headline suffix
+                if let Some(counts) = report.output_counts().or_else(|| report.input_counts()) {
+                    human_counts(out, *counts)?;
+                } else {
+                    write!(out, " | {} byte{} input", input.len(), plural(input.len()))?;
+                }
+                if let Some(field) = policy.field() {
+                    write!(out, " | {}", field.as_str())?;
+                }
+                writeln!(out, " | Unicode {}", policy.edition().unicode_version())
+            })?;
+
+            // Limits (retained in compact JSON too when non-empty)
+            if args.json {
+                fields.retain(|out, compact| {
+                    let start = out.bytes.len();
+                    write!(out, ",\"limits\":[")?;
+                    let mut count = 0;
+                    for limit in report.limits() {
+                        let entry = |out: &mut Output| {
+                            comma(out, count)?;
+                            json_limit(out, limit)
+                        };
+                        if compact {
+                            count += usize::from(out.try_field(1, entry)?);
+                        } else {
+                            entry(out)?;
+                            count += 1;
+                        }
+                    }
+                    if compact && count == 0 {
+                        out.bytes.truncate(start);
+                        Ok(())
+                    } else {
+                        write!(out, "]")
+                    }
+                })?;
+            } else {
+                for limit in report.limits() {
+                    fields.full(|out| human_limit(out, limit))?;
+                }
+            }
+
+            fields.full(|out| {
+                if args.json {
+                    if let Some(source) = source {
+                        json_source(out, "source", source)?;
+                    }
+                    if let Some(output) = accepted_output {
+                        json_source(out, "output", output)?;
+                    }
+                    if let Some(cand) = refused_candidate {
+                        json_source(out, "refused_candidate", cand)?;
+                    }
+                    return Ok(());
+                }
+
+                for rec in report.ledger().records() {
+                    write!(out, "  ")?;
+                    match rec.attribution() {
+                        Attribution::Exact(span) => {
+                            write!(out, "source {}..{}", span.start(), span.end())?
+                        }
+                        Attribution::Covering(span) => {
+                            write!(out, "source {}..{}", span.start(), span.end())?
+                        }
+                        _ => write!(out, "source")?,
+                    }
+                    writeln!(
+                        out,
+                        "  repaired {} ({})",
+                        rec.rule().as_str(),
+                        impact_id(rec.impact())
+                    )?;
+                }
+
+                let selected_findings = if args.detail {
+                    report.findings()
+                } else {
+                    report.findings().get(..1).unwrap_or(&[])
+                };
+                for finding in selected_findings {
+                    write!(out, " ")?;
+                    human_attribution(out, finding.attribution())?;
+                    write!(out, "  ")?;
+                    human_kind_detail(out, finding.kind())?;
+                    match finding.matcher() {
+                        PolicyMatcher::Rule(id) => writeln!(out, " ({})", id.as_str())?,
+                        PolicyMatcher::Repertoire => writeln!(out, " (repertoire@1)")?,
+                        _ => writeln!(out)?,
+                    }
+                }
+                if report.omitted_findings() > 0 {
+                    writeln!(
+                        out,
+                        "  {} finding{} omitted by the findings budget",
+                        report.omitted_findings(),
+                        plural(report.omitted_findings())
+                    )?;
+                }
+                if args.detail {
+                    for obs in report.observations() {
+                        write!(out, " ")?;
+                        human_attribution(out, obs.attribution())?;
+                        write!(out, "  ")?;
+                        human_kind_detail(out, obs.kind())?;
+                        writeln!(out)?;
+                    }
+                    if report.omitted_observations() > 0 {
+                        writeln!(
+                            out,
+                            "  {} observation{} omitted by the findings budget",
+                            report.omitted_observations(),
+                            plural(report.omitted_observations())
+                        )?;
+                    }
+                }
+                if let Some(source) = source {
+                    writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
+                }
+                if let Some(output) = accepted_output {
+                    writeln!(out, "  Output  {}", escape(output))?;
+                }
+                if let Some(cand) = refused_candidate {
+                    writeln!(out, "  Refused candidate  {}", escape(cand))?;
+                }
+                Ok(())
+            })?;
+            detail.finish(fields, args.json)
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn measure_report(
+    out: &mut Output,
+    args: &Args,
+    op_name: &str,
+    file: &OsStr,
+    input: &[u8],
+    report: Option<&MeasureReport>,
+    encoding_failure: Option<&EncodingFailure>,
+    raw: Option<&RawDiagnostics>,
+    status: Status,
+    detail_allowance: usize,
+) -> Result<(), (u8, String)> {
+    let observations_incomplete = report
+        .is_some_and(|r| matches!(r.observations_state(), SectionState::Incomplete(_)))
+        || raw.is_some_and(|r| matches!(r.observations_state, SectionState::Incomplete(_)));
+
+    let decision = encoding_failure.map(|failure| Decision::Encoding { failure });
+
+    let mut detail = DetailWork::new(detail_allowance);
+    let complete_detail = show_complete_source(args, status);
+    let raw_complete = raw.is_none_or(|r| r.scanned_end == input.len());
+    let source = if args.detail {
+        if complete_detail && raw_complete {
+            detail.source(Some(input))
+        } else {
+            detail.unavailable = true;
+            None
+        }
+    } else {
+        None
+    };
+
+    out.render_doc(
+        args,
+        op_name,
+        status,
+        decision,
+        observations_incomplete,
+        |fields| {
+            fields.full(|out| {
+                if args.json {
+                    write!(out, ",\"path\":")?;
+                    json_escaped(out, file.as_encoded_bytes())?;
+                    if let Some(report) = report {
+                        let ed = report.edition();
+                        write!(out, ",\"edition\":")?;
+                        json_string(out, ed.id())?;
+                        write!(out, ",\"edition_digest\":")?;
+                        json_string(out, ed.digest())?;
+                        write!(
+                            out,
+                            ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\"",
+                            ed.unicode_version(),
+                            ed.emoji_version(),
+                            ed.cldr_version()
+                        )?;
+                        write!(out, ",\"sources\":")?;
+                        json_sources(out, report.sources())?;
+                        write!(out, ",\"sections\":{{\"counts\":")?;
+                        json_section_state(out, report.counts_state())?;
+                        write!(out, ",\"observations\":")?;
+                        json_section_state(out, report.observations_state())?;
+                        write!(out, "}},\"counts\":")?;
+                        json_counts(out, report.counts())?;
+                        write!(out, ",\"consumed_signature\":")?;
+                        if let Some(sig) = report.consumed_signature() {
+                            write!(out, "[{},{}]", sig.start(), sig.end())?;
+                        } else {
+                            write!(out, "null")?;
+                        }
+                        write!(
+                            out,
+                            ",\"omitted_observations\":{},\"observations\":[",
+                            report.omitted_observations()
+                        )?;
+                        for (i, obs) in report.observations().iter().enumerate() {
+                            comma(out, i)?;
+                            json_observation(out, obs)?;
+                        }
+                        write!(out, "]")?;
+                    } else {
+                        if let Some(ed) = Edition::latest() {
+                            write!(out, ",\"edition\":")?;
+                            json_string(out, ed.id())?;
+                            write!(out, ",\"edition_digest\":")?;
+                            json_string(out, ed.digest())?;
+                            write!(
+                                out,
+                                ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\"",
+                                ed.unicode_version(),
+                                ed.emoji_version(),
+                                ed.cldr_version()
+                            )?;
+                        } else {
+                            write!(out, ",\"edition\":null,\"edition_digest\":null")?;
+                        }
+                        let sources = [
+                            SourceInfo::new(
+                                SourceId::new(1),
+                                SourceEncoding::Utf8,
+                                OffsetUnit::Bytes,
+                                SourceStage::Original,
+                            ),
+                            SourceInfo::new(
+                                SourceId::new(2),
+                                SourceEncoding::Utf8,
+                                OffsetUnit::Bytes,
+                                SourceStage::Decoded,
+                            ),
+                        ];
+                        write!(out, ",\"sources\":")?;
+                        json_sources(out, &sources)?;
+                        let (obs_state, omitted) = match raw {
+                            Some(raw) => (raw.observations_state, raw.omitted_observations),
+                            None => (SectionState::Omitted, 0),
+                        };
+                        write!(out, ",\"sections\":{{\"counts\":")?;
+                        json_section_state(
+                            out,
+                            match status {
+                                Status::Incomplete(ex) => SectionState::Incomplete(ex),
+                                _ => SectionState::Omitted,
+                            },
+                        )?;
+                        write!(out, ",\"observations\":")?;
+                        json_section_state(out, obs_state)?;
+                        write!(out, "}},\"counts\":null,\"consumed_signature\":null")?;
+                        if let Some(raw) = raw {
+                            write!(out, ",\"scanned\":[0,{}]", raw.scanned_end)?;
+                        }
+                        write!(
+                            out,
+                            ",\"omitted_observations\":{omitted},\"observations\":["
+                        )?;
+                        if let Some(raw) = raw {
+                            for (i, obs) in raw.observations.iter().enumerate() {
+                                comma(out, i)?;
+                                json_raw_observation(out, obs)?;
+                            }
+                        }
+                        write!(out, "]")?;
+                    }
+                    if let Some(source) = source {
+                        json_source(out, "source", source)?;
+                    }
+                    return Ok(());
+                }
+
+                if let Some(report) = report {
+                    if let Some(counts) = report.counts() {
+                        human_counts(out, *counts)?;
+                    }
+                    writeln!(out)?;
+                    let selected = if args.detail {
+                        report.observations()
+                    } else {
+                        let interesting = report
+                            .observations()
+                            .iter()
+                            .find(|obs| obs.scalar() != Some(' '));
+                        interesting.map_or(&[][..], std::slice::from_ref)
+                    };
+                    for obs in selected {
+                        write!(out, " ")?;
+                        human_attribution(out, obs.attribution())?;
+                        write!(out, "  ")?;
+                        human_kind_detail(out, obs.kind())?;
+                        writeln!(out)?;
+                    }
+                    if report.omitted_observations() > 0 {
+                        writeln!(
+                            out,
+                            "  {} observation{} omitted by the findings budget",
+                            report.omitted_observations(),
+                            plural(report.omitted_observations())
+                        )?;
+                    }
+                } else {
+                    if let Some(raw) = raw {
+                        write!(
+                            out,
+                            " | {} byte{} examined",
+                            raw.scanned_end,
+                            plural(raw.scanned_end)
+                        )?;
+                    }
+                    writeln!(out)?;
+                    if let Some(raw) = raw {
+                        let selected = if args.detail {
+                            raw.observations.as_slice()
+                        } else {
+                            raw.observations
+                                .iter()
+                                .find(|obs| !matches!(obs.kind, Kind::Scalar { scalar: ' ', .. }))
+                                .map_or(&[][..], std::slice::from_ref)
+                        };
+                        for obs in selected {
+                            write!(out, "  source bytes {}..{}  ", obs.span.start, obs.span.end)?;
+                            human_kind_detail(out, obs.kind)?;
+                            writeln!(out)?;
+                        }
+                        if raw.omitted_observations > 0 {
+                            writeln!(
+                                out,
+                                "  {} observation{} omitted by the findings budget",
+                                raw.omitted_observations,
+                                plural(raw.omitted_observations)
+                            )?;
+                        }
+                    }
+                }
+                if let Some(source) = source {
+                    writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
+                }
+                Ok(())
+            })?;
+            detail.finish(fields, args.json)
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn terminal(
+    out: &mut Output,
+    args: &Args,
+    target: Target,
     file: &OsStr,
     bytes: &[u8],
     check: &Check,
-    counts: Option<Counts>,
     examined: usize,
     remaining: usize,
-) -> io::Result<()> {
+) -> Result<(), (u8, String)> {
     let mut detail = DetailWork::new(remaining);
     let complete = examined == bytes.len();
     let source = if args.detail {
@@ -1163,115 +1539,105 @@ pub(super) fn target(
     } else {
         None
     };
-    fields.full(|out| {
-        if args.json {
-            write!(out, ",\"path\":")?;
-            json_escaped(out, file.as_encoded_bytes())?;
-            match target {
-                Target::Hn(_) => write!(
-                    out,
-                    ",\"rules_version\":{},\"evidence_date\":\"{}\"",
-                    hn::RULES_VERSION,
-                    hn::DATE
-                )?,
-                Target::Terminal => write!(out, ",\"rules_version\":{}", terminal::RULES_VERSION)?,
-                Target::CodeBidi => {
-                    let unicode_ver = bounded_unicode::Edition::latest()
-                        .map_or("none", |edition| edition.unicode_version());
-                    write!(out, ",\"unicode\":\"{unicode_ver}\"")?
-                }
-            }
-            write!(out, ",\"scanned\":[0,{examined}],\"counts\":")?;
-            json_counts(out, counts)?;
-            write!(
-                out,
-                ",\"omitted_findings\":{},\"findings\":[",
-                check.omitted
-            )?;
-            for (i, finding) in check.findings.iter().enumerate() {
-                comma(out, i)?;
-                write!(
-                    out,
-                    "{{\"rule\":\"{}\",\"stage\":\"{}\",\"source\":",
-                    finding.rule,
-                    finding.stage.id()
-                )?;
-                if let Some(span) = &finding.source {
-                    write!(out, "[{},{}]", span.start, span.end)?;
-                } else {
-                    write!(out, "null")?;
-                }
-                write!(out, ",\"message\":")?;
-                json_string(out, &finding.message)?;
-                if let Detail::Hn {
-                    basis,
-                    evidence,
-                    outcome,
-                } = finding.detail
-                {
+    let decision = check
+        .deciding
+        .as_ref()
+        .map(|(rule, span)| Decision::Terminal {
+            rule: rule.as_str(),
+            span: span.as_ref(),
+        });
+
+    out.render_doc(
+        args,
+        target.id(),
+        check.status,
+        decision,
+        !complete,
+        |fields| {
+            fields.full(|out| {
+                if args.json {
+                    let status_label = match check.status {
+                        Status::Clear => "pass",
+                        Status::Attention => "attention",
+                        Status::Invalid => "invalid_utf8",
+                        Status::Incomplete(_) => "incomplete",
+                        _ => "refused",
+                    };
+                    write!(out, ",\"status\":\"{status_label}\",\"path\":")?;
+                    json_escaped(out, file.as_encoded_bytes())?;
                     write!(
                         out,
-                        ",\"basis\":\"{basis}\",\"outcome\":\"{}\",\"reference\":",
-                        outcome.name()
+                        ",\"rules_version\":{},\"scanned\":[0,{examined}],\"omitted_findings\":{},\"findings\":[",
+                        super::terminal::RULES_VERSION,
+                        check.omitted
                     )?;
-                    json_string(out, evidence.reference())?;
+                    for (i, finding) in check.findings.iter().enumerate() {
+                        comma(out, i)?;
+                        write!(
+                            out,
+                            "{{\"rule\":\"{}\",\"stage\":\"{}\",\"source\":",
+                            finding.rule,
+                            finding.stage.id()
+                        )?;
+                        if let Some(span) = &finding.source {
+                            write!(out, "[{},{}]", span.start, span.end)?;
+                        } else {
+                            write!(out, "null")?;
+                        }
+                        write!(out, ",\"message\":")?;
+                        json_string(out, &finding.message)?;
+                        write!(out, "}}")?;
+                    }
+                    write!(out, "]")?;
+                    if let Some(source) = source {
+                        json_source(out, "source", source)?;
+                    }
+                    return Ok(());
                 }
-                write!(out, "}}")?;
-            }
-            write!(out, "]")?;
-            if let Some(source) = source {
-                json_source(out, "source", source)?;
-            }
-            return Ok(());
-        }
-        if let Some(counts) = counts {
-            human_counts(out, counts)?;
-        }
-        writeln!(out)?;
-        let primary = check.findings.iter().find(|finding| match finding.detail {
-            Detail::Hn { outcome, .. } => {
-                matches!(
-                    (check.status, outcome),
-                    (Status::Attention, hn::Outcome::Attention)
-                        | (Status::Unknown, hn::Outcome::Unknown)
-                )
-            }
-            Detail::None => true,
-        });
-        let selected = if args.detail {
-            &check.findings[..]
-        } else {
-            primary.map_or(&[][..], std::slice::from_ref)
-        };
-        for finding in selected {
-            write!(out, "  {}", finding.stage.id())?;
-            if let Some(span) = &finding.source {
-                write!(out, " bytes {}..{}", span.start, span.end)?;
-            }
-            writeln!(out, "  {}", escape(finding.message.as_bytes()))?;
-            if let Detail::Hn { evidence, .. } = finding.detail {
-                writeln!(out, "  {}", evidence.reference())?;
-            }
-        }
-        omitted(out, check.omitted)?;
-        if let Some(source) = source {
-            writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
-        }
-        Ok(())
-    })?;
-    detail.finish(fields, args.json)
+
+                writeln!(out)?;
+                let selected = if args.detail {
+                    check.findings.as_slice()
+                } else {
+                    check.findings.get(..1).unwrap_or(&[])
+                };
+                for finding in selected {
+                    write!(out, "  {}", finding.stage.id())?;
+                    if let Some(span) = &finding.source {
+                        write!(out, " bytes {}..{}", span.start, span.end)?;
+                    }
+                    writeln!(out, "  {}", escape(finding.message.as_bytes()))?;
+                }
+                if check.omitted > 0 {
+                    writeln!(
+                        out,
+                        "  {} finding{} omitted by the findings budget",
+                        check.omitted,
+                        plural(check.omitted)
+                    )?;
+                }
+                if let Some(source) = source {
+                    writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
+                }
+                Ok(())
+            })?;
+            detail.finish(fields, args.json)
+        },
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compare(
-    fields: &mut Fields<'_>,
+    out: &mut Output,
     args: &Args,
     before: &OsStr,
     after: &OsStr,
     a: &[u8],
     b: &[u8],
     status: Status,
+    difference: Option<usize>,
     remaining: usize,
-) -> io::Result<()> {
+) -> Result<(), (u8, String)> {
     let mut detail = DetailWork::new(remaining);
     let show_source = if show_complete_source(args, status) {
         detail.charge(a.len().saturating_add(b.len()))
@@ -1279,45 +1645,27 @@ pub(super) fn compare(
         detail.unavailable = args.detail;
         false
     };
-    fields.full(|out| {
-        if args.json {
-            write!(out, ",\"before\":")?;
-            json_escaped(out, before.as_encoded_bytes())?;
-            write!(out, ",\"after\":")?;
-            json_escaped(out, after.as_encoded_bytes())?;
-            if show_source {
-                json_source(out, "before_source", a)?;
-                json_source(out, "after_source", b)?;
+    let decision = difference.map(Decision::Difference);
+    out.render_doc(args, "compare", status, decision, false, |fields| {
+        fields.full(|out| {
+            if args.json {
+                write!(out, ",\"before\":")?;
+                json_escaped(out, before.as_encoded_bytes())?;
+                write!(out, ",\"after\":")?;
+                json_escaped(out, after.as_encoded_bytes())?;
+                if show_source {
+                    json_source(out, "before_source", a)?;
+                    json_source(out, "after_source", b)?;
+                }
+            } else {
+                writeln!(out)?;
+                if show_source {
+                    writeln!(out, "  Before {}  {}", super::quote(before), escape(a))?;
+                    writeln!(out, "  After  {}  {}", super::quote(after), escape(b))?;
+                }
             }
-        } else {
-            writeln!(out)?;
-            if show_source {
-                writeln!(out, "  Before {}  {}", super::quote(before), escape(a))?;
-                writeln!(out, "  After  {}  {}", super::quote(after), escape(b))?;
-            }
-        }
-        Ok(())
-    })?;
-    detail.finish(fields, args.json)
-}
-
-fn json_source(out: &mut impl Write, key: &str, bytes: &[u8]) -> io::Result<()> {
-    write!(out, ",\"{key}\":")?;
-    json_escaped(out, bytes)
-}
-
-fn comma(out: &mut impl Write, i: usize) -> io::Result<()> {
-    if i > 0 { write!(out, ",") } else { Ok(()) }
-}
-
-fn omitted(out: &mut impl Write, count: usize) -> io::Result<()> {
-    if count > 0 {
-        writeln!(
-            out,
-            "  {count} finding{} omitted by the findings budget",
-            plural(count)
-        )
-    } else {
-        Ok(())
-    }
+            Ok(())
+        })?;
+        detail.finish(fields, args.json)
+    })
 }

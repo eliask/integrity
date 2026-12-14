@@ -37,8 +37,7 @@ impl Findings {
         rule: Option<Rule>,
         work: &mut Work<'_>,
     ) -> Result<(), Error> {
-        let priority =
-            rule.is_some() || matches!(kind, Kind::MalformedUtf8 | Kind::XInvalidCharacter { .. });
+        let priority = rule.is_some() || matches!(kind, Kind::MalformedUtf8);
         if !priority {
             // The step that found the observation also pays for one move
             // to put it after the priority findings, regardless of the cap.

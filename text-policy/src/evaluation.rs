@@ -1729,14 +1729,6 @@ impl Profile {
                     None,
                 )
             }
-            _ => {
-                return incomplete_evaluation(
-                    Exhaustion::Internal,
-                    policy.clone(),
-                    sources,
-                    options,
-                );
-            }
         };
 
         // Mandatory refusal outcome & attribution are now complete; switch to optional pools.

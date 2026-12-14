@@ -8,7 +8,7 @@ description = "Byte-preserving Unicode inspection and versioned publication prof
 repository = "https://github.com/eliask/integrity"
 readme = "README.md"
 # The Unicode license also applies to the data shipped with the crate.
-license = "MIT AND Unicode-3.0 AND Apache-2.0"
+license = "MIT AND Unicode-3.0"
 
 [lints]
 workspace = true
@@ -71,10 +71,6 @@ name = "core1_baseline"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
 [[test]]
-name = "destination_presets"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
-
-[[test]]
 name = "evaluation_types"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
@@ -107,10 +103,6 @@ name = "profile_invariants"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
 [[test]]
-name = "profiles"
-required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
-
-[[test]]
 name = "properties"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 
@@ -125,7 +117,3 @@ required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "p
 [[test]]
 name = "versioned_ids"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
-
-[[test]]
-name = "work_budgets"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]

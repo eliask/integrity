@@ -14,15 +14,12 @@ use crate::{
     FieldId, IngressConfig, IngressDecode, Input, Kind, Limits, OffsetUnit, ParseLimits,
     PolicyDocumentError, RepairLedger, RepairRecord, ResolvedPolicy, Resource, Rule, RuleAction,
     RuleEntry, RuleId, Scan, SourceEncoding, SourceId, SourceInfo, SourceStage, SourceText, Span,
-    UnknownId, Utf8, Work, append_tracked, decode_ingress_with_accounting, grapheme, push, scan,
+    UnknownId, Utf8, Work, decode_ingress_with_accounting, grapheme, push, scan,
 };
 
-mod destinations;
 pub(crate) mod repertoire;
 mod rewrite;
-mod x;
 
-use destinations::{Definition, Destination};
 pub use repertoire::{Pack, PackId, PackSet, Repertoire};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -72,66 +69,17 @@ impl std::str::FromStr for Unit {
     }
 }
 
-/// Evidence for the preset's destination checks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum DestinationAssurance {
-    PublishedSpec = 0,
-    PinnedReferenceImplementation = 1,
-    AuthoritativeApi = 2,
-    Empirical = 3,
-    ReferenceApproximation = 4,
-}
-
-impl DestinationAssurance {
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::PublishedSpec => "published-spec",
-            Self::PinnedReferenceImplementation => "pinned-reference-implementation",
-            Self::ReferenceApproximation => "reference-approximation",
-            Self::AuthoritativeApi => "authoritative-api",
-            Self::Empirical => "empirical",
-        }
-    }
-}
-
-impl fmt::Display for DestinationAssurance {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(match self {
-            Self::PublishedSpec => "published specification",
-            Self::PinnedReferenceImplementation => "pinned reference implementation",
-            Self::ReferenceApproximation => "reference approximation",
-            Self::AuthoritativeApi => "authoritative API",
-            Self::Empirical => "empirical",
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Preset {
-    pub id: &'static str,
-    pub destination_assurance: DestinationAssurance,
-}
-
-/// An ordinary counting unit or a length defined by a specific destination.
+/// An ordinary length counting unit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Length {
     Unit(Unit),
-    XWeighted,
-    MastodonWeighted,
-    TelegramText,
-    YouTubeTags,
 }
 
 impl Length {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Unit(unit) => unit.id(),
-            Self::XWeighted => "x-weighted",
-            Self::MastodonWeighted => "mastodon-weighted",
-            Self::TelegramText => "telegram-text",
-            Self::YouTubeTags => "youtube-tags",
         }
     }
 }
@@ -146,30 +94,10 @@ pub struct LimitExceeded {
     pub last_boundary: usize,
 }
 
-/// Optional side inputs for a specific destination.
-#[derive(Clone, Copy, Debug)]
-#[non_exhaustive]
-pub enum Context<'a> {
-    /// Half-open UTF-8 byte offsets, with one range per facet.
-    BlueskyFacets(&'a [Range<usize>]),
-    /// The separate warning text and whether the status quotes another post.
-    MastodonStatus {
-        warning: Option<&'a str>,
-        quote: bool,
-    },
-    /// Like `MastodonStatus`, with UTF-8 validation charged to the work budget.
-    MastodonStatusBytes { warning: &'a [u8], quote: bool },
-    /// Tag boundaries in place of LF-delimited lines. Ranges partition the
-    /// input at UTF-8 boundaries. An empty tag uses an empty range. An empty
-    /// list uses the default LF-delimited input.
-    YouTubeTagRanges(&'a [Range<usize>]),
-}
-
-/// A draft and its optional destination context.
+/// Input bytes for legacy profile evaluation.
 #[derive(Clone, Copy, Debug)]
 pub struct ProfileInput<'a> {
     text: &'a [u8],
-    context: Option<Context<'a>>,
     is_raw_bytes: bool,
 }
 
@@ -177,30 +105,7 @@ impl<'a> ProfileInput<'a> {
     pub fn new(text: &'a [u8]) -> Self {
         Self {
             text,
-            context: None,
             is_raw_bytes: true,
-        }
-    }
-
-    pub fn with_context(mut self, context: Context<'a>) -> Self {
-        self.context = Some(context);
-        self
-    }
-
-    fn tag_ranges(self) -> Option<&'a [Range<usize>]> {
-        match self.context {
-            Some(Context::YouTubeTagRanges(ranges)) if !ranges.is_empty() => Some(ranges),
-            _ => None,
-        }
-    }
-
-    fn mastodon_status(self) -> (Option<Warning<'a>>, bool) {
-        match self.context {
-            Some(Context::MastodonStatus { warning, quote }) => (warning.map(Warning::Text), quote),
-            Some(Context::MastodonStatusBytes { warning, quote }) => {
-                (Some(Warning::Bytes(warning)), quote)
-            }
-            _ => (None, false),
         }
     }
 }
@@ -221,19 +126,9 @@ impl<'a> From<&'a str> for ProfileInput<'a> {
     fn from(text: &'a str) -> Self {
         Self {
             text: text.as_bytes(),
-            context: None,
             is_raw_bytes: false,
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum FacetIssue {
-    EmptyOrReversed,
-    OutOfBounds,
-    SplitsScalar,
-    Overlap,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -257,25 +152,6 @@ pub enum Refusal {
         rule: Rule,
         cause: RepairConflictCause,
         text: SourceText,
-    },
-    BlueskyFacet {
-        index: usize,
-        range: Range<usize>,
-        issue: FacetIssue,
-    },
-    EmptyXPost,
-    InvalidXCharacter {
-        scalar: char,
-    },
-    DestinationMinimum {
-        length: Length,
-        min: usize,
-        actual: usize,
-    },
-    DestinationText {
-        reason: &'static str,
-        text: SourceText,
-        scalar: Option<char>,
     },
     MinLimitNotMet {
         unit: Unit,
@@ -310,47 +186,6 @@ impl Refusal {
                     }
                 };
                 write!(out, "{} {reason}", rule.id())
-            }
-            Self::BlueskyFacet {
-                index,
-                range,
-                issue,
-            } => {
-                let reason = match issue {
-                    FacetIssue::EmptyOrReversed => "has an empty or reversed range",
-                    FacetIssue::OutOfBounds => "extends outside the post text",
-                    FacetIssue::SplitsScalar => "splits a UTF-8 character",
-                    FacetIssue::Overlap => "overlaps another facet",
-                };
-                write!(
-                    out,
-                    "Bluesky facet {index} at bytes {}..{} {reason}",
-                    range.start, range.end
-                )
-            }
-            Self::EmptyXPost => out.write_str("an X post requires text"),
-            Self::InvalidXCharacter { scalar } => {
-                out.write_str("X refuses ")?;
-                scalar_reason(out, *scalar, None, name)
-            }
-            Self::DestinationMinimum {
-                length,
-                min,
-                actual,
-            } => {
-                let unit = match length {
-                    Length::Unit(Unit::Scalars) => "Unicode scalars",
-                    Length::TelegramText => "Unicode scalars after Telegram cleanup",
-                    _ => length.id(),
-                };
-                write!(out, "requires {min} or more {unit}, found {actual}")
-            }
-            Self::DestinationText { reason, scalar, .. } => {
-                if let Some(scalar) = scalar {
-                    scalar_reason(out, *scalar, None, name)?;
-                    out.write_str(". ")?;
-                }
-                out.write_str(reason)
             }
             Self::MinLimitNotMet { unit, min, actual } => {
                 write!(out, "requires {min} or more {}, found {actual}", unit.id())
@@ -437,54 +272,27 @@ pub struct Repair {
     pub source: Range<usize>,
 }
 
-/// Side fields and ranges for accepted output or a refused candidate.
-#[derive(Clone, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum OutputContext<'a> {
-    BlueskyFacets(Cow<'a, [Range<usize>]>),
-    MastodonStatus {
-        warning: Option<Cow<'a, str>>,
-        quote: bool,
-    },
-    /// Tag text ranges in the accompanying text. LF separators are outside these ranges.
-    YouTubeTagRanges(Cow<'a, [Range<usize>]>),
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct ProfileResult<'a> {
     pub verdict: Verdict,
-    /// The deciding rule, destination check or malformed UTF-8 byte range in the original field.
+    /// The deciding rule or malformed UTF-8 byte range in the original field.
     /// When source mapping runs out of work, this is `None`.
     pub refusal_source: Option<Range<usize>>,
     /// Original byte ranges involved in a repair conflict, when mapping finished.
     pub repair_conflict_sources: Vec<Range<usize>>,
     /// Text accepted by the profile. Present only on `Verdict::Pass`.
     pub output: Option<Cow<'a, str>>,
-    /// Side fields and ranges for accepted output. Present only on `Verdict::Pass`.
-    pub output_context: Option<OutputContext<'a>>,
     /// Examined candidate text from a refusal, when available. For diagnostics only.
     pub refused_candidate: Option<Cow<'a, str>>,
-    /// Side fields and ranges from a refusal, when available. For diagnostics only.
-    pub refused_candidate_context: Option<OutputContext<'a>>,
     pub counts: Option<Counts>,
     pub scan: Scan,
     pub repairs: Vec<Repair>,
     pub exceeded_limits: Vec<LimitExceeded>,
     pub unicode_version: &'static str,
-    /// The selected destination preset and the assurance of its destination checks.
-    pub preset: Option<Preset>,
-    /// The count when a destination uses its own unit or a counting copy.
-    pub destination_length: Option<(Length, usize)>,
-    boundaries: [Boundary; Unit::ALL.len() + 1],
+    boundaries: [Boundary; Unit::ALL.len()],
     unavailable_limit_count: Option<(Length, usize)>,
     findings_complete: bool,
-    fitting_tags: Option<usize>,
-    warning_examined: bool,
-    examined_tags: usize,
-    is_tag_list: bool,
-    tag_list_examined: bool,
-    youtube_tags_preserve_lf_boundaries: Option<bool>,
     work_remaining: usize,
     edition: Edition,
     field_id: Option<FieldId>,
@@ -522,8 +330,7 @@ impl<'a> ProfileResult<'a> {
         self.field_id
     }
 
-    /// Canonical policy digest for a core policy, or `None` for destination presets
-    /// or profiles with conflicting limits.
+    /// Canonical policy digest for a core policy, or `None` if unavailable.
     pub const fn policy_digest(&self) -> Option<[u8; 32]> {
         self.policy_digest
     }
@@ -584,78 +391,39 @@ impl<'a> ProfileResult<'a> {
         self.findings_complete
     }
 
-    /// Number of complete tags in the reported prefix for a YouTube tag-list limit.
-    pub fn fitting_tags(&self, limit: &LimitExceeded) -> Option<usize> {
-        match limit.length {
-            Length::YouTubeTags => self.fitting_tags,
-            _ => None,
-        }
-    }
-
     fn finish_boundaries(
         &mut self,
         output: Option<&str>,
-        draft: Option<&Draft<'_>>,
         work: &mut Work<'_>,
     ) -> Result<(), Error> {
         for (index, limit) in self.exceeded_limits.iter_mut().enumerate() {
             let status = self.boundaries.get_mut(index).ok_or(Error::Internal)?;
-            *status = match (output, draft, *status) {
-                (Some(_), _, Boundary::Fits)
+            *status = match (output, *status) {
+                (Some(_), Boundary::Fits)
                     if self.counts.is_none()
                         && limit.length == Length::Unit(Unit::Bytes)
                         && limit.max != 0 =>
                 {
                     Boundary::Unavailable
                 }
-                (Some(output), Some(draft), Boundary::Fits) => match destinations::cutoff(
-                    self.edition,
-                    draft.destination,
-                    output,
-                    &draft.cut_spans,
-                    draft.status(),
-                    limit,
-                    work,
-                ) {
-                    Ok(Some(end)) => {
-                        limit.last_boundary = end;
-                        Boundary::Fits
+                (Some(output), Boundary::Fits) => {
+                    match ordinary_cutoff(self.edition, output, limit, work) {
+                        Ok(Some(end)) => {
+                            limit.last_boundary = end;
+                            Boundary::Fits
+                        }
+                        Ok(None) => Boundary::NoFit,
+                        Err(Error::Exhausted(Resource::Work)) => Boundary::Unavailable,
+                        Err(error) => return Err(error),
                     }
-                    Ok(None) => Boundary::NoFit,
-                    Err(Error::Exhausted(Resource::Work)) => Boundary::Unavailable,
-                    Err(error) => return Err(error),
-                },
+                }
                 _ => Boundary::Unavailable,
             };
             if *status != Boundary::Fits {
                 limit.last_boundary = 0;
-                if limit.length == Length::YouTubeTags {
-                    self.fitting_tags = None;
-                }
             }
         }
         Ok(())
-    }
-
-    /// Whether the profile examined the complete source field.
-    pub fn source_examined(&self, text: SourceText) -> bool {
-        match text {
-            SourceText::Input => {
-                self.scan.completeness == Completeness::Complete
-                    && (!self.is_tag_list
-                        || self.scan.utf8 == Utf8::Invalid
-                        || self.tag_list_examined)
-            }
-            SourceText::MastodonWarning => self.warning_examined,
-            SourceText::YouTubeTag(index) => index < self.examined_tags,
-        }
-    }
-
-    /// Whether splitting the YouTube candidate at LF recovers the same tag
-    /// array, with an optional final LF and empty input representing no tags.
-    /// Returns `None` if YouTube tag checking did not finish.
-    pub fn youtube_tags_preserve_lf_boundaries(&self) -> Option<bool> {
-        self.youtube_tags_preserve_lf_boundaries
     }
 
     fn set_candidate(&mut self, candidate: Option<Cow<'a, str>>) {
@@ -875,7 +643,6 @@ pub struct ProfileBuilder {
     limits: [Option<u64>; 4],
     duplicate_min_limits: u8,
     duplicate_limits: u8,
-    preset: Option<Result<&'static Definition, UnknownId>>,
     field: Option<FieldId>,
     field_set: bool,
     duplicate_field: bool,
@@ -1036,12 +803,7 @@ impl ProfileBuilder {
 
     /// Set the inclusive maximum bound for `unit` once.
     pub fn max_limit(mut self, unit: Unit, max: u64) -> Self {
-        if self.limits[unit as usize].replace(max).is_some()
-            || (!self.derived
-                && self.preset.is_some_and(|preset| {
-                    preset.is_ok_and(|preset| preset.limits.iter().any(|&(used, _)| used == unit))
-                }))
-        {
+        if self.limits[unit as usize].replace(max).is_some() {
             self.duplicate_limits |= 1 << (unit as u8);
         }
         self
@@ -1049,25 +811,6 @@ impl ProfileBuilder {
 
     pub fn limit(self, unit: Unit, max: usize) -> Self {
         self.max_limit(unit, u64::try_from(max).unwrap_or(u64::MAX))
-    }
-
-    /// Select one dated preset or an alias for the latest preset.
-    /// An unknown ID or a second selection makes `build` return `BuildError::UnknownId`.
-    pub fn destination(mut self, id: &str) -> Self {
-        let preset = if self.preset.is_none() {
-            destinations::resolve(destinations::ALL, id).ok_or(UnknownId)
-        } else {
-            Err(UnknownId)
-        };
-        if let Ok(preset) = preset {
-            for &(unit, _) in preset.limits {
-                if self.limits[unit as usize].is_some() {
-                    self.duplicate_limits |= 1 << (unit as u8);
-                }
-            }
-        }
-        self.preset = Some(preset);
-        self
     }
 
     pub fn build(self) -> Result<Profile, BuildError> {
@@ -1080,7 +823,6 @@ impl ProfileBuilder {
         if self.duplicate_ingress {
             return Err(BuildError::DuplicateIngress);
         }
-        let preset = self.preset.transpose().map_err(|_| BuildError::UnknownId)?;
 
         if self.removed.has(Rule::Repertoire) {
             return Err(BuildError::UnknownId);
@@ -1117,12 +859,6 @@ impl ProfileBuilder {
             if in_base_repair || added_repair {
                 repairs.set(rule);
             }
-        }
-        for &rule in preset.map_or(&[][..], |preset| preset.repairs) {
-            if rejects.has(rule) {
-                return Err(BuildError::ConflictingActions(rule));
-            }
-            repairs.set(rule);
         }
 
         if self.conflicting_repertoire {
@@ -1169,17 +905,8 @@ impl ProfileBuilder {
             bounds.max = self.limits[unit as usize].or(self.default_limits[unit as usize]);
         }
         limits.validate()?;
-        for &(unit, max) in preset.map_or(&[][..], |preset| preset.limits) {
-            let max_u64 = u64::try_from(max).unwrap_or(u64::MAX);
-            let limit = &mut limits.get_mut(unit).max;
-            *limit = Some(limit.map_or(max_u64, |added| max_u64.min(added)));
-        }
-        limits.validate()?;
 
         if let Some(field_id) = self.field {
-            if preset.is_some() {
-                return Err(BuildError::IncompatiblePolicy);
-            }
             let repertoire = effective_repertoire.ok_or(BuildError::MissingRepertoire)?;
             let mut field_rejects = Rules::default();
             let mut field_repairs = Rules::default();
@@ -1208,7 +935,7 @@ impl ProfileBuilder {
         for rule in rejects.iter().chain(repairs.iter()) {
             check_rule_enum_feature_for_edition(edition, rule)?;
         }
-        if preset.is_none() && !repairs.has(Rule::Emoji) {
+        if !repairs.has(Rule::Emoji) {
             let mut entries = std::collections::BTreeMap::new();
             for rule in rejects.iter() {
                 let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
@@ -1267,7 +994,6 @@ impl ProfileBuilder {
             repairs,
             repertoire: repertoire.clone(),
             limits,
-            preset,
             field: None,
             builder: ProfileBuilder {
                 derived: true,
@@ -1293,7 +1019,6 @@ impl ProfileBuilder {
                 limits: [None; 4],
                 duplicate_min_limits: 0,
                 duplicate_limits: 0,
-                preset: self.preset,
                 field: None,
                 field_set: true,
                 duplicate_field: false,
@@ -1302,31 +1027,9 @@ impl ProfileBuilder {
             policy_digest: None,
         })
     }
-    #[cfg(all(
-        test,
-        feature = "edition-u18",
-        feature = "emoji-data",
-        feature = "pack-latin"
-    ))]
-    pub(super) fn effective_rejects(&self) -> Rules {
-        let mut rejects = self.rejects;
-        for rule in self.base_rejects.iter() {
-            if !self.removed.has(rule) {
-                rejects.set(rule);
-            }
-        }
-        let rep = self
-            .repertoire
-            .as_ref()
-            .or(self.default_repertoire.as_ref());
-        if rep.is_some_and(|r| !r.is_unrestricted()) {
-            rejects.set(Rule::Repertoire);
-        }
-        rejects
-    }
 }
 
-/// A reusable set of publication rules with an optional field or destination ID.
+/// A reusable compiled publication profile with an optional field ID.
 #[derive(Clone, Debug)]
 pub struct Profile {
     pub(crate) edition: Edition,
@@ -1335,7 +1038,6 @@ pub struct Profile {
     pub(crate) repairs: Rules,
     pub(crate) repertoire: Repertoire,
     limits: Limits,
-    preset: Option<&'static Definition>,
     pub(crate) field: Option<FieldId>,
     builder: ProfileBuilder,
     resolved: Option<ResolvedPolicy>,
@@ -1345,11 +1047,6 @@ pub struct Profile {
 impl Profile {
     pub fn builder() -> ProfileBuilder {
         ProfileBuilder::default()
-    }
-
-    /// Resolve a dated destination preset or an alias for its latest version.
-    pub fn named(id: &str) -> Result<Self, BuildError> {
-        Self::builder().destination(id).build()
     }
 
     /// Resolve a frozen field profile with a non-empty set of writing-system packs.
@@ -1435,7 +1132,6 @@ impl Profile {
             limits: [None; 4],
             duplicate_min_limits: 0,
             duplicate_limits: 0,
-            preset: None,
             field: None,
             field_set: true,
             duplicate_field: false,
@@ -1447,7 +1143,6 @@ impl Profile {
             repairs,
             repertoire,
             limits,
-            preset: None,
             field,
             builder,
             resolved: Some(resolved),
@@ -1479,9 +1174,6 @@ impl Profile {
         if let Some(resolved) = &self.resolved {
             resolved.limits().validate()?;
             return Ok(resolved.clone());
-        }
-        if self.preset.is_some() {
-            return Err(BuildError::IncompatiblePolicy);
         }
         if self.repairs.has(Rule::Emoji) {
             return Err(BuildError::NoRepair(Rule::Emoji));
@@ -1567,31 +1259,6 @@ impl Profile {
         self.field
     }
 
-    /// List the latest aliases with their permanent IDs and destination assurance.
-    pub fn presets() -> impl Iterator<Item = (&'static str, Preset)> {
-        destinations::latest(destinations::ALL)
-    }
-
-    /// Check that the selected destination accepts this kind of side input.
-    pub fn validate_context(&self, context: Option<Context<'_>>) -> Result<(), Error> {
-        let destination = self.preset.map(|preset| preset.destination);
-        let required = match (context, destination) {
-            (None, _)
-            | (Some(Context::BlueskyFacets(_)), Some(Destination::Bluesky))
-            | (
-                Some(Context::MastodonStatus { .. } | Context::MastodonStatusBytes { .. }),
-                Some(Destination::Mastodon),
-            )
-            | (Some(Context::YouTubeTagRanges(_)), Some(Destination::YouTubeTags)) => return Ok(()),
-            (Some(Context::BlueskyFacets(_)), _) => "Bluesky post",
-            (Some(Context::MastodonStatus { .. } | Context::MastodonStatusBytes { .. }), _) => {
-                "Mastodon status"
-            }
-            (Some(Context::YouTubeTagRanges(_)), _) => "YouTube tags",
-        };
-        Err(Error::ContextMismatch { required })
-    }
-
     pub fn apply<'a>(
         &self,
         input: impl Into<ProfileInput<'a>>,
@@ -1658,7 +1325,7 @@ impl Profile {
         const DECODED_SOURCE: SourceId = SourceId::new(2);
         const OUTPUT_SOURCE: SourceId = SourceId::new(3);
 
-        if self.preset.is_some() || self.repairs.has(Rule::Emoji) {
+        if self.repairs.has(Rule::Emoji) {
             return Err(Error::Internal);
         }
         self.resolved_policy().map_err(|_| Error::Internal)?;
@@ -1728,25 +1395,15 @@ impl Profile {
                 refusal_source: result.refusal_source,
                 repair_conflict_sources: result.repair_conflict_sources,
                 output: None,
-                output_context: None,
                 refused_candidate: None,
-                refused_candidate_context: None,
                 counts: result.counts,
                 scan: result.scan,
                 repairs: result.repairs,
                 exceeded_limits: result.exceeded_limits,
                 unicode_version: result.unicode_version,
-                preset: result.preset,
-                destination_length: result.destination_length,
                 boundaries: result.boundaries,
                 unavailable_limit_count: result.unavailable_limit_count,
                 findings_complete: result.findings_complete,
-                fitting_tags: result.fitting_tags,
-                warning_examined: result.warning_examined,
-                examined_tags: result.examined_tags,
-                is_tag_list: result.is_tag_list,
-                tag_list_examined: result.tag_list_examined,
-                youtube_tags_preserve_lf_boundaries: result.youtube_tags_preserve_lf_boundaries,
                 work_remaining: result.work_remaining,
                 edition: result.edition,
                 field_id: result.field_id,
@@ -1810,7 +1467,7 @@ impl Profile {
     }
 
     pub(crate) fn is_core_policy(&self) -> bool {
-        self.preset.is_none() && !self.repairs.has(Rule::Emoji)
+        !self.repairs.has(Rule::Emoji)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1828,10 +1485,6 @@ impl Profile {
         mut provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
         let output_limit = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
-        self.validate_context(input.context)?;
-        let destination = self.preset.map(|preset| preset.destination);
-        let (warning, quote) = input.mastodon_status();
-        let warning_bytes = warning.map_or(0, Warning::len);
         let whitespace_rules = Rules::from(&[
             Rule::Cr,
             Rule::LineBreaks,
@@ -1848,34 +1501,29 @@ impl Profile {
         );
         let mut meter = Meter::new(self.limits, self.edition);
         let mut consumed_signature: Option<Range<usize>> = None;
-        let source = input_limit
-            .checked_sub(warning_bytes)
-            .ok_or(Error::Exhausted(Resource::InputBytes))
-            .and_then(|limit| {
-                let warning = warning.map(|warning| warning.decode(work)).transpose()?;
-                let mut body = input.text;
-                let mut limit = limit;
-                if self.ingress.bom == BomMode::StripEncodedSignature
-                    && input.is_raw_bytes
-                    && body.starts_with(&[0xEF, 0xBB, 0xBF])
-                {
-                    crate::require(3, limit, Resource::InputBytes)?;
-                    work.read(3)?;
-                    consumed_signature = Some(0..3);
-                    body = body.get(3..).ok_or(Error::Internal)?;
-                    limit -= 3;
-                }
-                let (source, original) = scan::source(
-                    body,
-                    limit,
-                    work,
-                    &mut findings,
-                    &mut meter,
-                    Some(Rules::default()),
-                )?;
-                Ok((source, original, warning))
-            });
-        let (source, original, warning) = match source {
+        let source = (|| {
+            let mut body = input.text;
+            let mut limit = input_limit;
+            if self.ingress.bom == BomMode::StripEncodedSignature
+                && input.is_raw_bytes
+                && body.starts_with(&[0xEF, 0xBB, 0xBF])
+            {
+                crate::require(3, limit, Resource::InputBytes)?;
+                work.read(3)?;
+                consumed_signature = Some(0..3);
+                body = body.get(3..).ok_or(Error::Internal)?;
+                limit -= 3;
+            }
+            scan::source(
+                body,
+                limit,
+                work,
+                &mut findings,
+                &mut meter,
+                Some(Rules::default()),
+            )
+        })();
+        let (source, original) = match source {
             Ok(source) => source,
             Err(Error::Exhausted(resource)) => (
                 Scan {
@@ -1887,7 +1535,6 @@ impl Profile {
                     omitted_findings: 0,
                 },
                 None,
-                None,
             ),
             Err(error) => return Err(error),
         };
@@ -1896,25 +1543,15 @@ impl Profile {
             refusal_source: None,
             repair_conflict_sources: Vec::new(),
             output: None,
-            output_context: None,
             refused_candidate: None,
-            refused_candidate_context: None,
             counts: None,
             scan: source,
             repairs: Vec::new(),
             exceeded_limits: Vec::new(),
             unicode_version: self.edition.unicode_version(),
-            preset: self.preset.map(|preset| preset.info),
-            destination_length: None,
-            boundaries: [Boundary::Fits; Unit::ALL.len() + 1],
+            boundaries: [Boundary::Fits; Unit::ALL.len()],
             unavailable_limit_count: None,
             findings_complete: false,
-            fitting_tags: None,
-            warning_examined: false,
-            examined_tags: 0,
-            is_tag_list: matches!(destination, Some(Destination::YouTubeTags)),
-            tag_list_examined: false,
-            youtube_tags_preserve_lf_boundaries: None,
             work_remaining: 0,
             edition: self.edition,
             field_id: self.field,
@@ -1922,30 +1559,12 @@ impl Profile {
             deciding_limit: None,
             consumed_signature: consumed_signature.clone(),
         };
-        let consumed_bom = consumed_signature.as_ref().map_or(0, |sig| sig.end);
-        let raw_original = original
-            .map(|text| {
-                if consumed_bom > 0 {
-                    input
-                        .text
-                        .get(..consumed_bom + text.len())
-                        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                        .ok_or(Error::Internal)
-                } else {
-                    Ok(text)
-                }
-            })
-            .transpose()?;
-        let mut draft = original.and_then(|text| {
-            raw_original
-                .map(|raw| Draft::new(destination, text, raw, consumed_bom, input, warning, quote))
-        });
+        let mut saved_candidate = Candidate::None;
         let evaluated = match result.scan.completeness {
             Completeness::Incomplete(limit) => Err(Error::Exhausted(limit)),
-            Completeness::Complete => match &mut draft {
-                Some(draft) => self.evaluate_draft(
-                    draft,
-                    input,
+            Completeness::Complete => match original {
+                Some(text) => self.evaluate_single_field(
+                    text,
                     output,
                     output_cap,
                     temporary,
@@ -1956,6 +1575,7 @@ impl Profile {
                     work,
                     output_limit,
                     provenance.as_deref_mut(),
+                    &mut saved_candidate,
                 ),
                 None if work.decision.is_some() => Ok(Candidate::None),
                 None => Err(Error::Internal),
@@ -1987,15 +1607,18 @@ impl Profile {
             Err(Error::Exhausted(limit)) => {
                 if work.decision.is_none() {
                     work.decision = Some(Verdict::Incomplete(limit));
-                } else if let Some((length, max)) = work.exceeded
-                    && result
-                        .exceeded_limits
-                        .iter()
-                        .all(|entry| entry.length != length)
-                {
-                    result.unavailable_limit_count = Some((length, max));
+                    Candidate::None
+                } else {
+                    if let Some((length, max)) = work.exceeded
+                        && result
+                            .exceeded_limits
+                            .iter()
+                            .all(|entry| entry.length != length)
+                    {
+                        result.unavailable_limit_count = Some((length, max));
+                    }
+                    saved_candidate
                 }
-                Candidate::None
             }
             Err(error) => return Err(error),
         };
@@ -2003,31 +1626,18 @@ impl Profile {
         result.deciding_limit = work.exceeded;
         result.refusal_source = work.refusal_source.take();
         result.repair_conflict_sources = work.take_repair_conflict_sources();
-        let candidate = if let Some(draft) = &mut draft {
-            if !result.source_examined(SourceText::MastodonWarning)
-                && let Some(OutputContext::MastodonStatus { warning, .. }) = &mut draft.context
+        let candidate = if result.scan.completeness != Completeness::Complete
+            || result.scan.utf8 == Utf8::Invalid
+        {
+            Candidate::None
+        } else if matches!(result.verdict, Verdict::Refuse(_)) {
+            if candidate
+                .text(output)
+                .is_some_and(|text| text.len() <= output_limit)
             {
-                *warning = None;
-            }
-            if !result.source_examined(SourceText::Input) {
-                draft.context = None;
-                Candidate::None
-            } else if matches!(result.verdict, Verdict::Refuse(_))
-                && draft.edited_tags
-                && (result.counts.is_some() || (meter.recount_pending && !meter.needs_counts()))
-            {
-                match draft.assemble(output, output_cap, output_limit, work) {
-                    Ok(candidate) => candidate,
-                    Err(Error::Exhausted(_)) => {
-                        draft.context = None;
-                        Candidate::None
-                    }
-                    Err(error) => return Err(error),
-                }
-            } else if matches!(result.verdict, Verdict::Refuse(_)) {
-                draft.review_output(output, output_limit)
-            } else {
                 candidate
+            } else {
+                Candidate::None
             }
         } else {
             candidate
@@ -2052,21 +1662,7 @@ impl Profile {
             }
         }
         if !work.stop_on_deciding || !result.exceeded_limits.is_empty() {
-            result.finish_boundaries(candidate.text(output), draft.as_ref(), work)?;
-        }
-        if let Some(draft) = draft
-            && draft
-                .status()
-                .0
-                .map_or(candidate.text(output).is_some(), |warning| {
-                    warning.len() <= output_limit
-                })
-        {
-            match result.verdict {
-                Verdict::Pass => result.output_context = draft.context,
-                Verdict::Refuse(_) => result.refused_candidate_context = draft.context,
-                Verdict::InvalidUtf8 | Verdict::Incomplete(_) => {}
-            }
+            result.finish_boundaries(candidate.text(output), work)?;
         }
         findings.finish(&mut result.scan);
         if let Some(sig) = &consumed_signature {
@@ -2091,10 +1687,7 @@ impl Profile {
                     Refusal::Rule {
                         text: SourceText::Input,
                         ..
-                    } | Refusal::DestinationText {
-                        text: SourceText::Input,
-                        ..
-                    } | Refusal::InvalidXCharacter { .. }
+                    }
                 ),
                 _ => false,
             };
@@ -2123,210 +1716,57 @@ impl Profile {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn evaluate_draft<'a>(
+    fn evaluate_single_field<'a>(
         &self,
-        draft: &mut Draft<'a>,
-        input: ProfileInput<'a>,
+        text: &'a str,
         output: &mut String,
         output_cap: &mut usize,
         temporary: &mut String,
         temporary_cap: &mut usize,
-        meter: &mut Meter,
-        findings: &mut scan::Findings,
-        result: &mut ProfileResult<'a>,
-        work: &mut Work<'_>,
-        limit: usize,
-        mut provenance: Option<&mut ProvenanceCollector>,
-    ) -> Result<Candidate<'a>, Error> {
-        if let Some(ranges) = input.tag_ranges() {
-            destinations::validate_tags(draft.raw_original, ranges, work)?;
-            if draft.consumed_bom > 0 {
-                let mut projected = Vec::new();
-                for range in ranges {
-                    push(
-                        &mut projected,
-                        range.start.saturating_sub(draft.consumed_bom)
-                            ..range.end.saturating_sub(draft.consumed_bom),
-                    )?;
-                }
-                draft.context = Some(OutputContext::YouTubeTagRanges(Cow::Owned(
-                    projected.clone(),
-                )));
-                if let Fields::Tags(tags) = &mut draft.fields {
-                    tags.set_ranges(projected);
-                }
-            }
-        } else if let Some(Context::BlueskyFacets(ranges)) = input.context {
-            destinations::validate_facets(draft.raw_original, ranges, work)?;
-            if work.decision.is_some() {
-                return Ok(Candidate::None);
-            }
-        }
-
-        let mut scratch = String::new();
-        let mut scratch_cap = 0usize;
-        // After a decision, continue field checks to collect findings and repairs unless
-        // `stop_on_deciding` short-circuits mandatory admission immediately.
-        while let Some(field) = draft.fields.next(work)? {
-            self.evaluate_field(
-                field,
-                draft,
-                output,
-                output_cap,
-                temporary,
-                temporary_cap,
-                &mut scratch,
-                &mut scratch_cap,
-                meter,
-                findings,
-                result,
-                work,
-                limit,
-                provenance.as_deref_mut(),
-            )?;
-            if work.stop_on_deciding && work.decision.is_some() {
-                break;
-            }
-        }
-        if let Fields::Tags(tags) = &draft.fields {
-            result.tag_list_examined = result.examined_tags == tags.index();
-        }
-        result.findings_complete = true;
-        if work.decision.is_none() {
-            draft.check_destination(self.edition, output, meter, result, work)?;
-        }
-        if work.decision.is_none() {
-            draft.assemble(output, output_cap, limit, work)
-        } else {
-            Ok(Candidate::None)
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn evaluate_field<'a>(
-        &self,
-        field: Field<'a>,
-        draft: &mut Draft<'a>,
-        output: &mut String,
-        output_cap: &mut usize,
-        temporary: &mut String,
-        temporary_cap: &mut usize,
-        scratch: &mut String,
-        scratch_cap: &mut usize,
         meter: &mut Meter,
         findings: &mut scan::Findings,
         result: &mut ProfileResult<'a>,
         work: &mut Work<'_>,
         limit: usize,
         provenance: Option<&mut ProvenanceCollector>,
-    ) -> Result<(), Error> {
-        let (source, text) = match &field {
-            Field::Body(text) => (SourceText::Input, *text),
-            Field::Warning(warning) => (SourceText::MastodonWarning, *warning),
-            Field::Tag(tag) => (SourceText::YouTubeTag(tag.index), tag.original),
-        };
-        let (buffer, buffer_cap) = if matches!(field, Field::Body(_)) {
-            (&mut *output, &mut *output_cap)
-        } else {
-            (&mut *scratch, &mut *scratch_cap)
-        };
-        let (candidate, maps, checked) = self.prepare_text(
-            source,
+        saved_candidate: &mut Candidate<'a>,
+    ) -> Result<Candidate<'a>, Error> {
+        let (candidate, _, _) = self.prepare_text(
+            SourceText::Input,
             text,
-            buffer,
-            buffer_cap,
+            output,
+            output_cap,
             temporary,
             temporary_cap,
             findings,
             result,
             work,
             limit,
-            if matches!(field, Field::Body(_)) {
-                provenance
-            } else {
-                None
-            },
+            provenance,
         )?;
-        match field {
-            Field::Warning(_) => {
-                result.warning_examined = checked;
-                draft.context =
-                    candidate
-                        .take_side(buffer)
-                        .map(|warning| OutputContext::MastodonStatus {
-                            warning: Some(warning),
-                            quote: draft.quote,
-                        });
-            }
-            Field::Tag(mut tag) => {
-                if checked && result.examined_tags == tag.index {
-                    result.examined_tags += 1;
-                }
-                if work.decision.is_none() {
-                    if matches!(candidate, Candidate::Changed) {
-                        tag.repaired = Some(std::mem::take(buffer));
-                        *buffer_cap = 0;
-                        draft.edited_tags = true;
-                    }
-                    draft.tag_bytes = draft
-                        .tag_bytes
-                        .saturating_add(tag.text().len() + tag.separator().len());
-                    push(&mut draft.tags, tag)?;
-                }
-            }
-            Field::Body(_) => {
-                draft.body = candidate;
-                draft.maps = maps;
-                if work.decision.is_some() {
-                    return Ok(());
-                }
-                let text = candidate.text(buffer).ok_or(Error::Internal)?;
-                let check = draft.destination.filter(|destination| {
-                    !matches!(destination, Destination::Mastodon | Destination::Bluesky)
-                });
-                let limits_first = check.is_none_or(|destination| {
-                    matches!(
-                        destination,
-                        Destination::Counts | Destination::MastodonWarning
-                    )
-                });
-                if matches!(candidate, Candidate::Changed) {
-                    meter.start_recount(text.len(), result)?;
-                    if limits_first {
-                        meter.decide_byte_limit(work, text.len());
-                    }
-                    if meter.needs_counts()
-                        || matches!(
-                            check,
-                            Some(Destination::Minimum(_) | Destination::DiscourseBody(_))
-                        )
-                    {
-                        meter.run_checked(text, text.len(), work, limits_first)?;
-                        meter.report(result)?;
-                    }
-                } else {
-                    meter.report(result)?;
-                }
-                if limits_first {
-                    meter.decide_limit(work, text.len());
-                }
-                if let Some(destination) = check {
-                    destinations::check(
-                        self.edition,
-                        destination,
-                        text,
-                        meter.counts,
-                        &draft.maps,
-                        findings,
-                        result,
-                        &mut draft.cut_spans,
-                        work,
-                    )?;
-                }
-                meter.decide_limit(work, text.len());
-            }
+        *saved_candidate = candidate;
+        result.findings_complete = true;
+        if work.decision.is_some() {
+            return Ok(candidate);
         }
-        Ok(())
+        let cand_text = candidate.text(output).ok_or(Error::Internal)?;
+        if matches!(candidate, Candidate::Changed) {
+            meter.start_recount(cand_text.len(), result)?;
+            meter.decide_byte_limit(work, cand_text.len());
+            if meter.needs_counts() {
+                meter.run_checked(cand_text, cand_text.len(), work, true)?;
+                meter.report(result)?;
+            }
+        } else {
+            meter.report(result)?;
+        }
+        meter.decide_limit(work, cand_text.len());
+        if work.decision.is_none() {
+            crate::require(cand_text.len(), limit, Resource::OutputBytes)?;
+            Ok(candidate)
+        } else {
+            Ok(candidate)
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2755,230 +2195,30 @@ fn apply_repair(
     Ok(Some(changes))
 }
 
-enum Field<'a> {
-    Body(&'a str),
-    Warning(&'a str),
-    Tag(destinations::Tag<'a>),
-}
-
-enum Fields<'a> {
-    Text {
-        body: Option<&'a str>,
-        warning: Option<&'a str>,
-    },
-    Tags(destinations::Tags<'a>),
-}
-
-#[derive(Clone, Copy)]
-enum Warning<'a> {
-    Text(&'a str),
-    Bytes(&'a [u8]),
-}
-
-impl<'a> Warning<'a> {
-    fn len(self) -> usize {
-        match self {
-            Self::Text(text) => text.len(),
-            Self::Bytes(bytes) => bytes.len(),
+fn ordinary_cutoff(
+    edition: Edition,
+    output: &str,
+    limit: &LimitExceeded,
+    _work: &mut Work<'_>,
+) -> Result<Option<usize>, Error> {
+    let cap = limit.last_boundary;
+    if cap == 0 {
+        return Ok(None);
+    }
+    let Length::Unit(unit) = limit.length;
+    let prefix = output.get(..cap).ok_or(Error::Internal)?;
+    #[cfg(debug_assertions)]
+    if unit == Unit::Graphemes
+        && let Some(next_scalar) = output.get(cap..).and_then(|tail| tail.chars().next())
+    {
+        let mut boundaries = edition.grapheme_boundaries();
+        for scalar in prefix.chars() {
+            let _ = boundaries.starts_cluster(scalar);
         }
+        debug_assert!(boundaries.starts_cluster(next_scalar));
     }
-
-    fn decode(self, work: &mut Work) -> Result<&'a str, Error> {
-        match self {
-            Self::Text(text) => Ok(text),
-            Self::Bytes(bytes) => {
-                work.read(bytes.len())?;
-                std::str::from_utf8(bytes).map_err(|_| Error::InvalidMastodonWarning)
-            }
-        }
-    }
-}
-
-impl<'a> Fields<'a> {
-    fn next(&mut self, work: &mut Work<'_>) -> Result<Option<Field<'a>>, Error> {
-        match self {
-            Self::Text { body, warning } => Ok(body
-                .take()
-                .map(Field::Body)
-                .or_else(|| warning.take().map(Field::Warning))),
-            Self::Tags(tags) => Ok(tags.next(work)?.map(Field::Tag)),
-        }
-    }
-}
-
-struct Draft<'a> {
-    destination: Option<Destination>,
-    original: &'a str,
-    raw_original: &'a str,
-    consumed_bom: usize,
-    fields: Fields<'a>,
-    context: Option<OutputContext<'a>>,
-    facets: &'a [Range<usize>],
-    quote: bool,
-    body: Candidate<'a>,
-    maps: RepairMaps,
-    tags: Vec<destinations::Tag<'a>>,
-    cut_spans: Vec<Range<usize>>,
-    tag_bytes: usize,
-    edited_tags: bool,
-}
-
-impl<'a> Draft<'a> {
-    fn new(
-        destination: Option<Destination>,
-        original: &'a str,
-        raw_original: &'a str,
-        consumed_bom: usize,
-        input: ProfileInput<'a>,
-        warning: Option<&'a str>,
-        quote: bool,
-    ) -> Self {
-        let ranges = input.tag_ranges();
-        let context = match destination {
-            Some(Destination::Mastodon) if warning.is_none() => {
-                Some(OutputContext::MastodonStatus {
-                    warning: None,
-                    quote,
-                })
-            }
-            Some(Destination::YouTubeTags) => {
-                ranges.map(|ranges| OutputContext::YouTubeTagRanges(Cow::Borrowed(ranges)))
-            }
-            _ => None,
-        };
-        Self {
-            destination,
-            original,
-            raw_original,
-            consumed_bom,
-            fields: match destination {
-                Some(Destination::YouTubeTags) => {
-                    Fields::Tags(destinations::Tags::new(original, ranges))
-                }
-                _ => Fields::Text {
-                    body: Some(original),
-                    warning,
-                },
-            },
-            context,
-            facets: match input.context {
-                Some(Context::BlueskyFacets(ranges)) => ranges,
-                _ => &[],
-            },
-            quote,
-            body: Candidate::None,
-            maps: Default::default(),
-            tags: Vec::new(),
-            cut_spans: Vec::new(),
-            tag_bytes: 0,
-            edited_tags: false,
-        }
-    }
-
-    fn check_destination(
-        &mut self,
-        edition: Edition,
-        output: &str,
-        meter: &mut Meter,
-        result: &mut ProfileResult<'_>,
-        work: &mut Work<'_>,
-    ) -> Result<(), Error> {
-        match self.destination {
-            Some(Destination::Bluesky) => {
-                self.context =
-                    destinations::adjust_facets(self.facets, &self.maps, self.consumed_bom, work)?;
-            }
-            Some(Destination::Mastodon) => {
-                let body = self.body.text(output).ok_or(Error::Internal)?;
-                let (warning, quote) = self.status();
-                destinations::check_status(edition, body, warning, quote, result, work)?;
-            }
-            Some(Destination::YouTubeTags) => {
-                if self.edited_tags {
-                    meter.start_recount(self.tag_bytes, result)?;
-                    meter.decide_byte_limit(work, self.tag_bytes);
-                    if meter.needs_counts() {
-                        let mut tags = self.tags.iter();
-                        while let Some(tag) = work.next_entry(&mut tags)? {
-                            meter.run_checked(tag.text(), self.tag_bytes, work, true)?;
-                            meter.run_checked(tag.separator(), self.tag_bytes, work, true)?;
-                        }
-                        meter.report(result)?;
-                    }
-                } else {
-                    self.body = Candidate::Unchanged(self.original);
-                    meter.report(result)?;
-                }
-                meter.decide_limit(work, self.tag_bytes);
-                destinations::check_youtube(
-                    &self.tags,
-                    self.tag_bytes,
-                    result,
-                    &mut self.cut_spans,
-                    work,
-                )?;
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn status(&self) -> (Option<&str>, bool) {
-        let warning = match &self.context {
-            Some(OutputContext::MastodonStatus { warning, .. }) => warning.as_deref(),
-            _ => None,
-        };
-        (warning, self.quote)
-    }
-
-    fn assemble(
-        &mut self,
-        output: &mut String,
-        output_cap: &mut usize,
-        limit: usize,
-        work: &mut Work<'_>,
-    ) -> Result<Candidate<'a>, Error> {
-        let bytes = self.body.text(output).map_or(self.tag_bytes, |body| {
-            body.len()
-                .saturating_add(self.status().0.map_or(0, str::len))
-        });
-        crate::require(bytes, limit, Resource::OutputBytes)?;
-        if self.edited_tags {
-            let mut ranges = Vec::new();
-            output.clear();
-            let mut tags = self.tags.iter();
-            while let Some(tag) = work.next_entry(&mut tags)? {
-                let start = output.len();
-                append_tracked(output, output_cap, tag.text(), work, limit)?;
-                work.charge(1)?;
-                push(&mut ranges, start..output.len())?;
-                append_tracked(output, output_cap, tag.separator(), work, limit)?;
-            }
-            self.context = Some(OutputContext::YouTubeTagRanges(Cow::Owned(ranges)));
-            Ok(Candidate::Changed)
-        } else {
-            Ok(std::mem::replace(&mut self.body, Candidate::None))
-        }
-    }
-
-    fn review_output(&mut self, output: &str, limit: usize) -> Candidate<'a> {
-        let warning_bytes = self.status().0.map_or(0, str::len);
-        let available = limit
-            - if warning_bytes <= limit {
-                warning_bytes
-            } else {
-                0
-            };
-        let body = std::mem::replace(&mut self.body, Candidate::None);
-        if body
-            .text(output)
-            .is_some_and(|text| text.len() <= available)
-        {
-            body
-        } else {
-            Candidate::None
-        }
-    }
+    let _ = (edition, unit, prefix);
+    Ok(Some(cap))
 }
 
 #[derive(Clone, Copy)]
@@ -3314,15 +2554,6 @@ mod tests {
         ranges
     }
 
-    #[cfg(all(
-        feature = "edition-u18",
-        feature = "emoji-data",
-        feature = "pack-latin"
-    ))]
-    fn staged_before_nfc(builder: &ProfileBuilder, input: &str) -> Result<String, Refusal> {
-        Ok(multi_field::before_nfc(builder, input, SourceText::Input)?.candidate)
-    }
-
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     pub(super) fn repair_inputs() -> Vec<String> {
         let pieces = [
@@ -3473,90 +2704,6 @@ mod tests {
         feature = "pack-latin"
     ))]
     #[test]
-    fn passing_profiles_agree_with_staged_checks_and_match_neither_guard_nor_final_rules() {
-        let inputs = repair_inputs();
-
-        let repairable: Vec<_> = Rule::ALL
-            .iter()
-            .copied()
-            .filter(|rule| rule.repairable())
-            .collect();
-        let reject_only: Vec<_> = Rule::ALL
-            .iter()
-            .copied()
-            .filter(|rule| !rule.repairable())
-            .collect();
-        // Each repairable rule is absent, rejected, or repaired. Exercise each
-        // combination alone, with each reject-only rule, and with all of them.
-        for selection in 0..3_usize.pow(repairable.len().try_into().unwrap()) {
-            let mut builder = Profile::builder();
-            let mut actions = selection;
-            for &rule in &repairable {
-                builder = match actions % 3 {
-                    1 => builder.reject(rule),
-                    2 => builder.repair(rule),
-                    _ => builder,
-                };
-                actions /= 3;
-            }
-            for extra in std::iter::once(&[][..])
-                .chain(reject_only.iter().map(std::slice::from_ref))
-                .chain(std::iter::once(reject_only.as_slice()))
-            {
-                let mut selected = builder.clone().reject(extra);
-                if selected.rejects.has(Rule::Repertoire) {
-                    selected = selected.repertoire(Repertoire::packs(PackId::LATIN_V1.into()));
-                }
-                let optimized = selected.clone().build().unwrap();
-                let mut guard = selected.clone();
-                guard.repairs = Rules::default();
-                let reject_all = guard.clone().reject(selected.repairs).build().unwrap();
-                let guard = guard.build().unwrap();
-                // Rotate through the corpus as the number of action combinations grows.
-                let start = (selection * 29 + extra.first().map_or(0, |rule| *rule as usize))
-                    % inputs.len();
-                for input in inputs.iter().cycle().skip(start).take(16) {
-                    let result = optimized.apply(input.as_str(), FULL).unwrap();
-                    let refusal = match result.verdict {
-                        Verdict::Pass => None,
-                        Verdict::Refuse(reason) => Some(multi_field::FieldRefusal {
-                            reason,
-                            source: result.refusal_source,
-                        }),
-                        verdict => panic!("{input:?}: {verdict:?}"),
-                    };
-                    let expected =
-                        multi_field::reference_field(&selected, input, SourceText::Input);
-                    assert_eq!(
-                        refusal.as_ref(),
-                        expected.as_ref().err(),
-                        "{input:?}, {:?}",
-                        optimized.rules().collect::<Vec<_>>()
-                    );
-                    if let Ok((pre_nfc, output)) = expected {
-                        assert_eq!(result.output.as_deref(), Some(output.as_str()), "{input:?}");
-                        for (reject, spelling) in [(&guard, pre_nfc), (&reject_all, output)] {
-                            let checked = reject.apply(spelling.as_str(), FULL).unwrap();
-                            assert_eq!(
-                                checked.verdict,
-                                Verdict::Pass,
-                                "{input:?} became {spelling:?}, {:?}",
-                                reject.rules().collect::<Vec<_>>()
-                            );
-                            assert_eq!(checked.output.as_deref(), Some(spelling.as_str()));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(all(
-        feature = "edition-u18",
-        feature = "emoji-data",
-        feature = "pack-latin"
-    ))]
-    #[test]
     fn unchanged_nfc_preserves_verdicts_at_random_budgets() {
         let pieces = [
             "a",
@@ -3577,14 +2724,6 @@ mod tests {
             "\u{E0061}",
             "①",
         ];
-        let presets: Vec<_> = destinations::ALL
-            .iter()
-            // This trial measures NFC on one text. YouTube runs the staged
-            // pipeline on each tag and has a separate boundary test.
-            .filter(|preset| {
-                preset.repairs.is_empty() && !matches!(preset.destination, Destination::YouTubeTags)
-            })
-            .collect();
         let mut random = 0x327B_23C6_u32;
         let mut next = |bound| {
             random ^= random << 13;
@@ -3605,20 +2744,22 @@ mod tests {
                     _ => builder,
                 };
             }
-            builder = match next(4) {
-                0 => builder.destination(presets[next(presets.len())].info.id),
-                1 => builder.limit(Unit::ALL[next(Unit::ALL.len())], next(input.len() + 1)),
-                _ => builder,
+            if next(3) == 0 {
+                builder = builder.limit(Unit::ALL[next(Unit::ALL.len())], next(input.len() + 1));
+            }
+            let without = builder.clone().build().unwrap();
+            let pre_nfc_res = without.apply(input.as_str(), FULL).unwrap();
+            let pre_nfc = match &pre_nfc_res.verdict {
+                Verdict::Pass => pre_nfc_res.output.as_deref(),
+                Verdict::Refuse(Refusal::Limits | Refusal::MinLimitNotMet { .. }) => {
+                    pre_nfc_res.refused_candidate.as_deref()
+                }
+                _ => None,
             };
-            let pre_nfc = staged_before_nfc(&builder, &input);
-            if pre_nfc
-                .as_ref()
-                .is_ok_and(|text| !text.nfc().eq(text.chars()))
-            {
+            if pre_nfc.is_some_and(|text| !text.nfc().eq(text.chars())) {
                 continue;
             }
 
-            let without = builder.clone().build().unwrap();
             let with = builder.repair(Rule::NonNfc).build().unwrap();
             let budget = Budget::new()
                 .with_input_bytes(if next(3) == 0 {
@@ -3651,20 +2792,16 @@ mod tests {
             let normalized = with.apply(input.as_str(), budget).unwrap();
             let mut verdict = normalized.verdict;
             let reaches_nfc = match plain.verdict {
-                // If a prior repair changes the text, it enforces the output
-                // cap itself. Otherwise the cap is checked after NFC.
-                Verdict::Incomplete(Resource::OutputBytes) => {
-                    pre_nfc.as_deref() == Ok(input.as_str())
-                }
+                Verdict::Incomplete(Resource::OutputBytes) => pre_nfc == Some(input.as_str()),
                 Verdict::Incomplete(_)
                 | Verdict::InvalidUtf8
                 | Verdict::Refuse(Refusal::Rule { .. } | Refusal::RepairConflict { .. }) => false,
-                _ => true,
+                _ => pre_nfc.is_some(),
             };
             if reaches_nfc {
                 let mut work = Work::new(FULL.work());
                 Edition::U18_0_2026
-                    .normalization_changes(pre_nfc.as_deref().unwrap(), true, &mut work, |_, _| {
+                    .normalization_changes(pre_nfc.unwrap(), true, &mut work, |_, _| {
                         panic!("the generated input is already NFC")
                     })
                     .unwrap();
@@ -3701,12 +2838,6 @@ mod tests {
         }
     }
 
-    #[cfg(all(
-        feature = "edition-u18",
-        feature = "emoji-data",
-        feature = "pack-latin"
-    ))]
-    mod multi_field;
     #[cfg(feature = "edition-u18")]
     mod normalization_conformance;
     #[cfg(all(
@@ -3803,16 +2934,3 @@ mod tests {
         assert_eq!(all.iter().collect::<Vec<_>>(), Rule::ALL);
     }
 }
-
-#[cfg(all(
-    test,
-    debug_assertions,
-    feature = "edition-u18",
-    feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
-))]
-#[path = "profile/tests/differential.rs"]
-mod differential;

@@ -16,7 +16,7 @@ with patch("sys.dont_write_bytecode", True):
 
 class TestReferences(unittest.TestCase):
     def test_passing_rust_tests_are_tied_to_the_cargo_suite_and_module(self):
-        profiles = catalogue.ROOT / "text-policy/tests/profiles.rs"
+        core_rules = catalogue.ROOT / "text-policy/tests/core_rules.rs"
         crate = catalogue.ROOT / "text-policy/src/lib.rs"
         other = catalogue.ROOT / "bounded-unicode/src/lib.rs"
 
@@ -31,12 +31,12 @@ class TestReferences(unittest.TestCase):
         results = "\n".join([
             artifact(other, "target/debug/deps/bounded_unicode-abc"),
             artifact(crate, "target/debug/deps/text_policy-def"),
-            artifact(profiles, "target/debug/deps/profiles-ghi"),
+            artifact(core_rules, "target/debug/deps/core_rules-ghi"),
             "     Running unittests src/lib.rs (target/debug/deps/bounded_unicode-abc)",
             "test scan::malformed_source_prepays_findings_consolidation_at_any_retention_cap ... ok",
             "     Running unittests src/lib.rs (target/debug/deps/text_policy-def)",
             "test another::malformed_source_prepays_findings_consolidation_at_any_retention_cap ... ok",
-            "     Running tests/profiles.rs (target/debug/deps/profiles-ghi)",
+            "     Running tests/core_rules.rs (target/debug/deps/core_rules-ghi)",
             "test scalar_rules_report_distinct_findings ... ok",
         ])
         passed = catalogue.passing_tests(results)
@@ -46,22 +46,22 @@ class TestReferences(unittest.TestCase):
                 "bytes": r"\xFF",
             }, passed)
         catalogue.test_link({
-            "test": "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings",
+            "test": "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings",
             "rule": "private-use@1",
         }, passed)
 
     def test_expectations_are_scoped_to_uncommented_rust_test_bodies(self):
-        source = catalogue.ROOT / "text-policy/tests/profiles.rs"
+        source = catalogue.ROOT / "text-policy/tests/core_rules.rs"
         fixture = r'''
 #[test]
 fn earlier() {
     assert_eq!("}", "}");
-    // Rule::PrivateUse
-    /* outer /* nested */ Rule::PrivateUse */
+    // RuleId::PRIVATE_USE_V1
+    /* outer /* nested */ RuleId::PRIVATE_USE_V1 */
 }
 #[test]
 fn later() {
-    assert_eq!(rule, Rule::PrivateUse);
+    assert_eq!(rule, RuleId::PRIVATE_USE_V1);
 }
 '''
         with patch.object(Path, "read_text", return_value=fixture):

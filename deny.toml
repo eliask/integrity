@@ -13,11 +13,6 @@ ignore = []          # Apply every advisory to the test dependency graph.
 # Permit the license terms used by the crate, its Unicode data, and its test graph.
 allow = ["MIT", "Unicode-3.0"]
 
-# The X preset derives its URL rules and suffix table from twitter-text.
-[[licenses.exceptions]]
-allow = ["Apache-2.0"]
-name = "text-policy"
-
 [bans]
 multiple-versions = "deny" # Keep the test graph small and each crate version auditable.
 wildcards = "warn"         # Flag dependency declarations without a version bound.

@@ -20,7 +20,7 @@ The first decided refusal in `core@1` rule priority order wins. `evaluate` decod
 
 Use `Profile::field("prose@1", Pack::Latin)` or `PolicyBuilder::new().field(FieldId::PROSE_V1).allow(PackId::LATIN_V1).build()` to resolve a frozen field with a writing-system pack. Call `profile.limit(unit, max)` to cap the result length while keeping the selected ID; the lowest cap for each unit applies. Use `into_builder()` on `Profile` or `ResolvedPolicy` to derive a customized policy: it retains the edition, rules, repertoire, ingress configuration, and limits as defaults, keeping the frozen field ID when the resolved rules and parameters still match the base field definition and clearing it only when changed away. [Field profiles](policies.md#field-profiles)
 
-Note: `Profile::apply`, `apply_to`, and `apply_for_output` remain available for destination presets (`Profile::named`) and legacy callers expecting `ProfileResult`.
+Note: `Profile::apply`, `apply_to`, and `apply_for_output` remain available for legacy callers expecting `ProfileResult`.
 
 ## Use the output
 
@@ -99,7 +99,7 @@ The example in the table is the woman scientist emoji: WOMAN (U+1F469) and MICRO
 | `Utf16Units` | 16-bit pieces of a UTF-16 encoding | 5 |
 | `Graphemes` | Extended grapheme clusters, such as a base letter plus its accents | 1 |
 
-A limit refusal returns `RefusalReason::MaxLimitExceeded(MaxLimitViolation)` or `RefusalReason::MinLimitNotMet(MinLimitViolation)` and populates `Report::limits()` with per-unit `LimitReport` entries. On a maximum failure, `fit_boundary()` returns `FitBoundary::FitsThrough(offset)` for a non-empty prefix that fits the limit at a grapheme boundary (for `Unit::Graphemes`) or a scalar boundary (otherwise), `FitBoundary::NoFit` when even the first unit exceeds the cap, or `FitBoundary::Unavailable` if prefix computation ran out of resources. Check any cut prefix again before submission. Note: legacy destination callers read `ProfileResult::fitting_boundary` and `fitting_boundary_unavailable`. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
+A limit refusal returns `RefusalReason::MaxLimitExceeded(MaxLimitViolation)` or `RefusalReason::MinLimitNotMet(MinLimitViolation)` and populates `Report::limits()` with per-unit `LimitReport` entries. On a maximum failure, `fit_boundary()` returns `FitBoundary::FitsThrough(offset)` for a non-empty prefix that fits the limit at a grapheme boundary (for `Unit::Graphemes`) or a scalar boundary (otherwise), `FitBoundary::NoFit` when even the first unit exceeds the cap, or `FitBoundary::Unavailable` if prefix computation ran out of resources. Check any cut prefix again before submission. Note: legacy callers read `ProfileResult::fitting_boundary` and `fitting_boundary_unavailable`. [Default grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
 ## Set processing budgets
 

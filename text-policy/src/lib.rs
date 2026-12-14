@@ -397,7 +397,6 @@ pub enum Kind {
     InvalidMarkSequence,
     IdeographicSpaceContext,
     MixedScriptWord,
-    XInvalidCharacter { scalar: char },
 }
 
 impl Kind {
@@ -407,8 +406,7 @@ impl Kind {
             Self::Scalar { scalar, .. }
             | Self::StyledCompatibility { scalar, .. }
             | Self::HardBreak { scalar }
-            | Self::OutsideRepertoire { scalar }
-            | Self::XInvalidCharacter { scalar } => Some(scalar),
+            | Self::OutsideRepertoire { scalar } => Some(scalar),
             Self::Cr => Some('\r'),
             Self::IdeographicSpaceContext => Some('\u{3000}'),
             _ => None,
@@ -445,7 +443,6 @@ impl Kind {
             Self::InvalidMarkSequence => "invalid combining mark sequence",
             Self::IdeographicSpaceContext => "ideographic space without CJK context",
             Self::MixedScriptWord => "word with incompatible scripts",
-            Self::XInvalidCharacter { .. } => "invalid X post character",
         }
     }
 }
@@ -472,17 +469,12 @@ pub(crate) fn scalar_name(scalar: char) -> Option<&'static str> {
 pub enum SourceText {
     #[default]
     Input,
-    MastodonWarning,
-    /// Zero-based index in the submitted tag list.
-    YouTubeTag(usize),
 }
 
 impl fmt::Display for SourceText {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Input => out.write_str("source"),
-            Self::MastodonWarning => out.write_str("content warning"),
-            Self::YouTubeTag(index) => write!(out, "YouTube tag {}", index.saturating_add(1)),
         }
     }
 }
@@ -533,11 +525,6 @@ impl InspectReport<'_> {
 #[non_exhaustive]
 pub enum Error {
     Exhausted(Resource),
-    ContextMismatch {
-        required: &'static str,
-    },
-    InvalidTagRanges,
-    InvalidMastodonWarning,
     Internal,
     #[doc(hidden)]
     Decided,
@@ -547,15 +534,6 @@ impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Exhausted(limit) => write!(out, "incomplete ({limit} budget exhausted)"),
-            Self::ContextMismatch { required } => {
-                write!(out, "this context requires the {required} preset")
-            }
-            Self::InvalidTagRanges => {
-                out.write_str("tag ranges must partition the draft at UTF-8 boundaries")
-            }
-            Self::InvalidMastodonWarning => {
-                out.write_str("the Mastodon content warning requires UTF-8 text")
-            }
             Self::Internal => out.write_str("internal text processing failure"),
             Self::Decided => out.write_str("evaluation decided"),
         }

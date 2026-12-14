@@ -50,7 +50,7 @@ For a release upgrade, verify the new files against their upstream releases and 
 - Set `UNICODE_VERSION`, `EMOJI_VERSION` and `CLDR_VERSION` to match the inputs. Update the normalizer generator's version strings, including the headers it writes into `combining_class.rs`, `decomposition.rs` and `composition.rs`. Update the Unicode source note in `tables.rs`. [Version constants in lib.rs](../../bounded-unicode/src/lib.rs) · [`write_tables` in generate.rs](../../bounded-unicode/src/normalization/generate.rs) · [Normalizer tables](../../bounded-unicode/src/normalization/tables.rs)
 - Update the gate's checksum directory, the reproducibility tests' input directories, and the conformance, normalization and grapheme corpus paths. Update versioned test names and module comments there. Keep the `unicode-normalization` test dependency on the same Unicode release. [Unicode input checksums in gate.sh](../../scripts/gate.sh) · [Regeneration tests in generated_reproducibility.rs](../tests/generated_reproducibility.rs) · [`data!` and `nfc_lines_and_count_units` in conformance.rs](../tests/conformance.rs) · [`whole_and_segmented_nfc_follow_all_five_corpus_columns` in normalization_conformance.rs](../src/profile/tests/normalization_conformance.rs) · [`checks_every_boundary_in_the_unicode_corpus` in grapheme.rs](../../bounded-unicode/src/grapheme.rs) · [Test dependency](../Cargo.toml)
 - Update the version labels and data links here, in the policy guide and in the license map. Include `UNICODE-LICENSE.txt` in the input directory. The release workflow reads `UNICODE_VERSION` to locate the notice when it creates and extracts the archive, then compares the extracted notice with the input. [Policy guide](../docs/policies.md) · [License map](../../bounded-unicode/src/normalization/LICENSES.md) · [Package and verify the archive in release.yml](../../.github/workflows/release.yml)
-- The inspector reads the version constants when it renders reports. Refresh the versions in `arabic.json`, `bidi.json` and `tags.json` and update any expected results that change. Assign new IDs for rules whose match or edit behavior changes. Use ICU4X data for the same Unicode release in the independent comparison. [`scan` and `target` in render.rs](../src/bin/inspector/render.rs) · [Inspector fixtures](../tests/fixtures/inspector) · [Policy IDs](../docs/policies.md) · [Oracle dependencies](unicode-oracle/Cargo.toml)
+- The inspector reads the version constants when it renders reports. Refresh the versions in `arabic.json` and `bidi.json` and update any expected results that change. Assign new IDs for rules whose match or edit behavior changes. Use ICU4X data for the same Unicode release in the independent comparison. [`render.rs`](../src/bin/inspector/render.rs) · [Inspector fixtures](../tests/fixtures/inspector) · [Policy IDs](../docs/policies.md) · [Oracle dependencies](unicode-oracle/Cargo.toml)
 
 When a dependency pin changes, update its lockfile from the repository root on a connected machine. Run the first command for `unicode-normalization` and the second for `icu_properties`.
 
@@ -96,34 +96,6 @@ mkdir -p target
 ```
 
 The gate compares all six regenerated files byte for byte, including the inspector's Unicode names. It checks pack membership for every Unicode scalar, checks normalization and grapheme boundaries against the pinned test data, and exercises field profiles, line breaks and counts through the public API.
-
-## Compare destination presets
-
-From the repository root, run the comparisons with `uv`, local Python 3.11 or newer, Ruby 4.0.10 with RubyGems and YAML support, and the pinned Rust toolchain. Prepare the Cargo build cache first. The runner needs network access to fetch checksum-verified source snapshots and vectors. It checks dated preset IDs locally and removes its downloads from `target/` when done. [Offline gate preparation](#prepare-the-offline-gate) · [Preset rules and results](../docs/destinations.md#destination-conformance)
-
-```sh
-UV_NO_CACHE=1 uv run --offline --no-project python -I text-policy/tools/conformance/check.py
-```
-
-Append destination names such as `mastodon x` to run a subset. The runner reports each comparison count and exits nonzero for disagreements or missing inputs. A full run exits 1 because the Mastodon count differs in the recorded cases. The GitHub comparison checks the published request schema, including issue edits. Hacker News and LinkedIn have no locally runnable oracle for their modern write limits. The repository gate runs the hand-written preset tests.
-
-## Verify the X runtime tables
-
-Download the two pinned npm archives to scratch under `target/` and run the generator. It verifies both SHA-256 digests before reading either archive. Compare its output with `data.rs`. A counting change requires a new preset ID. [X tables in data.rs](../src/profile/x/data.rs)
-
-```sh
-(
-  set -e
-  mkdir -p target
-  scratch=$(mktemp -d target/x-data.XXXXXXXX)
-  trap 'rm -rf -- "$scratch"' EXIT
-  curl -fsSL https://registry.npmjs.org/twitter-text/-/twitter-text-3.1.0.tgz -o "$scratch/twitter-text.tgz"
-  curl -fsSL https://registry.npmjs.org/twemoji-parser/-/twemoji-parser-11.0.2.tgz -o "$scratch/twemoji-parser.tgz"
-  uv run --offline --no-project python -I text-policy/tools/generate_x_data.py \
-    "$scratch/twitter-text.tgz" "$scratch/twemoji-parser.tgz" "$scratch/data.rs"
-  cmp "$scratch/data.rs" text-policy/src/profile/x/data.rs
-)
-```
 
 ## Independent property comparison
 

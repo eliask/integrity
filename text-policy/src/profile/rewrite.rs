@@ -477,39 +477,6 @@ fn adjacent_changes<'a>(
     Ok((lo, previous, next))
 }
 
-// A boundary strictly inside replaced bytes has no corresponding offset.
-pub(super) fn candidate_range<'a>(
-    mut span: Range<usize>,
-    maps: impl IntoIterator<Item = &'a [Change]>,
-    work: &mut Work<'_>,
-) -> Result<Option<Range<usize>>, Error> {
-    fn edge(
-        offset: usize,
-        changes: &[Change],
-        work: &mut Work<'_>,
-    ) -> Result<Option<usize>, Error> {
-        let (_, previous, next) =
-            adjacent_changes(changes, work, |change| change.before.end <= offset)?;
-        if let Some(change) = next.filter(|change| change.before.start <= offset) {
-            return Ok((offset == change.before.start).then_some(change.after.start));
-        }
-        Ok(Some(previous.map_or(offset, |change| {
-            change.after.end + (offset - change.before.end)
-        })))
-    }
-
-    for changes in maps.into_iter().filter(|changes| !changes.is_empty()) {
-        let (Some(start), Some(end)) = (
-            edge(span.start, changes, work)?,
-            edge(span.end, changes, work)?,
-        ) else {
-            return Ok(None);
-        };
-        span = start..end;
-    }
-    Ok(Some(span))
-}
-
 pub(super) fn original_span(
     mut span: Range<usize>,
     maps: &[Vec<Change>],

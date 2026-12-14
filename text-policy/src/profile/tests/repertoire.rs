@@ -61,10 +61,6 @@ struct Reference {
     admitted_marks: [BTreeSet<char>; 4],
     marked: [BTreeSet<String>; 4],
     hangul: BTreeSet<String>,
-    #[cfg_attr(not(feature = "emoji-data"), allow(dead_code))]
-    primary: Vec<&'static str>,
-    #[cfg_attr(not(feature = "emoji-data"), allow(dead_code))]
-    extensions: BTreeMap<usize, &'static str>,
     decomposition: BTreeMap<char, Vec<char>>,
     combining_class: Vec<u8>,
 }
@@ -84,16 +80,6 @@ const PACK_SCRIPTS: [&[&str]; 4] = [
 ];
 
 impl Reference {
-    #[cfg(feature = "emoji-data")]
-    fn scripts(&self, ch: char) -> impl Iterator<Item = &'static str> {
-        let cp = ch as usize;
-        self.extensions
-            .get(&cp)
-            .copied()
-            .unwrap_or(self.primary[cp])
-            .split_whitespace()
-    }
-
     fn nfd(&self, input: impl Iterator<Item = char>) -> String {
         fn expand(ch: char, data: &BTreeMap<char, Vec<char>>, output: &mut Vec<char>) {
             if let Some(mapping) = data.get(&ch) {
@@ -259,8 +245,6 @@ static REFERENCE: LazyLock<Reference> = LazyLock::new(|| {
         admitted_marks: std::array::from_fn(|_| BTreeSet::new()),
         marked: std::array::from_fn(|_| BTreeSet::new()),
         hangul: BTreeSet::new(),
-        primary: scripts,
-        extensions,
         decomposition: canonical,
         combining_class,
     };
@@ -377,46 +361,6 @@ pub(super) fn matches(packs: &PackSet, input: &str) -> Vec<(Range<usize>, Findin
                 findings.push((start..end, FindingKind::InvalidMarkSequence));
             }
         }
-    }
-    findings
-}
-
-#[cfg(feature = "emoji-data")]
-pub(super) fn mixed_script_words(input: &str) -> Vec<(Range<usize>, FindingKind)> {
-    let combinations: [&[&str]; 3] = [
-        &["Latn", "Hani", "Hira", "Kana"],
-        &["Latn", "Hani", "Bopo"],
-        &["Latn", "Hani", "Hang"],
-    ];
-    let word_scalar = |ch: char| matches!(REFERENCE.categories[ch as usize], b'L' | b'M');
-    let mut findings = Vec::new();
-    let mut cursor = 0;
-    for word in input.split(|ch| !word_scalar(ch)) {
-        let start = cursor;
-        cursor += word.len();
-        let scripts: Vec<BTreeSet<_>> = word
-            .chars()
-            .filter(|&ch| REFERENCE.categories[ch as usize] == b'L')
-            .map(|ch| {
-                REFERENCE
-                    .scripts(ch)
-                    .filter(|sc| !matches!(*sc, "Zyyy" | "Zinh"))
-                    .collect::<BTreeSet<_>>()
-            })
-            .filter(|set| !set.is_empty())
-            .collect();
-        if scripts.first().is_some_and(|first| {
-            !first
-                .iter()
-                .any(|sc| scripts.iter().all(|set| set.contains(sc)))
-        }) && !combinations.iter().any(|combo| {
-            scripts
-                .iter()
-                .all(|set| combo.iter().any(|sc| set.contains(sc)))
-        }) {
-            findings.push((start..cursor, FindingKind::MixedScriptWord));
-        }
-        cursor += input[cursor..].chars().next().map_or(0, char::len_utf8);
     }
     findings
 }

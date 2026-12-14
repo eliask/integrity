@@ -1,6 +1,5 @@
-//! Inspect bytes, apply a publication profile or compare originals.
+//! Inspect bytes, measure text, apply a `core@1` publication policy, or compare originals.
 
-use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -8,13 +7,13 @@ use std::ops::Range;
 use std::path::Path;
 use std::process::ExitCode;
 
+use bounded_unicode::Edition;
 use text_policy::{
-    Budget, BuildError, Class, Classes, Completeness, Context, Error, FieldId, Kind, OutputContext,
-    PackId, PackSet, Profile, ProfileInput, Repertoire, Resource, Rule, Unit, Utf8, Verdict,
+    Budget, BuildError, Classes, Exhaustion, FieldId, Input, Kind, MeasureOutcome, Outcome, PackId,
+    PackSet, ParseLimits, PolicyBuilder, PolicySpec, Profile, Repertoire, ReportOptions,
+    ResolvedPolicy, RuleId, SectionState, Unit, inspect_input, measure_input,
 };
 
-#[path = "inspector/hn.rs"]
-mod hn;
 #[path = "inspector/names.rs"]
 mod names;
 #[path = "inspector/render.rs"]
@@ -22,7 +21,7 @@ mod render;
 #[path = "inspector/terminal.rs"]
 mod terminal;
 
-type Span = Range<usize>;
+type ByteSpan = Range<usize>;
 
 const DEFAULTS: Budget = Budget::new()
     .with_input_bytes(131_072)
@@ -35,34 +34,30 @@ Inspect source bytes or run one named operation.
 
 Usage:
   text-inspect [FILE|-]
+  text-inspect measure [FILE|-]
+  text-inspect --policy POLICY_FILE [FILE|-]
   text-inspect --field ID --allow PACK [--limit UNIT=MAX] [FILE|-]
-  text-inspect [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=MAX] [--dest ID] [FILE|-]
+  text-inspect [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=MAX] [FILE|-]
   text-inspect compare BEFORE AFTER
-  text-inspect target hn SURFACE FILE
   text-inspect target code-bidi FILE
   text-inspect target terminal FILE
 
 Inspection reads stdin by default. Use - for stdin or -- before a literal path.
-HN surfaces: title, show-body, ask-body, tell-body, comment, about, url.
-Report options: --detail, --json (schema 3).
-Detail uses remaining work and marks unavailable text.
-Incomplete JSON reports give the limit and omit detailed source strings.
+Report options: --detail, --json (schema 5).
+Detail uses remaining optional/work allowance and marks unavailable text.
+Incomplete JSON reports give the exhaustion reason and omit detailed source strings.
 Budgets: --input-bytes 131072 (intake to EOF or cap), --work 8388608 (processing),
          --findings 100, --output-bytes 2097152.
 Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
---field ID selects prose@1 or label@1 and requires at least one --allow PACK.
+--policy FILE loads a canonical or compact schema-1 JSON policy document.
+--field ID selects a catalogue field profile and requires at least one --allow PACK.
 Packs: latin@1, greek-limited@1, cyrillic-limited@1, cjk-limited@1.
-Repeat --allow to select a union of writing-system packs.
---dest ID accepts a dated destination ID or its latest alias.
-Repairs run in order from CR through paste debris, space variants, hyphen variants,
-emoji, line-end whitespace and outer whitespace. Rejected rules are checked before NFC.
-All selected rules must pass on the output.
---content-warning TEXT includes the warning in a Mastodon status check.
---mastodon-quote checks a Mastodon status that quotes another post.
-The YouTube tags preset reads one tag per LF-delimited line.
---write writes passing profile output to stdout and a status headline to stderr.
-Use --detail when a warning was repaired or the output bytes would reparse as a different tag list.
-Exit status: 0 success, 1 invalid, refused, different, or needs review, 2 usage or system error, 3 incomplete.
+Repeat --allow to select a union of writing-system packs (defaults to unrestricted when no --field is given).
+Repairs run in fixed core@1 order: cr@1, paste-debris@1, space-variants@1, hyphen-variants@1,
+line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the candidate before NFC
+and every selected rule must pass on the output.
+--write writes passing accepted output bytes to stdout and a status headline to stderr.
+Exit status: 0 pass, 1 refuse/invalid/different/attention, 2 usage or system error, 3 incomplete.
 ";
 
 struct Args {
@@ -75,23 +70,27 @@ struct Args {
 
 enum Operation {
     Inspect(OsString),
-    Profile(Box<Profile>, OsString, Option<OsString>, bool),
+    Measure(OsString),
+    Profile {
+        profile: Box<Profile>,
+        resolved: ResolvedPolicy,
+        path: OsString,
+    },
     Compare(OsString, OsString),
     Target(Target, OsString),
     Help,
     Version,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Target {
-    Hn(hn::Surface),
     CodeBidi,
     Terminal,
 }
 
 impl Target {
-    fn id(&self) -> &'static str {
+    const fn id(self) -> &'static str {
         match self {
-            Self::Hn(surface) => surface.id(),
             Self::CodeBidi => "code-bidi",
             Self::Terminal => "terminal",
         }
@@ -100,20 +99,6 @@ impl Target {
 
 fn quote(s: &OsStr) -> String {
     format!("\"{}\"", text_policy::escape(s.as_encoded_bytes()))
-}
-
-fn mastodon_context(warning: Option<&OsStr>, quote: bool) -> Option<Context<'_>> {
-    if let Some(warning) = warning {
-        Some(Context::MastodonStatusBytes {
-            warning: warning.as_encoded_bytes(),
-            quote,
-        })
-    } else {
-        quote.then_some(Context::MastodonStatus {
-            warning: None,
-            quote,
-        })
-    }
 }
 
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
@@ -125,13 +110,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         write: false,
     };
     let mut custom_rules = false;
-    let mut builder = Profile::builder();
-    let mut destination = None;
-    let mut field = None;
+    let mut policy_builder = PolicyBuilder::new();
+    let mut policy_file: Option<OsString> = None;
+    let mut field: Option<OsString> = None;
     let mut packs: Option<PackSet> = None;
     let mut limits = Vec::new();
-    let mut warning = None;
-    let mut mastodon_quote = false;
     let mut positional = false;
     let mut words = Vec::new();
     while let Some(arg) = args.next() {
@@ -144,27 +127,22 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             Some("--json") => options.json = true,
             Some("--detail") => options.detail = true,
             Some("--write") => options.write = true,
-            Some("--mastodon-quote") => mastodon_quote = true,
-            Some("--content-warning") => {
-                if warning.is_some() {
-                    return Err("select one content warning".into());
+            Some("--policy") => {
+                if policy_file.is_some() {
+                    return Err("select one policy file".into());
                 }
-                warning = Some(args.next().ok_or("--content-warning requires UTF-8 text")?);
+                let value = args
+                    .next()
+                    .ok_or_else(|| format!("{} requires a path", quote(&arg)))?;
+                policy_file = Some(value);
             }
-            Some("--reject" | "--repair" | "--dest" | "--field" | "--allow" | "--limit") => {
+            Some("--reject" | "--repair" | "--field" | "--allow" | "--limit") => {
                 let value = args
                     .next()
                     .ok_or_else(|| format!("{} requires a value", quote(&arg)))?;
                 let invalid = || format!("invalid value {} for {}", quote(&value), quote(&arg));
                 let id = value.to_str().ok_or_else(invalid)?;
                 match arg.to_str() {
-                    Some("--dest") => {
-                        if destination.is_some() {
-                            return Err("select one destination preset".into());
-                        }
-                        builder = builder.destination(id);
-                        destination = Some(value);
-                    }
                     Some("--field") => {
                         if field.replace(value).is_some() {
                             return Err("select one field profile".into());
@@ -180,7 +158,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                     Some("--limit") => {
                         let (unit, max) = id.split_once('=').ok_or_else(invalid)?;
                         let unit = unit.parse::<Unit>().map_err(|_| invalid())?;
-                        let max = max.parse::<usize>().map_err(|_| invalid())?;
+                        let max = max.parse::<u64>().map_err(|_| invalid())?;
                         if limits.iter().any(|&(used, _)| used == unit) {
                             return Err(BuildError::DuplicateLimit(unit).to_string());
                         }
@@ -188,11 +166,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                     }
                     _ => {
                         custom_rules = true;
-                        let rule = id.parse::<Rule>().map_err(|_| invalid())?;
-                        builder = if arg == "--reject" {
-                            builder.reject(rule)
+                        let rule = id.parse::<RuleId>().map_err(|_| invalid())?;
+                        policy_builder = if arg == "--reject" {
+                            policy_builder.reject(rule)
                         } else {
-                            builder.repair(rule)
+                            policy_builder.repair(rule)
                         };
                     }
                 }
@@ -231,59 +209,87 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     if options.write && (options.json || options.detail) {
         return Err("--write requires stdout for the result bytes".into());
     }
-    let context = mastodon_context(warning.as_deref(), mastodon_quote);
-    if custom_rules
-        || destination.is_some()
-        || context.is_some()
-        || field.is_some()
-        || packs.is_some()
-        || !limits.is_empty()
-    {
+    if let Some(policy_path) = policy_file {
+        if custom_rules || field.is_some() || packs.is_some() || !limits.is_empty() {
+            return Err(
+                "--policy cannot be combined with --field, --allow, --reject, --repair, or --limit"
+                    .into(),
+            );
+        }
         let path = match words.as_slice() {
             [] => "-".into(),
             [(path, _)] => path.clone(),
             _ => return Err("a profile takes one input path".into()),
         };
-        let profile = if let Some(field) = field {
-            if custom_rules || destination.is_some() {
+        if policy_path == "-" && path == "-" {
+            return Err("only one input can be stdin".into());
+        }
+        let parse_limits = ParseLimits::default();
+        let bytes = read_input(&policy_path, parse_limits.max_input_bytes)
+            .map_err(|error| format!("cannot read {} ({error})", quote(&policy_path)))?;
+        let spec =
+            PolicySpec::parse_with_limits(&bytes, parse_limits).map_err(|e| e.to_string())?;
+        let resolved = spec.resolve().map_err(|e| e.to_string())?;
+        let profile = Profile::from_resolved_policy(resolved.clone()).map_err(|e| e.to_string())?;
+        options.operation = Operation::Profile {
+            profile: Box::new(profile),
+            resolved,
+            path,
+        };
+        return Ok(options);
+    }
+    if custom_rules || field.is_some() || packs.is_some() || !limits.is_empty() {
+        let path = match words.as_slice() {
+            [] => "-".into(),
+            [(path, _)] => path.clone(),
+            _ => return Err("a profile takes one input path".into()),
+        };
+        let resolved = if let Some(field) = field {
+            if custom_rules {
                 return Err("--field accepts only --allow and --limit profile options".into());
             }
             let invalid = || format!("invalid value {} for \"--field\"", quote(&field));
             let id = field.to_str().ok_or_else(invalid)?;
             let field_id = id.parse::<FieldId>().map_err(|_| invalid())?;
             let packs = packs.ok_or_else(|| BuildError::EmptyPacks.to_string())?;
-            let profile =
-                Profile::field(field_id.as_str(), packs).map_err(|error| error.to_string())?;
-            limits
-                .into_iter()
-                .fold(profile, |profile, (unit, max)| profile.limit(unit, max))
-        } else {
-            if let Some(packs) = packs {
-                builder = builder.repertoire(Repertoire::packs(packs));
-            }
+            let mut builder = PolicyBuilder::new()
+                .field(field_id)
+                .repertoire(Repertoire::packs(packs));
             for (unit, max) in limits {
-                builder = builder.limit(unit, max);
+                builder = builder.max_limit(unit, max);
             }
-            builder.build().map_err(|error| {
-                if let (BuildError::UnknownId, Some(id)) = (error, destination) {
-                    format!("invalid value {} for \"--dest\"", quote(&id))
-                } else {
-                    error.to_string()
-                }
-            })?
+            builder.build().map_err(|error| error.to_string())?
+        } else {
+            let repertoire = match packs {
+                Some(packs) => Repertoire::packs(packs),
+                None => Repertoire::unrestricted(),
+            };
+            let mut builder = policy_builder.repertoire(repertoire);
+            for (unit, max) in limits {
+                builder = builder.max_limit(unit, max);
+            }
+            builder.build().map_err(|error| error.to_string())?
         };
-        profile
-            .validate_context(context)
-            .map_err(|error| error.to_string())?;
-        options.operation = Operation::Profile(Box::new(profile), path, warning, mastodon_quote);
+        let profile =
+            Profile::from_resolved_policy(resolved.clone()).map_err(|error| error.to_string())?;
+        options.operation = Operation::Profile {
+            profile: Box::new(profile),
+            resolved,
+            path,
+        };
         return Ok(options);
     }
     if options.write {
         return Err(
-            "--write requires --field, --allow, --reject, --repair, --limit or --dest".into(),
+            "--write requires --policy, --field, --allow, --reject, --repair, or --limit".into(),
         );
     }
     options.operation = match words.as_slice() {
+        [(op, false), rest @ ..] if op == "measure" => match rest {
+            [] => Operation::Measure("-".into()),
+            [(path, _)] => Operation::Measure(path.clone()),
+            _ => return Err("measure takes at most one input path".into()),
+        },
         [(op, false), rest @ ..] if op == "compare" => {
             let [(before, _), (after, _)] = rest else {
                 return Err("compare requires two paths".into());
@@ -295,14 +301,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         }
         [(op, false), rest @ ..] if op == "target" => {
             let (target, file) = match rest {
-                [(id, false), (surface, false), (file, _)] if id == "hn" => {
-                    let surface = hn::Surface::parse(surface)
-                        .ok_or_else(|| format!("unknown Hacker News surface {}", quote(surface)))?;
-                    (Target::Hn(surface), file)
-                }
                 [(id, false), (file, _)] if id == "terminal" => (Target::Terminal, file),
                 [(id, false), (file, _)] if id == "code-bidi" => (Target::CodeBidi, file),
-                _ => return Err("target requires a known destination and a file".into()),
+                _ => return Err("target requires `code-bidi` or `terminal` and a file".into()),
             };
             Operation::Target(target, file.clone())
         }
@@ -330,20 +331,12 @@ fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Terminal,
-    Source,
-    Submission,
-    Stored,
-    Rendered,
 }
 
 impl Stage {
-    fn id(self) -> &'static str {
+    const fn id(self) -> &'static str {
         match self {
             Self::Terminal => "terminal",
-            Self::Source => "source",
-            Self::Submission => "submission",
-            Self::Stored => "storage",
-            Self::Rendered => "display",
         }
     }
 }
@@ -354,25 +347,24 @@ enum Status {
     Invalid,
     Refused,
     Attention,
-    Unknown,
     Different,
-    Incomplete(Resource),
+    Incomplete(Exhaustion),
 }
 
 impl Status {
-    fn exit(self) -> u8 {
+    const fn exit(self) -> u8 {
         match self {
             Self::Clear => 0,
-            Self::Invalid | Self::Refused | Self::Attention | Self::Unknown | Self::Different => 1,
+            Self::Invalid | Self::Refused | Self::Attention | Self::Different => 1,
             Self::Incomplete(_) => 3,
         }
     }
 
-    fn from_scan(scan: &text_policy::Scan) -> Self {
-        match (scan.completeness, scan.utf8) {
-            (_, Utf8::Invalid) => Self::Invalid,
-            (Completeness::Incomplete(limit), _) => Self::Incomplete(limit),
-            _ => Self::Clear,
+    const fn outcome_id(self) -> &'static str {
+        match self {
+            Self::Clear => "pass",
+            Self::Invalid | Self::Refused | Self::Attention | Self::Different => "refuse",
+            Self::Incomplete(_) => "incomplete",
         }
     }
 }
@@ -380,26 +372,15 @@ impl Status {
 struct Finding {
     rule: String,
     stage: Stage,
-    source: Option<Span>,
+    source: Option<ByteSpan>,
     message: String,
-    detail: Detail,
-    character: Option<Kind>,
-}
-
-enum Detail {
-    None,
-    Hn {
-        basis: &'static str,
-        evidence: hn::Evidence,
-        outcome: hn::Outcome,
-    },
 }
 
 impl Finding {
     fn new(
         rule: impl Into<String>,
         stage: Stage,
-        source: Option<Span>,
+        source: Option<ByteSpan>,
         message: impl Into<String>,
     ) -> Self {
         Self {
@@ -407,15 +388,13 @@ impl Finding {
             stage,
             source,
             message: message.into(),
-            detail: Detail::None,
-            character: None,
         }
     }
 }
 
 struct Check {
     status: Status,
-    deciding: Option<(String, Option<Span>, Option<Kind>)>,
+    deciding: Option<(String, Option<ByteSpan>)>,
     findings: Vec<Finding>,
     omitted: usize,
     cap: usize,
@@ -435,11 +414,7 @@ impl Check {
     fn push(&mut self, finding: Finding, status: Status) {
         if status != self.status {
             self.status = status;
-            self.deciding = Some((
-                finding.rule.clone(),
-                finding.source.clone(),
-                finding.character,
-            ));
+            self.deciding = Some((finding.rule.clone(), finding.source.clone()));
         }
         if self.findings.len() < self.cap {
             self.findings.push(finding);
@@ -449,33 +424,201 @@ impl Check {
     }
 }
 
-fn read(path: &OsStr, limit: usize) -> Result<Vec<u8>, (u8, String)> {
-    read_input(path, limit).map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))
+/// Bounded raw-byte diagnostic recovery used only by the CLI when strict `inspect_input`
+/// reports `InvalidEncoding` so bytes after the first invalid UTF-8 sequence can still be
+/// escaped and diagnosed without retaining a second policy engine in `text-policy`.
+struct RawDiagnostics {
+    scanned_end: usize,
+    observations: Vec<RawObservation>,
+    omitted_observations: usize,
+    observations_state: SectionState,
+    work_remaining: usize,
 }
 
-fn library_error(error: Error) -> (u8, String) {
-    if matches!(error, Error::InvalidMastodonWarning) {
-        return (2, "--content-warning requires UTF-8 text".into());
+struct RawObservation {
+    span: ByteSpan,
+    kind: Kind,
+}
+
+fn raw_diagnostics(
+    bytes: &[u8],
+    input_cap: usize,
+    work_cap: usize,
+    findings_cap: usize,
+) -> RawDiagnostics {
+    let has_edition = Edition::latest().is_some();
+    let limit = bytes.len().min(input_cap);
+    let mut work_remaining = work_cap;
+    let mut observations = Vec::new();
+    let mut omitted = 0usize;
+    let mut at = 0usize;
+    let mut incomplete: Option<Exhaustion> = None;
+
+    for chunk in bytes.get(..limit).unwrap_or_default().utf8_chunks() {
+        let base = at;
+        let valid = chunk.valid();
+        for (offset, scalar) in valid.char_indices() {
+            let len = scalar.len_utf8();
+            if work_remaining < len {
+                incomplete = Some(Exhaustion::Work);
+                break;
+            }
+            work_remaining -= len;
+            let span_start = base + offset;
+            let span_end = span_start + len;
+            at = span_end;
+            if has_edition {
+                let classes = Classes::of(scalar);
+                if !classes.is_empty() {
+                    if observations.len() < findings_cap {
+                        observations.push(RawObservation {
+                            span: span_start..span_end,
+                            kind: Kind::Scalar { scalar, classes },
+                        });
+                    } else {
+                        omitted += 1;
+                    }
+                }
+            }
+        }
+        if incomplete.is_some() {
+            break;
+        }
+        let invalid = chunk.invalid();
+        if !invalid.is_empty() {
+            if work_remaining < invalid.len() {
+                let take = work_remaining;
+                at += take;
+                work_remaining = 0;
+                incomplete = Some(Exhaustion::Work);
+                break;
+            }
+            work_remaining -= invalid.len();
+            let span_start = at;
+            let span_end = span_start + invalid.len();
+            at = span_end;
+            if observations.len() < findings_cap {
+                observations.push(RawObservation {
+                    span: span_start..span_end,
+                    kind: Kind::MalformedUtf8,
+                });
+            } else {
+                omitted += 1;
+            }
+        }
     }
-    let status = match error {
-        Error::Exhausted(_) => 3,
-        _ => 2,
+
+    if incomplete.is_none() && limit < bytes.len() {
+        incomplete = Some(Exhaustion::InputBytes);
+    }
+    let observations_state = match incomplete {
+        Some(ex) => SectionState::Incomplete(ex),
+        None => SectionState::Complete,
     };
-    (status, error.to_string())
+
+    RawDiagnostics {
+        scanned_end: at,
+        observations,
+        omitted_observations: omitted,
+        observations_state,
+        work_remaining,
+    }
+}
+
+fn read(path: &OsStr, limit: usize) -> Result<Vec<u8>, (u8, String)> {
+    read_input(path, limit).map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))
 }
 
 fn output_error(error: io::Error) -> (u8, String) {
     (2, format!("cannot write output ({error})"))
 }
 
-fn repaired_warning<'a>(context: Option<&'a OutputContext<'_>>) -> Option<&'a str> {
-    match context {
-        Some(OutputContext::MastodonStatus {
-            warning: Some(Cow::Owned(warning)),
-            ..
-        }) => Some(warning),
-        _ => None,
+fn eval_report_options(args: &Args) -> ReportOptions {
+    if args.write {
+        ReportOptions::new()
+            .counts(false)
+            .findings(0)
+            .observations(0)
+            .refused_candidate(false)
+            .edit_map(false)
+    } else {
+        ReportOptions::new()
+            .counts(true)
+            .findings(args.budget.findings())
+            .observations(args.budget.findings())
+            .refused_candidate(args.detail)
+            .edit_map(false)
     }
+}
+
+fn detail_budget(budget: Budget) -> usize {
+    let raw = budget.optional_work().unwrap_or(budget.work());
+    usize::try_from(raw).unwrap_or(usize::MAX)
+}
+
+fn run_policy_evaluation(
+    out: &mut render::Output,
+    args: &Args,
+    op_name: &str,
+    profile: &Profile,
+    resolved: &ResolvedPolicy,
+    file: &OsStr,
+) -> Result<u8, (u8, String)> {
+    let budget = args.budget;
+    let input_cap = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
+    let output_cap = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
+    let input = read(file, input_cap)?;
+    let report_options = eval_report_options(args);
+    let evaluation =
+        profile.evaluate_with_options(Input::utf8_bytes(&input), budget, &report_options);
+
+    let mut status = match evaluation.outcome() {
+        Outcome::Pass(_) => Status::Clear,
+        Outcome::Refuse(refused) => match refused.reason() {
+            text_policy::RefusalReason::InvalidEncoding(_) => Status::Invalid,
+            _ => Status::Refused,
+        },
+        Outcome::Incomplete(ex) => Status::Incomplete(*ex),
+    };
+
+    if let Some(accepted) = evaluation.accepted()
+        && args.write
+        && status == Status::Clear
+    {
+        let bytes = accepted.as_str().as_bytes();
+        let write_work_cap = detail_budget(budget);
+        if bytes.len() > output_cap {
+            status = Status::Incomplete(Exhaustion::OutputBytes);
+        } else if bytes.len() > write_work_cap {
+            status = Status::Incomplete(Exhaustion::Work);
+        } else {
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(bytes)
+                .and_then(|()| stdout.flush())
+                .map_err(output_error)?;
+            eprintln!(
+                "{op_name}: pass | {} output byte{} | Unicode {}",
+                bytes.len(),
+                render::plural(bytes.len()),
+                accepted.policy().edition().unicode_version()
+            );
+            return Ok(status.exit());
+        }
+    }
+
+    render::evaluation(
+        out,
+        args,
+        op_name,
+        file,
+        &input,
+        resolved,
+        &evaluation,
+        status,
+        detail_budget(budget),
+    )?;
+    Ok(status.exit())
 }
 
 fn run(args: Args) -> Result<u8, (u8, String)> {
@@ -484,18 +627,27 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
     let work_cap = usize::try_from(budget.work()).unwrap_or(usize::MAX);
     let output_cap = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
     let mut out = render::Output::new(output_cap);
-    let status = match args.operation {
+
+    let exit = match &args.operation {
         Operation::Help => {
             let mut stdout = io::stdout().lock();
             writeln!(stdout, "{HELP}Rules (asterisk marks a repairable rule)")
                 .map_err(output_error)?;
-            for rule in Rule::ALL {
-                let mark = if rule.repairable() { " *" } else { "" };
-                writeln!(stdout, "  {}{mark}", rule.id()).map_err(output_error)?;
+            for rule in RuleId::ALL {
+                let mark = if rule.descriptor().is_repairable() {
+                    " *"
+                } else {
+                    ""
+                };
+                writeln!(stdout, "  {}{mark}", rule.as_str()).map_err(output_error)?;
             }
-            writeln!(stdout, "Presets (alias and dated ID)").map_err(output_error)?;
-            for (alias, preset) in Profile::presets() {
-                writeln!(stdout, "  {alias:<25} {}", preset.id).map_err(output_error)?;
+            writeln!(stdout, "Field profiles").map_err(output_error)?;
+            for field in FieldId::ALL {
+                writeln!(stdout, "  {}", field.as_str()).map_err(output_error)?;
+            }
+            writeln!(stdout, "Writing-system packs").map_err(output_error)?;
+            for pack in PackId::ALL {
+                writeln!(stdout, "  {}", pack.as_str()).map_err(output_error)?;
             }
             return Ok(0);
         }
@@ -509,117 +661,130 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             .map_err(output_error)?;
             return Ok(0);
         }
-        Operation::Inspect(ref file) => {
+        Operation::Inspect(file) => {
             let input = read(file, input_cap)?;
-            let report = text_policy::inspect(&input, budget).map_err(library_error)?;
-            let status = Status::from_scan(&report.scan);
-            render::scan(
-                &mut out,
-                &args,
-                "inspect",
-                file,
-                report.input,
-                &report.scan,
-                status,
-                None,
-                None,
-                report.work_remaining(),
-                report.malformed_source().map(render::Decision::malformed),
-                report.scan.completeness != Completeness::Complete,
-            )?;
-            status
+            let options = ReportOptions::new()
+                .counts(true)
+                .observations(budget.findings());
+            match inspect_input(Input::utf8_bytes(&input), budget, &options) {
+                MeasureOutcome::Complete(report) => {
+                    let status = Status::Clear;
+                    render::measure_report(
+                        &mut out,
+                        &args,
+                        "inspect",
+                        file,
+                        &input,
+                        Some(&report),
+                        None,
+                        None,
+                        status,
+                        detail_budget(budget),
+                    )?;
+                    status.exit()
+                }
+                MeasureOutcome::InvalidEncoding(failure) => {
+                    let status = Status::Invalid;
+                    let raw = raw_diagnostics(&input, input_cap, work_cap, budget.findings());
+                    render::measure_report(
+                        &mut out,
+                        &args,
+                        "inspect",
+                        file,
+                        &input,
+                        None,
+                        Some(&failure),
+                        Some(&raw),
+                        status,
+                        raw.work_remaining,
+                    )?;
+                    status.exit()
+                }
+                MeasureOutcome::Incomplete(ex) => {
+                    let status = Status::Incomplete(ex);
+                    render::measure_report(
+                        &mut out, &args, "inspect", file, &input, None, None, None, status, 0,
+                    )?;
+                    status.exit()
+                }
+            }
         }
-        Operation::Profile(ref profile, ref file, ref warning, quote) => {
-            let warning_bytes = warning.as_deref().map_or(0, OsStr::len);
-            let input = match input_cap.checked_sub(warning_bytes) {
-                Some(remaining) => read(file, remaining)?,
-                None => Vec::new(),
-            };
-            let mut draft = ProfileInput::new(&input);
-            if let Some(context) = mastodon_context(warning.as_deref(), quote) {
-                draft = draft.with_context(context);
-            }
-            let result = if args.write {
-                profile.apply_for_output(draft, budget)
-            } else {
-                profile.apply(draft, budget)
-            }
-            .map_err(library_error)?;
-            let mut status = match result.verdict {
-                Verdict::Pass => Status::Clear,
-                Verdict::Refuse(_) => Status::Refused,
-                Verdict::InvalidUtf8 => Status::Invalid,
-                Verdict::Incomplete(limit) => Status::Incomplete(limit),
-                _ => return Err((2, "unknown profile verdict".into())),
-            };
-            let id = result
-                .preset
-                .map(|preset| preset.id)
-                .or_else(|| profile.field_id().map(|id| id.as_str()))
-                .unwrap_or("profile");
-            if args.write && status == Status::Clear {
-                let output = result
-                    .output
-                    .as_deref()
-                    .ok_or_else(|| library_error(Error::Internal))?;
-                if repaired_warning(result.output_context.as_ref()).is_some() {
-                    return Err((
-                        2,
-                        "--write cannot return a repaired content warning. Use --detail.".into(),
-                    ));
+        Operation::Measure(file) => {
+            let input = read(file, input_cap)?;
+            match measure_input(Input::utf8_bytes(&input), budget) {
+                MeasureOutcome::Complete(report) => {
+                    let status = Status::Clear;
+                    render::measure_report(
+                        &mut out,
+                        &args,
+                        "measure",
+                        file,
+                        &input,
+                        Some(&report),
+                        None,
+                        None,
+                        status,
+                        detail_budget(budget),
+                    )?;
+                    status.exit()
                 }
-                if result.youtube_tags_preserve_lf_boundaries() == Some(false) {
-                    return Err((2, "--write cannot preserve the repaired YouTube tag boundaries. Use --detail.".into()));
+                MeasureOutcome::InvalidEncoding(failure) => {
+                    let status = Status::Invalid;
+                    render::measure_report(
+                        &mut out,
+                        &args,
+                        "measure",
+                        file,
+                        &input,
+                        None,
+                        Some(&failure),
+                        None,
+                        status,
+                        0,
+                    )?;
+                    status.exit()
                 }
-                if output.len() > result.work_remaining() {
-                    status = Status::Incomplete(Resource::Work);
-                } else {
-                    let mut stdout = io::stdout().lock();
-                    stdout
-                        .write_all(output.as_bytes())
-                        .and_then(|()| stdout.flush())
-                        .map_err(output_error)?;
-                    if let Some(preset) = result.preset {
-                        eprintln!(
-                            "{id}: {} output byte{} | {} for destination checks | Unicode {}",
-                            output.len(),
-                            render::plural(output.len()),
-                            preset.destination_assurance,
-                            result.unicode_version
-                        );
-                    } else {
-                        eprintln!(
-                            "{id}: {} output byte{} | Unicode {}",
-                            output.len(),
-                            render::plural(output.len()),
-                            result.unicode_version
-                        );
+                MeasureOutcome::Incomplete(ex) => {
+                    let status = Status::Incomplete(ex);
+                    render::measure_report(
+                        &mut out, &args, "measure", file, &input, None, None, None, status, 0,
+                    )?;
+                    status.exit()
+                }
+            }
+        }
+        Operation::Profile {
+            profile,
+            resolved,
+            path,
+        } => {
+            let op_name = resolved
+                .field_id()
+                .as_ref()
+                .map_or("profile", FieldId::as_str);
+            return run_policy_evaluation(&mut out, &args, op_name, profile, resolved, path)
+                .and_then(|code| {
+                    if !args.write {
+                        let mut stdout = io::stdout().lock();
+                        stdout
+                            .write_all(out.bytes())
+                            .and_then(|()| stdout.flush())
+                            .map_err(output_error)?;
+                    } else if !out.bytes().is_empty() {
+                        io::stderr()
+                            .lock()
+                            .write_all(out.bytes())
+                            .map_err(output_error)?;
                     }
-                    return Ok(status.exit());
-                }
-            }
-            render::scan(
-                &mut out,
-                &args,
-                id,
-                file,
-                &input,
-                &result.scan,
-                status,
-                Some((profile, &result)),
-                warning.as_deref().map(OsStr::as_encoded_bytes),
-                result.work_remaining(),
-                render::Decision::profile(&result),
-                !result.findings_complete(),
-            )?;
-            status
+                    Ok(code)
+                });
         }
-        Operation::Compare(ref before, ref after) => {
+        Operation::Compare(before, after) => {
             let a = read(before, input_cap)?;
             let left = input_cap.saturating_sub(a.len());
             let b = read(after, left)?;
             let (status, difference, remaining) = if a.len() > input_cap || b.len() > left {
-                (Status::Incomplete(Resource::InputBytes), None, work_cap)
+                (Status::Incomplete(Exhaustion::InputBytes), None, work_cap)
             } else {
                 let common = a.len().min(b.len());
                 let compared = common.min(work_cap);
@@ -627,49 +792,55 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 if let Some(offset) = mismatch {
                     (Status::Different, Some(offset), work_cap - offset - 1)
                 } else if compared < common {
-                    (Status::Incomplete(Resource::Work), None, 0)
+                    (Status::Incomplete(Exhaustion::Work), None, 0)
                 } else if a.len() != b.len() {
                     (Status::Different, Some(common), work_cap - common)
                 } else {
                     (Status::Clear, None, work_cap - common)
                 }
             };
-            out.render(
-                &args,
-                "compare",
-                status,
-                difference.map(render::Decision::Difference),
-                false,
-                |out| render::compare(out, &args, before, after, &a, &b, status, remaining),
+            render::compare(
+                &mut out, &args, before, after, &a, &b, status, difference, remaining,
             )?;
-            status
+            status.exit()
         }
-        Operation::Target(ref target, ref file) => {
+        Operation::Target(Target::CodeBidi, file) => {
+            let resolved = PolicyBuilder::new()
+                .repertoire(Repertoire::unrestricted())
+                .reject(RuleId::BIDI_CONTROLS_V1)
+                .build()
+                .map_err(|e| (2, e.to_string()))?;
+            let profile =
+                Profile::from_resolved_policy(resolved.clone()).map_err(|e| (2, e.to_string()))?;
+            let code =
+                run_policy_evaluation(&mut out, &args, "code-bidi", &profile, &resolved, file)?;
+            let mut stdout = io::stdout().lock();
+            stdout
+                .write_all(out.bytes())
+                .and_then(|()| stdout.flush())
+                .map_err(output_error)?;
+            return Ok(code);
+        }
+        Operation::Target(Target::Terminal, file) => {
             let bytes = read(file, input_cap)?;
-            // Reserve all target passes, including HN's measurement, before checking.
-            let cost = if matches!(target, Target::Hn(_)) {
-                32
-            } else {
-                2
-            };
+            let cost = 2usize;
             let reserved = bytes.len().min(input_cap).min(work_cap / cost);
-            let (check, counts, examined) = target_check(target, &bytes, budget, reserved)?;
+            let check = terminal_check(&bytes, budget, reserved)?;
             let remaining = work_cap - reserved * cost;
-            out.render(
+            render::terminal(
+                &mut out,
                 &args,
-                target.id(),
-                check.status,
-                render::Decision::target(&check),
-                examined != bytes.len(),
-                |out| {
-                    render::target(
-                        out, &args, target, file, &bytes, &check, counts, examined, remaining,
-                    )
-                },
+                Target::Terminal,
+                file,
+                &bytes,
+                &check,
+                reserved,
+                remaining,
             )?;
-            check.status
+            check.status.exit()
         }
     };
+
     if args.write {
         io::stderr().lock().write_all(out.bytes())
     } else {
@@ -677,44 +848,33 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
         stdout.write_all(out.bytes()).and_then(|()| stdout.flush())
     }
     .map_err(output_error)?;
-    Ok(status.exit())
+    Ok(exit)
 }
 
-fn target_check(
-    target: &Target,
-    bytes: &[u8],
-    budget: Budget,
-    reserved: usize,
-) -> Result<(Check, Option<text_policy::Counts>, usize), (u8, String)> {
+fn terminal_check(bytes: &[u8], budget: Budget, reserved: usize) -> Result<Check, (u8, String)> {
     let complete = reserved == bytes.len();
-    if complete && matches!(target, Target::Terminal) {
-        return Ok((terminal::check(bytes, budget.findings()), None, reserved));
+    if complete {
+        return Ok(terminal::check(bytes, budget.findings()));
     }
     let mut check = Check::new(budget.findings());
     let prefix = bytes
         .get(..reserved)
-        .ok_or_else(|| library_error(Error::Internal))?;
-    let stage = if matches!(target, Target::Terminal) {
-        Stage::Terminal
-    } else {
-        Stage::Source
-    };
+        .ok_or_else(|| (2, "internal bounds failure".into()))?;
     let mut tail = prefix;
-    let (text, examined) = loop {
+    loop {
         let error = match std::str::from_utf8(tail) {
-            Ok(text) => break (text, reserved),
+            Ok(_) => break,
             Err(error) => error,
         };
         let start = reserved - tail.len() + error.valid_up_to();
         let end = match error.error_len() {
             Some(len) => start + len,
-            None if complete => reserved,
-            None => break ("", start),
+            None => break,
         };
         check.push(
             Finding::new(
                 "malformed_utf8",
-                stage,
+                Stage::Terminal,
                 Some(start..end),
                 "These bytes are malformed UTF-8.",
             ),
@@ -722,44 +882,17 @@ fn target_check(
         );
         tail = prefix
             .get(end..)
-            .ok_or_else(|| library_error(Error::Internal))?;
-    };
+            .ok_or_else(|| (2, "internal bounds failure".into()))?;
+    }
     let input_cap = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-    if !complete && check.status == Status::Clear {
+    if check.status == Status::Clear {
         check.status = Status::Incomplete(if reserved < bytes.len().min(input_cap) {
-            Resource::Work
+            Exhaustion::Work
         } else {
-            Resource::InputBytes
+            Exhaustion::InputBytes
         });
     }
-    if check.status != Status::Clear {
-        return Ok((check, None, examined));
-    }
-    if let Target::Hn(surface) = target {
-        let counts = text_policy::measure(text, budget).map_err(library_error)?;
-        return Ok((
-            hn::check(*surface, text, counts, budget.findings()),
-            Some(counts),
-            examined,
-        ));
-    }
-    for (i, c) in text.char_indices() {
-        let classes = Classes::of(c);
-        if classes.contains(Class::BidiControl) {
-            let kind = Kind::Scalar { scalar: c, classes };
-            let finding = Finding {
-                character: Some(kind),
-                ..Finding::new(
-                    "bidi_control",
-                    Stage::Source,
-                    Some(i..i + c.len_utf8()),
-                    format!("Escape literal U+{:04X} {}.", u32::from(c), names::name(c)),
-                )
-            };
-            check.push(finding, Status::Refused);
-        }
-    }
-    Ok((check, None, examined))
+    Ok(check)
 }
 
 fn main() -> ExitCode {

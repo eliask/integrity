@@ -154,9 +154,10 @@ cargo fmt --all -- --check
 
 echo "== Clippy =="
 cargo clippy --workspace --locked --offline --all-targets --all-features -- -D warnings
+cargo clippy --workspace --locked --offline --no-default-features --all-targets -- -D warnings
 
-echo "== Compile preset conformance helpers =="
-"${run_python[@]}" text-policy/tools/conformance/check.py --build-only
+echo "== Minimal-feature core checks =="
+cargo test -p text-policy --locked --offline --no-default-features --features edition-u18 --lib --test feature_flags
 
 echo "== Tests (including byte-for-byte Unicode table regeneration) =="
 catalogue_tests=$(mktemp "$TMPDIR/catalogue-tests.XXXXXX")

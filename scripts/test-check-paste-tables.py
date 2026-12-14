@@ -271,7 +271,7 @@ class MarkdownReferenceTests(unittest.TestCase):
         self.assertEqual(self.check_references(
             f"[Commit](https://example.org/commit/{commit})\n"
             f"```text\n{short}\n```\n"
-            f"`{tree}`, `{'0' * 40}` and `prefix{short}`\n"
+            f"`{tree}`, `{'0' * 40}`, `{short[:5]}`, `CVE-2019-17068` and `prefix{short}`\n"
         ), [f"example.md:1: {commit}: commit from this repository",
             f"example.md:3: {short}: commit from this repository"])
 

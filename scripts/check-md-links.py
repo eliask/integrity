@@ -44,7 +44,7 @@ PROCESS_TAG = re.compile(r"\((?:run|source inspection|reasoned|inferred)\)", re.
 # Surrogate escapes retain isolated C1 bytes without mistaking UTF-8 continuation bytes for controls.
 CONTROL_OR_INVALID = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\udc80-\udcff]")
 PRIVATE_PATH = re.compile(r"/(?:home|Users)/")
-HEX_TOKEN = re.compile(r"\b[0-9a-fA-F]+\b")
+HEX_TOKEN = re.compile(r"\b[0-9a-fA-F]{7,40}\b")
 
 
 def slug(text):

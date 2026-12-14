@@ -60,7 +60,7 @@ consequence = "A joiner can become prohibited or appear justified only after nor
 handling = "With text-policy, repair non-nfc@1 and reject invisibles@1 to check both spellings."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::nfc_can_create_or_remove_an_invisibles_match", rule = "invisibles@1" },
+    { test = "text-policy/tests/core_rules.rs::nfc_can_create_or_remove_an_invisibles_match", rule = "invisibles@1" },
 ]
 incidents = []
 gaps = "Only selected rejection rules are enforced."
@@ -103,7 +103,7 @@ consequence = "A visually blank field may contain data."
 handling = "With text-policy, reject invisibles@1 for format and default-ignorable characters outside its exceptions."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+3164" },
+    { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+3164" },
 ]
 incidents = [{ label = "JavaScript blank-identifier demonstration", url = "https://certitude.consulting/blog/en/invisible-backdoor/" }]
 gaps = "The rule checks Unicode properties and contexts. Some format characters, such as Arabic number signs, are visible and still refused."
@@ -117,7 +117,7 @@ consequence = "Identical-looking values can compare unequal."
 handling = "With text-policy, reject invisibles@1, or use paste-debris@1 repair for fields that can give up the enumerated hints."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "invisibles@1", scalar = "U+200B" },
+    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "invisibles@1", scalar = "U+200B" },
 ]
 incidents = []
 gaps = "Thai and Khmer use zero-width spaces for word breaks."
@@ -132,7 +132,7 @@ handling = "With text-policy, tag-payloads@1 rejects unexplained runs. invisible
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::complete_flag_and_legacy_tag_contexts", rule = "tag-payloads@1" },
-    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+E0001" },
+    { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+E0001" },
 ]
 incidents = [{ label = "Microsoft phishing campaign observations", url = "https://www.microsoft.com/en-us/security/blog/2026/09/03/ascii-smuggling-crosses-over-from-ai-prompt-injection-to-phishing-evasion/" }]
 gaps = "Valid flag sequences pass both rules. The tag rule also accepts syntactically valid legacy language tags."
@@ -146,7 +146,7 @@ consequence = "The extra scalar can stay invisible through copying."
 handling = "With text-policy, reject invisibles@1. Registered emoji presentation pairs qualify when they cover the whole cluster."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+FE0E" },
+    { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+FE0E" },
 ]
 incidents = [{ label = "Butler’s variation-selector demonstration", url = "https://paulbutler.org/2025/smuggling-arbitrary-data-through-an-emoji/", limitation = "The demonstration establishes survival through copying on the tested path. Wider tokenizer and UI coverage is unverified." }]
 gaps = "Legitimate non-emoji variation sequences, including ideographic variants, may be refused."
@@ -160,7 +160,7 @@ consequence = "The text may keep a hidden distinction or change shaping."
 handling = "With text-policy, reject invisibles@1. Exceptions cover virama marks that suppress a vowel and some joining-letter contexts."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+200C" },
+    { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+200C" },
 ]
 incidents = []
 gaps = "Repertoire packs impose additional restrictions. Orthographies outside these contexts need their own policy."
@@ -174,7 +174,7 @@ consequence = "Renderers can disagree on the display of the sequence."
 handling = "With text-policy, reject invisibles@1 for unlisted chains with prohibited invisibles."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::only_listed_emoji_and_contextj_explain_invisible_scalars", rule = "invisibles@1", scalar = "U+1F34F" },
+    { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+1F34F" },
 ]
 incidents = []
 gaps = "A sequence without a matched invisible can pass. The rule uses pinned Emoji 18 data."
@@ -188,7 +188,7 @@ consequence = "NFC scans, orders and compares a large run."
 handling = "Set text-policy’s work budget when rejecting or repairing non-nfc@1."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/src/profile/tests/multi_field.rs::long_combining_run_needs_work_for_comparison_in_both_paths", rule = "non-nfc@1", scalar = "U+0301" },
+    { test = "text-policy/tests/core_rules.rs::nfc_reject_and_repair_meter_long_combining_run_comparison", rule = "non-nfc@1", scalar = "U+0301" },
 ]
 incidents = []
 gaps = "Metered normalization uses growable scratch. There is no fixed-cap streaming normalizer."
@@ -259,7 +259,7 @@ consequence = "Materializing a large replacement can exceed the caller’s budge
 handling = "With text-policy, cap Budget.output_bytes and check remaining capacity before materializing replacements."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/src/profile/tests/multi_field.rs::repairs_check_the_remaining_cap_before_materializing_replacements", rule = "non-nfc@1", scalar = "U+0344" },
+    { test = "text-policy/tests/core_rules.rs::repairs_preflight_output_capacity_before_materialization", rule = "non-nfc@1", scalar = "U+0344" },
 ]
 incidents = []
 gaps = "This checks materialization through the profile. It does not characterize allocator overhead."
@@ -406,7 +406,7 @@ consequence = "Literal matching can miss a decorated spelling."
 handling = "With text-policy, reject styled-alphanumerics@1."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::styled_alphanumerics_report_the_original_scalar_and_decomposition_tag", rule = "styled-alphanumerics@1", scalar = "U+2460" },
+    { test = "text-policy/tests/core_rules.rs::styled_alphanumerics_preserve_scalar_and_decomposition_tag", rule = "styled-alphanumerics@1", scalar = "U+2460" },
 ]
 incidents = [{ label = "Inboxfuscation Exchange rule experiment", url = "https://permiso.io/blog/inboxfuscation-because-rules-are-meant-to-be-broken" }]
 gaps = "Mathematical and phonetic text may need the styles. The rule covers selected decomposition tags."
@@ -478,7 +478,7 @@ consequence = "The same text can render as different glyphs elsewhere."
 handling = "With text-policy, reject private-use@1."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "private-use@1", scalar = "U+E000" },
+    { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "private-use@1", scalar = "U+E000" },
 ]
 incidents = []
 gaps = "Private agreements and specialist fonts can legitimately use these scalars."
@@ -492,7 +492,7 @@ consequence = "Readers can see a missing glyph or disagree across Unicode versio
 handling = "With text-policy, reject unassigned@1."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "unassigned@1", scalar = "U+0378" },
+    { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "unassigned@1", scalar = "U+0378" },
 ]
 incidents = []
 gaps = "Unicode upgrades can assign previously unassigned scalars."
@@ -506,7 +506,7 @@ consequence = "A downstream consumer can refuse it or interpret it as a sentinel
 handling = "With text-policy, reject unassigned@1. Inspection names the noncharacter separately."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "unassigned@1", scalar = "U+FDD0" },
+    { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "unassigned@1", scalar = "U+FDD0" },
 ]
 incidents = []
 gaps = "Protocols that use noncharacters internally need their own boundary."
@@ -559,10 +559,13 @@ class = "Isolated UTF-16 surrogates"
 description = "A lone surrogate code unit arrives from a UTF-16 interface."
 example = "UTF-16 0xD800"
 consequence = "A lossy conversion can erase the original error."
-handling = "No UTF-16 intake API."
-status = "unsupported"
+handling = "With text-policy, pass UTF-16 bytes (`Input::utf16_le_bytes`, `utf16_be_bytes`, `utf16_native_bytes`) or code units (`Input::utf16_units`) for strict surrogate rejection."
+status = "gate-tested"
+tests = [
+    { test = "text-policy/tests/ingress.rs::core1_malformed_utf16_examples", bytes = "\\xD8" },
+]
 incidents = []
-gaps = "Use strict decoding at the UTF-16 boundary."
+gaps = "A WTF-16 interface needs its own contract."
 
 [[classes]]
 family = "Encoding"
@@ -573,7 +576,7 @@ consequence = "A consumer can see only the prefix."
 handling = "With text-policy, reject controls@1."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "controls@1" },
+    { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls@1" },
 ]
 incidents = []
 gaps = "An accepted profile must match the downstream interface. Binary consumers can allow NUL."
@@ -601,7 +604,7 @@ consequence = "A transport or renderer can treat a scalar as an action."
 handling = "With text-policy, reject controls@1, or controls-except-tab-lf@1 where TAB, LF and CRLF are allowed."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "controls-except-tab-lf@1" },
+    { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls-except-tab-lf@1" },
 ]
 incidents = []
 gaps = "Controls may be intentional in protocols. Terminal receivers can also assign actions to printable bytes."
@@ -615,7 +618,7 @@ consequence = "Displaying the text can act on the terminal."
 handling = "Reject controls@1 at intake. To display the original bytes as text, run `text-inspect --json --detail -`."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x1B" },
+    { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x1B" },
     { test = "text-policy/tests/inspector_cli.rs::escaped_json_recovers_source_and_uses_original_ranges", bytes = "\\x1B" },
 ]
 incidents = [{ label = "Active Record log escaping (CVE-2025-55193)", url = "https://discuss.rubyonrails.org/t/cve-2025-55193-ansi-escape-injection-in-active-record-logging/89669" }]
@@ -673,7 +676,7 @@ consequence = "Text can wrap differently from an ordinary-space spelling."
 handling = "With text-policy, repair space-variants@1 where no-break behavior can be discarded."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+00A0" },
+    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+00A0" },
 ]
 incidents = []
 gaps = "French punctuation, grouped numbers and other text can require that behavior."
@@ -687,7 +690,7 @@ consequence = "Lookalike values can compare unequal or wrap differently."
 handling = "With text-policy, repair hyphen-variants@1 where an ASCII hyphen is sufficient."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "hyphen-variants@1", scalar = "U+2011" },
+    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "hyphen-variants@1", scalar = "U+2011" },
 ]
 incidents = []
 gaps = "Folding removes the nonbreaking behavior of U+2011."
@@ -701,7 +704,7 @@ consequence = "A hidden scalar can propagate into storage or comparison."
 handling = "With text-policy, repair paste-debris@1 to delete its four enumerated characters."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+2060" },
+    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+2060" },
 ]
 incidents = []
 gaps = "Deletion can remove deliberate hyphenation, break hints or word-joining behavior."
@@ -715,7 +718,7 @@ consequence = "A compact renderer may hide distinctions between values."
 handling = "With text-policy, label@1 folds selected space variants, then rejects repeated-spaces@1."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::repeated_spaces_reports_the_run_after_folding_spaces", rule = "repeated-spaces@1" },
+    { test = "text-policy/tests/core_rules.rs::provisional_run_match_stops_after_required_evidence", rule = "repeated-spaces@1" },
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "repeated-spaces@1" },
 ]
 incidents = []
@@ -730,7 +733,7 @@ consequence = "An invisible suffix can carry data or alter display."
 handling = "With text-policy, prose@1 repairs line-end-whitespace@1 for renderers that discard it."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::line_end_whitespace_matches_every_hard_break_and_field_end", rule = "line-end-whitespace@1" },
+    { test = "text-policy/tests/core_rules.rs::line_end_whitespace_matches_every_hard_break_and_field_end", rule = "line-end-whitespace@1" },
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "prose@1", rule = "line-end-whitespace@1" },
 ]
 incidents = [{ label = "Sucuri analysis of trailing tabs and spaces", url = "https://blog.sucuri.net/2021/02/whitespace-steganography-conceals-web-shell-in-php-malware.html" }]
@@ -759,7 +762,7 @@ consequence = "The spelling can carry extra data or compare unequal."
 handling = "With text-policy, repair space-variants@1 for the enumerated variants."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+2009" },
+    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "space-variants@1", scalar = "U+2009" },
 ]
 incidents = [{ label = "TREND’s Unicode space experiment", url = "https://arxiv.org/html/2502.12710v1" }]
 gaps = "Folding loses some width and line-break distinctions. U+3000 has a separate policy."
@@ -813,13 +816,10 @@ class = "Weighted destination counts"
 description = "Recognized entities can count differently from their literal length."
 example = "Recognized X URL → weight 23"
 consequence = "A local length check can disagree with submission rules."
-handling = "With text-policy, use the dated destination preset, such as x-post@2026-12."
-status = "gate-tested"
-tests = [
-    { test = "text-policy/tests/profiles.rs::x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix", id = "x-post@2026-12" },
-]
+handling = "Destination-specific weighted counts and entity parsers are outside text-policy; measure units and enforce caller limits in the adapter."
+status = "unsupported"
 incidents = []
-gaps = "Mastodon is an approximation. Use the preset’s assurance level and check instance-specific settings."
+gaps = "Weighted URL and entity counting must be implemented by the host or destination adapter."
 
 [[classes]]
 family = "Length and boundaries"
@@ -827,14 +827,14 @@ class = "Splitting a cluster"
 description = "A scalar-safe cutoff can split one grapheme."
 example = "Cut between e and \\u{0301}"
 consequence = "A visible unit changes when text is shortened."
-handling = "Use a grapheme-aware cutoff, such as a grapheme limit or the Bluesky preset’s grapheme-aware byte cutoff. Recheck the shortened value."
+handling = "Use a grapheme limit (`Unit::Graphemes`) for grapheme-aware prefix boundaries and recheck the shortened value."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::counts_and_limits_apply_to_output_and_use_complete_boundaries", scalar = "U+0301" },
-    { test = "text-policy/tests/inspector_cli.rs::bluesky_byte_cutoff_keeps_the_combining_mark_with_its_base", scalar = "U+0301", id = "bluesky" },
+    { test = "text-policy/tests/core_rules.rs::counts_and_limits_apply_to_output_and_use_complete_boundaries", scalar = "U+0301" },
+    { test = "text-policy/tests/inspector_cli.rs::limit_reports_distinguish_no_fit_unavailable_and_ordinary_cutoffs", scalar = "U+0301" },
 ]
 incidents = []
-gaps = "A generic byte limit can split a cluster. The test stops at byte 7, between e and \\u{0301}."
+gaps = "A generic byte limit stops at scalar boundaries and can split a cluster; use a grapheme limit when whole-cluster boundaries are required."
 
 [[classes]]
 family = "Length and boundaries"
@@ -842,25 +842,21 @@ class = "Splitting a URL or structured field"
 description = "A cutoff can bisect a recognized entity or a destination field."
 example = "Cut inside an X URL or YouTube tag"
 consequence = "The shortened value can parse or count differently."
-handling = "With text-policy, the X preset finds URL-aware cutoffs. YouTube’s tag preset preserves fitting tag boundaries."
-status = "gate-tested"
-tests = [
-    { test = "text-policy/tests/profiles.rs::x_counts_the_reference_url_spans_and_rechecks_the_fitting_prefix", id = "x-post@2026-12" },
-    { test = "text-policy/src/profile/tests/multi_field.rs::youtube_grapheme_cutoff_skips_tag_edges_inside_a_cluster", id = "youtube-tags" },
-]
+handling = "URL-aware and structured-field boundary detection are outside text-policy; apply ordinary unit boundaries and resolve structured field limits in the adapter."
+status = "unsupported"
 incidents = []
-gaps = "These cutoffs are specific to their presets. Recheck all applicable rules before submission."
+gaps = "Structured-field and URL-aware cutoffs require caller or adapter logic outside core@1."
 
 [[classes]]
 family = "Length and boundaries"
 class = "Invalidated offsets after repair"
 description = "Existing byte offsets may shift or become invalid after editing."
-example = "Facet for sky after deleting emoji and normalizing e\\u{0301}"
+example = "Facet for #sky after deleting \\u{200B} and normalizing e\\u{0301}"
 consequence = "A facet can refer to the wrong bytes."
-handling = "With text-policy, use the Bluesky preset with supplied facets and read the mapped output coordinates when repairs run."
+handling = "With text-policy, request EditMap (`ReportOptions::edit_map(true)`) and project caller byte ranges in the adapter."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/src/profile/tests/multi_field.rs::bluesky_facet_coordinates_follow_repairs_at_the_output_boundary", id = "bluesky", rule = "non-nfc@1" },
+    { test = "text-policy/tests/adapter_seam.rs::projection_across_deletion_and_normalization_preserves_unedited_annotations", scalar = "U+0301" },
 ]
 incidents = []
 gaps = "Arbitrary application ranges and semantic annotation correctness remain the caller’s responsibility."
@@ -869,12 +865,12 @@ gaps = "Arbitrary application ranges and semantic annotation correctness remain 
 family = "Repair integrity"
 class = "Partial-cluster deletion"
 description = "An edit can match only part of a grapheme."
-example = "\\u{1F600}\\u{0301}"
+example = "Leading space with \\u{0301} before a"
 consequence = "Deletion can strand a mark or change the remaining text."
-handling = "With text-policy, emoji@1 repair refuses partial-cluster deletion."
+handling = "With text-policy, deletion repairs refuse edits that split or alter surrounding grapheme segmentation."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::deletion_conflicts_decide_before_rejected_rules", rule = "emoji@1" },
+    { test = "text-policy/tests/core_rules.rs::repair_conflicts_preserve_boundaries_at_gaps_and_field_edges", rule = "outer-whitespace@1", scalar = "U+0301" },
 ]
 incidents = []
 gaps = "Applications implementing their own edits need a boundary check."
@@ -888,7 +884,7 @@ consequence = "A mark can attach to a different base."
 handling = "With text-policy, paste-debris@1 repair refuses changes to grapheme segmentation outside the edit."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::repair_conflicts_preserve_boundaries_at_gaps_and_field_edges", rule = "paste-debris@1", scalar = "U+200B" },
+    { test = "text-policy/tests/core_rules.rs::repair_conflicts_preserve_boundaries_at_gaps_and_field_edges", rule = "paste-debris@1", scalar = "U+200B" },
 ]
 incidents = []
 gaps = "Boundary checks do not establish preservation of all rendering behavior."
@@ -899,24 +895,21 @@ class = "Regional-indicator re-pairing"
 description = "Deletion can let previously separated regional indicators pair."
 example = "\\u{1F1EB}\\u{1F600}\\u{1F1EE}"
 consequence = "The edit can create a flag or change adjacent pairs."
-handling = "With text-policy, emoji@1 repair refuses when deletion changes surrounding grapheme segmentation."
-status = "gate-tested"
-tests = [
-    { test = "text-policy/tests/profiles.rs::repair_conflicts_preserve_boundaries_at_gaps_and_field_edges", rule = "emoji@1", scalar = "U+1F1EB" },
-]
+handling = "Emoji deletion repair is outside core@1 (emoji@1 is reject-only)."
+status = "unsupported"
 incidents = []
-gaps = "The check uses pinned Unicode segmentation."
+gaps = "Host adapters performing emoji deletion must enforce grapheme-segmentation preservation."
 
 [[classes]]
 family = "Repair integrity"
 class = "Changed joiner context"
-description = "Removing visible content can change which characters surround a joiner."
-example = "\\u{0628}\\u{200C}\\u{064E}\\u{1F600}\\u{062E}"
+description = "Removing or reordering characters can change which characters surround a joiner."
+example = "क\\u{0301}\\u{094D}\\u{200D}ष normalized by non-nfc@1"
 consequence = "A repaired field may gain or lose an allowed joining context."
-handling = "With text-policy, use emoji@1 repair with invisibles@1 rejection to check the edited context."
+handling = "With text-policy, pair non-nfc@1 repair with invisibles@1 rejection so both the pre-NFC candidate and post-NFC output are checked."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::unicode_checks_follow_table_precedence_and_check_changed_context", rule = "invisibles@1" },
+    { test = "text-policy/tests/core_rules.rs::nfc_can_create_or_remove_an_invisibles_match", rule = "invisibles@1" },
 ]
 incidents = []
 gaps = "Early repairs deliberately run before the guard. Use inspection when the original context also matters."
@@ -930,7 +923,7 @@ consequence = "A candidate can violate the field even when individual edits are 
 handling = "With text-policy, label@1 deletes U+200B and then rejects the newly adjacent spaces under repeated-spaces@1."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::deleting_zero_width_space_exposes_a_repeated_space_run", rule = "repeated-spaces@1", scalar = "U+200B" },
+    { test = "text-policy/tests/core_rules.rs::deleting_zero_width_space_exposes_a_repeated_space_run", rule = "repeated-spaces@1", scalar = "U+200B" },
 ]
 incidents = []
 gaps = "The final check enforces the rules selected for the field."
@@ -944,7 +937,7 @@ consequence = "A reviewer can highlight or fix the wrong bytes."
 handling = "With text-policy, use the original input ranges recorded for repairs and rule findings after the edit."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::findings_after_crlf_repair_keep_original_coordinates", rule = "cr@1" },
+    { test = "text-policy/tests/core_rules.rs::multipass_repairs_and_refusals_attribute_to_original_input", rule = "cr@1" },
 ]
 incidents = []
 gaps = "A short work budget can make a source span unavailable."
@@ -970,7 +963,7 @@ consequence = "Pasted text can contain a control where the page shows punctuatio
 handling = "With text-policy, reject controls@1 at intake. Fix the mapping at the PDF producer or extractor."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x03" },
+    { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x03" },
 ]
 incidents = []
 gaps = "The gate checks refusal of controls. It cannot infer the intended glyph from extracted bytes."
@@ -1081,7 +1074,7 @@ consequence = "A saved or pasted value can differ from the selection."
 handling = "With text-policy, opt into paste-debris@1 repair and inspect its original-range edit record."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/profiles.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+200B" },
+    { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+200B" },
 ]
 incidents = []
 gaps = "A paste sender can still mutate elsewhere in the route. No end-to-end change disclosure."
