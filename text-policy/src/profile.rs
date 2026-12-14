@@ -4,10 +4,11 @@ use std::ops::Range;
 
 use bounded_unicode::Edition;
 
+use crate::policy::field_accepts_parameters;
 use crate::{
-    Budget, Completeness, Counts, DecompositionTag, Error, FieldId, IngressConfig, Kind, Limits,
-    ParseLimits, PolicyBuilder, PolicyDocumentError, ResolvedPolicy, Resource, Rule, RuleAction,
-    RuleId, Scan, SourceText, UNICODE_VERSION, UnknownId, Utf8, Work, append, grapheme, push, scan,
+    BomMode, Budget, Completeness, Counts, DecompositionTag, Error, FieldId, IngressConfig, Kind,
+    Limits, ParseLimits, PolicyDocumentError, ResolvedPolicy, Resource, Rule, RuleAction,
+    RuleEntry, RuleId, Scan, SourceText, UnknownId, Utf8, Work, append, grapheme, push, scan,
 };
 
 mod destinations;
@@ -163,6 +164,7 @@ pub enum Context<'a> {
 pub struct ProfileInput<'a> {
     text: &'a [u8],
     context: Option<Context<'a>>,
+    is_raw_bytes: bool,
 }
 
 impl<'a> ProfileInput<'a> {
@@ -170,6 +172,7 @@ impl<'a> ProfileInput<'a> {
         Self {
             text,
             context: None,
+            is_raw_bytes: true,
         }
     }
 
@@ -210,7 +213,11 @@ impl<'a, const N: usize> From<&'a [u8; N]> for ProfileInput<'a> {
 
 impl<'a> From<&'a str> for ProfileInput<'a> {
     fn from(text: &'a str) -> Self {
-        Self::new(text.as_bytes())
+        Self {
+            text: text.as_bytes(),
+            context: None,
+            is_raw_bytes: false,
+        }
     }
 }
 
@@ -263,6 +270,11 @@ pub enum Refusal {
         reason: &'static str,
         text: SourceText,
         scalar: Option<char>,
+    },
+    MinLimitNotMet {
+        unit: Unit,
+        min: u64,
+        actual: usize,
     },
 }
 
@@ -333,6 +345,9 @@ impl Refusal {
                     out.write_str(". ")?;
                 }
                 out.write_str(reason)
+            }
+            Self::MinLimitNotMet { unit, min, actual } => {
+                write!(out, "requires {min} or more {}, found {actual}", unit.id())
             }
         }
     }
@@ -465,6 +480,11 @@ pub struct ProfileResult<'a> {
     tag_list_examined: bool,
     youtube_tags_preserve_lf_boundaries: Option<bool>,
     work_remaining: usize,
+    edition: Edition,
+    field_id: Option<FieldId>,
+    policy_digest: Option<[u8; 32]>,
+    deciding_limit: Option<(Length, usize)>,
+    consumed_signature: Option<Range<usize>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -475,6 +495,42 @@ enum Boundary {
 }
 
 impl<'a> ProfileResult<'a> {
+    /// Unicode, Emoji, and CLDR edition used for this evaluation.
+    pub const fn edition(&self) -> Edition {
+        self.edition
+    }
+
+    /// Domain-separated SHA-256 hex digest of the edition manifest used for this evaluation.
+    pub const fn edition_digest(&self) -> &'static str {
+        self.edition.digest()
+    }
+
+    /// Catalogue field identity asserted by the profile, if any.
+    pub const fn field_id(&self) -> Option<FieldId> {
+        self.field_id
+    }
+
+    /// Canonical policy digest for a core policy, or `None` for destination presets
+    /// or profiles with conflicting limits.
+    pub const fn policy_digest(&self) -> Option<[u8; 32]> {
+        self.policy_digest
+    }
+
+    /// Canonical policy digest as 64 lowercase hexadecimal characters, if available.
+    pub fn policy_digest_hex(&self) -> Option<String> {
+        self.policy_digest.map(|digest| crate::hex_digest(&digest))
+    }
+
+    /// Deciding exceeded maximum limit, when a maximum limit decided the refusal.
+    pub const fn deciding_limit(&self) -> Option<(Length, usize)> {
+        self.deciding_limit
+    }
+
+    /// Original byte range of the consumed byte-order mark signature, when stripped at ingress.
+    pub fn consumed_signature(&self) -> Option<Range<usize>> {
+        self.consumed_signature.clone()
+    }
+
     /// Work units left after applying the profile, available for processing the result.
     pub fn work_remaining(&self) -> usize {
         self.work_remaining
@@ -783,14 +839,32 @@ const REPAIR_ORDER: [Rule; 8] = [
 
 #[derive(Clone, Debug, Default)]
 pub struct ProfileBuilder {
+    derived: bool,
+    base_field: Option<FieldId>,
+    base_rejects: Rules,
+    base_repairs: Rules,
+    removed: Rules,
     rejects: Rules,
     repairs: Rules,
+    explicit_reject_repertoire: bool,
+    default_edition: Option<Edition>,
+    edition: Option<Edition>,
+    duplicate_edition: bool,
+    default_ingress: Option<IngressConfig>,
+    ingress: Option<IngressConfig>,
+    duplicate_ingress: bool,
+    default_repertoire: Option<Repertoire>,
     repertoire: Option<Repertoire>,
     conflicting_repertoire: bool,
-    limits: [Option<usize>; 4],
+    default_min_limits: [Option<u64>; 4],
+    default_limits: [Option<u64>; 4],
+    min_limits: [Option<u64>; 4],
+    limits: [Option<u64>; 4],
+    duplicate_min_limits: u8,
     duplicate_limits: u8,
     preset: Option<Result<&'static Definition, UnknownId>>,
     field: Option<FieldId>,
+    field_set: bool,
     duplicate_field: bool,
 }
 
@@ -849,7 +923,11 @@ impl std::error::Error for BuildError {}
 #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
 impl ProfileBuilder {
     pub fn reject(mut self, rules: impl Into<Rules>) -> Self {
-        self.rejects = self.rejects.union(rules.into());
+        let incoming = rules.into();
+        if incoming.has(Rule::Repertoire) {
+            self.explicit_reject_repertoire = true;
+        }
+        self.rejects = self.rejects.union(incoming);
         self
     }
 
@@ -858,12 +936,39 @@ impl ProfileBuilder {
         self
     }
 
+    /// Remove one or more rules from an inherited base rule set.
+    pub fn without(mut self, rules: impl Into<Rules>) -> Self {
+        self.removed = self.removed.union(rules.into());
+        self
+    }
+
     /// Assert a catalogue field for this builder.
     pub fn field(mut self, field: FieldId) -> Self {
-        if self.field.is_some() {
+        if self.field_set {
             self.duplicate_field = true;
         } else {
+            self.field_set = true;
             self.field = Some(field);
+        }
+        self
+    }
+
+    /// Select the Unicode, Emoji, and CLDR edition once.
+    pub fn edition(mut self, edition: Edition) -> Self {
+        if self.edition.is_some() {
+            self.duplicate_edition = true;
+        } else {
+            self.edition = Some(edition);
+        }
+        self
+    }
+
+    /// Configure the ingress mode and BOM handling once.
+    pub fn ingress(mut self, ingress: IngressConfig) -> Self {
+        if self.ingress.is_some() {
+            self.duplicate_ingress = true;
+        } else {
+            self.ingress = Some(ingress);
         }
         self
     }
@@ -873,9 +978,6 @@ impl ProfileBuilder {
         if self.repertoire.is_some() {
             self.conflicting_repertoire = true;
         } else {
-            if !repertoire.is_unrestricted() {
-                self.rejects.set(Rule::Repertoire);
-            }
             self.repertoire = Some(repertoire);
         }
         self
@@ -886,15 +988,29 @@ impl ProfileBuilder {
         self.repertoire(Repertoire::packs(packs.into()))
     }
 
-    pub fn limit(mut self, unit: Unit, max: usize) -> Self {
+    /// Set the inclusive minimum bound for `unit` once.
+    pub fn min_limit(mut self, unit: Unit, min: u64) -> Self {
+        if self.min_limits[unit as usize].replace(min).is_some() {
+            self.duplicate_min_limits |= 1 << (unit as u8);
+        }
+        self
+    }
+
+    /// Set the inclusive maximum bound for `unit` once.
+    pub fn max_limit(mut self, unit: Unit, max: u64) -> Self {
         if self.limits[unit as usize].replace(max).is_some()
-            || self.preset.is_some_and(|preset| {
-                preset.is_ok_and(|preset| preset.limits.iter().any(|&(used, _)| used == unit))
-            })
+            || (!self.derived
+                && self.preset.is_some_and(|preset| {
+                    preset.is_ok_and(|preset| preset.limits.iter().any(|&(used, _)| used == unit))
+                }))
         {
             self.duplicate_limits |= 1 << (unit as u8);
         }
         self
+    }
+
+    pub fn limit(self, unit: Unit, max: usize) -> Self {
+        self.max_limit(unit, u64::try_from(max).unwrap_or(u64::MAX))
     }
 
     /// Select one dated preset or an alias for the latest preset.
@@ -920,12 +1036,25 @@ impl ProfileBuilder {
         if self.duplicate_field {
             return Err(BuildError::DuplicateField);
         }
-        let preset = self.preset.transpose().map_err(|_| BuildError::UnknownId)?;
-        let mut repairs = self.repairs;
-        for &rule in preset.map_or(&[][..], |preset| preset.repairs) {
-            repairs.set(rule);
+        if self.duplicate_edition {
+            return Err(BuildError::DuplicateEdition);
         }
-        for rule in repairs.iter() {
+        if self.duplicate_ingress {
+            return Err(BuildError::DuplicateIngress);
+        }
+        let preset = self.preset.transpose().map_err(|_| BuildError::UnknownId)?;
+
+        if self.removed.has(Rule::Repertoire) {
+            return Err(BuildError::UnknownId);
+        }
+        for rule in self.removed.iter() {
+            if !self.base_rejects.has(rule) && !self.base_repairs.has(rule) {
+                let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
+                return Err(BuildError::NotInBase(rule_id));
+            }
+        }
+
+        for rule in self.repairs.iter() {
             if !rule.repairable() {
                 return Err(BuildError::NoRepair(rule));
             }
@@ -933,11 +1062,40 @@ impl ProfileBuilder {
                 return Err(BuildError::ConflictingActions(rule));
             }
         }
+
+        let mut rejects = Rules::default();
+        let mut repairs = Rules::default();
+        for rule in Rule::ALL.into_iter().filter(|&r| r != Rule::Repertoire) {
+            let in_base_reject = self.base_rejects.has(rule) && !self.removed.has(rule);
+            let in_base_repair = self.base_repairs.has(rule) && !self.removed.has(rule);
+            let added_reject = self.rejects.has(rule);
+            let added_repair = self.repairs.has(rule);
+            if (in_base_reject && added_repair) || (in_base_repair && added_reject) {
+                return Err(BuildError::ConflictingActions(rule));
+            }
+            if in_base_reject || added_reject {
+                rejects.set(rule);
+            }
+            if in_base_repair || added_repair {
+                repairs.set(rule);
+            }
+        }
+        for &rule in preset.map_or(&[][..], |preset| preset.repairs) {
+            if rejects.has(rule) {
+                return Err(BuildError::ConflictingActions(rule));
+            }
+            repairs.set(rule);
+        }
+
         if self.conflicting_repertoire {
             return Err(BuildError::ConflictingRepertoire);
         }
-        if self.rejects.has(Rule::Repertoire) {
-            match &self.repertoire {
+        let effective_repertoire = self
+            .repertoire
+            .clone()
+            .or_else(|| self.default_repertoire.clone());
+        if self.explicit_reject_repertoire {
+            match &effective_repertoire {
                 None => return Err(BuildError::EmptyPacks),
                 Some(rep) if rep.is_unrestricted() => {
                     return Err(BuildError::ConflictingRepertoire);
@@ -946,15 +1104,35 @@ impl ProfileBuilder {
             }
         }
         for unit in Unit::ALL {
-            if self.duplicate_limits & (1 << unit as u8) != 0 {
+            if (self.duplicate_limits | self.duplicate_min_limits) & (1 << unit as u8) != 0 {
                 return Err(BuildError::DuplicateLimit(unit));
             }
         }
+
+        let edition = self
+            .edition
+            .or(self.default_edition)
+            .unwrap_or(Edition::LATEST);
+        let ingress = self.ingress.or(self.default_ingress).unwrap_or_default();
+
+        let mut limits = Limits::empty();
+        for unit in Unit::ALL {
+            let bounds = limits.get_mut(unit);
+            bounds.min = self.min_limits[unit as usize].or(self.default_min_limits[unit as usize]);
+            bounds.max = self.limits[unit as usize].or(self.default_limits[unit as usize]);
+        }
+        for &(unit, max) in preset.map_or(&[][..], |preset| preset.limits) {
+            let max_u64 = u64::try_from(max).unwrap_or(u64::MAX);
+            let limit = &mut limits.get_mut(unit).max;
+            *limit = Some(limit.map_or(max_u64, |added| max_u64.min(added)));
+        }
+        limits.validate()?;
+
         if let Some(field_id) = self.field {
             if preset.is_some() {
                 return Err(BuildError::IncompatiblePolicy);
             }
-            let repertoire = self.repertoire.ok_or(BuildError::MissingRepertoire)?;
+            let repertoire = effective_repertoire.ok_or(BuildError::MissingRepertoire)?;
             let mut field_rejects = Rules::default();
             let mut field_repairs = Rules::default();
             for entry in ResolvedPolicy::field_definition_rules(field_id) {
@@ -963,62 +1141,148 @@ impl ProfileBuilder {
                     RuleAction::Repair => field_repairs.set(entry.id.as_rule()),
                 }
             }
-            for rule in self.rejects.iter().filter(|&r| r != Rule::Repertoire) {
+            for rule in rejects.iter().filter(|&r| r != Rule::Repertoire) {
                 if !field_rejects.has(rule) {
                     return Err(BuildError::IncompatiblePolicy);
                 }
             }
-            for rule in self.repairs.iter() {
+            for rule in repairs.iter() {
                 if !field_repairs.has(rule) {
                     return Err(BuildError::IncompatiblePolicy);
                 }
             }
-            let mut limits = Limits::empty();
-            for unit in Unit::ALL {
-                if let Some(max) = self.limits[unit as usize] {
-                    limits.get_mut(unit).max = Some(u64::try_from(max).unwrap_or(u64::MAX));
-                }
-            }
-            return Profile::from_field(field_id, repertoire, limits, IngressConfig::default());
-        }
-        let repertoire = self
-            .repertoire
-            .clone()
-            .unwrap_or_else(Repertoire::unrestricted);
-        let mut limits = self.limits;
-        for &(unit, max) in preset.map_or(&[][..], |preset| preset.limits) {
-            let limit = &mut limits[unit as usize];
-            *limit = Some(limit.map_or(max, |added| max.min(added)));
+            let resolved = ResolvedPolicy::field(edition, field_id, repertoire, limits, ingress)?;
+            return Profile::from_resolved_policy(resolved);
         }
 
+        let repertoire = effective_repertoire.unwrap_or_else(Repertoire::unrestricted);
+        if preset.is_none() && !repairs.has(Rule::Emoji) {
+            let mut entries = std::collections::BTreeMap::new();
+            for rule in rejects.iter() {
+                let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
+                entries.insert(rule_id, RuleAction::Reject);
+            }
+            for rule in repairs.iter() {
+                let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
+                if !rule_id.descriptor().is_repairable() {
+                    return Err(BuildError::NoRepair(rule));
+                }
+                if entries.insert(rule_id, RuleAction::Repair).is_some() {
+                    return Err(BuildError::ConflictingActions(rule));
+                }
+            }
+            let rules: Vec<RuleEntry> = entries
+                .into_iter()
+                .map(|(id, action)| RuleEntry::new(id, action))
+                .collect();
+            let field = match self.base_field {
+                Some(field_id) => {
+                    let matches_rules =
+                        rules.as_slice() == ResolvedPolicy::field_definition_rules(field_id);
+                    let matches_params =
+                        field_accepts_parameters(field_id, &repertoire, &limits, &ingress);
+                    if matches_rules && matches_params {
+                        Some(field_id)
+                    } else if self.derived {
+                        None
+                    } else {
+                        return Err(BuildError::IncompatiblePolicy);
+                    }
+                }
+                None => None,
+            };
+            let resolved =
+                ResolvedPolicy::from_parts(edition, field, ingress, repertoire, rules, limits);
+            return Profile::from_resolved_policy(resolved);
+        }
+
+        let builder_base_rejects = rejects;
+        let builder_base_repairs = repairs;
+        if !repertoire.is_unrestricted() {
+            rejects.set(Rule::Repertoire);
+        }
+        let mut default_min_limits = [None; 4];
+        let mut default_limits = [None; 4];
+        for unit in Unit::ALL {
+            let bounds = limits.get(unit);
+            default_min_limits[unit as usize] = bounds.min;
+            default_limits[unit as usize] = bounds.max;
+        }
         Ok(Profile {
+            edition,
+            ingress,
+            rejects,
             repairs,
-            repertoire,
+            repertoire: repertoire.clone(),
             limits,
             preset,
             field: None,
-            builder: self,
+            builder: ProfileBuilder {
+                derived: true,
+                base_field: None,
+                base_rejects: builder_base_rejects,
+                base_repairs: builder_base_repairs,
+                removed: Rules::default(),
+                rejects: Rules::default(),
+                repairs: Rules::default(),
+                explicit_reject_repertoire: false,
+                default_edition: Some(edition),
+                edition: None,
+                duplicate_edition: false,
+                default_ingress: Some(ingress),
+                ingress: None,
+                duplicate_ingress: false,
+                default_repertoire: Some(repertoire),
+                repertoire: None,
+                conflicting_repertoire: false,
+                default_min_limits,
+                default_limits,
+                min_limits: [None; 4],
+                limits: [None; 4],
+                duplicate_min_limits: 0,
+                duplicate_limits: 0,
+                preset: self.preset,
+                field: None,
+                field_set: true,
+                duplicate_field: false,
+            },
             resolved: None,
+            policy_digest: None,
         })
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum FieldProfile {
-    Prose,
-    Label,
+    #[cfg(test)]
+    pub(super) fn effective_rejects(&self) -> Rules {
+        let mut rejects = self.rejects;
+        for rule in self.base_rejects.iter() {
+            if !self.removed.has(rule) {
+                rejects.set(rule);
+            }
+        }
+        let rep = self
+            .repertoire
+            .as_ref()
+            .or(self.default_repertoire.as_ref());
+        if rep.is_some_and(|r| !r.is_unrestricted()) {
+            rejects.set(Rule::Repertoire);
+        }
+        rejects
+    }
 }
 
 /// A reusable set of publication rules with an optional field or destination ID.
 #[derive(Clone, Debug)]
 pub struct Profile {
+    edition: Edition,
+    ingress: IngressConfig,
+    rejects: Rules,
     repairs: Rules,
     repertoire: Repertoire,
-    limits: [Option<usize>; 4],
+    limits: Limits,
     preset: Option<&'static Definition>,
-    field: Option<FieldProfile>,
+    field: Option<FieldId>,
     builder: ProfileBuilder,
     resolved: Option<ResolvedPolicy>,
+    policy_digest: Option<[u8; 32]>,
 }
 
 impl Profile {
@@ -1058,48 +1322,72 @@ impl Profile {
     #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
     pub fn from_resolved_policy(resolved: ResolvedPolicy) -> Result<Self, BuildError> {
         resolved.limits().validate()?;
-        let field = resolved.field_id().map(|field_id| match field_id {
-            FieldId::PROSE_V1 => FieldProfile::Prose,
-            FieldId::LABEL_V1 => FieldProfile::Label,
-        });
-        let mut rejects = Rules::default();
+        let edition = resolved.edition();
+        let field = resolved.field_id();
+        let mut base_rejects = Rules::default();
         let mut repairs = Rules::default();
-        if !resolved.repertoire().is_unrestricted() {
-            rejects.set(Rule::Repertoire);
-        }
         for entry in resolved.rules() {
             match entry.action {
-                RuleAction::Reject => rejects.set(entry.id.as_rule()),
+                RuleAction::Reject => base_rejects.set(entry.id.as_rule()),
                 RuleAction::Repair => repairs.set(entry.id.as_rule()),
             }
         }
-        let mut max_limits = [None; 4];
+        let mut rejects = base_rejects;
+        if !resolved.repertoire().is_unrestricted() {
+            rejects.set(Rule::Repertoire);
+        }
+        let limits = *resolved.limits();
+        let mut default_min_limits = [None; 4];
+        let mut default_limits = [None; 4];
         for unit in Unit::ALL {
-            if let Some(max) = resolved.limits().get(unit).max {
-                let max = usize::try_from(max).map_err(|_| BuildError::IncompatiblePolicy)?;
-                max_limits[unit as usize] = Some(max);
-            }
+            let bounds = limits.get(unit);
+            default_min_limits[unit as usize] = bounds.min;
+            default_limits[unit as usize] = bounds.max;
         }
         let repertoire = resolved.repertoire().clone();
+        let policy_digest = Some(resolved.policy_digest());
+        let ingress = resolved.ingress();
         let builder = ProfileBuilder {
-            rejects,
-            repairs,
-            repertoire: Some(repertoire.clone()),
+            derived: true,
+            base_field: field,
+            base_rejects,
+            base_repairs: repairs,
+            removed: Rules::default(),
+            rejects: Rules::default(),
+            repairs: Rules::default(),
+            explicit_reject_repertoire: false,
+            default_edition: Some(edition),
+            edition: None,
+            duplicate_edition: false,
+            default_ingress: Some(ingress),
+            ingress: None,
+            duplicate_ingress: false,
+            default_repertoire: Some(repertoire.clone()),
+            repertoire: None,
             conflicting_repertoire: false,
-            limits: max_limits,
+            default_min_limits,
+            default_limits,
+            min_limits: [None; 4],
+            limits: [None; 4],
+            duplicate_min_limits: 0,
             duplicate_limits: 0,
             preset: None,
             field: None,
+            field_set: true,
             duplicate_field: false,
         };
         Ok(Self {
+            edition,
+            ingress,
+            rejects,
             repairs,
             repertoire,
-            limits: max_limits,
+            limits,
             preset: None,
             field,
             builder,
             resolved: Some(resolved),
+            policy_digest,
         })
     }
 
@@ -1118,7 +1406,6 @@ impl Profile {
     }
 
     /// Return the resolved policy representation for this profile.
-    #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
     pub fn resolved_policy(&self) -> Result<ResolvedPolicy, BuildError> {
         if let Some(resolved) = &self.resolved {
             resolved.limits().validate()?;
@@ -1127,41 +1414,61 @@ impl Profile {
         if self.preset.is_some() {
             return Err(BuildError::IncompatiblePolicy);
         }
-        let mut builder = PolicyBuilder::new().repertoire(self.repertoire.clone());
-        for (rule, action) in self.rules() {
-            if rule == Rule::Repertoire {
-                continue;
-            }
-            let rule_id = rule.as_rule_id().ok_or(BuildError::UnknownId)?;
-            builder = match action {
-                Action::Reject => builder.reject(rule_id),
-                Action::Repair => builder.repair(rule_id),
-            };
+        if self.repairs.has(Rule::Emoji) {
+            return Err(BuildError::NoRepair(Rule::Emoji));
         }
-        for unit in Unit::ALL {
-            if let Some(max) = self.limits[unit as usize] {
-                builder = builder.max_limit(unit, u64::try_from(max).unwrap_or(u64::MAX));
-            }
-        }
-        builder.build()
+        Err(BuildError::IncompatiblePolicy)
+    }
+
+    /// Unicode, Emoji, and CLDR edition bound to this profile.
+    pub const fn edition(&self) -> Edition {
+        self.edition
+    }
+
+    /// Domain-separated SHA-256 hex digest of this profile's edition manifest.
+    pub const fn edition_digest(&self) -> &'static str {
+        self.edition.digest()
+    }
+
+    /// Serialize this profile's effective canonical schema-1 JSON policy document.
+    pub fn effective_policy(&self) -> Result<String, BuildError> {
+        self.resolved_policy()
+            .map(|resolved| resolved.to_canonical_json())
+    }
+
+    /// Compute the domain-separated policy digest of this profile's effective policy.
+    pub fn policy_digest(&self) -> Result<[u8; 32], BuildError> {
+        self.resolved_policy()
+            .map(|resolved| resolved.policy_digest())
+    }
+
+    /// Compute the domain-separated policy digest as 64 lowercase hexadecimal characters.
+    pub fn policy_digest_hex(&self) -> Result<String, BuildError> {
+        self.resolved_policy()
+            .map(|resolved| resolved.policy_digest_hex())
     }
 
     /// Add a length cap while keeping the profile ID. The lowest cap for each unit applies.
     #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
     pub fn limit(mut self, unit: Unit, max: usize) -> Self {
-        let limit = &mut self.limits[unit as usize];
-        if limit.is_none_or(|current| max < current) {
-            *limit = Some(max);
-            self.builder.limits[unit as usize] = *limit;
+        let max_u64 = u64::try_from(max).unwrap_or(u64::MAX);
+        let limit = &mut self.limits.get_mut(unit).max;
+        if limit.is_none_or(|current| max_u64 < current) {
+            *limit = Some(max_u64);
+            self.builder.default_limits[unit as usize] = *limit;
             if let Some(resolved) = &mut self.resolved {
-                resolved.limits_mut().get_mut(unit).max =
-                    Some(u64::try_from(max).unwrap_or(u64::MAX));
+                resolved.limits_mut().get_mut(unit).max = *limit;
+                self.policy_digest = resolved
+                    .limits()
+                    .validate()
+                    .is_ok()
+                    .then(|| resolved.policy_digest());
             }
         }
         self
     }
 
-    /// Extend this profile with rules or limits. A frozen field becomes ad hoc.
+    /// Extend this profile with rules or limits, inheriting its effective parameters as defaults.
     pub fn into_builder(self) -> ProfileBuilder {
         self.builder
     }
@@ -1171,10 +1478,7 @@ impl Profile {
             if self.repairs.has(rule) {
                 Some((rule, Action::Repair))
             } else {
-                self.builder
-                    .rejects
-                    .has(rule)
-                    .then_some((rule, Action::Reject))
+                self.rejects.has(rule).then_some((rule, Action::Reject))
             }
         })
     }
@@ -1190,12 +1494,8 @@ impl Profile {
             .flat_map(|packs| packs.iter().map(|pack| pack.as_str()))
     }
 
-    pub const fn field_id(&self) -> Option<&'static str> {
-        match self.field {
-            Some(FieldProfile::Prose) => Some("prose@1"),
-            Some(FieldProfile::Label) => Some("label@1"),
-            None => None,
-        }
+    pub const fn field_id(&self) -> Option<FieldId> {
+        self.field
     }
 
     /// List the latest aliases with their permanent IDs and destination assurance.
@@ -1300,20 +1600,32 @@ impl Profile {
         ]);
         let mut findings = scan::Findings::new(
             budget.findings,
-            self.builder
-                .rejects
+            self.rejects
                 .union(self.repairs)
                 .intersects(whitespace_rules),
         );
-        let mut meter = Meter::new(self.limits);
+        let mut meter = Meter::new(self.limits, self.edition);
+        let mut consumed_signature: Option<Range<usize>> = None;
         let source = budget
             .input_bytes
             .checked_sub(warning_bytes)
             .ok_or(Error::Exhausted(Resource::InputBytes))
             .and_then(|limit| {
                 let warning = warning.map(|warning| warning.decode(work)).transpose()?;
+                let mut body = input.text;
+                let mut limit = limit;
+                if self.ingress.bom == BomMode::StripEncodedSignature
+                    && input.is_raw_bytes
+                    && body.starts_with(&[0xEF, 0xBB, 0xBF])
+                {
+                    crate::require(3, limit, Resource::InputBytes)?;
+                    work.read(3)?;
+                    consumed_signature = Some(0..3);
+                    body = body.get(3..).ok_or(Error::Internal)?;
+                    limit -= 3;
+                }
                 let (source, original) = scan::source(
-                    input.text,
+                    body,
                     limit,
                     work,
                     &mut findings,
@@ -1350,7 +1662,7 @@ impl Profile {
             scan: source,
             repairs: Vec::new(),
             exceeded_limits: Vec::new(),
-            unicode_version: UNICODE_VERSION,
+            unicode_version: self.edition.unicode_version(),
             preset: self.preset.map(|preset| preset.info),
             destination_length: None,
             boundaries: [Boundary::Fits; Unit::ALL.len() + 1],
@@ -1363,6 +1675,11 @@ impl Profile {
             tag_list_examined: false,
             youtube_tags_preserve_lf_boundaries: None,
             work_remaining: 0,
+            edition: self.edition,
+            field_id: self.field,
+            policy_digest: self.policy_digest,
+            deciding_limit: None,
+            consumed_signature: consumed_signature.clone(),
         };
         let mut draft = original.map(|text| Draft::new(destination, text, input, warning, quote));
         let evaluated = match result.scan.completeness {
@@ -1404,6 +1721,7 @@ impl Profile {
             Err(error) => return Err(error),
         };
         result.verdict = work.decision.take().ok_or(Error::Internal)?;
+        result.deciding_limit = work.exceeded;
         result.refusal_source = work.refusal_source.take();
         result.repair_conflict_sources = std::mem::take(&mut work.repair_conflict_sources);
         let candidate = if let Some(draft) = &mut draft {
@@ -1441,7 +1759,7 @@ impl Profile {
         {
             if !meter.recount_pending {
                 // A rule refusal can expose an edited candidate before length checks.
-                meter = Meter::default();
+                meter = Meter::for_edition(self.edition);
             }
             match meter.run(output, work) {
                 Ok(()) => meter.report(&mut result)?,
@@ -1465,6 +1783,52 @@ impl Profile {
             }
         }
         findings.finish(&mut result.scan);
+        if let Some(sig) = &consumed_signature {
+            let shift = sig.end;
+            result.scan.scanned = 0..(shift + result.scan.scanned.end);
+            for finding in &mut result.scan.findings {
+                if finding.text == SourceText::Input {
+                    finding.source.start += shift;
+                    finding.source.end += shift;
+                }
+            }
+            for repair in &mut result.repairs {
+                if repair.text == SourceText::Input {
+                    repair.source.start += shift;
+                    repair.source.end += shift;
+                }
+            }
+            let refusal_is_input = match &result.verdict {
+                Verdict::InvalidUtf8 => true,
+                Verdict::Refuse(refusal) => matches!(
+                    refusal,
+                    Refusal::Rule {
+                        text: SourceText::Input,
+                        ..
+                    } | Refusal::DestinationText {
+                        text: SourceText::Input,
+                        ..
+                    } | Refusal::InvalidXCharacter { .. }
+                ),
+                _ => false,
+            };
+            if refusal_is_input && let Some(span) = &mut result.refusal_source {
+                span.start += shift;
+                span.end += shift;
+            }
+            if matches!(
+                result.verdict,
+                Verdict::Refuse(Refusal::RepairConflict {
+                    text: SourceText::Input,
+                    ..
+                })
+            ) {
+                for span in &mut result.repair_conflict_sources {
+                    span.start += shift;
+                    span.end += shift;
+                }
+            }
+        }
         result.work_remaining = work.remaining;
         Ok((result, candidate))
     }
@@ -1595,7 +1959,7 @@ impl Profile {
                             Some(Destination::Minimum(_) | Destination::DiscourseBody(_))
                         )
                     {
-                        meter.run_checked(text, work, limits_first)?;
+                        meter.run_checked(text, text.len(), work, limits_first)?;
                         meter.report(result)?;
                     }
                 } else {
@@ -1654,7 +2018,7 @@ impl Profile {
         for (index, rule) in REPAIR_ORDER.into_iter().enumerate() {
             if rule == Rule::NonNfc {
                 let matched = check_candidate(
-                    self.builder.rejects,
+                    self.rejects,
                     self.repairs,
                     self.repertoire.pack_set(),
                     candidate,
@@ -1697,7 +2061,7 @@ impl Profile {
             }
         }
         let mut selected = if maps.last().is_some_and(|map| !map.is_empty()) {
-            self.builder.rejects
+            self.rejects
         } else {
             Rules::default()
         };
@@ -1723,7 +2087,7 @@ impl Profile {
         Ok((
             body,
             maps,
-            !self.builder.rejects.is_empty() || !self.repairs.is_empty(),
+            !self.rejects.is_empty() || !self.repairs.is_empty(),
         ))
     }
 }
@@ -1967,8 +2331,8 @@ impl<'a> Draft<'a> {
                     if meter.needs_counts() {
                         let mut tags = self.tags.iter();
                         while let Some(tag) = work.next_entry(&mut tags)? {
-                            meter.run_checked(tag.text(), work, true)?;
-                            meter.run_checked(tag.separator(), work, true)?;
+                            meter.run_checked(tag.text(), self.tag_bytes, work, true)?;
+                            meter.run_checked(tag.separator(), self.tag_bytes, work, true)?;
                         }
                         meter.report(result)?;
                     }
@@ -2075,21 +2439,47 @@ impl<'a> Candidate<'a> {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Meter {
     pub(super) counts: Counts,
+    edition: Edition,
     boundaries: grapheme::Boundaries,
-    limits: [Option<usize>; 4],
+    max_limits: [Option<u64>; 4],
+    min_limits: [Option<u64>; 4],
     caps: [usize; 4],
     recount_pending: bool,
 }
 
+impl Default for Meter {
+    fn default() -> Self {
+        Self::for_edition(Edition::LATEST)
+    }
+}
+
 #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
 impl Meter {
-    fn new(limits: [Option<usize>; 4]) -> Self {
+    fn for_edition(edition: Edition) -> Self {
+        Self::new(Limits::empty(), edition)
+    }
+
+    fn new(limits: Limits, edition: Edition) -> Self {
+        let mut max_limits = [None; 4];
+        let mut min_limits = [None; 4];
+        for unit in Unit::ALL {
+            let bounds = limits.get(unit);
+            max_limits[unit as usize] = bounds.max;
+            min_limits[unit as usize] = bounds.min;
+        }
         Self {
-            limits,
-            ..Self::default()
+            counts: Counts {
+                unicode_version: edition.unicode_version(),
+                ..Counts::default()
+            },
+            edition,
+            boundaries: grapheme::Boundaries::for_edition(edition),
+            max_limits,
+            min_limits,
+            caps: [0; 4],
+            recount_pending: false,
         }
     }
 
@@ -2109,28 +2499,35 @@ impl Meter {
     }
 
     fn retain(&mut self, unit: Unit, end: usize) {
-        if self.limits[unit as usize].is_some_and(|max| unit.count(self.counts) <= max) {
+        if self.max_limits[unit as usize]
+            .is_some_and(|max| u64::try_from(unit.count(self.counts)).unwrap_or(u64::MAX) <= max)
+        {
             self.caps[unit as usize] = end;
         }
     }
 
     pub(super) fn reset_boundary(&mut self) {
-        self.boundaries = grapheme::Boundaries::default();
+        self.boundaries = grapheme::Boundaries::for_edition(self.edition);
     }
 
     pub(super) fn run(&mut self, text: &str, work: &mut Work) -> Result<(), Error> {
-        self.run_checked(text, work, false)
+        self.run_checked(text, text.len(), work, false)
     }
 
     fn needs_counts(&self) -> bool {
-        Unit::ALL
-            .into_iter()
-            .zip(self.limits)
-            .any(|(unit, max)| unit != Unit::Bytes && max.is_some())
+        Unit::ALL.into_iter().enumerate().any(|(i, unit)| {
+            unit != Unit::Bytes
+                && (self.max_limits[i].is_some() || self.min_limits[i].is_some_and(|min| min > 0))
+        })
     }
 
     fn start_recount(&mut self, bytes: usize, result: &mut ProfileResult<'_>) -> Result<(), Error> {
-        *self = Self::new(self.limits);
+        self.counts = Counts {
+            unicode_version: self.edition.unicode_version(),
+            ..Counts::default()
+        };
+        self.boundaries = grapheme::Boundaries::for_edition(self.edition);
+        self.caps = [0; 4];
         self.recount_pending = true;
         if let Some(max) = self.byte_limit(bytes) {
             push(
@@ -2147,7 +2544,10 @@ impl Meter {
     }
 
     fn byte_limit(&self, bytes: usize) -> Option<usize> {
-        self.limits[Unit::Bytes as usize].filter(|&max| bytes > max)
+        let bytes_u64 = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.max_limits[Unit::Bytes as usize]
+            .filter(|&max| bytes_u64 > max)
+            .and_then(|max| usize::try_from(max).ok())
     }
 
     fn decide_byte_limit(&self, work: &mut Work, bytes: usize) {
@@ -2156,35 +2556,82 @@ impl Meter {
         }
     }
 
-    fn run_checked(&mut self, text: &str, work: &mut Work, decide: bool) -> Result<(), Error> {
+    fn run_checked(
+        &mut self,
+        text: &str,
+        total_bytes: usize,
+        work: &mut Work,
+        decide: bool,
+    ) -> Result<(), Error> {
         let base = self.counts.bytes;
         let mut chars = text.char_indices();
         while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
             self.scalar(base + offset, scalar);
             if decide && work.decision.is_none() {
-                self.decide_limit(work, self.counts.bytes);
+                self.decide_max_limits(work, total_bytes, false);
             }
         }
         Ok(())
     }
 
-    fn decide_limit(&self, work: &mut Work, bytes: usize) {
-        for (unit, max) in Unit::ALL.into_iter().zip(self.limits) {
+    fn decide_max_limits(&self, work: &mut Work, total_bytes: usize, finished: bool) {
+        let remaining_bytes = total_bytes.saturating_sub(self.counts.bytes);
+        for (unit, max) in Unit::ALL.into_iter().zip(self.max_limits) {
+            let Some(max) = max else {
+                continue;
+            };
             let actual = if unit == Unit::Bytes {
-                bytes
+                total_bytes
             } else {
                 unit.count(self.counts)
             };
-            if let Some(max) = max.filter(|&max| actual > max) {
-                work.exceed(Length::Unit(unit), max);
+            let actual_u64 = u64::try_from(actual).unwrap_or(u64::MAX);
+            if actual_u64 > max {
+                if let Ok(max_usize) = usize::try_from(max) {
+                    work.exceed(Length::Unit(unit), max_usize);
+                }
+                break;
+            }
+            // Do not decide a lower-priority unit early while a higher-priority unit can still exceed.
+            if !finished && unit != Unit::Bytes {
+                let upper_bound =
+                    actual_u64.saturating_add(u64::try_from(remaining_bytes).unwrap_or(u64::MAX));
+                if upper_bound > max {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn decide_min_limits(&self, work: &mut Work, total_bytes: usize) {
+        for (unit, min) in Unit::ALL.into_iter().zip(self.min_limits) {
+            let Some(min) = min else {
+                continue;
+            };
+            let actual = if unit == Unit::Bytes {
+                total_bytes
+            } else {
+                unit.count(self.counts)
+            };
+            if u64::try_from(actual).unwrap_or(u64::MAX) < min {
+                work.refuse(Refusal::MinLimitNotMet { unit, min, actual });
                 break;
             }
         }
     }
 
+    fn decide_limit(&self, work: &mut Work, total_bytes: usize) {
+        self.decide_max_limits(work, total_bytes, true);
+        if work.decision.is_none() {
+            self.decide_min_limits(work, total_bytes);
+        }
+    }
+
     fn report(&mut self, result: &mut ProfileResult<'_>) -> Result<(), Error> {
-        for ((unit, max), cap) in Unit::ALL.into_iter().zip(self.limits).zip(self.caps) {
-            if let Some(max) = max.filter(|&max| unit.count(self.counts) > max) {
+        for ((unit, max), cap) in Unit::ALL.into_iter().zip(self.max_limits).zip(self.caps) {
+            let actual = unit.count(self.counts);
+            if let Some(max) = max.filter(|&max| u64::try_from(actual).unwrap_or(u64::MAX) > max) {
+                let max_usize = usize::try_from(max).unwrap_or(usize::MAX);
                 let length = Length::Unit(unit);
                 if unit == Unit::Bytes && self.recount_pending {
                     result
@@ -2197,8 +2644,8 @@ impl Meter {
                         &mut result.exceeded_limits,
                         LimitExceeded {
                             length,
-                            max,
-                            over_by: unit.count(self.counts) - max,
+                            max: max_usize,
+                            over_by: actual - max_usize,
                             last_boundary: cap,
                         },
                     )?;

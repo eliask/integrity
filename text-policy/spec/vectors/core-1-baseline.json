@@ -345,33 +345,40 @@
       "input_hex": "61620d",
       "policy": {"repair": ["cr@1"], "limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}]},
       "budget": {"findings": 0, "work": 12},
-      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [], "unavailable_limit_count": {"unit": "utf16", "max": 0}}
+      "expected": {"outcome": "incomplete", "resource": "work"}
+    },
+    {
+      "id": "repaired-limit-priority-scalars",
+      "input_hex": "61620d63",
+      "policy": {"repair": ["cr@1"], "limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}]},
+      "budget": {"findings": 0, "work": 17},
+      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [], "unavailable_limit_count": {"unit": "scalars", "max": 2}, "deciding_limit": {"unit": "scalars", "max": 2}}
     },
     {
       "id": "unchanged-unit-order",
       "input_hex": "61620a",
       "policy": {"repair": ["cr@1"], "limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}]},
-      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}]}
+      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}], "deciding_limit": {"unit": "scalars", "max": 2}}
     },
     {
       "id": "repaired-full-report",
       "input_hex": "61620d",
       "policy": {"repair": ["cr@1"], "limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}]},
-      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}]}
+      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}], "deciding_limit": {"unit": "scalars", "max": 2}}
     },
     {
       "id": "recount-tie-break",
       "input_hex": "61620d",
       "policy": {"repair": ["cr@1"], "limits": [{"unit": "scalars", "max": 0}, {"unit": "utf16", "max": 0}]},
       "budget": {"findings": 0, "work": 12},
-      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [], "unavailable_limit_count": {"unit": "scalars", "max": 0}}
+      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [], "unavailable_limit_count": {"unit": "scalars", "max": 0}, "deciding_limit": {"unit": "scalars", "max": 0}}
     },
     {
       "id": "byte-cap-before-recount",
       "input_hex": "61620d",
       "policy": {"repair": ["cr@1"], "limits": [{"unit": "bytes", "max": 2}, {"unit": "utf16", "max": 0}]},
       "budget": {"findings": 0, "work": 11},
-      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "bytes", "max": 2}]}
+      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "bytes", "max": 2}], "deciding_limit": {"unit": "bytes", "max": 2}}
     }
   ]
 }

@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
 use text_policy::{
-    Action, Budget, BuildError, Classes, DecompositionTag, Kind, Pack, PackId, PackSet, Profile,
-    Refusal, Repertoire, Resource, Rule, SourceText, Unit, Verdict,
+    Action, Budget, BuildError, Classes, DecompositionTag, FieldId, Kind, Pack, PackId, PackSet,
+    Profile, Refusal, Repertoire, Resource, Rule, RuleId, SourceText, Unit, Verdict,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -118,7 +118,7 @@ fn pack_configuration_and_frozen_identity() {
             .limit(Unit::Scalars, 2)
             .limit(Unit::Scalars, 3)
             .limit(Unit::Bytes, 3);
-        assert_eq!(profile.field_id(), Some(id));
+        assert_eq!(profile.field_id().map(|field| field.as_str()), Some(id));
         assert_eq!(profile.packs().collect::<Vec<_>>(), ["latin@1"], "{id}");
         assert_eq!(profile.apply("ab", BUDGET).unwrap().verdict, Verdict::Pass);
         assert_eq!(
@@ -127,10 +127,38 @@ fn pack_configuration_and_frozen_identity() {
         );
         let result = profile.apply("abc", BUDGET).unwrap();
         assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
-        let ad_hoc = profile.into_builder().build().unwrap();
-        assert_eq!(ad_hoc.field_id(), None);
-        assert_eq!(ad_hoc.packs().collect::<Vec<_>>(), ["latin@1"]);
-        assert_eq!(ad_hoc.apply("abc", BUDGET).unwrap().verdict, result.verdict);
+        let inherited = profile.clone().into_builder().build().unwrap();
+        assert_eq!(inherited.field_id(), profile.field_id());
+        assert_eq!(inherited.packs().collect::<Vec<_>>(), ["latin@1"]);
+        assert_eq!(
+            inherited.apply("abc", BUDGET).unwrap().verdict,
+            result.verdict
+        );
+
+        let greek = profile
+            .clone()
+            .into_builder()
+            .repertoire(Repertoire::packs(PackId::GREEK_LIMITED_V1.into()))
+            .build()
+            .unwrap();
+        assert_eq!(greek.field_id(), profile.field_id());
+        assert_eq!(greek.packs().collect::<Vec<_>>(), ["greek-limited@1"]);
+
+        let unrestricted = profile
+            .clone()
+            .into_builder()
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
+        assert_eq!(unrestricted.field_id(), None);
+        assert_eq!(unrestricted.packs().count(), 0);
+
+        let custom_rules = profile
+            .into_builder()
+            .without(RuleId::CR_V1)
+            .build()
+            .unwrap();
+        assert_eq!(custom_rules.field_id(), None);
     }
     let id = "bluesky-post@2026-12";
     assert_eq!(
@@ -728,7 +756,7 @@ fn frozen_profile_boundaries_and_refusals() {
         let text = format!("a{scalar}b");
         for profile in [&prose, &label] {
             let result = profile.apply(text.as_str(), BUDGET).unwrap();
-            if scalar == '\r' && profile.field_id() == Some("prose@1") {
+            if scalar == '\r' && profile.field_id() == Some(FieldId::PROSE_V1) {
                 assert_eq!(result.output.as_deref(), Some("a\nb"));
             } else {
                 assert!(

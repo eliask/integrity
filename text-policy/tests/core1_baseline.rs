@@ -8,7 +8,7 @@ mod inspector;
 use inspector::Json;
 use text_policy::{
     Budget, Kind, Length, PackId, PackSet, Profile, ProfileResult, Refusal, Repair,
-    RepairConflictCause, Repertoire, Rule, SourceText, Unit, Verdict,
+    RepairConflictCause, Repertoire, Resource, Rule, SourceText, Unit, Verdict,
 };
 
 const BUDGET: Budget = Budget {
@@ -120,6 +120,15 @@ fn assert_refusal(result: &ProfileResult<'_>, expected: &Json, id: &str) {
             );
         }
         ("invalid_encoding", Verdict::InvalidUtf8) => {}
+        ("incomplete", Verdict::Incomplete(resource)) => {
+            let expected_resource = match expected.field("resource").text() {
+                "work" => Resource::Work,
+                "input_bytes" => Resource::InputBytes,
+                "output_bytes" => Resource::OutputBytes,
+                other => panic!("{id}: unknown resource {other}"),
+            };
+            assert_eq!(*resource, expected_resource, "{id}");
+        }
         ("max_limit_exceeded", Verdict::Refuse(Refusal::Limits)) => {
             let actual: Vec<_> = result
                 .exceeded_limits
@@ -139,6 +148,14 @@ fn assert_refusal(result: &ProfileResult<'_>, expected: &Json, id: &str) {
                 .map(|(unit, max)| (Length::Unit(unit), max));
             assert_eq!(actual, limits, "{id}");
             assert_eq!(result.unavailable_limit_count(), unavailable, "{id}");
+            if let Some(deciding) = expected.get("deciding_limit") {
+                let (unit, max) = maximum(deciding);
+                assert_eq!(
+                    result.deciding_limit(),
+                    Some((Length::Unit(unit), max)),
+                    "{id}"
+                );
+            }
         }
         _ => panic!("{id}: expected {outcome}, got {:?}", result.verdict),
     }
@@ -234,8 +251,8 @@ fn equivalence_pairs() {
 
 #[test]
 fn limit_cases() {
-    // These pin pre-1.0 behaviour. When evaluation adopts core@1, the repaired
-    // case decides on the scalar maximum instead; update repaired-limit-priority then.
+    // Verifies core@1 multi-limit unit-order priority (bytes > scalars > utf16 > graphemes)
+    // for both unchanged and repaired output.
     // See spec/core-1.md#known-change-from-pre-10-behaviour.
     for case in fixture().field("limit_cases").list() {
         let input = bytes(case.field("input_hex"));

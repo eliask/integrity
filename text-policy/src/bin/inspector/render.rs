@@ -539,7 +539,9 @@ fn refusal_location<'a>(
                 &[]
             },
         )),
-        Refusal::EmptyXPost | Refusal::DestinationMinimum { .. } => Some((SourceText::Input, &[])),
+        Refusal::EmptyXPost
+        | Refusal::DestinationMinimum { .. }
+        | Refusal::MinLimitNotMet { .. } => Some((SourceText::Input, &[])),
         _ => None,
     }
 }

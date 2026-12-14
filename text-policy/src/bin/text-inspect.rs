@@ -551,7 +551,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             let id = result
                 .preset
                 .map(|preset| preset.id)
-                .or(profile.field_id())
+                .or_else(|| profile.field_id().map(|id| id.as_str()))
                 .unwrap_or("profile");
             if args.write && status == Status::Clear {
                 let output = result

@@ -244,6 +244,7 @@ impl ReferenceField {
                 let packs = builder
                     .repertoire
                     .as_ref()
+                    .or(builder.default_repertoire.as_ref())
                     .and_then(Repertoire::pack_set)
                     .unwrap();
                 super::repertoire::matches(packs, &self.candidate)
@@ -386,7 +387,8 @@ fn checked_field(
     text: SourceText,
 ) -> Result<(String, ReferenceField), (FieldRefusal, Option<String>)> {
     let mut field = before_nfc(builder, input, text).map_err(|reason| (reason.into(), None))?;
-    if let Err(reason) = field.check(builder.rejects, builder, text) {
+    let rejects = builder.effective_rejects();
+    if let Err(reason) = field.check(rejects, builder, text) {
         return Err((
             reason,
             (!builder.repairs.has(Rule::NonNfc)).then_some(field.candidate),
@@ -398,7 +400,7 @@ fn checked_field(
             .repair(Rule::NonNfc, text)
             .map_err(|reason| (reason.into(), None))?;
     }
-    if let Err(reason) = field.check(builder.rejects.union(builder.repairs), builder, text) {
+    if let Err(reason) = field.check(rejects.union(builder.repairs), builder, text) {
         return Err((reason, Some(field.candidate)));
     }
     Ok((guarded, field))
@@ -510,8 +512,8 @@ fn check_ordinary_limits(
             _ => None,
         };
         if preset
-            .or(builder.limits[unit as usize])
-            .is_some_and(|max| count > max)
+            .or(builder.limits[unit as usize].or(builder.default_limits[unit as usize]))
+            .is_some_and(|max| u64::try_from(count).unwrap() > max)
         {
             return Err(Refusal::Limits);
         }

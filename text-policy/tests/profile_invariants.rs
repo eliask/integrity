@@ -306,6 +306,11 @@ fn accepted_output_passes_unchanged_on_reapplication() {
                         Some(output),
                         "{profile:?}: {input:?}"
                     );
+                    assert!(
+                        again.repairs.is_empty(),
+                        "{profile:?}: {input:?} -> {output:?} repaired again: {:?}",
+                        again.repairs
+                    );
                     accepted += 1;
                 }
             }
