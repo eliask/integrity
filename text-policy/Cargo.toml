@@ -99,6 +99,10 @@ name = "locations_and_provenance"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
 [[test]]
+name = "multilingual_orthography"
+required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
 name = "policy_document"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 

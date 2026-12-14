@@ -1,0 +1,192 @@
+//! Multilingual orthographic coverage under unrestricted `prose@1` and `label@1`,
+//! plus explicit `latin@1` vs `Repertoire::unrestricted()` boundary checks.
+#![forbid(unsafe_code)]
+#![allow(clippy::panic, clippy::unwrap_used)]
+
+use text_policy::{
+    Budget, DecidingTarget, FieldId, IngressConfig, Limits, Outcome, PackId, Profile, Repertoire,
+};
+
+const BUDGET: Budget = Budget::for_max_input(4096);
+
+struct OrthographyCase {
+    name: &'static str,
+    input: &'static str,
+    expected_prose: &'static str,
+    expected_label: &'static str,
+}
+
+macro_rules! same {
+    ($name:literal, $text:literal) => {
+        OrthographyCase {
+            name: $name,
+            input: $text,
+            expected_prose: $text,
+            expected_label: $text,
+        }
+    };
+}
+
+const CASES: &[OrthographyCase] = &[
+    same!("yoruba_multi_scalar", "Ọjọ́ ìsinmi ẹ̀kọ́ m\u{0304} n\u{0304}"),
+    same!("navajo_nasal_tone", "Diné bizaad ą́ ę́ į́ ǫ́"),
+    same!("guarani_nasal_tilde", "Ñeʼẽ g\u{0303}uaig\u{0303}ui"),
+    same!(
+        "lithuanian_accented_i_ogonek",
+        "i\u{0307}\u{0301} į\u{0303}"
+    ),
+    same!("hawaiian_okina_kahako", "Hawaiʻi ʻōlelo"),
+    same!("uzbek_and_samoan", "Oʻzbek faʼa Sāmoa"),
+    same!("vietnamese_stacked_diacritics", "Tiếng Việt phở ẵm"),
+    same!("polish_orthography", "Zażółć gęślą jaźń"),
+    same!("czech_orthography", "Příliš žluťoučký kůň"),
+    same!("finnish_orthography", "Ääkköset yössä šakki"),
+    same!("turkish_dotted_dotless_i", "İstanbul ılık ığdır"),
+    same!("welsh_circumflex", "Tŷ ŵy Cymraeg"),
+    same!("igbo_underdots", "Igbo ị ọ ụ ṅ"),
+    same!("greek_monotonic_dialytika", "Ελληνικά αθήνα ΐ ΰ"),
+    same!(
+        "cyrillic_bulgarian_macedonian_ukrainian_serbian",
+        "Български ѝ македонски ѐ українська ї є ґ српски ђ љ њ"
+    ),
+    same!("arabic_script", "العربية سلام عليكم"),
+    same!("persian_zwnj", "می\u{200C}خواهم"),
+    same!("hebrew_niqqud", "עִבְרִית שָׁלוֹם"),
+    same!(
+        "devanagari_zwj_zwnj_conjuncts",
+        "हिन्दी क्\u{200D}ष क्\u{200C}ष"
+    ),
+    same!("tamil_script", "தமிழ் வணக்கம்"),
+    same!("bengali_script", "বাংলা নমস্কার"),
+    same!(
+        "thai_lao_khmer_myanmar_zwsp_and_vs",
+        "ภาษา\u{200B}ไทย กำ ກຳ ខ្មែរ \u{1000}\u{1031}\u{FE00}"
+    ),
+    OrthographyCase {
+        name: "japanese_kanji_leading_ideographic_spaces_ivd_sv_halfwidth",
+        input: "\u{3000}\u{3000}𠮷田 日本語 \u{3402}\u{E0100} 、\u{FE00} ｶﾞ",
+        expected_prose: "\u{3000}\u{3000}𠮷田 日本語 \u{3402}\u{E0100} 、\u{FE00} ｶﾞ",
+        expected_label: "𠮷田 日本語 \u{3402}\u{E0100} 、\u{FE00} ｶﾞ",
+    },
+    same!("korean_hangul", "한국어 가나다"),
+    same!(
+        "mongolian_free_variation_selector",
+        "ᠮᠣᠩᠭᠣᠯ \u{1820}\u{180B}"
+    ),
+    same!("georgian_script", "ქართული ენა"),
+    same!("armenian_script", "Հայերեն լեզու"),
+    same!("ethiopic_script", "አማርኛ ሰላም"),
+    same!("cherokee_script", "ᏣᎳᎩ ᎦᏬᏂᎯᏍᏗ"),
+    same!("canadian_aboriginal_syllabics", "ᐃᓄᒃᑎᑐᑦ ᓈᒻᒪᒃᑐᖅ"),
+    same!("ogham_feather_marks_and_space", "᚛ᚐ ᚁ᚜"),
+    same!(
+        "emoji_18_sequences",
+        "👩\u{200D}👩\u{200D}👧\u{200D}👦 1\u{FE0F}\u{20E3} 🏴\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} \u{203C}\u{FE0F} 👍🏻"
+    ),
+];
+
+#[test]
+fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
+    for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+        let profile = Profile::from_field(
+            field_id,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .unwrap();
+
+        for case in CASES {
+            let expected = if field_id == FieldId::PROSE_V1 {
+                case.expected_prose
+            } else {
+                case.expected_label
+            };
+            let eval1 = profile.evaluate(case.input, BUDGET);
+            let acc1 = match eval1.outcome() {
+                Outcome::Pass(acc) => acc,
+                other => panic!(
+                    "expected Pass for case `{}` under field `{}`, got {other:?}",
+                    case.name, field_id
+                ),
+            };
+            assert_eq!(
+                acc1.as_str(),
+                expected,
+                "unexpected output for case `{}` under field `{}`",
+                case.name,
+                field_id
+            );
+
+            let eval2 = profile.evaluate(acc1.as_str(), BUDGET);
+            let acc2 = match eval2.outcome() {
+                Outcome::Pass(acc) => acc,
+                other => panic!(
+                    "expected idempotent Pass on reentry for case `{}` under field `{}`, got {other:?}",
+                    case.name, field_id
+                ),
+            };
+            assert_eq!(
+                acc2.as_str(),
+                acc1.as_str(),
+                "idempotent output mismatch for case `{}` under field `{}`",
+                case.name,
+                field_id
+            );
+            assert!(
+                acc2.ledger().is_empty(),
+                "expected empty ledger on reentry for case `{}` under field `{}`, got {:?}",
+                case.name,
+                field_id,
+                acc2.ledger()
+            );
+        }
+    }
+}
+
+#[test]
+fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
+    for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+        let restricted = Profile::from_field(
+            field_id,
+            Repertoire::packs(PackId::LATIN_V1.into()),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .unwrap();
+        let unrestricted = Profile::from_field(
+            field_id,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .unwrap();
+
+        for (label, sample) in [
+            ("yoruba_e_dot_acute", "ẹ́"),
+            ("guarani_g_tilde", "g\u{0303}"),
+        ] {
+            let restricted_eval = restricted.evaluate(sample, BUDGET);
+            match restricted_eval.outcome() {
+                Outcome::Refuse(refused) => {
+                    assert_eq!(
+                        refused.deciding_refusal().target(),
+                        &DecidingTarget::Repertoire,
+                        "expected Repertoire deciding refusal for `{label}` under `{field_id}`"
+                    );
+                }
+                other => panic!(
+                    "expected Refusal under latin@1 for `{label}` (`{field_id}`), got {other:?}"
+                ),
+            }
+
+            let unrestricted_eval = unrestricted.evaluate(sample, BUDGET);
+            match unrestricted_eval.outcome() {
+                Outcome::Pass(acc) => assert_eq!(acc.as_str(), sample),
+                other => panic!(
+                    "expected Pass under unrestricted for `{label}` (`{field_id}`), got {other:?}"
+                ),
+            }
+        }
+    }
+}

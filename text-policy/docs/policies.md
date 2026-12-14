@@ -48,6 +48,8 @@ Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::
 
 `repertoire@1` rejects text outside the union of the selected packs. A pack ID fixes the set of characters and spellings the pack admits. Any change to that set, including one caused by a Unicode upgrade, gets a new ID. Use `PolicyBuilder::new().allow(PackId::LATIN_V1)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. `profile.repertoire()` reports the selected repertoire (`PackSet` or unrestricted). The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
 
+`latin@1` uses the precomposed-canonical spelling model; callers needing multi-scalar Latin orthographies (such as Yoruba, Navajo, Guarani, or Lithuanian) should select `Repertoire::unrestricted()`.
+
 `PackSet::EUROPEAN_LIMITED` selects Latin, Greek and Cyrillic. `PackSet::MULTILINGUAL_LIMITED` also selects CJK. Use either with `Profile::field` to apply the mixed-script word rule alongside the repertoire.
 
 | Shared by every pack | Reason |
