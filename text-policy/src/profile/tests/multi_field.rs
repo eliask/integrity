@@ -2000,6 +2000,8 @@ fn run_refusals_decide_before_the_rest_of_the_run_is_read() {
             &Default::default(),
             &mut findings,
             true,
+            DecidingStage::Output,
+            0,
             &mut work,
         );
         assert!(matches!(result, Err(Error::Exhausted(Resource::Work))));

@@ -7,6 +7,7 @@ use std::ops::Range;
 mod canonical;
 mod checks;
 mod emoji;
+mod evaluation;
 mod generated_properties;
 mod ids;
 mod ingress;
@@ -22,6 +23,7 @@ pub use canonical::{
     canonical_policy_digest_hex, cmp_utf16, edition_manifest_digest, edition_manifest_digest_hex,
     hex_digest, sha256, sha256_hex, write_jcs_string,
 };
+pub use evaluation::*;
 pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
@@ -278,6 +280,14 @@ impl Class {
 pub struct Classes(u16);
 
 impl Classes {
+    /// Empty class mask.
+    pub const EMPTY: Self = Self(0);
+
+    /// Whether no inspection classes apply.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
     /// Find all inspection classes that apply to a scalar.
     pub fn of(scalar: char) -> Self {
         let mask = scalar_classes(scalar);
@@ -448,7 +458,7 @@ pub struct Scan {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub struct Report<'a> {
+pub struct InspectReport<'a> {
     pub input: &'a [u8],
     pub scan: Scan,
     pub unicode_version: &'static str,
@@ -456,7 +466,7 @@ pub struct Report<'a> {
     work_remaining: usize,
 }
 
-impl Report<'_> {
+impl InspectReport<'_> {
     /// Byte range of the first malformed UTF-8 sequence, independent of the findings cap.
     pub fn malformed_source(&self) -> Option<&Range<usize>> {
         self.malformed_source.as_ref()
@@ -499,7 +509,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// Inspect input without changing its bytes or applying a destination rule.
-pub fn inspect(input: &[u8], budget: Budget) -> Result<Report<'_>, Error> {
+pub fn inspect(input: &[u8], budget: Budget) -> Result<InspectReport<'_>, Error> {
     let mut work = Work::new(budget.work);
     let mut findings = scan::Findings::new(budget.findings, false);
     let mut meter = profile::Meter::default();
@@ -512,7 +522,7 @@ pub fn inspect(input: &[u8], budget: Budget) -> Result<Report<'_>, Error> {
         None,
     )?;
     findings.finish(&mut scan);
-    Ok(Report {
+    Ok(InspectReport {
         input,
         scan,
         unicode_version: UNICODE_VERSION,
@@ -553,13 +563,17 @@ pub fn escape(input: &[u8]) -> impl fmt::Display + '_ {
     Escaped(input)
 }
 
-struct Work {
-    remaining: usize,
-    decision: Option<Verdict>,
-    refusal_source: Option<Range<usize>>,
+pub(crate) struct Work {
+    pub(crate) remaining: usize,
+    pub(crate) decision: Option<Verdict>,
+    pub(crate) refusal_source: Option<Range<usize>>,
     refusal_source_is_raw: bool,
-    repair_conflict_sources: Vec<Range<usize>>,
-    exceeded: Option<(Length, usize)>,
+    pub(crate) repair_conflict_sources: Vec<Range<usize>>,
+    pub(crate) exceeded: Option<(Length, usize)>,
+    pub(crate) deciding_stage: Option<profile::DecidingStage>,
+    pub(crate) deciding_pass_index: Option<usize>,
+    pub(crate) deciding_pass_span: Option<Range<usize>>,
+    pub(crate) partial_limit_actual: Option<usize>,
     #[cfg(debug_assertions)]
     initial: usize,
     #[cfg(debug_assertions)]
@@ -573,7 +587,7 @@ struct Work {
 }
 
 impl Work {
-    fn new(work: usize) -> Self {
+    pub(crate) fn new(work: usize) -> Self {
         Self {
             remaining: work,
             decision: None,
@@ -581,6 +595,10 @@ impl Work {
             refusal_source_is_raw: false,
             repair_conflict_sources: Vec::new(),
             exceeded: None,
+            deciding_stage: None,
+            deciding_pass_index: None,
+            deciding_pass_span: None,
+            partial_limit_actual: None,
             #[cfg(debug_assertions)]
             initial: work,
             #[cfg(debug_assertions)]
@@ -740,7 +758,7 @@ fn exhausted_work_leaves_the_next_scalar_unread() {
     assert_eq!(chars.as_str(), "é");
 }
 
-fn require(actual: usize, limit: usize, kind: Resource) -> Result<(), Error> {
+pub(crate) fn require(actual: usize, limit: usize, kind: Resource) -> Result<(), Error> {
     if actual > limit {
         Err(Error::Exhausted(kind))
     } else {
@@ -748,7 +766,7 @@ fn require(actual: usize, limit: usize, kind: Resource) -> Result<(), Error> {
     }
 }
 
-fn push<T>(values: &mut Vec<T>, value: T) -> Result<(), Error> {
+pub(crate) fn push<T>(values: &mut Vec<T>, value: T) -> Result<(), Error> {
     values.try_reserve(1).map_err(|_| Error::Internal)?;
     values.push(value);
     Ok(())

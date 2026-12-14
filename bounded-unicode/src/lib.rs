@@ -459,6 +459,7 @@ pub fn letter_scripts(scalar: char) -> Option<ScriptSet> {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JoiningType {
     #[default]
     NonJoining,

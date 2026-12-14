@@ -15,14 +15,14 @@ use crate::{
 };
 
 mod destinations;
-mod repertoire;
+pub(crate) mod repertoire;
 mod rewrite;
 mod x;
 
 use destinations::{Definition, Destination};
 pub use repertoire::{Pack, PackId, PackSet, Repertoire};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum Unit {
     Bytes,
@@ -233,7 +233,7 @@ pub enum FacetIssue {
     Overlap,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum RepairConflictCause {
     StillMatches,
@@ -491,10 +491,16 @@ pub struct ProfileResult<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Boundary {
+pub(crate) enum Boundary {
     Fits,
     NoFit,
     Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DecidingStage {
+    Candidate,
+    Output,
 }
 
 impl<'a> ProfileResult<'a> {
@@ -549,7 +555,7 @@ impl<'a> ProfileResult<'a> {
         self.boundary_status(limit) == Boundary::Unavailable
     }
 
-    fn boundary_status(&self, limit: &LimitExceeded) -> Boundary {
+    pub(crate) fn boundary_status(&self, limit: &LimitExceeded) -> Boundary {
         let index = self
             .exceeded_limits
             .iter()
@@ -765,7 +771,7 @@ impl Rules {
         false
     }
 
-    const fn set(&mut self, rule: Rule) {
+    pub(crate) const fn set(&mut self, rule: Rule) {
         let index = Self::slot(rule);
         let mut cursor: &mut [bool] = &mut self.0;
         let mut at = 0usize;
@@ -814,7 +820,7 @@ impl Rules {
         true
     }
 
-    fn iter(self) -> impl Iterator<Item = Rule> {
+    pub(crate) fn iter(self) -> impl Iterator<Item = Rule> {
         Rule::ALL.into_iter().filter(move |&rule| self.has(rule))
     }
 }
@@ -1283,14 +1289,14 @@ impl ProfileBuilder {
 /// A reusable set of publication rules with an optional field or destination ID.
 #[derive(Clone, Debug)]
 pub struct Profile {
-    edition: Edition,
-    ingress: IngressConfig,
-    rejects: Rules,
-    repairs: Rules,
-    repertoire: Repertoire,
+    pub(crate) edition: Edition,
+    pub(crate) ingress: IngressConfig,
+    pub(crate) rejects: Rules,
+    pub(crate) repairs: Rules,
+    pub(crate) repertoire: Repertoire,
     limits: Limits,
     preset: Option<&'static Definition>,
-    field: Option<FieldId>,
+    pub(crate) field: Option<FieldId>,
     builder: ProfileBuilder,
     resolved: Option<ResolvedPolicy>,
     policy_digest: Option<[u8; 32]>,
@@ -1735,7 +1741,11 @@ impl Profile {
         )
     }
 
-    fn run_inner<'a>(
+    pub(crate) fn is_core_policy(&self) -> bool {
+        self.preset.is_none() && !self.repairs.has(Rule::Emoji)
+    }
+
+    pub(crate) fn run_inner<'a>(
         &self,
         input: ProfileInput<'a>,
         output: &mut String,
@@ -1860,7 +1870,7 @@ impl Profile {
         let evaluated = match result.scan.completeness {
             Completeness::Incomplete(limit) => Err(Error::Exhausted(limit)),
             Completeness::Complete => match &mut draft {
-                Some(draft) => self.evaluate(
+                Some(draft) => self.evaluate_draft(
                     draft,
                     input,
                     output,
@@ -2029,7 +2039,7 @@ impl Profile {
         Ok((result, candidate))
     }
 
-    fn evaluate<'a>(
+    fn evaluate_draft<'a>(
         &self,
         draft: &mut Draft<'a>,
         input: ProfileInput<'a>,
@@ -2253,6 +2263,9 @@ impl Profile {
         let mut candidate = original;
         for (index, rule) in REPAIR_ORDER.into_iter().enumerate() {
             if rule == Rule::NonNfc {
+                let pass_idx = provenance
+                    .as_deref()
+                    .map_or(0, |c| c.edit_map.passes().len());
                 let matched = check_candidate(
                     self.rejects,
                     self.repairs,
@@ -2261,6 +2274,8 @@ impl Profile {
                     &maps,
                     findings,
                     true,
+                    DecidingStage::Candidate,
+                    pass_idx,
                     work,
                 )?;
                 if matched {
@@ -2312,6 +2327,9 @@ impl Profile {
         {
             selected.set(rule);
         }
+        let output_pass_idx = provenance
+            .as_deref()
+            .map_or(0, |c| c.edit_map.passes().len());
         check_candidate(
             selected,
             self.repairs,
@@ -2320,6 +2338,8 @@ impl Profile {
             &maps,
             findings,
             false,
+            DecidingStage::Output,
+            output_pass_idx,
             work,
         )?;
         let body = finish_repair(original, output, &maps, &mut temporary);
@@ -2354,10 +2374,10 @@ pub enum ProvenanceOutcome<'a> {
     Incomplete(Resource),
 }
 
-struct ProvenanceCollector {
-    edit_map: EditMap,
-    coalesced_replacements: Vec<Vec<String>>,
-    ledger: Option<RepairLedger>,
+pub(crate) struct ProvenanceCollector {
+    pub(crate) edit_map: EditMap,
+    pub(crate) coalesced_replacements: Vec<Vec<String>>,
+    pub(crate) ledger: Option<RepairLedger>,
 }
 
 fn record_pass_provenance(
@@ -2384,7 +2404,7 @@ fn record_pass_provenance(
     push(&mut collector.coalesced_replacements, replacements)
 }
 
-fn build_repair_ledger(
+pub(crate) fn build_repair_ledger(
     collector: &ProvenanceCollector,
     work: &mut Work,
 ) -> Result<RepairLedger, Error> {
@@ -2428,7 +2448,7 @@ fn build_repair_ledger(
     Ok(RepairLedger::from_records(records))
 }
 
-fn take_candidate_owned<'a>(
+pub(crate) fn take_candidate_owned<'a>(
     candidate: Candidate<'_>,
     buffer: &mut String,
     borrowed_source: Option<&'a str>,
@@ -2462,6 +2482,7 @@ fn finish_repair<'a>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_candidate(
     selected: Rules,
     repairs: Rules,
@@ -2470,6 +2491,8 @@ fn check_candidate(
     maps: &RepairMaps,
     findings: &mut scan::Findings,
     observe: bool,
+    stage: DecidingStage,
+    pass_index: usize,
     work: &mut Work,
 ) -> Result<bool, Error> {
     // Each matcher can continue collecting findings once its first match decides.
@@ -2490,12 +2513,17 @@ fn check_candidate(
                     } else {
                         Refusal::Rule { rule, text, kind }
                     });
+                    if deciding {
+                        work.deciding_stage = Some(stage);
+                        work.deciding_pass_index = Some(pass_index);
+                    }
                 }
                 matched |= selected.is_some();
                 if let Some(span) = span.filter(|_| observe || selected.is_some()) {
-                    let source = rewrite::original_span(span, maps, work)?;
+                    let source = rewrite::original_span(span.clone(), maps, work)?;
                     if deciding {
                         deciding = false;
+                        work.deciding_pass_span = Some(span);
                         if conflict {
                             push(&mut work.repair_conflict_sources, source.clone())?;
                         } else {
@@ -2773,14 +2801,14 @@ impl<'a> Draft<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum Candidate<'a> {
+pub(crate) enum Candidate<'a> {
     None,
     Unchanged(&'a str),
     Changed,
 }
 
 impl<'a> Candidate<'a> {
-    fn take_side(self, scratch: &mut String) -> Option<Cow<'a, str>> {
+    pub(crate) fn take_side(self, scratch: &mut String) -> Option<Cow<'a, str>> {
         match self {
             Self::None => None,
             Self::Unchanged(text) => Some(Cow::Borrowed(text)),
@@ -2788,7 +2816,7 @@ impl<'a> Candidate<'a> {
         }
     }
 
-    fn text<'b>(&self, output: &'b str) -> Option<&'b str>
+    pub(crate) fn text<'b>(&self, output: &'b str) -> Option<&'b str>
     where
         'a: 'b,
     {
@@ -2818,7 +2846,7 @@ impl Default for Meter {
 
 #[allow(clippy::indexing_slicing)] // Unit selects fixed array slots.
 impl Meter {
-    fn for_edition(edition: Edition) -> Self {
+    pub(crate) fn for_edition(edition: Edition) -> Self {
         Self::new(Limits::empty(), edition)
     }
 
@@ -2913,6 +2941,9 @@ impl Meter {
 
     fn decide_byte_limit(&self, work: &mut Work, bytes: usize) {
         if let Some(max) = self.byte_limit(bytes) {
+            if work.decision.is_none() {
+                work.partial_limit_actual = Some(bytes);
+            }
             work.exceed(Length::Unit(Unit::Bytes), max);
         }
     }
@@ -2949,6 +2980,9 @@ impl Meter {
             let actual_u64 = u64::try_from(actual).unwrap_or(u64::MAX);
             if actual_u64 > max {
                 if let Ok(max_usize) = usize::try_from(max) {
+                    if work.decision.is_none() {
+                        work.partial_limit_actual = Some(actual);
+                    }
                     work.exceed(Length::Unit(unit), max_usize);
                 }
                 break;
@@ -3457,6 +3491,8 @@ mod tests {
                 &Default::default(),
                 &mut findings,
                 false,
+                DecidingStage::Output,
+                0,
                 &mut work
             )
             .unwrap()

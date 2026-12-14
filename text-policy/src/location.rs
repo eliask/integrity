@@ -1054,7 +1054,7 @@ impl EditMap {
             .unwrap_or(Attribution::Unavailable)
     }
 
-    fn try_attribute_pass_range<A: Accounting>(
+    pub(crate) fn try_attribute_pass_range<A: Accounting>(
         &self,
         pass_index: usize,
         start: Offset,

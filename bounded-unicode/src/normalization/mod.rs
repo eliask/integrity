@@ -12,6 +12,7 @@ pub use tables::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum NormalizationError {
     Invariant,
     Allocation,

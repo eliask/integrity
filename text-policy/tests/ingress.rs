@@ -161,9 +161,10 @@ fn decodes_all_five_variants_cleanly() {
         DEC,
         full_budget(),
     ));
-    assert!(matches!(d_str.text, Cow::Borrowed(_)));
-    assert_eq!(d_str.text.as_ptr(), s.as_ptr());
-    assert_eq!(d_str.consumed_signature, None);
+    let (d_str_text, _, d_str_sig) = d_str.into_parts();
+    assert!(matches!(d_str_text, Cow::Borrowed(_)));
+    assert_eq!(d_str_text.as_ptr(), s.as_ptr());
+    assert_eq!(d_str_sig, None);
 
     // 2. Utf8Bytes (zero-copy borrowed)
     let raw = b"abc";
@@ -174,9 +175,10 @@ fn decodes_all_five_variants_cleanly() {
         DEC,
         full_budget(),
     ));
-    assert!(matches!(d_u8.text, Cow::Borrowed(_)));
-    assert_eq!(d_u8.text.as_ptr(), raw.as_ptr());
-    assert_eq!(d_u8.consumed_signature, None);
+    let (d_u8_text, _, d_u8_sig) = d_u8.into_parts();
+    assert!(matches!(d_u8_text, Cow::Borrowed(_)));
+    assert_eq!(d_u8_text.as_ptr(), raw.as_ptr());
+    assert_eq!(d_u8_sig, None);
 
     // 3. Utf16LeBytes
     let le = [0xFF, 0xFE, b'a', 0x00, b'b', 0x00, b'c', 0x00];
@@ -336,13 +338,10 @@ fn core1_nfd_attribution_and_nfc_edit_map_composition() {
         DEC,
         full_budget(),
     ));
-    let mut map_utf8 = EditMap::with_ingress(utf8_decoded.map, out_info()).unwrap();
-    let (nfc_pass, nfc_out) = EditPass::from_replacements(
-        RuleId::NON_NFC_V1,
-        &utf8_decoded.text,
-        &[(0..3, "\u{00E9}")],
-    )
-    .unwrap();
+    let (utf8_text, utf8_map, _) = utf8_decoded.into_parts();
+    let mut map_utf8 = EditMap::with_ingress(utf8_map, out_info()).unwrap();
+    let (nfc_pass, nfc_out) =
+        EditPass::from_replacements(RuleId::NON_NFC_V1, &utf8_text, &[(0..3, "\u{00E9}")]).unwrap();
     assert_eq!(nfc_out, "\u{00E9}");
     assert!(map_utf8.push_pass(nfc_pass.clone()));
     assert_eq!(
@@ -363,8 +362,12 @@ fn core1_nfd_attribution_and_nfc_edit_map_composition() {
         DEC,
         full_budget(),
     ));
-    assert_eq!(utf8_bom_decoded.consumed_signature, Some(span(ORIG, 0, 3)));
-    let mut map_utf8_bom = EditMap::with_ingress(utf8_bom_decoded.map, out_info()).unwrap();
+    assert_eq!(
+        utf8_bom_decoded.consumed_signature(),
+        Some(span(ORIG, 0, 3))
+    );
+    let (_, utf8_bom_map, _) = utf8_bom_decoded.into_parts();
+    let mut map_utf8_bom = EditMap::with_ingress(utf8_bom_map, out_info()).unwrap();
     assert!(map_utf8_bom.push_pass(nfc_pass.clone()));
     assert_eq!(
         map_utf8_bom.attribute_decoded_range(0, 3),
@@ -396,7 +399,8 @@ fn core1_nfd_attribution_and_nfc_edit_map_composition() {
         DEC,
         full_budget(),
     ));
-    let mut map_native = EditMap::with_ingress(native_decoded.map, out_info()).unwrap();
+    let (_, native_map, _) = native_decoded.into_parts();
+    let mut map_native = EditMap::with_ingress(native_map, out_info()).unwrap();
     assert!(map_native.push_pass(nfc_pass.clone()));
     assert_eq!(
         map_native.attribute_decoded_range(0, 3),
@@ -416,8 +420,9 @@ fn core1_nfd_attribution_and_nfc_edit_map_composition() {
         DEC,
         full_budget(),
     ));
-    assert_eq!(le_decoded.consumed_signature, Some(span(ORIG, 0, 2)));
-    let mut map_le = EditMap::with_ingress(le_decoded.map, out_info()).unwrap();
+    assert_eq!(le_decoded.consumed_signature(), Some(span(ORIG, 0, 2)));
+    let (_, le_map, _) = le_decoded.into_parts();
+    let mut map_le = EditMap::with_ingress(le_map, out_info()).unwrap();
     assert!(map_le.push_pass(nfc_pass));
     assert_eq!(
         map_le.attribute_decoded_range(0, 3),
@@ -553,7 +558,8 @@ fn supplementary_scalar_utf16_utf8_backward_and_forward_projection() {
         full_budget(),
     ));
     assert_eq!(d_le.text(), "a\u{1F600}b");
-    let map_le = EditMap::with_ingress(d_le.map, out_info()).unwrap();
+    let (_, le_map, _) = d_le.into_parts();
+    let map_le = EditMap::with_ingress(le_map, out_info()).unwrap();
 
     // Backward attribution from decoded coordinates.
     assert_eq!(
@@ -598,7 +604,8 @@ fn supplementary_scalar_utf16_utf8_backward_and_forward_projection() {
         DEC,
         full_budget(),
     ));
-    let map_units = EditMap::with_ingress(d_units.map, out_info()).unwrap();
+    let (_, units_map, _) = d_units.into_parts();
+    let map_units = EditMap::with_ingress(units_map, out_info()).unwrap();
     assert_eq!(
         map_units.attribute_decoded_range(1, 5),
         Attribution::Exact(span(ORIG, 1, 3))

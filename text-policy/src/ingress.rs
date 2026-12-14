@@ -176,9 +176,9 @@ impl std::error::Error for EncodingFailure {}
 /// Validated, signature-normalized UTF-8 text and its ingress provenance map.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecodedIngress<'a> {
-    pub text: Cow<'a, str>,
-    pub map: IngressMap,
-    pub consumed_signature: Option<Span>,
+    text: Cow<'a, str>,
+    map: IngressMap,
+    consumed_signature: Option<Span>,
 }
 
 impl<'a> DecodedIngress<'a> {

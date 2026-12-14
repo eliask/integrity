@@ -393,7 +393,7 @@ fn cjk_on_right(
             && admitted_hangul_pair(scalar, work.next_char_index(&mut chars.clone())?)?.is_some()))
 }
 
-pub(super) fn matches(
+pub(crate) fn matches(
     packs: &PackSet,
     text: &str,
     work: &mut Work,
