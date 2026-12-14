@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use bounded_unicode::Accounting;
+use bounded_unicode::Meter;
 use text_policy::{
     Affinity, Anchor, Attribution, EditBlock, EditMap, EditPass, IngressMap, Offset, OffsetUnit,
     ProjectedSpan, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, SpanSet,
@@ -14,7 +14,6 @@ use text_policy::{
 struct BudgetAccounting {
     remaining: usize,
     charged: usize,
-    reads: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -25,48 +24,18 @@ impl BudgetAccounting {
         Self {
             remaining: limit,
             charged: 0,
-            reads: 0,
         }
     }
 }
 
-impl Accounting for BudgetAccounting {
+impl Meter for BudgetAccounting {
     type Error = BudgetExhausted;
 
-    fn charge(&mut self, steps: usize) -> Result<(), Self::Error> {
+    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
+        let steps = usize::try_from(units).map_err(|_| BudgetExhausted)?;
         self.remaining = self.remaining.checked_sub(steps).ok_or(BudgetExhausted)?;
         self.charged += steps;
         Ok(())
-    }
-
-    fn record_reads(&mut self, units: usize) {
-        self.reads += units;
-    }
-
-    fn next_char_index(
-        &mut self,
-        chars: &mut std::str::CharIndices<'_>,
-    ) -> Result<Option<(usize, char)>, Self::Error> {
-        if chars.as_str().is_empty() {
-            return Ok(None);
-        }
-        self.charge(1)?;
-        let next = chars.next();
-        self.record_reads(next.map_or(0, |(_, c)| c.len_utf8()));
-        Ok(next)
-    }
-
-    fn next_entry<'a, T>(
-        &mut self,
-        entries: &mut std::slice::Iter<'a, T>,
-    ) -> Result<Option<&'a T>, Self::Error> {
-        if entries.as_slice().is_empty() {
-            return Ok(None);
-        }
-        self.charge(1)?;
-        let next = entries.next();
-        self.record_reads(usize::from(next.is_some()));
-        Ok(next)
     }
 }
 

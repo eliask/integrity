@@ -6,48 +6,54 @@ use icu_properties::props::{
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 
-use bounded_unicode::{
-    CLASS_BIDI_CONTROL, CLASS_CANCEL_TAG, CLASS_CC, CLASS_CF, CLASS_CN, CLASS_CO,
-    CLASS_DEFAULT_IGNORABLE_CODE_POINT, CLASS_JOIN_CONTROL, CLASS_LANGUAGE_TAG,
-    CLASS_NONCHARACTER_CODE_POINT, CLASS_TAG_PAYLOAD, CLASS_VARIATION_SELECTOR, CLASS_WHITE_SPACE,
-    scalar_classes,
-};
+use bounded_unicode::{Edition, ScalarClasses};
 
 fn main() {
     let categories = CodePointMapData::<GeneralCategory>::new();
     let noncharacter = CodePointSetData::new::<NoncharacterCodePoint>();
     let binaries = [
-        (CLASS_BIDI_CONTROL, CodePointSetData::new::<BidiControl>()),
         (
-            CLASS_DEFAULT_IGNORABLE_CODE_POINT,
+            ScalarClasses::BIDI_CONTROL,
+            CodePointSetData::new::<BidiControl>(),
+        ),
+        (
+            ScalarClasses::DEFAULT_IGNORABLE,
             CodePointSetData::new::<DefaultIgnorableCodePoint>(),
         ),
-        (CLASS_JOIN_CONTROL, CodePointSetData::new::<JoinControl>()),
-        (CLASS_NONCHARACTER_CODE_POINT, noncharacter.clone()),
         (
-            CLASS_VARIATION_SELECTOR,
+            ScalarClasses::JOIN_CONTROL,
+            CodePointSetData::new::<JoinControl>(),
+        ),
+        (ScalarClasses::NONCHARACTER, noncharacter.clone()),
+        (
+            ScalarClasses::VARIATION_SELECTOR,
             CodePointSetData::new::<VariationSelector>(),
         ),
-        (CLASS_WHITE_SPACE, CodePointSetData::new::<WhiteSpace>()),
+        (
+            ScalarClasses::WHITE_SPACE,
+            CodePointSetData::new::<WhiteSpace>(),
+        ),
     ];
+    let tags = ScalarClasses::TAG_PAYLOAD
+        .union(ScalarClasses::LANGUAGE_TAG)
+        .union(ScalarClasses::CANCEL_TAG);
     let mut count = 0;
     for scalar in '\0'..=char::MAX {
         let cp = u32::from(scalar);
-        let actual = scalar_classes(scalar);
+        let actual = Edition::U18_0_2026.scalar_classes(scalar);
         let mut expected = match categories.get(scalar) {
-            GeneralCategory::Control => CLASS_CC,
-            GeneralCategory::Format => CLASS_CF,
-            GeneralCategory::PrivateUse => CLASS_CO,
-            GeneralCategory::Unassigned => CLASS_CN,
-            _ => 0,
+            GeneralCategory::Control => ScalarClasses::CC,
+            GeneralCategory::Format => ScalarClasses::CF,
+            GeneralCategory::PrivateUse => ScalarClasses::CO,
+            GeneralCategory::Unassigned => ScalarClasses::CN,
+            _ => ScalarClasses::EMPTY,
         };
         for (flag, set) in &binaries {
             if set.contains(scalar) {
-                expected |= flag;
+                expected = expected.union(*flag);
             }
         }
-        let tags = CLASS_TAG_PAYLOAD | CLASS_LANGUAGE_TAG | CLASS_CANCEL_TAG;
-        assert_eq!(actual & !tags, expected, "U+{cp:04X}");
+        assert_eq!(actual.difference(tags), expected, "U+{cp:04X}");
         count += 1;
     }
     println!(

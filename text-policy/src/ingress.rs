@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use bounded_unicode::Accounting;
+use bounded_unicode::Meter;
 
 use crate::location::{IngressMap, IngressMapBuildError, IngressMapBuilder};
 use crate::{
@@ -233,17 +233,17 @@ pub fn decode_ingress<'a>(
 }
 
 /// Decode `input` strictly under `config` using explicit `input_limit`, `output_limit`, and
-/// caller-supplied [`Accounting`] work meter.
+/// caller-supplied [`Meter`] work meter.
 ///
 /// `original_id` and `decoded_id` must be distinct [`SourceId`]s.
-pub fn decode_ingress_with_accounting<'a, A: Accounting>(
+pub fn decode_ingress_with_accounting<'a, M: Meter + ?Sized>(
     input: Input<'a>,
     config: IngressConfig,
     original_id: SourceId,
     decoded_id: SourceId,
     input_limit: usize,
     output_limit: usize,
-    accounting: &mut A,
+    accounting: &mut M,
 ) -> IngressDecode<'a> {
     match config.mode {
         IngressMode::Strict => {}
@@ -301,12 +301,12 @@ pub fn decode_ingress_with_accounting<'a, A: Accounting>(
     }
 }
 
-fn decode_str<'a, A: Accounting>(
+fn decode_str<'a, M: Meter + ?Sized>(
     text: &'a str,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
     input_limit: usize,
-    accounting: &mut A,
+    accounting: &mut M,
 ) -> IngressDecode<'a> {
     if text.len() > input_limit {
         return IngressDecode::Incomplete(Resource::InputBytes);
@@ -327,13 +327,13 @@ fn decode_str<'a, A: Accounting>(
     })
 }
 
-fn decode_utf8_bytes<'a, A: Accounting>(
+fn decode_utf8_bytes<'a, M: Meter + ?Sized>(
     bytes: &'a [u8],
     bom: BomMode,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
     input_limit: usize,
-    accounting: &mut A,
+    accounting: &mut M,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
@@ -347,7 +347,6 @@ fn decode_utf8_bytes<'a, A: Accounting>(
         if accounting.charge(1).is_err() {
             return IngressDecode::Incomplete(Resource::Work);
         }
-        accounting.record_reads(1);
 
         let (expected_cont, second_range) = match b0 {
             0x00..=0x7F => {
@@ -377,7 +376,6 @@ fn decode_utf8_bytes<'a, A: Accounting>(
             if accounting.charge(1).is_err() {
                 return IngressDecode::Incomplete(Resource::Work);
             }
-            accounting.record_reads(1);
 
             let valid = if k == 1 {
                 second_range.contains(&bk)
@@ -450,7 +448,7 @@ impl Utf16Endian {
     }
 }
 
-fn decode_utf16_bytes<'a, A: Accounting>(
+fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
     bytes: &'a [u8],
     endian: Utf16Endian,
     bom: BomMode,
@@ -458,7 +456,7 @@ fn decode_utf16_bytes<'a, A: Accounting>(
     dec_info: SourceInfo,
     input_limit: usize,
     output_limit: usize,
-    accounting: &mut A,
+    accounting: &mut M,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
@@ -478,7 +476,6 @@ fn decode_utf16_bytes<'a, A: Accounting>(
             if accounting.charge(1).is_err() {
                 return IngressDecode::Incomplete(Resource::Work);
             }
-            accounting.record_reads(1);
             return utf16_failure(
                 original_id,
                 pos,
@@ -496,7 +493,6 @@ fn decode_utf16_bytes<'a, A: Accounting>(
         if accounting.charge(1).is_err() {
             return IngressDecode::Incomplete(Resource::Work);
         }
-        accounting.record_reads(2);
 
         let unit = endian.decode_unit([b0, b1]);
         if pos == 0 && bom == BomMode::StripEncodedSignature && unit == 0xFEFF {
@@ -544,7 +540,6 @@ fn decode_utf16_bytes<'a, A: Accounting>(
                 if accounting.charge(1).is_err() {
                     return IngressDecode::Incomplete(Resource::Work);
                 }
-                accounting.record_reads(1);
                 return utf16_failure(
                     original_id,
                     pos,
@@ -561,7 +556,6 @@ fn decode_utf16_bytes<'a, A: Accounting>(
             if accounting.charge(1).is_err() {
                 return IngressDecode::Incomplete(Resource::Work);
             }
-            accounting.record_reads(2);
 
             let lo = endian.decode_unit([lo_b0, lo_b1]);
             let Some(ch) = decode_surrogate_pair(unit, lo) else {
@@ -602,13 +596,13 @@ fn decode_utf16_bytes<'a, A: Accounting>(
     )
 }
 
-fn decode_utf16_units<'a, A: Accounting>(
+fn decode_utf16_units<'a, M: Meter + ?Sized>(
     units: &'a [u16],
     orig_info: SourceInfo,
     dec_info: SourceInfo,
     input_limit: usize,
     output_limit: usize,
-    accounting: &mut A,
+    accounting: &mut M,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
@@ -627,7 +621,6 @@ fn decode_utf16_units<'a, A: Accounting>(
         if accounting.charge(1).is_err() {
             return IngressDecode::Incomplete(Resource::Work);
         }
-        accounting.record_reads(2);
 
         if (0xDC00..=0xDFFF).contains(&unit) {
             return utf16_failure(
@@ -658,7 +651,6 @@ fn decode_utf16_units<'a, A: Accounting>(
             if accounting.charge(1).is_err() {
                 return IngressDecode::Incomplete(Resource::Work);
             }
-            accounting.record_reads(2);
 
             let Some(ch) = decode_surrogate_pair(unit, lo) else {
                 return utf16_failure(

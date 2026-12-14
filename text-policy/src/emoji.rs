@@ -1,10 +1,9 @@
 use std::ops::Range;
 
-use bounded_unicode::emoji::{
-    SequenceFacts, continuation_facts, edge, facts, text_presentation_base,
-};
+use bounded_unicode::Edition;
+use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 
-use crate::{Error, Work, grapheme};
+use crate::{Error, Work};
 
 const SINGLE: SequenceFacts = SequenceFacts::RGI
     .union(SequenceFacts::VALID_FLAG_TAG)
@@ -13,27 +12,31 @@ const MULTI: SequenceFacts = SINGLE
     .union(SequenceFacts::MINIMALLY_QUALIFIED)
     .union(SequenceFacts::UNQUALIFIED);
 
-fn advance(node: usize, scalar: char) -> Option<(usize, bool)> {
-    let next = edge(node, scalar)?;
-    let accepted = facts(next).intersects(if node == 0 { SINGLE } else { MULTI });
+fn advance(cursor: EmojiCursor, is_root: bool, scalar: char) -> Option<(EmojiCursor, bool)> {
+    let next = cursor.step(scalar)?;
+    let accepted = next
+        .facts()
+        .intersects(if is_root { SINGLE } else { MULTI });
     // Stop reading at prefixes that cannot reach a spelling accepted by emoji@1.
-    (accepted || continuation_facts(next).intersects(MULTI)).then_some((next, accepted))
+    (accepted || next.continuation_facts().intersects(MULTI)).then_some((next, accepted))
 }
 
-fn element(text: &str, work: &mut Work) -> Result<bool, Error> {
-    let mut node = 0;
+fn element(edition: Edition, text: &str, work: &mut Work) -> Result<bool, Error> {
+    let mut cursor = edition.emoji_cursor();
+    let mut is_root = true;
     let mut accepted = false;
     let mut chars = text.char_indices();
     while let Some((_, c)) = work.next_char_index(&mut chars)? {
-        let Some(next) = advance(node, c) else {
+        let Some(next) = advance(cursor, is_root, c) else {
             return Ok(false);
         };
-        (node, accepted) = next;
+        (cursor, accepted) = next;
+        is_root = false;
     }
     Ok(accepted)
 }
 
-fn joined(cluster: &str, work: &mut Work) -> Result<bool, Error> {
+fn joined(edition: Edition, cluster: &str, work: &mut Work) -> Result<bool, Error> {
     let mut rest = cluster;
     let mut linked = false;
     loop {
@@ -49,7 +52,7 @@ fn joined(cluster: &str, work: &mut Work) -> Result<bool, Error> {
         if !linked && end == rest.len() {
             return Ok(false);
         }
-        if !element(rest.get(..end).ok_or(Error::Internal)?, work)? {
+        if !element(edition, rest.get(..end).ok_or(Error::Internal)?, work)? {
             return Ok(false);
         }
         if end == rest.len() {
@@ -60,30 +63,36 @@ fn joined(cluster: &str, work: &mut Work) -> Result<bool, Error> {
     }
 }
 
-pub(super) fn listed_cluster(cluster: &str, work: &mut Work) -> Result<bool, Error> {
+pub(super) fn listed_cluster(
+    edition: Edition,
+    cluster: &str,
+    work: &mut Work,
+) -> Result<bool, Error> {
     work.charge(1)?;
     let mut chars = cluster.chars();
     if let Some(scalar) = chars.next()
         && chars.as_str() == "\u{FE0E}"
-        && text_presentation_base(scalar)
+        && edition.text_presentation_base(scalar)
     {
         return Ok(true);
     }
-    element(cluster, work)
+    element(edition, cluster, work)
 }
 
-fn longest(text: &str, work: &mut Work) -> Result<usize, Error> {
+fn longest(edition: Edition, text: &str, work: &mut Work) -> Result<usize, Error> {
     let mut chars = text.char_indices();
-    let mut node = 0;
+    let mut cursor = edition.emoji_cursor();
+    let mut is_root = true;
     let mut end = 0;
     while let Some((i, c)) = work.next_char_index(&mut chars)? {
-        if chars.as_str().starts_with("\u{FE0E}") && text_presentation_base(c) {
+        if chars.as_str().starts_with("\u{FE0E}") && edition.text_presentation_base(c) {
             break;
         }
-        let Some((next, accepted)) = advance(node, c) else {
+        let Some((next, accepted)) = advance(cursor, is_root, c) else {
             break;
         };
-        node = next;
+        cursor = next;
+        is_root = false;
         if accepted {
             end = i + c.len_utf8();
         }
@@ -92,24 +101,26 @@ fn longest(text: &str, work: &mut Work) -> Result<usize, Error> {
 }
 
 pub(super) fn matches<E: From<Error>>(
+    edition: Edition,
     text: &str,
     closed: bool,
     work: &mut Work,
     mut visit: impl FnMut(Range<usize>, Range<usize>, &mut Work) -> Result<(), E>,
 ) -> Result<(), E> {
-    grapheme::clusters(text, closed, work, |base, cluster, work| {
-        cluster_matches(base, cluster, work, &mut visit)
+    edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
+        cluster_matches(edition, base, cluster, work, &mut visit)
     })
 }
 
 pub(super) fn cluster_matches<E: From<Error>>(
+    edition: Edition,
     base: usize,
     cluster: &str,
     work: &mut Work,
     mut visit: impl FnMut(Range<usize>, Range<usize>, &mut Work) -> Result<(), E>,
 ) -> Result<(), E> {
     let span = base..base + cluster.len();
-    if joined(cluster, work)? {
+    if joined(edition, cluster, work)? {
         return visit(span.clone(), span, work);
     }
     let mut i = 0;
@@ -118,11 +129,11 @@ pub(super) fn cluster_matches<E: From<Error>>(
         let tail = cluster.get(i..).ok_or(Error::Internal)?;
         let mut chars = tail.chars();
         let first = chars.next().ok_or(Error::Internal)?;
-        if chars.as_str().starts_with("\u{FE0E}") && text_presentation_base(first) {
+        if chars.as_str().starts_with("\u{FE0E}") && edition.text_presentation_base(first) {
             i += first.len_utf8() + '\u{FE0E}'.len_utf8();
             continue;
         }
-        let len = longest(tail, work)?;
+        let len = longest(edition, tail, work)?;
         if len > 0 {
             visit(span.clone(), base + i..base + i + len, work)?;
             i += len;

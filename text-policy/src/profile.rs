@@ -606,6 +606,7 @@ impl<'a> ProfileResult<'a> {
                     Boundary::Unavailable
                 }
                 (Some(output), Some(draft), Boundary::Fits) => match destinations::cutoff(
+                    self.edition,
                     draft.destination,
                     output,
                     &draft.cut_spans,
@@ -2097,7 +2098,7 @@ impl Profile {
         }
         result.findings_complete = true;
         if work.decision.is_none() {
-            draft.check_destination(output, meter, result, work)?;
+            draft.check_destination(self.edition, output, meter, result, work)?;
         }
         if work.decision.is_none() {
             draft.assemble(output, limit, work)
@@ -2207,6 +2208,7 @@ impl Profile {
                 }
                 if let Some(destination) = check {
                     destinations::check(
+                        self.edition,
                         destination,
                         text,
                         meter.counts,
@@ -2267,6 +2269,7 @@ impl Profile {
                     .as_deref()
                     .map_or(0, |c| c.edit_map.passes().len());
                 let matched = check_candidate(
+                    self.edition,
                     self.rejects,
                     self.repairs,
                     self.repertoire.pack_set(),
@@ -2293,6 +2296,7 @@ impl Profile {
 
             // Alternate buffers so the caller's buffer holds the last edit.
             let Some(changes) = apply_repair(
+                self.edition,
                 rule,
                 candidate,
                 output,
@@ -2331,6 +2335,7 @@ impl Profile {
             .as_deref()
             .map_or(0, |c| c.edit_map.passes().len());
         check_candidate(
+            self.edition,
             selected,
             self.repairs,
             self.repertoire.pack_set(),
@@ -2412,7 +2417,7 @@ pub(crate) fn build_repair_ledger(
         .edit_map
         .compute_surviving_spans_with_accounting(work)
         .map_err(|err| match err {
-            SpanComputeError::Accounting(error) => error,
+            SpanComputeError::Meter(error) => error,
             SpanComputeError::AllocationFailed => Error::Internal,
         })?;
     let total_replacements: usize = collector.coalesced_replacements.iter().map(Vec::len).sum();
@@ -2484,6 +2489,7 @@ fn finish_repair<'a>(
 
 #[allow(clippy::too_many_arguments)]
 fn check_candidate(
+    edition: Edition,
     selected: Rules,
     repairs: Rules,
     packs: Option<&PackSet>,
@@ -2537,17 +2543,19 @@ fn check_candidate(
         if rule == Rule::Repertoire {
             let mut emit = emit;
             let packs = packs.ok_or(Error::Internal)?;
-            repertoire::matches(packs, candidate, work, |span, kind, work| {
+            repertoire::matches(edition, packs, candidate, work, |span, kind, work| {
                 emit(span, kind, Some(rule), work)
             })?;
         } else {
-            scan::rules(candidate, true, Some(rule.into()), work, emit)?;
+            scan::rules_for_edition(edition, candidate, true, Some(rule.into()), work, emit)?;
         }
     }
     Ok(matched)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_repair(
+    edition: Edition,
     rule: Rule,
     candidate: &str,
     buffer: &mut String,
@@ -2558,16 +2566,17 @@ fn apply_repair(
     text: SourceText,
 ) -> Result<Option<Vec<rewrite::Change>>, Error> {
     let deciding = work.decision.is_none();
-    let changes = match rewrite::apply(rule, candidate, buffer, limit, text, work) {
-        Err(rewrite::Failure::Conflict(sources)) => {
-            if deciding {
-                work.repair_conflict_sources = rewrite::original_sources(sources, maps, work)?;
+    let changes =
+        match rewrite::apply_for_edition(edition, rule, candidate, buffer, limit, text, work) {
+            Err(rewrite::Failure::Conflict(sources)) => {
+                if deciding {
+                    work.repair_conflict_sources = rewrite::original_sources(sources, maps, work)?;
+                }
+                return Ok(None);
             }
-            return Ok(None);
-        }
-        Err(rewrite::Failure::Error(error)) => return Err(error),
-        Ok(changes) => changes,
-    };
+            Err(rewrite::Failure::Error(error)) => return Err(error),
+            Ok(changes) => changes,
+        };
     let mut iter = changes.iter();
     while let Some(change) = work.next_entry(&mut iter)? {
         let source = rewrite::original_span(change.edited.clone(), maps, work)?;
@@ -2698,6 +2707,7 @@ impl<'a> Draft<'a> {
 
     fn check_destination(
         &mut self,
+        edition: Edition,
         output: &str,
         meter: &mut Meter,
         result: &mut ProfileResult<'_>,
@@ -2711,7 +2721,7 @@ impl<'a> Draft<'a> {
             Some(Destination::Mastodon) => {
                 let body = self.body.text(output).ok_or(Error::Internal)?;
                 let (warning, quote) = self.status();
-                destinations::check_status(body, warning, quote, result, work)?;
+                destinations::check_status(edition, body, warning, quote, result, work)?;
             }
             Some(Destination::YouTubeTags) => {
                 if self.edited_tags {
@@ -2830,7 +2840,7 @@ impl<'a> Candidate<'a> {
 
 pub(super) struct Meter {
     pub(super) counts: Counts,
-    edition: Edition,
+    pub(crate) edition: Edition,
     boundaries: grapheme::Boundaries,
     max_limits: [Option<u64>; 4],
     min_limits: [Option<u64>; 4],
@@ -3087,16 +3097,17 @@ mod tests {
 
     fn clusters(text: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
-        grapheme::clusters(
-            text,
-            true,
-            &mut Work::new(usize::MAX),
-            |start, cluster, _| {
-                ranges.push(start..start + cluster.len());
-                Ok::<_, Error>(())
-            },
-        )
-        .unwrap();
+        Edition::U18_0_2026
+            .grapheme_clusters(
+                text,
+                true,
+                &mut Work::new(usize::MAX),
+                |start, cluster, _| {
+                    ranges.push(start..start + cluster.len());
+                    Ok::<_, Error>(())
+                },
+            )
+            .unwrap();
         ranges
     }
 
@@ -3429,13 +3440,11 @@ mod tests {
             };
             if reaches_nfc {
                 let mut work = Work::new(FULL.work);
-                crate::normalization::changes(
-                    pre_nfc.as_deref().unwrap(),
-                    true,
-                    &mut work,
-                    |_, _, _, _, _| panic!("the generated input is already NFC"),
-                )
-                .unwrap();
+                Edition::U18_0_2026
+                    .normalization_changes(pre_nfc.as_deref().unwrap(), true, &mut work, |_, _| {
+                        panic!("the generated input is already NFC")
+                    })
+                    .unwrap();
                 let nfc_cost = FULL.work - work.remaining;
                 let minimum = budget.work - baseline_work.remaining;
                 let exact_work = minimum + nfc_cost;
@@ -3484,6 +3493,7 @@ mod tests {
         let mut work = Work::new(100);
         assert!(
             check_candidate(
+                Edition::U18_0_2026,
                 selected,
                 selected,
                 None,

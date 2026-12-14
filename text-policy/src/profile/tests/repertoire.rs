@@ -498,7 +498,7 @@ fn canonical_spellings_require_admitted_source_scalars() {
 fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
     for scalar in (0..=0x10FFFF).filter_map(char::from_u32) {
         assert_eq!(
-            bounded_unicode::is_mark(scalar),
+            bounded_unicode::Edition::U18_0_2026.is_mark(scalar),
             REFERENCE.marks[scalar as usize],
             "{scalar:?}"
         );
@@ -621,6 +621,7 @@ fn ideographic_space_context_agrees_for_every_admitted_scalar() {
                 let expected = matches(&packs, &input);
                 let mut actual = Vec::new();
                 super::super::repertoire::matches(
+                    bounded_unicode::Edition::U18_0_2026,
                     &packs,
                     &input,
                     &mut Work::new(usize::MAX),

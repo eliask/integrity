@@ -1,5 +1,5 @@
 //! Default extended grapheme boundaries (UAX #29, Unicode 18).
-use crate::{Accounting, Edition, EditionBackend, range_value};
+use crate::{Edition, EditionBackend, Meter, range_value};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Break {
@@ -59,18 +59,7 @@ pub struct Boundaries {
     indic_linker: bool,
 }
 
-impl Default for Boundaries {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Boundaries {
-    /// Create a grapheme-boundary scanner for the pinned default edition (`Edition::U18_0_2026`).
-    pub const fn new() -> Self {
-        Self::for_edition(Edition::U18_0_2026)
-    }
-
     /// Create a grapheme-boundary scanner for the specified `Edition`.
     pub const fn for_edition(edition: Edition) -> Self {
         Self {
@@ -113,40 +102,41 @@ impl Boundaries {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct InvalidCluster;
 
-pub fn clusters<A: Accounting, E: From<A::Error>>(
-    text: &str,
-    closed: bool,
-    work: &mut A,
-    visit: impl FnMut(usize, &str, &mut A) -> Result<(), E>,
-) -> Result<(), E>
-where
-    A::Error: From<InvalidCluster>,
-{
-    clusters_for_edition(Edition::U18_0_2026, text, closed, work, visit)
+impl std::fmt::Display for InvalidCluster {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid UTF-8 grapheme cluster boundary")
+    }
 }
 
-pub fn clusters_for_edition<A: Accounting, E: From<A::Error>>(
+impl std::error::Error for InvalidCluster {}
+
+pub(crate) fn clusters_for_edition<M: Meter + ?Sized, E: From<M::Error>>(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut A,
-    mut visit: impl FnMut(usize, &str, &mut A) -> Result<(), E>,
+    meter: &mut M,
+    mut visit: impl FnMut(usize, &str, &mut M) -> Result<(), E>,
 ) -> Result<(), E>
 where
-    A::Error: From<InvalidCluster>,
+    M::Error: From<InvalidCluster>,
 {
     let mut boundaries = Boundaries::for_edition(edition);
     let mut start = 0;
     let mut chars = text.char_indices();
-    while let Some((offset, c)) = work.next_char_index(&mut chars)? {
+    while !chars.as_str().is_empty() {
+        meter.charge(1)?;
+        let Some((offset, c)) = chars.next() else {
+            break;
+        };
         if boundaries.starts_cluster(c) && offset > start {
             visit(
                 start,
                 text.get(start..offset)
-                    .ok_or_else(|| A::Error::from(InvalidCluster))?,
-                work,
+                    .ok_or_else(|| M::Error::from(InvalidCluster))?,
+                meter,
             )?;
             start = offset;
         }
@@ -155,8 +145,8 @@ where
         visit(
             start,
             text.get(start..)
-                .ok_or_else(|| A::Error::from(InvalidCluster))?,
-            work,
+                .ok_or_else(|| M::Error::from(InvalidCluster))?,
+            meter,
         )?;
     }
     Ok(())
@@ -175,7 +165,7 @@ mod tests {
             if test.trim().is_empty() {
                 continue;
             }
-            let mut boundaries = Boundaries::default();
+            let mut boundaries = Edition::U18_0_2026.grapheme_boundaries();
             let mut tokens = test.split_whitespace();
             loop {
                 let mark = tokens.next().unwrap();

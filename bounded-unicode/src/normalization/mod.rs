@@ -3,19 +3,21 @@
 
 //! Dependency-free canonical normalization using the pinned UCD.
 
-use crate::{Accounting, Edition, EditionBackend, range_value};
+use std::fmt;
+use std::mem::size_of;
+
+use crate::{Edition, EditionBackend, Meter, range_value};
 
 pub(crate) mod tables;
-pub use tables::{
-    canonical_combining_class as combining_class, compose_hangul, decomposition_values,
-    modern_hangul_lead,
-};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum NormalizationError {
     Invariant,
     Allocation,
+    SegmentTooLarge {
+        required_bytes: usize,
+    },
     TableInvariant {
         table: &'static str,
         index: usize,
@@ -35,37 +37,294 @@ pub enum NormalizationError {
     },
 }
 
-type VisitChange<'a, A> =
-    dyn FnMut(usize, &str, &[char], usize, &mut A) -> Result<(), <A as Accounting>::Error> + 'a;
-
-pub fn changes<A: Accounting>(
-    text: &str,
-    closed: bool,
-    work: &mut A,
-    visit: impl FnMut(usize, &str, &[char], usize, &mut A) -> Result<(), A::Error>,
-) -> Result<(), A::Error>
-where
-    A::Error: From<NormalizationError>,
-{
-    changes_for_edition(Edition::U18_0_2026, text, closed, work, visit)
+impl fmt::Display for NormalizationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invariant => f.write_str("normalization invariant violation"),
+            Self::Allocation => f.write_str("normalization allocation failed"),
+            Self::SegmentTooLarge { required_bytes } => write!(
+                f,
+                "normalization segment requires {required_bytes} scratch bytes"
+            ),
+            Self::TableInvariant { table, index } => {
+                write!(f, "normalization table invariant in {table} at {index}")
+            }
+            Self::InvalidTableRange { table, start, len } => {
+                write!(
+                    f,
+                    "invalid normalization table range in {table}: {start}..+{len}"
+                )
+            }
+            Self::InvalidTableScalar {
+                table,
+                index,
+                value,
+            } => write!(
+                f,
+                "invalid normalization table scalar in {table} at {index}: {value:#x}"
+            ),
+            Self::ArithmeticOverflow { operation } => {
+                write!(f, "normalization arithmetic overflow during {operation}")
+            }
+        }
+    }
 }
 
-pub fn changes_for_edition<A: Accounting>(
+impl std::error::Error for NormalizationError {}
+
+/// A contiguous segment of input text that changes under NFC normalization.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NormalizationChange<'a> {
+    start: usize,
+    source: &'a str,
+    normalized_scalars: &'a [char],
+    normalized_utf8_len: usize,
+}
+
+impl<'a> NormalizationChange<'a> {
+    /// Starting byte offset of this segment in the input text.
+    pub const fn start(&self) -> usize {
+        self.start
+    }
+
+    /// Original unnormalized slice of this segment.
+    pub const fn source(&self) -> &'a str {
+        self.source
+    }
+
+    /// NFC-normalized scalars for this segment.
+    pub const fn normalized_scalars(&self) -> &'a [char] {
+        self.normalized_scalars
+    }
+
+    /// UTF-8 byte length of [`Self::normalized_scalars`].
+    pub const fn normalized_utf8_len(&self) -> usize {
+        self.normalized_utf8_len
+    }
+}
+
+/// Caller-owned reusable scratch storage for bounded NFC normalization.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct NormalizationScratch {
+    decomposed: Vec<(u8, usize, char)>,
+    composed: Vec<char>,
+    max_bytes: Option<usize>,
+}
+
+impl NormalizationScratch {
+    /// Create unbounded reusable scratch storage.
+    pub const fn new() -> Self {
+        Self {
+            decomposed: Vec::new(),
+            composed: Vec::new(),
+            max_bytes: None,
+        }
+    }
+
+    /// Create reusable scratch storage bounded to at most `max_bytes`.
+    pub const fn with_max_bytes(max_bytes: usize) -> Self {
+        Self {
+            decomposed: Vec::new(),
+            composed: Vec::new(),
+            max_bytes: Some(max_bytes),
+        }
+    }
+
+    /// Configured maximum scratch capacity in bytes, if any.
+    pub const fn max_bytes(&self) -> Option<usize> {
+        self.max_bytes
+    }
+
+    /// Total heap bytes currently reserved by the internal scratch buffers.
+    pub fn reserved_bytes(&self) -> usize {
+        self.decomposed
+            .capacity()
+            .saturating_mul(size_of::<(u8, usize, char)>())
+            .saturating_add(self.composed.capacity().saturating_mul(size_of::<char>()))
+    }
+
+    /// Clear buffered elements while retaining allocated capacity.
+    pub fn clear(&mut self) {
+        self.decomposed.clear();
+        self.composed.clear();
+    }
+
+    fn required_bytes(
+        decomposed_len: usize,
+        composed_len: usize,
+    ) -> Result<usize, NormalizationError> {
+        let decomposed = decomposed_len
+            .checked_mul(size_of::<(u8, usize, char)>())
+            .ok_or(NormalizationError::ArithmeticOverflow {
+                operation: "normalization scratch size",
+            })?;
+        let composed = composed_len.checked_mul(size_of::<char>()).ok_or(
+            NormalizationError::ArithmeticOverflow {
+                operation: "normalization scratch size",
+            },
+        )?;
+        decomposed
+            .checked_add(composed)
+            .ok_or(NormalizationError::ArithmeticOverflow {
+                operation: "normalization scratch size",
+            })
+    }
+
+    fn reserve_for_push<T, U>(
+        target: &mut Vec<T>,
+        other: &mut Vec<U>,
+        max_bytes: Option<usize>,
+        decomposed_len: usize,
+        composed_len: usize,
+    ) -> Result<(), NormalizationError> {
+        if target.len() < target.capacity() {
+            return Ok(());
+        }
+        let required_bytes = Self::required_bytes(decomposed_len, composed_len)?;
+        let additional = if let Some(max) = max_bytes {
+            if required_bytes > max {
+                return Err(NormalizationError::SegmentTooLarge { required_bytes });
+            }
+            let next_len =
+                target
+                    .len()
+                    .checked_add(1)
+                    .ok_or(NormalizationError::ArithmeticOverflow {
+                        operation: "normalization scratch length",
+                    })?;
+            let min_target_bytes = next_len.checked_mul(size_of::<T>()).ok_or(
+                NormalizationError::ArithmeticOverflow {
+                    operation: "normalization scratch size",
+                },
+            )?;
+            let other_reserved = other.capacity().saturating_mul(size_of::<U>());
+            if min_target_bytes.saturating_add(other_reserved) > max {
+                other.shrink_to_fit();
+            }
+            let current_other_reserved = other.capacity().saturating_mul(size_of::<U>());
+            let min_total_reserved = min_target_bytes.saturating_add(current_other_reserved);
+            if min_total_reserved > max {
+                return Err(NormalizationError::SegmentTooLarge {
+                    required_bytes: min_total_reserved,
+                });
+            }
+            let headroom = max.saturating_sub(current_other_reserved);
+            let max_elems = headroom / size_of::<T>();
+            let target_cap = target
+                .len()
+                .saturating_mul(2)
+                .max(4)
+                .max(next_len)
+                .min(max_elems);
+            target_cap.saturating_sub(target.len())
+        } else {
+            target.len().max(4)
+        };
+        if target.try_reserve_exact(additional).is_err() {
+            target
+                .try_reserve_exact(1)
+                .map_err(|_| NormalizationError::Allocation)?;
+        }
+        Ok(())
+    }
+
+    fn push_decomposed(&mut self, value: (u8, usize, char)) -> Result<(), NormalizationError> {
+        let next_len =
+            self.decomposed
+                .len()
+                .checked_add(1)
+                .ok_or(NormalizationError::ArithmeticOverflow {
+                    operation: "normalization decomposed count",
+                })?;
+        let composed_len = self.composed.len();
+        Self::reserve_for_push(
+            &mut self.decomposed,
+            &mut self.composed,
+            self.max_bytes,
+            next_len,
+            composed_len,
+        )?;
+        self.decomposed.push(value);
+        Ok(())
+    }
+
+    fn push_composed(&mut self, value: char) -> Result<(), NormalizationError> {
+        let next_len =
+            self.composed
+                .len()
+                .checked_add(1)
+                .ok_or(NormalizationError::ArithmeticOverflow {
+                    operation: "normalization composed count",
+                })?;
+        let decomposed_len = self.decomposed.len();
+        Self::reserve_for_push(
+            &mut self.composed,
+            &mut self.decomposed,
+            self.max_bytes,
+            decomposed_len,
+            next_len,
+        )?;
+        self.composed.push(value);
+        Ok(())
+    }
+}
+
+type VisitChange<'a, M> =
+    dyn FnMut(NormalizationChange<'_>, &mut M) -> Result<(), <M as Meter>::Error> + 'a;
+
+fn next_char_index<M: Meter + ?Sized>(
+    meter: &mut M,
+    chars: &mut std::str::CharIndices<'_>,
+) -> Result<Option<(usize, char)>, M::Error> {
+    if chars.as_str().is_empty() {
+        return Ok(None);
+    }
+    meter.charge(1)?;
+    Ok(chars.next())
+}
+
+fn next_entry<'a, T, M: Meter + ?Sized>(
+    meter: &mut M,
+    entries: &mut std::slice::Iter<'a, T>,
+) -> Result<Option<&'a T>, M::Error> {
+    if entries.as_slice().is_empty() {
+        return Ok(None);
+    }
+    meter.charge(1)?;
+    Ok(entries.next())
+}
+
+pub(crate) fn changes_for_edition<M: Meter + ?Sized>(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut A,
-    mut visit: impl FnMut(usize, &str, &[char], usize, &mut A) -> Result<(), A::Error>,
-) -> Result<(), A::Error>
+    meter: &mut M,
+    visit: impl FnMut(NormalizationChange<'_>, &mut M) -> Result<(), M::Error>,
+) -> Result<(), M::Error>
 where
-    A::Error: From<NormalizationError>,
+    M::Error: From<NormalizationError>,
+{
+    let mut scratch = NormalizationScratch::new();
+    changes_for_edition_with_scratch(edition, text, closed, meter, &mut scratch, visit)
+}
+
+pub(crate) fn changes_for_edition_with_scratch<M: Meter + ?Sized>(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    meter: &mut M,
+    scratch: &mut NormalizationScratch,
+    mut visit: impl FnMut(NormalizationChange<'_>, &mut M) -> Result<(), M::Error>,
+) -> Result<(), M::Error>
+where
+    M::Error: From<NormalizationError>,
 {
     let backend = edition.backend;
     let mut chars = text.char_indices();
-    let Some((mut start, mut first)) = work.next_char_index(&mut chars)? else {
+    let Some((mut start, mut first)) = next_char_index(meter, &mut chars)? else {
         return Ok(());
     };
-    while let Some((offset, c)) = work.next_char_index(&mut chars)? {
+    while let Some((offset, c)) = next_char_index(meter, &mut chars)? {
         if tables::combining_class_in(backend, c) == 0 && range_value(backend.nfc_not_yes, c) == 0 {
             visit_segment(
                 backend,
@@ -73,7 +332,8 @@ where
                     .ok_or(NormalizationError::Invariant)?,
                 start,
                 first,
-                work,
+                meter,
+                scratch,
                 &mut visit,
             )?;
             start = offset;
@@ -86,71 +346,97 @@ where
             text.get(start..).ok_or(NormalizationError::Invariant)?,
             start,
             first,
-            work,
+            meter,
+            scratch,
             &mut visit,
         )?;
     }
     Ok(())
 }
 
-fn visit_segment<A: Accounting>(
+fn visit_segment<M: Meter + ?Sized>(
     backend: &EditionBackend,
     segment: &str,
     start: usize,
     first: char,
-    work: &mut A,
-    visit: &mut VisitChange<'_, A>,
-) -> Result<(), A::Error>
+    meter: &mut M,
+    scratch: &mut NormalizationScratch,
+    visit: &mut VisitChange<'_, M>,
+) -> Result<(), M::Error>
 where
-    A::Error: From<NormalizationError>,
+    M::Error: From<NormalizationError>,
 {
     if first.len_utf8() == segment.len() && range_value(backend.nfc_not_yes, first) == 0 {
         return Ok(());
     }
     // Keep normalization state as scalars until the caller can check the UTF-8 cap.
-    let nfc = nfc_scalars_in(backend, segment, work)?;
+    nfc_scalars_in_with_scratch(backend, segment, meter, scratch)?;
     let mut bytes = 0;
-    let mut scalars = nfc.iter();
-    while let Some(c) = work.next_entry(&mut scalars)? {
-        work.charge(c.len_utf8() - 1)?;
+    let mut scalars = scratch.composed.iter();
+    while let Some(c) = next_entry(meter, &mut scalars)? {
+        let extra = u64::try_from(c.len_utf8() - 1).map_err(|_| {
+            NormalizationError::ArithmeticOverflow {
+                operation: "normalization utf8 length",
+            }
+        })?;
+        meter.charge(extra)?;
         bytes += c.len_utf8();
     }
     if bytes == segment.len() {
-        work.charge(bytes)?;
-        work.record_reads(bytes.saturating_mul(2));
-        if segment.chars().eq(nfc.iter().copied()) {
+        let bytes_u64 =
+            u64::try_from(bytes).map_err(|_| NormalizationError::ArithmeticOverflow {
+                operation: "normalization segment length",
+            })?;
+        meter.charge(bytes_u64)?;
+        if segment.chars().eq(scratch.composed.iter().copied()) {
             return Ok(());
         }
     }
-    visit(start, segment, &nfc, bytes, work)
+    visit(
+        NormalizationChange {
+            start,
+            source: segment,
+            normalized_scalars: &scratch.composed,
+            normalized_utf8_len: bytes,
+        },
+        meter,
+    )
 }
 
-fn ordered_decomposition<A: Accounting>(
+fn ordered_decomposition_with_scratch<M: Meter + ?Sized>(
     backend: &EditionBackend,
     input: &str,
-    work: &mut A,
-) -> Result<Vec<(u8, usize, char)>, A::Error>
+    meter: &mut M,
+    scratch: &mut NormalizationScratch,
+) -> Result<(), M::Error>
 where
-    A::Error: From<NormalizationError>,
+    M::Error: From<NormalizationError>,
 {
-    let mut decomposed = Vec::new();
     let mut chars = input.char_indices();
-    while let Some((_, c)) = work.next_char_index(&mut chars)? {
-        decompose(backend, c, work, &mut decomposed, 0)?;
+    while let Some((_, c)) = next_char_index(meter, &mut chars)? {
+        decompose(backend, c, meter, scratch, 0)?;
     }
 
     // Sort only combining-mark runs. The source index keeps equal classes
     // stable and permits an in-place sort without temporary allocations.
     let mut start = 0;
-    for end in 0..=decomposed.len() {
-        work.charge(1)?;
-        if decomposed.get(end).is_none_or(|&(class, _, _)| class == 0) {
+    for end in 0..=scratch.decomposed.len() {
+        meter.charge(1)?;
+        if scratch
+            .decomposed
+            .get(end)
+            .is_none_or(|&(class, _, _)| class == 0)
+        {
             let count = end - start;
             if count > 1 {
-                let steps = 1 + usize::try_from(count.ilog2())
-                    .map_err(|_| NormalizationError::Invariant)?;
-                work.charge(count.saturating_mul(steps))?;
-                decomposed
+                let steps = 1 + u64::from(count.ilog2());
+                let count_u64 =
+                    u64::try_from(count).map_err(|_| NormalizationError::ArithmeticOverflow {
+                        operation: "normalization sort count",
+                    })?;
+                meter.charge(count_u64.saturating_mul(steps))?;
+                scratch
+                    .decomposed
                     .get_mut(start..end)
                     .ok_or(NormalizationError::Invariant)?
                     .sort_unstable();
@@ -159,46 +445,63 @@ where
         }
     }
 
-    Ok(decomposed)
+    Ok(())
 }
 
-pub fn nfc_scalars<A: Accounting>(input: &str, work: &mut A) -> Result<Vec<char>, A::Error>
-where
-    A::Error: From<NormalizationError>,
-{
-    nfc_scalars_for_edition(Edition::U18_0_2026, input, work)
-}
-
-pub fn nfc_scalars_for_edition<A: Accounting>(
+pub(crate) fn nfc_scalars_for_edition<M: Meter + ?Sized>(
     edition: Edition,
     input: &str,
-    work: &mut A,
-) -> Result<Vec<char>, A::Error>
+    meter: &mut M,
+) -> Result<Vec<char>, M::Error>
 where
-    A::Error: From<NormalizationError>,
+    M::Error: From<NormalizationError>,
 {
-    nfc_scalars_in(edition.backend, input, work)
+    let mut scratch = NormalizationScratch::new();
+    nfc_scalars_in_with_scratch(edition.backend, input, meter, &mut scratch)?;
+    Ok(scratch.composed)
 }
 
-fn nfc_scalars_in<A: Accounting>(
+pub(crate) fn nfc_scalars_into_for_edition<M: Meter + ?Sized>(
+    edition: Edition,
+    input: &str,
+    meter: &mut M,
+    scratch: &mut NormalizationScratch,
+    output: &mut Vec<char>,
+) -> Result<(), M::Error>
+where
+    M::Error: From<NormalizationError>,
+{
+    nfc_scalars_in_with_scratch(edition.backend, input, meter, scratch)?;
+    output.clear();
+    output
+        .try_reserve_exact(scratch.composed.len())
+        .map_err(|_| NormalizationError::Allocation)?;
+    output.extend_from_slice(&scratch.composed);
+    Ok(())
+}
+
+fn nfc_scalars_in_with_scratch<M: Meter + ?Sized>(
     backend: &EditionBackend,
     input: &str,
-    work: &mut A,
-) -> Result<Vec<char>, A::Error>
+    meter: &mut M,
+    scratch: &mut NormalizationScratch,
+) -> Result<(), M::Error>
 where
-    A::Error: From<NormalizationError>,
+    M::Error: From<NormalizationError>,
 {
-    let mut composed = Vec::new();
+    scratch.clear();
+    ordered_decomposition_with_scratch(backend, input, meter, scratch)?;
     let mut starter = None;
     let mut last_class = 0;
-    let mut decomposed = ordered_decomposition(backend, input, work)?.into_iter();
-    while !decomposed.as_slice().is_empty() {
-        work.charge(1)?;
-        let (class, _, ch) = decomposed.next().ok_or(NormalizationError::Invariant)?;
+    let mut idx = 0;
+    while let Some(&(class, _, ch)) = scratch.decomposed.get(idx) {
+        meter.charge(1)?;
+        idx += 1;
         if let Some(index) = starter
             && (last_class == 0 || last_class < class)
         {
-            let previous = composed
+            let previous = scratch
+                .composed
                 .get_mut(index)
                 .ok_or(NormalizationError::Invariant)?;
             if let Some(value) = tables::compose_in(backend, *previous, ch)? {
@@ -207,60 +510,53 @@ where
             }
         }
         if class == 0 {
-            starter = Some(composed.len());
+            starter = Some(scratch.composed.len());
         }
-        push(&mut composed, ch)?;
+        scratch.push_composed(ch)?;
         last_class = class;
     }
 
-    Ok(composed)
+    Ok(())
 }
 
-fn decompose<A: Accounting>(
+fn decompose<M: Meter + ?Sized>(
     backend: &EditionBackend,
     ch: char,
-    work: &mut A,
-    output: &mut Vec<(u8, usize, char)>,
+    meter: &mut M,
+    scratch: &mut NormalizationScratch,
     depth: u8,
-) -> Result<(), A::Error>
+) -> Result<(), M::Error>
 where
-    A::Error: From<NormalizationError>,
+    M::Error: From<NormalizationError>,
 {
     if depth > 32 {
         return Err(NormalizationError::Invariant.into());
     }
 
     if let Some((values, len)) = (backend.decompose_hangul)(ch) {
-        work.charge(len)?;
+        let len_u64 = u64::try_from(len).map_err(|_| NormalizationError::ArithmeticOverflow {
+            operation: "hangul decomposition length",
+        })?;
+        meter.charge(len_u64)?;
         for &value in values.get(..len).ok_or(NormalizationError::Invariant)? {
             let scalar = char::from_u32(value).ok_or(NormalizationError::Invariant)?;
-            let order = output.len();
-            push(output, (0, order, scalar))?;
+            let order = scratch.decomposed.len();
+            scratch.push_decomposed((0, order, scalar))?;
         }
     } else if let Some((start, len)) = tables::decomposition_in(backend, ch)? {
         let mut values = tables::decomposition_values_in(backend, start, len)?.iter();
-        while !values.as_slice().is_empty() {
-            work.charge(1)?;
-            let &value = values.next().ok_or(NormalizationError::Invariant)?;
+        while let Some(&value) = next_entry(meter, &mut values)? {
             decompose(
                 backend,
                 char::from_u32(value).ok_or(NormalizationError::Invariant)?,
-                work,
-                output,
+                meter,
+                scratch,
                 depth + 1,
             )?;
         }
     } else {
-        let order = output.len();
-        push(output, (tables::combining_class_in(backend, ch), order, ch))?;
+        let order = scratch.decomposed.len();
+        scratch.push_decomposed((tables::combining_class_in(backend, ch), order, ch))?;
     }
-    Ok(())
-}
-
-fn push<T>(values: &mut Vec<T>, value: T) -> Result<(), NormalizationError> {
-    values
-        .try_reserve(1)
-        .map_err(|_| NormalizationError::Allocation)?;
-    values.push(value);
     Ok(())
 }

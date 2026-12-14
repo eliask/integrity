@@ -789,7 +789,13 @@ pub fn inspect_input<'a>(
     let (observations, observations_state, omitted_observations) = if options.observations > 0 {
         if let Some(edit_map) = EditMap::with_ingress(ingress_map, output_info) {
             let mut opt_work = optional_work_for(&text);
-            collect_observations(&text, &edit_map, options.observations, &mut opt_work)
+            collect_observations(
+                edition,
+                &text,
+                &edit_map,
+                options.observations,
+                &mut opt_work,
+            )
         } else {
             (
                 Vec::new(),
@@ -1042,6 +1048,7 @@ impl Profile {
                 let (observations, observations_state, omitted_observations) =
                     if options.observations > 0 {
                         collect_observations(
+                            self.edition,
                             &decoded,
                             &collector.edit_map,
                             options.observations,
@@ -1444,6 +1451,7 @@ impl Profile {
                 }
             };
             collect_policy_findings(
+                self.edition,
                 selected,
                 self.repertoire.pack_set(),
                 stage_text,
@@ -1458,6 +1466,7 @@ impl Profile {
 
         let (observations, observations_state, omitted_observations) = if options.observations > 0 {
             collect_observations(
+                self.edition,
                 decoded,
                 &collector.edit_map,
                 options.observations,
@@ -1615,7 +1624,7 @@ fn attribute_pass_span(
     };
     match edit_map.try_attribute_pass_range(pass_idx, start, end, work) {
         Ok(attr) => Ok(attr),
-        Err(SpanComputeError::Accounting(err)) => Err(map_error(err)),
+        Err(SpanComputeError::Meter(err)) => Err(map_error(err)),
         Err(SpanComputeError::AllocationFailed) => Err(Exhaustion::AllocationFailed),
     }
 }
@@ -1907,7 +1916,9 @@ fn compute_refuse_counts(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_policy_findings(
+    edition: Edition,
     selected: Rules,
     packs: Option<&crate::PackSet>,
     stage_text: &str,
@@ -1966,11 +1977,15 @@ fn collect_policy_findings(
                     omitted,
                 );
             };
-            crate::profile::repertoire::matches(packs, stage_text, work, |span, kind, work| {
-                emit(span, kind, Some(rule), work)
-            })
+            crate::profile::repertoire::matches(
+                edition,
+                packs,
+                stage_text,
+                work,
+                |span, kind, work| emit(span, kind, Some(rule), work),
+            )
         } else {
-            scan::rules(stage_text, true, Some(rule.into()), work, emit)
+            scan::rules_for_edition(edition, stage_text, true, Some(rule.into()), work, emit)
         };
 
         if let Err(err) = res {
@@ -1987,6 +2002,7 @@ fn collect_policy_findings(
 }
 
 fn collect_observations(
+    edition: Edition,
     decoded: &str,
     edit_map: &EditMap,
     cap: usize,
@@ -2008,7 +2024,7 @@ fn collect_observations(
                 );
             }
         };
-        let classes = Classes::of(scalar);
+        let classes = Classes::for_edition(edition, scalar);
         if classes.is_empty() {
             continue;
         }

@@ -1,10 +1,7 @@
 #![allow(clippy::unwrap_used)]
-use crate::{
-    Budget, Error, Profile, Rule, Work,
-    normalization::{changes, decomposition_values, nfc_scalars},
-    profile::Rules,
-    scan,
-};
+use bounded_unicode::Edition;
+
+use crate::{Budget, Error, Profile, Rule, Work, profile::Rules, scan};
 
 #[path = "../../../../bounded-unicode/src/normalization/composition.rs"]
 mod composition;
@@ -13,7 +10,10 @@ mod composition;
 mod decomposition;
 
 fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
-    Ok(nfc_scalars(input, work)?.into_iter().collect())
+    Ok(Edition::U18_0_2026
+        .nfc_scalars(input, work)?
+        .into_iter()
+        .collect())
 }
 
 #[test]
@@ -49,24 +49,34 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let scalar = |cp| char::from_u32(cp).unwrap();
     let mut singletons = 0;
     for ch in char::MIN..=char::MAX {
-        changes(
-            ch.encode_utf8(&mut [0; 4]),
-            true,
-            &mut Work::new(usize::MAX),
-            |_, before, after, _, _| {
-                compare(before, &after.iter().copied().collect::<String>());
-                Ok(())
-            },
-        )
-        .unwrap();
+        Edition::U18_0_2026
+            .normalization_changes(
+                ch.encode_utf8(&mut [0; 4]),
+                true,
+                &mut Work::new(usize::MAX),
+                |change, _| {
+                    compare(
+                        change.source(),
+                        &change
+                            .normalized_scalars()
+                            .iter()
+                            .copied()
+                            .collect::<String>(),
+                    );
+                    Ok(())
+                },
+            )
+            .unwrap();
         singletons += 1;
     }
     assert_eq!(singletons, 1_112_064);
 
     // Include raw decomposition spellings, including excluded pairs that
     // NFC never composes to the scalar listed in the decomposition table.
-    for &(_, start, len) in decomposition::CANONICAL_DECOMPOSITION {
-        let input: String = decomposition_values(start, len)
+    for &(cp, _, _) in decomposition::CANONICAL_DECOMPOSITION {
+        let input: String = Edition::U18_0_2026
+            .decomposition_values(scalar(cp))
+            .unwrap()
             .unwrap()
             .iter()
             .map(|&cp| scalar(cp))

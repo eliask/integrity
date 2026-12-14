@@ -3,12 +3,9 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::ops::Range;
 
-use bounded_unicode::is_mark;
+use bounded_unicode::Edition;
 
-use crate::{
-    BuildError, Error, Kind, UnknownId, Work, generated_properties::*, grapheme, normalization,
-    range_value,
-};
+use crate::{BuildError, Error, Kind, UnknownId, Work, generated_properties::*, range_value};
 
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const IDEOGRAPHIC_SPACE: char = '\u{3000}';
@@ -372,15 +369,21 @@ fn cjk_neighbor(scalar: char) -> bool {
     range_value(CJK_LIMITED_LETTERS, scalar) || CJK_PUNCTUATION.contains(scalar)
 }
 
-fn admitted_hangul_pair(first: char, next: Option<(usize, char)>) -> Result<Option<char>, Error> {
+fn admitted_hangul_pair(
+    edition: Edition,
+    first: char,
+    next: Option<(usize, char)>,
+) -> Result<Option<char>, Error> {
     let Some((_, second)) = next else {
         return Ok(None);
     };
-    Ok(normalization::compose_hangul(first, second)?
+    Ok(edition
+        .compose_hangul(first, second)?
         .filter(|&ch| range_value(CJK_LIMITED_LETTERS, ch)))
 }
 
 fn cjk_on_right(
+    edition: Edition,
     next: Option<(usize, char)>,
     chars: &std::str::CharIndices<'_>,
     work: &mut Work,
@@ -389,11 +392,13 @@ fn cjk_on_right(
         return Ok(false);
     };
     Ok(cjk_neighbor(scalar)
-        || (normalization::modern_hangul_lead(scalar)
-            && admitted_hangul_pair(scalar, work.next_char_index(&mut chars.clone())?)?.is_some()))
+        || (edition.modern_hangul_lead(scalar)
+            && admitted_hangul_pair(edition, scalar, work.next_char_index(&mut chars.clone())?)?
+                .is_some()))
 }
 
 pub(crate) fn matches(
+    edition: Edition,
     packs: &PackSet,
     text: &str,
     work: &mut Work,
@@ -404,9 +409,9 @@ pub(crate) fn matches(
     let mut chars = text.char_indices();
     let mut next = work.next_char_index(&mut chars)?;
     while let Some((start, scalar)) = next {
-        let detached = is_mark(scalar);
+        let detached = edition.is_mark(scalar);
         let space = cjk && scalar == IDEOGRAPHIC_SPACE;
-        let hangul_lead = cjk && normalization::modern_hangul_lead(scalar);
+        let hangul_lead = cjk && edition.modern_hangul_lead(scalar);
         if !detached
             && !space
             && !hangul_lead
@@ -428,11 +433,11 @@ pub(crate) fn matches(
         next = work.next_char_index(&mut chars)?;
         let mut last_base = scalar;
         let mut current_cjk = cjk && cjk_neighbor(scalar);
-        if cjk && let Some(syllable) = admitted_hangul_pair(scalar, next)? {
+        if cjk && let Some(syllable) = admitted_hangul_pair(edition, scalar, next)? {
             last_base = syllable;
             current_cjk = true;
             next = work.next_char_index(&mut chars)?;
-            if hangul_lead && let Some(syllable) = admitted_hangul_pair(syllable, next)? {
+            if hangul_lead && let Some(syllable) = admitted_hangul_pair(edition, syllable, next)? {
                 last_base = syllable;
                 next = work.next_char_index(&mut chars)?;
             }
@@ -445,7 +450,7 @@ pub(crate) fn matches(
             previous_cjk = false;
             continue;
         }
-        if space && !previous_cjk && !cjk_on_right(next, &chars, work)? {
+        if space && !previous_cjk && !cjk_on_right(edition, next, &chars, work)? {
             emit(
                 Some(start..start + scalar.len_utf8()),
                 Kind::IdeographicSpaceContext,
@@ -454,16 +459,16 @@ pub(crate) fn matches(
             previous_cjk = false;
             continue;
         }
-        if !detached && !next.is_some_and(|(_, ch)| is_mark(ch)) {
+        if !detached && !next.is_some_and(|(_, ch)| edition.is_mark(ch)) {
             previous_cjk = current_cjk;
             continue;
         }
 
-        let mut boundaries = grapheme::Boundaries::default();
+        let mut boundaries = edition.grapheme_boundaries();
         boundaries.starts_cluster(last_base);
         let mut accepted = !detached;
         while let Some((at, mark)) =
-            next.filter(|&(_, ch)| is_mark(ch) && !boundaries.starts_cluster(ch))
+            next.filter(|&(_, ch)| edition.is_mark(ch) && !boundaries.starts_cluster(ch))
         {
             if !invalid {
                 let prefix = text

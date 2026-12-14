@@ -3,12 +3,24 @@ use std::ops::Range;
 use crate::{
     Class, Classes, Error, Kind, Rule, Work, emoji,
     generated_properties::{STYLED_COMPATIBILITY, WORD_SCRIPT_GROUPS},
-    grapheme,
-    normalization::combining_class,
     profile::Rules,
     range_value,
 };
-use bounded_unicode::{Edition, JoiningType, ScriptSet, is_mark, joining_type, letter_scripts};
+use bounded_unicode::{Edition, JoiningType, ScriptSet};
+
+const fn resolve_word_script_groups_for(edition: Edition) -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
+    let mut out = [ScriptSet::EMPTY; WORD_SCRIPT_GROUPS.len()];
+    let mut dst: &mut [ScriptSet] = &mut out;
+    let mut src = WORD_SCRIPT_GROUPS;
+    while let ([names, src_tail @ ..], [slot, dst_tail @ ..]) = (src, dst) {
+        if let Some(set) = edition.script_set_from_names(names) {
+            *slot = set;
+        }
+        src = src_tail;
+        dst = dst_tail;
+    }
+    out
+}
 
 const fn resolve_word_script_groups() -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
     assert!(WORD_SCRIPT_GROUPS.len() < u32::BITS as usize);
@@ -32,19 +44,27 @@ const RESOLVED_WORD_SCRIPT_GROUPS: [ScriptSet; WORD_SCRIPT_GROUPS.len()] =
 const ALL_WORD_SCRIPT_GROUPS: u32 = (1u32 << RESOLVED_WORD_SCRIPT_GROUPS.len()) - 1;
 
 pub(super) fn mixed_script_words(
+    edition: Edition,
     text: &str,
     closed: bool,
     work: &mut Work,
     mut emit: impl FnMut(Option<Range<usize>>, &mut Work) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    let custom_groups;
+    let word_script_groups = if edition == Edition::U18_0_2026 {
+        &RESOLVED_WORD_SCRIPT_GROUPS
+    } else {
+        custom_groups = resolve_word_script_groups_for(edition);
+        &custom_groups
+    };
     let mut possible_scripts: Option<ScriptSet> = None;
     let mut possible_groups = ALL_WORD_SCRIPT_GROUPS;
     let mut failed = false;
     let mut start = None;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
-        let scripts = letter_scripts(scalar);
-        if scripts.is_none() && !is_mark(scalar) {
+        let scripts = edition.letter_scripts(scalar);
+        if scripts.is_none() && !edition.is_mark(scalar) {
             if let Some(start) = start.take()
                 && failed
             {
@@ -67,7 +87,7 @@ pub(super) fn mixed_script_words(
             };
             possible_scripts = Some(next_scripts);
             let mut matching_groups = 0u32;
-            for (i, &group) in RESOLVED_WORD_SCRIPT_GROUPS.iter().enumerate() {
+            for (i, &group) in word_script_groups.iter().enumerate() {
                 if scripts.intersects(group) {
                     matching_groups |= 1 << i;
                 }
@@ -89,6 +109,7 @@ pub(super) fn mixed_script_words(
 }
 
 pub(super) fn scalars(
+    edition: Edition,
     text: &str,
     closed: bool,
     rules: Rules,
@@ -108,7 +129,7 @@ pub(super) fn scalars(
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
         let end = at + scalar.len_utf8();
-        let classes = Classes::of(scalar);
+        let classes = Classes::for_edition(edition, scalar);
         let kind = Kind::Scalar { scalar, classes };
         if bidi && classes.contains(Class::BidiControl) {
             emit(at..end, kind, Rule::BidiControls, work)?;
@@ -155,10 +176,15 @@ pub(super) fn scalars(
 
 // The next ZWNJ ends the lookahead because its joining type is Non_Joining.
 // An open prefix can end before the first non-transparent character.
-fn joins_on_right(text: &str, closed: bool, work: &mut Work) -> Result<Option<bool>, Error> {
+fn joins_on_right(
+    edition: Edition,
+    text: &str,
+    closed: bool,
+    work: &mut Work,
+) -> Result<Option<bool>, Error> {
     let mut chars = text.char_indices();
     while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
-        let joining = joining_type(scalar);
+        let joining = edition.joining_type(scalar);
         if joining != JoiningType::Transparent {
             return Ok(Some(matches!(
                 joining,
@@ -170,6 +196,7 @@ fn joins_on_right(text: &str, closed: bool, work: &mut Work) -> Result<Option<bo
 }
 
 pub(super) fn invisible(
+    edition: Edition,
     text: &str,
     closed: bool,
     work: &mut Work,
@@ -177,19 +204,19 @@ pub(super) fn invisible(
 ) -> Result<(), Error> {
     let mut previous = None;
     let mut left = JoiningType::NonJoining;
-    grapheme::clusters(text, closed, work, |base, cluster, work| {
+    edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
         let mut listed = None;
         let mut payload_start = None;
         let mut chars = cluster.char_indices();
         while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
             let at = base + offset;
             let end = at + scalar.len_utf8();
-            let classes = Classes::of(scalar);
+            let classes = Classes::for_edition(edition, scalar);
             let tag_payload = classes.contains(Class::TagPayload);
-            let joining = joining_type(scalar);
+            let joining = edition.joining_type(scalar);
             let joins_left = matches!(left, JoiningType::Left | JoiningType::Dual);
             let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
-                && previous.is_some_and(|c| combining_class(c) == 9);
+                && previous.is_some_and(|c| edition.combining_class(c) == 9);
             previous = Some(scalar);
             if joining != JoiningType::Transparent {
                 left = joining;
@@ -204,15 +231,19 @@ pub(super) fn invisible(
             }
             if scalar == '\u{200C}'
                 && joins_left
-                && joins_on_right(text.get(end..).ok_or(Error::Internal)?, closed, work)?
-                    != Some(false)
+                && joins_on_right(
+                    edition,
+                    text.get(end..).ok_or(Error::Internal)?,
+                    closed,
+                    work,
+                )? != Some(false)
             {
                 continue;
             }
             let allowed = match listed {
                 Some(allowed) => allowed,
                 None => {
-                    let allowed = emoji::listed_cluster(cluster, work)?;
+                    let allowed = emoji::listed_cluster(edition, cluster, work)?;
                     listed = Some(allowed);
                     allowed
                 }

@@ -5,7 +5,7 @@
 //! See `text-policy/tools/README.md` for regeneration and `LICENSES.md` for notices.
 
 use super::NormalizationError;
-use crate::{Edition, EditionBackend};
+use crate::EditionBackend;
 
 #[path = "combining_class.rs"]
 mod combining_class;
@@ -43,11 +43,6 @@ pub(crate) fn combining_class_in(backend: &EditionBackend, ch: char) -> u8 {
                 .map(|(_, value)| *value)
         })
         .unwrap_or(0)
-}
-
-#[inline]
-pub fn canonical_combining_class(ch: char) -> u8 {
-    Edition::U18_0_2026.combining_class(ch)
 }
 
 #[inline]
@@ -123,10 +118,6 @@ pub(crate) fn decomposition_values_for_scalar_in(
     }
 }
 
-pub fn decomposition_values(start: u32, len: u8) -> Result<&'static [u32], NormalizationError> {
-    decomposition_values_in(Edition::U18_0_2026.backend, start, len)
-}
-
 const S_BASE: u32 = 0xAC00;
 const L_BASE: u32 = 0x1100;
 const L_COUNT: u32 = 19;
@@ -143,10 +134,6 @@ const T_LAST: u32 = T_BASE + T_COUNT - 1;
 
 pub(crate) fn unicode_modern_hangul_lead(ch: char) -> bool {
     (L_BASE..L_BASE + L_COUNT).contains(&(ch as u32))
-}
-
-pub fn modern_hangul_lead(ch: char) -> bool {
-    Edition::U18_0_2026.modern_hangul_lead(ch)
 }
 
 #[inline]
@@ -197,11 +184,6 @@ pub(crate) fn unicode_decompose_hangul(ch: char) -> Option<([u32; 3], usize)> {
     } else {
         None
     }
-}
-
-#[inline]
-pub fn compose_hangul(first: char, second: char) -> Result<Option<char>, NormalizationError> {
-    Edition::U18_0_2026.compose_hangul(first, second)
 }
 
 #[inline]

@@ -41,12 +41,7 @@ pub use policy::{
 };
 pub use profile::*;
 
-use bounded_unicode::{
-    Accounting, CLASS_BIDI_CONTROL, CLASS_CANCEL_TAG, CLASS_CC, CLASS_CF, CLASS_CN, CLASS_CO,
-    CLASS_DEFAULT_IGNORABLE_CODE_POINT, CLASS_JOIN_CONTROL, CLASS_LANGUAGE_TAG,
-    CLASS_NONCHARACTER_CODE_POINT, CLASS_TAG_PAYLOAD, CLASS_VARIATION_SELECTOR, CLASS_WHITE_SPACE,
-    Edition, grapheme, normalization, range_value, scalar_classes,
-};
+use bounded_unicode::{Edition, Meter, ScalarClasses, grapheme, normalization};
 use generated_properties::SCALAR_NAMES;
 
 pub use bounded_unicode::{CLDR_VERSION, EMOJI_VERSION, UNICODE_VERSION};
@@ -220,24 +215,33 @@ impl Rule {
     }
 }
 
+pub(crate) fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: char) -> T {
+    let cp = u32::from(scalar);
+    let next = table.partition_point(|&(start, _, _)| start <= cp);
+    next.checked_sub(1)
+        .and_then(|i| table.get(i))
+        .filter(|&&(_, end, _)| cp <= end)
+        .map_or_else(T::default, |&(_, _, value)| value)
+}
+
 /// Character classes can overlap. Unassigned excludes noncharacters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u16)]
 #[non_exhaustive]
 pub enum Class {
-    Control = CLASS_CC,
-    Format = CLASS_CF,
-    PrivateUse = CLASS_CO,
-    Unassigned = CLASS_CN,
-    Noncharacter = CLASS_NONCHARACTER_CODE_POINT,
-    WhiteSpace = CLASS_WHITE_SPACE,
-    BidiControl = CLASS_BIDI_CONTROL,
-    JoinControl = CLASS_JOIN_CONTROL,
-    VariationSelector = CLASS_VARIATION_SELECTOR,
-    DefaultIgnorable = CLASS_DEFAULT_IGNORABLE_CODE_POINT,
-    TagPayload = CLASS_TAG_PAYLOAD,
-    LanguageTag = CLASS_LANGUAGE_TAG,
-    CancelTag = CLASS_CANCEL_TAG,
+    Control = 1 << 0,
+    Format = 1 << 1,
+    PrivateUse = 1 << 2,
+    Unassigned = 1 << 3,
+    Noncharacter = 1 << 4,
+    WhiteSpace = 1 << 5,
+    BidiControl = 1 << 6,
+    JoinControl = 1 << 7,
+    VariationSelector = 1 << 8,
+    DefaultIgnorable = 1 << 9,
+    TagPayload = 1 << 10,
+    LanguageTag = 1 << 11,
+    CancelTag = 1 << 12,
 }
 
 impl Class {
@@ -288,14 +292,57 @@ impl Classes {
         self.0 == 0
     }
 
-    /// Find all inspection classes that apply to a scalar.
+    /// Find all inspection classes that apply to a scalar under [`Edition::LATEST`].
     pub fn of(scalar: char) -> Self {
-        let mask = scalar_classes(scalar);
-        if mask & CLASS_NONCHARACTER_CODE_POINT == 0 {
-            Self(mask)
-        } else {
-            Self(mask & !CLASS_CN)
+        Self::for_edition(Edition::LATEST, scalar)
+    }
+
+    pub(crate) fn for_edition(edition: Edition, scalar: char) -> Self {
+        let sc = edition.scalar_classes(scalar);
+        if sc.is_empty() {
+            return Self::EMPTY;
         }
+        let mut mask = 0u16;
+        if sc.contains(ScalarClasses::CC) {
+            mask |= Class::Control as u16;
+        }
+        if sc.contains(ScalarClasses::CF) {
+            mask |= Class::Format as u16;
+        }
+        if sc.contains(ScalarClasses::CO) {
+            mask |= Class::PrivateUse as u16;
+        }
+        if sc.contains(ScalarClasses::CN) && !sc.contains(ScalarClasses::NONCHARACTER) {
+            mask |= Class::Unassigned as u16;
+        }
+        if sc.contains(ScalarClasses::NONCHARACTER) {
+            mask |= Class::Noncharacter as u16;
+        }
+        if sc.contains(ScalarClasses::WHITE_SPACE) {
+            mask |= Class::WhiteSpace as u16;
+        }
+        if sc.contains(ScalarClasses::BIDI_CONTROL) {
+            mask |= Class::BidiControl as u16;
+        }
+        if sc.contains(ScalarClasses::JOIN_CONTROL) {
+            mask |= Class::JoinControl as u16;
+        }
+        if sc.contains(ScalarClasses::VARIATION_SELECTOR) {
+            mask |= Class::VariationSelector as u16;
+        }
+        if sc.contains(ScalarClasses::DEFAULT_IGNORABLE) {
+            mask |= Class::DefaultIgnorable as u16;
+        }
+        if sc.contains(ScalarClasses::TAG_PAYLOAD) {
+            mask |= Class::TagPayload as u16;
+        }
+        if sc.contains(ScalarClasses::LANGUAGE_TAG) {
+            mask |= Class::LanguageTag as u16;
+        }
+        if sc.contains(ScalarClasses::CANCEL_TAG) {
+            mask |= Class::CancelTag as u16;
+        }
+        Self(mask)
     }
 
     pub fn contains(self, class: Class) -> bool {
@@ -694,29 +741,12 @@ impl Work {
     }
 }
 
-impl Accounting for Work {
+impl Meter for Work {
     type Error = Error;
 
-    fn charge(&mut self, steps: usize) -> Result<(), Error> {
+    fn charge(&mut self, units: u64) -> Result<(), Error> {
+        let steps = usize::try_from(units).map_err(|_| Error::Exhausted(Resource::Work))?;
         Work::charge(self, steps)
-    }
-
-    fn record_reads(&mut self, units: usize) {
-        Work::record_reads(self, units);
-    }
-
-    fn next_char_index(
-        &mut self,
-        chars: &mut std::str::CharIndices<'_>,
-    ) -> Result<Option<(usize, char)>, Error> {
-        Work::next_char_index(self, chars)
-    }
-
-    fn next_entry<'a, T>(
-        &mut self,
-        entries: &mut std::slice::Iter<'a, T>,
-    ) -> Result<Option<&'a T>, Error> {
-        Work::next_entry(self, entries)
     }
 }
 

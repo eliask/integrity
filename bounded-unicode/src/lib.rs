@@ -11,11 +11,74 @@ mod generated_properties;
 pub mod grapheme;
 pub mod normalization;
 
-pub use generated_properties::{
-    CLASS_BIDI_CONTROL, CLASS_CANCEL_TAG, CLASS_CC, CLASS_CF, CLASS_CN, CLASS_CO,
-    CLASS_DEFAULT_IGNORABLE_CODE_POINT, CLASS_JOIN_CONTROL, CLASS_LANGUAGE_TAG,
-    CLASS_NONCHARACTER_CODE_POINT, CLASS_TAG_PAYLOAD, CLASS_VARIATION_SELECTOR, CLASS_WHITE_SPACE,
-};
+pub use emoji::EmojiCursor;
+pub use normalization::{NormalizationChange, NormalizationError, NormalizationScratch};
+
+/// Opaque general category and binary property flags for a Unicode scalar value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScalarClasses(u16);
+
+impl ScalarClasses {
+    /// No property flags set.
+    pub const EMPTY: Self = Self(0);
+    /// General_Category = Control (`Cc`).
+    pub const CC: Self = Self(generated_properties::CLASS_CC);
+    /// General_Category = Format (`Cf`).
+    pub const CF: Self = Self(generated_properties::CLASS_CF);
+    /// General_Category = Private_Use (`Co`).
+    pub const CO: Self = Self(generated_properties::CLASS_CO);
+    /// General_Category = Unassigned (`Cn`).
+    pub const CN: Self = Self(generated_properties::CLASS_CN);
+    /// Binary property `Noncharacter_Code_Point`.
+    pub const NONCHARACTER: Self = Self(generated_properties::CLASS_NONCHARACTER_CODE_POINT);
+    /// Binary property `White_Space`.
+    pub const WHITE_SPACE: Self = Self(generated_properties::CLASS_WHITE_SPACE);
+    /// Binary property `Bidi_Control`.
+    pub const BIDI_CONTROL: Self = Self(generated_properties::CLASS_BIDI_CONTROL);
+    /// Binary property `Join_Control`.
+    pub const JOIN_CONTROL: Self = Self(generated_properties::CLASS_JOIN_CONTROL);
+    /// Binary property `Variation_Selector`.
+    pub const VARIATION_SELECTOR: Self = Self(generated_properties::CLASS_VARIATION_SELECTOR);
+    /// Binary property `Default_Ignorable_Code_Point`.
+    pub const DEFAULT_IGNORABLE: Self =
+        Self(generated_properties::CLASS_DEFAULT_IGNORABLE_CODE_POINT);
+    /// Tag payload scalar (`U+E0020..=U+E007E`).
+    pub const TAG_PAYLOAD: Self = Self(generated_properties::CLASS_TAG_PAYLOAD);
+    /// Legacy language tag scalar (`U+E0001`).
+    pub const LANGUAGE_TAG: Self = Self(generated_properties::CLASS_LANGUAGE_TAG);
+    /// Cancel tag scalar (`U+E007F`).
+    pub const CANCEL_TAG: Self = Self(generated_properties::CLASS_CANCEL_TAG);
+
+    /// Whether no property flags are set.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether all flags in `other` are present in `self`.
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    /// Whether `self` and `other` share at least one flag.
+    pub const fn intersects(self, other: Self) -> bool {
+        (self.0 & other.0) != 0
+    }
+
+    /// Return the union of `self` and `other`.
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Return the intersection of `self` and `other`.
+    pub const fn intersection(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// Return the flags in `self` that are not in `other`.
+    pub const fn difference(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+}
 
 /// Unicode Character Database release used by the generated tables.
 pub const UNICODE_VERSION: &str = Edition::U18_0_2026.unicode_version();
@@ -277,8 +340,8 @@ impl Edition {
     }
 
     /// Return the available general category and binary property flags under this edition.
-    pub fn scalar_classes(&self, scalar: char) -> u16 {
-        range_value(self.backend.scalar_classes, scalar)
+    pub fn scalar_classes(&self, scalar: char) -> ScalarClasses {
+        ScalarClasses(range_value(self.backend.scalar_classes, scalar))
     }
 
     /// Whether `scalar` is a combining mark (`Mn`, `Mc` or `Me`) under this edition.
@@ -340,43 +403,74 @@ impl Edition {
     }
 
     /// Visit extended grapheme clusters in `text` under this edition.
-    pub fn grapheme_clusters<A: Accounting, E: From<A::Error>>(
+    pub fn grapheme_clusters<M: Meter + ?Sized, E: From<M::Error>>(
         &self,
         text: &str,
         closed: bool,
-        work: &mut A,
-        visit: impl FnMut(usize, &str, &mut A) -> Result<(), E>,
+        meter: &mut M,
+        visit: impl FnMut(usize, &str, &mut M) -> Result<(), E>,
     ) -> Result<(), E>
     where
-        A::Error: From<grapheme::InvalidCluster>,
+        M::Error: From<grapheme::InvalidCluster>,
     {
-        grapheme::clusters_for_edition(*self, text, closed, work, visit)
+        grapheme::clusters_for_edition(*self, text, closed, meter, visit)
     }
 
     /// Visit segments of `text` that change under NFC normalization in this edition.
-    pub fn normalization_changes<A: Accounting>(
+    pub fn normalization_changes<M: Meter + ?Sized>(
         &self,
         text: &str,
         closed: bool,
-        work: &mut A,
-        visit: impl FnMut(usize, &str, &[char], usize, &mut A) -> Result<(), A::Error>,
-    ) -> Result<(), A::Error>
+        meter: &mut M,
+        visit: impl FnMut(normalization::NormalizationChange<'_>, &mut M) -> Result<(), M::Error>,
+    ) -> Result<(), M::Error>
     where
-        A::Error: From<normalization::NormalizationError>,
+        M::Error: From<normalization::NormalizationError>,
     {
-        normalization::changes_for_edition(*self, text, closed, work, visit)
+        normalization::changes_for_edition(*self, text, closed, meter, visit)
+    }
+
+    /// Visit segments of `text` that change under NFC normalization in this edition using
+    /// caller-owned bounded scratch storage.
+    pub fn normalization_changes_with_scratch<M: Meter + ?Sized>(
+        &self,
+        text: &str,
+        closed: bool,
+        meter: &mut M,
+        scratch: &mut normalization::NormalizationScratch,
+        visit: impl FnMut(normalization::NormalizationChange<'_>, &mut M) -> Result<(), M::Error>,
+    ) -> Result<(), M::Error>
+    where
+        M::Error: From<normalization::NormalizationError>,
+    {
+        normalization::changes_for_edition_with_scratch(*self, text, closed, meter, scratch, visit)
     }
 
     /// Normalize `input` to NFC scalar values under this edition.
-    pub fn nfc_scalars<A: Accounting>(
+    pub fn nfc_scalars<M: Meter + ?Sized>(
         &self,
         input: &str,
-        work: &mut A,
-    ) -> Result<Vec<char>, A::Error>
+        meter: &mut M,
+    ) -> Result<Vec<char>, M::Error>
     where
-        A::Error: From<normalization::NormalizationError>,
+        M::Error: From<normalization::NormalizationError>,
     {
-        normalization::nfc_scalars_for_edition(*self, input, work)
+        normalization::nfc_scalars_for_edition(*self, input, meter)
+    }
+
+    /// Normalize `input` to NFC scalar values into `output` under this edition using
+    /// caller-owned bounded scratch storage.
+    pub fn nfc_scalars_into<M: Meter + ?Sized>(
+        &self,
+        input: &str,
+        meter: &mut M,
+        scratch: &mut normalization::NormalizationScratch,
+        output: &mut Vec<char>,
+    ) -> Result<(), M::Error>
+    where
+        M::Error: From<normalization::NormalizationError>,
+    {
+        normalization::nfc_scalars_into_for_edition(*self, input, meter, scratch, output)
     }
 
     /// Canonical combining class (`ccc`) of `scalar` under this edition.
@@ -406,19 +500,9 @@ impl Edition {
         (self.backend.compose_hangul)(first, second)
     }
 
-    /// Advance the emoji trie from `node` on `scalar` under this edition.
-    pub fn emoji_edge(&self, node: usize, scalar: char) -> Option<usize> {
-        emoji::edge_in(self.backend, node, scalar)
-    }
-
-    /// Facts about the emoji sequence ending at `node` under this edition.
-    pub fn emoji_facts(&self, node: usize) -> emoji::SequenceFacts {
-        emoji::facts_in(self.backend, node)
-    }
-
-    /// Union of facts for sequences extending `node` under this edition.
-    pub fn emoji_continuation_facts(&self, node: usize) -> emoji::SequenceFacts {
-        emoji::continuation_facts_in(self.backend, node)
+    /// Create a cursor positioned at the root of the emoji sequence trie for this edition.
+    pub const fn emoji_cursor(&self) -> emoji::EmojiCursor {
+        emoji::EmojiCursor::new(*self)
     }
 
     /// Whether `scalar` followed by U+FE0E is a registered text-presentation pair under this edition.
@@ -427,35 +511,70 @@ impl Edition {
     }
 }
 
-/// Caller-supplied accounting for Unicode processing.
-pub trait Accounting {
+/// Dyn-compatible work meter: decides whether Unicode processing continues.
+pub trait Meter {
     type Error;
 
-    fn charge(&mut self, steps: usize) -> Result<(), Self::Error>;
-    fn record_reads(&mut self, units: usize);
-    fn next_char_index(
-        &mut self,
-        chars: &mut std::str::CharIndices<'_>,
-    ) -> Result<Option<(usize, char)>, Self::Error>;
-    fn next_entry<'a, T>(
-        &mut self,
-        entries: &mut std::slice::Iter<'a, T>,
-    ) -> Result<Option<&'a T>, Self::Error>;
+    fn charge(&mut self, units: u64) -> Result<(), Self::Error>;
 }
 
-/// Return the available general category and binary property flags.
-pub fn scalar_classes(scalar: char) -> u16 {
-    Edition::U18_0_2026.scalar_classes(scalar)
+impl<M: Meter + ?Sized> Meter for &mut M {
+    type Error = M::Error;
+
+    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
+        (**self).charge(units)
+    }
 }
 
-pub fn is_mark(scalar: char) -> bool {
-    Edition::U18_0_2026.is_mark(scalar)
+/// Error returned by [`WorkBudget`] when an operation would exceed its work allowance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct WorkExhausted;
+
+impl fmt::Display for WorkExhausted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("work budget exhausted")
+    }
 }
 
-/// Effective scripts for a letter, excluding Common and Inherited.
-/// Nonletters return `None`. A Common or Inherited letter can have an empty set.
-pub fn letter_scripts(scalar: char) -> Option<ScriptSet> {
-    Edition::U18_0_2026.letter_scripts(scalar)
+impl std::error::Error for WorkExhausted {}
+
+/// Standalone [`Meter`] backed by a `u64` work allowance.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WorkBudget {
+    remaining: u64,
+    consumed: u64,
+}
+
+impl WorkBudget {
+    /// Create a new work budget with `limit` available units.
+    pub const fn new(limit: u64) -> Self {
+        Self {
+            remaining: limit,
+            consumed: 0,
+        }
+    }
+
+    /// Remaining unspent work units.
+    pub const fn remaining(&self) -> u64 {
+        self.remaining
+    }
+
+    /// Cumulative charged work units.
+    pub const fn consumed(&self) -> u64 {
+        self.consumed
+    }
+}
+
+impl Meter for WorkBudget {
+    type Error = WorkExhausted;
+
+    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
+        let next = self.remaining.checked_sub(units).ok_or(WorkExhausted)?;
+        self.remaining = next;
+        self.consumed = self.consumed.saturating_add(units);
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -470,15 +589,7 @@ pub enum JoiningType {
     Transparent,
 }
 
-pub fn joining_type(scalar: char) -> JoiningType {
-    Edition::U18_0_2026.joining_type(scalar)
-}
-
-pub fn is_flag_id(id: &str) -> bool {
-    Edition::U18_0_2026.is_flag_id(id)
-}
-
-pub fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: char) -> T {
+pub(crate) fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: char) -> T {
     let cp = u32::from(scalar);
     let next = table.partition_point(|&(start, _, _)| start <= cp);
     next.checked_sub(1)
@@ -489,7 +600,7 @@ pub fn range_value<T: Copy + Default>(table: &[(u32, u32, T)], scalar: char) -> 
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::panic, clippy::unwrap_used)]
 
     use std::collections::HashSet;
 
@@ -498,15 +609,22 @@ mod tests {
     use crate::grapheme::InvalidCluster;
     use crate::normalization::NormalizationError;
 
-    #[derive(Debug)]
+    #[derive(Debug, PartialEq, Eq)]
     enum TestError {
-        Normalization,
+        Exhausted,
+        Normalization(NormalizationError),
         Cluster,
     }
 
+    impl From<WorkExhausted> for TestError {
+        fn from(_: WorkExhausted) -> Self {
+            Self::Exhausted
+        }
+    }
+
     impl From<NormalizationError> for TestError {
-        fn from(_: NormalizationError) -> Self {
-            Self::Normalization
+        fn from(err: NormalizationError) -> Self {
+            Self::Normalization(err)
         }
     }
 
@@ -516,29 +634,29 @@ mod tests {
         }
     }
 
-    struct TestAccounting;
+    struct TestMeter {
+        budget: WorkBudget,
+    }
 
-    impl Accounting for TestAccounting {
+    impl TestMeter {
+        fn unlimited() -> Self {
+            Self {
+                budget: WorkBudget::new(u64::MAX),
+            }
+        }
+
+        fn with_limit(limit: u64) -> Self {
+            Self {
+                budget: WorkBudget::new(limit),
+            }
+        }
+    }
+
+    impl Meter for TestMeter {
         type Error = TestError;
 
-        fn charge(&mut self, _steps: usize) -> Result<(), Self::Error> {
-            Ok(())
-        }
-
-        fn record_reads(&mut self, _units: usize) {}
-
-        fn next_char_index(
-            &mut self,
-            chars: &mut std::str::CharIndices<'_>,
-        ) -> Result<Option<(usize, char)>, Self::Error> {
-            Ok(chars.next())
-        }
-
-        fn next_entry<'a, T>(
-            &mut self,
-            entries: &mut std::slice::Iter<'a, T>,
-        ) -> Result<Option<&'a T>, Self::Error> {
-            Ok(entries.next())
+        fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
+            self.budget.charge(units).map_err(TestError::from)
         }
     }
 
@@ -562,7 +680,8 @@ mod tests {
         }
     }
 
-    static TEST_SCALAR_CLASSES: &[(u32, u32, u16)] = &[(0x41, 0x41, CLASS_WHITE_SPACE)];
+    static TEST_SCALAR_CLASSES: &[(u32, u32, u16)] =
+        &[(0x41, 0x41, generated_properties::CLASS_WHITE_SPACE)];
     static TEST_MARKS: &[(u32, u32, bool)] = &[(0x5A, 0x5A, true)];
     static TEST_SCRIPT_NAMES: &[(&str, Script)] = &[
         ("TestA", Script::from_bit(4)),
@@ -708,10 +827,16 @@ mod tests {
 
     #[test]
     fn dispatches_properties_through_edition_backend() {
-        assert_eq!(TEST_EDITION.scalar_classes('A'), CLASS_WHITE_SPACE);
-        assert_eq!(TEST_EDITION.scalar_classes(' '), 0);
-        assert_eq!(Edition::U18_0_2026.scalar_classes('A'), 0);
-        assert_eq!(Edition::U18_0_2026.scalar_classes(' '), CLASS_WHITE_SPACE);
+        assert_eq!(TEST_EDITION.scalar_classes('A'), ScalarClasses::WHITE_SPACE);
+        assert_eq!(TEST_EDITION.scalar_classes(' '), ScalarClasses::EMPTY);
+        assert_eq!(
+            Edition::U18_0_2026.scalar_classes('A'),
+            ScalarClasses::EMPTY
+        );
+        assert_eq!(
+            Edition::U18_0_2026.scalar_classes(' '),
+            ScalarClasses::WHITE_SPACE
+        );
 
         assert!(TEST_EDITION.is_mark('Z'));
         assert!(!TEST_EDITION.is_mark('\u{0301}'));
@@ -764,8 +889,9 @@ mod tests {
         };
         let collect_clusters = |edition: Edition, text: &str| -> Vec<String> {
             let mut out = Vec::new();
+            let mut meter = TestMeter::unlimited();
             edition
-                .grapheme_clusters(text, true, &mut TestAccounting, |_, cluster, _| {
+                .grapheme_clusters(text, true, &mut meter, |_, cluster, _| {
                     out.push(cluster.to_owned());
                     Ok::<(), TestError>(())
                 })
@@ -800,9 +926,9 @@ mod tests {
             vec!["Q", "Q", "Q"]
         );
 
-        // grapheme_boundaries() helper and Boundaries::new() default.
+        // grapheme_boundaries() helper and Boundaries::for_edition.
         let mut b_latest = Edition::LATEST.grapheme_boundaries();
-        let mut b_default = grapheme::Boundaries::new();
+        let mut b_default = grapheme::Boundaries::for_edition(Edition::U18_0_2026);
         assert_eq!(b_latest.starts_cluster('B'), b_default.starts_cluster('B'));
         assert_eq!(b_latest.starts_cluster('A'), b_default.starts_cluster('A'));
     }
@@ -811,16 +937,16 @@ mod tests {
     fn dispatches_normalization_through_edition_backend() {
         let changes_for = |edition: Edition, text: &str| -> Vec<(usize, String, String)> {
             let mut out = Vec::new();
+            let mut meter = TestMeter::unlimited();
             edition
-                .normalization_changes(
-                    text,
-                    true,
-                    &mut TestAccounting,
-                    |offset, orig, nfc, _, _| {
-                        out.push((offset, orig.to_owned(), nfc.iter().collect()));
-                        Ok(())
-                    },
-                )
+                .normalization_changes(text, true, &mut meter, |change, _| {
+                    out.push((
+                        change.start(),
+                        change.source().to_owned(),
+                        change.normalized_scalars().iter().collect(),
+                    ));
+                    Ok(())
+                })
                 .unwrap();
             out
         };
@@ -882,7 +1008,7 @@ mod tests {
         );
 
         let nfc: String = TEST_EDITION
-            .nfc_scalars("AL", &mut TestAccounting)
+            .nfc_scalars("AL", &mut TestMeter::unlimited())
             .unwrap()
             .into_iter()
             .collect();
@@ -891,34 +1017,28 @@ mod tests {
 
     #[test]
     fn dispatches_emoji_through_edition_backend() {
-        let node1 = TEST_EDITION.emoji_edge(0, 'x').unwrap();
-        assert_eq!(node1, 1);
+        let root = TEST_EDITION.emoji_cursor();
+        assert!(!format!("{root:?}").contains("node"));
+        let node1 = root.step('x').unwrap();
+        assert_ne!(node1, root);
+        assert!(node1.facts().intersects(SequenceFacts::RGI));
+        assert!(!node1.facts().intersects(SequenceFacts::FULLY_QUALIFIED));
         assert!(
-            TEST_EDITION
-                .emoji_facts(node1)
-                .intersects(SequenceFacts::RGI)
-        );
-        assert!(
-            !TEST_EDITION
-                .emoji_facts(node1)
-                .intersects(SequenceFacts::FULLY_QUALIFIED)
-        );
-        assert!(
-            TEST_EDITION
-                .emoji_continuation_facts(node1)
+            node1
+                .continuation_facts()
                 .intersects(SequenceFacts::FULLY_QUALIFIED)
         );
 
-        let node2 = TEST_EDITION.emoji_edge(node1, 'y').unwrap();
-        assert_eq!(node2, 2);
+        let node2 = node1.step('y').unwrap();
+        assert!(node2.facts().intersects(SequenceFacts::FULLY_QUALIFIED));
+        assert_eq!(root.step('\u{1F600}'), None);
         assert!(
-            TEST_EDITION
-                .emoji_facts(node2)
-                .intersects(SequenceFacts::FULLY_QUALIFIED)
+            Edition::U18_0_2026
+                .emoji_cursor()
+                .step('\u{1F600}')
+                .is_some()
         );
-        assert_eq!(TEST_EDITION.emoji_edge(0, '\u{1F600}'), None);
-        assert!(Edition::U18_0_2026.emoji_edge(0, '\u{1F600}').is_some());
-        assert_eq!(Edition::U18_0_2026.emoji_edge(0, 'x'), None);
+        assert_eq!(Edition::U18_0_2026.emoji_cursor().step('x'), None);
 
         assert!(TEST_EDITION.text_presentation_base('z'));
         assert!(!TEST_EDITION.text_presentation_base('#'));
@@ -980,5 +1100,240 @@ mod tests {
         for [a, b] in generated_properties::SCRIPT_NAMES.array_windows() {
             assert!(a.0 < b.0, "SCRIPT_NAMES not strictly sorted");
         }
+    }
+
+    #[test]
+    fn scalar_classes_set_operations_and_u18_flags() {
+        assert!(ScalarClasses::EMPTY.is_empty());
+        assert_eq!(ScalarClasses::default(), ScalarClasses::EMPTY);
+
+        let combined = ScalarClasses::CF
+            .union(ScalarClasses::DEFAULT_IGNORABLE)
+            .union(ScalarClasses::TAG_PAYLOAD);
+        assert!(!combined.is_empty());
+        assert!(combined.contains(ScalarClasses::CF));
+        assert!(combined.contains(ScalarClasses::CF.union(ScalarClasses::TAG_PAYLOAD)));
+        assert!(!combined.contains(ScalarClasses::WHITE_SPACE));
+        assert!(combined.intersects(ScalarClasses::TAG_PAYLOAD));
+        assert!(!combined.intersects(ScalarClasses::BIDI_CONTROL));
+        assert_eq!(
+            combined.intersection(ScalarClasses::CF.union(ScalarClasses::WHITE_SPACE)),
+            ScalarClasses::CF
+        );
+        assert_eq!(
+            combined.difference(ScalarClasses::TAG_PAYLOAD),
+            ScalarClasses::CF.union(ScalarClasses::DEFAULT_IGNORABLE)
+        );
+
+        let u18 = Edition::U18_0_2026;
+        assert!(u18.scalar_classes('\0').contains(ScalarClasses::CC));
+        assert!(u18.scalar_classes('\u{200B}').contains(ScalarClasses::CF));
+        assert!(u18.scalar_classes('\u{E000}').contains(ScalarClasses::CO));
+        assert!(u18.scalar_classes('\u{0378}').contains(ScalarClasses::CN));
+        assert!(
+            u18.scalar_classes('\u{FDD0}')
+                .contains(ScalarClasses::NONCHARACTER)
+        );
+        assert!(
+            u18.scalar_classes('\u{202E}')
+                .contains(ScalarClasses::BIDI_CONTROL)
+        );
+        assert!(
+            u18.scalar_classes('\u{200C}')
+                .contains(ScalarClasses::JOIN_CONTROL)
+        );
+        assert!(
+            u18.scalar_classes('\u{FE0F}')
+                .contains(ScalarClasses::VARIATION_SELECTOR)
+        );
+        assert!(
+            u18.scalar_classes('\u{00AD}')
+                .contains(ScalarClasses::DEFAULT_IGNORABLE)
+        );
+        assert!(
+            u18.scalar_classes('\u{E0061}')
+                .contains(ScalarClasses::TAG_PAYLOAD)
+        );
+        assert!(
+            u18.scalar_classes('\u{E0001}')
+                .contains(ScalarClasses::LANGUAGE_TAG)
+        );
+        assert!(
+            u18.scalar_classes('\u{E007F}')
+                .contains(ScalarClasses::CANCEL_TAG)
+        );
+    }
+
+    #[test]
+    fn work_budget_and_dyn_meter_dispatch() {
+        let mut budget = WorkBudget::new(10);
+        assert_eq!(budget.remaining(), 10);
+        assert_eq!(budget.consumed(), 0);
+        {
+            let dyn_budget: &mut dyn Meter<Error = WorkExhausted> = &mut budget;
+            assert_eq!(dyn_budget.charge(4), Ok(()));
+            assert_eq!(dyn_budget.charge(6), Ok(()));
+            assert_eq!(dyn_budget.charge(1), Err(WorkExhausted));
+        }
+        assert_eq!(budget.remaining(), 0);
+        assert_eq!(budget.consumed(), 10);
+        assert_eq!(format!("{WorkExhausted}"), "work budget exhausted");
+
+        let mut meter = TestMeter::with_limit(50);
+        let dyn_meter: &mut dyn Meter<Error = TestError> = &mut meter;
+        let mut clusters = Vec::new();
+        Edition::U18_0_2026
+            .grapheme_clusters("e\u{0301}x", true, dyn_meter, |start, cluster, m| {
+                m.charge(1)?;
+                clusters.push((start, cluster.to_owned()));
+                Ok::<(), TestError>(())
+            })
+            .unwrap();
+        assert_eq!(
+            clusters,
+            vec![(0, "e\u{0301}".to_owned()), (3, "x".to_owned())]
+        );
+
+        let mut scratch = NormalizationScratch::new();
+        let mut changes = Vec::new();
+        Edition::U18_0_2026
+            .normalization_changes_with_scratch(
+                "ae\u{0301}",
+                true,
+                dyn_meter,
+                &mut scratch,
+                |change, m| {
+                    m.charge(1)?;
+                    changes.push((
+                        change.start(),
+                        change.source().to_owned(),
+                        change.normalized_scalars().iter().collect::<String>(),
+                        change.normalized_utf8_len(),
+                    ));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            changes,
+            vec![(1, "e\u{0301}".to_owned(), "é".to_owned(), 2)]
+        );
+
+        let mut nfc_out = Vec::new();
+        Edition::U18_0_2026
+            .nfc_scalars_into("e\u{0301}", dyn_meter, &mut scratch, &mut nfc_out)
+            .unwrap();
+        assert_eq!(nfc_out, vec!['é']);
+
+        let nfc_vec = Edition::U18_0_2026
+            .nfc_scalars("e\u{0301}", dyn_meter)
+            .unwrap();
+        assert_eq!(nfc_vec, vec!['é']);
+
+        let mut tiny = TestMeter::with_limit(1);
+        let err = Edition::U18_0_2026
+            .nfc_scalars("e\u{0301}", &mut tiny)
+            .unwrap_err();
+        assert_eq!(err, TestError::Exhausted);
+    }
+
+    #[test]
+    fn normalization_scratch_enforces_max_bytes_and_allows_exact_offset_resume() {
+        let input = "e\u{0301}a\u{0301}\u{0323}";
+        // Segment 1: "e\u{0301}" (bytes 0..3) -> 2 decomposed, 1 composed.
+        // Segment 2: "a\u{0301}\u{0323}" (bytes 3..8) -> 3 decomposed, 2 composed ("\u{1EA1}\u{0301}").
+        let one_item = std::mem::size_of::<(u8, usize, char)>();
+        let one_char = std::mem::size_of::<char>();
+        let seg1_need = 2 * one_item + one_char;
+        let seg2_need = 3 * one_item + 2 * one_char;
+
+        let mut scratch = NormalizationScratch::with_max_bytes(seg1_need);
+        assert_eq!(scratch.max_bytes(), Some(seg1_need));
+        assert_eq!(scratch.reserved_bytes(), 0);
+
+        let mut meter = TestMeter::unlimited();
+        let mut emitted = Vec::new();
+        let mut resume_at = 0usize;
+        let err = Edition::U18_0_2026
+            .normalization_changes_with_scratch(
+                input,
+                true,
+                &mut meter,
+                &mut scratch,
+                |change, _| {
+                    let next_offset = change.start() + change.source().len();
+                    emitted.push((
+                        change.start(),
+                        change.source().to_owned(),
+                        change.normalized_scalars().iter().collect::<String>(),
+                    ));
+                    resume_at = next_offset;
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+
+        let required = match err {
+            TestError::Normalization(NormalizationError::SegmentTooLarge { required_bytes }) => {
+                required_bytes
+            }
+            other => panic!("unexpected error: {other:?}"),
+        };
+        assert!(required > seg1_need);
+        assert!(required <= seg2_need);
+        assert!(scratch.reserved_bytes() <= seg1_need);
+        assert_eq!(emitted, vec![(0, "e\u{0301}".to_owned(), "é".to_owned())]);
+        assert_eq!(resume_at, 3);
+
+        // Retry from the exact failing offset with a scratch sized for segment 2.
+        let mut larger = NormalizationScratch::with_max_bytes(seg2_need);
+        Edition::U18_0_2026
+            .normalization_changes_with_scratch(
+                &input[resume_at..],
+                true,
+                &mut meter,
+                &mut larger,
+                |change, _| {
+                    emitted.push((
+                        resume_at + change.start(),
+                        change.source().to_owned(),
+                        change.normalized_scalars().iter().collect::<String>(),
+                    ));
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(larger.reserved_bytes() <= seg2_need);
+        assert_eq!(
+            emitted,
+            vec![
+                (0, "e\u{0301}".to_owned(), "é".to_owned()),
+                (
+                    3,
+                    "a\u{0301}\u{0323}".to_owned(),
+                    "\u{1EA1}\u{0301}".to_owned()
+                ),
+            ]
+        );
+
+        // nfc_scalars_into enforces max_bytes and leaves output untouched on failure.
+        let mut out = vec!['x'];
+        let mut too_small = NormalizationScratch::with_max_bytes(one_item);
+        let err = Edition::U18_0_2026
+            .nfc_scalars_into("e\u{0301}", &mut meter, &mut too_small, &mut out)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            TestError::Normalization(NormalizationError::SegmentTooLarge { .. })
+        ));
+        assert_eq!(out, vec!['x']);
+
+        larger.clear();
+        let reserved_before = larger.reserved_bytes();
+        Edition::U18_0_2026
+            .nfc_scalars_into("e\u{0301}", &mut meter, &mut larger, &mut out)
+            .unwrap();
+        assert_eq!(out, vec!['é']);
+        assert_eq!(larger.reserved_bytes(), reserved_before);
     }
 }

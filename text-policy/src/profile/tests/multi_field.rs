@@ -1993,6 +1993,7 @@ fn run_refusals_decide_before_the_rest_of_the_run_is_read() {
         let mut work = Work::new(limit);
         let mut findings = scan::Findings::new(0, false);
         let result = check_candidate(
+            Edition::U18_0_2026,
             rule.into(),
             Rules::default(),
             packs,
@@ -2043,17 +2044,19 @@ fn round_six_validated_tag_ranges_cannot_be_read_again_for_free() {
 fn long_combining_run_needs_work_for_comparison_in_both_paths() {
     let input = "\u{0301}".repeat(100_000);
     let mut normalization = Work::new(usize::MAX);
-    crate::normalization::changes(&input, true, &mut normalization, |_, _, _, _, _| {
-        Err(Error::Internal)
-    })
-    .unwrap();
+    bounded_unicode::Edition::U18_0_2026
+        .normalization_changes(&input, true, &mut normalization, |_, _| {
+            Err(Error::Internal)
+        })
+        .unwrap();
     let before_comparison = usize::MAX - normalization.remaining - input.len();
-    let reads_before_comparison = normalization.reads - 2 * input.len();
+    let reads_before_comparison = normalization.reads;
     for repair in [false, true] {
         for budget in [16, before_comparison, before_comparison + input.len()] {
             let mut work = Work::new(budget);
             let result = if repair {
-                rewrite::apply(
+                rewrite::apply_for_edition(
+                    bounded_unicode::Edition::U18_0_2026,
                     Rule::NonNfc,
                     &input,
                     &mut String::new(),

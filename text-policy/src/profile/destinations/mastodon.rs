@@ -1,3 +1,5 @@
+use bounded_unicode::Edition;
+
 use crate::{Error, Work, grapheme, push};
 
 use super::ruby_strip_edge;
@@ -5,7 +7,6 @@ use super::ruby_strip_edge;
 pub(super) const MAX: usize = 500;
 const URL_WEIGHT: usize = 23;
 
-#[derive(Default)]
 pub(super) struct Count {
     graphemes: grapheme::Boundaries,
     pub(super) total: usize,
@@ -14,6 +15,15 @@ pub(super) struct Count {
 }
 
 impl Count {
+    pub(super) fn new(edition: Edition) -> Self {
+        Self {
+            graphemes: edition.grapheme_boundaries(),
+            total: 0,
+            trimmed_total: 0,
+            cap: 0,
+        }
+    }
+
     fn scalar(&mut self, c: char, start: usize) {
         if self.graphemes.starts_cluster(c) {
             if self.trimmed_total <= MAX {
@@ -28,8 +38,8 @@ impl Count {
     }
 }
 
-fn plain(text: &str, offset: usize, mut measured: impl FnMut(usize)) -> Count {
-    let mut count = Count::default();
+fn plain(edition: Edition, text: &str, offset: usize, mut measured: impl FnMut(usize)) -> Count {
+    let mut count = Count::new(edition);
     for (pos, scalar) in text.char_indices() {
         count.scalar(scalar, offset + pos);
         measured(count.trimmed_total);
@@ -37,9 +47,9 @@ fn plain(text: &str, offset: usize, mut measured: impl FnMut(usize)) -> Count {
     count
 }
 
-pub(super) fn warning(text: &str, work: &mut Work) -> (usize, usize) {
+pub(super) fn warning(edition: Edition, text: &str, work: &mut Work) -> (usize, usize) {
     let (text, offset) = prepare_contents(text);
-    let count = plain(text, offset, |total| {
+    let count = plain(edition, text, offset, |total| {
         if total > MAX {
             work.exceed(crate::Length::MastodonWeighted, MAX);
         }
@@ -48,6 +58,7 @@ pub(super) fn warning(text: &str, work: &mut Work) -> (usize, usize) {
 }
 
 pub(super) fn count(
+    edition: Edition,
     body: &str,
     warning: &str,
     quote: bool,
@@ -64,7 +75,7 @@ pub(super) fn count(
     }
     let (body, offset) = prepare_contents(body);
     let (warning, _) = prepare_contents(warning);
-    let mut count = countable_length(body, offset, warning, work, &mut measured)?;
+    let mut count = countable_length(edition, body, offset, warning, work, &mut measured)?;
     if promoted {
         count.cap = 0;
     }
@@ -94,6 +105,7 @@ fn prepare_contents(text: &str) -> (&str, usize) {
 }
 
 fn countable_length(
+    edition: Edition,
     text: &str,
     offset: usize,
     warning: &str,
@@ -101,7 +113,7 @@ fn countable_length(
     measured: &mut impl FnMut(usize, &mut Work),
 ) -> Result<Count, Error> {
     // Promotion is settled, so the warning's ordinary count is a lower bound.
-    let mut count = plain(warning, 0, |total| measured(total, work));
+    let mut count = plain(edition, warning, 0, |total| measured(total, work));
     count.cap = 0;
     if text.chars().all(char::is_whitespace) {
         return Ok(count);

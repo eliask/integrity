@@ -3,9 +3,11 @@ use std::{
     str::{CharIndices, Chars},
 };
 
+use bounded_unicode::Edition;
+
 use crate::{
     EditBlock, EditPass, Error, Kind, Offset, Refusal, RepairConflictCause, Resource, Rule, RuleId,
-    SourceText, Work, append, emoji, grapheme, normalization, push, require, scan,
+    SourceText, Work, append, emoji, grapheme, push, require, scan,
 };
 
 pub(super) struct Change {
@@ -139,7 +141,8 @@ fn common_edge(
     Ok(bytes)
 }
 
-pub(super) fn apply(
+pub(super) fn apply_for_edition(
+    edition: Edition,
     rule: Rule,
     input: &str,
     output: &mut String,
@@ -173,7 +176,7 @@ pub(super) fn apply(
         Rule::Emoji => {
             // Validate every original cluster before constructing the output.
             let mut deleted = Vec::new();
-            emoji::matches(input, true, work, |cluster, matched, work| {
+            emoji::matches(edition, input, true, work, |cluster, matched, work| {
                 if cluster == matched {
                     work.charge(1)?;
                     push(&mut deleted, cluster)?;
@@ -193,25 +196,31 @@ pub(super) fn apply(
             }
         }
         Rule::LineEndWhitespace => {
-            check_line_end_marks(input, work, |work| {
+            check_line_end_marks(edition, input, work, |work| {
                 decide_conflict(RepairConflictCause::ChangesGraphemeSegmentation, work);
             })?;
-            scan::line_end_whitespace(input, true, work, |span, work| {
+            scan::line_end_whitespace(edition, input, true, work, |span, work| {
                 rewrite.replace(span, [], 0, work)?;
                 Ok(())
             })?
         }
-        Rule::OuterWhitespace => scan::outer_whitespace(input, true, work, |span, work| {
-            if let Some(span) = span {
-                rewrite.replace(span, [], 0, work)?;
-            }
-            Ok(())
-        })?,
-        Rule::NonNfc => {
-            normalization::changes(input, true, work, |at, original, nfc, bytes, work| {
-                rewrite.normalize(at, original, nfc, bytes, work)
+        Rule::OuterWhitespace => {
+            scan::outer_whitespace(edition, input, true, work, |span, work| {
+                if let Some(span) = span {
+                    rewrite.replace(span, [], 0, work)?;
+                }
+                Ok(())
             })?
         }
+        Rule::NonNfc => edition.normalization_changes(input, true, work, |change, work| {
+            rewrite.normalize(
+                change.start(),
+                change.source(),
+                change.normalized_scalars(),
+                change.normalized_utf8_len(),
+                work,
+            )
+        })?,
         _ => return Err(Error::Internal.into()),
     }
     rewrite.finish(work)?;
@@ -219,7 +228,7 @@ pub(super) fn apply(
     // CR and CRLF are already whole line-break clusters. NFC preserves
     // grapheme boundaries under canonical equivalence.
     if !changes.is_empty() && !matches!(rule, Rule::Cr | Rule::NonNfc) {
-        check_segmentation(input, output, &changes, work, |work| {
+        check_segmentation(edition, input, output, &changes, work, |work| {
             decide_conflict(RepairConflictCause::ChangesGraphemeSegmentation, work);
         })?;
     }
@@ -227,13 +236,14 @@ pub(super) fn apply(
 }
 
 fn check_line_end_marks(
+    edition: Edition,
     input: &str,
     work: &mut Work,
     decide: impl Fn(&mut Work),
 ) -> Result<(), Failure> {
     // A final cluster can contain whitespace followed by attached marks.
     // Check whether trimming its whitespace would move a boundary.
-    let mut boundaries = grapheme::Boundaries::default();
+    let mut boundaries = edition.grapheme_boundaries();
     let mut cluster_start = 0;
     let mut whitespace = None;
     let mut conflict = None;
@@ -249,7 +259,7 @@ fn check_line_end_marks(
         if boundary {
             conflict = None;
         }
-        if scan::is_horizontal_whitespace(scalar) {
+        if scan::is_horizontal_whitespace(edition, scalar) {
             whitespace.get_or_insert((at, cluster_start, boundary, before));
         } else if let Some((start, preceding, true, mut before_run)) = whitespace.take()
             && !boundary
@@ -286,10 +296,10 @@ struct BoundaryCursor<'a> {
 }
 
 impl<'a> BoundaryCursor<'a> {
-    fn new(text: &'a str) -> Self {
+    fn new(edition: Edition, text: &'a str) -> Self {
         Self {
             chars: text.char_indices(),
-            boundaries: grapheme::Boundaries::default(),
+            boundaries: edition.grapheme_boundaries(),
             cluster_start: 0,
         }
     }
@@ -318,14 +328,15 @@ impl<'a> BoundaryCursor<'a> {
 }
 
 fn check_segmentation(
+    edition: Edition,
     input: &str,
     output: &str,
     changes: &[Change],
     work: &mut Work,
     decide: impl Fn(&mut Work),
 ) -> Result<(), Failure> {
-    let mut before = BoundaryCursor::new(input);
-    let mut after = BoundaryCursor::new(output);
+    let mut before = BoundaryCursor::new(edition, input);
+    let mut after = BoundaryCursor::new(edition, output);
     let mut edits = changes.iter();
     let (mut start, mut mapped_start) = (0, 0);
     loop {

@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use bounded_unicode::Accounting;
+use bounded_unicode::Meter;
 
 use crate::RuleId;
 
@@ -551,11 +551,11 @@ impl IngressMap {
         Some(Anchor::new(self.original.id(), orig_offset, affinity))
     }
 
-    fn project_forward<A: Accounting>(
+    fn project_forward<M: Meter + ?Sized>(
         &self,
         span: Span,
-        accounting: &mut A,
-    ) -> Result<Option<ForwardIngress>, A::Error> {
+        accounting: &mut M,
+    ) -> Result<Option<ForwardIngress>, M::Error> {
         accounting.charge(1)?;
         if span.source() == self.decoded.id() {
             if span.end() > self.decoded_len {
@@ -599,12 +599,12 @@ impl IngressMap {
         }))
     }
 
-    fn map_original_offset_forward<A: Accounting>(
+    fn map_original_offset_forward<M: Meter + ?Sized>(
         &self,
         offset: Offset,
         is_end: bool,
-        accounting: &mut A,
-    ) -> Result<(Offset, bool), A::Error> {
+        accounting: &mut M,
+    ) -> Result<(Offset, bool), M::Error> {
         if offset <= self.signature_len {
             return Ok((0, false));
         }
@@ -619,7 +619,6 @@ impl IngressMap {
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
             accounting.charge(1)?;
-            accounting.record_reads(1);
             if let Some(run) = self.runs.get(mid) {
                 if run.original_end() <= offset {
                     lo = mid + 1;
@@ -1050,17 +1049,17 @@ impl EditMap {
         start: Offset,
         end: Offset,
     ) -> Attribution {
-        self.try_attribute_pass_range(pass_index, start, end, &mut NoopAccounting)
+        self.try_attribute_pass_range(pass_index, start, end, &mut NoopMeter)
             .unwrap_or(Attribution::Unavailable)
     }
 
-    pub(crate) fn try_attribute_pass_range<A: Accounting>(
+    pub(crate) fn try_attribute_pass_range<M: Meter + ?Sized>(
         &self,
         pass_index: usize,
         start: Offset,
         end: Offset,
-        accounting: &mut A,
-    ) -> Result<Attribution, SpanComputeError<A::Error>> {
+        accounting: &mut M,
+    ) -> Result<Attribution, SpanComputeError<M::Error>> {
         let Some(stage_len) = self.stage_len(pass_index) else {
             return Ok(Attribution::Unavailable);
         };
@@ -1081,7 +1080,7 @@ impl EditMap {
         let mut inserted_anchor: Option<(usize, Offset)> = None;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
-            accounting.charge(1).map_err(SpanComputeError::Accounting)?;
+            accounting.charge(1).map_err(SpanComputeError::Meter)?;
             let mut next_ranges = Vec::new();
             for q in ranges {
                 try_walk_range_backward(
@@ -1147,22 +1146,21 @@ impl EditMap {
 
     /// Compute coalesced records with original attributions and independent surviving output spans.
     pub fn compute_surviving_spans(&self) -> Vec<CoalescedRecord> {
-        self.compute_surviving_spans_with_accounting(&mut NoopAccounting)
+        self.compute_surviving_spans_with_accounting(&mut NoopMeter)
             .unwrap_or_default()
     }
 
-    pub(crate) fn compute_surviving_spans_with_accounting<A: Accounting>(
+    pub(crate) fn compute_surviving_spans_with_accounting<M: Meter + ?Sized>(
         &self,
-        accounting: &mut A,
-    ) -> Result<Vec<CoalescedRecord>, SpanComputeError<A::Error>> {
+        accounting: &mut M,
+    ) -> Result<Vec<CoalescedRecord>, SpanComputeError<M::Error>> {
         let mut records = Vec::new();
         for (pass_index, pass) in self.passes.iter().enumerate() {
-            accounting.charge(1).map_err(SpanComputeError::Accounting)?;
+            accounting.charge(1).map_err(SpanComputeError::Meter)?;
             let mut cursor = 0usize;
             let edits = pass.edits();
             while let Some(first) = edits.get(cursor) {
-                accounting.charge(1).map_err(SpanComputeError::Accounting)?;
-                accounting.record_reads(1);
+                accounting.charge(1).map_err(SpanComputeError::Meter)?;
                 let in_start = first.record_before.start;
                 let out_start = first.record_after.start;
                 let mut in_end = first.record_before.end;
@@ -1173,8 +1171,7 @@ impl EditMap {
                     if next.record_before.start != in_end {
                         break;
                     }
-                    accounting.charge(1).map_err(SpanComputeError::Accounting)?;
-                    accounting.record_reads(1);
+                    accounting.charge(1).map_err(SpanComputeError::Meter)?;
                     in_end = next.record_before.end;
                     out_end = next.record_after.end;
                     cursor += 1;
@@ -1209,18 +1206,18 @@ impl EditMap {
         out_start: Offset,
         out_end: Offset,
     ) -> Option<Span> {
-        self.try_surviving_span(pass_index, out_start, out_end, &mut NoopAccounting)
+        self.try_surviving_span(pass_index, out_start, out_end, &mut NoopMeter)
             .ok()
             .flatten()
     }
 
-    fn try_surviving_span<A: Accounting>(
+    fn try_surviving_span<M: Meter + ?Sized>(
         &self,
         pass_index: usize,
         out_start: Offset,
         out_end: Offset,
-        accounting: &mut A,
-    ) -> Result<Option<Span>, SpanComputeError<A::Error>> {
+        accounting: &mut M,
+    ) -> Result<Option<Span>, SpanComputeError<M::Error>> {
         let Some(pass) = self.passes.get(pass_index) else {
             return Ok(None);
         };
@@ -1233,7 +1230,7 @@ impl EditMap {
         let mut marks = Vec::new();
         vec_try_push(&mut marks, Interval::new(out_start, out_end))?;
         for later in later_passes {
-            accounting.charge(1).map_err(SpanComputeError::Accounting)?;
+            accounting.charge(1).map_err(SpanComputeError::Meter)?;
             let mut next_marks = Vec::new();
             for mark in marks {
                 try_propagate_mark_forward(later, mark, &mut next_marks, accounting)?;
@@ -1254,11 +1251,11 @@ impl EditMap {
     }
 
     /// Project a source or decoded [`Span`] forward to the final output, charging `accounting`.
-    pub fn project_span<A: Accounting>(
+    pub fn project_span<M: Meter + ?Sized>(
         &self,
         span: Span,
-        accounting: &mut A,
-    ) -> Result<ProjectedSpan, A::Error> {
+        accounting: &mut M,
+    ) -> Result<ProjectedSpan, M::Error> {
         let Some(ingress_state) = self.ingress.project_forward(span, accounting)? else {
             return Ok(ProjectedSpan::Unavailable);
         };
@@ -1296,8 +1293,12 @@ impl EditMap {
     }
 
     /// Convenience wrapper over [`EditMap::project_span`] returning [`ProjectedSpan::Unavailable`]
-    /// if accounting fails.
-    pub fn try_project_span<A: Accounting>(&self, span: Span, accounting: &mut A) -> ProjectedSpan {
+    /// if metering fails.
+    pub fn try_project_span<M: Meter + ?Sized>(
+        &self,
+        span: Span,
+        accounting: &mut M,
+    ) -> ProjectedSpan {
         self.project_span(span, accounting)
             .unwrap_or(ProjectedSpan::Unavailable)
     }
@@ -1312,18 +1313,18 @@ impl EditMap {
         }
     }
 
-    fn try_attribute_empty_range<A: Accounting>(
+    fn try_attribute_empty_range<M: Meter + ?Sized>(
         &self,
         earlier_passes: &[EditPass],
         offset: Offset,
-        accounting: &mut A,
-    ) -> Result<Attribution, SpanComputeError<A::Error>> {
+        accounting: &mut M,
+    ) -> Result<Attribution, SpanComputeError<M::Error>> {
         let mut cur_start = offset;
         let mut cur_end = offset;
         let mut approximate = false;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
-            accounting.charge(1).map_err(SpanComputeError::Accounting)?;
+            accounting.charge(1).map_err(SpanComputeError::Meter)?;
             if cur_start != cur_end {
                 let Some(next_start) = map_widened_bound(pass, cur_start, Affinity::Left) else {
                     return Ok(Attribution::Unavailable);
@@ -1458,33 +1459,17 @@ impl EditMap {
 }
 
 pub(crate) enum SpanComputeError<E> {
-    Accounting(E),
+    Meter(E),
     AllocationFailed,
 }
 
-struct NoopAccounting;
+struct NoopMeter;
 
-impl Accounting for NoopAccounting {
+impl Meter for NoopMeter {
     type Error = std::convert::Infallible;
 
-    fn charge(&mut self, _steps: usize) -> Result<(), Self::Error> {
+    fn charge(&mut self, _units: u64) -> Result<(), Self::Error> {
         Ok(())
-    }
-
-    fn record_reads(&mut self, _units: usize) {}
-
-    fn next_char_index(
-        &mut self,
-        chars: &mut std::str::CharIndices<'_>,
-    ) -> Result<Option<(usize, char)>, Self::Error> {
-        Ok(chars.next())
-    }
-
-    fn next_entry<'a, T>(
-        &mut self,
-        entries: &mut std::slice::Iter<'a, T>,
-    ) -> Result<Option<&'a T>, Self::Error> {
-        Ok(entries.next())
     }
 }
 
@@ -1508,15 +1493,15 @@ impl Interval {
     }
 }
 
-fn try_walk_range_backward<A: Accounting>(
+fn try_walk_range_backward<M: Meter + ?Sized>(
     pass: &EditPass,
     q: Interval,
     pass_idx: usize,
     out: &mut Vec<Interval>,
     approximate: &mut bool,
     inserted_anchor: &mut Option<(usize, Offset)>,
-    accounting: &mut A,
-) -> Result<(), SpanComputeError<A::Error>> {
+    accounting: &mut M,
+) -> Result<(), SpanComputeError<M::Error>> {
     let mut i = pass.edits.partition_point(|b| b.after.end <= q.start);
     let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
     let mut prev_before_end = prev.map_or(0, |b| b.before.end);
@@ -1527,8 +1512,7 @@ fn try_walk_range_backward<A: Accounting>(
         if b.after.start >= q.end {
             break;
         }
-        accounting.charge(1).map_err(SpanComputeError::Accounting)?;
-        accounting.record_reads(1);
+        accounting.charge(1).map_err(SpanComputeError::Meter)?;
         if cursor_out < b.after.start {
             let in_start = prev_before_end + (cursor_out - prev_after_end);
             let in_end = in_start + (b.after.start - cursor_out);
@@ -1609,12 +1593,12 @@ fn map_widened_bound(pass: &EditPass, offset: Offset, affinity: Affinity) -> Opt
     })
 }
 
-fn try_propagate_mark_forward<A: Accounting>(
+fn try_propagate_mark_forward<M: Meter + ?Sized>(
     pass: &EditPass,
     mark: Interval,
     out: &mut Vec<Interval>,
-    accounting: &mut A,
-) -> Result<(), SpanComputeError<A::Error>> {
+    accounting: &mut M,
+) -> Result<(), SpanComputeError<M::Error>> {
     let mut i = pass.edits.partition_point(|b| b.before.end <= mark.start);
     let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
     let mut prev_before_end = prev.map_or(0, |b| b.before.end);
@@ -1625,8 +1609,7 @@ fn try_propagate_mark_forward<A: Accounting>(
         if b.before.start >= mark.end {
             break;
         }
-        accounting.charge(1).map_err(SpanComputeError::Accounting)?;
-        accounting.record_reads(1);
+        accounting.charge(1).map_err(SpanComputeError::Meter)?;
         if cursor < b.before.start {
             let out_start = prev_after_end + (cursor - prev_before_end);
             let out_end = out_start + (b.before.start - cursor);
@@ -1676,17 +1659,16 @@ enum ForwardState {
     Deleted(Offset),
 }
 
-fn find_forward_block<A: Accounting>(
+fn find_forward_block<M: Meter + ?Sized>(
     edits: &[EditBlock],
     pred: impl Fn(&EditBlock) -> bool,
-    accounting: &mut A,
-) -> Result<usize, A::Error> {
+    accounting: &mut M,
+) -> Result<usize, M::Error> {
     let mut lo = 0usize;
     let mut hi = edits.len();
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
         accounting.charge(1)?;
-        accounting.record_reads(1);
         let Some(block) = edits.get(mid) else {
             break;
         };
@@ -1699,11 +1681,11 @@ fn find_forward_block<A: Accounting>(
     Ok(lo)
 }
 
-fn project_forward_step<A: Accounting>(
+fn project_forward_step<M: Meter + ?Sized>(
     pass: &EditPass,
     state: ForwardState,
-    accounting: &mut A,
-) -> Result<ForwardState, A::Error> {
+    accounting: &mut M,
+) -> Result<ForwardState, M::Error> {
     accounting.charge(1)?;
     match state {
         ForwardState::Deleted(offset) => {
@@ -1737,12 +1719,12 @@ fn project_forward_step<A: Accounting>(
     }
 }
 
-fn project_forward_range<A: Accounting>(
+fn project_forward_range<M: Meter + ?Sized>(
     pass: &EditPass,
     range: Range<Offset>,
     already_ambiguous: bool,
-    accounting: &mut A,
-) -> Result<ForwardState, A::Error> {
+    accounting: &mut M,
+) -> Result<ForwardState, M::Error> {
     if range.start == range.end {
         let offset = range.start;
         let idx = find_forward_block(&pass.edits, |b| b.before.end <= offset, accounting)?;
@@ -1774,7 +1756,6 @@ fn project_forward_range<A: Accounting>(
 
     while let Some(b) = pass.edits.get(scan) {
         accounting.charge(1)?;
-        accounting.record_reads(1);
         if b.before.start >= range.end {
             break;
         }

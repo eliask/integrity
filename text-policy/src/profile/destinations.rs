@@ -1,6 +1,8 @@
 use std::{borrow::Cow, ops::Range};
 
-use crate::{Counts, Error, Kind, Resource, Rule, SourceText, Work, grapheme, push, scan};
+use bounded_unicode::Edition;
+
+use crate::{Counts, Error, Kind, Resource, Rule, SourceText, Work, push, scan};
 
 use super::{
     Boundary, DestinationAssurance, FacetIssue, Length, LimitExceeded, OutputContext, Preset,
@@ -86,6 +88,7 @@ pub(super) fn cutoff_rules(destination: Option<Destination>) -> (CutBoundary, Op
 }
 
 pub(super) fn cutoff(
+    edition: Edition,
     destination: Option<Destination>,
     output: &str,
     spans: &[Range<usize>],
@@ -112,7 +115,7 @@ pub(super) fn cutoff(
     if (graphemes && limit.length != Length::Unit(Graphemes)) || !spans.is_empty() || recount {
         let mut spans = spans.iter();
         let mut span = work.next_entry(&mut spans)?;
-        let mut clusters = grapheme::Boundaries::default();
+        let mut clusters = edition.grapheme_boundaries();
         let mut chars = output.char_indices();
         end = 0;
         // Inspect the scalar at the cap too: its cluster can start before the cap.
@@ -147,7 +150,15 @@ pub(super) fn cutoff(
             (Some(Destination::X), Length::XWeighted) => x::weight(prefix, work)?,
             (Some(Destination::Mastodon), Length::MastodonWeighted) => {
                 let (warning, quote) = status;
-                mastodon::count(prefix, warning.unwrap_or_default(), quote, work, |_, _| {})?.total
+                mastodon::count(
+                    edition,
+                    prefix,
+                    warning.unwrap_or_default(),
+                    quote,
+                    work,
+                    |_, _| {},
+                )?
+                .total
             }
             _ => return Ok(Some(end)),
         };
@@ -432,6 +443,7 @@ pub(super) fn latest(definitions: &[Definition]) -> impl Iterator<Item = (&'stat
 }
 
 pub(super) fn check(
+    edition: Edition,
     destination: Destination,
     text: &str,
     counts: Counts,
@@ -444,7 +456,7 @@ pub(super) fn check(
     if matches!(destination, Destination::X) {
         return check_x(text, maps, findings, result, cut_spans, work);
     }
-    if let Some(failure) = check_text(destination, text, counts, result, work)? {
+    if let Some(failure) = check_text(edition, destination, text, counts, result, work)? {
         failure.decide(maps, work)?;
     }
     Ok(())
@@ -585,6 +597,7 @@ pub(super) fn validate_facets(
 }
 
 fn check_text(
+    edition: Edition,
     rule: Destination,
     text: &str,
     counts: Counts,
@@ -603,7 +616,7 @@ fn check_text(
     }
     let failure = match rule {
         Destination::MastodonWarning => {
-            let (total, cap) = mastodon::warning(text, work);
+            let (total, cap) = mastodon::warning(edition, text, work);
             let length = Length::MastodonWeighted;
             result.destination_length = Some((length, total));
             excess(result, length, total, mastodon::MAX, cap)?;
@@ -676,6 +689,7 @@ fn check_text(
 }
 
 pub(super) fn check_status(
+    edition: Edition,
     body: &str,
     warning: Option<&str>,
     quote: bool,
@@ -684,6 +698,7 @@ pub(super) fn check_status(
 ) -> Result<(), Error> {
     let length = Length::MastodonWeighted;
     let count = mastodon::count(
+        edition,
         body,
         warning.unwrap_or_default(),
         quote,
