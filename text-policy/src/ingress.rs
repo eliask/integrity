@@ -9,8 +9,8 @@ use crate::accounting::{Accounting, WorkMeter};
 use crate::execution::{StorageAccount, grow_tracked_string};
 use crate::location::{IngressMap, IngressMapBuildError, IngressMapBuilder, IngressTrackFail};
 use crate::{
-    BomMode, Budget, Exhaustion, IngressConfig, IngressMode, Offset, OffsetUnit, Resource,
-    SourceEncoding, SourceId, SourceInfo, SourceStage, Span,
+    BomMode, Budget, Exhaustion, IngressConfig, IngressMode, Offset, OffsetUnit, SourceEncoding,
+    SourceId, SourceInfo, SourceStage, Span,
 };
 
 /// Encoded text input supplied to strict policy ingress.
@@ -210,7 +210,7 @@ impl<'a> DecodedIngress<'a> {
 pub enum IngressDecode<'a> {
     Decoded(DecodedIngress<'a>),
     InvalidEncoding(EncodingFailure),
-    Incomplete(Resource),
+    Incomplete(Exhaustion),
 }
 
 /// Outcome of internal tracked strict ingress decoding preserving exact [`Exhaustion`].
@@ -229,16 +229,19 @@ pub fn decode_ingress<'a>(
     decoded_id: SourceId,
     budget: Budget,
 ) -> IngressDecode<'a> {
-    let mut work = WorkMeter::with_cancel(budget.work(), None);
-    let mut sink = MeterOnlySink(&mut work);
-    map_public_decode(decode_ingress_impl(
+    let mut storage = StorageAccount::new(budget.working_storage_bytes());
+    let mut acct = Accounting::new(
+        WorkMeter::with_cancel(budget.work(), None),
+        Some(&mut storage),
+    );
+    map_public_decode(decode_ingress_tracked(
         input,
         config,
         original_id,
         decoded_id,
         budget.input_bytes(),
         budget.output_bytes(),
-        &mut sink,
+        &mut acct,
     ))
 }
 
@@ -292,11 +295,7 @@ fn map_public_decode(res: TrackedIngressDecode<'_>) -> IngressDecode<'_> {
     match res {
         TrackedIngressDecode::Decoded(d) => IngressDecode::Decoded(d),
         TrackedIngressDecode::InvalidEncoding(f) => IngressDecode::InvalidEncoding(f),
-        TrackedIngressDecode::Incomplete(ex) => IngressDecode::Incomplete(match ex {
-            Exhaustion::InputBytes => Resource::InputBytes,
-            Exhaustion::OutputBytes => Resource::OutputBytes,
-            _ => Resource::Work,
-        }),
+        TrackedIngressDecode::Incomplete(ex) => IngressDecode::Incomplete(ex),
     }
 }
 
@@ -606,9 +605,7 @@ fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
         let builder = match map_builder.as_mut() {
             Some(builder) => builder,
             None => {
-                let Some(created) =
-                    IngressMap::builder(orig_info.clone(), dec_info.clone(), signature_len)
-                else {
+                let Some(created) = IngressMap::builder(orig_info, dec_info, signature_len) else {
                     return TrackedIngressDecode::Incomplete(Exhaustion::Internal);
                 };
                 map_builder.insert(created)
@@ -717,7 +714,7 @@ fn decode_utf16_units<'a, S: IngressSink + ?Sized>(
     let mut pos = 0usize;
     let mut out = String::new();
     let mut out_cap = 0usize;
-    let Some(mut builder) = IngressMap::builder(orig_info.clone(), dec_info.clone(), 0) else {
+    let Some(mut builder) = IngressMap::builder(orig_info, dec_info, 0) else {
         return TrackedIngressDecode::Incomplete(Exhaustion::Internal);
     };
 

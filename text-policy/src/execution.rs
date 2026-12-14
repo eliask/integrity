@@ -13,7 +13,7 @@ use crate::accounting::{Accounting, WorkMeter};
 use crate::evaluation::{Evaluation, MeasureOutcome, PolicyIdentity, inspect_in_execution};
 use crate::ingress::Input;
 use crate::location::{Attribution, EditMap, Offset, SourceId, SourceInfo, Span, SpanSet};
-use crate::{Exhaustion, Profile, ReportOptions};
+use crate::{Exhaustion, Profile, RepairLedger, ReportOptions};
 
 /// Identifier for the resource-accounting rules used by [`Execution`] and [`Budget`].
 pub const ACCOUNTING_EDITION: &str = "text-policy-accounting-v1";
@@ -787,6 +787,15 @@ impl TrackedString {
 
     pub(crate) fn retained_bytes(&self) -> u64 {
         u64::try_from(self.requested_cap).unwrap_or(u64::MAX)
+    }
+
+    pub(crate) fn release(&mut self, storage: Option<&mut StorageAccount>) {
+        let bytes = self.retained_bytes();
+        self.inner = String::new();
+        self.requested_cap = 0;
+        if let Some(acc) = storage {
+            acc.release(bytes);
+        }
     }
 
     pub(crate) fn as_str(&self) -> &str {
@@ -1842,7 +1851,7 @@ fn merge_attributed_spans(
     Ok(ChainState::Disjoint(merged))
 }
 
-fn input_byte_len(input: Input<'_>) -> Option<u64> {
+pub(crate) fn input_byte_len(input: Input<'_>) -> Option<u64> {
     match input {
         Input::Str(s) => u64::try_from(s.len()).ok(),
         Input::Utf8Bytes(b) | Input::Utf16LeBytes(b) | Input::Utf16BeBytes(b) => {
@@ -1921,6 +1930,11 @@ impl<'a, 'id> BrandedEvaluation<'a, 'id> {
     /// Borrow the policy identity.
     pub const fn policy(&self) -> &PolicyIdentity {
         self.evaluation.policy()
+    }
+
+    /// Borrow the coalesced repair ledger (empty unless repairs occurred on a pass).
+    pub fn ledger(&self) -> &RepairLedger {
+        self.evaluation.ledger()
     }
 }
 
@@ -2134,7 +2148,7 @@ pub fn measure_in(
     execution: &mut Execution<'_>,
 ) -> Result<MeasureOutcome, ExecutionError> {
     let options = ReportOptions::new().counts(true).observations(0);
-    inspect_in(source, edition, execution, &options)
+    inspect_in_execution(source, edition, execution, &options, true)
 }
 
 /// Decode, measure, and optionally observe neutral scalar classes of a registered `source`
@@ -2145,5 +2159,5 @@ pub fn inspect_in(
     execution: &mut Execution<'_>,
     options: &ReportOptions,
 ) -> Result<MeasureOutcome, ExecutionError> {
-    inspect_in_execution(source, edition, execution, options)
+    inspect_in_execution(source, edition, execution, options, false)
 }

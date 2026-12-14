@@ -3,7 +3,9 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::{Attribution, RepairImpact, ResolvedPolicy, RuleAction, RuleId, Span};
+use crate::accounting::Accounting;
+use crate::execution::{TrackedString, grow_tracked_string};
+use crate::{Attribution, Exhaustion, RepairImpact, ResolvedPolicy, RuleAction, RuleId, Span};
 
 /// A single coalesced repair record in a `core@1` repair ledger.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -179,7 +181,7 @@ pub struct RepairLedger {
 
 impl RepairLedger {
     /// Construct a ledger from coalesced repair records.
-    pub fn new(records: Vec<RepairRecord>) -> Self {
+    pub const fn new(records: Vec<RepairRecord>) -> Self {
         Self { records }
     }
 
@@ -236,6 +238,26 @@ impl RepairLedger {
             }),
             decoded_x,
             policy,
+        )
+    }
+
+    pub(crate) fn replay_records_tracked<'a>(
+        records: impl IntoIterator<Item = &'a RepairRecord>,
+        decoded_x: &str,
+        policy: &ResolvedPolicy,
+        acct: &mut Accounting<'_>,
+    ) -> Result<TrackedString, Exhaustion> {
+        replay_entries_tracked(
+            records.into_iter().map(|record| {
+                Ok((
+                    record.rule,
+                    record.pass_input_range.clone(),
+                    record.replacement.as_str(),
+                ))
+            }),
+            decoded_x,
+            policy,
+            acct,
         )
     }
 }
@@ -342,4 +364,162 @@ fn replay_entries<'a>(
     }
 
     Ok(cur)
+}
+
+pub(crate) fn replay_entries_tracked<'a>(
+    entries: impl IntoIterator<Item = Result<(RuleId, Range<usize>, &'a str), Exhaustion>>,
+    decoded_x: &str,
+    policy: &ResolvedPolicy,
+    acct: &mut Accounting<'_>,
+) -> Result<TrackedString, Exhaustion> {
+    let mut cur = TrackedString::new();
+    let mut next_text = TrackedString::new();
+
+    macro_rules! fail {
+        ($ex:expr) => {{
+            let ex = $ex;
+            cur.release(acct.storage.as_deref_mut());
+            next_text.release(acct.storage.as_deref_mut());
+            return Err(ex);
+        }};
+    }
+
+    if !decoded_x.is_empty() {
+        if let Err(sf) = grow_tracked_string(
+            &mut cur.inner,
+            &mut cur.requested_cap,
+            decoded_x.len(),
+            false,
+            acct.storage.as_deref_mut(),
+        ) {
+            fail!(Accounting::map_storage_fail(sf));
+        }
+        if let Err(ex) = acct.work.read(decoded_x.len()) {
+            fail!(ex);
+        }
+        cur.inner.push_str(decoded_x);
+    }
+
+    let mut current_group: Option<(RuleId, u16)> = None;
+    let mut cursor = 0usize;
+    let mut has_prev_in_group = false;
+
+    for entry in entries {
+        if let Err(ex) = acct.work.charge_u64(1) {
+            fail!(ex);
+        }
+        let (rule, range, replacement) = match entry {
+            Ok(item) => item,
+            Err(ex) => fail!(ex),
+        };
+        if !is_selected_for_repair(policy, rule) {
+            fail!(Exhaustion::Internal);
+        }
+        let Some(prio) = rule.repair_priority() else {
+            fail!(Exhaustion::Internal);
+        };
+
+        match current_group {
+            Some((prev_rule, _)) if prev_rule == rule => {}
+            Some((_, prev_prio)) => {
+                if prio <= prev_prio {
+                    fail!(Exhaustion::Internal);
+                }
+                let Some(tail) = cur.inner.get(cursor..) else {
+                    fail!(Exhaustion::Internal);
+                };
+                if let Err(ex) = acct.work.read(tail.len()) {
+                    fail!(ex);
+                }
+                if let Err(ex) =
+                    acct.push_str_tracked(&mut next_text.inner, &mut next_text.requested_cap, tail)
+                {
+                    fail!(ex);
+                }
+                std::mem::swap(&mut cur, &mut next_text);
+                next_text.inner.clear();
+
+                current_group = Some((rule, prio));
+                cursor = 0;
+                has_prev_in_group = false;
+            }
+            None => {
+                current_group = Some((rule, prio));
+                cursor = 0;
+                has_prev_in_group = false;
+            }
+        }
+
+        if range.start >= range.end || range.end > cur.inner.len() {
+            fail!(Exhaustion::Internal);
+        }
+        if has_prev_in_group && range.start <= cursor {
+            fail!(Exhaustion::Internal);
+        }
+        if !cur.inner.is_char_boundary(range.start) || !cur.inner.is_char_boundary(range.end) {
+            fail!(Exhaustion::Internal);
+        }
+
+        let Some(gap) = cur.inner.get(cursor..range.start) else {
+            fail!(Exhaustion::Internal);
+        };
+        let Some(needed) = next_text
+            .inner
+            .len()
+            .checked_add(gap.len())
+            .and_then(|n| n.checked_add(replacement.len()))
+        else {
+            fail!(Exhaustion::WorkingStorage);
+        };
+        if needed > next_text.requested_cap
+            && let Err(sf) = grow_tracked_string(
+                &mut next_text.inner,
+                &mut next_text.requested_cap,
+                needed,
+                true,
+                acct.storage.as_deref_mut(),
+            )
+        {
+            fail!(Accounting::map_storage_fail(sf));
+        }
+        if let Err(ex) = acct.work.read(gap.len()) {
+            fail!(ex);
+        }
+        if let Err(ex) = acct.work.read(replacement.len()) {
+            fail!(ex);
+        }
+        next_text.inner.push_str(gap);
+        next_text.inner.push_str(replacement);
+        cursor = range.end;
+        has_prev_in_group = true;
+    }
+
+    if current_group.is_some() {
+        let Some(tail) = cur.inner.get(cursor..) else {
+            fail!(Exhaustion::Internal);
+        };
+        let Some(needed) = next_text.inner.len().checked_add(tail.len()) else {
+            fail!(Exhaustion::WorkingStorage);
+        };
+        if needed > next_text.requested_cap
+            && let Err(sf) = grow_tracked_string(
+                &mut next_text.inner,
+                &mut next_text.requested_cap,
+                needed,
+                false,
+                acct.storage.as_deref_mut(),
+            )
+        {
+            fail!(Accounting::map_storage_fail(sf));
+        }
+        if let Err(ex) = acct.work.read(tail.len()) {
+            fail!(ex);
+        }
+        next_text.inner.push_str(tail);
+        cur.release(acct.storage.as_deref_mut());
+        Ok(next_text)
+    } else {
+        next_text.release(acct.storage.as_deref_mut());
+        Ok(cur)
+    }
 }

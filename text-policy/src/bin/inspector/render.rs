@@ -1165,7 +1165,7 @@ pub(super) fn evaluation(
                     write!(out, "]")?;
 
                     write!(out, ",\"repairs\":[")?;
-                    for (i, rec) in report.ledger().records().iter().enumerate() {
+                    for (i, rec) in eval.ledger().records().iter().enumerate() {
                         comma(out, i)?;
                         json_repair(out, rec)?;
                     }
@@ -1230,7 +1230,7 @@ pub(super) fn evaluation(
                     return Ok(());
                 }
 
-                for rec in report.ledger().records() {
+                for rec in eval.ledger().records() {
                     write!(out, "  ")?;
                     match rec.attribution() {
                         Attribution::Exact(span) => {

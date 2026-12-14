@@ -6,8 +6,8 @@ use std::borrow::Cow;
 use bounded_unicode::Meter;
 use text_policy::{
     Affinity, Anchor, Attribution, Budget, DecodedIngress, EditMap, EditPass, EncodingErrorKind,
-    EncodingFailure, IngressConfig, IngressDecode, Input, Offset, OffsetUnit, ProjectedSpan,
-    Resource, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, decode_ingress,
+    EncodingFailure, Exhaustion, IngressConfig, IngressDecode, Input, Offset, OffsetUnit,
+    ProjectedSpan, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, decode_ingress,
     decode_ingress_with_accounting,
 };
 
@@ -604,7 +604,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 DEC,
                 full_budget().with_input_bytes(limit),
             ),
-            IngressDecode::Incomplete(Resource::InputBytes)
+            IngressDecode::Incomplete(Exhaustion::InputBytes)
         );
         assert_eq!(
             decode_ingress(
@@ -614,7 +614,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 DEC,
                 full_budget().with_work(limit),
             ),
-            IngressDecode::Incomplete(Resource::Work)
+            IngressDecode::Incomplete(Exhaustion::Work)
         );
         let mut acc = TestAccounting::new(usize::try_from(limit).unwrap());
         assert_eq!(
@@ -627,7 +627,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 100,
                 &mut acc,
             ),
-            IngressDecode::Incomplete(Resource::Work)
+            IngressDecode::Incomplete(Exhaustion::Work)
         );
     }
 
@@ -642,7 +642,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 DEC,
                 full_budget().with_input_bytes(limit),
             ),
-            IngressDecode::Incomplete(Resource::InputBytes)
+            IngressDecode::Incomplete(Exhaustion::InputBytes)
         );
     }
 
@@ -686,7 +686,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 DEC,
                 full_budget().with_input_bytes(limit),
             ),
-            IngressDecode::Incomplete(Resource::InputBytes)
+            IngressDecode::Incomplete(Exhaustion::InputBytes)
         );
     }
     for work in [0, 1] {
@@ -698,7 +698,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 DEC,
                 full_budget().with_work(work),
             ),
-            IngressDecode::Incomplete(Resource::Work)
+            IngressDecode::Incomplete(Exhaustion::Work)
         );
     }
 
@@ -712,7 +712,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             DEC,
             full_budget().with_input_bytes(4),
         ),
-        IngressDecode::Incomplete(Resource::InputBytes)
+        IngressDecode::Incomplete(Exhaustion::InputBytes)
     );
     // With input_bytes: 5 it reads the trailing byte and reports UnpairedHighSurrogate [2, 4).
     assert_eq!(
@@ -740,7 +740,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 DEC,
                 full_budget().with_input_bytes(limit),
             ),
-            IngressDecode::Incomplete(Resource::InputBytes)
+            IngressDecode::Incomplete(Exhaustion::InputBytes)
         );
     }
     for work in [0, 1] {
@@ -752,7 +752,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 DEC,
                 full_budget().with_work(work),
             ),
-            IngressDecode::Incomplete(Resource::Work)
+            IngressDecode::Incomplete(Exhaustion::Work)
         );
     }
 
@@ -765,7 +765,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             DEC,
             full_budget().with_output_bytes(1),
         ),
-        IngressDecode::Incomplete(Resource::OutputBytes)
+        IngressDecode::Incomplete(Exhaustion::OutputBytes)
     );
     assert!(matches!(
         decode_ingress(

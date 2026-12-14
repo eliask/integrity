@@ -724,8 +724,8 @@ fn ingress_utf16_and_bom_attribution_and_projection() {
         OffsetUnit::Bytes,
         SourceStage::Original,
     );
-    let ingress_le = IngressMap::from_decoded_str(orig_le, dec.clone(), "e\u{0301}", 2).unwrap();
-    let mut map_le = EditMap::with_ingress(ingress_le, out.clone()).unwrap();
+    let ingress_le = IngressMap::from_decoded_str(orig_le, dec, "e\u{0301}", 2).unwrap();
+    let mut map_le = EditMap::with_ingress(ingress_le, out).unwrap();
     let (nfc_pass, _) =
         EditPass::from_replacements(RuleId::NON_NFC_V1, "e\u{0301}", &[(0..3, "\u{00E9}")])
             .unwrap();
@@ -842,8 +842,8 @@ fn bom_only_empty_input_projection() {
         OffsetUnit::Bytes,
         SourceStage::Original,
     );
-    let ingress_utf8 = IngressMap::from_decoded_str(orig_utf8, dec.clone(), "", 3).unwrap();
-    let map_utf8 = EditMap::with_ingress(ingress_utf8, out.clone()).unwrap();
+    let ingress_utf8 = IngressMap::from_decoded_str(orig_utf8, dec, "", 3).unwrap();
+    let map_utf8 = EditMap::with_ingress(ingress_utf8, out).unwrap();
     assert_eq!(
         map_utf8
             .project_span(span(SRC_ORIG, 0, 3), &mut acc)
@@ -910,8 +910,8 @@ fn duplicate_source_ids_are_rejected() {
         OffsetUnit::Bytes,
         SourceStage::Decoded,
     );
-    assert!(IngressMap::utf8_identity(orig.clone(), dup_dec.clone(), 3).is_none());
-    assert!(IngressMap::from_decoded_str(orig.clone(), dup_dec, "abc", 0).is_none());
+    assert!(IngressMap::utf8_identity(orig, dup_dec, 3).is_none());
+    assert!(IngressMap::from_decoded_str(orig, dup_dec, "abc", 0).is_none());
 
     // Duplicate output == original or output == decoded in EditMap::new / with_ingress.
     let dup_out_orig = SourceInfo::new(
@@ -926,8 +926,8 @@ fn duplicate_source_ids_are_rejected() {
         OffsetUnit::Bytes,
         SourceStage::Output,
     );
-    assert!(EditMap::new(orig.clone(), dec.clone(), dup_out_orig.clone(), 3).is_none());
-    assert!(EditMap::new(orig.clone(), dec.clone(), dup_out_dec.clone(), 3).is_none());
+    assert!(EditMap::new(orig, dec, dup_out_orig, 3).is_none());
+    assert!(EditMap::new(orig, dec, dup_out_dec, 3).is_none());
 
     let ingress = IngressMap::utf8_identity(orig, dec, 3).unwrap();
     assert!(EditMap::with_ingress(ingress.clone(), dup_out_orig).is_none());

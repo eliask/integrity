@@ -37,8 +37,8 @@ impl From<grapheme::InvalidCluster> for MatchBreak {
 }
 
 impl From<normalization::NormalizationError> for MatchBreak {
-    fn from(_: normalization::NormalizationError) -> Self {
-        Self::Exhausted(Exhaustion::Internal)
+    fn from(err: normalization::NormalizationError) -> Self {
+        Self::Exhausted(Exhaustion::from(err))
     }
 }
 
@@ -79,6 +79,10 @@ impl<'a> WorkMeter<'a> {
 
     pub(crate) const fn remaining(&self) -> u64 {
         self.remaining
+    }
+
+    pub(crate) const fn spent(&self) -> u64 {
+        self.spent
     }
 
     pub(crate) fn check_cancelled(&self) -> Result<(), Exhaustion> {
@@ -183,8 +187,11 @@ impl Meter for Accounting<'_> {
 }
 
 impl From<normalization::NormalizationError> for Exhaustion {
-    fn from(_: normalization::NormalizationError) -> Self {
-        Self::Internal
+    fn from(err: normalization::NormalizationError) -> Self {
+        match err {
+            normalization::NormalizationError::Allocation => Self::AllocationFailed,
+            _ => Self::Internal,
+        }
     }
 }
 

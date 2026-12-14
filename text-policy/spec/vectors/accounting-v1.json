@@ -105,7 +105,7 @@
             "input_bytes": 64,
             "output_bytes": 64,
             "working_storage_bytes": null,
-            "work": 14,
+            "work": 16,
             "optional_work": null,
             "optional_storage_bytes": null
           },
@@ -119,7 +119,7 @@
             "input_bytes": 64,
             "output_bytes": 64,
             "working_storage_bytes": null,
-            "work": 15,
+            "work": 17,
             "optional_work": null,
             "optional_storage_bytes": null
           },
@@ -150,7 +150,7 @@
             "input_bytes": 64,
             "output_bytes": 64,
             "working_storage_bytes": null,
-            "work": 16,
+            "work": 18,
             "optional_work": null,
             "optional_storage_bytes": null
           },

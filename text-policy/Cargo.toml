@@ -55,6 +55,10 @@ name = "adapter_seam"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
 [[test]]
+name = "allocation_accounting"
+required-features = ["edition-u18", "emoji-data", "pack-latin"]
+
+[[test]]
 name = "conformance"
 required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 

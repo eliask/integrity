@@ -1,5 +1,6 @@
 //! Locations, source metadata, backward attribution, surviving marks, and forward projection.
 
+use std::fmt;
 use std::mem::size_of;
 use std::ops::Range;
 
@@ -57,7 +58,7 @@ pub enum SourceStage {
 }
 
 /// Metadata describing the encoding, offset unit, and pipeline stage of a [`SourceId`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceInfo {
     id: SourceId,
     encoding: SourceEncoding,
@@ -99,6 +100,69 @@ impl SourceInfo {
     /// The pipeline stage of this source.
     pub const fn stage(&self) -> SourceStage {
         self.stage
+    }
+}
+
+const EMPTY_SOURCE_INFO: SourceInfo = SourceInfo::new(
+    SourceId::new(0),
+    SourceEncoding::Utf8,
+    OffsetUnit::Bytes,
+    SourceStage::Original,
+);
+
+/// Inline fixed-capacity source metadata list (`Copy`, zero heap allocation).
+#[derive(Clone, Copy)]
+pub(crate) struct SourceList {
+    items: [SourceInfo; 4],
+    len: u8,
+}
+
+impl SourceList {
+    pub(crate) const fn from_1(a: SourceInfo) -> Self {
+        Self {
+            items: [a, EMPTY_SOURCE_INFO, EMPTY_SOURCE_INFO, EMPTY_SOURCE_INFO],
+            len: 1,
+        }
+    }
+
+    pub(crate) const fn from_2(a: SourceInfo, b: SourceInfo) -> Self {
+        Self {
+            items: [a, b, EMPTY_SOURCE_INFO, EMPTY_SOURCE_INFO],
+            len: 2,
+        }
+    }
+
+    pub(crate) const fn from_3(a: SourceInfo, b: SourceInfo, c: SourceInfo) -> Self {
+        Self {
+            items: [a, b, c, EMPTY_SOURCE_INFO],
+            len: 3,
+        }
+    }
+
+    pub(crate) fn push(&mut self, info: SourceInfo) {
+        if let Some(slot) = self.items.get_mut(usize::from(self.len)) {
+            *slot = info;
+            self.len += 1;
+        }
+    }
+
+    pub(crate) fn as_slice(&self) -> &[SourceInfo] {
+        let len = usize::from(self.len).min(self.items.len());
+        self.items.get(..len).unwrap_or(&[])
+    }
+}
+
+impl PartialEq for SourceList {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for SourceList {}
+
+impl fmt::Debug for SourceList {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.as_slice().fmt(out)
     }
 }
 
@@ -462,8 +526,8 @@ impl IngressMap {
             runs.extend_from_slice(&self.runs);
         }
         Ok(Self {
-            original: self.original.clone(),
-            decoded: self.decoded.clone(),
+            original: self.original,
+            decoded: self.decoded,
             original_len: self.original_len,
             decoded_len: self.decoded_len,
             signature_len: self.signature_len,
@@ -1108,6 +1172,10 @@ impl CoalescedRecord {
     pub const fn surviving(&self) -> Option<Span> {
         self.surviving
     }
+
+    pub(crate) fn into_attribution(self) -> Attribution {
+        self.attribution
+    }
 }
 
 /// Multi-pass elementary correspondence map, separate from coalesced repair ledgers.
@@ -1230,7 +1298,7 @@ impl EditMap {
         }
         Ok(Self {
             ingress,
-            output: self.output.clone(),
+            output: self.output,
             passes,
             requested_passes_cap,
         })
@@ -1281,6 +1349,16 @@ impl EditMap {
     /// Attribute a half-open byte range `[start, end)` in the final output to the original source.
     pub fn attribute_output_range(&self, start: Offset, end: Offset) -> Attribution {
         self.attribute_pass_range(self.passes.len(), start, end)
+    }
+
+    pub(crate) fn attribute_output_range_tracked<M: Meter + ?Sized>(
+        &self,
+        start: Offset,
+        end: Offset,
+        accounting: &mut M,
+        storage: Option<&mut StorageAccount>,
+    ) -> Result<Attribution, SpanComputeError<M::Error>> {
+        self.try_attribute_pass_range_tracked(self.passes.len(), start, end, accounting, storage)
     }
 
     /// Attribute a half-open UTF-8 byte range `[start, end)` in the input to `pass_index`

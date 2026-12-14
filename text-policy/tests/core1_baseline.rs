@@ -807,15 +807,15 @@ fn limit_cases() {
         .collect();
 
     // Pre-core@1 accounting projections (spec/vectors/core-1-baseline.json:343-382)
-    // mapped to their exact core@1 deciding boundaries without altering accounting-v1.json.
+    // mapped to their exact core@1 deciding boundaries.
     let projected_limits: BTreeMap<&str, HistoricalLimitProjection> = [
         (
             "repaired-limit-priority",
             HistoricalLimitProjection {
                 pre_core1_findings: 0,
                 pre_core1_work: 12,
-                core1_incomplete_work: 14,
-                core1_refuse_work: 15,
+                core1_incomplete_work: 16,
+                core1_refuse_work: 17,
                 deciding_unit: Unit::Scalars,
                 deciding_bound: 2,
                 expect_unavailable_fit_at_boundary: false,
@@ -827,8 +827,8 @@ fn limit_cases() {
             HistoricalLimitProjection {
                 pre_core1_findings: 0,
                 pre_core1_work: 17,
-                core1_incomplete_work: 17,
-                core1_refuse_work: 18,
+                core1_incomplete_work: 19,
+                core1_refuse_work: 20,
                 deciding_unit: Unit::Scalars,
                 deciding_bound: 2,
                 expect_unavailable_fit_at_boundary: true,
@@ -840,8 +840,8 @@ fn limit_cases() {
             HistoricalLimitProjection {
                 pre_core1_findings: 0,
                 pre_core1_work: 12,
-                core1_incomplete_work: 12,
-                core1_refuse_work: 13,
+                core1_incomplete_work: 14,
+                core1_refuse_work: 15,
                 deciding_unit: Unit::Scalars,
                 deciding_bound: 0,
                 expect_unavailable_fit_at_boundary: false,
@@ -853,8 +853,8 @@ fn limit_cases() {
             HistoricalLimitProjection {
                 pre_core1_findings: 0,
                 pre_core1_work: 11,
-                core1_incomplete_work: 11,
-                core1_refuse_work: 12,
+                core1_incomplete_work: 13,
+                core1_refuse_work: 14,
                 deciding_unit: Unit::Bytes,
                 deciding_bound: 2,
                 expect_unavailable_fit_at_boundary: false,
@@ -976,17 +976,17 @@ fn limit_cases() {
         }
 
         if id == "repaired-limit-priority-scalars" {
-            // accounting-v1.json pins Input::str("ab\rc") at work 14 (Incomplete) -> 15 (Refuse).
+            // accounting-v1.json pins Input::str("ab\rc") at work 16 (Incomplete) -> 17 (Refuse).
             let text = std::str::from_utf8(&input).unwrap();
             let ev_low = profile.evaluate_with_options(
                 Input::str(text),
-                BUDGET.with_work(14),
+                BUDGET.with_work(16),
                 &MINIMAL_OPTIONS,
             );
             assert_eq!(ev_low.outcome(), &Outcome::Incomplete(Exhaustion::Work));
             let ev_high = profile.evaluate_with_options(
                 Input::str(text),
-                BUDGET.with_work(15),
+                BUDGET.with_work(17),
                 &MINIMAL_OPTIONS,
             );
             assert!(matches!(

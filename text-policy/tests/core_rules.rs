@@ -2255,7 +2255,7 @@ fn candidate_guard_precedes_nfc() {
     // Candidate guard stopped before NFC ran: output_counts is None and diagnostic_candidate is pre-NFC.
     assert!(ev.report().output_counts().is_none());
     assert_eq!(refused.diagnostic_candidate(), Some("\n\0e\u{0301}"));
-    assert!(ev.report().ledger().is_empty());
+    assert!(ev.ledger().is_empty());
 }
 
 #[test]

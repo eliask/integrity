@@ -679,6 +679,62 @@ fn completed_checks_use_remaining_work_for_detail_and_raw_output() {
 }
 
 #[test]
+fn write_and_detail_draw_only_from_remaining_work_after_evaluation() {
+    // Evaluation of `abc` under `reject(controls@1)` consumes 6 mandatory work units.
+    // Copying 3 output bytes for `--write` requires 3 more (9 total).
+    for work in ["6", "8"] {
+        let output = pipe(
+            &["--reject", "controls@1", "--write", "--work", work],
+            b"abc",
+        );
+        assert_eq!(output.status.code(), Some(3), "work={work}");
+        assert!(output.stdout.is_empty(), "work={work}");
+    }
+
+    let output = pipe(
+        &["--reject", "controls@1", "--write", "--work", "9"],
+        b"abc",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"abc");
+
+    // `--detail` draws only from remaining work after evaluation + optional reporting:
+    // eval (6) + counts (3) + observations (3) = 12; at 14 only 2 remain (< 3 source bytes).
+    let output = pipe(
+        &[
+            "--reject",
+            "controls@1",
+            "--work",
+            "14",
+            "--detail",
+            "--json",
+        ],
+        b"abc",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("detail_unavailable"), &Json::Bool(true));
+    assert!(report.get("source").is_none());
+
+    // With 18 work units (12 eval+report + 3 source + 3 output), `--detail` includes source & output.
+    let output = pipe(
+        &[
+            "--reject",
+            "controls@1",
+            "--work",
+            "18",
+            "--detail",
+            "--json",
+        ],
+        b"abc",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("source").text(), "abc");
+    assert_eq!(report.field("output").text(), "abc");
+}
+
+#[test]
 fn edits_check_before_writing_and_report_budgets_are_visible() {
     let output = pipe(
         &["--repair", "cr@1", "--reject", "line-breaks@1", "--write"],

@@ -1,4 +1,5 @@
 //! Inspect bytes, measure text, apply a `core@1` publication policy, or compare originals.
+#![forbid(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -571,8 +572,22 @@ fn eval_report_options(args: &Args) -> ReportOptions {
     }
 }
 
-fn detail_budget(budget: Budget) -> usize {
-    let raw = budget.optional_work().unwrap_or(budget.work());
+fn remaining_detail_budget(budget: Budget, usage: text_policy::ExecutionUsage) -> usize {
+    let raw = match budget.optional_work() {
+        Some(opt) => opt.saturating_sub(usage.optional_work()),
+        None => budget
+            .work()
+            .saturating_sub(usage.work())
+            .saturating_sub(usage.optional_work()),
+    };
+    usize::try_from(raw).unwrap_or(usize::MAX)
+}
+
+fn remaining_write_budget(budget: Budget, usage: text_policy::ExecutionUsage) -> usize {
+    let raw = budget
+        .work()
+        .saturating_sub(usage.work())
+        .saturating_sub(usage.optional_work());
     usize::try_from(raw).unwrap_or(usize::MAX)
 }
 
@@ -606,7 +621,7 @@ fn run_policy_evaluation(
         && status == Status::Clear
     {
         let bytes = accepted.as_str().as_bytes();
-        let write_work_cap = detail_budget(budget);
+        let write_work_cap = remaining_write_budget(budget, evaluation.report().usage());
         if bytes.len() > output_cap {
             status = Status::Incomplete(Exhaustion::OutputBytes);
         } else if bytes.len() > write_work_cap {
@@ -636,7 +651,7 @@ fn run_policy_evaluation(
         resolved,
         &evaluation,
         status,
-        detail_budget(budget),
+        remaining_detail_budget(budget, evaluation.report().usage()),
     )?;
     Ok(status.exit())
 }
@@ -699,7 +714,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                         None,
                         None,
                         status,
-                        detail_budget(budget),
+                        remaining_detail_budget(budget, report.usage()),
                     )?;
                     status.exit()
                 }
@@ -744,7 +759,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                         None,
                         None,
                         status,
-                        detail_budget(budget),
+                        remaining_detail_budget(budget, report.usage()),
                     )?;
                     status.exit()
                 }
