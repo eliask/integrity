@@ -1,10 +1,12 @@
 //! Locations, source metadata, backward attribution, surviving marks, and forward projection.
 
+use std::mem::size_of;
 use std::ops::Range;
 
 use bounded_unicode::Meter;
 
 use crate::RuleId;
+use crate::execution::{StorageAccount, StorageFail, TrackedVec, grow_tracked_vec};
 
 /// Monotonic coordinate offset within a text value (bytes or UTF-16 code units).
 pub type Offset = u64;
@@ -313,6 +315,7 @@ pub struct IngressMapBuilder {
     decoded_len: Offset,
     signature_len: Offset,
     runs: Vec<IngressRun>,
+    requested_runs_cap: usize,
 }
 
 impl IngressMapBuilder {
@@ -323,20 +326,33 @@ impl IngressMapBuilder {
         decoded_step: Offset,
         original_step: Offset,
     ) -> Result<(), IngressMapBuildError> {
+        self.try_push_scalar_tracked(decoded_step, original_step, None)
+            .map_err(|err| match err {
+                IngressTrackFail::Build(e) => e,
+                IngressTrackFail::Storage(_) => IngressMapBuildError::AllocationFailed,
+            })
+    }
+
+    pub(crate) fn try_push_scalar_tracked(
+        &mut self,
+        decoded_step: Offset,
+        original_step: Offset,
+        storage: Option<&mut StorageAccount>,
+    ) -> Result<(), IngressTrackFail> {
         if decoded_step == 0 || original_step == 0 {
-            return Err(IngressMapBuildError::InvalidStep);
+            return Err(IngressTrackFail::Build(IngressMapBuildError::InvalidStep));
         }
         if self.original.encoding() == SourceEncoding::Utf8 && decoded_step != original_step {
-            return Err(IngressMapBuildError::InvalidStep);
+            return Err(IngressTrackFail::Build(IngressMapBuildError::InvalidStep));
         }
         let next_dec = self
             .decoded_len
             .checked_add(decoded_step)
-            .ok_or(IngressMapBuildError::Overflow)?;
+            .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
         let next_orig = self
             .original_len
             .checked_add(original_step)
-            .ok_or(IngressMapBuildError::Overflow)?;
+            .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
 
         if self.original.encoding() != SourceEncoding::Utf8 {
             if let Some(last) = self.runs.last_mut()
@@ -346,11 +362,23 @@ impl IngressMapBuilder {
                 last.count = last
                     .count
                     .checked_add(1)
-                    .ok_or(IngressMapBuildError::Overflow)?;
+                    .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
             } else {
-                self.runs
-                    .try_reserve(1)
-                    .map_err(|_| IngressMapBuildError::AllocationFailed)?;
+                let needed = self
+                    .runs
+                    .len()
+                    .checked_add(1)
+                    .ok_or(IngressTrackFail::Build(IngressMapBuildError::Overflow))?;
+                if needed > self.requested_runs_cap {
+                    grow_tracked_vec(
+                        &mut self.runs,
+                        &mut self.requested_runs_cap,
+                        needed,
+                        true,
+                        storage,
+                    )
+                    .map_err(IngressTrackFail::Storage)?;
+                }
                 self.runs.push(IngressRun {
                     decoded_start: self.decoded_len,
                     original_start: self.original_len,
@@ -375,12 +403,18 @@ impl IngressMapBuilder {
             decoded_len: self.decoded_len,
             signature_len: self.signature_len,
             runs: self.runs,
+            requested_runs_cap: self.requested_runs_cap,
         }
     }
 }
 
+pub(crate) enum IngressTrackFail {
+    Build(IngressMapBuildError),
+    Storage(StorageFail),
+}
+
 /// Scalar-aligned correspondence between an original encoded source and decoded UTF-8 text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct IngressMap {
     original: SourceInfo,
     decoded: SourceInfo,
@@ -388,9 +422,55 @@ pub struct IngressMap {
     decoded_len: Offset,
     signature_len: Offset,
     runs: Vec<IngressRun>,
+    requested_runs_cap: usize,
 }
 
+impl PartialEq for IngressMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.original == other.original
+            && self.decoded == other.decoded
+            && self.original_len == other.original_len
+            && self.decoded_len == other.decoded_len
+            && self.signature_len == other.signature_len
+            && self.runs == other.runs
+    }
+}
+
+impl Eq for IngressMap {}
+
 impl IngressMap {
+    pub(crate) fn retained_storage_bytes(&self) -> u64 {
+        u64::try_from(self.requested_runs_cap)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(size_of::<IngressRun>()).unwrap_or(u64::MAX))
+    }
+
+    pub(crate) fn try_clone_tracked(
+        &self,
+        storage: Option<&mut StorageAccount>,
+    ) -> Result<Self, StorageFail> {
+        let mut runs = Vec::new();
+        let mut requested_runs_cap = 0usize;
+        if !self.runs.is_empty() {
+            grow_tracked_vec(
+                &mut runs,
+                &mut requested_runs_cap,
+                self.runs.len(),
+                false,
+                storage,
+            )?;
+            runs.extend_from_slice(&self.runs);
+        }
+        Ok(Self {
+            original: self.original.clone(),
+            decoded: self.decoded.clone(),
+            original_len: self.original_len,
+            decoded_len: self.decoded_len,
+            signature_len: self.signature_len,
+            runs,
+            requested_runs_cap,
+        })
+    }
     /// Construct a UTF-8 identity ingress map with zero consumed signature.
     pub fn utf8_identity(original: SourceInfo, decoded: SourceInfo, len: Offset) -> Option<Self> {
         Self::utf8_with_signature(original, decoded, len, 0)
@@ -419,6 +499,7 @@ impl IngressMap {
             decoded_len,
             signature_len,
             runs: Vec::new(),
+            requested_runs_cap: 0,
         })
     }
 
@@ -448,6 +529,7 @@ impl IngressMap {
             decoded_len: 0,
             signature_len,
             runs: Vec::new(),
+            requested_runs_cap: 0,
         })
     }
 
@@ -755,13 +837,25 @@ impl EditBlock {
 }
 
 /// Elementary correspondence for a single repair pass against its immutable pass input.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct EditPass {
     rule: RuleId,
     input_len: Offset,
     output_len: Offset,
     edits: Vec<EditBlock>,
+    requested_edits_cap: usize,
 }
+
+impl PartialEq for EditPass {
+    fn eq(&self, other: &Self) -> bool {
+        self.rule == other.rule
+            && self.input_len == other.input_len
+            && self.output_len == other.output_len
+            && self.edits == other.edits
+    }
+}
+
+impl Eq for EditPass {}
 
 impl EditPass {
     /// Construct and validate a pass from elementary [`EditBlock`]s.
@@ -770,6 +864,17 @@ impl EditPass {
         input_len: Offset,
         output_len: Offset,
         edits: Vec<EditBlock>,
+    ) -> Option<Self> {
+        let cap = edits.len();
+        Self::new_with_cap(rule, input_len, output_len, edits, cap)
+    }
+
+    pub(crate) fn new_with_cap(
+        rule: RuleId,
+        input_len: Offset,
+        output_len: Offset,
+        edits: Vec<EditBlock>,
+        requested_edits_cap: usize,
     ) -> Option<Self> {
         let mut prev_rec_in_end = 0;
         let mut prev_rec_out_end = 0;
@@ -825,6 +930,38 @@ impl EditPass {
             input_len,
             output_len,
             edits,
+            requested_edits_cap,
+        })
+    }
+
+    pub(crate) fn retained_storage_bytes(&self) -> u64 {
+        u64::try_from(self.requested_edits_cap)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(size_of::<EditBlock>()).unwrap_or(u64::MAX))
+    }
+
+    pub(crate) fn try_clone_tracked(
+        &self,
+        storage: Option<&mut StorageAccount>,
+    ) -> Result<Self, StorageFail> {
+        let mut edits = Vec::new();
+        let mut requested_edits_cap = 0usize;
+        if !self.edits.is_empty() {
+            grow_tracked_vec(
+                &mut edits,
+                &mut requested_edits_cap,
+                self.edits.len(),
+                false,
+                storage,
+            )?;
+            edits.extend_from_slice(&self.edits);
+        }
+        Ok(Self {
+            rule: self.rule,
+            input_len: self.input_len,
+            output_len: self.output_len,
+            edits,
+            requested_edits_cap,
         })
     }
 
@@ -941,12 +1078,21 @@ impl CoalescedRecord {
 }
 
 /// Multi-pass elementary correspondence map, separate from coalesced repair ledgers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct EditMap {
     ingress: IngressMap,
     output: SourceInfo,
     passes: Vec<EditPass>,
+    requested_passes_cap: usize,
 }
+
+impl PartialEq for EditMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.ingress == other.ingress && self.output == other.output && self.passes == other.passes
+    }
+}
+
+impl Eq for EditMap {}
 
 impl EditMap {
     /// Construct an `EditMap` for UTF-8 input with identity ingress correspondence.
@@ -977,6 +1123,7 @@ impl EditMap {
             ingress,
             output,
             passes: Vec::new(),
+            requested_passes_cap: 0,
         })
     }
 
@@ -986,12 +1133,74 @@ impl EditMap {
     }
 
     pub(crate) fn try_push_pass(&mut self, pass: EditPass) -> Result<bool, ()> {
+        self.try_push_pass_tracked(pass, None).map_err(|_| ())
+    }
+
+    pub(crate) fn try_push_pass_tracked(
+        &mut self,
+        pass: EditPass,
+        storage: Option<&mut StorageAccount>,
+    ) -> Result<bool, StorageFail> {
         if pass.input_len() != self.output_len() {
             return Ok(false);
         }
-        self.passes.try_reserve(1).map_err(|_| ())?;
+        let needed = self
+            .passes
+            .len()
+            .checked_add(1)
+            .ok_or(StorageFail::WorkingStorage)?;
+        if needed > self.requested_passes_cap {
+            grow_tracked_vec(
+                &mut self.passes,
+                &mut self.requested_passes_cap,
+                needed,
+                true,
+                storage,
+            )?;
+        }
         self.passes.push(pass);
         Ok(true)
+    }
+
+    pub(crate) fn retained_storage_bytes(&self) -> u64 {
+        let passes_vec = u64::try_from(self.requested_passes_cap)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(size_of::<EditPass>()).unwrap_or(u64::MAX));
+        let mut total = self
+            .ingress
+            .retained_storage_bytes()
+            .saturating_add(passes_vec);
+        for pass in &self.passes {
+            total = total.saturating_add(pass.retained_storage_bytes());
+        }
+        total
+    }
+
+    pub(crate) fn try_clone_tracked(
+        &self,
+        mut storage: Option<&mut StorageAccount>,
+    ) -> Result<Self, StorageFail> {
+        let ingress = self.ingress.try_clone_tracked(storage.as_deref_mut())?;
+        let mut passes = Vec::new();
+        let mut requested_passes_cap = 0usize;
+        if !self.passes.is_empty() {
+            grow_tracked_vec(
+                &mut passes,
+                &mut requested_passes_cap,
+                self.passes.len(),
+                false,
+                storage.as_deref_mut(),
+            )?;
+            for pass in &self.passes {
+                passes.push(pass.try_clone_tracked(storage.as_deref_mut())?);
+            }
+        }
+        Ok(Self {
+            ingress,
+            output: self.output.clone(),
+            passes,
+            requested_passes_cap,
+        })
     }
 
     /// Ingress correspondence between original and decoded sources.
@@ -1060,30 +1269,88 @@ impl EditMap {
         end: Offset,
         accounting: &mut M,
     ) -> Result<Attribution, SpanComputeError<M::Error>> {
+        self.try_attribute_pass_range_tracked(pass_index, start, end, accounting, None)
+    }
+
+    pub(crate) fn try_attribute_pass_range_tracked<M: Meter + ?Sized>(
+        &self,
+        pass_index: usize,
+        start: Offset,
+        end: Offset,
+        accounting: &mut M,
+        mut storage: Option<&mut StorageAccount>,
+    ) -> Result<Attribution, SpanComputeError<M::Error>> {
+        match self.try_attribute_pass_range_raw_tracked(
+            pass_index,
+            start,
+            end,
+            accounting,
+            storage.as_deref_mut(),
+        )? {
+            AttributedOutcome::Exact(span) => Ok(Attribution::Exact(span)),
+            AttributedOutcome::Covering(span) => Ok(Attribution::Covering(span)),
+            AttributedOutcome::Disjoint(mut spans) => {
+                if let Some(set) = SpanSet::new(std::mem::take(&mut spans.inner)) {
+                    let _ = spans.requested_cap;
+                    Ok(Attribution::Disjoint(set))
+                } else {
+                    spans.release(storage);
+                    Ok(Attribution::Unavailable)
+                }
+            }
+            AttributedOutcome::Inserted(anchor) => Ok(Attribution::Inserted(anchor)),
+            AttributedOutcome::Unavailable => Ok(Attribution::Unavailable),
+        }
+    }
+
+    pub(crate) fn try_attribute_pass_range_raw_tracked<M: Meter + ?Sized>(
+        &self,
+        pass_index: usize,
+        start: Offset,
+        end: Offset,
+        accounting: &mut M,
+        mut storage: Option<&mut StorageAccount>,
+    ) -> Result<AttributedOutcome, SpanComputeError<M::Error>> {
         let Some(stage_len) = self.stage_len(pass_index) else {
-            return Ok(Attribution::Unavailable);
+            return Ok(AttributedOutcome::Unavailable);
         };
         if start > end || end > stage_len {
-            return Ok(Attribution::Unavailable);
+            return Ok(AttributedOutcome::Unavailable);
         }
         let Some(earlier_passes) = self.passes.get(..pass_index) else {
-            return Ok(Attribution::Unavailable);
+            return Ok(AttributedOutcome::Unavailable);
         };
 
         if start == end {
-            return self.try_attribute_empty_range(earlier_passes, start, accounting);
+            return Ok(
+                match self.try_attribute_empty_range(earlier_passes, start, accounting)? {
+                    Attribution::Exact(span) => AttributedOutcome::Exact(span),
+                    Attribution::Covering(span) => AttributedOutcome::Covering(span),
+                    Attribution::Inserted(anchor) => AttributedOutcome::Inserted(anchor),
+                    Attribution::Unavailable | Attribution::Disjoint(_) => {
+                        AttributedOutcome::Unavailable
+                    }
+                },
+            );
         }
 
-        let mut ranges = Vec::new();
-        vec_try_push(&mut ranges, Interval::new(start, end))?;
+        let mut ranges = TrackedVec::<Interval>::new();
+        tracked_push(
+            &mut ranges,
+            Interval::new(start, end),
+            storage.as_deref_mut(),
+        )?;
         let mut approximate = false;
         let mut inserted_anchor: Option<(usize, Offset)> = None;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
-            accounting.charge(1).map_err(SpanComputeError::Meter)?;
-            let mut next_ranges = Vec::new();
-            for q in ranges {
-                try_walk_range_backward(
+            if let Err(err) = accounting.charge(1) {
+                ranges.release(storage);
+                return Err(SpanComputeError::Meter(err));
+            }
+            let mut next_ranges = TrackedVec::<Interval>::new();
+            for q in ranges.as_slice().iter().copied() {
+                if let Err(err) = try_walk_range_backward_tracked(
                     pass,
                     q,
                     idx,
@@ -1091,22 +1358,30 @@ impl EditMap {
                     &mut approximate,
                     &mut inserted_anchor,
                     accounting,
-                )?;
+                    storage.as_deref_mut(),
+                ) {
+                    next_ranges.release(storage.as_deref_mut());
+                    ranges.release(storage);
+                    return Err(err);
+                }
             }
-            merge_sorted_intervals(&mut next_ranges);
-            ranges = next_ranges;
+            merge_sorted_intervals(&mut next_ranges.inner);
+            ranges.replace_from(next_ranges, storage.as_deref_mut());
         }
 
-        if ranges.is_empty() {
+        let result = if ranges.as_slice().is_empty() {
             if let Some((pass_idx, offset)) = inserted_anchor
                 && let Some(anchor) = self.attribute_pass_anchor(pass_idx, offset, Affinity::Left)
             {
-                return Ok(Attribution::Inserted(anchor));
+                Ok(AttributedOutcome::Inserted(anchor))
+            } else {
+                Ok(AttributedOutcome::Unavailable)
             }
-            return Ok(Attribution::Unavailable);
-        }
-
-        self.try_finalize_attribution(&ranges, approximate)
+        } else {
+            self.try_finalize_attribution(ranges.as_slice(), approximate, storage.as_deref_mut())
+        };
+        ranges.release(storage);
+        result
     }
 
     /// Attribute an empty point at `offset` with `affinity` in `decoded` coordinates.
@@ -1154,7 +1429,15 @@ impl EditMap {
         &self,
         accounting: &mut M,
     ) -> Result<Vec<CoalescedRecord>, SpanComputeError<M::Error>> {
-        let mut records = Vec::new();
+        self.compute_surviving_spans_tracked(accounting, None)
+    }
+
+    pub(crate) fn compute_surviving_spans_tracked<M: Meter + ?Sized>(
+        &self,
+        accounting: &mut M,
+        mut storage: Option<&mut StorageAccount>,
+    ) -> Result<Vec<CoalescedRecord>, SpanComputeError<M::Error>> {
+        let mut records = TrackedVec::<CoalescedRecord>::new();
         for (pass_index, pass) in self.passes.iter().enumerate() {
             accounting.charge(1).map_err(SpanComputeError::Meter)?;
             let mut cursor = 0usize;
@@ -1177,11 +1460,21 @@ impl EditMap {
                     cursor += 1;
                 }
 
-                let attribution =
-                    self.try_attribute_pass_range(pass_index, in_start, in_end, accounting)?;
-                let surviving =
-                    self.try_surviving_span(pass_index, out_start, out_end, accounting)?;
-                vec_try_push(
+                let attribution = self.try_attribute_pass_range_tracked(
+                    pass_index,
+                    in_start,
+                    in_end,
+                    accounting,
+                    storage.as_deref_mut(),
+                )?;
+                let surviving = self.try_surviving_span_tracked(
+                    pass_index,
+                    out_start,
+                    out_end,
+                    accounting,
+                    storage.as_deref_mut(),
+                )?;
+                tracked_push(
                     &mut records,
                     CoalescedRecord {
                         pass_index,
@@ -1191,10 +1484,11 @@ impl EditMap {
                         attribution,
                         surviving,
                     },
+                    storage.as_deref_mut(),
                 )?;
             }
         }
-        Ok(records)
+        Ok(records.into_vec())
     }
 
     /// Propagate a mark `[out_start, out_end)` in the output of `pass_index` across all
@@ -1206,17 +1500,18 @@ impl EditMap {
         out_start: Offset,
         out_end: Offset,
     ) -> Option<Span> {
-        self.try_surviving_span(pass_index, out_start, out_end, &mut NoopMeter)
+        self.try_surviving_span_tracked(pass_index, out_start, out_end, &mut NoopMeter, None)
             .ok()
             .flatten()
     }
 
-    fn try_surviving_span<M: Meter + ?Sized>(
+    fn try_surviving_span_tracked<M: Meter + ?Sized>(
         &self,
         pass_index: usize,
         out_start: Offset,
         out_end: Offset,
         accounting: &mut M,
+        mut storage: Option<&mut StorageAccount>,
     ) -> Result<Option<Span>, SpanComputeError<M::Error>> {
         let Some(pass) = self.passes.get(pass_index) else {
             return Ok(None);
@@ -1227,27 +1522,48 @@ impl EditMap {
         let Some(later_passes) = self.passes.get(pass_index + 1..) else {
             return Ok(None);
         };
-        let mut marks = Vec::new();
-        vec_try_push(&mut marks, Interval::new(out_start, out_end))?;
+        let mut marks = TrackedVec::<Interval>::new();
+        tracked_push(
+            &mut marks,
+            Interval::new(out_start, out_end),
+            storage.as_deref_mut(),
+        )?;
         for later in later_passes {
-            accounting.charge(1).map_err(SpanComputeError::Meter)?;
-            let mut next_marks = Vec::new();
-            for mark in marks {
-                try_propagate_mark_forward(later, mark, &mut next_marks, accounting)?;
+            if let Err(err) = accounting.charge(1) {
+                marks.release(storage);
+                return Err(SpanComputeError::Meter(err));
             }
-            merge_sorted_intervals(&mut next_marks);
-            marks = next_marks;
-            if marks.is_empty() {
+            let mut next_marks = TrackedVec::<Interval>::new();
+            for mark in marks.as_slice().iter().copied() {
+                if let Err(err) = try_propagate_mark_forward_tracked(
+                    later,
+                    mark,
+                    &mut next_marks,
+                    accounting,
+                    storage.as_deref_mut(),
+                ) {
+                    next_marks.release(storage.as_deref_mut());
+                    marks.release(storage);
+                    return Err(err);
+                }
+            }
+            merge_sorted_intervals(&mut next_marks.inner);
+            marks.replace_from(next_marks, storage.as_deref_mut());
+            if marks.as_slice().is_empty() {
+                marks.release(storage);
                 return Ok(None);
             }
         }
-        if marks.len() == 1
-            && let Some(only) = marks.first()
+        let res = if marks.as_slice().len() == 1
+            && let Some(only) = marks.as_slice().first()
             && only.start < only.end
         {
-            return Ok(Span::new(self.output.id(), only.start, only.end));
-        }
-        Ok(None)
+            Ok(Span::new(self.output.id(), only.start, only.end))
+        } else {
+            Ok(None)
+        };
+        marks.release(storage);
+        res
     }
 
     /// Project a source or decoded [`Span`] forward to the final output, charging `accounting`.
@@ -1398,69 +1714,85 @@ impl EditMap {
         &self,
         ranges: &[Interval],
         approximate: bool,
-    ) -> Result<Attribution, SpanComputeError<E>> {
+        mut storage: Option<&mut StorageAccount>,
+    ) -> Result<AttributedOutcome, SpanComputeError<E>> {
         if approximate {
             let (Some(first), Some(last)) = (ranges.first(), ranges.last()) else {
-                return Ok(Attribution::Unavailable);
+                return Ok(AttributedOutcome::Unavailable);
             };
             return Ok(
                 match self
                     .ingress
                     .map_decoded_range_backward(first.start, last.end)
                 {
-                    Some((span, _)) => Attribution::Covering(span),
-                    None => Attribution::Unavailable,
+                    Some((span, _)) => AttributedOutcome::Covering(span),
+                    None => AttributedOutcome::Unavailable,
                 },
             );
         }
 
-        let mut projected = Vec::new();
+        let mut projected = TrackedVec::<Span>::new();
         projected
-            .try_reserve(ranges.len())
-            .map_err(|_| SpanComputeError::AllocationFailed)?;
+            .try_reserve_exact(ranges.len(), storage.as_deref_mut())
+            .map_err(|sf| match sf {
+                StorageFail::WorkingStorage => SpanComputeError::WorkingStorage,
+                StorageFail::AllocationFailed => SpanComputeError::AllocationFailed,
+            })?;
         let mut ingress_approx = false;
         for range in ranges {
             let Some((span, approx)) = self
                 .ingress
                 .map_decoded_range_backward(range.start, range.end)
             else {
-                return Ok(Attribution::Unavailable);
+                projected.release(storage);
+                return Ok(AttributedOutcome::Unavailable);
             };
             if approx {
                 ingress_approx = true;
             }
-            projected.push(span);
+            projected.inner.push(span);
         }
 
         if ingress_approx {
-            let (Some(first), Some(last)) = (projected.first(), projected.last()) else {
-                return Ok(Attribution::Unavailable);
+            let first = projected.as_slice().first().copied();
+            let last = projected.as_slice().last().copied();
+            projected.release(storage);
+            let (Some(first), Some(last)) = (first, last) else {
+                return Ok(AttributedOutcome::Unavailable);
             };
             return Ok(
                 match Span::new(self.original_source().id(), first.start(), last.end()) {
-                    Some(span) => Attribution::Covering(span),
-                    None => Attribution::Unavailable,
+                    Some(span) => AttributedOutcome::Covering(span),
+                    None => AttributedOutcome::Unavailable,
                 },
             );
         }
 
-        if projected.len() == 1 {
-            return Ok(match projected.first().copied() {
-                Some(span) => Attribution::Exact(span),
-                None => Attribution::Unavailable,
+        if projected.as_slice().len() == 1 {
+            let first = projected.as_slice().first().copied();
+            projected.release(storage);
+            return Ok(match first {
+                Some(span) => AttributedOutcome::Exact(span),
+                None => AttributedOutcome::Unavailable,
             });
         }
 
-        Ok(match SpanSet::new(projected) {
-            Some(set) => Attribution::Disjoint(set),
-            None => Attribution::Unavailable,
-        })
+        Ok(AttributedOutcome::Disjoint(projected))
     }
+}
+
+pub(crate) enum AttributedOutcome {
+    Exact(Span),
+    Covering(Span),
+    Disjoint(TrackedVec<Span>),
+    Inserted(Anchor),
+    Unavailable,
 }
 
 pub(crate) enum SpanComputeError<E> {
     Meter(E),
     AllocationFailed,
+    WorkingStorage,
 }
 
 struct NoopMeter;
@@ -1473,12 +1805,15 @@ impl Meter for NoopMeter {
     }
 }
 
-fn vec_try_push<T, E>(values: &mut Vec<T>, value: T) -> Result<(), SpanComputeError<E>> {
-    values
-        .try_reserve(1)
-        .map_err(|_| SpanComputeError::AllocationFailed)?;
-    values.push(value);
-    Ok(())
+fn tracked_push<T, E>(
+    values: &mut TrackedVec<T>,
+    value: T,
+    storage: Option<&mut StorageAccount>,
+) -> Result<(), SpanComputeError<E>> {
+    values.try_push(value, storage).map_err(|sf| match sf {
+        StorageFail::WorkingStorage => SpanComputeError::WorkingStorage,
+        StorageFail::AllocationFailed => SpanComputeError::AllocationFailed,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -1493,14 +1828,16 @@ impl Interval {
     }
 }
 
-fn try_walk_range_backward<M: Meter + ?Sized>(
+#[allow(clippy::too_many_arguments)]
+fn try_walk_range_backward_tracked<M: Meter + ?Sized>(
     pass: &EditPass,
     q: Interval,
     pass_idx: usize,
-    out: &mut Vec<Interval>,
+    out: &mut TrackedVec<Interval>,
     approximate: &mut bool,
     inserted_anchor: &mut Option<(usize, Offset)>,
     accounting: &mut M,
+    mut storage: Option<&mut StorageAccount>,
 ) -> Result<(), SpanComputeError<M::Error>> {
     let mut i = pass.edits.partition_point(|b| b.after.end <= q.start);
     let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
@@ -1516,7 +1853,7 @@ fn try_walk_range_backward<M: Meter + ?Sized>(
         if cursor_out < b.after.start {
             let in_start = prev_before_end + (cursor_out - prev_after_end);
             let in_end = in_start + (b.after.start - cursor_out);
-            vec_try_push(out, Interval::new(in_start, in_end))?;
+            tracked_push(out, Interval::new(in_start, in_end), storage.as_deref_mut())?;
             cursor_out = b.after.start;
         }
         if !b.after.is_empty() {
@@ -1529,7 +1866,11 @@ fn try_walk_range_backward<M: Meter + ?Sized>(
                     *inserted_anchor = Some((pass_idx, b.before.start));
                 }
             } else {
-                vec_try_push(out, Interval::new(b.before.start, b.before.end))?;
+                tracked_push(
+                    out,
+                    Interval::new(b.before.start, b.before.end),
+                    storage.as_deref_mut(),
+                )?;
             }
             cursor_out = b.after.end.min(q.end);
         }
@@ -1541,7 +1882,7 @@ fn try_walk_range_backward<M: Meter + ?Sized>(
     if cursor_out < q.end {
         let in_start = prev_before_end + (cursor_out - prev_after_end);
         let in_end = in_start + (q.end - cursor_out);
-        vec_try_push(out, Interval::new(in_start, in_end))?;
+        tracked_push(out, Interval::new(in_start, in_end), storage)?;
     }
     Ok(())
 }
@@ -1593,11 +1934,12 @@ fn map_widened_bound(pass: &EditPass, offset: Offset, affinity: Affinity) -> Opt
     })
 }
 
-fn try_propagate_mark_forward<M: Meter + ?Sized>(
+fn try_propagate_mark_forward_tracked<M: Meter + ?Sized>(
     pass: &EditPass,
     mark: Interval,
-    out: &mut Vec<Interval>,
+    out: &mut TrackedVec<Interval>,
     accounting: &mut M,
+    mut storage: Option<&mut StorageAccount>,
 ) -> Result<(), SpanComputeError<M::Error>> {
     let mut i = pass.edits.partition_point(|b| b.before.end <= mark.start);
     let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
@@ -1613,7 +1955,11 @@ fn try_propagate_mark_forward<M: Meter + ?Sized>(
         if cursor < b.before.start {
             let out_start = prev_after_end + (cursor - prev_before_end);
             let out_end = out_start + (b.before.start - cursor);
-            vec_try_push(out, Interval::new(out_start, out_end))?;
+            tracked_push(
+                out,
+                Interval::new(out_start, out_end),
+                storage.as_deref_mut(),
+            )?;
         }
         cursor = cursor.max(b.before.end).min(mark.end);
         prev_before_end = b.before.end;
@@ -1624,7 +1970,7 @@ fn try_propagate_mark_forward<M: Meter + ?Sized>(
     if cursor < mark.end {
         let out_start = prev_after_end + (cursor - prev_before_end);
         let out_end = out_start + (mark.end - cursor);
-        vec_try_push(out, Interval::new(out_start, out_end))?;
+        tracked_push(out, Interval::new(out_start, out_end), storage)?;
     }
     Ok(())
 }

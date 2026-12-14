@@ -617,12 +617,11 @@ fn allow_and_repertoire_are_symmetric_and_single_assignment() {
     let conflicted_result = conflicted
         .apply(
             "abc",
-            Budget {
-                input_bytes: 1024,
-                work: 10_000,
-                findings: 16,
-                output_bytes: 1024,
-            },
+            Budget::new()
+                .with_input_bytes(1024)
+                .with_work(10_000)
+                .with_findings(16)
+                .with_output_bytes(1024),
         )
         .unwrap();
     assert_eq!(conflicted_result.edition(), Edition::LATEST);
@@ -633,12 +632,11 @@ fn allow_and_repertoire_are_symmetric_and_single_assignment() {
 
 #[test]
 fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
-    let budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
 
     // 1. prose@1 + latin@1
     let prose_compact = r#"{
@@ -861,12 +859,11 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
 
 #[test]
 fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() {
-    let budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
 
     let strip_prose = Profile::from_field(
         FieldId::PROSE_V1,
@@ -961,13 +958,7 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     // 6. Tight input_bytes budget (< 3) does not consume a partial signature.
     for cap in [0, 1, 2] {
         let short = strip_prose
-            .apply(
-                b"\xEF\xBB\xBFa",
-                Budget {
-                    input_bytes: cap,
-                    ..budget
-                },
-            )
+            .apply(b"\xEF\xBB\xBFa", budget.with_input_bytes(cap))
             .unwrap();
         assert_eq!(short.verdict, Verdict::Incomplete(Resource::InputBytes));
         assert_eq!(short.consumed_signature(), None);
@@ -976,13 +967,7 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
 
     // 7. Exact 3-byte BOM-only input passes with empty output and consumed_signature 0..3.
     let bom_only = strip_prose
-        .apply(
-            b"\xEF\xBB\xBF",
-            Budget {
-                input_bytes: 3,
-                ..budget
-            },
-        )
+        .apply(b"\xEF\xBB\xBF", budget.with_input_bytes(3))
         .unwrap();
     assert_eq!(bom_only.verdict, Verdict::Pass);
     assert_eq!(bom_only.output.as_deref(), Some(""));
@@ -992,12 +977,11 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
 
 #[test]
 fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
-    let budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
 
     // Examples from spec/core-1.md tie-break section:
     // "a" with min(scalars, 2) and min(graphemes, 2) -> MinLimitNotMet(scalars, 2).
@@ -1099,7 +1083,7 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
     let mut saw_limits = false;
     for work in 0..=64 {
         let step = repaired_max_and_min
-            .apply("e\u{0301}", Budget { work, ..budget })
+            .apply("e\u{0301}", budget.with_work(work))
             .unwrap();
         if step.verdict == Verdict::Incomplete(Resource::Work) {
             assert!(!saw_limits, "verdict regressed at work={work}");
@@ -1122,12 +1106,11 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
 
 #[test]
 fn destination_presets_stay_outside_core_policy_documents() {
-    let budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
 
     for id in [
         "bluesky",
@@ -1213,12 +1196,11 @@ fn destination_presets_stay_outside_core_policy_documents() {
 
 #[test]
 fn multi_step_into_builder_on_preset_and_emoji_repair_preserves_and_overrides_state() {
-    let budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
 
     // Multi-step derivation on a destination preset.
     let step1 = Profile::named("bluesky")
@@ -1285,12 +1267,11 @@ fn multi_step_into_builder_on_preset_and_emoji_repair_preserves_and_overrides_st
 
 #[test]
 fn reject_only_profile_reports_source_examined_for_input_and_mastodon_warning() {
-    let budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
 
     let core_reject = Profile::builder()
         .reject(Rule::BidiControls)
@@ -1325,12 +1306,11 @@ fn reject_only_profile_reports_source_examined_for_input_and_mastodon_warning() 
 
 #[test]
 fn strip_encoded_signature_composes_with_bluesky_facets_and_youtube_tag_ranges() {
-    let budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
     let strip = IngressConfig::strip_encoded_signature();
 
     // 1. Bluesky with StripEncodedSignature: EF BB BF + "abcdef" with facets [3, 4) and [8, 9).
@@ -1703,12 +1683,11 @@ fn strip_encoded_signature_composes_with_bluesky_facets_and_youtube_tag_ranges()
 
 #[test]
 fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
-    let budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
 
     for unit in [
         Unit::Bytes,

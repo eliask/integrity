@@ -7,12 +7,11 @@ use unicode_normalization::UnicodeNormalization;
 
 // Match the inspector's default findings cap. Budget exhaustion is covered in
 // conformance.rs and work_budgets.rs.
-const BUDGET: Budget = Budget {
-    input_bytes: 4096,
-    work: 1_048_576,
-    findings: 100,
-    output_bytes: 4096,
-};
+const BUDGET: Budget = Budget::new()
+    .with_input_bytes(4096)
+    .with_work(1_048_576)
+    .with_findings(100)
+    .with_output_bytes(4096);
 const IDS: [&str; 2] = ["prose@1", "label@1"];
 const PACKS: [PackId; 4] = [
     PackId::LATIN_V1,
@@ -236,7 +235,9 @@ fn configurations(id: &str) -> Vec<Profile> {
 }
 
 fn apply<'a>(profile: &Profile, input: &'a str, findings: usize) -> ProfileResult<'a> {
-    let result = profile.apply(input, Budget { findings, ..BUDGET }).unwrap();
+    let result = profile
+        .apply(input, BUDGET.with_findings(findings))
+        .unwrap();
     assert!(
         matches!(result.verdict, Verdict::Pass | Verdict::Refuse(_)) && result.findings_complete(),
         "{profile:?} on {input:?} with findings cap {findings}: {:?}",
@@ -254,7 +255,7 @@ fn adding_a_pack_preserves_a_pass() {
         for input in &inputs {
             let verdicts: Vec<_> = profiles
                 .iter()
-                .map(|profile| apply(profile, input, BUDGET.findings).verdict)
+                .map(|profile| apply(profile, input, BUDGET.findings()).verdict)
                 .collect();
             for (index, (profile, verdict)) in profiles.iter().zip(&verdicts).enumerate() {
                 if *verdict != Verdict::Pass {
@@ -292,10 +293,10 @@ fn accepted_output_passes_unchanged_on_reapplication() {
     for id in IDS {
         for profile in configurations(id) {
             for input in &inputs {
-                let result = apply(&profile, input, BUDGET.findings);
+                let result = apply(&profile, input, BUDGET.findings());
                 if result.verdict == Verdict::Pass {
                     let output = result.output.as_deref().unwrap();
-                    let again = apply(&profile, output, BUDGET.findings);
+                    let again = apply(&profile, output, BUDGET.findings());
                     assert_eq!(
                         again.verdict,
                         Verdict::Pass,
@@ -325,7 +326,7 @@ fn retained_findings_cap_preserves_the_verdict() {
     for id in IDS {
         for profile in configurations(id) {
             for input in &inputs {
-                let full = apply(&profile, input, BUDGET.findings);
+                let full = apply(&profile, input, BUDGET.findings());
                 for cap in [0, 1] {
                     let limited = apply(&profile, input, cap);
                     assert_eq!(
@@ -345,7 +346,7 @@ fn repair_ranges_slice_the_original_input() {
     for id in IDS {
         for profile in configurations(id) {
             for input in &inputs {
-                let result = apply(&profile, input, BUDGET.findings);
+                let result = apply(&profile, input, BUDGET.findings());
                 for repair in result.repairs {
                     assert_eq!(repair.text, SourceText::Input, "{profile:?}: {input:?}");
                     assert!(

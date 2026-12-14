@@ -8,12 +8,11 @@ use text_policy::{
     Verdict,
 };
 
-const BUDGET: Budget = Budget {
-    input_bytes: 524_288,
-    output_bytes: 524_288,
-    work: 8_388_608,
-    findings: 0,
-};
+const BUDGET: Budget = Budget::new()
+    .with_input_bytes(524_288)
+    .with_output_bytes(524_288)
+    .with_work(8_388_608)
+    .with_findings(0);
 
 #[test]
 fn presets_compose_with_rules_on_either_builder_entry_point() {
@@ -174,15 +173,7 @@ fn mastodon_rules_report_both_fields_and_check_the_warning_at_zero_findings() {
         quote: false,
     };
     let input = ProfileInput::from("Body\u{202E}").with_context(context);
-    let result = profile
-        .apply(
-            input,
-            Budget {
-                findings: 10,
-                ..BUDGET
-            },
-        )
-        .unwrap();
+    let result = profile.apply(input, BUDGET.with_findings(10)).unwrap();
     let matched: Vec<_> = result
         .scan
         .findings
@@ -231,13 +222,7 @@ fn mastodon_repair_conflicts_preserve_field_order_and_warning_findings() {
     );
 
     let result = profile
-        .apply(
-            draft(conflict, cleanly_refused),
-            Budget {
-                findings: 10,
-                ..BUDGET
-            },
-        )
+        .apply(draft(conflict, cleanly_refused), BUDGET.with_findings(10))
         .unwrap();
     assert!(matches!(
         result.verdict,
@@ -269,15 +254,7 @@ fn mastodon_warning_keeps_its_scratch_allowance_after_a_body_refusal() {
         warning: Some("x😀"),
         quote: false,
     });
-    let result = profile
-        .apply(
-            draft,
-            Budget {
-                output_bytes: 3,
-                ..BUDGET
-            },
-        )
-        .unwrap();
+    let result = profile.apply(draft, BUDGET.with_output_bytes(3)).unwrap();
     assert!(
         matches!(result.verdict, Verdict::Refuse(Refusal::Rule { rule: Rule::NonNfc, text, .. }) if text == SourceText::Input)
     );
@@ -306,14 +283,7 @@ fn mastodon_repairs_return_both_candidates_and_count_the_repaired_warning() {
     });
     let mut buffer = String::new();
     let result = profile
-        .apply_to(
-            input,
-            &mut buffer,
-            Budget {
-                output_bytes: 6,
-                ..BUDGET
-            },
-        )
+        .apply_to(input, &mut buffer, BUDGET.with_output_bytes(6))
         .unwrap();
     assert_eq!(result.verdict, Verdict::Pass);
     assert_eq!(result.output, Some(Cow::Borrowed("body")));
@@ -344,27 +314,12 @@ fn mastodon_repairs_return_both_candidates_and_count_the_repaired_warning() {
         ]
     );
     for (budget, resource) in [
+        (BUDGET.with_output_bytes(5), Resource::OutputBytes),
         (
-            Budget {
-                output_bytes: 5,
-                ..BUDGET
-            },
-            Resource::OutputBytes,
-        ),
-        (
-            Budget {
-                input_bytes: body.len() + warning.len() - 1,
-                ..BUDGET
-            },
+            BUDGET.with_input_bytes((body.len() + warning.len() - 1) as u64),
             Resource::InputBytes,
         ),
-        (
-            Budget {
-                work: body.len(),
-                ..BUDGET
-            },
-            Resource::Work,
-        ),
+        (BUDGET.with_work(body.len() as u64), Resource::Work),
     ] {
         let result = profile.apply(input, budget).unwrap();
         assert_eq!(result.verdict, Verdict::Incomplete(resource));
@@ -385,13 +340,7 @@ fn youtube_rules_use_tag_local_coordinates_and_ignore_lf_separators() {
         Verdict::Pass
     );
     let report = profile
-        .apply(
-            "stars\né\u{202E}sky\nx\u{202D}x",
-            Budget {
-                findings: 10,
-                ..BUDGET
-            },
-        )
+        .apply("stars\né\u{202E}sky\nx\u{202D}x", BUDGET.with_findings(10))
         .unwrap();
     let matched: Vec<_> = report
         .scan
@@ -430,7 +379,9 @@ fn youtube_tag_conflicts_preserve_the_first_refusal_and_later_findings() {
         .unwrap();
     let input = "stars\u{202E}\n😀\u{301}\nsky\u{202E}";
     for findings in [0, 10] {
-        let result = profile.apply(input, Budget { findings, ..BUDGET }).unwrap();
+        let result = profile
+            .apply(input, BUDGET.with_findings(findings))
+            .unwrap();
         assert_eq!(result.refusal_source, Some(5..8));
         assert!(
             matches!(result.verdict, Verdict::Refuse(Refusal::Rule { rule: Rule::BidiControls, text, .. }) if text == SourceText::YouTubeTag(0))
@@ -464,10 +415,7 @@ fn youtube_assembly_overflow_keeps_checking_later_tags() {
         .repair(Rule::Emoji)
         .build()
         .unwrap();
-    let budget = Budget {
-        output_bytes: 4,
-        ..BUDGET
-    };
+    let budget = BUDGET.with_output_bytes(4);
     for (input, expected) in [
         ("😀ab\ncd\nsky\u{202E}", SourceText::YouTubeTag(2)),
         ("ab\ncd\nsky\u{202E}", SourceText::YouTubeTag(2)),
@@ -503,15 +451,7 @@ fn bluesky_checks_facets_when_the_body_cannot_fit() {
         .build()
         .unwrap();
     let draft = ProfileInput::from("first😀").with_context(Context::BlueskyFacets(&[0..2, 2..2]));
-    let result = profile
-        .apply(
-            draft,
-            Budget {
-                output_bytes: 1,
-                ..BUDGET
-            },
-        )
-        .unwrap();
+    let result = profile.apply(draft, BUDGET.with_output_bytes(1)).unwrap();
     assert!(matches!(
         result.verdict,
         Verdict::Refuse(Refusal::BlueskyFacet { index: 1, range, .. }) if range == (2..2)
@@ -530,11 +470,7 @@ fn youtube_tag_scratch_allowance_resets_after_the_first_refusal() {
     let result = profile
         .apply(
             "stars\u{202E}\nx😀\nsky\u{202E}",
-            Budget {
-                output_bytes: 8,
-                findings: 10,
-                ..BUDGET
-            },
+            BUDGET.with_output_bytes(8).with_findings(10),
         )
         .unwrap();
     assert_eq!(result.refusal_source, Some(5..8));
@@ -773,10 +709,7 @@ fn mastodon_counts_the_two_fields_without_changing_either() {
         preset
             .apply(
                 input,
-                Budget {
-                    input_bytes: body.len() + warning.len() - 1,
-                    ..BUDGET
-                }
+                BUDGET.with_input_bytes((body.len() + warning.len() - 1) as u64)
             )
             .unwrap()
             .verdict,
@@ -1184,7 +1117,7 @@ fn a_refusal_only_returns_examined_side_fields() {
         warning: Some("unread"),
         quote: true,
     });
-    let result = profile.apply(draft, Budget { work: 2, ..BUDGET }).unwrap();
+    let result = profile.apply(draft, BUDGET.with_work(2)).unwrap();
     assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
     assert!(result.output.is_none() && result.output_context.is_none());
     assert_eq!(result.refused_candidate.as_deref(), Some("ab"));
@@ -1201,15 +1134,7 @@ fn a_refusal_only_returns_examined_side_fields() {
     let text = format!("{}xy", "a".repeat(501));
     let ranges = [0..501, 501..503];
     let draft = ProfileInput::from(text.as_str()).with_context(Context::YouTubeTagRanges(&ranges));
-    let result = profile
-        .apply(
-            draft,
-            Budget {
-                work: 1_010,
-                ..BUDGET
-            },
-        )
-        .unwrap();
+    let result = profile.apply(draft, BUDGET.with_work(1_010)).unwrap();
     assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
     assert!(!result.source_examined(SourceText::Input));
     assert!(result.output.is_none());
@@ -1398,7 +1323,7 @@ fn youtube_tag_list_budget_counts_spaces_and_gaps_before_filtering() {
         tags.apply(
             ProfileInput::from("é")
                 .with_context(Context::YouTubeTagRanges(std::slice::from_ref(&(0..1)))),
-            Budget { work: 4, ..BUDGET }
+            BUDGET.with_work(4)
         ),
         Err(Error::InvalidTagRanges)
     ));

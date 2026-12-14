@@ -47,8 +47,8 @@ pub(super) fn mixed_script_words(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let custom_groups;
     let word_script_groups = if edition == Edition::U18_0_2026 {
@@ -113,8 +113,8 @@ pub(super) fn scalars(
     text: &str,
     closed: bool,
     rules: Rules,
-    work: &mut Work,
-    mut emit: impl FnMut(Range<usize>, Kind, Rule, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Range<usize>, Kind, Rule, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let bidi = rules.has(Rule::BidiControls);
     let strict_controls = rules.has(Rule::Controls);
@@ -180,7 +180,7 @@ fn joins_on_right(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Option<bool>, Error> {
     let mut chars = text.char_indices();
     while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
@@ -199,8 +199,8 @@ pub(super) fn invisible(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work,
-    mut emit: impl FnMut(Range<usize>, Kind, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Range<usize>, Kind, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut previous = None;
     let mut left = JoiningType::NonJoining;

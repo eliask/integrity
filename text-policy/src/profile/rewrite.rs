@@ -7,7 +7,7 @@ use bounded_unicode::Edition;
 
 use crate::{
     EditBlock, EditPass, Error, Kind, Offset, Refusal, RepairConflictCause, Resource, Rule, RuleId,
-    SourceText, Work, append, emoji, grapheme, push, require, scan,
+    SourceText, Work, append_tracked, emoji, grapheme, require, scan,
 };
 
 pub(super) struct Change {
@@ -16,9 +16,31 @@ pub(super) struct Change {
     pub(super) after: Range<usize>,
 }
 
+pub(super) struct ConflictSources {
+    pub(super) vec: Vec<Range<usize>>,
+    pub(super) cap: usize,
+}
+
+impl ConflictSources {
+    const fn new() -> Self {
+        Self {
+            vec: Vec::new(),
+            cap: 0,
+        }
+    }
+
+    fn push(&mut self, range: Range<usize>, work: &mut Work<'_>) -> Result<(), Error> {
+        work.push_tracked(&mut self.vec, &mut self.cap, range)
+    }
+
+    pub(super) fn release(&mut self, work: &mut Work<'_>) {
+        work.release_tracked_vec(&mut self.vec, &mut self.cap);
+    }
+}
+
 pub(super) enum Failure {
     Error(Error),
-    Conflict(Vec<Range<usize>>),
+    Conflict(ConflictSources),
 }
 
 impl From<Error> for Failure {
@@ -30,7 +52,9 @@ impl From<Error> for Failure {
 struct Rewrite<'a> {
     input: &'a str,
     output: &'a mut String,
+    output_cap: &'a mut usize,
     changes: Vec<Change>,
+    changes_cap: usize,
     cursor: usize,
     limit: usize,
 }
@@ -41,7 +65,7 @@ impl Rewrite<'_> {
         before: Range<usize>,
         replacement: impl IntoIterator<Item = char>,
         bytes: usize,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) -> Result<usize, Error> {
         work.charge(1)?;
         if self.changes.is_empty() {
@@ -59,18 +83,17 @@ impl Rewrite<'_> {
             self.limit,
             Resource::OutputBytes,
         )?;
-        append(self.output, prefix, work, self.limit)?;
+        append_tracked(self.output, self.output_cap, prefix, work, self.limit)?;
         let start = self.output.len();
         work.read(bytes)?;
-        self.output
-            .try_reserve(bytes)
-            .map_err(|_| Error::Internal)?;
+        work.reserve_str_tracked(self.output, self.output_cap, bytes)?;
         self.output.extend(replacement);
         work.record_scratch_bytes(self.output.len());
         debug_assert_eq!(self.output.len() - start, bytes);
         self.cursor = before.end;
-        push(
+        work.push_tracked(
             &mut self.changes,
+            &mut self.changes_cap,
             Change {
                 edited: before.clone(),
                 before,
@@ -86,7 +109,7 @@ impl Rewrite<'_> {
         original: &str,
         scalars: &[char],
         bytes: usize,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) -> Result<(), Error> {
         let at = self.replace(
             start..start + original.len(),
@@ -112,10 +135,10 @@ impl Rewrite<'_> {
         Ok(())
     }
 
-    fn finish(&mut self, work: &mut Work) -> Result<(), Error> {
+    fn finish(&mut self, work: &mut Work<'_>) -> Result<(), Error> {
         if !self.changes.is_empty() {
             let suffix = self.input.get(self.cursor..).ok_or(Error::Internal)?;
-            append(self.output, suffix, work, self.limit)?;
+            append_tracked(self.output, self.output_cap, suffix, work, self.limit)?;
         }
         Ok(())
     }
@@ -125,7 +148,7 @@ fn common_edge(
     mut before: Chars<'_>,
     mut after: Chars<'_>,
     next: impl Fn(&mut Chars<'_>) -> Option<char>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<usize, Error> {
     let mut bytes = 0;
     while !before.as_str().is_empty() && !after.as_str().is_empty() {
@@ -141,23 +164,27 @@ fn common_edge(
     Ok(bytes)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_for_edition(
     edition: Edition,
     rule: Rule,
     input: &str,
     output: &mut String,
+    output_cap: &mut usize,
     limit: usize,
     text: SourceText,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Vec<Change>, Failure> {
     let mut rewrite = Rewrite {
         input,
         output,
+        output_cap,
         changes: Vec::new(),
+        changes_cap: 0,
         cursor: 0,
         limit,
     };
-    let decide_conflict = |cause, work: &mut Work| {
+    let decide_conflict = |cause, work: &mut Work<'_>| {
         work.refuse(Refusal::RepairConflict { rule, cause, text });
     };
     match rule {
@@ -176,24 +203,37 @@ pub(super) fn apply_for_edition(
         Rule::Emoji => {
             // Validate every original cluster before constructing the output.
             let mut deleted = Vec::new();
-            emoji::matches(edition, input, true, work, |cluster, matched, work| {
+            let mut deleted_cap = 0usize;
+            let match_res = emoji::matches(edition, input, true, work, |cluster, matched, work| {
                 if cluster == matched {
                     work.charge(1)?;
-                    push(&mut deleted, cluster)?;
+                    work.push_tracked(&mut deleted, &mut deleted_cap, cluster)?;
                     Ok(())
                 } else {
                     decide_conflict(RepairConflictCause::SplitsGrapheme, work);
-                    let mut sources = Vec::new();
-                    push(&mut sources, cluster)?;
+                    let mut sources = ConflictSources::new();
+                    if let Err(err) = sources.push(cluster, work) {
+                        sources.release(work);
+                        return Err(Failure::Error(err));
+                    }
                     Err(Failure::Conflict(sources))
                 }
-            })?;
-            let mut deleted = deleted.into_iter();
-            while !deleted.as_slice().is_empty() {
-                work.read(1)?;
-                let span = deleted.next().ok_or(Error::Internal)?;
-                rewrite.replace(span, [], 0, work)?;
+            });
+            if let Err(err) = match_res {
+                work.release_tracked_vec(&mut deleted, &mut deleted_cap);
+                return Err(err);
             }
+            for span in &deleted {
+                if let Err(err) = work.read(1) {
+                    work.release_tracked_vec(&mut deleted, &mut deleted_cap);
+                    return Err(err.into());
+                }
+                if let Err(err) = rewrite.replace(span.clone(), [], 0, work) {
+                    work.release_tracked_vec(&mut deleted, &mut deleted_cap);
+                    return Err(err.into());
+                }
+            }
+            work.release_tracked_vec(&mut deleted, &mut deleted_cap);
         }
         Rule::LineEndWhitespace => {
             check_line_end_marks(edition, input, work, |work| {
@@ -238,8 +278,8 @@ pub(super) fn apply_for_edition(
 fn check_line_end_marks(
     edition: Edition,
     input: &str,
-    work: &mut Work,
-    decide: impl Fn(&mut Work),
+    work: &mut Work<'_>,
+    decide: impl Fn(&mut Work<'_>),
 ) -> Result<(), Failure> {
     // A final cluster can contain whitespace followed by attached marks.
     // Check whether trimming its whitespace would move a boundary.
@@ -279,11 +319,17 @@ fn check_line_end_marks(
     }
     if let Some((preceding, start)) = conflict {
         decide(work);
-        let mut sources = Vec::new();
-        if let Some(preceding) = preceding {
-            push(&mut sources, preceding)?;
+        let mut sources = ConflictSources::new();
+        if let Some(preceding) = preceding
+            && let Err(err) = sources.push(preceding, work)
+        {
+            sources.release(work);
+            return Err(err.into());
         }
-        push(&mut sources, start..end)?;
+        if let Err(err) = sources.push(start..end, work) {
+            sources.release(work);
+            return Err(err.into());
+        }
         return Err(Failure::Conflict(sources));
     }
     Ok(())
@@ -304,7 +350,7 @@ impl<'a> BoundaryCursor<'a> {
         }
     }
 
-    fn has_boundary(&mut self, offset: usize, work: &mut Work) -> Result<bool, Error> {
+    fn has_boundary(&mut self, offset: usize, work: &mut Work<'_>) -> Result<bool, Error> {
         while self.chars.offset() <= offset {
             let Some((at, scalar)) = work.next_char_index(&mut self.chars)? else {
                 return Ok(true);
@@ -316,7 +362,7 @@ impl<'a> BoundaryCursor<'a> {
         Ok(self.cluster_start == offset)
     }
 
-    fn cluster(&mut self, work: &mut Work) -> Result<Range<usize>, Error> {
+    fn cluster(&mut self, work: &mut Work<'_>) -> Result<Range<usize>, Error> {
         let start = self.cluster_start;
         while let Some((at, scalar)) = work.next_char_index(&mut self.chars)? {
             if self.boundaries.starts_cluster(scalar) {
@@ -332,8 +378,8 @@ fn check_segmentation(
     input: &str,
     output: &str,
     changes: &[Change],
-    work: &mut Work,
-    decide: impl Fn(&mut Work),
+    work: &mut Work<'_>,
+    decide: impl Fn(&mut Work<'_>),
 ) -> Result<(), Failure> {
     let mut before = BoundaryCursor::new(edition, input);
     let mut after = BoundaryCursor::new(edition, output);
@@ -351,13 +397,21 @@ fn check_segmentation(
                 let new = after.has_boundary(mapped_start + (offset - start), work)?;
                 if old != new {
                     decide(work);
-                    let mut sources = Vec::new();
-                    if old {
-                        visit_sources(after.cluster(work)?, changes, work, |source| {
-                            push(&mut sources, source)
-                        })?;
+                    let mut sources = ConflictSources::new();
+                    let res = if old {
+                        match after.cluster(work) {
+                            Ok(cluster) => visit_sources(cluster, changes, &mut sources, work),
+                            Err(err) => Err(err),
+                        }
                     } else {
-                        push(&mut sources, before.cluster(work)?)?;
+                        match before.cluster(work) {
+                            Ok(cluster) => sources.push(cluster, work),
+                            Err(err) => Err(err),
+                        }
+                    };
+                    if let Err(err) = res {
+                        sources.release(work);
+                        return Err(err.into());
                     }
                     return Err(Failure::Conflict(sources));
                 }
@@ -381,7 +435,7 @@ fn source_edge(
     offset: usize,
     start: bool,
     changes: &[Change],
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(usize, usize), Error> {
     let (index, previous, next) = adjacent_changes(changes, work, |change| {
         change.after.end < offset || (start && change.after.end == offset)
@@ -403,7 +457,7 @@ fn source_edge(
 // Keep the neighbours from the search so mapping needs no second lookup.
 fn adjacent_changes<'a>(
     changes: &'a [Change],
-    work: &mut Work,
+    work: &mut Work<'_>,
     mut before: impl FnMut(&Change) -> bool,
 ) -> Result<(usize, Option<&'a Change>, Option<&'a Change>), Error> {
     let (mut lo, mut hi) = (0, changes.len());
@@ -427,9 +481,13 @@ fn adjacent_changes<'a>(
 pub(super) fn candidate_range<'a>(
     mut span: Range<usize>,
     maps: impl IntoIterator<Item = &'a [Change]>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Option<Range<usize>>, Error> {
-    fn edge(offset: usize, changes: &[Change], work: &mut Work) -> Result<Option<usize>, Error> {
+    fn edge(
+        offset: usize,
+        changes: &[Change],
+        work: &mut Work<'_>,
+    ) -> Result<Option<usize>, Error> {
         let (_, previous, next) =
             adjacent_changes(changes, work, |change| change.before.end <= offset)?;
         if let Some(change) = next.filter(|change| change.before.start <= offset) {
@@ -455,7 +513,7 @@ pub(super) fn candidate_range<'a>(
 pub(super) fn original_span(
     mut span: Range<usize>,
     maps: &[Vec<Change>],
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Range<usize>, Error> {
     for changes in maps.iter().rev().filter(|changes| !changes.is_empty()) {
         let (_, start) = source_edge(span.start, true, changes, work)?;
@@ -470,28 +528,37 @@ pub(super) fn original_span(
 }
 
 pub(super) fn original_sources(
-    mut sources: Vec<Range<usize>>,
+    mut sources: ConflictSources,
     maps: &[Vec<Change>],
-    work: &mut Work,
-) -> Result<Vec<Range<usize>>, Error> {
+    work: &mut Work<'_>,
+) -> Result<(Vec<Range<usize>>, usize), Error> {
     for changes in maps.iter().rev().filter(|changes| !changes.is_empty()) {
-        let mut previous = Vec::new();
-        let mut spans = sources.into_iter();
-        while !spans.as_slice().is_empty() {
-            work.read(1)?;
-            let span = spans.next().ok_or(Error::Internal)?;
-            visit_sources(span, changes, work, |source| push(&mut previous, source))?;
+        let mut previous = ConflictSources::new();
+        for span in &sources.vec {
+            if let Err(err) = work.read(1) {
+                previous.release(work);
+                sources.release(work);
+                return Err(err);
+            }
+            if let Err(err) = visit_sources(span.clone(), changes, &mut previous, work) {
+                previous.release(work);
+                sources.release(work);
+                return Err(err);
+            }
         }
+        sources.release(work);
         sources = previous;
     }
-    Ok(sources)
+    let cap = std::mem::take(&mut sources.cap);
+    let vec = std::mem::take(&mut sources.vec);
+    Ok((vec, cap))
 }
 
 fn visit_sources(
     span: Range<usize>,
     changes: &[Change],
-    work: &mut Work,
-    mut emit: impl FnMut(Range<usize>) -> Result<(), Error>,
+    out: &mut ConflictSources,
+    work: &mut Work<'_>,
 ) -> Result<(), Error> {
     let mut start = span.start;
     let (index, mut source) = source_edge(start, true, changes, work)?;
@@ -504,16 +571,16 @@ fn visit_sources(
         }
         remaining = rest;
         if start < change.after.start {
-            emit(source..change.before.start)?;
+            out.push(source..change.before.start, work)?;
         }
         if !change.after.is_empty() {
-            emit(change.before.clone())?;
+            out.push(change.before.clone(), work)?;
         }
         start = change.after.end;
         source = change.before.end;
     }
     if start < span.end {
-        emit(source..source + (span.end - start))?;
+        out.push(source..source + (span.end - start), work)?;
     }
     Ok(())
 }
@@ -523,14 +590,13 @@ pub(super) fn build_pass_provenance(
     pass_input: &str,
     pass_output: &str,
     changes: &[Change],
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(EditPass, Vec<String>), Error> {
     let input_len = Offset::try_from(pass_input.len()).map_err(|_| Error::Internal)?;
     let output_len = Offset::try_from(pass_output.len()).map_err(|_| Error::Internal)?;
     let mut blocks = Vec::new();
-    blocks
-        .try_reserve(changes.len())
-        .map_err(|_| Error::Internal)?;
+    let mut blocks_cap = 0usize;
+    work.reserve_tracked_vec(&mut blocks, &mut blocks_cap, changes.len(), false)?;
 
     for change in changes {
         work.charge(1)?;
@@ -589,8 +655,10 @@ pub(super) fn build_pass_provenance(
         blocks.push(block);
     }
 
-    let pass = EditPass::new(rule, input_len, output_len, blocks).ok_or(Error::Internal)?;
+    let pass = EditPass::new_with_cap(rule, input_len, output_len, blocks, blocks_cap)
+        .ok_or(Error::Internal)?;
     let mut replacements = Vec::new();
+    let mut replacements_cap = 0usize;
     let edits = pass.edits();
     let mut cursor = 0usize;
     while let Some(first) = edits.get(cursor) {
@@ -613,11 +681,9 @@ pub(super) fn build_pass_provenance(
         let repl_slice = pass_output.get(out_start..out_end).ok_or(Error::Internal)?;
         work.read(repl_slice.len())?;
         let mut owned = String::new();
-        owned
-            .try_reserve(repl_slice.len())
-            .map_err(|_| Error::Internal)?;
-        owned.push_str(repl_slice);
-        push(&mut replacements, owned)?;
+        let mut owned_cap = 0usize;
+        work.push_str_tracked(&mut owned, &mut owned_cap, repl_slice)?;
+        work.push_tracked(&mut replacements, &mut replacements_cap, owned)?;
     }
 
     Ok((pass, replacements))

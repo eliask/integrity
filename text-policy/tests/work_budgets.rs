@@ -94,8 +94,8 @@ fn outcome(profile: &Profile, input: ProfileInput<'_>, budget: Budget) -> (bool,
 fn sweep(profile: &Profile, input: ProfileInput<'_>, budget: Budget, name: &str) -> String {
     let mut snapshot = name.to_owned();
     let mut previous = String::new();
-    for work in 0..=budget.work {
-        let (complete, outcome) = outcome(profile, input, Budget { work, ..budget });
+    for work in 0..=budget.work() {
+        let (complete, outcome) = outcome(profile, input, budget.with_work(work));
         // A row applies through the budget before the next row.
         if outcome != previous {
             write!(snapshot, "\n{work} {outcome}").unwrap();
@@ -105,7 +105,7 @@ fn sweep(profile: &Profile, input: ProfileInput<'_>, budget: Budget, name: &str)
             return snapshot;
         }
     }
-    panic!("{name} did not complete within {} work", budget.work)
+    panic!("{name} did not complete within {} work", budget.work())
 }
 
 #[test]
@@ -129,17 +129,10 @@ fn existing_presets_match_head_at_each_work_budget() {
             let (head_work, head_outcome) = last.split_once(' ').unwrap();
             let (actual_prefix, last) = actual.rsplit_once('\n').unwrap();
             let (first_decision, _) = last.split_once(' ').unwrap();
-            let head_work = head_work.parse().unwrap();
-            assert!(first_decision.parse::<usize>().unwrap() < head_work);
+            let head_work: u64 = head_work.parse().unwrap();
+            assert!(first_decision.parse::<u64>().unwrap() < head_work);
             assert_eq!(actual_prefix, prefix);
-            let (complete, actual_outcome) = outcome(
-                profile,
-                input,
-                Budget {
-                    work: head_work,
-                    ..budget
-                },
-            );
+            let (complete, actual_outcome) = outcome(profile, input, budget.with_work(head_work));
             assert!(complete);
             assert_eq!(actual_outcome, head_outcome);
         } else {
@@ -158,26 +151,12 @@ fn url_presets_pass_at_the_original_minimum_work() {
         ]
         .map(|(id, minimum)| {
             let profile = Profile::named(id).unwrap();
-            let result = profile
-                .apply(
-                    url,
-                    Budget {
-                        work: minimum,
-                        ..BUDGET
-                    },
-                )
-                .unwrap();
+            let result = profile.apply(url, BUDGET.with_work(minimum)).unwrap();
             assert_eq!(result.verdict, Verdict::Pass, "{url} at {minimum}");
             assert_eq!(result.output.as_deref(), Some(url));
             assert_eq!(
                 profile
-                    .apply(
-                        url,
-                        Budget {
-                            work: minimum - 1,
-                            ..BUDGET
-                        }
-                    )
+                    .apply(url, BUDGET.with_work(minimum - 1))
                     .unwrap()
                     .verdict,
                 Verdict::Incomplete(Resource::Work),
@@ -205,12 +184,10 @@ fn youtube_tag_rules_exhaust_the_delimiter_budget_after_source_validation() {
     let result = profile
         .apply(
             input.as_str(),
-            Budget {
-                input_bytes: input.len(),
-                output_bytes: input.len(),
-                work: 100_001,
-                ..BUDGET
-            },
+            BUDGET
+                .with_input_bytes(input.len() as u64)
+                .with_output_bytes(input.len() as u64)
+                .with_work(100_001),
         )
         .unwrap();
     assert_eq!(result.scan.scanned, 0..100_000);
@@ -227,20 +204,14 @@ fn youtube_work_budget_covers_validation_and_omits_empty_prefixes() {
     let ranges = vec![0..0; 1_000_000];
     let draft = ProfileInput::from("").with_context(Context::YouTubeTagRanges(&ranges));
     let result = profile
-        .apply(
-            draft,
-            Budget {
-                work: ranges.len() - 1,
-                ..BUDGET
-            },
-        )
+        .apply(draft, BUDGET.with_work((ranges.len() - 1) as u64))
         .unwrap();
     assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
     assert!(result.destination_length.is_none());
     let draft =
         ProfileInput::from("").with_context(Context::YouTubeTagRanges(ranges.get(..503).unwrap()));
     for work in [1508, 1509, 6519] {
-        let result = profile.apply(draft, Budget { work, ..BUDGET }).unwrap();
+        let result = profile.apply(draft, BUDGET.with_work(work)).unwrap();
         assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
         if let Some(limit) = result.exceeded_limits.first() {
             assert!(!result.fitting_boundary_unavailable(limit));
@@ -263,10 +234,10 @@ fn youtube_cr_repair_checks_lf_boundaries_within_the_profile_work_budget() {
         .build()
         .unwrap();
     let input = "ab\rcd";
-    let short = profile.apply(input, Budget { work: 95, ..BUDGET }).unwrap();
+    let short = profile.apply(input, BUDGET.with_work(95)).unwrap();
     assert_eq!(short.verdict, Verdict::Incomplete(Resource::Work));
     assert!(short.output.is_none());
-    let exact = profile.apply(input, Budget { work: 96, ..BUDGET }).unwrap();
+    let exact = profile.apply(input, BUDGET.with_work(96)).unwrap();
     assert_eq!(exact.verdict, Verdict::Pass);
     assert_eq!(exact.output.as_deref(), Some("ab\ncd"));
     assert_eq!(exact.youtube_tags_preserve_lf_boundaries(), Some(false));

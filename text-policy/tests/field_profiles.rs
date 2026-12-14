@@ -6,12 +6,11 @@ use text_policy::{
 };
 use unicode_normalization::UnicodeNormalization;
 
-const BUDGET: Budget = Budget {
-    input_bytes: 4096,
-    work: 262_144,
-    findings: 100,
-    output_bytes: 4096,
-};
+const BUDGET: Budget = Budget::new()
+    .with_input_bytes(4096)
+    .with_work(262_144)
+    .with_findings(100)
+    .with_output_bytes(4096);
 
 fn field(id: &str) -> Profile {
     Profile::field(id, Pack::Latin).unwrap()
@@ -208,13 +207,7 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
         for field in ["prose@1", "label@1"] {
             let profile = Profile::field(field, pack).unwrap();
             let result = profile
-                .apply(
-                    input.as_str(),
-                    Budget {
-                        findings: 0,
-                        ..BUDGET
-                    },
-                )
+                .apply(input.as_str(), BUDGET.with_findings(0))
                 .unwrap();
             assert_eq!(
                 result.verdict,
@@ -463,15 +456,7 @@ fn mixed_script_checks_maximal_letter_and_mark_runs() {
     });
     for id in ["prose@1", "label@1"] {
         let profile = Profile::field(id, PackSet::EUROPEAN_LIMITED).unwrap();
-        let result = profile
-            .apply(
-                "A pаypal",
-                Budget {
-                    findings: 0,
-                    ..BUDGET
-                },
-            )
-            .unwrap();
+        let result = profile.apply("A pаypal", BUDGET.with_findings(0)).unwrap();
         assert_eq!(result.verdict, expected);
         assert_eq!(result.refusal_source, Some(2..9));
         assert!(result.output.is_none());
@@ -559,7 +544,7 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
     let result = profile.apply(input, BUDGET).unwrap();
     assert_eq!(result.verdict, verdict);
     assert_eq!(result.refusal_source, Some(2..4));
-    let short = profile.apply(input, Budget { work: 8, ..BUDGET }).unwrap();
+    let short = profile.apply(input, BUDGET.with_work(8)).unwrap();
     assert_eq!(short.verdict, verdict);
 
     for separator in [
@@ -596,7 +581,7 @@ fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
             text: SourceText::Input,
             kind: Kind::InvalidMarkSequence,
         });
-        let short = profile.apply(input, Budget { work, ..BUDGET }).unwrap();
+        let short = profile.apply(input, BUDGET.with_work(work)).unwrap();
         assert_eq!(short.verdict, verdict, "{input:?}");
         assert_eq!(short.refusal_source, None);
         let full = profile.apply(input, BUDGET).unwrap();
@@ -717,13 +702,7 @@ fn frozen_profile_boundaries_and_refusals() {
         assert_eq!(again.output.as_deref(), Some(output));
         assert!(again.repairs.is_empty());
         let short = profile
-            .apply(
-                input,
-                Budget {
-                    input_bytes: input.len() - 1,
-                    ..BUDGET
-                },
-            )
+            .apply(input, BUDGET.with_input_bytes((input.len() - 1) as u64))
             .unwrap();
         assert_eq!(short.verdict, Verdict::Incomplete(Resource::InputBytes));
     }

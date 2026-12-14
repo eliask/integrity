@@ -18,12 +18,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let draft = ProfileInput::from(text).with_context(Context::BlueskyFacets(&ranges));
         let result = preset.apply(
             draft,
-            Budget {
-                input_bytes: 10_000,
-                output_bytes: 10_000,
-                work: 100_000,
-                findings: 0,
-            },
+            Budget::new()
+                .with_input_bytes(10_000)
+                .with_output_bytes(10_000)
+                .with_work(100_000)
+                .with_findings(0),
         )?;
         println!(
             "{}",

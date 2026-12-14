@@ -7,12 +7,11 @@ use std::io::{BufWriter, Write};
 #[path = "../../../tests/support/preset_corpus.rs"]
 mod preset_corpus;
 
-const FULL: Budget = Budget {
-    input_bytes: 262_144,
-    work: 8_388_608,
-    findings: 100,
-    output_bytes: 262_144,
-};
+const FULL: Budget = Budget::new()
+    .with_input_bytes(262_144)
+    .with_work(8_388_608)
+    .with_findings(100)
+    .with_output_bytes(262_144);
 
 fn sweep(len: usize, mut run: impl FnMut(Budget) -> (usize, usize)) {
     let (spent, output) = run(FULL);
@@ -43,34 +42,25 @@ fn sweep(len: usize, mut run: impl FnMut(Budget) -> (usize, usize)) {
         spent,
         spent + 1,
     ] {
-        run(Budget { work, ..FULL });
+        run(FULL.with_work(work as u64));
     }
     let input_cap = len.saturating_sub(1);
     let output_cap = output.saturating_sub(1);
     for input_bytes in [0, 1, len / 2, input_cap, len] {
-        run(Budget {
-            input_bytes,
-            ..FULL
-        });
+        run(FULL.with_input_bytes(input_bytes as u64));
     }
     for output_bytes in [0, 1, output / 2, output_cap, output] {
-        run(Budget {
-            output_bytes,
-            ..FULL
-        });
+        run(FULL.with_output_bytes(output_bytes as u64));
     }
-    run(Budget {
-        work: spent.saturating_sub(1),
-        input_bytes: input_cap,
-        output_bytes: output_cap,
-        ..FULL
-    });
-    run(Budget {
-        work: spent,
-        input_bytes: len,
-        output_bytes: output,
-        findings: 0,
-    });
+    run(FULL
+        .with_work(spent.saturating_sub(1) as u64)
+        .with_input_bytes(input_cap as u64)
+        .with_output_bytes(output_cap as u64));
+    run(Budget::new()
+        .with_work(spent as u64)
+        .with_input_bytes(len as u64)
+        .with_output_bytes(output as u64)
+        .with_findings(0));
 }
 
 // Use the same debug build and output format on both sides of a change.
@@ -172,14 +162,14 @@ fn dump_profile_accounting() {
             cases += 1;
             let len = input.text.len() + input.mastodon_status().0.map_or(0, Warning::len);
             sweep(len, |budget| {
-                let mut work = Work::new(budget.work);
+                let mut work = Work::new(budget.work());
                 let mut output = String::new();
                 let result = profile.run(input, &mut output, budget, &mut work, count_output);
                 write!(dump, "{profile_id}/{name}/{count_output}\t{budget:?}\t").unwrap();
                 rows += 1;
                 let output_bytes = match result {
                     Ok((result, candidate)) => {
-                        assert_eq!(result.work_remaining(), work.remaining);
+                        assert_eq!(result.work_remaining() as u64, work.remaining);
                         let text = candidate.text(&output);
                         let scan = &result.scan;
                         let context = result.output_context.or(result.refused_candidate_context);
@@ -212,7 +202,10 @@ fn dump_profile_accounting() {
                         0
                     }
                 };
-                (budget.work - work.remaining, output_bytes)
+                (
+                    usize::try_from(budget.work() - work.remaining).unwrap(),
+                    output_bytes,
+                )
             });
         }
     };
@@ -456,12 +449,12 @@ fn dump_standalone(dump: &mut impl Write) -> (usize, usize) {
         for (mode, rules) in [("inspect", None), ("scan-nfc", Some(Rule::NonNfc.into()))] {
             cases += 1;
             let mut run = |budget: Budget| {
-                let mut work = Work::new(budget.work);
-                let mut findings = scan::Findings::new(budget.findings, false);
+                let mut work = Work::new(budget.work());
+                let mut findings = scan::Findings::new(budget.findings(), false);
                 let mut meter = Meter::default();
                 let (mut scan, _) = scan::source(
                     input,
-                    budget.input_bytes,
+                    usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX),
                     &mut work,
                     &mut findings,
                     &mut meter,
@@ -474,7 +467,7 @@ fn dump_standalone(dump: &mut impl Write) -> (usize, usize) {
                     let report = crate::inspect(input, budget).unwrap();
                     assert_eq!(report.scan, scan);
                     assert_eq!(report.malformed_source(), work.refusal_source.as_ref());
-                    assert_eq!(report.work_remaining(), work.remaining);
+                    assert_eq!(report.work_remaining() as u64, work.remaining);
                 }
                 writeln!(
                     dump,
@@ -489,26 +482,27 @@ fn dump_standalone(dump: &mut impl Write) -> (usize, usize) {
                 )
                 .unwrap();
                 rows += 1;
-                (budget.work - work.remaining, 0)
+                (usize::try_from(budget.work() - work.remaining).unwrap(), 0)
             };
             sweep(input.len(), &mut run);
             for input_bytes in 0..input.len() {
-                run(Budget {
-                    input_bytes,
-                    ..FULL
-                });
+                run(FULL.with_input_bytes(input_bytes as u64));
             }
         }
         if let Ok(input) = std::str::from_utf8(input) {
             cases += 1;
             let mut run = |budget: Budget| {
                 let measured = crate::measure(input, budget);
-                let mut work = Work::new(budget.work);
+                let mut work = Work::new(budget.work());
                 let mut meter = Meter::default();
                 // Replay the public call's metering to expose its work and reads.
-                let counted = crate::require(input.len(), budget.input_bytes, Resource::InputBytes)
-                    .and_then(|()| meter.run(input, &mut work))
-                    .map(|()| meter.counts);
+                let counted = crate::require(
+                    input.len(),
+                    usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX),
+                    Resource::InputBytes,
+                )
+                .and_then(|()| meter.run(input, &mut work))
+                .map(|()| meter.counts);
                 assert_eq!(
                     measured.as_ref().map_err(ToString::to_string),
                     counted.as_ref().map_err(ToString::to_string)
@@ -523,14 +517,11 @@ fn dump_standalone(dump: &mut impl Write) -> (usize, usize) {
                 )
                 .unwrap();
                 rows += 1;
-                (budget.work - work.remaining, 0)
+                (usize::try_from(budget.work() - work.remaining).unwrap(), 0)
             };
             sweep(input.len(), &mut run);
             for input_bytes in 0..input.len() {
-                run(Budget {
-                    input_bytes,
-                    ..FULL
-                });
+                run(FULL.with_input_bytes(input_bytes as u64));
             }
         }
     }

@@ -8,12 +8,11 @@ pub(super) const SHORT_URL: &str = "https://a.cyou";
 pub(super) const LONG_URL: &str = "https://news.example.cyou:8443/path?q=rust#top";
 pub(super) const DUPLICATE_TAG_RANGES: [Range<usize>; 2] = [0..7, 7..14];
 
-pub(super) const BUDGET: Budget = Budget {
-    input_bytes: 4096,
-    work: 8192,
-    findings: 100,
-    output_bytes: 4096,
-};
+pub(super) const BUDGET: Budget = Budget::new()
+    .with_input_bytes(4096)
+    .with_work(8192)
+    .with_findings(100)
+    .with_output_bytes(4096);
 
 pub(super) fn corpus(mut record: impl FnMut(&Profile, ProfileInput<'_>, Budget, &str)) {
     let mut preset = |id, name, input| {
@@ -175,11 +174,8 @@ pub(super) fn corpus(mut record: impl FnMut(&Profile, ProfileInput<'_>, Budget, 
     record(
         &x,
         draft.as_str().into(),
-        Budget {
-            // The spaces all yield the same observation at different offsets.
-            findings: 1,
-            ..BUDGET
-        },
+        // The spaces all yield the same observation at different offsets.
+        BUDGET.with_findings(1),
         "X overlength draft with a recounted prefix",
     );
 }

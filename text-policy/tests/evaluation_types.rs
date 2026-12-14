@@ -15,12 +15,11 @@ use text_policy::{
 const ORIG: SourceId = SourceId::new(1);
 
 fn full_budget() -> Budget {
-    Budget {
-        input_bytes: 1_000_000,
-        work: 10_000_000,
-        findings: 1_000,
-        output_bytes: 1_000_000,
-    }
+    Budget::new()
+        .with_input_bytes(1_000_000)
+        .with_work(10_000_000)
+        .with_findings(1_000)
+        .with_output_bytes(1_000_000)
 }
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
@@ -239,12 +238,11 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
     assert_eq!(ev_default.report().edit_map_state(), SectionState::Omitted);
 
     // Incomplete outcome on exhausted budget.
-    let zero = Budget {
-        input_bytes: 0,
-        work: 0,
-        findings: 0,
-        output_bytes: 0,
-    };
+    let zero = Budget::new()
+        .with_input_bytes(0)
+        .with_work(0)
+        .with_findings(0)
+        .with_output_bytes(0);
     let ev_inc = profile_text.evaluate("hello", zero);
     assert!(ev_inc.accepted().is_none());
     assert_eq!(
@@ -576,12 +574,11 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
     let input = "ab\rc";
     let mut found_unavailable = false;
     for w in 1..64 {
-        let b = Budget {
-            input_bytes: 64,
-            work: w,
-            findings: 10,
-            output_bytes: 64,
-        };
+        let b = Budget::new()
+            .with_input_bytes(64)
+            .with_work(w)
+            .with_findings(10)
+            .with_output_bytes(64);
         let ev = lim_recount.evaluate(input, b);
         if let Outcome::Refuse(refused) = ev.outcome()
             && let RefusalReason::MaxLimitExceeded(v) = refused.reason()
@@ -672,12 +669,11 @@ fn report_options_never_alter_verdict_or_deciding_refusal() {
 
     for input in ["e\u{0301} ok", "a😀b", "\x03\u{202E}x", "a \u{0301}"] {
         for work_limit in 0..80 {
-            let budget = Budget {
-                input_bytes: 64,
-                work: work_limit,
-                findings: 0,
-                output_bytes: 64,
-            };
+            let budget = Budget::new()
+                .with_input_bytes(64)
+                .with_work(work_limit)
+                .with_findings(0)
+                .with_output_bytes(64);
             let baseline = profile.evaluate_with_options(input, budget, &option_sets[0]);
             for opts in &option_sets[1..] {
                 let varied = profile.evaluate_with_options(input, budget, opts);
@@ -784,12 +780,11 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
     ));
 
     // Incomplete in measure_input & inspect_input
-    let zero_work = Budget {
-        input_bytes: 100,
-        work: 0,
-        findings: 0,
-        output_bytes: 100,
-    };
+    let zero_work = Budget::new()
+        .with_input_bytes(100)
+        .with_work(0)
+        .with_findings(0)
+        .with_output_bytes(100);
     assert_eq!(
         measure_input("abc", zero_work),
         MeasureOutcome::Incomplete(Exhaustion::Work)
@@ -799,14 +794,320 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
         MeasureOutcome::Incomplete(Exhaustion::Work)
     );
 
-    let tiny_out = Budget {
-        input_bytes: 100,
-        work: 100,
-        findings: 0,
-        output_bytes: 1,
-    };
+    let tiny_out = Budget::new()
+        .with_input_bytes(100)
+        .with_work(100)
+        .with_findings(0)
+        .with_output_bytes(1);
     assert_eq!(
         measure_input(Input::utf16_units(&[0x00E9]), tiny_out),
         MeasureOutcome::Incomplete(Exhaustion::OutputBytes)
     );
+}
+
+#[test]
+fn evaluate_short_circuits_after_deciding_refusal_without_monotonicity_regression() {
+    let profile = Profile::builder()
+        .repair(Rule::Cr)
+        .reject(Rule::Controls)
+        .reject(Rule::NonNfc)
+        .build()
+        .unwrap();
+    let disabled = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .refused_candidate(false)
+        .edit_map(false);
+    let default_opts = ReportOptions::new();
+    let full_opts = ReportOptions::new()
+        .counts(true)
+        .findings(64)
+        .observations(64)
+        .refused_candidate(true)
+        .edit_map(true);
+
+    for (label, opts) in [
+        ("disabled", &disabled),
+        ("default", &default_opts),
+        ("full", &full_opts),
+    ] {
+        let mut saw_incomplete = false;
+        let mut saw_refuse = false;
+        for work in 0..=64 {
+            let budget = Budget::new()
+                .with_input_bytes(64)
+                .with_output_bytes(64)
+                .with_work(work);
+            let ev = profile.evaluate_with_options("a\r\u{0344}", budget, opts);
+            match ev.outcome() {
+                Outcome::Incomplete(Exhaustion::Work) => {
+                    assert!(
+                        !saw_refuse,
+                        "{label}: work={work} regressed from Refuse back to Incomplete(Work)"
+                    );
+                    saw_incomplete = true;
+                }
+                Outcome::Refuse(refused) => {
+                    assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
+                    assert_eq!(
+                        refused.deciding_refusal().target(),
+                        &DecidingTarget::Rule(RuleId::CONTROLS_V1)
+                    );
+                    assert_eq!(refused.attribution(), &Attribution::Exact(span(ORIG, 1, 2)));
+                    saw_refuse = true;
+                }
+                other => panic!("{label}: unexpected outcome at work={work}: {other:?}"),
+            }
+        }
+        assert!(
+            saw_incomplete && saw_refuse,
+            "{label}: expected transition from Incomplete(Work) to Refuse"
+        );
+    }
+}
+
+#[test]
+fn evaluate_work_monotonicity_across_all_ingress_encodings() {
+    let profile_refuse = Profile::builder()
+        .repair(Rule::Cr)
+        .reject(Rule::Controls)
+        .reject(Rule::NonNfc)
+        .limit(Unit::Graphemes, 2)
+        .build()
+        .unwrap();
+    let profile_pass = Profile::builder()
+        .repair(Rule::Cr)
+        .repair(Rule::NonNfc)
+        .limit(Unit::Scalars, 16)
+        .build()
+        .unwrap();
+
+    for (name, text, profile) in [
+        ("refuse_cr_controls", "a\r\u{0344}", &profile_refuse),
+        ("refuse_limit", "x\re\u{0301}z", &profile_refuse),
+        ("pass_repaired", "a\re\u{0301}b", &profile_pass),
+    ] {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut le = Vec::new();
+        let mut be = Vec::new();
+        for u in &units {
+            le.extend_from_slice(&u.to_le_bytes());
+            be.extend_from_slice(&u.to_be_bytes());
+        }
+        let forms = [
+            ("str", Input::str(text)),
+            ("utf8", Input::utf8_bytes(text.as_bytes())),
+            ("utf16le", Input::utf16_le_bytes(&le)),
+            ("utf16be", Input::utf16_be_bytes(&be)),
+            ("utf16", Input::utf16_units(&units)),
+        ];
+        let opts = ReportOptions::new()
+            .counts(false)
+            .findings(0)
+            .observations(0);
+
+        for (form_name, input) in forms {
+            let mut decided_snapshot: Option<String> = None;
+            let mut saw_incomplete = false;
+            for work in 0..=256 {
+                let budget = Budget::new()
+                    .with_input_bytes(256)
+                    .with_output_bytes(256)
+                    .with_work(work);
+                let ev = profile.evaluate_with_options(input, budget, &opts);
+                match ev.outcome() {
+                    Outcome::Incomplete(Exhaustion::Work) => {
+                        assert!(
+                            decided_snapshot.is_none(),
+                            "{name}/{form_name}: regressed to Incomplete(Work) at work={work}"
+                        );
+                        saw_incomplete = true;
+                    }
+                    Outcome::Pass(acc) => {
+                        let snap = format!("Pass({:?}, {:?})", acc.as_str(), acc.ledger());
+                        if let Some(prev) = &decided_snapshot {
+                            assert_eq!(prev, &snap, "{name}/{form_name} at work={work}");
+                        } else {
+                            decided_snapshot = Some(snap);
+                        }
+                    }
+                    Outcome::Refuse(refused) => {
+                        let snap = format!(
+                            "Refuse({:?}, {:?}, {:?})",
+                            refused.deciding_refusal(),
+                            refused.reason(),
+                            refused.attribution()
+                        );
+                        if let Some(prev) = &decided_snapshot {
+                            assert_eq!(prev, &snap, "{name}/{form_name} at work={work}");
+                        } else {
+                            decided_snapshot = Some(snap);
+                        }
+                    }
+                    other @ Outcome::Incomplete(_) => {
+                        panic!("{name}/{form_name}: unexpected {other:?} at work={work}")
+                    }
+                }
+            }
+            assert!(
+                saw_incomplete && decided_snapshot.is_some(),
+                "{name}/{form_name}: expected incomplete -> decided transition"
+            );
+        }
+    }
+}
+
+#[test]
+fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
+    let spaces = " ".repeat(65_536);
+    let obs_only = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(1);
+
+    // 1. inspect_input with work=1 and optional_work=None cannot walk 65_536 scalars.
+    let limited = inspect_input(
+        spaces.as_str(),
+        Budget::new().with_input_bytes(65_536).with_work(1),
+        &obs_only,
+    );
+    match limited {
+        MeasureOutcome::Complete(report) => {
+            assert_eq!(
+                report.observations_state(),
+                SectionState::Incomplete(Exhaustion::Work)
+            );
+            assert!(report.observations().is_empty());
+        }
+        other => panic!("expected Complete report with incomplete observations, got {other:?}"),
+    }
+
+    // With an explicit optional_work pool, inspect_input completes the observation scan.
+    let with_opt_pool = inspect_input(
+        spaces.as_str(),
+        Budget::new()
+            .with_input_bytes(65_536)
+            .with_work(1)
+            .with_optional_work(1_000_000),
+        &obs_only,
+    );
+    match with_opt_pool {
+        MeasureOutcome::Complete(report) => {
+            assert_eq!(report.observations_state(), SectionState::Complete);
+            assert_eq!(report.observations().len(), 1);
+            assert_eq!(report.observations()[0].scalar(), Some(' '));
+            assert_eq!(report.omitted_observations(), 65_535);
+        }
+        other => panic!("expected Complete report, got {other:?}"),
+    }
+
+    // Also verify with a trailing notable scalar at the very end of 64 KiB plain ASCII text.
+    let mut with_tail_bidi = "a".repeat(65_535);
+    with_tail_bidi.push('\u{202E}');
+    let len = with_tail_bidi.len() as u64;
+    let tail_limited = inspect_input(
+        with_tail_bidi.as_str(),
+        Budget::new().with_input_bytes(len).with_work(1),
+        &obs_only,
+    );
+    match tail_limited {
+        MeasureOutcome::Complete(report) => {
+            assert_eq!(
+                report.observations_state(),
+                SectionState::Incomplete(Exhaustion::Work)
+            );
+            assert!(report.observations().is_empty());
+        }
+        other => panic!("expected Complete report, got {other:?}"),
+    }
+    let tail_complete = inspect_input(
+        with_tail_bidi.as_str(),
+        Budget::new()
+            .with_input_bytes(len)
+            .with_work(1)
+            .with_optional_work(1_000_000),
+        &obs_only,
+    );
+    match tail_complete {
+        MeasureOutcome::Complete(report) => {
+            assert_eq!(report.observations_state(), SectionState::Complete);
+            assert_eq!(report.observations().len(), 1);
+            assert_eq!(report.observations()[0].scalar(), Some('\u{202E}'));
+        }
+        other => panic!("expected Complete report, got {other:?}"),
+    }
+
+    // 2. Profile::evaluate / evaluate_with_options never manufacture optional work outside Budget.
+    let profile = Profile::builder().build().unwrap();
+    let ev_one = profile.evaluate_with_options(
+        spaces.as_str(),
+        Budget::new().with_input_bytes(65_536).with_work(1),
+        &obs_only,
+    );
+    assert_eq!(ev_one.outcome(), &Outcome::Incomplete(Exhaustion::Work));
+
+    // Probe exact mandatory work via shared Execution without optional reporting.
+    let probe_disabled = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .refused_candidate(false)
+        .edit_map(false);
+    let mut probe_exec = text_policy::Execution::new(Budget::for_max_input(65_536));
+    let h = probe_exec
+        .register_source(Input::str(spaces.as_str()))
+        .unwrap();
+    let ev_probe = profile
+        .apply_in(h, &mut probe_exec, &probe_disabled)
+        .unwrap();
+    assert!(matches!(ev_probe.outcome(), Outcome::Pass(_)));
+    let min_work = probe_exec.usage().work() - 1;
+
+    let ev_tight = profile.evaluate_with_options(
+        spaces.as_str(),
+        Budget::new()
+            .with_input_bytes(65_536)
+            .with_output_bytes(65_536)
+            .with_work(min_work),
+        &obs_only,
+    );
+    assert!(
+        matches!(ev_tight.outcome(), Outcome::Pass(_)),
+        "expected Pass at min_work={min_work}, got {:?}",
+        ev_tight.outcome()
+    );
+    assert_eq!(
+        ev_tight.report().observations_state(),
+        SectionState::Incomplete(Exhaustion::Work)
+    );
+    assert!(ev_tight.report().observations().is_empty());
+
+    // Even with optional_work=None, increasing caller work budget satisfies optional reporting.
+    let ev_more_work = profile.evaluate_with_options(
+        spaces.as_str(),
+        Budget::new()
+            .with_input_bytes(65_536)
+            .with_output_bytes(65_536)
+            .with_work(1_000_000),
+        &obs_only,
+    );
+    assert!(matches!(ev_more_work.outcome(), Outcome::Pass(_)));
+    assert_eq!(
+        ev_more_work.report().observations_state(),
+        SectionState::Complete
+    );
+
+    // Or keeping tight mandatory work and adding explicit optional_work succeeds cleanly.
+    let ev_opt = profile.evaluate_with_options(
+        spaces.as_str(),
+        Budget::new()
+            .with_input_bytes(65_536)
+            .with_output_bytes(65_536)
+            .with_work(min_work)
+            .with_optional_work(1_000_000),
+        &obs_only,
+    );
+    assert!(matches!(ev_opt.outcome(), Outcome::Pass(_)));
+    assert_eq!(ev_opt.report().observations_state(), SectionState::Complete);
 }

@@ -94,7 +94,7 @@ pub(super) fn cutoff(
     spans: &[Range<usize>],
     status: (Option<&str>, bool),
     limit: &LimitExceeded,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Option<usize>, Error> {
     let cap = limit.last_boundary;
     if cap == 0 {
@@ -451,7 +451,7 @@ pub(super) fn check(
     findings: &mut scan::Findings,
     result: &mut ProfileResult<'_>,
     cut_spans: &mut Vec<Range<usize>>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(), Error> {
     if matches!(destination, Destination::X) {
         return check_x(text, maps, findings, result, cut_spans, work);
@@ -468,7 +468,7 @@ fn check_x(
     findings: &mut scan::Findings,
     result: &mut ProfileResult<'_>,
     cut_spans: &mut Vec<Range<usize>>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(), Error> {
     let length = Length::XWeighted;
     result.boundaries.fill(Boundary::Unavailable);
@@ -500,7 +500,7 @@ pub(super) fn adjust_facets<'a>(
     ranges: &'a [Range<usize>],
     maps: &[Vec<rewrite::Change>],
     consumed_bom: usize,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Option<OutputContext<'a>>, Error> {
     let ranges = if consumed_bom == 0 && maps.iter().all(Vec::is_empty) {
         Cow::Borrowed(ranges)
@@ -546,7 +546,7 @@ pub(super) fn adjust_facets<'a>(
 pub(super) fn validate_facets(
     text: &str,
     ranges: &[Range<usize>],
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(), Error> {
     let mut sorted = Vec::new();
     let mut ranges = ranges.iter();
@@ -602,7 +602,7 @@ fn check_text(
     text: &str,
     counts: Counts,
     result: &mut ProfileResult<'_>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Option<TextRefusal>, Error> {
     match rule {
         Destination::X | Destination::Bluesky | Destination::Counts => {
@@ -694,7 +694,7 @@ pub(super) fn check_status(
     warning: Option<&str>,
     quote: bool,
     result: &mut ProfileResult<'_>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(), Error> {
     let length = Length::MastodonWeighted;
     let count = mastodon::count(
@@ -722,7 +722,7 @@ struct TextRefusal {
 }
 
 impl TextRefusal {
-    fn decide(self, maps: &[Vec<rewrite::Change>], work: &mut Work) -> Result<(), Error> {
+    fn decide(self, maps: &[Vec<rewrite::Change>], work: &mut Work<'_>) -> Result<(), Error> {
         if work.refuse(Refusal::DestinationText {
             reason: self.reason,
             text: self.text,
@@ -766,7 +766,7 @@ fn blank(text: &str) -> Option<TextRefusal> {
         .then(|| refused(NONBLANK_REQUIRED, 0..text.len()))
 }
 
-fn check_minimum(length: Length, actual: usize, min: usize, work: &mut Work) {
+fn check_minimum(length: Length, actual: usize, min: usize, work: &mut Work<'_>) {
     if actual < min {
         work.refuse(Refusal::DestinationMinimum {
             length,
@@ -805,7 +805,7 @@ fn check_zulip(
     text: &str,
     topic: bool,
     result: &mut ProfileResult<'_>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Option<TextRefusal>, Error> {
     let length = Length::Unit(Scalars);
     let max = if topic { 60 } else { 10_000 };
@@ -890,7 +890,7 @@ fn discourse_trim(c: char) -> Trim {
 pub(super) fn prefix_is_nonempty(
     trim: Option<TrimFn>,
     prefix: &str,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<bool, Error> {
     let Some(trim) = trim else {
         return Ok(!prefix.is_empty());
@@ -909,7 +909,7 @@ pub(super) fn prefix_is_nonempty(
     Ok(false)
 }
 
-fn discourse_body_length(text: &str, work: &mut Work) -> Result<usize, Error> {
+fn discourse_body_length(text: &str, work: &mut Work<'_>) -> Result<usize, Error> {
     // Remove only complete comments on the same line. The source pass was
     // charged by the field check. Keep bytes from unterminated comments.
     let mut visible = String::new();
@@ -974,8 +974,8 @@ fn discourse_body_length(text: &str, work: &mut Work) -> Result<usize, Error> {
     Ok(total - trailing)
 }
 
-fn shortcode(after_colon: &str, work: &mut Work) -> Result<Option<usize>, Error> {
-    fn part(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
+fn shortcode(after_colon: &str, work: &mut Work<'_>) -> Result<Option<usize>, Error> {
+    fn part(text: &str, work: &mut Work<'_>) -> Result<Option<usize>, Error> {
         for size in 0..text.len() {
             work.read(1)?;
             let &byte = text.as_bytes().get(size).ok_or(Error::Internal)?;
@@ -992,7 +992,11 @@ fn shortcode(after_colon: &str, work: &mut Work) -> Result<Option<usize>, Error>
     Ok(Some(first + second))
 }
 
-fn telegram_length<const MESSAGE: bool>(text: &str, max: usize, work: &mut Work) -> (usize, usize) {
+fn telegram_length<const MESSAGE: bool>(
+    text: &str,
+    max: usize,
+    work: &mut Work<'_>,
+) -> (usize, usize) {
     let mut total = 0;
     let mut pending = 0;
     let mut cap = 0;
@@ -1069,7 +1073,7 @@ impl Tag<'_> {
 pub(super) fn validate_tags(
     text: &str,
     ranges: &[Range<usize>],
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(), Error> {
     let mut end = 0;
     let mut ranges = ranges.iter();
@@ -1117,7 +1121,7 @@ impl<'a> Tags<'a> {
         self.index
     }
 
-    pub(super) fn next(&mut self, work: &mut Work) -> Result<Option<Tag<'a>>, Error> {
+    pub(super) fn next(&mut self, work: &mut Work<'_>) -> Result<Option<Tag<'a>>, Error> {
         let (text, end) = if let Some(ranges) = &self.ranges {
             let Some(range) = ranges.get(self.index) else {
                 return Ok(None);
@@ -1130,11 +1134,13 @@ impl<'a> Tags<'a> {
         } else if self.offset < self.text.len() {
             work.charge(1)?;
             let rest = self.text.get(self.offset..).ok_or(Error::Internal)?;
-            let covered = rest.len().min(work.remaining);
+            let covered = rest
+                .len()
+                .min(usize::try_from(work.remaining).unwrap_or(usize::MAX));
             work.charge(covered)?;
             let bytes = rest.as_bytes().get(..covered).ok_or(Error::Internal)?;
             if let Some(lf) = bytes.iter().position(|&byte| byte == b'\n') {
-                work.remaining += covered - (lf + 1);
+                work.remaining += u64::try_from(covered - (lf + 1)).unwrap_or(u64::MAX);
                 work.record_reads(lf + 1);
                 (rest.get(..lf).ok_or(Error::Internal)?, self.offset + lf + 1)
             } else {
@@ -1164,7 +1170,7 @@ pub(super) fn check_youtube(
     bytes: usize,
     result: &mut ProfileResult<'_>,
     cut_spans: &mut Vec<Range<usize>>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(), Error> {
     let length = Length::YouTubeTags;
     let mut total = 0_usize;

@@ -10,8 +10,8 @@ pub(super) const MAX: usize = 280;
 
 pub(super) fn measure(
     text: &str,
-    work: &mut Work,
-    on_invalid: impl FnMut(Range<usize>, char, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    on_invalid: impl FnMut(Range<usize>, char, &mut Work<'_>) -> Result<(), Error>,
     ordinary_limits: bool,
     spans: &mut Vec<Range<usize>>,
 ) -> Result<(usize, usize), Error> {
@@ -56,15 +56,15 @@ pub(super) fn measure(
     Ok((count, cap))
 }
 
-pub(super) fn weight(text: &str, work: &mut Work) -> Result<usize, Error> {
+pub(super) fn weight(text: &str, work: &mut Work<'_>) -> Result<usize, Error> {
     weigh(text, work, |_, _, _| Ok(()), |_, _, _, _, _| Ok(()))
 }
 
 fn weigh(
     text: &str,
-    work: &mut Work,
-    mut on_invalid: impl FnMut(Range<usize>, char, &mut Work) -> Result<(), Error>,
-    mut boundary: impl FnMut(usize, &str, usize, bool, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut on_invalid: impl FnMut(Range<usize>, char, &mut Work<'_>) -> Result<(), Error>,
+    mut boundary: impl FnMut(usize, &str, usize, bool, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<usize, Error> {
     let mut count = 0;
     let mut invalid_found = false;
@@ -175,7 +175,7 @@ impl Cursor<'_> {
     }
 }
 
-fn emoji_len(text: &str, first: char, work: &mut Work) -> Result<usize, Error> {
+fn emoji_len(text: &str, first: char, work: &mut Work<'_>) -> Result<usize, Error> {
     if first < '©' && !matches!(first, '#' | '*' | '0'..='9') {
         return Ok(0);
     }
@@ -189,7 +189,7 @@ fn emoji_len(text: &str, first: char, work: &mut Work) -> Result<usize, Error> {
 fn emoji_match<'a>(
     mut cursor: Cursor<'a>,
     mut pc: usize,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<Option<Cursor<'a>>, Error> {
     loop {
         work.charge(1)?;
@@ -232,7 +232,7 @@ fn emoji_match<'a>(
     }
 }
 
-pub(super) fn known_suffix(suffix: &str, work: &mut Work) -> Result<bool, Error> {
+pub(super) fn known_suffix(suffix: &str, work: &mut Work<'_>) -> Result<bool, Error> {
     let Some(first) = suffix.chars().next().map(|c| c.to_ascii_lowercase()) else {
         return Ok(false);
     };

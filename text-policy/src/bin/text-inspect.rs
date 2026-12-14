@@ -24,12 +24,11 @@ mod terminal;
 
 type Span = Range<usize>;
 
-const DEFAULTS: Budget = Budget {
-    input_bytes: 131_072,
-    work: 8_388_608,
-    findings: 100,
-    output_bytes: 2_097_152,
-};
+const DEFAULTS: Budget = Budget::new()
+    .with_input_bytes(131_072)
+    .with_work(8_388_608)
+    .with_findings(100)
+    .with_output_bytes(2_097_152);
 
 const HELP: &str = "\
 Inspect source bytes or run one named operation.
@@ -212,10 +211,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                     .and_then(|value| value.to_str()?.parse::<usize>().ok())
                     .ok_or_else(|| format!("{} requires a nonnegative integer", quote(&arg)))?;
                 match arg.to_str() {
-                    Some("--input-bytes") => options.budget.input_bytes = value,
-                    Some("--work") => options.budget.work = value,
-                    Some("--findings") => options.budget.findings = value,
-                    _ => options.budget.output_bytes = value,
+                    Some("--input-bytes") => {
+                        options.budget = options.budget.with_input_bytes(value as u64);
+                    }
+                    Some("--work") => options.budget = options.budget.with_work(value as u64),
+                    Some("--findings") => options.budget = options.budget.with_findings(value),
+                    _ => options.budget = options.budget.with_output_bytes(value as u64),
                 }
             }
             _ if arg != "-" && arg.as_encoded_bytes().starts_with(b"-") => {
@@ -479,7 +480,10 @@ fn repaired_warning<'a>(context: Option<&'a OutputContext<'_>>) -> Option<&'a st
 
 fn run(args: Args) -> Result<u8, (u8, String)> {
     let budget = args.budget;
-    let mut out = render::Output::new(budget.output_bytes);
+    let input_cap = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
+    let work_cap = usize::try_from(budget.work()).unwrap_or(usize::MAX);
+    let output_cap = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
+    let mut out = render::Output::new(output_cap);
     let status = match args.operation {
         Operation::Help => {
             let mut stdout = io::stdout().lock();
@@ -506,7 +510,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             return Ok(0);
         }
         Operation::Inspect(ref file) => {
-            let input = read(file, budget.input_bytes)?;
+            let input = read(file, input_cap)?;
             let report = text_policy::inspect(&input, budget).map_err(library_error)?;
             let status = Status::from_scan(&report.scan);
             render::scan(
@@ -527,7 +531,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
         }
         Operation::Profile(ref profile, ref file, ref warning, quote) => {
             let warning_bytes = warning.as_deref().map_or(0, OsStr::len);
-            let input = match budget.input_bytes.checked_sub(warning_bytes) {
+            let input = match input_cap.checked_sub(warning_bytes) {
                 Some(remaining) => read(file, remaining)?,
                 None => Vec::new(),
             };
@@ -611,24 +615,23 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             status
         }
         Operation::Compare(ref before, ref after) => {
-            let a = read(before, budget.input_bytes)?;
-            let left = budget.input_bytes.saturating_sub(a.len());
+            let a = read(before, input_cap)?;
+            let left = input_cap.saturating_sub(a.len());
             let b = read(after, left)?;
-            let (status, difference, remaining) = if a.len() > budget.input_bytes || b.len() > left
-            {
-                (Status::Incomplete(Resource::InputBytes), None, budget.work)
+            let (status, difference, remaining) = if a.len() > input_cap || b.len() > left {
+                (Status::Incomplete(Resource::InputBytes), None, work_cap)
             } else {
                 let common = a.len().min(b.len());
-                let compared = common.min(budget.work);
+                let compared = common.min(work_cap);
                 let mismatch = a.iter().zip(&b).take(compared).position(|(a, b)| a != b);
                 if let Some(offset) = mismatch {
-                    (Status::Different, Some(offset), budget.work - offset - 1)
+                    (Status::Different, Some(offset), work_cap - offset - 1)
                 } else if compared < common {
                     (Status::Incomplete(Resource::Work), None, 0)
                 } else if a.len() != b.len() {
-                    (Status::Different, Some(common), budget.work - common)
+                    (Status::Different, Some(common), work_cap - common)
                 } else {
-                    (Status::Clear, None, budget.work - common)
+                    (Status::Clear, None, work_cap - common)
                 }
             };
             out.render(
@@ -642,16 +645,16 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             status
         }
         Operation::Target(ref target, ref file) => {
-            let bytes = read(file, budget.input_bytes)?;
+            let bytes = read(file, input_cap)?;
             // Reserve all target passes, including HN's measurement, before checking.
             let cost = if matches!(target, Target::Hn(_)) {
                 32
             } else {
                 2
             };
-            let reserved = bytes.len().min(budget.input_bytes).min(budget.work / cost);
+            let reserved = bytes.len().min(input_cap).min(work_cap / cost);
             let (check, counts, examined) = target_check(target, &bytes, budget, reserved)?;
-            let remaining = budget.work - reserved * cost;
+            let remaining = work_cap - reserved * cost;
             out.render(
                 &args,
                 target.id(),
@@ -685,9 +688,9 @@ fn target_check(
 ) -> Result<(Check, Option<text_policy::Counts>, usize), (u8, String)> {
     let complete = reserved == bytes.len();
     if complete && matches!(target, Target::Terminal) {
-        return Ok((terminal::check(bytes, budget.findings), None, reserved));
+        return Ok((terminal::check(bytes, budget.findings()), None, reserved));
     }
-    let mut check = Check::new(budget.findings);
+    let mut check = Check::new(budget.findings());
     let prefix = bytes
         .get(..reserved)
         .ok_or_else(|| library_error(Error::Internal))?;
@@ -721,8 +724,9 @@ fn target_check(
             .get(end..)
             .ok_or_else(|| library_error(Error::Internal))?;
     };
+    let input_cap = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
     if !complete && check.status == Status::Clear {
-        check.status = Status::Incomplete(if reserved < bytes.len().min(budget.input_bytes) {
+        check.status = Status::Incomplete(if reserved < bytes.len().min(input_cap) {
             Resource::Work
         } else {
             Resource::InputBytes
@@ -734,7 +738,7 @@ fn target_check(
     if let Target::Hn(surface) = target {
         let counts = text_policy::measure(text, budget).map_err(library_error)?;
         return Ok((
-            hn::check(*surface, text, counts, budget.findings),
+            hn::check(*surface, text, counts, budget.findings()),
             Some(counts),
             examined,
         ));

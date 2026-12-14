@@ -9,7 +9,7 @@ mod composition;
 #[allow(dead_code)]
 mod decomposition;
 
-fn nfc(input: &str, work: &mut Work) -> Result<String, Error> {
+fn nfc(input: &str, work: &mut Work<'_>) -> Result<String, Error> {
     Ok(Edition::U18_0_2026
         .nfc_scalars(input, work)?
         .into_iter()
@@ -30,7 +30,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
             text,
             true,
             Some(selected),
-            &mut Work::new(usize::MAX),
+            &mut Work::new(u64::MAX),
             |_, _, rule, _| {
                 matched.extend(rule);
                 Ok(())
@@ -53,7 +53,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
             .normalization_changes(
                 ch.encode_utf8(&mut [0; 4]),
                 true,
-                &mut Work::new(usize::MAX),
+                &mut Work::new(u64::MAX),
                 |change, _| {
                     compare(
                         change.source(),
@@ -81,7 +81,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
             .iter()
             .map(|&cp| scalar(cp))
             .collect();
-        compare(&input, &nfc(&input, &mut Work::new(usize::MAX)).unwrap());
+        compare(&input, &nfc(&input, &mut Work::new(u64::MAX)).unwrap());
     }
 
     let hangul = (0x1100..=0x1112)
@@ -98,7 +98,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
         .chain(hangul)
     {
         let input: String = [scalar(a), scalar(b)].into_iter().collect();
-        let normalized = nfc(&input, &mut Work::new(usize::MAX)).unwrap();
+        let normalized = nfc(&input, &mut Work::new(u64::MAX)).unwrap();
         compare(&input, &normalized);
         pairs += 1;
     }
@@ -107,12 +107,11 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
 
 #[test]
 fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
-    let budget = Budget {
-        input_bytes: usize::MAX,
-        work: usize::MAX,
-        findings: 0,
-        output_bytes: usize::MAX,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(u64::MAX)
+        .with_work(u64::MAX)
+        .with_findings(0)
+        .with_output_bytes(u64::MAX);
     let profile = Profile::builder().repair(Rule::NonNfc).build().unwrap();
     let mut rows = 0;
     for line in
@@ -136,7 +135,7 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
         let [c1, c2, c3, c4, c5] = &cols;
         for (input, expected) in [(c1, c2), (c2, c2), (c3, c2), (c4, c4), (c5, c4)] {
             assert_eq!(
-                &nfc(input, &mut Work::new(usize::MAX)).unwrap(),
+                &nfc(input, &mut Work::new(u64::MAX)).unwrap(),
                 expected,
                 "{row}"
             );

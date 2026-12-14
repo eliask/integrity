@@ -14,12 +14,11 @@ use text_policy::{
 };
 use unicode_normalization::UnicodeNormalization;
 
-const FULL: Budget = Budget {
-    input_bytes: 10_000_000,
-    work: 100_000_000,
-    findings: 100_000,
-    output_bytes: 10_000_000,
-};
+const FULL: Budget = Budget::new()
+    .with_input_bytes(10_000_000)
+    .with_work(100_000_000)
+    .with_findings(100_000)
+    .with_output_bytes(10_000_000);
 
 macro_rules! data {
     ($name:literal) => {
@@ -707,10 +706,7 @@ fn normalization_budgets_cover_alternating_classes_and_decomposition() {
         ),
         ("\u{0344}".repeat(1024), "\u{0308}\u{0301}".repeat(1024)),
     ] {
-        let short = Budget {
-            work: 3 * input.len(),
-            ..FULL
-        };
+        let short = FULL.with_work(3 * input.len() as u64);
         assert_eq!(
             edited(&input, Rule::NonNfc, short).verdict,
             Verdict::Incomplete(Resource::Work)
@@ -729,10 +725,7 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
         (counts.bytes, counts.scalars, counts.graphemes),
         (12288, 4096, 1)
     );
-    let short = Budget {
-        work: counts.scalars - 1,
-        ..FULL
-    };
+    let short = FULL.with_work((counts.scalars - 1) as u64);
     assert!(matches!(
         measure(&input, short),
         Err(Error::Exhausted(Resource::Work))
@@ -822,10 +815,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     ];
     for text in fixtures {
         for cut in 0..text.len() {
-            let budget = Budget {
-                input_bytes: cut,
-                ..FULL
-            };
+            let budget = FULL.with_input_bytes(cut as u64);
             let report = inspect(text.as_bytes(), budget).unwrap();
             assert_eq!(report.input, text.as_bytes());
             assert_eq!(
@@ -886,48 +876,29 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     );
 
     let encoded = tag("secret");
-    let zero = Budget {
-        findings: 0,
-        ..FULL
-    };
+    let zero = FULL.with_findings(0);
     let observed = checked(encoded.as_bytes(), Rule::TagPayloads, FULL);
     let dropped = checked(encoded.as_bytes(), Rule::TagPayloads, zero);
     assert_eq!(dropped.verdict, observed.verdict);
     assert_eq!(dropped.scan.omitted_findings, observed.scan.findings.len());
     assert!(dropped.scan.findings.is_empty());
 
-    let short = Budget { work: 2, ..FULL };
+    let short = FULL.with_work(2);
     let cut = inspect(raw, short).unwrap();
     assert_eq!(cut.scan.utf8, Utf8::Undecided);
     assert_eq!(cut.scan.scanned, 0..1);
-    let early = inspect(raw, Budget { work: 5, ..FULL }).unwrap();
+    let early = inspect(raw, FULL.with_work(5)).unwrap();
     assert_eq!(early.scan.utf8, Utf8::Invalid);
     assert_eq!(
         early.scan.completeness,
         Completeness::Incomplete(Resource::Work)
     );
     assert!(matches!(
-        edited(
-            "é",
-            Rule::NonNfc,
-            Budget {
-                output_bytes: 0,
-                ..FULL
-            }
-        )
-        .verdict,
+        edited("é", Rule::NonNfc, FULL.with_output_bytes(0)).verdict,
         Verdict::Incomplete(Resource::OutputBytes)
     ));
     assert!(matches!(
-        edited(
-            "\u{0344}",
-            Rule::NonNfc,
-            Budget {
-                output_bytes: 3,
-                ..FULL
-            }
-        )
-        .verdict,
+        edited("\u{0344}", Rule::NonNfc, FULL.with_output_bytes(3)).verdict,
         Verdict::Incomplete(Resource::OutputBytes)
     ));
     assert!(matches!(

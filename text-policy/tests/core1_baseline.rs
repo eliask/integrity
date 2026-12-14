@@ -11,12 +11,11 @@ use text_policy::{
     RepairConflictCause, Repertoire, Resource, Rule, SourceText, Unit, Verdict,
 };
 
-const BUDGET: Budget = Budget {
-    input_bytes: 4096,
-    work: 1_000_000,
-    findings: 100,
-    output_bytes: 4096,
-};
+const BUDGET: Budget = Budget::new()
+    .with_input_bytes(4096)
+    .with_work(1_000_000)
+    .with_findings(100)
+    .with_output_bytes(4096);
 
 fn fixture() -> Json {
     let fixture = Json::parse(include_bytes!("../spec/vectors/core-1-baseline.json"));
@@ -86,8 +85,9 @@ fn profile(policy: &Json) -> Profile {
 fn evaluate<'a>(case: &Json, input: &'a [u8]) -> ProfileResult<'a> {
     let mut budget = BUDGET;
     if let Some(caps) = case.get("budget") {
-        budget.work = caps.field("work").num();
-        budget.findings = caps.field("findings").num();
+        budget = budget
+            .with_work(caps.field("work").num() as u64)
+            .with_findings(caps.field("findings").num());
     }
     profile(case.field("policy")).apply(input, budget).unwrap()
 }

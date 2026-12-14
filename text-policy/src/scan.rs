@@ -35,7 +35,7 @@ impl Findings {
         source: Range<usize>,
         kind: Kind,
         rule: Option<Rule>,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) -> Result<(), Error> {
         let priority =
             rule.is_some() || matches!(kind, Kind::MalformedUtf8 | Kind::XInvalidCharacter { .. });
@@ -88,22 +88,24 @@ impl Findings {
     }
 }
 
-struct Scanner<'a> {
+struct Scanner<'a, 'w> {
     at: usize,
     invalid: bool,
     meter: &'a mut Meter,
     findings: &'a mut Findings,
     selected_rules: Option<Rules>,
-    work: &'a mut Work,
+    work: &'a mut Work<'w>,
 }
 
-impl Scanner<'_> {
+impl Scanner<'_, '_> {
     fn run<'a>(&mut self, input: &'a [u8], input_limit: usize) -> Result<Option<&'a str>, Error> {
         let len = input.len().min(input_limit);
         while self.at < len {
             // Validate only bytes covered by the remaining work budget.
             let start = self.at;
-            let end = len.min(start.saturating_add(self.work.remaining));
+            let end = len.min(
+                start.saturating_add(usize::try_from(self.work.remaining).unwrap_or(usize::MAX)),
+            );
             let bytes = input.get(start..end).ok_or(Error::Internal)?;
             self.work.charge(bytes.len())?;
             let chunk = bytes
@@ -120,7 +122,8 @@ impl Scanner<'_> {
             let cut = scalar_prefix && next == end && end < input.len();
             // The validator checks one more byte when a scalar has an invalid continuation.
             let lookahead = usize::from(scalar_prefix && next < end);
-            self.work.remaining += bytes.len() - used - lookahead;
+            self.work.remaining +=
+                u64::try_from(bytes.len() - used - lookahead).unwrap_or(u64::MAX);
             self.work.record_reads(used + lookahead);
             if !malformed.is_empty() && !cut {
                 self.invalid = true;
@@ -191,9 +194,9 @@ pub(super) fn rules(
     text: &str,
     closed: bool,
     selected_rules: Option<Rules>,
-    work: &mut Work,
+    work: &mut Work<'_>,
     // A missing span means the match is proven but its full range is still being read.
-    emit: impl FnMut(Option<Range<usize>>, Kind, Option<Rule>, &mut Work) -> Result<(), Error>,
+    emit: impl FnMut(Option<Range<usize>>, Kind, Option<Rule>, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     rules_for_edition(
         Edition::U18_0_2026,
@@ -210,9 +213,9 @@ pub(super) fn rules_for_edition(
     text: &str,
     closed: bool,
     selected_rules: Option<Rules>,
-    work: &mut Work,
+    work: &mut Work<'_>,
     // A missing span means the match is proven but its full range is still being read.
-    mut emit: impl FnMut(Option<Range<usize>>, Kind, Option<Rule>, &mut Work) -> Result<(), Error>,
+    mut emit: impl FnMut(Option<Range<usize>>, Kind, Option<Rule>, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let selected = |policy| {
         selected_rules
@@ -315,8 +318,8 @@ pub(super) fn rules_for_edition(
 pub(super) fn paste_scalars(
     rule: Rule,
     text: &str,
-    work: &mut Work,
-    mut emit: impl FnMut(Range<usize>, char, &'static str, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Range<usize>, char, &'static str, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
@@ -346,8 +349,8 @@ pub(super) fn line_end_whitespace(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work,
-    mut emit: impl FnMut(Range<usize>, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Range<usize>, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut run = None;
     let mut chars = text.char_indices();
@@ -370,8 +373,8 @@ pub(super) fn outer_whitespace(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut run = None;
     let mut chars = text.char_indices();
@@ -395,8 +398,8 @@ fn repeated_spaces(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut run: Option<(usize, bool)> = None;
     let mut chars = text.char_indices();
@@ -423,7 +426,7 @@ fn repeated_spaces(
 pub(super) fn source<'a>(
     input: &'a [u8],
     input_limit: usize,
-    work: &mut Work,
+    work: &mut Work<'_>,
     findings: &mut Findings,
     meter: &mut Meter,
     selected_rules: Option<Rules>,
@@ -473,8 +476,8 @@ fn tags(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work,
-    mut emit: impl FnMut(Range<usize>, Kind, bool, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Range<usize>, Kind, bool, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut previous = None;
     let mut chars = text.char_indices();
@@ -555,8 +558,8 @@ fn tags(
 pub(super) fn line_breaks(
     text: &str,
     closed: bool,
-    work: &mut Work,
-    mut visit: impl FnMut(Range<usize>, Kind, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut visit: impl FnMut(Range<usize>, Kind, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let mut chars = text.char_indices();
     while let Some((at, c)) = work.next_char_index(&mut chars)? {
@@ -590,7 +593,7 @@ fn malformed_source_prepays_findings_consolidation_at_any_retention_cap() {
         *first = 0xFF;
     }
     for cap in [0, 1, input.len()] {
-        let mut work = Work::new(input.len());
+        let mut work = Work::new(u64::try_from(input.len()).unwrap_or(u64::MAX));
         let mut findings = Findings::new(cap, false);
         let (mut scan, _) = source(
             &input,
@@ -603,7 +606,7 @@ fn malformed_source_prepays_findings_consolidation_at_any_retention_cap() {
         .unwrap();
         assert_eq!(scan.utf8, Utf8::Invalid);
         assert_eq!(work.remaining, 0);
-        assert_eq!(work.reads, input.len() * 3 - 2);
+        assert_eq!(work.reads, u64::try_from(input.len() * 3 - 2).unwrap());
         let allocation = findings.priority.as_ptr();
         findings.finish(&mut scan);
         assert_eq!(scan.findings.len(), cap);

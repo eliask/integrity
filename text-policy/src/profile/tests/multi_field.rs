@@ -754,16 +754,10 @@ fn malformed_mastodon_warning_precedes_body_steps_once_the_warning_fits() {
     };
     for body in [b"ab", b"\xFFa"] {
         let draft = ProfileInput::from(body).with_context(context);
-        for input_bytes in 0..=3 {
-            for work in 0..=8 {
-                let result = profile.apply(
-                    draft,
-                    Budget {
-                        input_bytes,
-                        work,
-                        ..FULL
-                    },
-                );
+        for input_bytes in 0u64..=3 {
+            for work in 0u64..=8 {
+                let result =
+                    profile.apply(draft, FULL.with_input_bytes(input_bytes).with_work(work));
                 match (input_bytes, work) {
                     (0, _) => {
                         let result = result.unwrap();
@@ -819,7 +813,9 @@ fn compare(
         }) => warning.len(),
         _ => 0,
     };
-    assert!(warning_bytes + text.map_or(0, str::len) <= budget.output_bytes);
+    assert!(
+        u64::try_from(warning_bytes + text.map_or(0, str::len)).unwrap() <= budget.output_bytes()
+    );
     if result.verdict == Verdict::Pass {
         assert!(result.refused_candidate.is_none() && result.refused_candidate_context.is_none());
     } else {
@@ -1129,25 +1125,16 @@ fn multi_field_verdicts_agree_with_unlimited_reference_and_are_monotone() {
             };
             equivalent(FULL);
             for _ in 0..BUDGETS_PER_TRIAL {
-                let budget = Budget {
-                    input_bytes: next(2 * input_bytes(draft) + 1),
-                    work: next(600),
-                    output_bytes: next(2 * draft.text.len() + 15),
-                    findings: next(5),
-                };
+                let budget = Budget::new()
+                    .with_input_bytes(next(2 * input_bytes(draft) + 1) as u64)
+                    .with_work(next(600) as u64)
+                    .with_output_bytes(next(2 * draft.text.len() + 15) as u64)
+                    .with_findings(next(5));
                 equivalent(budget);
                 let decided = compare(&profile, draft, &expected, budget);
                 assert_eq!(
                     decided,
-                    compare(
-                        &profile,
-                        draft,
-                        &expected,
-                        Budget {
-                            findings: 0,
-                            ..budget
-                        }
-                    ),
+                    compare(&profile, draft, &expected, budget.with_findings(0)),
                     "finding retention changed the verdict for {draft:?} at {budget:?}",
                 );
                 match (decided, &expected) {
@@ -1249,26 +1236,46 @@ fn sweep(profile: &Profile, draft: ProfileInput<'_>, expected: &Expected) {
         warning_bytes + 1,
         total_bytes.saturating_sub(1),
         total_bytes,
-        FULL.input_bytes,
+        usize::try_from(FULL.input_bytes()).unwrap(),
     ];
     input_caps.sort_unstable();
     input_caps.dedup();
-    let mut output_caps = vec![0, 1, 2, 4, 8, draft.text.len(), FULL.output_bytes];
+    let mut output_caps = vec![
+        0,
+        1,
+        2,
+        4,
+        8,
+        draft.text.len(),
+        usize::try_from(FULL.output_bytes()).unwrap(),
+    ];
     output_caps.sort_unstable();
     output_caps.dedup();
     let mut decided = vec![vec![false; output_caps.len()]; input_caps.len()];
     for work in [
-        0, 1, 3, 7, 14, 32, 64, 128, 256, 512, 1000, 2048, 8192, FULL.work,
+        0,
+        1,
+        3,
+        7,
+        14,
+        32,
+        64,
+        128,
+        256,
+        512,
+        1000,
+        2048,
+        8192,
+        usize::try_from(FULL.work()).unwrap(),
     ] {
         for (input_index, &input_bytes) in input_caps.iter().enumerate() {
             let mut less_output = false;
             for (output_index, &output_bytes) in output_caps.iter().enumerate() {
-                let budget = Budget {
-                    input_bytes,
-                    work,
-                    output_bytes,
-                    findings: 0,
-                };
+                let budget = Budget::new()
+                    .with_input_bytes(input_bytes as u64)
+                    .with_work(work as u64)
+                    .with_output_bytes(output_bytes as u64)
+                    .with_findings(0);
                 let less_work = decided[input_index][output_index];
                 let less_input = input_index > 0 && decided[input_index - 1][output_index];
                 let current = compare(profile, draft, expected, budget);
@@ -1291,23 +1298,21 @@ fn sweep(profile: &Profile, draft: ProfileInput<'_>, expected: &Expected) {
         .into_iter()
         .flat_map(|input| output_caps.iter().map(move |&output| (input, output)))
     {
-        let budget = Budget {
-            input_bytes,
-            output_bytes,
-            findings: 0,
-            ..FULL
-        };
-        let mut work = Work::new(budget.work);
+        let budget = FULL
+            .with_input_bytes(input_bytes as u64)
+            .with_output_bytes(output_bytes as u64)
+            .with_findings(0);
+        let mut work = Work::new(budget.work());
         let run = profile.run(draft, &mut String::new(), budget, &mut work, true);
         assert!(
             work.peak_scratch_bytes <= output_bytes,
             "{draft:?} at {budget:?}"
         );
         let Ok((result, _)) = run else {
-            let finished_at = budget.work - work.remaining;
+            let finished_at = budget.work() - work.remaining;
             assert!(work.reads <= Work::read_bound(finished_at));
             for work in finished_at..=finished_at + 8 {
-                assert!(compare(profile, draft, expected, Budget { work, ..budget }));
+                assert!(compare(profile, draft, expected, budget.with_work(work)));
             }
             continue;
         };
@@ -1315,11 +1320,11 @@ fn sweep(profile: &Profile, draft: ProfileInput<'_>, expected: &Expected) {
             assert!(matches!(result.verdict, Verdict::Incomplete(_)));
             continue;
         };
-        let report_finished_at = budget.work - work.remaining;
+        let report_finished_at = budget.work() - work.remaining;
         assert!(work.reads <= Work::read_bound(report_finished_at));
         // Beyond the last charged read, the evaluation and report are identical.
         for work in decided_at..=report_finished_at {
-            let budget = Budget { work, ..budget };
+            let budget = budget.with_work(work);
             let actual = profile.apply(draft, budget).unwrap();
             assert_eq!(actual.verdict, result.verdict, "{draft:?} at {budget:?}");
         }
@@ -1330,12 +1335,11 @@ fn sweep(profile: &Profile, draft: ProfileInput<'_>, expected: &Expected) {
 fn generated_cutoffs_follow_boundaries_in_the_returned_text() {
     use destinations::CutBoundary;
 
-    let budget = Budget {
-        input_bytes: 524_288,
-        output_bytes: 524_288,
-        work: 8_388_608,
-        findings: 0,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(524_288)
+        .with_output_bytes(524_288)
+        .with_work(8_388_608)
+        .with_findings(0);
     for preset in destinations::ALL {
         let (boundary, trim) = destinations::cutoff_rules(Some(preset.destination));
         for unit in Unit::ALL {
@@ -1392,7 +1396,7 @@ fn generated_cutoffs_follow_boundaries_in_the_returned_text() {
                     destinations::prefix_is_nonempty(
                         trim,
                         &output[..end],
-                        &mut Work::new(budget.work)
+                        &mut Work::new(budget.work())
                     )
                     .unwrap()
                 );
@@ -1413,7 +1417,8 @@ fn generated_cutoffs_follow_boundaries_in_the_returned_text() {
                     );
                 }
             }
-            if !destinations::prefix_is_nonempty(trim, " \t ", &mut Work::new(budget.work)).unwrap()
+            if !destinations::prefix_is_nonempty(trim, " \t ", &mut Work::new(budget.work()))
+                .unwrap()
             {
                 let input = format!("{}abc", " ".repeat(max));
                 let result = profile.apply(input.as_str(), budget).unwrap();
@@ -1476,14 +1481,7 @@ fn round_four_youtube_budget_regressions() {
         .clone()
         .build()
         .unwrap()
-        .apply(
-            "ab\n\u{202E}",
-            Budget {
-                work: 17,
-                output_bytes: 1,
-                ..FULL
-            },
-        )
+        .apply("ab\n\u{202E}", FULL.with_work(17).with_output_bytes(1))
         .unwrap();
     assert_eq!(result.verdict, bidi(SourceText::YouTubeTag(1)));
     assert_eq!(result.refusal_source, Some(0..3));
@@ -1491,13 +1489,7 @@ fn round_four_youtube_budget_regressions() {
 
     let profile = builder.repair(Rule::Emoji).build().unwrap();
     let result = profile
-        .apply(
-            "ab\u{202E}😀\n\u{202E}",
-            Budget {
-                output_bytes: 4,
-                ..FULL
-            },
-        )
+        .apply("ab\u{202E}😀\n\u{202E}", FULL.with_output_bytes(4))
         .unwrap();
     assert_eq!(result.verdict, Verdict::Incomplete(Resource::OutputBytes));
     assert!(result.output.is_none());
@@ -1509,14 +1501,7 @@ fn round_four_youtube_budget_regressions() {
         .reject(Rule::BidiControls)
         .build()
         .unwrap()
-        .apply(
-            "\u{202E}\nab",
-            Budget {
-                work: 12,
-                output_bytes: 1,
-                ..FULL
-            },
-        )
+        .apply("\u{202E}\nab", FULL.with_work(12).with_output_bytes(1))
         .unwrap();
     assert_eq!(result.verdict, bidi(SourceText::YouTubeTag(0)));
     assert_eq!(result.refusal_source, Some(0..3));
@@ -1525,13 +1510,7 @@ fn round_four_youtube_budget_regressions() {
     let draft = "🇫😀🇮\u{202E}\n\u{202E}";
     for output_bytes in 0..=16 {
         let result = profile
-            .apply(
-                draft,
-                Budget {
-                    output_bytes,
-                    ..FULL
-                },
-            )
+            .apply(draft, FULL.with_output_bytes(output_bytes))
             .unwrap();
         assert!(
             matches!(
@@ -1548,13 +1527,7 @@ fn round_four_youtube_budget_regressions() {
         );
     }
     let result = profile
-        .apply(
-            "ab\u{202E}😀\u{301}\n\u{202E}",
-            Budget {
-                output_bytes: 4,
-                ..FULL
-            },
-        )
+        .apply("ab\u{202E}😀\u{301}\n\u{202E}", FULL.with_output_bytes(4))
         .unwrap();
     assert_eq!(
         result.verdict,
@@ -1583,13 +1556,7 @@ fn round_four_mastodon_budget_regressions() {
         .unwrap();
     for warning in ["😀abcd", "abcd"] {
         let result = profile
-            .apply(
-                draft("abc", warning),
-                Budget {
-                    output_bytes: 3,
-                    ..FULL
-                },
-            )
+            .apply(draft("abc", warning), FULL.with_output_bytes(3))
             .unwrap();
         assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
         assert_eq!(result.exceeded_limits[0].over_by, 1);
@@ -1601,13 +1568,7 @@ fn round_four_mastodon_budget_regressions() {
         .build()
         .unwrap();
     let result = profile
-        .apply(
-            draft("\u{202E}", "long"),
-            Budget {
-                output_bytes: 1,
-                ..FULL
-            },
-        )
+        .apply(draft("\u{202E}", "long"), FULL.with_output_bytes(1))
         .unwrap();
     assert_eq!(result.verdict, bidi(SourceText::Input));
     assert_eq!(result.refusal_source, Some(0..3));
@@ -1637,20 +1598,11 @@ fn bluesky_facet_coordinates_follow_repairs_at_the_output_boundary() {
         &profile,
         draft,
         &expected,
-        Budget {
-            output_bytes: 6,
-            ..FULL
-        }
+        FULL.with_output_bytes(6)
     ));
     assert_eq!(
         profile
-            .apply(
-                draft,
-                Budget {
-                    output_bytes: 5,
-                    ..FULL
-                }
-            )
+            .apply(draft, FULL.with_output_bytes(5))
             .unwrap()
             .verdict,
         Verdict::Incomplete(Resource::OutputBytes),
@@ -1681,21 +1633,11 @@ fn round_five_matches_decide_before_the_rest_of_the_field_is_read() {
             SourceText::MastodonWarning,
         ),
     ] {
-        let budget = Budget {
-            work,
-            findings: 0,
-            ..FULL
-        };
+        let budget = FULL.with_work(work).with_findings(0);
         assert_eq!(profile.apply(draft, budget).unwrap().verdict, bidi(source));
         assert_eq!(
             profile
-                .apply(
-                    draft,
-                    Budget {
-                        work: work - 1,
-                        ..budget
-                    }
-                )
+                .apply(draft, budget.with_work(work - 1))
                 .unwrap()
                 .verdict,
             Verdict::Incomplete(Resource::Work),
@@ -1707,29 +1649,17 @@ fn round_five_matches_decide_before_the_rest_of_the_field_is_read() {
         .build()
         .unwrap();
     let text = "\0\u{202E}x";
-    let at_match = text.len() + 2;
+    let at_match = (text.len() + 2) as u64;
     assert_eq!(
         profile
-            .apply(
-                text,
-                Budget {
-                    work: at_match,
-                    ..FULL
-                }
-            )
+            .apply(text, FULL.with_work(at_match))
             .unwrap()
             .verdict,
         bidi(SourceText::Input),
     );
     assert_eq!(
         profile
-            .apply(
-                text,
-                Budget {
-                    work: at_match - 1,
-                    ..FULL
-                }
-            )
+            .apply(text, FULL.with_work(at_match - 1))
             .unwrap()
             .verdict,
         Verdict::Incomplete(Resource::Work),
@@ -1762,13 +1692,7 @@ fn round_five_field_limits_precede_the_output_cap_with_either_empty_context() {
             ProfileInput::from(text).with_context(context),
         ] {
             let result = profile
-                .apply(
-                    input,
-                    Budget {
-                        output_bytes,
-                        ..FULL
-                    },
-                )
+                .apply(input, FULL.with_output_bytes(output_bytes))
                 .unwrap();
             assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
             assert!(result.refused_candidate.is_none());
@@ -1784,7 +1708,7 @@ fn round_five_mastodon_limit_survives_cutoff_exhaustion() {
         warning: Some("cw"),
         quote: false,
     });
-    let short = profile.apply(draft, Budget { work: 1000, ..FULL }).unwrap();
+    let short = profile.apply(draft, FULL.with_work(1000)).unwrap();
     let full = profile.apply(draft, FULL).unwrap();
     assert_eq!(short.verdict, Verdict::Refuse(Refusal::Limits));
     assert_eq!(short.verdict, full.verdict);
@@ -1804,7 +1728,7 @@ fn round_five_invalid_context_precedes_field_refusals() {
     let draft =
         ProfileInput::from("\u{202E}a").with_context(Context::YouTubeTagRanges(&[0..3, 3..5]));
     for work in 0..=16 {
-        match profile.apply(draft, Budget { work, ..FULL }) {
+        match profile.apply(draft, FULL.with_work(work)) {
             Err(Error::InvalidTagRanges) if work >= 7 => {}
             Ok(result) if work < 7 => {
                 assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work))
@@ -1895,12 +1819,7 @@ fn oracle_requires_repaired_explicit_tag_ranges_for_a_refused_candidate() {
         })
     );
     let profile = builder.build().unwrap();
-    assert!(!compare(
-        &profile,
-        draft,
-        &expected,
-        Budget { work: 0, ..FULL }
-    ));
+    assert!(!compare(&profile, draft, &expected, FULL.with_work(0)));
     let result = profile.apply(draft, FULL).unwrap();
     assert_eq!(result.refused_candidate.as_deref(), Some("abcd"));
     assert!(compare(&profile, draft, &expected, FULL));
@@ -1910,16 +1829,14 @@ fn oracle_requires_repaired_explicit_tag_ranges_for_a_refused_candidate() {
 fn round_six_decisions_survive_exhaustion_inside_checks() {
     let x = Profile::named("x").unwrap();
     let draft = format!("{}https://example.com", "a ".repeat(130));
-    let result = x
-        .apply(draft.as_str(), Budget { work: 3163, ..FULL })
-        .unwrap();
+    let result = x.apply(draft.as_str(), FULL.with_work(3163)).unwrap();
     assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
     assert_eq!(result.destination_length, Some((Length::XWeighted, 283)));
 
     let mastodon = Profile::named("mastodon").unwrap();
     let draft = format!("{} http://a", "a".repeat(501));
     let result = mastodon
-        .apply(draft.as_str(), Budget { work: 1020, ..FULL })
+        .apply(draft.as_str(), FULL.with_work(1020))
         .unwrap();
     assert_eq!(result.verdict, Verdict::Refuse(Refusal::Limits));
     assert_eq!(
@@ -1932,9 +1849,7 @@ fn round_six_decisions_survive_exhaustion_inside_checks() {
         .repair(Rule::Cr)
         .build()
         .unwrap();
-    let result = bidi
-        .apply("\r\u{202E}", Budget { work: 14, ..FULL })
-        .unwrap();
+    let result = bidi.apply("\r\u{202E}", FULL.with_work(14)).unwrap();
     let full = bidi.apply("\r\u{202E}", FULL).unwrap();
     assert_eq!(result.verdict, full.verdict);
     assert_eq!(result.refusal_source, None);
@@ -1942,7 +1857,7 @@ fn round_six_decisions_survive_exhaustion_inside_checks() {
     assert!(!result.findings_complete());
 
     let plain = Profile::builder().build().unwrap();
-    let result = plain.apply(b"\xFFa", Budget { work: 1, ..FULL }).unwrap();
+    let result = plain.apply(b"\xFFa", FULL.with_work(1)).unwrap();
     assert_eq!(result.verdict, Verdict::InvalidUtf8);
     assert_eq!(result.scan.scanned, 0..1);
     assert!(!result.findings_complete());
@@ -2025,17 +1940,14 @@ fn round_six_validated_tag_ranges_cannot_be_read_again_for_free() {
     let ranges = vec![0..0; 1_000_000];
     let draft = ProfileInput::from("").with_context(Context::YouTubeTagRanges(&ranges));
     for charged in [ranges.len() - 1, ranges.len(), ranges.len() + 1] {
-        let budget = Budget {
-            work: charged,
-            ..FULL
-        };
-        let mut work = Work::new(charged);
+        let budget = FULL.with_work(charged as u64);
+        let mut work = Work::new(charged as u64);
         let (result, _) = profile
             .run(draft, &mut String::new(), budget, &mut work, true)
             .unwrap();
         assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
-        assert_eq!(work.reads, charged - work.remaining);
-        assert!(work.reads <= charged);
+        assert_eq!(work.reads, charged as u64 - work.remaining);
+        assert!(work.reads <= charged as u64);
     }
 }
 
@@ -2043,23 +1955,30 @@ fn round_six_validated_tag_ranges_cannot_be_read_again_for_free() {
 #[cfg(debug_assertions)]
 fn long_combining_run_needs_work_for_comparison_in_both_paths() {
     let input = "\u{0301}".repeat(100_000);
-    let mut normalization = Work::new(usize::MAX);
+    let mut normalization = Work::new(u64::MAX);
     bounded_unicode::Edition::U18_0_2026
         .normalization_changes(&input, true, &mut normalization, |_, _| {
             Err(Error::Internal)
         })
         .unwrap();
-    let before_comparison = usize::MAX - normalization.remaining - input.len();
+    let before_comparison = u64::MAX - normalization.remaining - input.len() as u64;
     let reads_before_comparison = normalization.reads;
     for repair in [false, true] {
-        for budget in [16, before_comparison, before_comparison + input.len()] {
+        for budget in [
+            16,
+            before_comparison,
+            before_comparison + input.len() as u64,
+        ] {
             let mut work = Work::new(budget);
             let result = if repair {
+                let mut scratch = String::new();
+                let mut scratch_cap = 0usize;
                 rewrite::apply_for_edition(
                     bounded_unicode::Edition::U18_0_2026,
                     Rule::NonNfc,
                     &input,
-                    &mut String::new(),
+                    &mut scratch,
+                    &mut scratch_cap,
                     input.len(),
                     SourceText::Input,
                     &mut work,
@@ -2119,13 +2038,12 @@ fn repairs_check_the_remaining_cap_before_materializing_replacements() {
         (Rule::OuterWhitespace, " abc ", 2, 0),
     ] {
         let profile = Profile::builder().repair(rule).build().unwrap();
-        let budget = Budget {
-            input_bytes: input.len(),
-            work: 16_000_000,
-            findings: 0,
-            output_bytes: cap,
-        };
-        let mut work = Work::new(budget.work);
+        let budget = Budget::new()
+            .with_input_bytes(input.len() as u64)
+            .with_work(16_000_000)
+            .with_findings(0)
+            .with_output_bytes(cap as u64);
+        let mut work = Work::new(budget.work());
         let (result, _) = profile
             .run(input.into(), &mut String::new(), budget, &mut work, true)
             .unwrap();

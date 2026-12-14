@@ -9,12 +9,11 @@ use text_policy::{
     UNICODE_VERSION, Unit, Verdict,
 };
 
-const BUDGET: Budget = Budget {
-    input_bytes: 131_072,
-    work: 8_388_608,
-    findings: 100,
-    output_bytes: 131_072,
-};
+const BUDGET: Budget = Budget::new()
+    .with_input_bytes(131_072)
+    .with_work(8_388_608)
+    .with_findings(100)
+    .with_output_bytes(131_072);
 
 #[test]
 fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
@@ -128,12 +127,11 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
 
 #[test]
 fn repaired_candidate_counts_are_optional_when_only_bytes_decide() {
-    let budget = Budget {
-        input_bytes: 4,
-        output_bytes: 1,
-        work: 14,
-        findings: 0,
-    };
+    let budget = Budget::new()
+        .with_input_bytes(4)
+        .with_output_bytes(1)
+        .with_work(14)
+        .with_findings(0);
     let builder = Profile::builder().repair(Rule::PasteDebris);
     for (profile, verdict) in [
         (builder.clone().build().unwrap(), Verdict::Pass),
@@ -193,10 +191,9 @@ fn repaired_tag_output_survives_without_report_counts() {
     let result = profile
         .apply(
             input,
-            Budget {
-                work: BUDGET.work - full.work_remaining() - full.counts.unwrap().scalars,
-                ..BUDGET
-            },
+            BUDGET.with_work(
+                BUDGET.work() - full.work_remaining() as u64 - full.counts.unwrap().scalars as u64,
+            ),
         )
         .unwrap();
     assert_eq!(result.verdict, Verdict::Pass);
@@ -531,13 +528,7 @@ fn scalar_rules_report_distinct_findings() {
                 .reject(rule)
                 .build()
                 .unwrap()
-                .apply(
-                    text,
-                    Budget {
-                        findings: 0,
-                        ..BUDGET
-                    },
-                )
+                .apply(text, BUDGET.with_findings(0))
                 .unwrap(),
         )
     };
@@ -614,7 +605,7 @@ fn scalar_rules_report_distinct_findings() {
 fn text_controls_do_not_charge_for_lookahead_past_a_cr_at_the_input_boundary() {
     let rule = Rule::ControlsExceptTabLf;
     let profile = Profile::builder().reject(rule).build().unwrap();
-    let budget = Budget { work: 2, ..BUDGET };
+    let budget = BUDGET.with_work(2);
     let lone_cr = profile.apply("\r", budget).unwrap();
     assert_eq!(
         refusal_report(&lone_cr),
@@ -622,15 +613,7 @@ fn text_controls_do_not_charge_for_lookahead_past_a_cr_at_the_input_boundary() {
     );
     assert_eq!(lone_cr.scan.findings.first().unwrap().rule, Some(rule));
 
-    let prefix = profile
-        .apply(
-            "\r\n",
-            Budget {
-                input_bytes: 1,
-                ..budget
-            },
-        )
-        .unwrap();
+    let prefix = profile.apply("\r\n", budget.with_input_bytes(1)).unwrap();
     assert_eq!(prefix.verdict, Verdict::Incomplete(Resource::InputBytes));
     assert_eq!(
         prefix.scan.findings,
@@ -661,13 +644,7 @@ fn styled_alphanumerics_report_the_original_scalar_and_decomposition_tag() {
     ] {
         let draft = format!("é{text}");
         let result = profile
-            .apply(
-                draft.as_str(),
-                Budget {
-                    findings: 0,
-                    ..BUDGET
-                },
-            )
+            .apply(draft.as_str(), BUDGET.with_findings(0))
             .unwrap();
         assert_eq!(
             refusal_report(&result),
@@ -835,15 +812,7 @@ fn only_listed_emoji_and_contextj_explain_invisible_scalars() {
             check_refusal(rule, 4..12, Kind::TagPayload),
         ),
     ] {
-        let result = profile
-            .apply(
-                draft,
-                Budget {
-                    findings: 0,
-                    ..BUDGET
-                },
-            )
-            .unwrap();
+        let result = profile.apply(draft, BUDGET.with_findings(0)).unwrap();
         assert_eq!(refusal_report(&result), expected, "{draft:?}");
         assert!(result.scan.findings.is_empty());
     }
@@ -852,10 +821,7 @@ fn only_listed_emoji_and_contextj_explain_invisible_scalars() {
 #[test]
 fn unicode_checks_follow_table_precedence_and_check_changed_context() {
     let rule = Rule::Invisibles;
-    let budget = Budget {
-        findings: 0,
-        ..BUDGET
-    };
+    let budget = BUDGET.with_findings(0);
     let profile = Profile::builder()
         .reject(Rule::ControlsExceptTabLf)
         .reject(&[Rule::PrivateUse, Rule::Unassigned])
@@ -942,15 +908,7 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
             check.apply(normalized, BUDGET).unwrap().verdict == Verdict::Pass,
             !created
         );
-        let result = profile
-            .apply(
-                draft,
-                Budget {
-                    findings: 0,
-                    ..BUDGET
-                },
-            )
-            .unwrap();
+        let result = profile.apply(draft, BUDGET.with_findings(0)).unwrap();
         assert_eq!(
             refusal_report(&result),
             check_refusal(rule, source, scalar_kind('\u{200D}'))
@@ -984,13 +942,7 @@ fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
         .reject(Rule::Invisibles)
         .build()
         .unwrap()
-        .apply(
-            "ب\u{200C}\u{00AD}ا",
-            Budget {
-                input_bytes: 7,
-                ..BUDGET
-            },
-        )
+        .apply("ب\u{200C}\u{00AD}ا", BUDGET.with_input_bytes(7))
         .unwrap();
     assert_eq!(result.verdict, Verdict::Incomplete(Resource::InputBytes));
     assert!(
@@ -1016,13 +968,7 @@ fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
         let expected = profile.apply(input, BUDGET).unwrap();
         for cut in 0..input.len() {
             let result = profile
-                .apply(
-                    input,
-                    Budget {
-                        input_bytes: cut,
-                        ..BUDGET
-                    },
-                )
+                .apply(input, BUDGET.with_input_bytes(cut as u64))
                 .unwrap();
             assert_eq!(
                 result.verdict,
@@ -1043,7 +989,7 @@ fn unicode_checks_wait_for_context_and_complete_utf8_within_budgets() {
         }
         let mut complete = false;
         for work in 0..=(input.len() * 8) {
-            let result = profile.apply(input, Budget { work, ..BUDGET }).unwrap();
+            let result = profile.apply(input, BUDGET.with_work(work as u64)).unwrap();
             if result.verdict == expected.verdict {
                 assert!(work > input.len());
                 complete = true;
@@ -1142,14 +1088,7 @@ fn independent_checks_refuse_before_editing_and_dependent_checks_see_output() {
         .build()
         .unwrap();
     let result = profile
-        .apply(
-            "\r😀",
-            Budget {
-                output_bytes: 0,
-                findings: 0,
-                ..BUDGET
-            },
-        )
+        .apply("\r😀", BUDGET.with_output_bytes(0).with_findings(0))
         .unwrap();
     assert_eq!(
         result.verdict,
@@ -1219,7 +1158,9 @@ fn check_refusal_precedence_is_independent_of_edits_and_findings_cap() {
         builder.repair(Rule::Emoji).build().unwrap(),
     ] {
         for findings in [0, 1, 100] {
-            let result = profile.apply(draft, Budget { findings, ..BUDGET }).unwrap();
+            let result = profile
+                .apply(draft, BUDGET.with_findings(findings))
+                .unwrap();
             assert_eq!(result.verdict, expected);
             assert_eq!(result.refusal_source, Some(1..draft.len()));
         }
@@ -1238,11 +1179,7 @@ fn guard_refusal_decides_at_exact_work_with_or_without_nfc() {
             (builder.repair(Rule::NonNfc), true),
         ] {
             let profile = builder.build().unwrap();
-            let budget = Budget {
-                work,
-                findings: 0,
-                ..BUDGET
-            };
+            let budget = BUDGET.with_work(work).with_findings(0);
             let mut buffer = String::from("scratch");
             let result = profile.apply_to("\r\0", &mut buffer, budget).unwrap();
             assert_eq!(refusal_report(&result), expected);
@@ -1251,26 +1188,12 @@ fn guard_refusal_decides_at_exact_work_with_or_without_nfc() {
                 result.refused_candidate.as_deref(),
                 (!nfc).then_some("\n\0")
             );
-            let short = profile
-                .apply(
-                    "\r\0",
-                    Budget {
-                        work: work - 2,
-                        ..budget
-                    },
-                )
-                .unwrap();
+            let short = profile.apply("\r\0", budget.with_work(work - 2)).unwrap();
             assert_eq!(short.verdict, result.verdict);
             assert_eq!(short.refusal_source, None);
             assert_eq!(
                 profile
-                    .apply(
-                        "\r\0",
-                        Budget {
-                            work: work - 3,
-                            ..budget
-                        }
-                    )
+                    .apply("\r\0", budget.with_work(work - 3))
                     .unwrap()
                     .verdict,
                 Verdict::Incomplete(Resource::Work)
@@ -1287,10 +1210,7 @@ fn guard_refusal_precedes_the_output_cap_with_or_without_nfc() {
     let expected = check_refusal(Rule::ControlsExceptTabLf, 0..1, scalar_kind('\0'));
     for builder in [builder.clone(), builder.repair(Rule::NonNfc)] {
         let profile = builder.build().unwrap();
-        let budget = Budget {
-            output_bytes: 0,
-            ..BUDGET
-        };
+        let budget = BUDGET.with_output_bytes(0);
         let result = profile.apply("\0", budget).unwrap();
         assert_eq!(refusal_report(&result), expected);
         assert!(result.refused_candidate.is_none());
@@ -1309,13 +1229,7 @@ fn check_refusals_describe_the_candidate_after_successful_repairs() {
             let result = builder
                 .build()
                 .unwrap()
-                .apply(
-                    draft,
-                    Budget {
-                        findings: 0,
-                        ..BUDGET
-                    },
-                )
+                .apply(draft, BUDGET.with_findings(0))
                 .unwrap();
             assert!(result.output.is_none());
             assert_eq!(result.refused_candidate.as_deref(), candidate);
@@ -1397,13 +1311,7 @@ fn limit_only_profile_reuses_validated_text_and_source_counts() {
             ProfileInput::from(draft.as_bytes()),
         ] {
             let result = profile
-                .apply(
-                    input,
-                    Budget {
-                        work: draft.len(),
-                        ..BUDGET
-                    },
-                )
+                .apply(input, BUDGET.with_work(draft.len() as u64))
                 .unwrap();
             assert_eq!(result.verdict, Verdict::Pass);
             assert_eq!(result.counts, result.scan.counts);
@@ -1490,15 +1398,7 @@ fn dated_presets_preserve_assurance_values_and_report_limits() {
         ("\u{FEFF}\u{0340}", 0..3),
         ("e\u{301}\u{FEFF}\u{0340}", 3..6),
     ] {
-        let invalid = x
-            .apply(
-                draft,
-                Budget {
-                    findings: 0,
-                    ..BUDGET
-                },
-            )
-            .unwrap();
+        let invalid = x.apply(draft, BUDGET.with_findings(0)).unwrap();
         assert_eq!(
             invalid.verdict,
             Verdict::Refuse(Refusal::InvalidXCharacter { scalar: '\u{FEFF}' })
@@ -1542,13 +1442,7 @@ fn dated_presets_preserve_assurance_values_and_report_limits() {
         );
         assert_eq!(
             bluesky
-                .apply(
-                    text.as_str(),
-                    Budget {
-                        input_bytes: boundary,
-                        ..BUDGET
-                    }
-                )
+                .apply(text.as_str(), BUDGET.with_input_bytes(boundary as u64))
                 .unwrap()
                 .verdict,
             Verdict::Incomplete(Resource::InputBytes)
@@ -1680,15 +1574,7 @@ fn bluesky_refuses_invalid_facet_ranges() {
     ] {
         let input =
             ProfileInput::new("😀x".as_bytes()).with_context(Context::BlueskyFacets(&ranges));
-        let result = preset
-            .apply(
-                input,
-                Budget {
-                    findings: 0,
-                    ..BUDGET
-                },
-            )
-            .unwrap();
+        let result = preset.apply(input, BUDGET.with_findings(0)).unwrap();
         assert!(
             matches!(result.verdict, Verdict::Refuse(Refusal::BlueskyFacet { issue, .. }) if issue == expected)
         );

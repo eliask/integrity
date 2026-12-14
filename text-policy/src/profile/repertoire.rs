@@ -386,7 +386,7 @@ fn cjk_on_right(
     edition: Edition,
     next: Option<(usize, char)>,
     chars: &std::str::CharIndices<'_>,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<bool, Error> {
     let Some((_, scalar)) = next else {
         return Ok(false);
@@ -401,8 +401,8 @@ pub(crate) fn matches(
     edition: Edition,
     packs: &PackSet,
     text: &str,
-    work: &mut Work,
-    mut emit: impl FnMut(Option<Range<usize>>, Kind, &mut Work) -> Result<(), Error>,
+    work: &mut Work<'_>,
+    mut emit: impl FnMut(Option<Range<usize>>, Kind, &mut Work<'_>) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;

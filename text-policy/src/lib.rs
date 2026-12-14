@@ -8,6 +8,7 @@ mod canonical;
 mod checks;
 mod emoji;
 mod evaluation;
+mod execution;
 mod generated_properties;
 mod ids;
 mod ingress;
@@ -24,6 +25,7 @@ pub use canonical::{
     hex_digest, sha256, sha256_hex, write_jcs_string,
 };
 pub use evaluation::*;
+pub use execution::*;
 pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
@@ -72,15 +74,6 @@ const _: () = {
         Edition::U18_0_2026.digest(),
     ));
 };
-
-/// Bounds chosen by the caller for one operation.
-#[derive(Clone, Copy, Debug)]
-pub struct Budget {
-    pub input_bytes: usize,
-    pub work: usize,
-    pub findings: usize,
-    pub output_bytes: usize,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -529,10 +522,14 @@ impl InspectReport<'_> {
 #[non_exhaustive]
 pub enum Error {
     Exhausted(Resource),
-    ContextMismatch { required: &'static str },
+    ContextMismatch {
+        required: &'static str,
+    },
     InvalidTagRanges,
     InvalidMastodonWarning,
     Internal,
+    #[doc(hidden)]
+    Decided,
 }
 
 impl fmt::Display for Error {
@@ -549,6 +546,7 @@ impl fmt::Display for Error {
                 out.write_str("the Mastodon content warning requires UTF-8 text")
             }
             Self::Internal => out.write_str("internal text processing failure"),
+            Self::Decided => out.write_str("evaluation decided"),
         }
     }
 }
@@ -557,12 +555,13 @@ impl std::error::Error for Error {}
 
 /// Inspect input without changing its bytes or applying a destination rule.
 pub fn inspect(input: &[u8], budget: Budget) -> Result<InspectReport<'_>, Error> {
-    let mut work = Work::new(budget.work);
-    let mut findings = scan::Findings::new(budget.findings, false);
+    let mut work = Work::new(budget.work());
+    let mut findings = scan::Findings::new(budget.findings(), false);
     let mut meter = profile::Meter::default();
+    let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
     let (mut scan, _) = scan::source(
         input,
-        budget.input_bytes,
+        input_limit,
         &mut work,
         &mut findings,
         &mut meter,
@@ -574,15 +573,16 @@ pub fn inspect(input: &[u8], budget: Budget) -> Result<InspectReport<'_>, Error>
         scan,
         unicode_version: UNICODE_VERSION,
         malformed_source: work.refusal_source,
-        work_remaining: work.remaining,
+        work_remaining: usize::try_from(work.remaining).unwrap_or(usize::MAX),
     })
 }
 
 /// Measure valid text without collecting findings.
 pub fn measure(input: &str, budget: Budget) -> Result<Counts, Error> {
-    require(input.len(), budget.input_bytes, Resource::InputBytes)?;
+    let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
+    require(input.len(), input_limit, Resource::InputBytes)?;
     let mut meter = profile::Meter::default();
-    meter.run(input, &mut Work::new(budget.work))?;
+    meter.run(input, &mut Work::new(budget.work()))?;
     Ok(meter.counts)
 }
 
@@ -610,42 +610,64 @@ pub fn escape(input: &[u8]) -> impl fmt::Display + '_ {
     Escaped(input)
 }
 
-pub(crate) struct Work {
-    pub(crate) remaining: usize,
+pub(crate) struct Work<'w> {
+    pub(crate) remaining: u64,
     pub(crate) decision: Option<Verdict>,
     pub(crate) refusal_source: Option<Range<usize>>,
     refusal_source_is_raw: bool,
     pub(crate) repair_conflict_sources: Vec<Range<usize>>,
+    pub(crate) repair_conflict_sources_cap: usize,
+    pub(crate) repairs_cap: usize,
     pub(crate) exceeded: Option<(Length, usize)>,
     pub(crate) deciding_stage: Option<profile::DecidingStage>,
     pub(crate) deciding_pass_index: Option<usize>,
     pub(crate) deciding_pass_span: Option<Range<usize>>,
     pub(crate) partial_limit_actual: Option<usize>,
+    pub(crate) cancel: Option<&'w dyn CancelSignal>,
+    pub(crate) mandatory_storage: Option<&'w mut StorageAccount>,
+    pub(crate) exhaustion_override: Option<Exhaustion>,
+    pub(crate) stop_on_deciding: bool,
     #[cfg(debug_assertions)]
-    initial: usize,
+    initial: u64,
     #[cfg(debug_assertions)]
-    decided_at: Option<usize>,
+    decided_at: Option<u64>,
     #[cfg(debug_assertions)]
     // Source bytes and entries pulled from input or intermediate iterators.
-    reads: usize,
+    reads: u64,
     #[cfg(debug_assertions)]
     // Largest materialized UTF-8 repair buffer, measured in used bytes.
     peak_scratch_bytes: usize,
 }
 
-impl Work {
-    pub(crate) fn new(work: usize) -> Self {
+impl Work<'static> {
+    pub(crate) fn new(work: u64) -> Self {
+        Self::with_execution(work, None, None)
+    }
+}
+
+impl<'w> Work<'w> {
+    pub(crate) fn with_execution(
+        work: u64,
+        cancel: Option<&'w dyn CancelSignal>,
+        mandatory_storage: Option<&'w mut StorageAccount>,
+    ) -> Self {
         Self {
             remaining: work,
             decision: None,
             refusal_source: None,
             refusal_source_is_raw: false,
             repair_conflict_sources: Vec::new(),
+            repair_conflict_sources_cap: 0,
+            repairs_cap: 0,
             exceeded: None,
             deciding_stage: None,
             deciding_pass_index: None,
             deciding_pass_span: None,
             partial_limit_actual: None,
+            cancel,
+            mandatory_storage,
+            exhaustion_override: None,
+            stop_on_deciding: false,
             #[cfg(debug_assertions)]
             initial: work,
             #[cfg(debug_assertions)]
@@ -688,7 +710,7 @@ impl Work {
     fn record_reads(&mut self, _units: usize) {
         #[cfg(debug_assertions)]
         {
-            self.reads = self.reads.saturating_add(_units);
+            self.reads = self.reads.saturating_add(_units as u64);
             debug_assert!(self.reads <= Self::read_bound(self.initial - self.remaining));
         }
     }
@@ -701,16 +723,226 @@ impl Work {
     }
 
     #[cfg(debug_assertions)]
-    fn read_bound(charged: usize) -> usize {
+    fn read_bound(charged: u64) -> u64 {
         // A step can inspect two UTF-8 scalars. Allow fixed-size probes at a cutoff.
         charged.saturating_mul(8).saturating_add(8)
     }
 
+    pub(crate) fn check_cancelled(&mut self) -> Result<(), Error> {
+        if let Some(cancel) = self.cancel
+            && cancel.is_cancelled()
+        {
+            self.exhaustion_override = Some(Exhaustion::Cancelled);
+            return Err(Error::Exhausted(Resource::Work));
+        }
+        Ok(())
+    }
+
     fn charge(&mut self, steps: usize) -> Result<(), Error> {
+        self.charge_u64(u64::try_from(steps).unwrap_or(u64::MAX))
+    }
+
+    fn charge_u64(&mut self, steps: u64) -> Result<(), Error> {
+        self.check_cancelled()?;
         self.remaining = self
             .remaining
             .checked_sub(steps)
             .ok_or(Error::Exhausted(Resource::Work))?;
+        Ok(())
+    }
+
+    pub(crate) fn map_storage_fail(&mut self, fail: StorageFail) -> Error {
+        match fail {
+            StorageFail::WorkingStorage => {
+                self.exhaustion_override = Some(Exhaustion::WorkingStorage);
+                Error::Exhausted(Resource::Work)
+            }
+            StorageFail::AllocationFailed => {
+                self.exhaustion_override = Some(Exhaustion::AllocationFailed);
+                Error::Internal
+            }
+        }
+    }
+
+    pub(crate) fn push_tracked<T>(
+        &mut self,
+        vec: &mut Vec<T>,
+        requested_cap: &mut usize,
+        value: T,
+    ) -> Result<(), Error> {
+        let needed = vec.len().checked_add(1).ok_or_else(|| {
+            self.exhaustion_override = Some(Exhaustion::WorkingStorage);
+            Error::Exhausted(Resource::Work)
+        })?;
+        if needed > *requested_cap {
+            let res = grow_tracked_vec(
+                vec,
+                requested_cap,
+                needed,
+                true,
+                self.mandatory_storage.as_deref_mut(),
+            );
+            if let Err(sf) = res {
+                return Err(self.map_storage_fail(sf));
+            }
+        }
+        vec.push(value);
+        Ok(())
+    }
+
+    pub(crate) fn reserve_tracked_vec<T>(
+        &mut self,
+        vec: &mut Vec<T>,
+        requested_cap: &mut usize,
+        additional: usize,
+        doubling: bool,
+    ) -> Result<(), Error> {
+        let needed = vec.len().checked_add(additional).ok_or_else(|| {
+            self.exhaustion_override = Some(Exhaustion::WorkingStorage);
+            Error::Exhausted(Resource::Work)
+        })?;
+        if needed > *requested_cap {
+            let res = grow_tracked_vec(
+                vec,
+                requested_cap,
+                needed,
+                doubling,
+                self.mandatory_storage.as_deref_mut(),
+            );
+            if let Err(sf) = res {
+                return Err(self.map_storage_fail(sf));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn push_repair_conflict_source(
+        &mut self,
+        source: Range<usize>,
+    ) -> Result<(), Error> {
+        let needed = self
+            .repair_conflict_sources
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| {
+                self.exhaustion_override = Some(Exhaustion::WorkingStorage);
+                Error::Exhausted(Resource::Work)
+            })?;
+        if needed > self.repair_conflict_sources_cap
+            && let Err(sf) = grow_tracked_vec(
+                &mut self.repair_conflict_sources,
+                &mut self.repair_conflict_sources_cap,
+                needed,
+                true,
+                self.mandatory_storage.as_deref_mut(),
+            )
+        {
+            return Err(self.map_storage_fail(sf));
+        }
+        self.repair_conflict_sources.push(source);
+        Ok(())
+    }
+
+    pub(crate) fn take_repair_conflict_sources(&mut self) -> Vec<Range<usize>> {
+        let cap = std::mem::take(&mut self.repair_conflict_sources_cap);
+        let bytes = u64::try_from(cap)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(size_of::<Range<usize>>()).unwrap_or(u64::MAX));
+        if let Some(acc) = self.mandatory_storage.as_deref_mut() {
+            acc.release(bytes);
+        }
+        std::mem::take(&mut self.repair_conflict_sources)
+    }
+
+    pub(crate) fn push_repair(
+        &mut self,
+        repairs: &mut Vec<Repair>,
+        repair: Repair,
+    ) -> Result<(), Error> {
+        let needed = repairs.len().checked_add(1).ok_or_else(|| {
+            self.exhaustion_override = Some(Exhaustion::WorkingStorage);
+            Error::Exhausted(Resource::Work)
+        })?;
+        if needed > self.repairs_cap
+            && let Err(sf) = grow_tracked_vec(
+                repairs,
+                &mut self.repairs_cap,
+                needed,
+                true,
+                self.mandatory_storage.as_deref_mut(),
+            )
+        {
+            return Err(self.map_storage_fail(sf));
+        }
+        repairs.push(repair);
+        Ok(())
+    }
+
+    pub(crate) fn release_tracked_vec<T>(&mut self, vec: &mut Vec<T>, requested_cap: &mut usize) {
+        let cap = std::mem::take(requested_cap);
+        *vec = Vec::new();
+        let bytes = u64::try_from(cap)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(size_of::<T>()).unwrap_or(u64::MAX));
+        if let Some(acc) = self.mandatory_storage.as_deref_mut() {
+            acc.release(bytes);
+        }
+    }
+
+    pub(crate) fn push_str_tracked(
+        &mut self,
+        buf: &mut String,
+        requested_cap: &mut usize,
+        text: &str,
+    ) -> Result<(), Error> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let needed = buf.len().checked_add(text.len()).ok_or_else(|| {
+            self.exhaustion_override = Some(Exhaustion::WorkingStorage);
+            Error::Exhausted(Resource::Work)
+        })?;
+        if needed > *requested_cap {
+            let res = grow_tracked_string(
+                buf,
+                requested_cap,
+                needed,
+                true,
+                self.mandatory_storage.as_deref_mut(),
+            );
+            if let Err(sf) = res {
+                return Err(self.map_storage_fail(sf));
+            }
+        }
+        buf.push_str(text);
+        Ok(())
+    }
+
+    pub(crate) fn reserve_str_tracked(
+        &mut self,
+        buf: &mut String,
+        requested_cap: &mut usize,
+        additional: usize,
+    ) -> Result<(), Error> {
+        if additional == 0 {
+            return Ok(());
+        }
+        let needed = buf.len().checked_add(additional).ok_or_else(|| {
+            self.exhaustion_override = Some(Exhaustion::WorkingStorage);
+            Error::Exhausted(Resource::Work)
+        })?;
+        if needed > *requested_cap {
+            let res = grow_tracked_string(
+                buf,
+                requested_cap,
+                needed,
+                true,
+                self.mandatory_storage.as_deref_mut(),
+            );
+            if let Err(sf) = res {
+                return Err(self.map_storage_fail(sf));
+            }
+        }
         Ok(())
     }
 
@@ -741,12 +973,50 @@ impl Work {
     }
 }
 
-impl Meter for Work {
+impl Meter for Work<'_> {
     type Error = Error;
 
     fn charge(&mut self, units: u64) -> Result<(), Error> {
-        let steps = usize::try_from(units).map_err(|_| Error::Exhausted(Resource::Work))?;
-        Work::charge(self, steps)
+        self.charge_u64(units)
+    }
+}
+
+pub(crate) struct WorkSplitMeter<'a> {
+    remaining: &'a mut u64,
+    cancel: Option<&'a dyn CancelSignal>,
+    exhaustion_override: &'a mut Option<Exhaustion>,
+}
+
+impl Meter for WorkSplitMeter<'_> {
+    type Error = Error;
+
+    fn charge(&mut self, units: u64) -> Result<(), Error> {
+        if let Some(cancel) = self.cancel
+            && cancel.is_cancelled()
+        {
+            *self.exhaustion_override = Some(Exhaustion::Cancelled);
+            return Err(Error::Exhausted(Resource::Work));
+        }
+        *self.remaining = self
+            .remaining
+            .checked_sub(units)
+            .ok_or(Error::Exhausted(Resource::Work))?;
+        Ok(())
+    }
+}
+
+impl<'w> Work<'w> {
+    pub(crate) fn split_meter_and_storage(
+        &mut self,
+    ) -> (WorkSplitMeter<'_>, Option<&mut StorageAccount>) {
+        (
+            WorkSplitMeter {
+                remaining: &mut self.remaining,
+                cancel: self.cancel,
+                exhaustion_override: &mut self.exhaustion_override,
+            },
+            self.mandatory_storage.as_deref_mut(),
+        )
     }
 }
 
@@ -802,17 +1072,20 @@ pub(crate) fn push<T>(values: &mut Vec<T>, value: T) -> Result<(), Error> {
     Ok(())
 }
 
-fn append(output: &mut String, text: &str, work: &mut Work, limit: usize) -> Result<(), Error> {
+fn append_tracked(
+    output: &mut String,
+    requested_cap: &mut usize,
+    text: &str,
+    work: &mut Work<'_>,
+    limit: usize,
+) -> Result<(), Error> {
     require(
         output.len().saturating_add(text.len()),
         limit,
         Resource::OutputBytes,
     )?;
     work.read(text.len())?;
-    output
-        .try_reserve(text.len())
-        .map_err(|_| Error::Internal)?;
-    output.push_str(text);
+    work.push_str_tracked(output, requested_cap, text)?;
     work.record_scratch_bytes(output.len());
     Ok(())
 }

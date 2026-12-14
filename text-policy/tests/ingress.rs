@@ -16,12 +16,11 @@ const DEC: SourceId = SourceId::new(2);
 const OUT: SourceId = SourceId::new(3);
 
 fn full_budget() -> Budget {
-    Budget {
-        input_bytes: 1_000_000,
-        work: 1_000_000,
-        findings: 1_000,
-        output_bytes: 1_000_000,
-    }
+    Budget::new()
+        .with_input_bytes(1_000_000)
+        .with_work(1_000_000)
+        .with_findings(1_000)
+        .with_output_bytes(1_000_000)
 }
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
@@ -604,10 +603,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 strip,
                 ORIG,
                 DEC,
-                Budget {
-                    input_bytes: limit,
-                    ..full_budget()
-                },
+                full_budget().with_input_bytes(limit),
             ),
             IngressDecode::Incomplete(Resource::InputBytes)
         );
@@ -617,14 +613,11 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 strip,
                 ORIG,
                 DEC,
-                Budget {
-                    work: limit,
-                    ..full_budget()
-                },
+                full_budget().with_work(limit),
             ),
             IngressDecode::Incomplete(Resource::Work)
         );
-        let mut acc = TestAccounting::new(limit);
+        let mut acc = TestAccounting::new(usize::try_from(limit).unwrap());
         assert_eq!(
             decode_ingress_with_accounting(
                 Input::Utf8Bytes(utf8_emoji),
@@ -648,10 +641,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 strip,
                 ORIG,
                 DEC,
-                Budget {
-                    input_bytes: limit,
-                    ..full_budget()
-                },
+                full_budget().with_input_bytes(limit),
             ),
             IngressDecode::Incomplete(Resource::InputBytes)
         );
@@ -695,10 +685,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 strip,
                 ORIG,
                 DEC,
-                Budget {
-                    input_bytes: limit,
-                    ..full_budget()
-                },
+                full_budget().with_input_bytes(limit),
             ),
             IngressDecode::Incomplete(Resource::InputBytes)
         );
@@ -710,10 +697,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 strip,
                 ORIG,
                 DEC,
-                Budget {
-                    work,
-                    ..full_budget()
-                },
+                full_budget().with_work(work),
             ),
             IngressDecode::Incomplete(Resource::Work)
         );
@@ -727,10 +711,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            Budget {
-                input_bytes: 4,
-                ..full_budget()
-            },
+            full_budget().with_input_bytes(4),
         ),
         IngressDecode::Incomplete(Resource::InputBytes)
     );
@@ -741,10 +722,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            Budget {
-                input_bytes: 5,
-                ..full_budget()
-            },
+            full_budget().with_input_bytes(5),
         ),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 2, 4),
@@ -761,10 +739,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 strip,
                 ORIG,
                 DEC,
-                Budget {
-                    input_bytes: limit,
-                    ..full_budget()
-                },
+                full_budget().with_input_bytes(limit),
             ),
             IngressDecode::Incomplete(Resource::InputBytes)
         );
@@ -776,10 +751,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
                 strip,
                 ORIG,
                 DEC,
-                Budget {
-                    work,
-                    ..full_budget()
-                },
+                full_budget().with_work(work),
             ),
             IngressDecode::Incomplete(Resource::Work)
         );
@@ -792,10 +764,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            Budget {
-                output_bytes: 1,
-                ..full_budget()
-            },
+            full_budget().with_output_bytes(1),
         ),
         IngressDecode::Incomplete(Resource::OutputBytes)
     );
@@ -805,10 +774,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            Budget {
-                output_bytes: 0,
-                ..full_budget()
-            },
+            full_budget().with_output_bytes(0),
         ),
         IngressDecode::Decoded(_)
     ));
@@ -818,10 +784,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            Budget {
-                output_bytes: 0,
-                ..full_budget()
-            },
+            full_budget().with_output_bytes(0),
         ),
         IngressDecode::Decoded(_)
     ));
@@ -831,12 +794,11 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
 fn empty_and_bom_only_inputs() {
     let strip = IngressConfig::strip_encoded_signature();
     let keep = IngressConfig::strict_text();
-    let zero = Budget {
-        input_bytes: 0,
-        work: 0,
-        findings: 0,
-        output_bytes: 0,
-    };
+    let zero = Budget::new()
+        .with_input_bytes(0)
+        .with_work(0)
+        .with_findings(0)
+        .with_output_bytes(0);
 
     for input in [
         Input::Utf8Bytes(b""),
@@ -855,10 +817,7 @@ fn empty_and_bom_only_inputs() {
     }
 
     // BOM-only with StripEncodedSignature (succeeds even with output_bytes = 0).
-    let out_zero = Budget {
-        output_bytes: 0,
-        ..full_budget()
-    };
+    let out_zero = full_budget().with_output_bytes(0);
 
     let d_u8_bom = unwrap_decoded(decode_ingress(
         Input::Utf8Bytes(b"\xEF\xBB\xBF"),

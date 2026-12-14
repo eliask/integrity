@@ -7,12 +7,11 @@ use text_policy::{
     RepairImpact, Repertoire, Rule, RuleId, UnknownId, Verdict,
 };
 
-const BUDGET: Budget = Budget {
-    input_bytes: 4096,
-    work: 262_144,
-    findings: 100,
-    output_bytes: 4096,
-};
+const BUDGET: Budget = Budget::new()
+    .with_input_bytes(4096)
+    .with_work(262_144)
+    .with_findings(100)
+    .with_output_bytes(4096);
 
 #[test]
 fn rule_ids_round_trip_and_sort_lexically() {

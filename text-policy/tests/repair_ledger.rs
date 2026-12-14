@@ -9,12 +9,11 @@ use text_policy::{
     ReplayError, Resource, RuleId, SourceEncoding, SourceId, Span, SpanSet,
 };
 
-const FULL: Budget = Budget {
-    input_bytes: 1_000_000,
-    work: 10_000_000,
-    findings: 1_000,
-    output_bytes: 1_000_000,
-};
+const FULL: Budget = Budget::new()
+    .with_input_bytes(1_000_000)
+    .with_work(10_000_000)
+    .with_findings(1_000)
+    .with_output_bytes(1_000_000);
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
     Span::new(source, start, end).unwrap()
@@ -779,12 +778,11 @@ fn ledger_exhaustion_never_returns_pass() {
     let mut saw_incomplete = false;
     let mut saw_pass = false;
     for work in 0..500 {
-        let budget = Budget {
-            input_bytes: 1024,
-            work,
-            findings: 16,
-            output_bytes: 1024,
-        };
+        let budget = Budget::new()
+            .with_input_bytes(1024)
+            .with_work(work)
+            .with_findings(16)
+            .with_output_bytes(1024);
         match profile.evaluate_with_ledger(input, budget).unwrap() {
             ProvenanceOutcome::Incomplete(Resource::Work) => {
                 saw_incomplete = true;

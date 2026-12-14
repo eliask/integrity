@@ -26,7 +26,7 @@ impl Url {
         matched: &str,
         base: usize,
         domain_end: usize,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) -> Result<(), Error> {
         let suffix = matched.get(domain_end..).ok_or(Error::Internal)?;
         work.read(suffix.len())?;
@@ -53,7 +53,7 @@ impl Url {
     }
 }
 
-pub(super) fn extract(text: &str, work: &mut Work) -> Result<Vec<Url>, Error> {
+pub(super) fn extract(text: &str, work: &mut Work<'_>) -> Result<Vec<Url>, Error> {
     work.read(text.len())?;
     let mut spans = Vec::new();
     if !text.contains('.') {
@@ -89,7 +89,7 @@ fn candidate(
     text: &str,
     base: usize,
     previous: Option<char>,
-    work: &mut Work,
+    work: &mut Work<'_>,
     spans: &mut Vec<Url>,
 ) -> Result<Option<usize>, Error> {
     let protocol = if starts_ascii(text, "https://") {
@@ -160,7 +160,7 @@ fn candidate(
     Ok(Some(end))
 }
 
-fn ascii_domain(text: &str, work: &mut Work) -> Result<Option<Range<usize>>, Error> {
+fn ascii_domain(text: &str, work: &mut Work<'_>) -> Result<Option<Range<usize>>, Error> {
     let mut offset = 0;
     while offset < text.len() {
         work.read(1)?;
@@ -193,7 +193,7 @@ fn starts_ascii(text: &str, prefix: &str) -> bool {
 fn domain(
     text: &str,
     bare: bool,
-    work: &mut Work,
+    work: &mut Work<'_>,
     mut record_dot: impl FnMut(usize) -> Result<(), Error>,
 ) -> Result<Option<usize>, Error> {
     let mut start = 0;
@@ -283,7 +283,7 @@ fn fold(c: char) -> char {
     }
 }
 
-fn suffix(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
+fn suffix(text: &str, work: &mut Work<'_>) -> Result<Option<usize>, Error> {
     let Some(first) = text.chars().next().map(fold) else {
         return Ok(None);
     };
@@ -326,7 +326,7 @@ fn suffix(text: &str, work: &mut Work) -> Result<Option<usize>, Error> {
     Ok(None)
 }
 
-fn valid_host(host: &str, dots: &[usize], work: &mut Work) -> Result<bool, Error> {
+fn valid_host(host: &str, dots: &[usize], work: &mut Work<'_>) -> Result<bool, Error> {
     if host.starts_with("xn--") && ascii_domain(host, work)?.is_none() {
         return Ok(false);
     }
@@ -354,7 +354,7 @@ fn valid_host(host: &str, dots: &[usize], work: &mut Work) -> Result<bool, Error
 
 // RFC 3492 bootstring encoding, keeping only the number of encoded bytes.
 // A label over 63 scalars already cannot fit within 63 encoded bytes.
-fn punycode_fits(label: &str, work: &mut Work) -> Result<bool, Error> {
+fn punycode_fits(label: &str, work: &mut Work<'_>) -> Result<bool, Error> {
     work.read(label.len())?;
     let mut count = 0;
     let mut handled = 0;
@@ -419,7 +419,11 @@ fn adapt(mut delta: u32, points: u32, first: bool) -> u32 {
     k + 36 * delta / (delta + 38)
 }
 
-fn scan_chars(text: &str, allowed: impl Fn(char) -> bool, work: &mut Work) -> Result<usize, Error> {
+fn scan_chars(
+    text: &str,
+    allowed: impl Fn(char) -> bool,
+    work: &mut Work<'_>,
+) -> Result<usize, Error> {
     let mut chars = text.char_indices();
     while let Some((offset, c)) = work.next_char_index(&mut chars)? {
         if !allowed(c) {
@@ -439,7 +443,7 @@ fn path_alphanumeric(c: char) -> bool {
         || matches!(c, '\u{400}'..='\u{4FF}' | '\u{1C80}'..='\u{1C87}')
 }
 
-fn path(text: &str, work: &mut Work) -> Result<usize, Error> {
+fn path(text: &str, work: &mut Work<'_>) -> Result<usize, Error> {
     if !text.starts_with('/') {
         return Ok(0);
     }
@@ -470,7 +474,7 @@ fn path(text: &str, work: &mut Work) -> Result<usize, Error> {
     Ok(end)
 }
 
-fn balanced(text: &str, nested: bool, work: &mut Work) -> Result<Option<usize>, Error> {
+fn balanced(text: &str, nested: bool, work: &mut Work<'_>) -> Result<Option<usize>, Error> {
     let before = scan_chars(text, path_alphabet, work)?;
     match text.as_bytes().get(before) {
         Some(b')') if before > 0 => Ok(Some(before + 1)),
@@ -488,7 +492,7 @@ fn balanced(text: &str, nested: bool, work: &mut Work) -> Result<Option<usize>, 
     }
 }
 
-fn query(text: &str, work: &mut Work) -> Result<usize, Error> {
+fn query(text: &str, work: &mut Work<'_>) -> Result<usize, Error> {
     let Some(tail) = text.strip_prefix('?') else {
         return Ok(0);
     };

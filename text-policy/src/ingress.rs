@@ -5,10 +5,11 @@ use std::fmt;
 
 use bounded_unicode::Meter;
 
-use crate::location::{IngressMap, IngressMapBuildError, IngressMapBuilder};
+use crate::execution::{StorageAccount, StorageFail, grow_tracked_string};
+use crate::location::{IngressMap, IngressMapBuildError, IngressMapBuilder, IngressTrackFail};
 use crate::{
-    BomMode, Budget, IngressConfig, IngressMode, Offset, OffsetUnit, Resource, SourceEncoding,
-    SourceId, SourceInfo, SourceStage, Span, Work,
+    BomMode, Budget, Exhaustion, IngressConfig, IngressMode, Offset, OffsetUnit, Resource,
+    SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Work,
 };
 
 /// Encoded text input supplied to strict policy ingress.
@@ -220,14 +221,16 @@ pub fn decode_ingress<'a>(
     decoded_id: SourceId,
     budget: Budget,
 ) -> IngressDecode<'a> {
-    let mut work = Work::new(budget.work);
+    let mut work = Work::new(budget.work());
+    let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
+    let output_limit = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
     decode_ingress_with_accounting(
         input,
         config,
         original_id,
         decoded_id,
-        budget.input_bytes,
-        budget.output_bytes,
+        input_limit,
+        output_limit,
         &mut work,
     )
 }
@@ -244,6 +247,87 @@ pub fn decode_ingress_with_accounting<'a, M: Meter + ?Sized>(
     input_limit: usize,
     output_limit: usize,
     accounting: &mut M,
+) -> IngressDecode<'a> {
+    let mut sink = MeterOnlySink(accounting);
+    decode_ingress_impl(
+        input,
+        config,
+        original_id,
+        decoded_id,
+        input_limit,
+        output_limit,
+        &mut sink,
+    )
+}
+
+pub(crate) fn decode_ingress_tracked<'a>(
+    input: Input<'a>,
+    config: IngressConfig,
+    original_id: SourceId,
+    decoded_id: SourceId,
+    input_limit: usize,
+    output_limit: usize,
+    work: &mut Work<'_>,
+) -> IngressDecode<'a> {
+    let mut sink = WorkSink(work);
+    decode_ingress_impl(
+        input,
+        config,
+        original_id,
+        decoded_id,
+        input_limit,
+        output_limit,
+        &mut sink,
+    )
+}
+
+trait IngressSink {
+    fn charge_unit(&mut self) -> Result<(), ()>;
+    fn storage(&mut self) -> Option<&mut StorageAccount>;
+    fn note_storage_fail(&mut self, fail: StorageFail);
+}
+
+struct MeterOnlySink<'a, M: Meter + ?Sized>(&'a mut M);
+
+impl<M: Meter + ?Sized> IngressSink for MeterOnlySink<'_, M> {
+    fn charge_unit(&mut self) -> Result<(), ()> {
+        self.0.charge(1).map_err(|_| ())
+    }
+
+    fn storage(&mut self) -> Option<&mut StorageAccount> {
+        None
+    }
+
+    fn note_storage_fail(&mut self, _fail: StorageFail) {}
+}
+
+struct WorkSink<'a, 'w>(&'a mut Work<'w>);
+
+impl IngressSink for WorkSink<'_, '_> {
+    fn charge_unit(&mut self) -> Result<(), ()> {
+        self.0.charge(1).map_err(|_| ())
+    }
+
+    fn storage(&mut self) -> Option<&mut StorageAccount> {
+        self.0.mandatory_storage.as_deref_mut()
+    }
+
+    fn note_storage_fail(&mut self, fail: StorageFail) {
+        self.0.exhaustion_override = Some(match fail {
+            StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
+            StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
+        });
+    }
+}
+
+fn decode_ingress_impl<'a, S: IngressSink + ?Sized>(
+    input: Input<'a>,
+    config: IngressConfig,
+    original_id: SourceId,
+    decoded_id: SourceId,
+    input_limit: usize,
+    output_limit: usize,
+    accounting: &mut S,
 ) -> IngressDecode<'a> {
     match config.mode {
         IngressMode::Strict => {}
@@ -301,17 +385,17 @@ pub fn decode_ingress_with_accounting<'a, M: Meter + ?Sized>(
     }
 }
 
-fn decode_str<'a, M: Meter + ?Sized>(
+fn decode_str<'a, S: IngressSink + ?Sized>(
     text: &'a str,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
     input_limit: usize,
-    accounting: &mut M,
+    accounting: &mut S,
 ) -> IngressDecode<'a> {
     if text.len() > input_limit {
         return IngressDecode::Incomplete(Resource::InputBytes);
     }
-    if !text.is_empty() && accounting.charge(1).is_err() {
+    if !text.is_empty() && accounting.charge_unit().is_err() {
         return IngressDecode::Incomplete(Resource::Work);
     }
     let Ok(len) = Offset::try_from(text.len()) else {
@@ -327,13 +411,13 @@ fn decode_str<'a, M: Meter + ?Sized>(
     })
 }
 
-fn decode_utf8_bytes<'a, M: Meter + ?Sized>(
+fn decode_utf8_bytes<'a, S: IngressSink + ?Sized>(
     bytes: &'a [u8],
     bom: BomMode,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
     input_limit: usize,
-    accounting: &mut M,
+    accounting: &mut S,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
@@ -344,7 +428,7 @@ fn decode_utf8_bytes<'a, M: Meter + ?Sized>(
         if pos >= input_limit {
             return IngressDecode::Incomplete(Resource::InputBytes);
         }
-        if accounting.charge(1).is_err() {
+        if accounting.charge_unit().is_err() {
             return IngressDecode::Incomplete(Resource::Work);
         }
 
@@ -373,7 +457,7 @@ fn decode_utf8_bytes<'a, M: Meter + ?Sized>(
             if cont_pos >= input_limit {
                 return IngressDecode::Incomplete(Resource::InputBytes);
             }
-            if accounting.charge(1).is_err() {
+            if accounting.charge_unit().is_err() {
                 return IngressDecode::Incomplete(Resource::Work);
             }
 
@@ -448,7 +532,7 @@ impl Utf16Endian {
     }
 }
 
-fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
+fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
     bytes: &'a [u8],
     endian: Utf16Endian,
     bom: BomMode,
@@ -456,13 +540,14 @@ fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
     dec_info: SourceInfo,
     input_limit: usize,
     output_limit: usize,
-    accounting: &mut M,
+    accounting: &mut S,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
     let mut signature_len: Offset = 0;
     let mut consumed_signature: Option<Span> = None;
     let mut out = String::new();
+    let mut out_cap = 0usize;
     let mut map_builder: Option<IngressMapBuilder> = None;
 
     while pos < bytes.len() {
@@ -473,7 +558,7 @@ fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
             if pos >= input_limit {
                 return IngressDecode::Incomplete(Resource::InputBytes);
             }
-            if accounting.charge(1).is_err() {
+            if accounting.charge_unit().is_err() {
                 return IngressDecode::Incomplete(Resource::Work);
             }
             return utf16_failure(
@@ -490,7 +575,7 @@ fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
         if unit_end > input_limit {
             return IngressDecode::Incomplete(Resource::InputBytes);
         }
-        if accounting.charge(1).is_err() {
+        if accounting.charge_unit().is_err() {
             return IngressDecode::Incomplete(Resource::Work);
         }
 
@@ -537,7 +622,7 @@ fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
                 if next_pos >= input_limit {
                     return IngressDecode::Incomplete(Resource::InputBytes);
                 }
-                if accounting.charge(1).is_err() {
+                if accounting.charge_unit().is_err() {
                     return IngressDecode::Incomplete(Resource::Work);
                 }
                 return utf16_failure(
@@ -553,7 +638,7 @@ fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
             if pair_end > input_limit {
                 return IngressDecode::Incomplete(Resource::InputBytes);
             }
-            if accounting.charge(1).is_err() {
+            if accounting.charge_unit().is_err() {
                 return IngressDecode::Incomplete(Resource::Work);
             }
 
@@ -581,7 +666,15 @@ fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
             (ch, 2u64)
         };
 
-        if let Err(resource) = push_decoded_char(&mut out, builder, ch, orig_step, output_limit) {
+        if let Err(resource) = push_decoded_char(
+            &mut out,
+            &mut out_cap,
+            builder,
+            ch,
+            orig_step,
+            output_limit,
+            accounting,
+        ) {
             return IngressDecode::Incomplete(resource);
         }
     }
@@ -596,17 +689,18 @@ fn decode_utf16_bytes<'a, M: Meter + ?Sized>(
     )
 }
 
-fn decode_utf16_units<'a, M: Meter + ?Sized>(
+fn decode_utf16_units<'a, S: IngressSink + ?Sized>(
     units: &'a [u16],
     orig_info: SourceInfo,
     dec_info: SourceInfo,
     input_limit: usize,
     output_limit: usize,
-    accounting: &mut M,
+    accounting: &mut S,
 ) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
     let mut out = String::new();
+    let mut out_cap = 0usize;
     let Some(mut builder) = IngressMap::builder(orig_info.clone(), dec_info.clone(), 0) else {
         return IngressDecode::Incomplete(Resource::Work);
     };
@@ -618,7 +712,7 @@ fn decode_utf16_units<'a, M: Meter + ?Sized>(
         if unit_bytes_end > input_limit {
             return IngressDecode::Incomplete(Resource::InputBytes);
         }
-        if accounting.charge(1).is_err() {
+        if accounting.charge_unit().is_err() {
             return IngressDecode::Incomplete(Resource::Work);
         }
 
@@ -648,7 +742,7 @@ fn decode_utf16_units<'a, M: Meter + ?Sized>(
             if pair_bytes_end > input_limit {
                 return IngressDecode::Incomplete(Resource::InputBytes);
             }
-            if accounting.charge(1).is_err() {
+            if accounting.charge_unit().is_err() {
                 return IngressDecode::Incomplete(Resource::Work);
             }
 
@@ -675,9 +769,15 @@ fn decode_utf16_units<'a, M: Meter + ?Sized>(
             (ch, 1u64)
         };
 
-        if let Err(resource) =
-            push_decoded_char(&mut out, &mut builder, ch, orig_step, output_limit)
-        {
+        if let Err(resource) = push_decoded_char(
+            &mut out,
+            &mut out_cap,
+            &mut builder,
+            ch,
+            orig_step,
+            output_limit,
+            accounting,
+        ) {
             return IngressDecode::Incomplete(resource);
         }
     }
@@ -694,12 +794,14 @@ fn decode_surrogate_pair(hi: u16, lo: u16) -> Option<char> {
     char::from_u32(0x10000 + ((hi_bits << 10) | lo_bits))
 }
 
-fn push_decoded_char(
+fn push_decoded_char<S: IngressSink + ?Sized>(
     out: &mut String,
+    out_cap: &mut usize,
     builder: &mut IngressMapBuilder,
     ch: char,
     orig_step: Offset,
     output_limit: usize,
+    accounting: &mut S,
 ) -> Result<(), Resource> {
     let utf8_len = ch.len_utf8();
     let Some(new_len) = out.len().checked_add(utf8_len) else {
@@ -708,15 +810,26 @@ fn push_decoded_char(
     if new_len > output_limit {
         return Err(Resource::OutputBytes);
     }
-    out.try_reserve(utf8_len)
-        .map_err(|_| Resource::OutputBytes)?;
+    if new_len > *out_cap
+        && let Err(sf) = grow_tracked_string(out, out_cap, new_len, true, accounting.storage())
+    {
+        accounting.note_storage_fail(sf);
+        return Err(Resource::OutputBytes);
+    }
     let dec_step = Offset::try_from(utf8_len).map_err(|_| Resource::OutputBytes)?;
     builder
-        .try_push_scalar(dec_step, orig_step)
+        .try_push_scalar_tracked(dec_step, orig_step, accounting.storage())
         .map_err(|err| match err {
-            IngressMapBuildError::AllocationFailed => Resource::OutputBytes,
-            IngressMapBuildError::InvalidStep | IngressMapBuildError::Overflow => {
-                Resource::InputBytes
+            IngressTrackFail::Build(IngressMapBuildError::AllocationFailed) => {
+                accounting.note_storage_fail(StorageFail::AllocationFailed);
+                Resource::OutputBytes
+            }
+            IngressTrackFail::Build(
+                IngressMapBuildError::InvalidStep | IngressMapBuildError::Overflow,
+            ) => Resource::InputBytes,
+            IngressTrackFail::Storage(sf) => {
+                accounting.note_storage_fail(sf);
+                Resource::Work
             }
         })?;
     out.push(ch);

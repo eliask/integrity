@@ -11,7 +11,7 @@ use crate::{
     FieldId, IngressConfig, IngressDecode, Input, Kind, Limits, OffsetUnit, ParseLimits,
     PolicyDocumentError, RepairLedger, RepairRecord, ResolvedPolicy, Resource, Rule, RuleAction,
     RuleEntry, RuleId, Scan, SourceEncoding, SourceId, SourceInfo, SourceStage, SourceText, Span,
-    UnknownId, Utf8, Work, append, decode_ingress_with_accounting, grapheme, push, scan,
+    UnknownId, Utf8, Work, append_tracked, decode_ingress_with_accounting, grapheme, push, scan,
 };
 
 mod destinations;
@@ -593,7 +593,7 @@ impl<'a> ProfileResult<'a> {
         &mut self,
         output: Option<&str>,
         draft: Option<&Draft<'_>>,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) -> Result<(), Error> {
         for (index, limit) in self.exceeded_limits.iter_mut().enumerate() {
             let status = self.boundaries.get_mut(index).ok_or(Error::Internal)?;
@@ -1570,7 +1570,7 @@ impl Profile {
             input,
             &mut output,
             budget,
-            &mut Work::new(budget.work),
+            &mut Work::new(budget.work()),
             count_passing_output,
         )?;
         result.set_candidate(candidate.take_side(&mut output));
@@ -1589,7 +1589,7 @@ impl Profile {
             input.into(),
             output,
             budget,
-            &mut Work::new(budget.work),
+            &mut Work::new(budget.work()),
             true,
         )?;
         result.set_candidate(candidate.text(output).map(Cow::Borrowed));
@@ -1612,14 +1612,16 @@ impl Profile {
         }
         self.resolved_policy().map_err(|_| Error::Internal)?;
 
-        let mut work = Work::new(budget.work);
+        let mut work = Work::new(budget.work());
+        let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
+        let output_limit = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
         let decoded_ingress = match decode_ingress_with_accounting(
             input.into(),
             self.ingress,
             ORIGINAL_SOURCE,
             DECODED_SOURCE,
-            budget.input_bytes,
-            budget.output_bytes,
+            input_limit,
+            output_limit,
             &mut work,
         ) {
             IngressDecode::Decoded(decoded) => decoded,
@@ -1642,19 +1644,26 @@ impl Profile {
         let mut collector = ProvenanceCollector {
             edit_map,
             coalesced_replacements: Vec::new(),
+            coalesced_replacements_cap: 0,
             ledger: None,
         };
 
         let mut output_buf = String::new();
+        let mut output_cap = 0usize;
+        let mut temporary_buf = String::new();
+        let mut temporary_cap = 0usize;
         let borrowed_source = match &decoded {
             Cow::Borrowed(text) => Some(*text),
             Cow::Owned(_) => None,
         };
         let (mut result, candidate) = {
             let decoded_str: &str = decoded.as_ref();
-            let (result, candidate) = self.run_inner(
+            let (result, candidate) = self.run_inner_tracked(
                 ProfileInput::from(decoded_str),
                 &mut output_buf,
+                &mut output_cap,
+                &mut temporary_buf,
+                &mut temporary_cap,
                 budget,
                 &mut work,
                 true,
@@ -1662,7 +1671,7 @@ impl Profile {
                 Some(&mut collector),
             )?;
             let owned_candidate =
-                take_candidate_owned(candidate, &mut output_buf, borrowed_source)?;
+                take_candidate_owned(candidate, &mut output_buf, borrowed_source, &mut work)?;
             let materialized = ProfileResult {
                 verdict: result.verdict,
                 refusal_source: result.refusal_source,
@@ -1728,16 +1737,23 @@ impl Profile {
         input: ProfileInput<'a>,
         output: &mut String,
         budget: Budget,
-        work: &mut Work,
+        work: &mut Work<'_>,
         count_passing_output: bool,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
-        self.run_inner(
+        let mut output_cap = output.capacity();
+        let mut temporary = String::new();
+        let mut temporary_cap = 0usize;
+        let input_limit = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
+        self.run_inner_tracked(
             input,
             output,
+            &mut output_cap,
+            &mut temporary,
+            &mut temporary_cap,
             budget,
             work,
             count_passing_output,
-            budget.input_bytes,
+            input_limit,
             None,
         )
     }
@@ -1746,16 +1762,21 @@ impl Profile {
         self.preset.is_none() && !self.repairs.has(Rule::Emoji)
     }
 
-    pub(crate) fn run_inner<'a>(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_inner_tracked<'a>(
         &self,
         input: ProfileInput<'a>,
         output: &mut String,
+        output_cap: &mut usize,
+        temporary: &mut String,
+        temporary_cap: &mut usize,
         budget: Budget,
-        work: &mut Work,
+        work: &mut Work<'_>,
         count_passing_output: bool,
         input_limit: usize,
         mut provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(ProfileResult<'a>, Candidate<'a>), Error> {
+        let output_limit = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
         self.validate_context(input.context)?;
         let destination = self.preset.map(|preset| preset.destination);
         let (warning, quote) = input.mastodon_status();
@@ -1769,7 +1790,7 @@ impl Profile {
             Rule::RepeatedSpaces,
         ]);
         let mut findings = scan::Findings::new(
-            budget.findings,
+            budget.findings(),
             self.rejects
                 .union(self.repairs)
                 .intersects(whitespace_rules),
@@ -1875,11 +1896,14 @@ impl Profile {
                     draft,
                     input,
                     output,
+                    output_cap,
+                    temporary,
+                    temporary_cap,
                     &mut meter,
                     &mut findings,
                     &mut result,
                     work,
-                    budget.output_bytes,
+                    output_limit,
                     provenance.as_deref_mut(),
                 ),
                 None if work.decision.is_some() => Ok(Candidate::None),
@@ -1927,7 +1951,7 @@ impl Profile {
         result.verdict = work.decision.take().ok_or(Error::Internal)?;
         result.deciding_limit = work.exceeded;
         result.refusal_source = work.refusal_source.take();
-        result.repair_conflict_sources = std::mem::take(&mut work.repair_conflict_sources);
+        result.repair_conflict_sources = work.take_repair_conflict_sources();
         let candidate = if let Some(draft) = &mut draft {
             if !result.source_examined(SourceText::MastodonWarning)
                 && let Some(OutputContext::MastodonStatus { warning, .. }) = &mut draft.context
@@ -1941,7 +1965,7 @@ impl Profile {
                 && draft.edited_tags
                 && (result.counts.is_some() || (meter.recount_pending && !meter.needs_counts()))
             {
-                match draft.assemble(output, budget.output_bytes, work) {
+                match draft.assemble(output, output_cap, output_limit, work) {
                     Ok(candidate) => candidate,
                     Err(Error::Exhausted(_)) => {
                         draft.context = None;
@@ -1950,14 +1974,19 @@ impl Profile {
                     Err(error) => return Err(error),
                 }
             } else if matches!(result.verdict, Verdict::Refuse(_)) {
-                draft.review_output(output, budget.output_bytes)
+                draft.review_output(output, output_limit)
             } else {
                 candidate
             }
         } else {
             candidate
         };
-        if (count_passing_output || result.verdict != Verdict::Pass)
+        let needs_refusal_recount = !work.stop_on_deciding
+            || matches!(
+                result.verdict,
+                Verdict::Refuse(Refusal::Limits | Refusal::MinLimitNotMet { .. })
+            );
+        if (count_passing_output || (result.verdict != Verdict::Pass && needs_refusal_recount))
             && result.counts.is_none()
             && matches!(candidate, Candidate::Changed)
         {
@@ -1971,13 +2000,15 @@ impl Profile {
                 Err(error) => return Err(error),
             }
         }
-        result.finish_boundaries(candidate.text(output), draft.as_ref(), work)?;
+        if !work.stop_on_deciding || !result.exceeded_limits.is_empty() {
+            result.finish_boundaries(candidate.text(output), draft.as_ref(), work)?;
+        }
         if let Some(draft) = draft
             && draft
                 .status()
                 .0
                 .map_or(candidate.text(output).is_some(), |warning| {
-                    warning.len() <= budget.output_bytes
+                    warning.len() <= output_limit
                 })
         {
             match result.verdict {
@@ -2036,19 +2067,23 @@ impl Profile {
                 }
             }
         }
-        result.work_remaining = work.remaining;
+        result.work_remaining = usize::try_from(work.remaining).unwrap_or(usize::MAX);
         Ok((result, candidate))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_draft<'a>(
         &self,
         draft: &mut Draft<'a>,
         input: ProfileInput<'a>,
         output: &mut String,
+        output_cap: &mut usize,
+        temporary: &mut String,
+        temporary_cap: &mut usize,
         meter: &mut Meter,
         findings: &mut scan::Findings,
         result: &mut ProfileResult<'a>,
-        work: &mut Work,
+        work: &mut Work<'_>,
         limit: usize,
         mut provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<Candidate<'a>, Error> {
@@ -2078,13 +2113,19 @@ impl Profile {
         }
 
         let mut scratch = String::new();
-        // After a decision, continue field checks to collect findings and repairs.
+        let mut scratch_cap = 0usize;
+        // After a decision, continue field checks to collect findings and repairs unless
+        // `stop_on_deciding` short-circuits mandatory admission immediately.
         while let Some(field) = draft.fields.next(work)? {
             self.evaluate_field(
                 field,
                 draft,
                 output,
+                output_cap,
+                temporary,
+                temporary_cap,
                 &mut scratch,
+                &mut scratch_cap,
                 meter,
                 findings,
                 result,
@@ -2092,6 +2133,9 @@ impl Profile {
                 limit,
                 provenance.as_deref_mut(),
             )?;
+            if work.stop_on_deciding && work.decision.is_some() {
+                break;
+            }
         }
         if let Fields::Tags(tags) = &draft.fields {
             result.tag_list_examined = result.examined_tags == tags.index();
@@ -2101,22 +2145,27 @@ impl Profile {
             draft.check_destination(self.edition, output, meter, result, work)?;
         }
         if work.decision.is_none() {
-            draft.assemble(output, limit, work)
+            draft.assemble(output, output_cap, limit, work)
         } else {
             Ok(Candidate::None)
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_field<'a>(
         &self,
         field: Field<'a>,
         draft: &mut Draft<'a>,
         output: &mut String,
+        output_cap: &mut usize,
+        temporary: &mut String,
+        temporary_cap: &mut usize,
         scratch: &mut String,
+        scratch_cap: &mut usize,
         meter: &mut Meter,
         findings: &mut scan::Findings,
         result: &mut ProfileResult<'a>,
-        work: &mut Work,
+        work: &mut Work<'_>,
         limit: usize,
         provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(), Error> {
@@ -2125,15 +2174,18 @@ impl Profile {
             Field::Warning(warning) => (SourceText::MastodonWarning, *warning),
             Field::Tag(tag) => (SourceText::YouTubeTag(tag.index), tag.original),
         };
-        let buffer = if matches!(field, Field::Body(_)) {
-            &mut *output
+        let (buffer, buffer_cap) = if matches!(field, Field::Body(_)) {
+            (&mut *output, &mut *output_cap)
         } else {
-            &mut *scratch
+            (&mut *scratch, &mut *scratch_cap)
         };
         let (candidate, maps, checked) = self.prepare_text(
             source,
             text,
             buffer,
+            buffer_cap,
+            temporary,
+            temporary_cap,
             findings,
             result,
             work,
@@ -2162,6 +2214,7 @@ impl Profile {
                 if work.decision.is_none() {
                     if matches!(candidate, Candidate::Changed) {
                         tag.repaired = Some(std::mem::take(buffer));
+                        *buffer_cap = 0;
                         draft.edited_tags = true;
                     }
                     draft.tag_bytes = draft
@@ -2225,14 +2278,18 @@ impl Profile {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_text<'a>(
         &self,
         source: SourceText,
         original: &'a str,
         output: &mut String,
+        output_cap: &mut usize,
+        temporary: &mut String,
+        temporary_cap: &mut usize,
         findings: &mut scan::Findings,
         result: &mut ProfileResult<'_>,
-        work: &mut Work,
+        work: &mut Work<'_>,
         limit: usize,
         provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(Candidate<'a>, RepairMaps, bool), Error> {
@@ -2240,6 +2297,9 @@ impl Profile {
         let checked = self.repair_text(
             original,
             output,
+            output_cap,
+            temporary,
+            temporary_cap,
             findings,
             &mut result.repairs,
             work,
@@ -2250,18 +2310,22 @@ impl Profile {
         checked
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn repair_text<'a>(
         &self,
         original: &'a str,
         output: &mut String,
+        output_cap: &mut usize,
+        temporary: &mut String,
+        temporary_cap: &mut usize,
         findings: &mut scan::Findings,
         repairs: &mut Vec<Repair>,
-        work: &mut Work,
+        work: &mut Work<'_>,
         limit: usize,
         mut provenance: Option<&mut ProvenanceCollector>,
     ) -> Result<(Candidate<'a>, RepairMaps, bool), Error> {
         let mut maps: RepairMaps = Default::default();
-        let mut temporary = String::new();
+        temporary.clear();
         let mut candidate = original;
         for (index, rule) in REPAIR_ORDER.into_iter().enumerate() {
             if rule == Rule::NonNfc {
@@ -2285,7 +2349,14 @@ impl Profile {
                     let body = if self.repairs.has(rule) {
                         Candidate::None
                     } else {
-                        finish_repair(original, output, &maps, &mut temporary)
+                        finish_repair(
+                            original,
+                            output,
+                            output_cap,
+                            &maps,
+                            temporary,
+                            temporary_cap,
+                        )
                     };
                     return Ok((body, maps, true));
                 }
@@ -2300,6 +2371,7 @@ impl Profile {
                 rule,
                 candidate,
                 output,
+                output_cap,
                 limit,
                 work,
                 &maps,
@@ -2313,8 +2385,9 @@ impl Profile {
                 if let Some(collector) = provenance.as_deref_mut() {
                     record_pass_provenance(collector, rule, candidate, output, &changes, work)?;
                 }
-                std::mem::swap(output, &mut temporary);
-                candidate = &temporary;
+                std::mem::swap(output, temporary);
+                std::mem::swap(output_cap, temporary_cap);
+                candidate = temporary.as_str();
                 *maps.get_mut(index).ok_or(Error::Internal)? = changes;
             }
         }
@@ -2347,7 +2420,14 @@ impl Profile {
             output_pass_idx,
             work,
         )?;
-        let body = finish_repair(original, output, &maps, &mut temporary);
+        let body = finish_repair(
+            original,
+            output,
+            output_cap,
+            &maps,
+            temporary,
+            temporary_cap,
+        );
         Ok((
             body,
             maps,
@@ -2382,6 +2462,7 @@ pub enum ProvenanceOutcome<'a> {
 pub(crate) struct ProvenanceCollector {
     pub(crate) edit_map: EditMap,
     pub(crate) coalesced_replacements: Vec<Vec<String>>,
+    pub(crate) coalesced_replacements_cap: usize,
     pub(crate) ledger: Option<RepairLedger>,
 }
 
@@ -2391,7 +2472,7 @@ fn record_pass_provenance(
     pass_input: &str,
     pass_output: &str,
     changes: &[rewrite::Change],
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<(), Error> {
     let rule_id = rule
         .as_rule_id()
@@ -2401,34 +2482,45 @@ fn record_pass_provenance(
         rewrite::build_pass_provenance(rule_id, pass_input, pass_output, changes, work)?;
     if !collector
         .edit_map
-        .try_push_pass(pass)
-        .map_err(|()| Error::Internal)?
+        .try_push_pass_tracked(pass, work.mandatory_storage.as_deref_mut())
+        .map_err(|sf| work.map_storage_fail(sf))?
     {
         return Err(Error::Internal);
     }
-    push(&mut collector.coalesced_replacements, replacements)
+    work.push_tracked(
+        &mut collector.coalesced_replacements,
+        &mut collector.coalesced_replacements_cap,
+        replacements,
+    )
 }
 
 pub(crate) fn build_repair_ledger(
     collector: &ProvenanceCollector,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<RepairLedger, Error> {
-    let coalesced = collector
-        .edit_map
-        .compute_surviving_spans_with_accounting(work)
-        .map_err(|err| match err {
-            SpanComputeError::Meter(error) => error,
-            SpanComputeError::AllocationFailed => Error::Internal,
-        })?;
+    let coalesced = {
+        let (mut meter, storage) = work.split_meter_and_storage();
+        collector
+            .edit_map
+            .compute_surviving_spans_tracked(&mut meter, storage)
+            .map_err(|err| match err {
+                SpanComputeError::Meter(error) => error,
+                SpanComputeError::AllocationFailed => {
+                    work.map_storage_fail(crate::execution::StorageFail::AllocationFailed)
+                }
+                SpanComputeError::WorkingStorage => {
+                    work.map_storage_fail(crate::execution::StorageFail::WorkingStorage)
+                }
+            })?
+    };
     let total_replacements: usize = collector.coalesced_replacements.iter().map(Vec::len).sum();
     if coalesced.len() != total_replacements {
         return Err(Error::Internal);
     }
 
     let mut records = Vec::new();
-    records
-        .try_reserve(coalesced.len())
-        .map_err(|_| Error::Internal)?;
+    let mut records_cap = 0usize;
+    work.reserve_tracked_vec(&mut records, &mut records_cap, coalesced.len(), false)?;
 
     let mut repl_iter = collector.coalesced_replacements.iter().flatten();
     for rec in coalesced {
@@ -2437,8 +2529,8 @@ pub(crate) fn build_repair_ledger(
         let start = usize::try_from(rec.pass_input().start).map_err(|_| Error::Internal)?;
         let end = usize::try_from(rec.pass_input().end).map_err(|_| Error::Internal)?;
         let mut owned = String::new();
-        owned.try_reserve(repl.len()).map_err(|_| Error::Internal)?;
-        owned.push_str(repl);
+        let mut owned_cap = 0usize;
+        work.push_str_tracked(&mut owned, &mut owned_cap, repl)?;
         let record = RepairRecord::new(
             rec.rule(),
             start..end,
@@ -2457,6 +2549,7 @@ pub(crate) fn take_candidate_owned<'a>(
     candidate: Candidate<'_>,
     buffer: &mut String,
     borrowed_source: Option<&'a str>,
+    work: &mut Work<'_>,
 ) -> Result<Option<Cow<'a, str>>, Error> {
     Ok(match candidate {
         Candidate::None => None,
@@ -2464,8 +2557,8 @@ pub(crate) fn take_candidate_owned<'a>(
             Some(src) => Some(Cow::Borrowed(src)),
             None => {
                 let mut owned = String::new();
-                owned.try_reserve(text.len()).map_err(|_| Error::Internal)?;
-                owned.push_str(text);
+                let mut owned_cap = 0usize;
+                work.push_str_tracked(&mut owned, &mut owned_cap, text)?;
                 Some(Cow::Owned(owned))
             }
         },
@@ -2476,13 +2569,16 @@ pub(crate) fn take_candidate_owned<'a>(
 fn finish_repair<'a>(
     original: &'a str,
     output: &mut String,
+    output_cap: &mut usize,
     maps: &RepairMaps,
     temporary: &mut String,
+    temporary_cap: &mut usize,
 ) -> Candidate<'a> {
     if maps.iter().all(Vec::is_empty) {
         Candidate::Unchanged(original)
     } else {
         std::mem::swap(output, temporary);
+        std::mem::swap(output_cap, temporary_cap);
         Candidate::Changed
     }
 }
@@ -2499,55 +2595,70 @@ fn check_candidate(
     observe: bool,
     stage: DecidingStage,
     pass_index: usize,
-    work: &mut Work,
+    work: &mut Work<'_>,
 ) -> Result<bool, Error> {
-    // Each matcher can continue collecting findings once its first match decides.
+    // Each matcher can continue collecting findings once its first match decides, unless
+    // `work.stop_on_deciding` requests immediate short-circuit once deciding evidence is saved.
     let mut matched = false;
     for rule in selected.iter() {
+        if work.stop_on_deciding && work.decision.is_some() {
+            return Ok(true);
+        }
         let mut deciding = false;
-        let emit =
-            |span: Option<Range<usize>>, kind: Kind, selected: Option<Rule>, work: &mut Work| {
-                let text = findings.text;
-                let conflict = repairs.has(rule);
-                if selected.is_some() && !matched {
-                    deciding = work.refuse(if conflict {
-                        Refusal::RepairConflict {
-                            rule,
-                            cause: RepairConflictCause::StillMatches,
-                            text,
-                        }
+        let emit = |span: Option<Range<usize>>,
+                    kind: Kind,
+                    selected: Option<Rule>,
+                    work: &mut Work<'_>| {
+            let text = findings.text;
+            let conflict = repairs.has(rule);
+            if selected.is_some() && !matched {
+                deciding = work.refuse(if conflict {
+                    Refusal::RepairConflict {
+                        rule,
+                        cause: RepairConflictCause::StillMatches,
+                        text,
+                    }
+                } else {
+                    Refusal::Rule { rule, text, kind }
+                });
+                if deciding {
+                    work.deciding_stage = Some(stage);
+                    work.deciding_pass_index = Some(pass_index);
+                }
+            }
+            matched |= selected.is_some();
+            if let Some(span) = span.filter(|_| observe || selected.is_some()) {
+                let source = rewrite::original_span(span.clone(), maps, work)?;
+                let recorded_deciding = deciding;
+                if deciding {
+                    deciding = false;
+                    work.deciding_pass_span = Some(span);
+                    if conflict {
+                        work.push_repair_conflict_source(source.clone())?;
                     } else {
-                        Refusal::Rule { rule, text, kind }
-                    });
-                    if deciding {
-                        work.deciding_stage = Some(stage);
-                        work.deciding_pass_index = Some(pass_index);
+                        work.refusal_source = Some(source.clone());
                     }
                 }
-                matched |= selected.is_some();
-                if let Some(span) = span.filter(|_| observe || selected.is_some()) {
-                    let source = rewrite::original_span(span.clone(), maps, work)?;
-                    if deciding {
-                        deciding = false;
-                        work.deciding_pass_span = Some(span);
-                        if conflict {
-                            push(&mut work.repair_conflict_sources, source.clone())?;
-                        } else {
-                            work.refusal_source = Some(source.clone());
-                        }
-                    }
-                    findings.add(source, kind, selected, work)?;
+                findings.add(source, kind, selected, work)?;
+                if work.stop_on_deciding && recorded_deciding {
+                    return Err(Error::Decided);
                 }
-                Ok(())
-            };
-        if rule == Rule::Repertoire {
+            }
+            Ok(())
+        };
+        let res = if rule == Rule::Repertoire {
             let mut emit = emit;
             let packs = packs.ok_or(Error::Internal)?;
             repertoire::matches(edition, packs, candidate, work, |span, kind, work| {
                 emit(span, kind, Some(rule), work)
-            })?;
+            })
         } else {
-            scan::rules_for_edition(edition, candidate, true, Some(rule.into()), work, emit)?;
+            scan::rules_for_edition(edition, candidate, true, Some(rule.into()), work, emit)
+        };
+        match res {
+            Ok(()) => {}
+            Err(Error::Decided) if work.stop_on_deciding => return Ok(true),
+            Err(error) => return Err(error),
         }
     }
     Ok(matched)
@@ -2559,28 +2670,36 @@ fn apply_repair(
     rule: Rule,
     candidate: &str,
     buffer: &mut String,
+    buffer_cap: &mut usize,
     limit: usize,
-    work: &mut Work,
+    work: &mut Work<'_>,
     maps: &[Vec<rewrite::Change>],
     repairs: &mut Vec<Repair>,
     text: SourceText,
 ) -> Result<Option<Vec<rewrite::Change>>, Error> {
     let deciding = work.decision.is_none();
-    let changes =
-        match rewrite::apply_for_edition(edition, rule, candidate, buffer, limit, text, work) {
-            Err(rewrite::Failure::Conflict(sources)) => {
-                if deciding {
-                    work.repair_conflict_sources = rewrite::original_sources(sources, maps, work)?;
-                }
-                return Ok(None);
+    let changes = match rewrite::apply_for_edition(
+        edition, rule, candidate, buffer, buffer_cap, limit, text, work,
+    ) {
+        Err(rewrite::Failure::Conflict(mut sources)) => {
+            if deciding {
+                let (vec, cap) = rewrite::original_sources(sources, maps, work)?;
+                work.repair_conflict_sources = vec;
+                work.repair_conflict_sources_cap = cap;
+            } else {
+                sources.release(work);
             }
-            Err(rewrite::Failure::Error(error)) => return Err(error),
-            Ok(changes) => changes,
-        };
-    let mut iter = changes.iter();
-    while let Some(change) = work.next_entry(&mut iter)? {
-        let source = rewrite::original_span(change.edited.clone(), maps, work)?;
-        push(repairs, Repair { rule, text, source })?;
+            return Ok(None);
+        }
+        Err(rewrite::Failure::Error(error)) => return Err(error),
+        Ok(changes) => changes,
+    };
+    if !work.stop_on_deciding {
+        let mut iter = changes.iter();
+        while let Some(change) = work.next_entry(&mut iter)? {
+            let source = rewrite::original_span(change.edited.clone(), maps, work)?;
+            work.push_repair(repairs, Repair { rule, text, source })?;
+        }
     }
     Ok(Some(changes))
 }
@@ -2625,7 +2744,7 @@ impl<'a> Warning<'a> {
 }
 
 impl<'a> Fields<'a> {
-    fn next(&mut self, work: &mut Work) -> Result<Option<Field<'a>>, Error> {
+    fn next(&mut self, work: &mut Work<'_>) -> Result<Option<Field<'a>>, Error> {
         match self {
             Self::Text { body, warning } => Ok(body
                 .take()
@@ -2711,7 +2830,7 @@ impl<'a> Draft<'a> {
         output: &str,
         meter: &mut Meter,
         result: &mut ProfileResult<'_>,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) -> Result<(), Error> {
         match self.destination {
             Some(Destination::Bluesky) => {
@@ -2764,8 +2883,9 @@ impl<'a> Draft<'a> {
     fn assemble(
         &mut self,
         output: &mut String,
+        output_cap: &mut usize,
         limit: usize,
-        work: &mut Work,
+        work: &mut Work<'_>,
     ) -> Result<Candidate<'a>, Error> {
         let bytes = self.body.text(output).map_or(self.tag_bytes, |body| {
             body.len()
@@ -2778,10 +2898,10 @@ impl<'a> Draft<'a> {
             let mut tags = self.tags.iter();
             while let Some(tag) = work.next_entry(&mut tags)? {
                 let start = output.len();
-                append(output, tag.text(), work, limit)?;
+                append_tracked(output, output_cap, tag.text(), work, limit)?;
                 work.charge(1)?;
                 push(&mut ranges, start..output.len())?;
-                append(output, tag.separator(), work, limit)?;
+                append_tracked(output, output_cap, tag.separator(), work, limit)?;
             }
             self.context = Some(OutputContext::YouTubeTagRanges(Cow::Owned(ranges)));
             Ok(Candidate::Changed)
@@ -2909,7 +3029,7 @@ impl Meter {
         self.boundaries = grapheme::Boundaries::for_edition(self.edition);
     }
 
-    pub(super) fn run(&mut self, text: &str, work: &mut Work) -> Result<(), Error> {
+    pub(super) fn run(&mut self, text: &str, work: &mut Work<'_>) -> Result<(), Error> {
         self.run_checked(text, text.len(), work, false)
     }
 
@@ -2949,7 +3069,7 @@ impl Meter {
             .and_then(|max| usize::try_from(max).ok())
     }
 
-    fn decide_byte_limit(&self, work: &mut Work, bytes: usize) {
+    fn decide_byte_limit(&self, work: &mut Work<'_>, bytes: usize) {
         if let Some(max) = self.byte_limit(bytes) {
             if work.decision.is_none() {
                 work.partial_limit_actual = Some(bytes);
@@ -2962,7 +3082,7 @@ impl Meter {
         &mut self,
         text: &str,
         total_bytes: usize,
-        work: &mut Work,
+        work: &mut Work<'_>,
         decide: bool,
     ) -> Result<(), Error> {
         let base = self.counts.bytes;
@@ -2976,7 +3096,7 @@ impl Meter {
         Ok(())
     }
 
-    fn decide_max_limits(&self, work: &mut Work, total_bytes: usize, finished: bool) {
+    fn decide_max_limits(&self, work: &mut Work<'_>, total_bytes: usize, finished: bool) {
         let remaining_bytes = total_bytes.saturating_sub(self.counts.bytes);
         for (unit, max) in Unit::ALL.into_iter().zip(self.max_limits) {
             let Some(max) = max else {
@@ -3008,7 +3128,7 @@ impl Meter {
         }
     }
 
-    fn decide_min_limits(&self, work: &mut Work, total_bytes: usize) {
+    fn decide_min_limits(&self, work: &mut Work<'_>, total_bytes: usize) {
         for (unit, min) in Unit::ALL.into_iter().zip(self.min_limits) {
             let Some(min) = min else {
                 continue;
@@ -3025,7 +3145,7 @@ impl Meter {
         }
     }
 
-    fn decide_limit(&self, work: &mut Work, total_bytes: usize) {
+    fn decide_limit(&self, work: &mut Work<'_>, total_bytes: usize) {
         self.decide_max_limits(work, total_bytes, true);
         if work.decision.is_none() {
             self.decide_min_limits(work, total_bytes);
@@ -3070,12 +3190,11 @@ mod tests {
     use super::*;
     use unicode_normalization::UnicodeNormalization;
 
-    const FULL: Budget = Budget {
-        input_bytes: 4096,
-        work: 262_144,
-        findings: 100,
-        output_bytes: 4096,
-    };
+    const FULL: Budget = Budget::new()
+        .with_input_bytes(4096)
+        .with_work(262_144)
+        .with_findings(100)
+        .with_output_bytes(4096);
 
     fn matches(rule: Rule, text: &str) -> Vec<(Range<usize>, Kind)> {
         let mut matches = Vec::new();
@@ -3083,7 +3202,7 @@ mod tests {
             text,
             true,
             Some(rule.into()),
-            &mut Work::new(usize::MAX),
+            &mut Work::new(u64::MAX),
             |span, kind, selected, _| {
                 if let Some(span) = span.filter(|_| selected == Some(rule)) {
                     matches.push((span, kind));
@@ -3098,15 +3217,10 @@ mod tests {
     fn clusters(text: &str) -> Vec<Range<usize>> {
         let mut ranges = Vec::new();
         Edition::U18_0_2026
-            .grapheme_clusters(
-                text,
-                true,
-                &mut Work::new(usize::MAX),
-                |start, cluster, _| {
-                    ranges.push(start..start + cluster.len());
-                    Ok::<_, Error>(())
-                },
-            )
+            .grapheme_clusters(text, true, &mut Work::new(u64::MAX), |start, cluster, _| {
+                ranges.push(start..start + cluster.len());
+                Ok::<_, Error>(())
+            })
             .unwrap();
         ranges
     }
@@ -3400,21 +3514,24 @@ mod tests {
 
             let without = builder.clone().build().unwrap();
             let with = builder.repair(Rule::NonNfc).build().unwrap();
-            let budget = Budget {
-                input_bytes: if next(3) == 0 {
-                    next(input.len() + 1)
+            let budget = Budget::new()
+                .with_input_bytes(if next(3) == 0 {
+                    next(input.len() + 1) as u64
                 } else {
-                    FULL.input_bytes
-                },
-                work: if next(3) == 0 { FULL.work } else { next(192) },
-                findings: next(6),
-                output_bytes: if next(3) == 0 {
-                    FULL.output_bytes
+                    FULL.input_bytes()
+                })
+                .with_work(if next(3) == 0 {
+                    FULL.work()
                 } else {
-                    next(input.len() + 1)
-                },
-            };
-            let mut baseline_work = Work::new(budget.work);
+                    next(192) as u64
+                })
+                .with_findings(next(6))
+                .with_output_bytes(if next(3) == 0 {
+                    FULL.output_bytes()
+                } else {
+                    next(input.len() + 1) as u64
+                });
+            let mut baseline_work = Work::new(budget.work());
             let mut plain_output = String::new();
             let (plain, plain_candidate) = without
                 .run(
@@ -3439,23 +3556,20 @@ mod tests {
                 _ => true,
             };
             if reaches_nfc {
-                let mut work = Work::new(FULL.work);
+                let mut work = Work::new(FULL.work());
                 Edition::U18_0_2026
                     .normalization_changes(pre_nfc.as_deref().unwrap(), true, &mut work, |_, _| {
                         panic!("the generated input is already NFC")
                     })
                     .unwrap();
-                let nfc_cost = FULL.work - work.remaining;
-                let minimum = budget.work - baseline_work.remaining;
+                let nfc_cost = FULL.work() - work.remaining;
+                let minimum = budget.work() - baseline_work.remaining;
                 let exact_work = minimum + nfc_cost;
                 if verdict != plain.verdict && verdict == Verdict::Incomplete(Resource::Work) {
-                    assert!(budget.work < exact_work, "{input:?}, {budget:?}");
+                    assert!(budget.work() < exact_work, "{input:?}, {budget:?}");
                     verdict = plain.verdict.clone();
                 }
-                let retry = Budget {
-                    work: exact_work,
-                    ..budget
-                };
+                let retry = budget.with_work(exact_work);
                 assert_eq!(
                     with.apply(input.as_str(), retry).unwrap().verdict,
                     plain.verdict,
@@ -3476,7 +3590,7 @@ mod tests {
             .into_iter()
             .flatten()
             {
-                assert!(output.len() <= budget.output_bytes);
+                assert!(u64::try_from(output.len()).unwrap() <= budget.output_bytes());
             }
         }
     }
@@ -3521,26 +3635,25 @@ mod tests {
         );
     }
 
-    fn assert_repair_exhausts_work(reject: Rule, repair: Rule, input: &str, limit: usize) {
+    fn assert_repair_exhausts_work(reject: Rule, repair: Rule, input: &str, limit: u64) {
         let profile = Profile::builder()
             .reject(reject)
             .repair(repair)
             .build()
             .unwrap();
-        let budget = Budget {
-            input_bytes: input.len(),
-            work: limit,
-            findings: 0,
-            output_bytes: input.len(),
-        };
-        let mut work = Work::new(budget.work);
+        let budget = Budget::new()
+            .with_input_bytes(input.len() as u64)
+            .with_work(limit)
+            .with_findings(0)
+            .with_output_bytes(input.len() as u64);
+        let mut work = Work::new(budget.work());
         let (result, candidate) = profile
             .run(input.into(), &mut String::new(), budget, &mut work, true)
             .unwrap();
         assert_eq!(result.verdict, Verdict::Incomplete(Resource::Work));
         assert_eq!(result.scan.completeness, crate::Completeness::Complete);
         assert!(matches!(candidate, Candidate::None));
-        assert_eq!(budget.work.checked_sub(work.remaining), Some(limit));
+        assert_eq!(budget.work().checked_sub(work.remaining), Some(limit));
     }
 
     #[test]
