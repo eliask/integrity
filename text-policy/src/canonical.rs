@@ -568,18 +568,65 @@ impl JcsObject {
     }
 }
 
+/// Validated integer representable in schema-1 canonical JSON (`0..=MAX_POLICY_INT`).
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct JcsInt(u64);
+
+impl JcsInt {
+    /// Construct a validated schema-1 integer when `value <= MAX_POLICY_INT`.
+    pub const fn new(value: u64) -> Option<Self> {
+        if value <= MAX_POLICY_INT {
+            Some(Self(value))
+        } else {
+            None
+        }
+    }
+
+    /// Return the underlying integer value (`<= MAX_POLICY_INT`).
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
+impl TryFrom<u64> for JcsInt {
+    type Error = PolicyDocumentError;
+
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        Self::new(value).ok_or(PolicyDocumentError::IntegerOutOfRange)
+    }
+}
+
+impl From<JcsInt> for u64 {
+    fn from(value: JcsInt) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for JcsInt {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}", self.0)
+    }
+}
+
 /// Restricted JSON AST supporting schema-1 canonical types (integers in `0..=MAX_POLICY_INT`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum JcsValue {
     Null,
     Bool(bool),
-    Integer(u64),
+    Integer(JcsInt),
     String(String),
     Array(Vec<JcsValue>),
     Object(JcsObject),
 }
 
 impl JcsValue {
+    /// Construct a validated [`JcsValue::Integer`] when `value <= MAX_POLICY_INT`.
+    pub const fn integer(value: u64) -> Result<Self, PolicyDocumentError> {
+        match JcsInt::new(value) {
+            Some(int) => Ok(Self::Integer(int)),
+            None => Err(PolicyDocumentError::IntegerOutOfRange),
+        }
+    }
     /// Parse strict UTF-8 JSON bytes using default [`ParseLimits`].
     pub fn parse(bytes: &[u8]) -> Result<Self, PolicyDocumentError> {
         Self::parse_with_limits(bytes, ParseLimits::default())
@@ -660,7 +707,7 @@ impl JcsValue {
 
     pub const fn as_u64(&self) -> Option<u64> {
         match self {
-            Self::Integer(n) => Some(*n),
+            Self::Integer(n) => Some(n.value()),
             _ => None,
         }
     }
@@ -812,7 +859,7 @@ impl JsonParser<'_> {
         Err(PolicyDocumentError::InvalidInteger)
     }
 
-    fn parse_integer(&mut self) -> Result<u64, PolicyDocumentError> {
+    fn parse_integer(&mut self) -> Result<JcsInt, PolicyDocumentError> {
         let Some(first) = self.peek() else {
             return Err(PolicyDocumentError::InvalidJson);
         };
@@ -824,7 +871,7 @@ impl JsonParser<'_> {
             if self.consume_frac_and_exp()? {
                 return Err(PolicyDocumentError::InvalidInteger);
             }
-            return Ok(0);
+            return JcsInt::try_from(0);
         }
 
         let mut value = 0u64;
@@ -851,7 +898,7 @@ impl JsonParser<'_> {
         if out_of_range {
             return Err(PolicyDocumentError::IntegerOutOfRange);
         }
-        Ok(value)
+        JcsInt::try_from(value)
     }
 
     fn parse_hex4(&mut self) -> Result<u16, PolicyDocumentError> {
@@ -1204,7 +1251,7 @@ impl PolicySpec {
 
         match root.get("schema") {
             None => return Err(PolicyDocumentError::MissingMember),
-            Some(JcsValue::Integer(1)) => {}
+            Some(JcsValue::Integer(n)) if n.value() == 1 => {}
             Some(JcsValue::Integer(_)) => return Err(PolicyDocumentError::UnsupportedSchema),
             Some(_) => return Err(PolicyDocumentError::WrongType),
         }
@@ -1353,14 +1400,16 @@ impl PolicySpec {
                 ResolvedPolicy::field(edition, field_id, repertoire, self.limits, self.ingress)
                     .map_err(|err| match err {
                         BuildError::ConflictingLimits(_) => PolicyDocumentError::ConflictingLimits,
+                        BuildError::LimitOutOfRange(_) => PolicyDocumentError::IntegerOutOfRange,
                         BuildError::IncompatiblePolicy => PolicyDocumentError::IncompatiblePolicy,
                         _ => PolicyDocumentError::InvalidValue,
                     })
             }
             Some(rule_specs) => {
-                self.limits
-                    .validate()
-                    .map_err(|_| PolicyDocumentError::ConflictingLimits)?;
+                self.limits.validate().map_err(|err| match err {
+                    BuildError::LimitOutOfRange(_) => PolicyDocumentError::IntegerOutOfRange,
+                    _ => PolicyDocumentError::ConflictingLimits,
+                })?;
 
                 let mut resolved_rules = Vec::with_capacity(rule_specs.len());
                 for entry in rule_specs {
@@ -1606,18 +1655,19 @@ fn parse_limits(value: &JcsValue) -> Result<Limits, PolicyDocumentError> {
         }
         let min = match unit_obj.get("min") {
             None => None,
-            Some(JcsValue::Integer(n)) => Some(*n),
+            Some(JcsValue::Integer(n)) => Some(n.value()),
             Some(_) => return Err(PolicyDocumentError::WrongType),
         };
         let max = match unit_obj.get("max") {
             None => None,
-            Some(JcsValue::Integer(n)) => Some(*n),
+            Some(JcsValue::Integer(n)) => Some(n.value()),
             Some(_) => return Err(PolicyDocumentError::WrongType),
         };
         let bounds = LimitBounds { min, max };
-        if !bounds.is_valid() {
-            return Err(PolicyDocumentError::ConflictingLimits);
-        }
+        bounds.validate(unit).map_err(|err| match err {
+            BuildError::LimitOutOfRange(_) => PolicyDocumentError::IntegerOutOfRange,
+            _ => PolicyDocumentError::ConflictingLimits,
+        })?;
         *limits.get_mut(unit) = bounds;
     }
     Ok(limits)

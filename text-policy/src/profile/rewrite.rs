@@ -413,9 +413,9 @@ fn adjacent_changes<'a>(
 }
 
 // A boundary strictly inside replaced bytes has no corresponding offset.
-pub(super) fn candidate_range(
+pub(super) fn candidate_range<'a>(
     mut span: Range<usize>,
-    maps: &[Vec<Change>],
+    maps: impl IntoIterator<Item = &'a [Change]>,
     work: &mut Work,
 ) -> Result<Option<Range<usize>>, Error> {
     fn edge(offset: usize, changes: &[Change], work: &mut Work) -> Result<Option<usize>, Error> {
@@ -429,7 +429,7 @@ pub(super) fn candidate_range(
         })))
     }
 
-    for changes in maps.iter().filter(|changes| !changes.is_empty()) {
+    for changes in maps.into_iter().filter(|changes| !changes.is_empty()) {
         let (Some(start), Some(end)) = (
             edge(span.start, changes, work)?,
             edge(span.end, changes, work)?,

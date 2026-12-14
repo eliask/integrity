@@ -15,7 +15,7 @@ mod profile;
 mod scan;
 
 pub use canonical::{
-    CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, JcsObject, JcsValue,
+    CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, JcsInt, JcsObject, JcsValue,
     MAX_POLICY_INT, ParseLimits, PolicyDocumentError, PolicySpec, Sha256, canonical_policy_digest,
     canonical_policy_digest_hex, cmp_utf16, edition_manifest_digest, edition_manifest_digest_hex,
     hex_digest, sha256, sha256_hex, write_jcs_string,
@@ -550,6 +550,7 @@ struct Work {
     remaining: usize,
     decision: Option<Verdict>,
     refusal_source: Option<Range<usize>>,
+    refusal_source_is_raw: bool,
     repair_conflict_sources: Vec<Range<usize>>,
     exceeded: Option<(Length, usize)>,
     #[cfg(debug_assertions)]
@@ -570,6 +571,7 @@ impl Work {
             remaining: work,
             decision: None,
             refusal_source: None,
+            refusal_source_is_raw: false,
             repair_conflict_sources: Vec::new(),
             exceeded: None,
             #[cfg(debug_assertions)]

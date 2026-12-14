@@ -487,23 +487,43 @@ fn check_x(
 pub(super) fn adjust_facets<'a>(
     ranges: &'a [Range<usize>],
     maps: &[Vec<rewrite::Change>],
+    consumed_bom: usize,
     work: &mut Work,
 ) -> Result<Option<OutputContext<'a>>, Error> {
-    let ranges = if maps.iter().all(Vec::is_empty) {
+    let ranges = if consumed_bom == 0 && maps.iter().all(Vec::is_empty) {
         Cow::Borrowed(ranges)
     } else {
+        let bom_pass = [rewrite::Change {
+            edited: 0..consumed_bom,
+            before: 0..consumed_bom,
+            after: 0..0,
+        }];
+        let bom_slice = (consumed_bom > 0).then_some(bom_pass.as_slice());
         let mut adjusted = Vec::new();
         let mut entries = ranges.iter();
         while let Some(range) = work.next_entry(&mut entries)? {
-            let reason = match rewrite::candidate_range(range.clone(), maps, work)? {
-                Some(mapped) if !mapped.is_empty() => {
-                    push(&mut adjusted, mapped)?;
-                    continue;
+            let reason = if consumed_bom > 0 && range.start < consumed_bom {
+                if range.end <= consumed_bom {
+                    "an ingress signature removal removed the Bluesky facet text"
+                } else {
+                    "an ingress signature removal crosses a Bluesky facet boundary"
                 }
-                Some(_) => "a repair removed the Bluesky facet text",
-                None => "a repair crosses a Bluesky facet boundary",
+            } else {
+                match rewrite::candidate_range(
+                    range.clone(),
+                    bom_slice.into_iter().chain(maps.iter().map(Vec::as_slice)),
+                    work,
+                )? {
+                    Some(mapped) if !mapped.is_empty() => {
+                        push(&mut adjusted, mapped)?;
+                        continue;
+                    }
+                    Some(_) => "a repair removed the Bluesky facet text",
+                    None => "a repair crosses a Bluesky facet boundary",
+                }
             };
             refused(reason, range.clone()).decide(&[], work)?;
+            work.refusal_source_is_raw = consumed_bom > 0;
             return Ok(None);
         }
         Cow::Owned(adjusted)
@@ -1059,7 +1079,7 @@ pub(super) fn validate_tags(
 
 pub(super) struct Tags<'a> {
     text: &'a str,
-    ranges: Option<std::slice::Iter<'a, Range<usize>>>,
+    ranges: Option<Cow<'a, [Range<usize>]>>,
     offset: usize,
     index: usize,
 }
@@ -1068,10 +1088,14 @@ impl<'a> Tags<'a> {
     pub(super) fn new(text: &'a str, ranges: Option<&'a [Range<usize>]>) -> Self {
         Self {
             text,
-            ranges: ranges.map(<[_]>::iter),
+            ranges: ranges.map(Cow::Borrowed),
             offset: 0,
             index: 0,
         }
+    }
+
+    pub(super) fn set_ranges(&mut self, ranges: Vec<Range<usize>>) {
+        self.ranges = Some(Cow::Owned(ranges));
     }
 
     pub(super) fn index(&self) -> usize {
@@ -1079,10 +1103,11 @@ impl<'a> Tags<'a> {
     }
 
     pub(super) fn next(&mut self, work: &mut Work) -> Result<Option<Tag<'a>>, Error> {
-        let (text, end) = if let Some(ranges) = &mut self.ranges {
-            let Some(range) = work.next_entry(ranges)? else {
+        let (text, end) = if let Some(ranges) = &self.ranges {
+            let Some(range) = ranges.get(self.index) else {
                 return Ok(None);
             };
+            work.read(1)?;
             (
                 self.text.get(range.clone()).ok_or(Error::Internal)?,
                 range.end,

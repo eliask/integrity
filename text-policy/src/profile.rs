@@ -876,6 +876,7 @@ pub enum BuildError {
     NoRepair(Rule),
     DuplicateLimit(Unit),
     ConflictingLimits(Unit),
+    LimitOutOfRange(Unit),
     EmptyPacks,
     ConflictingRepertoire,
     MissingRepertoire,
@@ -902,6 +903,12 @@ impl fmt::Display for BuildError {
             Self::ConflictingLimits(unit) => {
                 write!(out, "{} minimum limit exceeds maximum", unit.id())
             }
+            Self::LimitOutOfRange(unit) => write!(
+                out,
+                "{} limit exceeds schema maximum {}",
+                unit.id(),
+                crate::MAX_POLICY_INT
+            ),
             Self::EmptyPacks => out.write_str("select at least one repertoire pack"),
             Self::ConflictingRepertoire => out.write_str("conflicting repertoire selection"),
             Self::MissingRepertoire => out.write_str("missing repertoire selection"),
@@ -1121,6 +1128,7 @@ impl ProfileBuilder {
             bounds.min = self.min_limits[unit as usize].or(self.default_min_limits[unit as usize]);
             bounds.max = self.limits[unit as usize].or(self.default_limits[unit as usize]);
         }
+        limits.validate()?;
         for &(unit, max) in preset.map_or(&[][..], |preset| preset.limits) {
             let max_u64 = u64::try_from(max).unwrap_or(u64::MAX);
             let limit = &mut limits.get_mut(unit).max;
@@ -1681,7 +1689,24 @@ impl Profile {
             deciding_limit: None,
             consumed_signature: consumed_signature.clone(),
         };
-        let mut draft = original.map(|text| Draft::new(destination, text, input, warning, quote));
+        let consumed_bom = consumed_signature.as_ref().map_or(0, |sig| sig.end);
+        let raw_original = original
+            .map(|text| {
+                if consumed_bom > 0 {
+                    input
+                        .text
+                        .get(..consumed_bom + text.len())
+                        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                        .ok_or(Error::Internal)
+                } else {
+                    Ok(text)
+                }
+            })
+            .transpose()?;
+        let mut draft = original.and_then(|text| {
+            raw_original
+                .map(|raw| Draft::new(destination, text, raw, consumed_bom, input, warning, quote))
+        });
         let evaluated = match result.scan.completeness {
             Completeness::Incomplete(limit) => Err(Error::Exhausted(limit)),
             Completeness::Complete => match &mut draft {
@@ -1812,7 +1837,10 @@ impl Profile {
                 ),
                 _ => false,
             };
-            if refusal_is_input && let Some(span) = &mut result.refusal_source {
+            if refusal_is_input
+                && !work.refusal_source_is_raw
+                && let Some(span) = &mut result.refusal_source
+            {
                 span.start += shift;
                 span.end += shift;
             }
@@ -1845,9 +1873,25 @@ impl Profile {
         limit: usize,
     ) -> Result<Candidate<'a>, Error> {
         if let Some(ranges) = input.tag_ranges() {
-            destinations::validate_tags(draft.original, ranges, work)?;
+            destinations::validate_tags(draft.raw_original, ranges, work)?;
+            if draft.consumed_bom > 0 {
+                let mut projected = Vec::new();
+                for range in ranges {
+                    push(
+                        &mut projected,
+                        range.start.saturating_sub(draft.consumed_bom)
+                            ..range.end.saturating_sub(draft.consumed_bom),
+                    )?;
+                }
+                draft.context = Some(OutputContext::YouTubeTagRanges(Cow::Owned(
+                    projected.clone(),
+                )));
+                if let Fields::Tags(tags) = &mut draft.fields {
+                    tags.set_ranges(projected);
+                }
+            }
         } else if let Some(Context::BlueskyFacets(ranges)) = input.context {
-            destinations::validate_facets(draft.original, ranges, work)?;
+            destinations::validate_facets(draft.raw_original, ranges, work)?;
             if work.decision.is_some() {
                 return Ok(Candidate::None);
             }
@@ -2248,6 +2292,8 @@ impl<'a> Fields<'a> {
 struct Draft<'a> {
     destination: Option<Destination>,
     original: &'a str,
+    raw_original: &'a str,
+    consumed_bom: usize,
     fields: Fields<'a>,
     context: Option<OutputContext<'a>>,
     facets: &'a [Range<usize>],
@@ -2264,6 +2310,8 @@ impl<'a> Draft<'a> {
     fn new(
         destination: Option<Destination>,
         original: &'a str,
+        raw_original: &'a str,
+        consumed_bom: usize,
         input: ProfileInput<'a>,
         warning: Option<&'a str>,
         quote: bool,
@@ -2284,6 +2332,8 @@ impl<'a> Draft<'a> {
         Self {
             destination,
             original,
+            raw_original,
+            consumed_bom,
             fields: match destination {
                 Some(Destination::YouTubeTags) => {
                     Fields::Tags(destinations::Tags::new(original, ranges))
@@ -2317,7 +2367,8 @@ impl<'a> Draft<'a> {
     ) -> Result<(), Error> {
         match self.destination {
             Some(Destination::Bluesky) => {
-                self.context = destinations::adjust_facets(self.facets, &self.maps, work)?;
+                self.context =
+                    destinations::adjust_facets(self.facets, &self.maps, self.consumed_bom, work)?;
             }
             Some(Destination::Mastodon) => {
                 let body = self.body.text(output).ok_or(Error::Internal)?;

@@ -251,10 +251,39 @@ impl LimitBounds {
     }
 
     pub const fn is_valid(&self) -> bool {
+        if let Some(min) = self.min
+            && min > canonical::MAX_POLICY_INT
+        {
+            return false;
+        }
+        if let Some(max) = self.max
+            && max > canonical::MAX_POLICY_INT
+        {
+            return false;
+        }
         match (self.min, self.max) {
             (Some(min), Some(max)) => min <= max,
             _ => true,
         }
+    }
+
+    pub(crate) const fn validate(&self, unit: Unit) -> Result<(), BuildError> {
+        if let Some(min) = self.min
+            && min > canonical::MAX_POLICY_INT
+        {
+            return Err(BuildError::LimitOutOfRange(unit));
+        }
+        if let Some(max) = self.max
+            && max > canonical::MAX_POLICY_INT
+        {
+            return Err(BuildError::LimitOutOfRange(unit));
+        }
+        if let (Some(min), Some(max)) = (self.min, self.max)
+            && min > max
+        {
+            return Err(BuildError::ConflictingLimits(unit));
+        }
+        Ok(())
     }
 }
 
@@ -304,9 +333,7 @@ impl Limits {
 
     pub(crate) fn validate(&self) -> Result<(), BuildError> {
         for unit in Unit::ALL {
-            if !self.get(unit).is_valid() {
-                return Err(BuildError::ConflictingLimits(unit));
-            }
+            self.get(unit).validate(unit)?;
         }
         Ok(())
     }
@@ -822,9 +849,7 @@ impl PolicyBuilder {
             let min = (*unit_slot_opt_ref(&self.min_limits, unit)).or(default.min);
             let max = (*unit_slot_opt_ref(&self.max_limits, unit)).or(default.max);
             let bounds = LimitBounds { min, max };
-            if !bounds.is_valid() {
-                return Err(BuildError::ConflictingLimits(unit));
-            }
+            bounds.validate(unit)?;
             *limits.get_mut(unit) = bounds;
         }
 

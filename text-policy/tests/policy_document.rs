@@ -3,10 +3,10 @@
 use bounded_unicode::Edition;
 use text_policy::{
     BomMode, BuildError, CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, FieldId,
-    IngressConfig, IngressMode, JcsObject, JcsValue, LimitBounds, Limits, MAX_POLICY_INT, PackId,
-    PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile, Repertoire,
-    ResolvedPolicy, RuleId, Sha256, Unit, canonical_policy_digest_hex, edition_manifest_digest_hex,
-    hex_digest, sha256_hex, write_jcs_string,
+    IngressConfig, IngressMode, JcsInt, JcsObject, JcsValue, LimitBounds, Limits, MAX_POLICY_INT,
+    PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
+    Repertoire, ResolvedPolicy, RuleId, Sha256, Unit, canonical_policy_digest_hex,
+    edition_manifest_digest_hex, hex_digest, sha256_hex, write_jcs_string,
 };
 
 fn vectors() -> JcsValue {
@@ -758,15 +758,15 @@ fn cjk_compact_expansion_and_non_canonical_request_normalization() {
 fn jcs_utf16_key_sort_c0_escapes_and_non_nfc_preservation() {
     // Key sort example from RFC 8785 §3.2.3 plus supplementary U+1F600 vs BMP U+E000.
     let obj = jcs_obj_with(vec![
-        ("\u{FFFF}", JcsValue::Integer(9)),
-        ("\u{FB33}", JcsValue::Integer(8)),
-        ("\u{E000}", JcsValue::Integer(7)),
-        ("\u{1F600}", JcsValue::Integer(6)),
-        ("\u{20AC}", JcsValue::Integer(5)),
-        ("\u{00F6}", JcsValue::Integer(4)),
-        ("\u{0080}", JcsValue::Integer(3)),
-        ("1", JcsValue::Integer(2)),
-        ("\r", JcsValue::Integer(1)),
+        ("\u{FFFF}", JcsValue::integer(9).unwrap()),
+        ("\u{FB33}", JcsValue::integer(8).unwrap()),
+        ("\u{E000}", JcsValue::integer(7).unwrap()),
+        ("\u{1F600}", JcsValue::integer(6).unwrap()),
+        ("\u{20AC}", JcsValue::integer(5).unwrap()),
+        ("\u{00F6}", JcsValue::integer(4).unwrap()),
+        ("\u{0080}", JcsValue::integer(3).unwrap()),
+        ("1", JcsValue::integer(2).unwrap()),
+        ("\r", JcsValue::integer(1).unwrap()),
     ]);
     assert_eq!(
         obj.to_canonical_string(),
@@ -1013,4 +1013,43 @@ fn strict_json_integer_abnf_and_type_boundaries() {
         empty_resolved
     );
     let _ = Limits::default();
+}
+
+#[test]
+fn jcs_int_enforces_max_policy_int_at_construction_and_round_trips() {
+    assert_eq!(JcsInt::new(0).map(JcsInt::value), Some(0));
+    assert_eq!(
+        JcsInt::new(MAX_POLICY_INT).map(JcsInt::value),
+        Some(MAX_POLICY_INT)
+    );
+    assert_eq!(JcsInt::new(MAX_POLICY_INT + 1), None);
+    assert_eq!(JcsInt::new(u64::MAX), None);
+
+    assert_eq!(
+        JcsInt::try_from(MAX_POLICY_INT).map(u64::from),
+        Ok(MAX_POLICY_INT)
+    );
+    assert_eq!(
+        JcsInt::try_from(MAX_POLICY_INT + 1),
+        Err(PolicyDocumentError::IntegerOutOfRange)
+    );
+    assert_eq!(
+        JcsInt::try_from(u64::MAX),
+        Err(PolicyDocumentError::IntegerOutOfRange)
+    );
+
+    let max_val = JcsValue::integer(MAX_POLICY_INT).unwrap();
+    assert_eq!(max_val.as_u64(), Some(MAX_POLICY_INT));
+    let rendered = max_val.to_canonical_string();
+    assert_eq!(rendered, MAX_POLICY_INT.to_string());
+    assert_eq!(JcsValue::parse_str(&rendered).unwrap(), max_val);
+
+    assert_eq!(
+        JcsValue::integer(MAX_POLICY_INT + 1),
+        Err(PolicyDocumentError::IntegerOutOfRange)
+    );
+    assert_eq!(
+        JcsValue::integer(u64::MAX),
+        Err(PolicyDocumentError::IntegerOutOfRange)
+    );
 }
