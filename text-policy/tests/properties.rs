@@ -1890,11 +1890,14 @@ fn is_se_asian_zwsp(prev: Option<char>, rest: &str) -> Result<bool, String> {
     if !prev_ok {
         return Ok(false);
     }
-    Ok(rest.chars().next().is_some_and(|next| {
-        Edition::U18_0_2026
-            .letter_scripts(next)
-            .is_some_and(|s| s.intersects(se_asian))
-    }))
+    Ok(rest
+        .chars()
+        .find(|&ch| !matches!(ch, '\u{00AD}' | '\u{2060}' | '\u{FEFF}'))
+        .is_some_and(|next| {
+            Edition::U18_0_2026
+                .letter_scripts(next)
+                .is_some_and(|s| s.intersects(se_asian))
+        }))
 }
 
 fn substitute_declared_spellings(raw: &str) -> Result<String, String> {
@@ -1903,7 +1906,7 @@ fn substitute_declared_spellings(raw: &str) -> Result<String, String> {
     let mut chars = raw.char_indices();
     while let Some((_, ch)) = chars.next() {
         match ch {
-            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => {}
+            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => continue,
             '\u{200B}' => {
                 if is_se_asian_zwsp(prev, chars.as_str())? {
                     out.push(ch);
@@ -3027,6 +3030,152 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
                         ));
                     }
                 }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+// 15. Exhaustive length 0..=5 interaction test for paste-debris@1 × unconditionally-deleted debris.
+#[test]
+fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
+    let alphabet: [char; 7] = ['ก', 'ข', '\u{00AD}', '\u{200B}', '\u{FEFF}', 'a', ' '];
+    let mut all_strings = Vec::with_capacity(19_608);
+    all_strings.push(String::new());
+    let mut frontier = vec![String::new()];
+    for _len in 1..=5 {
+        let mut next_frontier = Vec::with_capacity(frontier.len() * alphabet.len());
+        for prefix in &frontier {
+            for &ch in &alphabet {
+                let mut s = String::with_capacity(prefix.len() + ch.len_utf8());
+                s.push_str(prefix);
+                s.push(ch);
+                all_strings.push(s.clone());
+                next_frontier.push(s);
+            }
+        }
+        frontier = next_frontier;
+    }
+    assert_eq!(all_strings.len(), 19_608);
+
+    let se_asian = Edition::U18_0_2026
+        .script_set_from_names(&["Thai", "Khmr", "Laoo", "Mymr"])
+        .ok_or_else(|| "missing SE Asian scripts".to_owned())?;
+    let strip_other_debris_first = |input: &str| -> String {
+        let stripped: String = input
+            .chars()
+            .filter(|&ch| !matches!(ch, '\u{00AD}' | '\u{2060}' | '\u{FEFF}'))
+            .collect();
+        let mut out = String::with_capacity(stripped.len());
+        let mut prev: Option<char> = None;
+        let mut chars = stripped.char_indices();
+        while let Some((_, ch)) = chars.next() {
+            if ch == '\u{200B}' {
+                let prev_ok = prev.is_some_and(|p| {
+                    Edition::U18_0_2026
+                        .letter_scripts(p)
+                        .is_some_and(|s| s.intersects(se_asian))
+                        || Edition::U18_0_2026
+                            .mark_scripts(p)
+                            .is_some_and(|s| s.intersects(se_asian))
+                });
+                let next_ok = chars.as_str().chars().next().is_some_and(|n| {
+                    Edition::U18_0_2026
+                        .letter_scripts(n)
+                        .is_some_and(|s| s.intersects(se_asian))
+                });
+                if prev_ok && next_ok {
+                    out.push(ch);
+                }
+            } else {
+                out.push(ch);
+            }
+            prev = Some(ch);
+        }
+        out
+    };
+
+    let budget = generous_budget();
+    let paste_only = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::PASTE_DEBRIS_V1)
+            .build()
+            .map_err(|e| format!("{e:?}"))?,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+
+    for input in &all_strings {
+        let ev = paste_only.evaluate(input.as_str(), budget);
+        let acc = ev
+            .accepted()
+            .ok_or_else(|| format!("paste-debris@1 failed on {input:?}: {:?}", ev.outcome()))?;
+        let actual = acc.as_str();
+        let reference = strip_other_debris_first(input);
+        let declared = substitute_declared_spellings(input)?;
+        assert_eq!(
+            actual, reference,
+            "simultaneous vs strip-first disagreement on {input:?}"
+        );
+        assert_eq!(
+            actual, declared,
+            "simultaneous vs declared equivalence disagreement on {input:?}"
+        );
+
+        let re_ev = paste_only.evaluate(actual, budget);
+        let re_acc = re_ev
+            .accepted()
+            .ok_or_else(|| format!("idempotence failed on {input:?} -> {actual:?}"))?;
+        assert_eq!(re_acc.as_str(), actual);
+        assert!(
+            re_acc.ledger().is_empty(),
+            "non-empty ledger on idempotence re-entry for {input:?} -> {actual:?}"
+        );
+    }
+
+    // Explicit U+2060 interaction checks alongside U+00AD and U+FEFF.
+    for (input, expected) in [
+        ("ก\u{00AD}\u{200B}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{00AD}ข", "ก\u{200B}ข"),
+        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{200B}ข", "กข"),
+        ("ก\u{200B}\u{2060}\u{200B}ข", "กข"),
+    ] {
+        let out = paste_only
+            .evaluate(input, budget)
+            .accepted()
+            .ok_or_else(|| format!("unexpected refusal on {input:?}"))?
+            .as_str()
+            .to_owned();
+        assert_eq!(out, expected, "{input:?}");
+        assert_eq!(strip_other_debris_first(input), expected, "{input:?}");
+    }
+
+    for &field in FieldId::ALL {
+        let profile = Profile::from_field(
+            field,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::strict_text(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let (total, accepted) = check_completeness_and_soundness(
+            field,
+            &profile,
+            all_strings.iter().map(String::as_str),
+            "debris_interaction_7scalar",
+        )?;
+        assert_eq!(total, 19_608);
+        assert!(accepted > 10_000);
+        for input in &all_strings {
+            if let Some(acc) = profile.evaluate(input.as_str(), budget).accepted() {
+                let re_ev = profile.evaluate(acc.as_str(), budget);
+                let re_acc = re_ev
+                    .accepted()
+                    .ok_or_else(|| format!("{field} idempotence failed on {input:?}"))?;
+                assert_eq!(re_acc.as_str(), acc.as_str());
+                assert!(re_acc.ledger().is_empty());
             }
         }
     }

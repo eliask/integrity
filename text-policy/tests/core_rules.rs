@@ -242,11 +242,14 @@ fn is_se_asian_zwsp_context(prev: Option<char>, rest: &str) -> bool {
                 .mark_scripts(ch)
                 .is_some_and(|s| s.intersects(se_asian))
     });
-    let next_ok = rest.chars().next().is_some_and(|ch| {
-        edition
-            .letter_scripts(ch)
-            .is_some_and(|s| s.intersects(se_asian))
-    });
+    let next_ok = rest
+        .chars()
+        .find(|&ch| !matches!(ch, '\u{00AD}' | '\u{2060}' | '\u{FEFF}'))
+        .is_some_and(|ch| {
+            edition
+                .letter_scripts(ch)
+                .is_some_and(|s| s.intersects(se_asian))
+        });
     prev_ok && next_ok
 }
 
@@ -263,7 +266,9 @@ fn independent_paste_debris_matches(input: &str) -> Vec<Range<usize>> {
         if is_match {
             out.push(at..at + ch.len_utf8());
         }
-        prev = Some(ch);
+        if !matches!(ch, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') {
+            prev = Some(ch);
+        }
     }
     out
 }
@@ -2715,6 +2720,13 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         "x\u{3000}\u{1100}\u{1161}",
         "ㄅ\u{3000}x",
         "東\u{3000}\u{3000}京",
+        "\u{3000}\u{3000}日",
+        "\u{3000}\u{3000}\u{3000}日",
+        "日\u{3000}\u{3000}a",
+        "、\u{3000}\u{3000}a",
+        "〇\u{3000}\u{3000}a",
+        "a\u{3000}\u{3000}。",
+        "東\u{0301}\u{3000}\u{3000}a",
     ] {
         assert_eq!(
             profile
@@ -2777,6 +2789,21 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             },
         ),
         ("\u{3000}", 0..3, FindingKind::IdeographicSpaceContext),
+        (
+            "\u{3000}\u{3000}",
+            0..3,
+            FindingKind::IdeographicSpaceContext,
+        ),
+        (
+            "  \u{3000}\u{3000}abc",
+            2..5,
+            FindingKind::IdeographicSpaceContext,
+        ),
+        (
+            "東\u{3000}\u{0301}\u{3000}a",
+            8..11,
+            FindingKind::IdeographicSpaceContext,
+        ),
         ("a\u{3000}b", 1..4, FindingKind::IdeographicSpaceContext),
         (
             "a\u{3099}\u{3000}b",
@@ -2934,9 +2961,11 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         "⁉️",
         "〰️",
         "〽️",
+        "e\u{0301}",
         "e\u{0301}\u{0302}",
         "=\u{0338}",
         "≠",
+        "1\u{20DD}",
         "☺\u{FE0F}",
         "☺\u{FE0E}",
         "①\u{FE0F}",
@@ -2963,6 +2992,7 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
 
     for (bad, range) in [
         ("\u{0301}", 0..2),
+        (" \u{0301}", 1..3),
         (" ာ", 1..4),
         ("a \u{0301}\n", 2..4),
         ("!\u{0301}", 1..3),
@@ -3097,7 +3127,8 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         );
     }
 
-    // Soft hyphen, word joiner, BOM are still deleted even in Thai text.
+    // Soft hyphen, word joiner, BOM are still deleted even in Thai text,
+    // while skipping them when testing U+200B neighbor context.
     assert_eq!(
         combined
             .evaluate("ส\u{00AD}ค\u{2060}ก\u{FEFF}ข", full_budget())
@@ -3106,6 +3137,32 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
             .as_str(),
         "สคกข"
     );
+    for (input, expected) in [
+        ("ก\u{00AD}\u{200B}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{00AD}ข", "ก\u{200B}ข"),
+        ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{00AD}\u{200B}ข", "กข"),
+    ] {
+        assert_eq!(
+            combined
+                .evaluate(input, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            expected,
+            "{input:?}"
+        );
+    }
+    let ev_shy_zwsp = invis.evaluate_with_options(
+        "ก\u{00AD}\u{200B}ข",
+        full_budget(),
+        &ReportOptions::new().findings(10),
+    );
+    let Outcome::Refuse(ref_shy_zwsp) = ev_shy_zwsp.outcome() else {
+        panic!("expected invisibles@1 Refuse on U+00AD");
+    };
+    assert_eq!(ref_shy_zwsp.attribution(), &Attribution::Exact(span(3, 5)));
+    assert_eq!(ev_shy_zwsp.report().findings().len(), 1);
 
     // Deleting U+200B before a Thai combining mark changes grapheme segmentation.
     let ev_conflict = debris.evaluate("ส\u{200B}\u{0E35}", full_budget());
@@ -3221,5 +3278,201 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
             .evaluate("\u{2800}", full_budget())
             .accepted()
             .is_none()
+    );
+}
+
+#[test]
+fn assumption_removal_and_cross_rule_interactions() {
+    // 1. Assumption-removal: each structural guard enforces its guarantee under
+    //    Repertoire::unrestricted() with no packs and no sibling rules, and removing
+    //    that single rule drops only its own guarantee.
+    let unrestricted_empty = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    for (rule, witness) in [
+        (RuleId::CONTROLS_EXCEPT_LF_V1, "a\tb"),
+        (RuleId::NONSTANDARD_SEPARATORS_V1, "  \u{3000}\u{3000}abc"),
+        (
+            RuleId::EXCESSIVE_MARKS_V1,
+            "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
+        ),
+        (RuleId::DETACHED_MARKS_V1, " \u{0301}"),
+        (RuleId::BLANK_V1, "\u{2800}"),
+    ] {
+        let isolated = eval_unrestricted_reject(rule);
+        let ev = isolated.evaluate(witness, full_budget());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("isolated {rule} should refuse {witness:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(rule)
+        );
+        assert_eq!(
+            unrestricted_empty
+                .evaluate(witness, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            witness,
+            "removing {rule} should stop refusing {witness:?}"
+        );
+    }
+
+    // 2. Cross-rule interactions:
+    // (a) NFC × joiners: reordering can violate or preserve virama-joiner context.
+    let nfc_invis = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::NON_NFC_V1)
+            .reject(RuleId::INVISIBLES_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let ev_after_nfc = nfc_invis.evaluate("\u{0915}\u{0301}\u{094D}\u{200D}", full_budget());
+    let Outcome::Refuse(after_nfc) = ev_after_nfc.outcome() else {
+        panic!("expected post-NFC invisibles@1 refusal");
+    };
+    assert_eq!(
+        after_nfc.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
+    );
+    let ev_before_nfc = nfc_invis.evaluate("\u{0915}\u{094D}\u{0334}\u{200D}", full_budget());
+    let Outcome::Refuse(before_nfc) = ev_before_nfc.outcome() else {
+        panic!("expected pre-NFC invisibles@1 refusal");
+    };
+    assert_eq!(
+        before_nfc.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
+    );
+    for valid in ["\u{0915}\u{094D}\u{200D}\u{0937}", "می\u{200C}خواهم"] {
+        assert_eq!(
+            nfc_invis
+                .evaluate(valid, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            valid
+        );
+    }
+
+    // (b) NFC × detached marks: "=\u{0338}" passes detached-marks@1 and normalizes to "≠".
+    let nfc_detached = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::NON_NFC_V1)
+            .reject(RuleId::DETACHED_MARKS_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    let eq_acc = nfc_detached
+        .evaluate("=\u{0338}", full_budget())
+        .accepted()
+        .unwrap()
+        .clone();
+    assert_eq!(eq_acc.as_str(), "≠");
+    let eq_re = nfc_detached
+        .evaluate(eq_acc.as_str(), full_budget())
+        .accepted()
+        .unwrap()
+        .clone();
+    assert_eq!(eq_re.as_str(), "≠");
+    assert!(eq_re.ledger().is_empty());
+
+    // (c) Variants × detached marks and variation selectors × detached marks.
+    let variants_detached = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::SPACE_VARIANTS_V1, RuleId::HYPHEN_VARIANTS_V1])
+            .reject(&[RuleId::DETACHED_MARKS_V1, RuleId::INVISIBLES_V1])
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    for ok in [
+        "‼️",
+        "#\u{FE0F}\u{20E3}",
+        "1\u{20DD}",
+        "=\u{0338}",
+        "☺\u{FE0E}",
+    ] {
+        assert_eq!(
+            variants_detached
+                .evaluate(ok, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            ok,
+            "{ok:?}"
+        );
+    }
+    for bad in ["\u{00A0}\u{0301}", "\u{2010}\u{0301}"] {
+        let ev = variants_detached.evaluate(bad, full_budget());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected detached-marks@1 Refuse on {bad:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1),
+            "{bad:?}"
+        );
+    }
+    // Non-emoji standardized and IVD variation sequences pass detached-marks@1 alone
+    // while invisibles@1 currently refuses their variation selectors.
+    let detached_only = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
+    let invis_only = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
+    for seq in ["0\u{FE00}", "\u{3402}\u{E0100}"] {
+        assert_eq!(
+            detached_only
+                .evaluate(seq, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            seq
+        );
+        let ev = invis_only.evaluate(seq, full_budget());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected invisibles@1 Refuse on {seq:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
+        );
+    }
+
+    // (d) Blank × trimming × min_limit.
+    let label_trim_blank_min = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(&[RuleId::PASTE_DEBRIS_V1, RuleId::OUTER_WHITESPACE_V1])
+            .reject(RuleId::BLANK_V1)
+            .min_limit(text_policy::Unit::Scalars, 1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+    for emptied in ["   ", "\u{200B}"] {
+        let ev = label_trim_blank_min.evaluate(emptied, full_budget());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected MinLimitNotMet on {emptied:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().class(),
+            RefusalClass::MinLimitNotMet
+        );
+    }
+    let ev_braille = label_trim_blank_min.evaluate(" \u{2800} ", full_budget());
+    let Outcome::Refuse(refused_braille) = ev_braille.outcome() else {
+        panic!("expected blank@1 Refuse on trimmed braille blank");
+    };
+    assert_eq!(
+        refused_braille.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::BLANK_V1)
     );
 }

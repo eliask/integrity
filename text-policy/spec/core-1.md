@@ -63,7 +63,7 @@ Read the table from highest to lowest priority. Each rule's catalogue descriptor
 | 24 | Repertoire |
 | 25 | `mixed-script-words@1` |
 
-`core@1` derives the order at each decision stage by taking the active matchers in this fixed order. [`RuleId::ALL` and `PolicyMatcher`](../src/ids.rs) · [`CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
+`core@1` derives the order at each decision stage by taking the active matchers in this fixed order. For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 are admitted (while `cjk-limited@1` under Repertoire checks single-scalar U+3000 adjacency). [`RuleId::ALL` and `PolicyMatcher`](../src/ids.rs) · [`CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
 
 ### Tie-break table
 
@@ -166,7 +166,7 @@ Hard-break scalars are U+000A–U+000D (LF through CR), U+0085, U+2028 and U+202
 | Rule | Elementary replacement |
 | --- | --- |
 | `cr@1` | One LF per original CRLF pair or lone CR in the pass input. |
-| `paste-debris@1` | Delete U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian letter/mark context (`Thai`, `Khmr`, `Laoo`, `Mymr`). |
+| `paste-debris@1` | Delete U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`), skipping U+00AD, U+2060, and U+FEFF (not U+200B) on both sides when testing U+200B neighbors. |
 | `space-variants@1` | One U+0020 per matched scalar. |
 | `hyphen-variants@1` | One U+002D per matched scalar. |
 | `line-end-whitespace@1` | Delete each maximal horizontal whitespace run immediately before a hard-break scalar or the end of the pass input. |
@@ -314,10 +314,10 @@ The domain of each guarantee is pairs of accepted texts under one effective fiel
 
 Define the relation on decoded strings as follows. First parse a sequence of line bodies and break tokens, including empty bodies. Scan from left to right. An adjacent CRLF is one token. Each other hard-break scalar is its own token. Identify CRLF, CR and LF as the same break type. Parse once. A later deletion cannot fuse two break tokens.
 
-In each body identify U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian letter/mark context (`Thai`, `Khmr`, `Laoo`, `Mymr`) with the empty spelling. Identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the profile's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
+In each body identify U+00AD, U+2060, and U+FEFF with the empty spelling, and identify U+200B with the empty spelling except when — skipping any adjacent U+00AD, U+2060, and U+FEFF scalars on either side (without skipping U+200B itself) — it sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following Southeast Asian letter. Equivalently, first strip U+00AD, U+2060, and U+FEFF, then delete U+200B unless immediately preceded by a Southeast Asian letter/mark and immediately followed by a Southeast Asian letter. Identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the profile's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
 
-- **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant. U+200B in Southeast Asian letter/mark context (`Thai`, `Khmr`, `Laoo`, `Mymr`) stays distinct from empty.
-- **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. U+200B in Southeast Asian letter/mark context stays distinct from empty.
+- **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant. U+200B in Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`, modulo U+00AD/U+2060/U+FEFF) stays distinct from empty.
+- **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. U+200B in Southeast Asian letter/mark-to-letter context (modulo U+00AD/U+2060/U+FEFF) stays distinct from empty.
 
 | Field | Pair | Equivalent? |
 | --- | --- | --- |

@@ -22,20 +22,20 @@ Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::
 | Rule | Action | What it stops |
 | --- | --- | --- |
 | `cr@1` | Repairs | Windows (`\r\n`) and old Mac (`\r`) line endings, which give the same text another byte form. They become `\n`. |
-| `paste-debris@1` | Repairs | Soft hyphens, word joiners, byte-order marks, and zero-width spaces outside Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter/mark context. They are deleted. |
+| `paste-debris@1` | Repairs | Soft hyphens, word joiners, byte-order marks, and zero-width spaces outside Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter/mark-to-letter context (skipping U+00AD, U+2060, and U+FEFF on both sides, without skipping U+200B itself). They are deleted. |
 | `space-variants@1` | Repairs | Look-alike spaces such as the no-break space, which give the same visible text another spelling. They become ordinary spaces. |
 | `hyphen-variants@1` | Repairs | Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers. They become `-`. |
 | `non-nfc@1` | Repairs | Two spellings of one accented letter, such as `é` and `e` followed by a separate accent, which compare as different text. |
 | `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
 | `mixed-script-words@1` | Refuses | Words that mix writing systems to pass as another word, such as `pаypal` with a Cyrillic `а`. |
 | `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in `.exe` can appear to end in `.png`. |
-| `invisibles@1` | Refuses | Zero-width characters that hide data or split a word so a filter misses it, while keeping valid emoji ZWJ, Virama joiners, RFC 5892 ZWNJ, and U+200B between Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letters/marks and letters. |
+| `invisibles@1` | Refuses | Zero-width characters that hide data or split a word so a filter misses it, while keeping valid emoji ZWJ, Virama joiners, RFC 5892 ZWNJ, and U+200B between Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letters/marks and letters (skipping U+00AD, U+2060, and U+FEFF). |
 | `controls-except-lf@1` | Refuses | All Unicode control characters other than LF, including TAB. |
 | `tag-payloads@1` | Refuses | Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass. |
 | `private-use@1` | Refuses | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
 | `unassigned@1` | Refuses | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
 | `styled-alphanumerics@1` | Refuses | Letters and digits in encoded styles, such as bold `𝐀` or circled `①`, which filters can miss and screen readers read poorly. |
-| `nonstandard-separators@1` | Refuses | Line/paragraph separators U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside CJK letter/punctuation context. |
+| `nonstandard-separators@1` | Refuses | Line/paragraph separators U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside contiguous runs adjacent to CJK script, listed punctuation, or U+3007 context. |
 | `detached-marks@1` | Refuses | Combining or spacing marks not attached to a letter/number/symbol base or complete recognized keycap/emoji variation structure. |
 | `excessive-marks@1` | Refuses | Runs of seven or more consecutive marks (`Mn`, `Mc`, `Me`) in NFD. |
 | `blank@1` | Refuses (labels only) | Nonempty candidates made solely of `White_Space` and the 12 explicit non-`White_Space` blank scalars (`U+2800`, `U+3164`, `U+115F`, `U+1160`, `U+FFA0`, `U+180E`, `U+034F`, `U+200B`, `U+200C`, `U+200D`, `U+2060`, `U+FEFF`). Empty strings do not match; use `min_limit` for required fields. |
@@ -65,7 +65,7 @@ TAB is outside the shared set because HTML collapses it like a space. CR is outs
 | Additional members of `latin@1` | Reason |
 | --- | --- |
 | Unicode letters (`L*`) with primary script Latin | Covers Latin orthographies while keeping Common and Inherited closed by default. |
-| Shared `Latn` `Script_Extensions` (`U+02BC`) and Hawaiian ʻokina (`U+02BB`) | Admits Hawaiian ʻokina and `Identifier_Status=Allowed` shared modifier letters intersecting `Latn`. |
+| Shared `Latn` `Script_Extensions` (`Identifier_Status=Allowed`) and Hawaiian ʻokina (`U+02BB`) | Adds exactly two scalars in Unicode 18.0.0: `U+02BC` (the only `Identifier_Status=Allowed` Common/Inherited letter with `Latn` in `Script_Extensions`; `U+02C7`, `U+02C9`, `U+02CA`, `U+02CB`, and `U+02CD` are `Restricted`) and `U+02BB`. |
 | Ordinals `ª º` | Keep the letters used in conventional ordinal abbreviations. |
 | Ordinary compatibility letters such as Dutch `Ĳ` | Preserve orthographic letters with established uses. |
 
@@ -90,7 +90,7 @@ The limited packs also admit these letters required by modern orthographies, tog
 
 `cjk-limited@1` also admits `、 。 「 」 『 』 【 】 ・ 〜` and full-width `！ ？ （ ） ， ： ；`. It admits U+3000 IDEOGRAPHIC SPACE beside a CJK pack letter or one of these punctuation marks. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 
-In every pack, a grapheme spelling of a letter must have the same canonical decomposition (NFD) as an admitted letter in that pack. Each source scalar must also be admitted by the same pack. Admitted scalars are the pack's letters, listed punctuation and shared characters, and combining marks that occur in the NFD of its letters. This allows reordered marks such as `α\u{0345}\u{0301}` and partial compositions such as `ϊ\u{0301}`. NFC yields `ᾴ` and `ΐ` respectively. The OHM, ANGSTROM and KELVIN signs (U+2126, U+212B and U+212A) and GREEK QUESTION MARK (U+037E) are outside the admitted scalars.
+In every pack, a grapheme spelling of a letter must have the same canonical decomposition (NFD) as an admitted letter in that pack. Each source scalar must also be admitted by the same pack. Admitted scalars are the pack's letters, listed punctuation and shared characters, and combining marks that occur in the NFD of its letters. This allows reordered marks such as `α\u{0345}\u{0301}` and partial compositions such as `ϊ\u{0301}`. NFC yields `ᾴ` and `ΐ` respectively. Because pack membership requires equivalence to a single precomposed scalar in the pack, multi-scalar Latin orthographies with no single precomposed NFC scalar — such as Yoruba `ẹ́` (`U+1EB9 U+0301`), `ọ́` (`U+1ECD U+0301`), `m̄` (`U+006D U+0304`), and `n̄` (`U+006E U+0304`) — are outside `latin@1` and require `Repertoire::unrestricted()`. The OHM, ANGSTROM and KELVIN signs (U+2126, U+212B and U+212A) and GREEK QUESTION MARK (U+037E) are outside the admitted scalars.
 
 The combining marks U+0340, U+0341 and U+0343 have canonical singleton decompositions. U+0344 decomposes canonically to U+0308 followed by U+0301. All four are outside the admitted scalars and never occur in NFC text. [UnicodeData.txt](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Unicode normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
@@ -104,7 +104,7 @@ Hangul admits the conjoining jamo that spell an admitted syllable, including a p
 
 Choose one action per rule. Repeating the same action has no effect, and overlapping rules can each report a finding. Use `min_limit(unit, min)` and `max_limit(unit, max)` to set length bounds. Build errors identify missing repertoire selections, rules without repairs and out-of-range or inverted limits. [`build` in policy.rs](../src/policy.rs)
 
-After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before line-end and outer trimming. The guard checks every rejected rule on that text before NFC. The output must pass every rule. [Pipeline and result](design.md)
+After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf@1` checks the post-repair candidate (so `label@1` `outer-whitespace@1` trims edge TAB before `controls-except-lf@1` runs, while interior TAB is refused) and `blank@1` evaluates the post-repair candidate (so `"   "` trimmed to `""` passes `blank@1` and is enforced via `min_limit`). The output after NFC must pass every rule. [Pipeline and result](design.md)
 
 At each check, the first matching rule in the table supplies the deciding finding. Control, invisible and line-break rules precede the paste rules. Paste character matches take precedence over layout so a specific character can explain the refusal. Line-end whitespace comes before outer whitespace so a trailing run is identified by its line position. Both come before repeated spaces so a run to trim is identified first. Repertoire follows these rules and precedes mixed-script words so a refused character or mark sequence can explain the refusal before a whole word is flagged.
 
@@ -115,7 +115,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `tag-payloads@1` | Unexplained tag payloads | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `emoji@1` | Emoji spellings defined below | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `bidi-controls@1` | Unicode direction controls | | Unicode 18.0.0 |
-| `invisibles@1` | Format and default-ignorable characters outside the allowed emoji, joining, and Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) U+200B word-break contexts | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
+| `invisibles@1` | Format and default-ignorable characters outside the allowed emoji/text-presentation, joining, and Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) U+200B word-break contexts (skipping U+00AD, U+2060, and U+FEFF) | | Unicode 18.0.0, Emoji 18.0, CLDR 49 |
 | `controls@1` | All Unicode control characters (`Cc`) | | Unicode 18.0.0 |
 | `controls-except-tab-lf@1` | Unicode control characters other than TAB, LF and CRLF | | Unicode 18.0.0 |
 | `controls-except-lf@1` | Unicode control characters other than LF (including TAB) | | Unicode 18.0.0 |
@@ -125,10 +125,10 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `non-nfc@1` | Text that differs from its Unicode Normalization Form C (NFC) spelling | Normalize to NFC | Unicode 18.0.0 |
 | `cr@1` | Carriage return (CR), alone or followed by line feed (LF) | Replace with one LF | Fixed scalar set |
 | `line-breaks@1` | Hard line breaks | | Fixed scalar set |
-| `paste-debris@1` | U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter/mark context | Delete each match | Unicode 18.0.0 |
+| `paste-debris@1` | U+00AD, U+2060, U+FEFF, and U+200B outside Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter/mark-to-letter context (skipping U+00AD, U+2060, and U+FEFF, not U+200B) | Delete each match | Unicode 18.0.0 |
 | `space-variants@1` | U+00A0, U+2000–U+200A, U+202F and U+205F | Replace each with U+0020 SPACE | Fixed scalar set |
 | `hyphen-variants@1` | U+2010 and U+2011 | Replace each with `-` (U+002D) | Fixed scalar set |
-| `nonstandard-separators@1` | U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside CJK letter/punctuation context | | Unicode 18.0.0 |
+| `nonstandard-separators@1` | U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside contiguous runs adjacent to CJK script, listed punctuation, or U+3007 context | | Unicode 18.0.0 |
 | `line-end-whitespace@1` | Horizontal whitespace immediately before a hard line break or at field end | Delete each run | Unicode 18.0.0 |
 | `outer-whitespace@1` | Leading and trailing `White_Space` | Trim each edge run | Unicode 18.0.0 |
 | `repeated-spaces@1` | A run of two or more horizontal whitespace characters | | Unicode 18.0.0 |
@@ -159,7 +159,7 @@ Matching is bounded by the grapheme cluster, the group of characters Unicode tre
 
 ## Copy-paste repairs and spacing
 
-`paste-debris@1` matches each U+00AD SOFT HYPHEN, U+200B ZERO WIDTH SPACE, U+2060 WORD JOINER and U+FEFF ZERO WIDTH NO-BREAK SPACE, also used as a byte-order mark. Enable deletion for fields where these characters are paste debris. Soft hyphens carry hyphenation points, zero-width space marks word breaks in Thai and Khmer, and word joiner prevents a line break. A pasted byte-order mark can occur at the start of the field.
+`paste-debris@1` matches U+00AD SOFT HYPHEN, U+2060 WORD JOINER, U+FEFF ZERO WIDTH NO-BREAK SPACE (also used as a byte-order mark), and U+200B ZERO WIDTH SPACE except when U+200B sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following letter from those scripts. When checking U+200B neighbors, it skips over unconditionally-deleted U+00AD, U+2060, and U+FEFF scalars on both sides, while not skipping U+200B itself (so `ก\u{00AD}\u{200B}ข` and `ก\u{200B}\u{00AD}ข` preserve U+200B and repair to `ก\u{200B}ข`, whereas `ก\u{200B}\u{200B}ข` deletes both). Soft hyphens carry hyphenation points, zero-width space marks word breaks in Thai, Khmer, Lao, and Myanmar, and word joiner prevents a line break. A pasted byte-order mark can occur at the start of the field.
 
 `space-variants@1` folds each U+00A0, U+2000–U+200A, U+202F and U+205F to U+0020 SPACE. Enable it when the field can give up spacing widths and non-breaking behavior, including the no-break space in `10\u{00A0}000`. U+3000 IDEOGRAPHIC SPACE keeps its full width under this rule.
 
@@ -177,7 +177,7 @@ A repair gives `ChangesGraphemeSegmentation` if it changes grapheme boundaries o
 
 ### Hidden channels in whitespace
 
-A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. The CJK pack keeps U+3000 for uses such as a Japanese paragraph indent. A U+3000 with neither a CJK pack letter nor listed CJK punctuation immediately before or after it produces its own context finding. This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
+A few-bit bound on hidden choices requires field limits and a profile that rules out spellings the target renderer shows identically. Default HTML collapses tabs and repeated spaces and can render a line break as a space. Use a repertoire that refuses TAB and match the profile to the field's whitespace rendering. `cjk-limited@1` admits U+3000 immediately beside a single CJK pack letter or listed CJK punctuation, while `nonstandard-separators@1` admits contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 (including Japanese paragraph double-indents such as `\u{3000}\u{3000}日`) while refusing U+3000 runs without a CJK neighbor (`"\u{3000}\u{3000}"` or `"  \u{3000}\u{3000}abc"`). This keeps the alternate space spelling from carrying hidden information between Latin words. [CSS white-space processing](https://www.w3.org/TR/2016/WD-CSS22-20160412/text.html#white-space-model)
 
 ## Bidirectional controls
 
@@ -187,8 +187,8 @@ A few-bit bound on hidden choices requires field limits and a profile that rules
 
 `invisibles@1` refuses characters in the Unicode format category (`General_Category=Cf`) or with the `Default_Ignorable_Code_Point` property, except in the contexts below. Examples include zero-width space, soft hyphen, byte-order marks and combining grapheme joiner. The format category also covers visible signs such as the Arabic number signs. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) · [Derived properties](../../bounded-unicode/tools/ucd-18.0.0/DerivedCoreProperties.txt)
 
-- Listed Emoji 18 spellings, registered emoji variation pairs (including text presentation) and valid flag tag sequences must each cover the whole grapheme cluster to qualify. The check refuses bare selectors, unlisted emoji chains and legacy language tags. Each refused tag payload has one finding over its full run. [Emoji test data](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt) · [Variation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Flag criteria](#hidden-tag-payloads)
-- U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between a left- or dual-joining character and a right- or dual-joining character, skipping characters of joining type `Transparent`, such as Arabic vowel marks, on either side. For example, Persian `می\u{200C}خواهم` passes. [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../../bounded-unicode/tools/ucd-18.0.0/DerivedJoiningType.txt)
+- Listed Emoji 18 spellings, registered emoji variation pairs (`U+FE0F`, such as `U+203C U+FE0F`), registered text-presentation pairs (`U+FE0E`), and valid flag tag sequences must each cover the whole grapheme cluster to qualify. Non-emoji standardized variation sequences (such as `U+0030 U+FE00`) and Ideographic Variation Database (IVD) sequences (such as `U+3402 U+E0100`) are currently refused until broader sequence classification is added. The check also refuses bare selectors, unlisted emoji chains and legacy language tags. Each refused tag payload has one finding over its full run. [Emoji test data](../../bounded-unicode/tools/ucd-18.0.0/emoji-test.txt) · [Variation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Flag criteria](#hidden-tag-payloads)
+- U+200C ZERO WIDTH NON-JOINER (ZWNJ) and U+200D ZERO WIDTH JOINER (ZWJ) pass immediately after a character with `Canonical_Combining_Class=Virama` (9). Virama marks suppress an implicit vowel. ZWNJ also passes between a left- or dual-joining character and a right- or dual-joining character, skipping characters of joining type `Transparent`, such as Arabic vowel marks, on either side. For example, Persian `می\u{200C}خواهم` passes. U+200B ZERO WIDTH SPACE passes directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following letter from those scripts, skipping U+00AD, U+2060, and U+FEFF on both sides (though those three scalars themselves are still refused unless deleted by `paste-debris@1`). [RFC 5892, Appendix A.1 and A.2](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A.1) · [Unicode joining types](../../bounded-unicode/tools/ucd-18.0.0/DerivedJoiningType.txt)
 
 Reject `emoji@1` if the field also refuses emoji.
 

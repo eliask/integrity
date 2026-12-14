@@ -1139,7 +1139,13 @@ fn multilingual_display_name_and_prose_corpus() {
         ),
         ("t\u{0361}ʃəˈnɪtɪk n\u{0329}", "t\u{0361}ʃəˈnɪtɪk n\u{0329}"),
         ("#\u{FE0F}\u{20E3}", "#\u{FE0F}\u{20E3}"),
+        ("e\u{0301}", "é"),
+        ("=\u{0338}", "≠"),
+        ("1\u{20DD}", "1\u{20DD}"),
+        ("‼️", "‼️"),
         ("𠮷\u{3000}田", "𠮷\u{3000}田"),
+        ("\u{3000}\u{3000}日", "日"),
+        ("  \u{3000}\u{3000}abc", "abc"),
         ("   ", ""),
     ] {
         let ev = label_unrestricted.evaluate(input, BUDGET);
@@ -1160,14 +1166,19 @@ fn multilingual_display_name_and_prose_corpus() {
         ("a\tb", RuleId::CONTROLS_EXCEPT_LF_V1),
         ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS_V1),
         ("a\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),
+        ("a\u{3000}\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),
         ("a\u{2028}b", RuleId::LINE_BREAKS_V1),
         (
             "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
             RuleId::EXCESSIVE_MARKS_V1,
         ),
+        ("\u{0301}", RuleId::DETACHED_MARKS_V1),
+        (" \u{0301}", RuleId::OUTER_WHITESPACE_V1),
+        ("a \u{0301}b", RuleId::DETACHED_MARKS_V1),
         ("!\u{0301}", RuleId::DETACHED_MARKS_V1),
         ("#\u{FE0F}\u{20E3}\u{0301}", RuleId::INVISIBLES_V1),
         (" \u{102C}", RuleId::DETACHED_MARKS_V1),
+        ("日\u{3000}\u{3000}日", RuleId::REPEATED_SPACES_V1),
         ("\u{2800}", RuleId::BLANK_V1),
         (" \u{2800}\t", RuleId::BLANK_V1),
     ] {
@@ -1231,6 +1242,26 @@ fn multilingual_display_name_and_prose_corpus() {
             .as_str(),
         multiline
     );
+    for (input, expected) in [
+        ("\u{3000}\u{3000}日", "\u{3000}\u{3000}日"),
+        ("=\u{0338}", "≠"),
+        ("1\u{20DD}", "1\u{20DD}"),
+        ("‼️", "‼️"),
+        ("#\u{FE0F}\u{20E3}", "#\u{FE0F}\u{20E3}"),
+        ("ကာ", "ကာ"),
+        ("ก\u{00AD}\u{200B}ข", "ก\u{200B}ข"),
+        ("ก\u{200B}\u{00AD}ข", "ก\u{200B}ข"),
+    ] {
+        assert_eq!(
+            prose_unrestricted
+                .evaluate(input, BUDGET)
+                .accepted()
+                .unwrap()
+                .as_str(),
+            expected,
+            "prose@1 on {input:?}"
+        );
+    }
     assert_eq!(
         prose_latin
             .evaluate("Kalāʻau\r\n", BUDGET)
@@ -1250,7 +1281,12 @@ fn multilingual_display_name_and_prose_corpus() {
     for (input, expected_rule) in [
         ("a\tb", RuleId::CONTROLS_EXCEPT_LF_V1),
         ("a \u{0301} \n", RuleId::DETACHED_MARKS_V1),
+        (" \u{0301}a", RuleId::DETACHED_MARKS_V1),
+        (" \u{0301}", RuleId::LINE_END_WHITESPACE_V1),
+        ("\u{0301}", RuleId::DETACHED_MARKS_V1),
         ("a\u{2028}b", RuleId::NONSTANDARD_SEPARATORS_V1),
+        ("\u{3000}\u{3000}abc", RuleId::NONSTANDARD_SEPARATORS_V1),
+        ("  \u{3000}\u{3000}abc", RuleId::NONSTANDARD_SEPARATORS_V1),
     ] {
         let ev = prose_unrestricted.evaluate(input, BUDGET);
         let Outcome::Refuse(refused) = ev.outcome() else {
@@ -1260,6 +1296,100 @@ fn multilingual_display_name_and_prose_corpus() {
             refused.deciding_refusal().target(),
             &DecidingTarget::Rule(expected_rule),
             "prose@1 on {input:?}"
+        );
+    }
+
+    // Yoruba multi-scalar letters have no single precomposed NFC scalar: latin@1
+    // refuses them, whereas Repertoire::unrestricted() accepts them.
+    for yoruba in [
+        "\u{1EB9}\u{0301}",
+        "\u{1ECD}\u{0301}",
+        "m\u{0304}",
+        "n\u{0304}",
+    ] {
+        assert_eq!(
+            prose_unrestricted
+                .evaluate(yoruba, BUDGET)
+                .accepted()
+                .unwrap()
+                .as_str(),
+            yoruba
+        );
+        let ev = prose_latin.evaluate(yoruba, BUDGET);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("latin@1 should refuse multi-scalar {yoruba:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Repertoire
+        );
+    }
+
+    // Assumption-removal on unrestricted field profiles: removing one structural rule
+    // via into_builder().without(rule) drops that guard while sibling guards remain active.
+    let label_policy = ResolvedPolicy::field(
+        Edition::U18_0_2026,
+        FieldId::LABEL_V1,
+        Repertoire::unrestricted(),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap();
+    for (removed_rule, released_witness, still_refused, still_refused_rule) in [
+        (
+            RuleId::CONTROLS_EXCEPT_LF_V1,
+            "a\tb",
+            "\u{2800}",
+            RuleId::BLANK_V1,
+        ),
+        (
+            RuleId::NONSTANDARD_SEPARATORS_V1,
+            "a\u{3000}b",
+            "a\tb",
+            RuleId::CONTROLS_EXCEPT_LF_V1,
+        ),
+        (
+            RuleId::EXCESSIVE_MARKS_V1,
+            "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
+            "a \u{0301}b",
+            RuleId::DETACHED_MARKS_V1,
+        ),
+        (
+            RuleId::DETACHED_MARKS_V1,
+            "\u{0301}",
+            "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
+            RuleId::EXCESSIVE_MARKS_V1,
+        ),
+        (
+            RuleId::BLANK_V1,
+            "\u{2800}",
+            "a\u{3000}b",
+            RuleId::NONSTANDARD_SEPARATORS_V1,
+        ),
+    ] {
+        let relaxed = Profile::from_resolved_policy(
+            label_policy
+                .clone()
+                .into_builder()
+                .without(removed_rule)
+                .build()
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            relaxed
+                .evaluate(released_witness, BUDGET)
+                .accepted()
+                .is_some(),
+            "without {removed_rule} should admit {released_witness:?}"
+        );
+        let ev = relaxed.evaluate(still_refused, BUDGET);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("without {removed_rule} should still refuse {still_refused:?}");
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(still_refused_rule)
         );
     }
 }

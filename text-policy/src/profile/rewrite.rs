@@ -281,7 +281,9 @@ fn run_rewrite(
             let mut chars = input.char_indices();
             while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
                 let previous = prev;
-                prev = Some(scalar);
+                if !checks::is_unconditional_paste_debris(scalar) {
+                    prev = Some(scalar);
+                }
                 let replacement = match (rule, scalar) {
                     (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
                     (RuleId::PASTE_DEBRIS_V1, '\u{200B}') => {

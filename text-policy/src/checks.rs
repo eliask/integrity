@@ -223,6 +223,10 @@ pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet 
     set
 }
 
+pub(crate) const fn is_unconditional_paste_debris(scalar: char) -> bool {
+    matches!(scalar, '\u{00AD}' | '\u{2060}' | '\u{FEFF}')
+}
+
 pub(crate) fn se_asian_zwsp_context(
     edition: Edition,
     prev: Option<char>,
@@ -242,17 +246,18 @@ pub(crate) fn se_asian_zwsp_context(
     if !prev_ok {
         return Ok(Some(false));
     }
-    if rest.is_empty() {
-        return Ok(closed.then_some(false));
+    let mut lookahead = rest.char_indices();
+    while let Some((_, next)) = work.next_char_index(&mut lookahead)? {
+        if is_unconditional_paste_debris(next) {
+            continue;
+        }
+        return Ok(Some(
+            edition
+                .letter_scripts(next)
+                .is_some_and(|s| s.intersects(se_asian)),
+        ));
     }
-    let Some((_, next)) = work.next_char_index(&mut rest.char_indices())? else {
-        return Ok(closed.then_some(false));
-    };
-    Ok(Some(
-        edition
-            .letter_scripts(next)
-            .is_some_and(|s| s.intersects(se_asian)),
-    ))
+    Ok(closed.then_some(false))
 }
 
 pub(super) fn invisible(
@@ -267,6 +272,7 @@ pub(super) fn invisible(
     ) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut previous = None;
+    let mut prev_zwsp = None;
     let mut left = JoiningType::NonJoining;
     let res = edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
         let mut listed = None;
@@ -280,9 +286,13 @@ pub(super) fn invisible(
             let joining = edition.joining_type(scalar);
             let joins_left = matches!(left, JoiningType::Left | JoiningType::Dual);
             let prev_scalar = previous;
+            let prev_zwsp_scalar = prev_zwsp;
             let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
                 && prev_scalar.is_some_and(|c| edition.combining_class(c) == 9);
             previous = Some(scalar);
+            if !is_unconditional_paste_debris(scalar) {
+                prev_zwsp = Some(scalar);
+            }
             if joining != JoiningType::Transparent {
                 left = joining;
             }
@@ -303,7 +313,7 @@ pub(super) fn invisible(
             if scalar == '\u{200B}'
                 && se_asian_zwsp_context(
                     edition,
-                    prev_scalar,
+                    prev_zwsp_scalar,
                     text.get(end..).ok_or(Exhaustion::Internal)?,
                     closed,
                     work,
@@ -391,9 +401,13 @@ pub(super) fn nonstandard_separators(
     let cjk_scripts = resolve_script_set(edition, &["Hani", "Hira", "Kana", "Hang", "Bopo"]);
     let mut prev_ogam = false;
     let mut prev_cjk = false;
+    let mut cjk_space_run: Option<bool> = None;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
         let end = at + scalar.len_utf8();
+        if scalar != '\u{3000}' {
+            cjk_space_run = None;
+        }
         match scalar {
             '\u{2028}' | '\u{2029}' => {
                 prev_ogam = false;
@@ -435,25 +449,29 @@ pub(super) fn nonstandard_separators(
                 }
             }
             '\u{3000}' => {
-                let has_cjk = if prev_cjk {
+                let has_cjk = if let Some(valid) = cjk_space_run {
+                    valid
+                } else if prev_cjk {
                     true
                 } else {
-                    let rest = chars.as_str();
-                    if rest.is_empty() {
-                        if !closed {
-                            break;
+                    let mut lookahead = chars.as_str().char_indices();
+                    let mut found = None;
+                    while let Some((_, next)) = work.next_char_index(&mut lookahead)? {
+                        if next == '\u{3000}' {
+                            continue;
                         }
-                        false
-                    } else {
-                        let mut lookahead = rest.char_indices();
-                        work.next_char_index(&mut lookahead)?
-                            .is_some_and(|(_, next)| {
-                                is_cjk_context_scalar(edition, cjk_scripts, next)
-                            })
+                        found = Some(is_cjk_context_scalar(edition, cjk_scripts, next));
+                        break;
+                    }
+                    match found {
+                        Some(valid) => valid,
+                        None if !closed => break,
+                        None => false,
                     }
                 };
                 prev_ogam = false;
                 prev_cjk = false;
+                cjk_space_run = Some(has_cjk);
                 if !has_cjk
                     && matches!(
                         emit(at..end, FindingKind::IdeographicSpaceContext, work)?,
