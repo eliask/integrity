@@ -1,9 +1,9 @@
 use std::ops::Range;
 
+use crate::accounting::{MatchBreak, MatchControl, WorkMeter};
 use crate::{
-    Class, Classes, Error, FindingKind, Rule, Work, emoji,
+    Class, Classes, Exhaustion, FindingKind, RuleId, emoji,
     generated_properties::{STYLED_COMPATIBILITY, WORD_SCRIPT_GROUPS},
-    profile::Rules,
     range_value,
 };
 use bounded_unicode::{Edition, JoiningType, ScriptSet};
@@ -49,9 +49,9 @@ pub(super) fn mixed_script_words(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work<'_>,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut Work<'_>) -> Result<(), Error>,
-) -> Result<(), Error> {
+    work: &mut WorkMeter<'_>,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
     #[cfg(feature = "edition-u18")]
     let custom_groups;
     #[cfg(feature = "edition-u18")]
@@ -73,8 +73,9 @@ pub(super) fn mixed_script_words(
         if scripts.is_none() && !edition.is_mark(scalar) {
             if let Some(start) = start.take()
                 && failed
+                && matches!(emit(Some(start..at), work)?, MatchControl::Decided(()))
             {
-                emit(Some(start..at), work)?;
+                return Ok(MatchControl::Decided(()));
             }
             possible_scripts = None;
             possible_groups = ALL_WORD_SCRIPT_GROUPS;
@@ -101,50 +102,51 @@ pub(super) fn mixed_script_words(
             possible_groups &= matching_groups;
             if next_scripts.is_empty() && possible_groups == 0 {
                 failed = true;
-                emit(None, work)?;
+                if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                    return Ok(MatchControl::Decided(()));
+                }
             }
         }
     }
     if let Some(start) = start
         && closed
         && failed
+        && matches!(
+            emit(Some(start..text.len()), work)?,
+            MatchControl::Decided(())
+        )
     {
-        emit(Some(start..text.len()), work)?;
+        return Ok(MatchControl::Decided(()));
     }
-    Ok(())
+    Ok(MatchControl::Continue)
 }
 
-pub(super) fn scalars(
+pub(super) fn scalar_rule(
     edition: Edition,
     text: &str,
     closed: bool,
-    rules: Rules,
-    work: &mut Work<'_>,
-    mut emit: impl FnMut(Range<usize>, FindingKind, Rule, &mut Work<'_>) -> Result<(), Error>,
-) -> Result<(), Error> {
-    let bidi = rules.has(Rule::BidiControls);
-    let strict_controls = rules.has(Rule::Controls);
-    let text_controls = rules.has(Rule::ControlsExceptTabLf);
-    let styled = rules.has(Rule::StyledAlphanumerics);
-    let private = rules.has(Rule::PrivateUse);
-    let unassigned = rules.has(Rule::Unassigned);
-    if !(bidi || strict_controls || text_controls || styled || private || unassigned) {
-        return Ok(());
-    }
-
+    rule: RuleId,
+    work: &mut WorkMeter<'_>,
+    mut emit: impl FnMut(
+        Range<usize>,
+        FindingKind,
+        &mut WorkMeter<'_>,
+    ) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
         let end = at + scalar.len_utf8();
         let classes = Classes::for_edition(edition, scalar);
-        let kind = FindingKind::Scalar { scalar, classes };
-        if bidi && classes.contains(Class::BidiControl) {
-            emit(at..end, kind, Rule::BidiControls, work)?;
-        }
-        if classes.contains(Class::Control) {
-            if strict_controls {
-                emit(at..end, kind, Rule::Controls, work)?;
+        let control = match rule {
+            RuleId::BIDI_CONTROLS_V1 if classes.contains(Class::BidiControl) => {
+                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
             }
-            if text_controls && !matches!(scalar, '\t' | '\n') {
+            RuleId::CONTROLS_V1 if classes.contains(Class::Control) => {
+                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+            }
+            RuleId::CONTROLS_EXCEPT_TAB_LF_V1
+                if classes.contains(Class::Control) && !matches!(scalar, '\t' | '\n') =>
+            {
                 if scalar == '\r' {
                     let rest = chars.as_str();
                     let in_crlf = if rest.is_empty() {
@@ -157,27 +159,34 @@ pub(super) fn scalars(
                         continue;
                     }
                 }
-                emit(at..end, kind, Rule::ControlsExceptTabLf, work)?;
+                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
             }
-        }
-        if styled && let Some(tag) = range_value(STYLED_COMPATIBILITY, scalar) {
-            emit(
-                at..end,
-                FindingKind::StyledCompatibility { scalar, tag },
-                Rule::StyledAlphanumerics,
-                work,
-            )?;
-        }
-        if private && classes.contains(Class::PrivateUse) {
-            emit(at..end, kind, Rule::PrivateUse, work)?;
-        }
-        if unassigned
-            && (classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter))
-        {
-            emit(at..end, kind, Rule::Unassigned, work)?;
+            RuleId::STYLED_ALPHANUMERICS_V1 => {
+                if let Some(tag) = range_value(STYLED_COMPATIBILITY, scalar) {
+                    emit(
+                        at..end,
+                        FindingKind::StyledCompatibility { scalar, tag },
+                        work,
+                    )?
+                } else {
+                    MatchControl::Continue
+                }
+            }
+            RuleId::PRIVATE_USE_V1 if classes.contains(Class::PrivateUse) => {
+                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+            }
+            RuleId::UNASSIGNED_V1
+                if classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter) =>
+            {
+                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+            }
+            _ => MatchControl::Continue,
+        };
+        if matches!(control, MatchControl::Decided(())) {
+            return Ok(MatchControl::Decided(()));
         }
     }
-    Ok(())
+    Ok(MatchControl::Continue)
 }
 
 // The next ZWNJ ends the lookahead because its joining type is Non_Joining.
@@ -186,8 +195,8 @@ fn joins_on_right(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work<'_>,
-) -> Result<Option<bool>, Error> {
+    work: &mut WorkMeter<'_>,
+) -> Result<Option<bool>, Exhaustion> {
     let mut chars = text.char_indices();
     while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
         let joining = edition.joining_type(scalar);
@@ -205,12 +214,16 @@ pub(super) fn invisible(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work<'_>,
-    mut emit: impl FnMut(Range<usize>, FindingKind, &mut Work<'_>) -> Result<(), Error>,
-) -> Result<(), Error> {
+    work: &mut WorkMeter<'_>,
+    mut emit: impl FnMut(
+        Range<usize>,
+        FindingKind,
+        &mut WorkMeter<'_>,
+    ) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
     let mut previous = None;
     let mut left = JoiningType::NonJoining;
-    edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
+    let res = edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
         let mut listed = None;
         let mut payload_start = None;
         let mut chars = cluster.char_indices();
@@ -227,8 +240,14 @@ pub(super) fn invisible(
             if joining != JoiningType::Transparent {
                 left = joining;
             }
-            if !tag_payload && let Some(start) = payload_start.take() {
-                emit(start..at, FindingKind::TagPayload, work)?;
+            if !tag_payload
+                && let Some(start) = payload_start.take()
+                && matches!(
+                    emit(start..at, FindingKind::TagPayload, work)?,
+                    MatchControl::Decided(())
+                )
+            {
+                return Err(MatchBreak::Decided);
             }
             if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
                 || after_virama
@@ -239,7 +258,7 @@ pub(super) fn invisible(
                 && joins_left
                 && joins_on_right(
                     edition,
-                    text.get(end..).ok_or(Error::Internal)?,
+                    text.get(end..).ok_or(Exhaustion::Internal)?,
                     closed,
                     work,
                 )? != Some(false)
@@ -257,14 +276,27 @@ pub(super) fn invisible(
             if !allowed {
                 if tag_payload {
                     payload_start.get_or_insert(at);
-                } else {
-                    emit(at..end, FindingKind::Scalar { scalar, classes }, work)?;
+                } else if matches!(
+                    emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
+                    MatchControl::Decided(())
+                ) {
+                    return Err(MatchBreak::Decided);
                 }
             }
         }
-        if let Some(start) = payload_start {
-            emit(start..base + cluster.len(), FindingKind::TagPayload, work)?;
+        if let Some(start) = payload_start
+            && matches!(
+                emit(start..base + cluster.len(), FindingKind::TagPayload, work)?,
+                MatchControl::Decided(())
+            )
+        {
+            return Err(MatchBreak::Decided);
         }
-        Ok(())
-    })
+        Ok::<(), MatchBreak>(())
+    });
+    match res {
+        Ok(()) => Ok(MatchControl::Continue),
+        Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
+        Err(MatchBreak::Exhausted(ex)) => Err(ex),
+    }
 }

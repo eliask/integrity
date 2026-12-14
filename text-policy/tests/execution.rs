@@ -970,3 +970,215 @@ fn budget_zero_fails_closed() {
     assert!(exec.charge_output_bytes(1).is_err());
     assert!(exec.reserve_working_storage(1).is_err());
 }
+
+#[test]
+fn utf16_output_bytes_boundary_matches_across_one_shot_evaluate_in_and_evaluate_into() {
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .repair(RuleId::CR_V1)
+        .compile()
+        .unwrap();
+    let opts = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .refused_candidate(false);
+
+    // Unchanged UTF-16LE ("a\u{00E9}b" -> 4 decoded UTF-8 bytes, 6 UTF-16LE input bytes).
+    let unchanged_le: Vec<u16> = "a\u{00E9}b".encode_utf16().collect();
+    let unchanged_bytes: Vec<u8> = unchanged_le.iter().flat_map(|u| u.to_le_bytes()).collect();
+
+    let exact_unchanged = Budget::for_max_input(64).with_output_bytes(4);
+    let ev_one = profile.evaluate_with_options(
+        Input::utf16_le_bytes(&unchanged_bytes),
+        exact_unchanged,
+        &opts,
+    );
+    assert_eq!(ev_one.accepted().unwrap().as_str(), "a\u{00E9}b");
+
+    let mut exec_in = Execution::new(exact_unchanged);
+    let src_in = exec_in
+        .register_source(Input::utf16_le_bytes(&unchanged_bytes))
+        .unwrap();
+    let ev_in = profile.evaluate_in(src_in, &mut exec_in, &opts).unwrap();
+    assert_eq!(ev_in.accepted().unwrap().as_str(), "a\u{00E9}b");
+    assert_eq!(exec_in.usage().output_bytes(), 4);
+
+    let mut exec_into = Execution::new(exact_unchanged);
+    let src_into = exec_into
+        .register_source(Input::utf16_le_bytes(&unchanged_bytes))
+        .unwrap();
+    let mut ws = Workspace::new();
+    let ev_into = profile
+        .evaluate_into(src_into, &mut exec_into, &mut ws, &opts)
+        .unwrap();
+    assert_eq!(ev_into.accepted().unwrap().as_str(), "a\u{00E9}b");
+    assert_eq!(exec_into.usage().output_bytes(), 4);
+
+    // One byte short of decoded UTF-8 length fails with OutputBytes everywhere.
+    let short_unchanged = Budget::for_max_input(64).with_output_bytes(3);
+    assert_eq!(
+        profile
+            .evaluate_with_options(
+                Input::utf16_le_bytes(&unchanged_bytes),
+                short_unchanged,
+                &opts
+            )
+            .outcome(),
+        &Outcome::Incomplete(Exhaustion::OutputBytes)
+    );
+    let mut exec_short_in = Execution::new(short_unchanged);
+    let src_short_in = exec_short_in
+        .register_source(Input::utf16_le_bytes(&unchanged_bytes))
+        .unwrap();
+    assert_eq!(
+        profile
+            .evaluate_in(src_short_in, &mut exec_short_in, &opts)
+            .unwrap()
+            .outcome(),
+        &Outcome::Incomplete(Exhaustion::OutputBytes)
+    );
+    let mut exec_short_into = Execution::new(short_unchanged);
+    let src_short_into = exec_short_into
+        .register_source(Input::utf16_le_bytes(&unchanged_bytes))
+        .unwrap();
+    let mut ws_short = Workspace::new();
+    assert_eq!(
+        profile
+            .evaluate_into(src_short_into, &mut exec_short_into, &mut ws_short, &opts)
+            .unwrap()
+            .outcome(),
+        &Outcome::Incomplete(Exhaustion::OutputBytes)
+    );
+
+    // Repaired UTF-16LE ("a\rb" -> 3 decoded UTF-8 bytes + 3 repaired UTF-8 bytes in Execution).
+    let repaired_le: Vec<u16> = "a\rb".encode_utf16().collect();
+    let repaired_bytes: Vec<u8> = repaired_le.iter().flat_map(|u| u.to_le_bytes()).collect();
+
+    let tight_repaired = Budget::for_max_input(64).with_output_bytes(5);
+    let mut exec_rep_fail = Execution::new(tight_repaired);
+    let src_rep_fail = exec_rep_fail
+        .register_source(Input::utf16_le_bytes(&repaired_bytes))
+        .unwrap();
+    assert_eq!(
+        profile
+            .evaluate_in(src_rep_fail, &mut exec_rep_fail, &opts)
+            .unwrap()
+            .outcome(),
+        &Outcome::Incomplete(Exhaustion::OutputBytes)
+    );
+
+    let pass_repaired = Budget::for_max_input(64).with_output_bytes(6);
+    let mut exec_rep_in = Execution::new(pass_repaired);
+    let src_rep_in = exec_rep_in
+        .register_source(Input::utf16_le_bytes(&repaired_bytes))
+        .unwrap();
+    let ev_rep_in = profile
+        .evaluate_in(src_rep_in, &mut exec_rep_in, &opts)
+        .unwrap();
+    assert_eq!(ev_rep_in.accepted().unwrap().as_str(), "a\nb");
+    assert_eq!(exec_rep_in.usage().output_bytes(), 6);
+
+    let mut exec_rep_into = Execution::new(pass_repaired);
+    let src_rep_into = exec_rep_into
+        .register_source(Input::utf16_le_bytes(&repaired_bytes))
+        .unwrap();
+    let mut ws_rep = Workspace::new();
+    let ev_rep_into = profile
+        .evaluate_into(src_rep_into, &mut exec_rep_into, &mut ws_rep, &opts)
+        .unwrap();
+    assert_eq!(ev_rep_into.accepted().unwrap().as_str(), "a\nb");
+    assert_eq!(exec_rep_into.usage().output_bytes(), 6);
+}
+
+#[test]
+fn refused_candidate_optional_storage_is_single_charged_across_adapters() {
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .reject(RuleId::BIDI_CONTROLS_V1)
+        .compile()
+        .unwrap();
+    let utf16_units: Vec<u16> = "ok\u{202E}".encode_utf16().collect();
+    let utf16_bytes: Vec<u8> = utf16_units.iter().flat_map(|u| u.to_le_bytes()).collect();
+    // 5 decoded UTF-8 bytes ("ok\u{202E}"), single 64-byte tracked String capacity in optional pool.
+    let tight_budget = Budget::for_max_input(64)
+        .with_output_bytes(5)
+        .with_optional_storage_bytes(64);
+    let opts_cand = ReportOptions::new()
+        .counts(true)
+        .findings(0)
+        .observations(0)
+        .refused_candidate(true);
+
+    let ev_one = profile.evaluate_with_options(
+        Input::utf16_le_bytes(&utf16_bytes),
+        tight_budget,
+        &opts_cand,
+    );
+    let Outcome::Refuse(ref_one) = ev_one.outcome() else {
+        panic!("expected Refuse, got {:?}", ev_one.outcome());
+    };
+    assert_eq!(ref_one.diagnostic_candidate(), Some("ok\u{202E}"));
+    assert_eq!(ev_one.report().counts_state(), SectionState::Complete);
+
+    let mut exec_in = Execution::new(tight_budget);
+    let src_in = exec_in
+        .register_source(Input::utf16_le_bytes(&utf16_bytes))
+        .unwrap();
+    let ev_in = profile
+        .evaluate_in(src_in, &mut exec_in, &opts_cand)
+        .unwrap();
+    let Outcome::Refuse(ref_in) = ev_in.outcome() else {
+        panic!("expected Refuse, got {:?}", ev_in.outcome());
+    };
+    assert_eq!(ref_in.diagnostic_candidate(), Some("ok\u{202E}"));
+    assert_eq!(exec_in.usage().peak_optional_storage_bytes(), 64);
+
+    let mut exec_into = Execution::new(tight_budget);
+    let src_into = exec_into
+        .register_source(Input::utf16_le_bytes(&utf16_bytes))
+        .unwrap();
+    let mut ws = Workspace::new();
+    let ev_into = profile
+        .evaluate_into(src_into, &mut exec_into, &mut ws, &opts_cand)
+        .unwrap();
+    let Outcome::Refuse(ref_into) = ev_into.outcome() else {
+        panic!("expected Refuse, got {:?}", ev_into.outcome());
+    };
+    assert_eq!(ref_into.diagnostic_candidate(), Some("ok\u{202E}"));
+    assert_eq!(exec_into.usage().peak_optional_storage_bytes(), 64);
+
+    let mut exec_str_into = Execution::new(tight_budget);
+    let src_str_into = exec_str_into
+        .register_source(Input::str("ok\u{202E}"))
+        .unwrap();
+    ws.reset();
+    let ev_str_into = profile
+        .evaluate_into(src_str_into, &mut exec_str_into, &mut ws, &opts_cand)
+        .unwrap();
+    let Outcome::Refuse(ref_str_into) = ev_str_into.outcome() else {
+        panic!("expected Refuse, got {:?}", ev_str_into.outcome());
+    };
+    assert_eq!(ref_str_into.diagnostic_candidate(), Some("ok\u{202E}"));
+    assert_eq!(exec_str_into.usage().peak_optional_storage_bytes(), 64);
+
+    // When refused_candidate=false, counts do not allocate from optional_storage_bytes.
+    let zero_opt_budget = Budget::for_max_input(64).with_optional_storage_bytes(0);
+    let opts_no_cand = ReportOptions::new()
+        .counts(true)
+        .findings(0)
+        .observations(0)
+        .refused_candidate(false);
+    let mut exec_zero = Execution::new(zero_opt_budget);
+    let src_zero = exec_zero.register_source(Input::str("ok\u{202E}")).unwrap();
+    ws.reset();
+    let ev_zero = profile
+        .evaluate_into(src_zero, &mut exec_zero, &mut ws, &opts_no_cand)
+        .unwrap();
+    let Outcome::Refuse(ref_zero) = ev_zero.outcome() else {
+        panic!("expected Refuse, got {:?}", ev_zero.outcome());
+    };
+    assert_eq!(ref_zero.diagnostic_candidate(), None);
+    assert_eq!(ev_zero.report().counts_state(), SectionState::Complete);
+    assert_eq!(exec_zero.usage().peak_optional_storage_bytes(), 0);
+}

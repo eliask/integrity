@@ -9,9 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bounded_unicode::{Edition, Meter};
 
-use crate::evaluation::{
-    Evaluation, MeasureOutcome, PolicyIdentity, evaluate_in_execution, inspect_in_execution,
-};
+use crate::accounting::{Accounting, WorkMeter};
+use crate::evaluation::{Evaluation, MeasureOutcome, PolicyIdentity, inspect_in_execution};
 use crate::ingress::Input;
 use crate::location::{Attribution, EditMap, Offset, SourceId, SourceInfo, Span, SpanSet};
 use crate::{Exhaustion, Profile, ReportOptions};
@@ -505,10 +504,6 @@ impl StorageAccount {
     pub(crate) fn restore_live(&mut self, live_bytes: u64) {
         self.live_bytes = live_bytes.min(self.limit);
     }
-
-    pub(crate) fn record_peak(&mut self, peak_bytes: u64) {
-        self.peak_bytes = self.peak_bytes.max(peak_bytes.min(self.limit));
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -560,6 +555,54 @@ pub(crate) fn grow_tracked_vec<T>(
 
     *requested_cap = target_cap;
     Ok(())
+}
+
+pub(crate) fn shrink_tracked_vec_exact<T>(
+    vec: &mut Vec<T>,
+    requested_cap: &mut usize,
+    storage: Option<&mut StorageAccount>,
+) {
+    let len = vec.len();
+    if len >= *requested_cap {
+        return;
+    }
+    let Ok(elem_size) = u64::try_from(size_of::<T>()) else {
+        return;
+    };
+    let Some(new_bytes) = u64::try_from(len)
+        .ok()
+        .and_then(|n| n.checked_mul(elem_size))
+    else {
+        return;
+    };
+    let old_cap = *requested_cap;
+    let Some(old_bytes) = u64::try_from(old_cap)
+        .ok()
+        .and_then(|n| n.checked_mul(elem_size))
+    else {
+        return;
+    };
+    if let Some(acc) = storage {
+        if acc.reserve(new_bytes).is_err() {
+            return;
+        }
+        let mut exact = Vec::new();
+        if exact.try_reserve_exact(len).is_err() {
+            acc.release(new_bytes);
+            return;
+        }
+        exact.append(vec);
+        *vec = exact;
+        *requested_cap = len;
+        acc.release(old_bytes);
+    } else {
+        let mut exact = Vec::new();
+        if exact.try_reserve_exact(len).is_ok() {
+            exact.append(vec);
+            *vec = exact;
+            *requested_cap = len;
+        }
+    }
 }
 
 pub(crate) fn grow_tracked_string(
@@ -794,7 +837,6 @@ impl TrackedString {
 pub struct Workspace {
     pub(crate) output: TrackedString,
     pub(crate) temporary: TrackedString,
-    pub(crate) scratch: TrackedString,
 }
 
 impl Workspace {
@@ -803,7 +845,6 @@ impl Workspace {
         Self {
             output: TrackedString::new(),
             temporary: TrackedString::new(),
-            scratch: TrackedString::new(),
         }
     }
 
@@ -811,14 +852,12 @@ impl Workspace {
     pub fn reset(&mut self) {
         self.output.clear_retaining_capacity();
         self.temporary.clear_retaining_capacity();
-        self.scratch.clear_retaining_capacity();
     }
 
     /// Drop internal allocations and reset [`Workspace::retained_bytes`] to `0`.
     pub fn release_storage(&mut self) {
         self.output.release_storage();
         self.temporary.release_storage();
-        self.scratch.release_storage();
     }
 
     /// Engine-requested buffer capacity in bytes currently retained by this workspace.
@@ -826,7 +865,6 @@ impl Workspace {
         self.output
             .retained_bytes()
             .saturating_add(self.temporary.retained_bytes())
-            .saturating_add(self.scratch.retained_bytes())
     }
 }
 
@@ -1401,14 +1439,9 @@ impl<'c> Execution<'c> {
                 return Ok(Attribution::Unavailable);
             };
 
-            let mut step_meter = ChainMeter {
-                remaining: &mut self.remaining_work,
-                used: &mut self.used_work,
-                cancel: self.cancel.as_dyn(),
-                exhaustion: None,
-            };
+            let mut step_meter = WorkMeter::with_cancel(self.remaining_work, self.cancel.as_dyn());
 
-            let next_state = match cur_state {
+            let next_state_res = match cur_state {
                 ChainState::Exact(s) => match edit_map.try_attribute_pass_range_raw_tracked(
                     pass_idx,
                     s.start(),
@@ -1416,8 +1449,8 @@ impl<'c> Execution<'c> {
                     &mut step_meter,
                     Some(&mut self.mandatory_storage),
                 ) {
-                    Ok(out) => ChainState::from_outcome(out),
-                    Err(err) => return Err(map_span_compute_err(err, step_meter.exhaustion)),
+                    Ok(out) => Ok(ChainState::from_outcome(out)),
+                    Err(err) => Err(map_span_compute_err(err)),
                 },
                 ChainState::Covering(s) => match edit_map.try_attribute_pass_range_raw_tracked(
                     pass_idx,
@@ -1426,8 +1459,10 @@ impl<'c> Execution<'c> {
                     &mut step_meter,
                     Some(&mut self.mandatory_storage),
                 ) {
-                    Ok(crate::location::AttributedOutcome::Exact(r)) => ChainState::Covering(r),
-                    Ok(crate::location::AttributedOutcome::Covering(r)) => ChainState::Covering(r),
+                    Ok(crate::location::AttributedOutcome::Exact(r)) => Ok(ChainState::Covering(r)),
+                    Ok(crate::location::AttributedOutcome::Covering(r)) => {
+                        Ok(ChainState::Covering(r))
+                    }
                     Ok(crate::location::AttributedOutcome::Disjoint(mut inner)) => {
                         let cov = match (inner.as_slice().first(), inner.as_slice().last()) {
                             (Some(first), Some(last)) => {
@@ -1436,17 +1471,22 @@ impl<'c> Execution<'c> {
                             _ => None,
                         };
                         inner.release(Some(&mut self.mandatory_storage));
-                        cov.map_or(ChainState::Unavailable, ChainState::Covering)
+                        Ok(cov.map_or(ChainState::Unavailable, ChainState::Covering))
                     }
-                    Ok(crate::location::AttributedOutcome::Inserted(a)) => ChainState::Inserted(a),
-                    Ok(crate::location::AttributedOutcome::Unavailable) => ChainState::Unavailable,
-                    Err(err) => return Err(map_span_compute_err(err, step_meter.exhaustion)),
+                    Ok(crate::location::AttributedOutcome::Inserted(a)) => {
+                        Ok(ChainState::Inserted(a))
+                    }
+                    Ok(crate::location::AttributedOutcome::Unavailable) => {
+                        Ok(ChainState::Unavailable)
+                    }
+                    Err(err) => Err(map_span_compute_err(err)),
                 },
                 ChainState::Disjoint(mut old_spans) => {
                     let mut spans = TrackedVec::<Span>::new();
                     let mut approx = false;
                     let mut inserted_fallback = None;
                     let mut unavailable = false;
+                    let mut loop_err = None;
                     for s in old_spans.as_slice() {
                         let mapped = match edit_map.try_attribute_pass_range_raw_tracked(
                             pass_idx,
@@ -1457,9 +1497,8 @@ impl<'c> Execution<'c> {
                         ) {
                             Ok(m) => m,
                             Err(err) => {
-                                spans.release(Some(&mut self.mandatory_storage));
-                                old_spans.release(Some(&mut self.mandatory_storage));
-                                return Err(map_span_compute_err(err, step_meter.exhaustion));
+                                loop_err = Some(map_span_compute_err(err));
+                                break;
                             }
                         };
                         match mapped {
@@ -1467,9 +1506,8 @@ impl<'c> Execution<'c> {
                                 if let Err(sf) =
                                     spans.try_push(r, Some(&mut self.mandatory_storage))
                                 {
-                                    spans.release(Some(&mut self.mandatory_storage));
-                                    old_spans.release(Some(&mut self.mandatory_storage));
-                                    return Err(map_storage_fail(sf));
+                                    loop_err = Some(map_storage_fail(sf));
+                                    break;
                                 }
                             }
                             crate::location::AttributedOutcome::Covering(r) => {
@@ -1477,9 +1515,8 @@ impl<'c> Execution<'c> {
                                 if let Err(sf) =
                                     spans.try_push(r, Some(&mut self.mandatory_storage))
                                 {
-                                    spans.release(Some(&mut self.mandatory_storage));
-                                    old_spans.release(Some(&mut self.mandatory_storage));
-                                    return Err(map_storage_fail(sf));
+                                    loop_err = Some(map_storage_fail(sf));
+                                    break;
                                 }
                             }
                             crate::location::AttributedOutcome::Disjoint(mut inner) => {
@@ -1487,13 +1524,14 @@ impl<'c> Execution<'c> {
                                     if let Err(sf) =
                                         spans.try_push(r, Some(&mut self.mandatory_storage))
                                     {
-                                        inner.release(Some(&mut self.mandatory_storage));
-                                        spans.release(Some(&mut self.mandatory_storage));
-                                        old_spans.release(Some(&mut self.mandatory_storage));
-                                        return Err(map_storage_fail(sf));
+                                        loop_err = Some(map_storage_fail(sf));
+                                        break;
                                     }
                                 }
                                 inner.release(Some(&mut self.mandatory_storage));
+                                if loop_err.is_some() {
+                                    break;
+                                }
                             }
                             crate::location::AttributedOutcome::Inserted(anchor) => {
                                 if inserted_fallback.is_none() {
@@ -1507,25 +1545,28 @@ impl<'c> Execution<'c> {
                         }
                     }
                     old_spans.release(Some(&mut self.mandatory_storage));
-                    if unavailable {
+                    if let Some(err) = loop_err {
                         spans.release(Some(&mut self.mandatory_storage));
-                        ChainState::Unavailable
+                        Err(err)
+                    } else if unavailable {
+                        spans.release(Some(&mut self.mandatory_storage));
+                        Ok(ChainState::Unavailable)
                     } else if spans.as_slice().is_empty() {
                         spans.release(Some(&mut self.mandatory_storage));
-                        inserted_fallback.map_or(ChainState::Unavailable, ChainState::Inserted)
+                        Ok(inserted_fallback.map_or(ChainState::Unavailable, ChainState::Inserted))
                     } else {
                         merge_attributed_spans(
                             &mut spans,
                             approx,
                             Some(&mut self.mandatory_storage),
-                        )?
+                        )
                     }
                 }
                 ChainState::Inserted(anchor) => {
                     if let Some(parent_anchor) =
                         edit_map.attribute_pass_anchor(pass_idx, anchor.offset(), anchor.affinity())
                     {
-                        ChainState::Inserted(parent_anchor)
+                        Ok(ChainState::Inserted(parent_anchor))
                     } else {
                         match edit_map.try_attribute_pass_range_raw_tracked(
                             pass_idx,
@@ -1534,17 +1575,21 @@ impl<'c> Execution<'c> {
                             &mut step_meter,
                             Some(&mut self.mandatory_storage),
                         ) {
-                            Ok(out) => ChainState::from_outcome(out),
-                            Err(err) => {
-                                return Err(map_span_compute_err(err, step_meter.exhaustion));
-                            }
+                            Ok(out) => Ok(ChainState::from_outcome(out)),
+                            Err(err) => Err(map_span_compute_err(err)),
                         }
                     }
                 }
-                ChainState::Unavailable => return Ok(Attribution::Unavailable),
+                ChainState::Unavailable => {
+                    self.set_remaining_work(step_meter.remaining());
+                    return Ok(Attribution::Unavailable);
+                }
             };
+            let next_source = edit_map.original_source().id();
+            self.set_remaining_work(step_meter.remaining());
+            let next_state = next_state_res?;
 
-            cur_source = edit_map.original_source().id();
+            cur_source = next_source;
             cur_state = next_state;
         }
     }
@@ -1630,12 +1675,11 @@ impl<'c> Execution<'c> {
         Ok(())
     }
 
-    pub(crate) fn optional_work_and_last_edit_map(
+    pub(crate) fn optional_accounting_and_last_edit_map(
         &mut self,
-    ) -> (crate::Work<'_>, Option<&EditMap>) {
-        let work = crate::Work::with_execution(
-            self.remaining_optional_work,
-            self.cancel.as_dyn(),
+    ) -> (Accounting<'_>, Option<&EditMap>) {
+        let acct = Accounting::new(
+            WorkMeter::with_cancel(self.remaining_optional_work, self.cancel.as_dyn()),
             Some(&mut self.optional_storage),
         );
         let edit_map = self
@@ -1643,21 +1687,19 @@ impl<'c> Execution<'c> {
             .as_slice()
             .last()
             .map(|link| &link.edit_map);
-        (work, edit_map)
+        (acct, edit_map)
     }
 
-    pub(crate) fn mandatory_work(&mut self) -> crate::Work<'_> {
-        crate::Work::with_execution(
-            self.remaining_work,
-            self.cancel.as_dyn(),
+    pub(crate) fn mandatory_accounting(&mut self) -> Accounting<'_> {
+        Accounting::new(
+            WorkMeter::with_cancel(self.remaining_work, self.cancel.as_dyn()),
             Some(&mut self.mandatory_storage),
         )
     }
 
-    pub(crate) fn optional_work_ctx(&mut self) -> crate::Work<'_> {
-        crate::Work::with_execution(
-            self.remaining_optional_work,
-            self.cancel.as_dyn(),
+    pub(crate) fn optional_accounting(&mut self) -> Accounting<'_> {
+        Accounting::new(
+            WorkMeter::with_cancel(self.remaining_optional_work, self.cancel.as_dyn()),
             Some(&mut self.optional_storage),
         )
     }
@@ -1670,10 +1712,6 @@ impl<'c> Execution<'c> {
 
     pub(crate) fn remaining_output_bytes(&self) -> u64 {
         self.remaining_output_bytes
-    }
-
-    pub(crate) fn remaining_optional_work(&self) -> u64 {
-        self.remaining_optional_work
     }
 
     pub(crate) fn set_remaining_optional_work(&mut self, remaining: u64) {
@@ -1691,33 +1729,6 @@ impl<'c> Execution<'c> {
     }
 }
 
-struct ChainMeter<'a> {
-    remaining: &'a mut u64,
-    used: &'a mut u64,
-    cancel: Option<&'a dyn CancelSignal>,
-    exhaustion: Option<Exhaustion>,
-}
-
-impl Meter for ChainMeter<'_> {
-    type Error = Exhaustion;
-
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-        if let Some(cancel) = self.cancel
-            && cancel.is_cancelled()
-        {
-            self.exhaustion = Some(Exhaustion::Cancelled);
-            return Err(Exhaustion::Cancelled);
-        }
-        let next = self.remaining.checked_sub(units).ok_or_else(|| {
-            self.exhaustion = Some(Exhaustion::Work);
-            Exhaustion::Work
-        })?;
-        *self.remaining = next;
-        *self.used = self.used.saturating_add(units);
-        Ok(())
-    }
-}
-
 fn map_storage_fail(sf: StorageFail) -> Exhaustion {
     match sf {
         StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
@@ -1725,12 +1736,9 @@ fn map_storage_fail(sf: StorageFail) -> Exhaustion {
     }
 }
 
-fn map_span_compute_err(
-    err: crate::location::SpanComputeError<Exhaustion>,
-    override_ex: Option<Exhaustion>,
-) -> Exhaustion {
+fn map_span_compute_err(err: crate::location::SpanComputeError<Exhaustion>) -> Exhaustion {
     match err {
-        crate::location::SpanComputeError::Meter(ex) => override_ex.unwrap_or(ex),
+        crate::location::SpanComputeError::Meter(ex) => ex,
         crate::location::SpanComputeError::AllocationFailed => Exhaustion::AllocationFailed,
         crate::location::SpanComputeError::WorkingStorage => Exhaustion::WorkingStorage,
     }
@@ -1777,6 +1785,17 @@ impl ChainState {
             Self::Unavailable => Attribution::Unavailable,
         }
     }
+}
+
+pub(crate) fn merge_spans_to_attribution(
+    spans: &mut TrackedVec<Span>,
+    approximate: bool,
+    mut storage: Option<&mut StorageAccount>,
+) -> Result<Attribution, Exhaustion> {
+    Ok(
+        merge_attributed_spans(spans, approximate, storage.as_deref_mut())?
+            .into_attribution(storage),
+    )
 }
 
 fn merge_attributed_spans(
@@ -2018,11 +2037,10 @@ impl<'c, 'id> ExecutionScope<'c, 'id> {
         requirements: &AdmissionRequirements,
         options: &ReportOptions,
     ) -> Result<BrandedEvaluation<'ws, 'id>, ExecutionError> {
-        let evaluation = evaluate_in_execution(
-            profile,
+        let evaluation = profile.evaluate_into_with_requirements(
             source.handle,
             &mut self.execution,
-            Some(workspace),
+            workspace,
             requirements,
             options,
         )?;

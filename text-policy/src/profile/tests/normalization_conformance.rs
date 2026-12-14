@@ -1,7 +1,8 @@
 #![allow(clippy::unwrap_used)]
 use bounded_unicode::Edition;
 
-use crate::{Budget, Error, PolicyBuilder, Profile, Repertoire, RuleId, Work};
+use crate::accounting::WorkMeter;
+use crate::{Budget, Exhaustion, PolicyBuilder, Profile, Repertoire, RuleId};
 #[cfg(feature = "emoji-data")]
 use crate::{DecidingTarget, Outcome, ReportOptions};
 
@@ -13,7 +14,7 @@ mod composition;
 #[allow(dead_code)]
 mod decomposition;
 
-fn nfc(input: &str, work: &mut Work<'_>) -> Result<String, Error> {
+fn nfc(input: &str, work: &mut WorkMeter<'_>) -> Result<String, Exhaustion> {
     Ok(Edition::U18_0_2026
         .nfc_scalars(input, work)?
         .into_iter()
@@ -72,7 +73,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
             .normalization_changes(
                 ch.encode_utf8(&mut [0; 4]),
                 true,
-                &mut Work::new(u64::MAX),
+                &mut WorkMeter::new(u64::MAX),
                 |change, _| {
                     compare(
                         change.source(),
@@ -100,7 +101,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
             .iter()
             .map(|&cp| scalar(cp))
             .collect();
-        compare(&input, &nfc(&input, &mut Work::new(u64::MAX)).unwrap());
+        compare(&input, &nfc(&input, &mut WorkMeter::new(u64::MAX)).unwrap());
     }
 
     let hangul = (0x1100..=0x1112)
@@ -117,7 +118,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
         .chain(hangul)
     {
         let input: String = [scalar(a), scalar(b)].into_iter().collect();
-        let normalized = nfc(&input, &mut Work::new(u64::MAX)).unwrap();
+        let normalized = nfc(&input, &mut WorkMeter::new(u64::MAX)).unwrap();
         compare(&input, &normalized);
         pairs += 1;
     }
@@ -160,7 +161,7 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
         let [c1, c2, c3, c4, c5] = &cols;
         for (input, expected) in [(c1, c2), (c2, c2), (c3, c2), (c4, c4), (c5, c4)] {
             assert_eq!(
-                &nfc(input, &mut Work::new(u64::MAX)).unwrap(),
+                &nfc(input, &mut WorkMeter::new(u64::MAX)).unwrap(),
                 expected,
                 "{row}"
             );

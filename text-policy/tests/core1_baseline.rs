@@ -787,8 +787,8 @@ fn limit_cases() {
             HistoricalLimitProjection {
                 pre_core1_findings: 0,
                 pre_core1_work: 12,
-                core1_incomplete_work: 18,
-                core1_refuse_work: 19,
+                core1_incomplete_work: 14,
+                core1_refuse_work: 15,
                 deciding_unit: Unit::Scalars,
                 deciding_bound: 2,
                 expect_unavailable_fit_at_boundary: false,
@@ -800,8 +800,8 @@ fn limit_cases() {
             HistoricalLimitProjection {
                 pre_core1_findings: 0,
                 pre_core1_work: 17,
-                core1_incomplete_work: 22,
-                core1_refuse_work: 23,
+                core1_incomplete_work: 17,
+                core1_refuse_work: 18,
                 deciding_unit: Unit::Scalars,
                 deciding_bound: 2,
                 expect_unavailable_fit_at_boundary: true,
@@ -813,8 +813,8 @@ fn limit_cases() {
             HistoricalLimitProjection {
                 pre_core1_findings: 0,
                 pre_core1_work: 12,
-                core1_incomplete_work: 16,
-                core1_refuse_work: 17,
+                core1_incomplete_work: 12,
+                core1_refuse_work: 13,
                 deciding_unit: Unit::Scalars,
                 deciding_bound: 0,
                 expect_unavailable_fit_at_boundary: false,
@@ -826,8 +826,8 @@ fn limit_cases() {
             HistoricalLimitProjection {
                 pre_core1_findings: 0,
                 pre_core1_work: 11,
-                core1_incomplete_work: 15,
-                core1_refuse_work: 16,
+                core1_incomplete_work: 11,
+                core1_refuse_work: 12,
                 deciding_unit: Unit::Bytes,
                 deciding_bound: 2,
                 expect_unavailable_fit_at_boundary: false,
@@ -949,21 +949,21 @@ fn limit_cases() {
         }
 
         if id == "repaired-limit-priority-scalars" {
-            // accounting-v1.json pins Input::str("ab\rc") at work 19 (Incomplete) -> 20 (Refuse).
+            // accounting-v1.json pins Input::str("ab\rc") at work 14 (Incomplete) -> 15 (Refuse).
             let text = std::str::from_utf8(&input).unwrap();
-            let ev_19 = profile.evaluate_with_options(
+            let ev_low = profile.evaluate_with_options(
                 Input::str(text),
-                BUDGET.with_work(19),
+                BUDGET.with_work(14),
                 &MINIMAL_OPTIONS,
             );
-            assert_eq!(ev_19.outcome(), &Outcome::Incomplete(Exhaustion::Work));
-            let ev_20 = profile.evaluate_with_options(
+            assert_eq!(ev_low.outcome(), &Outcome::Incomplete(Exhaustion::Work));
+            let ev_high = profile.evaluate_with_options(
                 Input::str(text),
-                BUDGET.with_work(20),
+                BUDGET.with_work(15),
                 &MINIMAL_OPTIONS,
             );
             assert!(matches!(
-                ev_20.outcome(),
+                ev_high.outcome(),
                 Outcome::Refuse(r)
                     if r.deciding_refusal().target()
                         == &DecidingTarget::MaxLimit {

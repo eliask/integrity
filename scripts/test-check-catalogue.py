@@ -33,16 +33,16 @@ class TestReferences(unittest.TestCase):
             artifact(crate, "target/debug/deps/text_policy-def"),
             artifact(core_rules, "target/debug/deps/core_rules-ghi"),
             "     Running unittests src/lib.rs (target/debug/deps/bounded_unicode-abc)",
-            "test scan::malformed_source_prepays_findings_consolidation_at_any_retention_cap ... ok",
+            "test finding_amplification_refuses_malformed_bytes_and_caps_retained_findings ... ok",
             "     Running unittests src/lib.rs (target/debug/deps/text_policy-def)",
-            "test another::malformed_source_prepays_findings_consolidation_at_any_retention_cap ... ok",
+            "test another::finding_amplification_refuses_malformed_bytes_and_caps_retained_findings ... ok",
             "     Running tests/core_rules.rs (target/debug/deps/core_rules-ghi)",
             "test scalar_rules_report_distinct_findings ... ok",
         ])
         passed = catalogue.passing_tests(results)
         with self.assertRaisesRegex(ValueError, "did not run and pass"):
             catalogue.test_link({
-                "test": "text-policy/src/scan.rs::malformed_source_prepays_findings_consolidation_at_any_retention_cap",
+                "test": "text-policy/tests/core_rules.rs::finding_amplification_refuses_malformed_bytes_and_caps_retained_findings",
                 "bytes": r"\xFF",
             }, passed)
         catalogue.test_link({

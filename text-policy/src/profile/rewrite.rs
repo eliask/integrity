@@ -3,22 +3,14 @@ use std::{
     str::{CharIndices, Chars},
 };
 
-use bounded_unicode::Edition;
+use bounded_unicode::{Edition, grapheme};
 
-use crate::{
-    EditBlock, EditPass, Error, FindingKind, Offset, Refusal, RepairConflictCause, Resource, Rule,
-    RuleId, SourceText, Work, append_tracked, grapheme, require, scan,
-};
+use crate::accounting::{Accounting, WorkMeter, require_output_bytes};
+use crate::{EditBlock, EditPass, Exhaustion, Offset, RepairConflictCause, RuleId, scan};
 
-pub(super) struct Change {
-    pub(super) edited: Range<usize>,
-    pub(super) before: Range<usize>,
-    pub(super) after: Range<usize>,
-}
-
-pub(super) struct ConflictSources {
-    pub(super) vec: Vec<Range<usize>>,
-    pub(super) cap: usize,
+pub(crate) struct ConflictSources {
+    pub(crate) vec: Vec<Range<Offset>>,
+    pub(crate) cap: usize,
 }
 
 impl ConflictSources {
@@ -29,23 +21,41 @@ impl ConflictSources {
         }
     }
 
-    fn push(&mut self, range: Range<usize>, work: &mut Work<'_>) -> Result<(), Error> {
-        work.push_tracked(&mut self.vec, &mut self.cap, range)
+    fn push(&mut self, range: Range<Offset>, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
+        acct.push_tracked(&mut self.vec, &mut self.cap, range)
     }
 
-    pub(super) fn release(&mut self, work: &mut Work<'_>) {
-        work.release_tracked_vec(&mut self.vec, &mut self.cap);
+    pub(crate) fn release(&mut self, acct: &mut Accounting<'_>) {
+        acct.release_tracked_vec(&mut self.vec, &mut self.cap);
     }
 }
 
-pub(super) enum Failure {
-    Error(Error),
+pub(crate) enum PassOutcome {
+    Unchanged,
+    Changed {
+        pass: EditPass,
+        replacements: Vec<String>,
+    },
+    Conflict {
+        cause: RepairConflictCause,
+        sources: ConflictSources,
+    },
+}
+
+enum Failure {
+    Exhaustion(Exhaustion),
     Conflict(ConflictSources),
 }
 
-impl From<Error> for Failure {
-    fn from(error: Error) -> Self {
-        Self::Error(error)
+impl From<Exhaustion> for Failure {
+    fn from(ex: Exhaustion) -> Self {
+        Self::Exhaustion(ex)
+    }
+}
+
+impl From<bounded_unicode::normalization::NormalizationError> for Failure {
+    fn from(_: bounded_unicode::normalization::NormalizationError) -> Self {
+        Self::Exhaustion(Exhaustion::Internal)
     }
 }
 
@@ -53,54 +63,59 @@ struct Rewrite<'a> {
     input: &'a str,
     output: &'a mut String,
     output_cap: &'a mut usize,
-    changes: Vec<Change>,
-    changes_cap: usize,
+    blocks: Vec<EditBlock>,
+    blocks_cap: usize,
     cursor: usize,
-    limit: usize,
+    limit: u64,
 }
 
 impl Rewrite<'_> {
-    fn replace(
+    fn write_replacement(
         &mut self,
         before: Range<usize>,
         replacement: impl IntoIterator<Item = char>,
         bytes: usize,
-        work: &mut Work<'_>,
-    ) -> Result<usize, Error> {
-        work.charge(1)?;
-        if self.changes.is_empty() {
+        acct: &mut Accounting<'_>,
+    ) -> Result<(Range<Offset>, Range<Offset>), Exhaustion> {
+        acct.work.charge_u64(1)?;
+        if self.blocks.is_empty() {
             self.output.clear();
         }
         let prefix = self
             .input
             .get(self.cursor..before.start)
-            .ok_or(Error::Internal)?;
-        require(
-            self.output
-                .len()
-                .saturating_add(prefix.len())
-                .saturating_add(bytes),
-            self.limit,
-            Resource::OutputBytes,
-        )?;
-        append_tracked(self.output, self.output_cap, prefix, work, self.limit)?;
-        let start = self.output.len();
-        work.read(bytes)?;
-        work.reserve_str_tracked(self.output, self.output_cap, bytes)?;
+            .ok_or(Exhaustion::Internal)?;
+        let needed = u64::try_from(self.output.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(u64::try_from(prefix.len()).unwrap_or(u64::MAX))
+            .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
+        require_output_bytes(needed, self.limit)?;
+        acct.append_str_tracked(self.output, self.output_cap, prefix, self.limit)?;
+        let out_start = self.output.len();
+        acct.work.read(bytes)?;
+        acct.reserve_str_tracked(self.output, self.output_cap, bytes)?;
         self.output.extend(replacement);
-        work.record_scratch_bytes(self.output.len());
-        debug_assert_eq!(self.output.len() - start, bytes);
+        acct.work.record_scratch_bytes(self.output.len());
+        debug_assert_eq!(self.output.len() - out_start, bytes);
         self.cursor = before.end;
-        work.push_tracked(
-            &mut self.changes,
-            &mut self.changes_cap,
-            Change {
-                edited: before.clone(),
-                before,
-                after: start..self.output.len(),
-            },
-        )?;
-        Ok(start)
+
+        let rec_in_start = Offset::try_from(before.start).map_err(|_| Exhaustion::Internal)?;
+        let rec_in_end = Offset::try_from(before.end).map_err(|_| Exhaustion::Internal)?;
+        let rec_out_start = Offset::try_from(out_start).map_err(|_| Exhaustion::Internal)?;
+        let rec_out_end = Offset::try_from(self.output.len()).map_err(|_| Exhaustion::Internal)?;
+        Ok((rec_in_start..rec_in_end, rec_out_start..rec_out_end))
+    }
+
+    fn replace(
+        &mut self,
+        before: Range<usize>,
+        replacement: impl IntoIterator<Item = char>,
+        bytes: usize,
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let (in_range, out_range) = self.write_replacement(before, replacement, bytes, acct)?;
+        let block = EditBlock::new(in_range, out_range).ok_or(Exhaustion::Internal)?;
+        acct.push_tracked(&mut self.blocks, &mut self.blocks_cap, block)
     }
 
     fn normalize(
@@ -109,38 +124,45 @@ impl Rewrite<'_> {
         original: &str,
         scalars: &[char],
         bytes: usize,
-        work: &mut Work<'_>,
-    ) -> Result<(), Error> {
-        let at = self.replace(
+        acct: &mut Accounting<'_>,
+    ) -> Result<(), Exhaustion> {
+        let (rec_in, rec_out) = self.write_replacement(
             start..start + original.len(),
             scalars.iter().copied(),
             bytes,
-            work,
+            acct,
         )?;
-        let nfc = self.output.get(at..).ok_or(Error::Internal)?;
-        let change = self.changes.last_mut().ok_or(Error::Internal)?;
-        // Keep the edit's segment range while mapping unchanged edges
-        // directly to their original bytes.
-        let prefix = common_edge(original.chars(), nfc.chars(), |chars| chars.next(), work)?;
+        let out_start = usize::try_from(rec_out.start).map_err(|_| Exhaustion::Internal)?;
+        let nfc = self.output.get(out_start..).ok_or(Exhaustion::Internal)?;
+        let prefix = common_edge(
+            original.chars(),
+            nfc.chars(),
+            |chars| chars.next(),
+            &mut acct.work,
+        )?;
         let suffix = common_edge(
-            original.get(prefix..).ok_or(Error::Internal)?.chars(),
-            nfc.get(prefix..).ok_or(Error::Internal)?.chars(),
+            original.get(prefix..).ok_or(Exhaustion::Internal)?.chars(),
+            nfc.get(prefix..).ok_or(Exhaustion::Internal)?.chars(),
             |chars| chars.next_back(),
-            work,
+            &mut acct.work,
         )?;
-        change.before.start += prefix;
-        change.before.end -= suffix;
-        change.after.start += prefix;
-        change.after.end -= suffix;
+        let prefix_off = Offset::try_from(prefix).map_err(|_| Exhaustion::Internal)?;
+        let suffix_off = Offset::try_from(suffix).map_err(|_| Exhaustion::Internal)?;
+        let block = EditBlock::nfc_with_edges(rec_in, rec_out, prefix_off, suffix_off)
+            .ok_or(Exhaustion::Internal)?;
+        acct.push_tracked(&mut self.blocks, &mut self.blocks_cap, block)
+    }
+
+    fn finish(&mut self, acct: &mut Accounting<'_>) -> Result<(), Exhaustion> {
+        if !self.blocks.is_empty() {
+            let suffix = self.input.get(self.cursor..).ok_or(Exhaustion::Internal)?;
+            acct.append_str_tracked(self.output, self.output_cap, suffix, self.limit)?;
+        }
         Ok(())
     }
 
-    fn finish(&mut self, work: &mut Work<'_>) -> Result<(), Error> {
-        if !self.changes.is_empty() {
-            let suffix = self.input.get(self.cursor..).ok_or(Error::Internal)?;
-            append_tracked(self.output, self.output_cap, suffix, work, self.limit)?;
-        }
-        Ok(())
+    fn release_blocks(&mut self, acct: &mut Accounting<'_>) {
+        acct.release_tracked_vec(&mut self.blocks, &mut self.blocks_cap);
     }
 }
 
@@ -148,13 +170,13 @@ fn common_edge(
     mut before: Chars<'_>,
     mut after: Chars<'_>,
     next: impl Fn(&mut Chars<'_>) -> Option<char>,
-    work: &mut Work<'_>,
-) -> Result<usize, Error> {
+    work: &mut WorkMeter<'_>,
+) -> Result<usize, Exhaustion> {
     let mut bytes = 0;
     while !before.as_str().is_empty() && !after.as_str().is_empty() {
-        work.charge(1)?;
-        let from = next(&mut before).ok_or(Error::Internal)?;
-        let to = next(&mut after).ok_or(Error::Internal)?;
+        work.charge_u64(1)?;
+        let from = next(&mut before).ok_or(Exhaustion::Internal)?;
+        let to = next(&mut after).ok_or(Exhaustion::Internal)?;
         work.record_reads(from.len_utf8() + to.len_utf8());
         if from != to {
             break;
@@ -164,87 +186,222 @@ fn common_edge(
     Ok(bytes)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn apply_for_edition(
+pub(crate) fn apply_repair(
     edition: Edition,
-    rule: Rule,
+    rule: RuleId,
     input: &str,
     output: &mut String,
     output_cap: &mut usize,
-    limit: usize,
-    text: SourceText,
-    work: &mut Work<'_>,
-) -> Result<Vec<Change>, Failure> {
+    limit: u64,
+    acct: &mut Accounting<'_>,
+) -> Result<PassOutcome, Exhaustion> {
     let mut rewrite = Rewrite {
         input,
         output,
         output_cap,
-        changes: Vec::new(),
-        changes_cap: 0,
+        blocks: Vec::new(),
+        blocks_cap: 0,
         cursor: 0,
         limit,
     };
-    let decide_conflict = |cause, work: &mut Work<'_>| {
-        work.refuse(Refusal::RepairConflict { rule, cause, text });
-    };
-    match rule {
-        Rule::Cr => scan::line_breaks(input, true, work, |span, kind, work| {
-            if !matches!(kind, FindingKind::HardBreak { .. }) {
-                rewrite.replace(span, ['\n'], 1, work)?;
+
+    let res = run_rewrite(edition, rule, &mut rewrite, acct);
+    match res {
+        Ok(()) => {
+            if rewrite.blocks.is_empty() {
+                return Ok(PassOutcome::Unchanged);
             }
-            Ok(())
-        })?,
-        Rule::PasteDebris | Rule::SpaceVariants | Rule::HyphenVariants => {
-            scan::paste_scalars(rule, input, work, |span, _, replacement, work| {
-                rewrite.replace(span, replacement.chars(), replacement.len(), work)?;
-                Ok(())
-            })?;
-        }
-        Rule::LineEndWhitespace => {
-            check_line_end_marks(edition, input, work, |work| {
-                decide_conflict(RepairConflictCause::ChangesGraphemeSegmentation, work);
-            })?;
-            scan::line_end_whitespace(edition, input, true, work, |span, work| {
-                rewrite.replace(span, [], 0, work)?;
-                Ok(())
-            })?
-        }
-        Rule::OuterWhitespace => {
-            scan::outer_whitespace(edition, input, true, work, |span, work| {
-                if let Some(span) = span {
-                    rewrite.replace(span, [], 0, work)?;
+            let input_len = Offset::try_from(input.len()).map_err(|_| Exhaustion::Internal)?;
+            let output_len =
+                Offset::try_from(rewrite.output.len()).map_err(|_| Exhaustion::Internal)?;
+            acct.shrink_vec_exact(&mut rewrite.blocks, &mut rewrite.blocks_cap);
+            let blocks = std::mem::take(&mut rewrite.blocks);
+            let blocks_cap = std::mem::take(&mut rewrite.blocks_cap);
+            let pass =
+                match EditPass::try_new_with_cap(rule, input_len, output_len, blocks, blocks_cap) {
+                    Ok(pass) => pass,
+                    Err((mut blocks, mut cap)) => {
+                        acct.release_tracked_vec(&mut blocks, &mut cap);
+                        return Err(Exhaustion::Internal);
+                    }
+                };
+            let replacements = match extract_coalesced_replacements(&pass, rewrite.output, acct) {
+                Ok(replacements) => replacements,
+                Err(ex) => {
+                    let (mut blocks, mut cap) = pass.into_parts();
+                    acct.release_tracked_vec(&mut blocks, &mut cap);
+                    return Err(ex);
                 }
-                Ok(())
-            })?
+            };
+            Ok(PassOutcome::Changed { pass, replacements })
         }
-        Rule::NonNfc => edition.normalization_changes(input, true, work, |change, work| {
-            rewrite.normalize(
-                change.start(),
-                change.source(),
-                change.normalized_scalars(),
-                change.normalized_utf8_len(),
-                work,
-            )
-        })?,
-        _ => return Err(Error::Internal.into()),
+        Err(Failure::Conflict(sources)) => {
+            rewrite.release_blocks(acct);
+            Ok(PassOutcome::Conflict {
+                cause: RepairConflictCause::ChangesGraphemeSegmentation,
+                sources,
+            })
+        }
+        Err(Failure::Exhaustion(ex)) => {
+            rewrite.release_blocks(acct);
+            Err(ex)
+        }
     }
-    rewrite.finish(work)?;
-    let changes = rewrite.changes;
+}
+
+fn run_rewrite(
+    edition: Edition,
+    rule: RuleId,
+    rewrite: &mut Rewrite<'_>,
+    acct: &mut Accounting<'_>,
+) -> Result<(), Failure> {
+    let input = rewrite.input;
+    match rule {
+        RuleId::CR_V1 => {
+            let mut chars = input.char_indices();
+            while let Some((at, c)) = acct.work.next_char_index(&mut chars)? {
+                let span = match c {
+                    '\r' => {
+                        let next = chars.as_str().as_bytes().first();
+                        acct.work.record_reads(usize::from(next.is_some()));
+                        if next == Some(&b'\n') {
+                            acct.work.next_char_index(&mut chars)?;
+                            at..at + 2
+                        } else {
+                            at..at + 1
+                        }
+                    }
+                    _ => continue,
+                };
+                rewrite.replace(span, ['\n'], 1, acct)?;
+            }
+        }
+        RuleId::PASTE_DEBRIS_V1 | RuleId::SPACE_VARIANTS_V1 | RuleId::HYPHEN_VARIANTS_V1 => {
+            let mut chars = input.char_indices();
+            while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
+                let replacement = match (rule, scalar) {
+                    (
+                        RuleId::PASTE_DEBRIS_V1,
+                        '\u{00AD}' | '\u{200B}' | '\u{2060}' | '\u{FEFF}',
+                    ) => "",
+                    (
+                        RuleId::SPACE_VARIANTS_V1,
+                        '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}',
+                    ) => " ",
+                    (RuleId::HYPHEN_VARIANTS_V1, '\u{2010}' | '\u{2011}') => "-",
+                    _ => continue,
+                };
+                rewrite.replace(
+                    at..at + scalar.len_utf8(),
+                    replacement.chars(),
+                    replacement.len(),
+                    acct,
+                )?;
+            }
+        }
+        RuleId::LINE_END_WHITESPACE_V1 => {
+            check_line_end_marks(edition, input, acct)?;
+            let mut run = None;
+            let mut chars = input.char_indices();
+            while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
+                if scan::is_horizontal_whitespace(edition, scalar) {
+                    run.get_or_insert(at);
+                } else if let Some(start) = run.take()
+                    && scan::is_line_break(scalar)
+                {
+                    rewrite.replace(start..at, [], 0, acct)?;
+                }
+            }
+            if let Some(start) = run {
+                rewrite.replace(start..input.len(), [], 0, acct)?;
+            }
+        }
+        RuleId::OUTER_WHITESPACE_V1 => {
+            let mut run = None;
+            let mut chars = input.char_indices();
+            while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
+                if crate::Classes::for_edition(edition, scalar).contains(crate::Class::WhiteSpace) {
+                    run.get_or_insert(at);
+                } else if run.take() == Some(0) {
+                    rewrite.replace(0..at, [], 0, acct)?;
+                }
+            }
+            if let Some(start) = run {
+                rewrite.replace(start..input.len(), [], 0, acct)?;
+            }
+        }
+        RuleId::NON_NFC_V1 => {
+            edition.normalization_changes(input, true, acct, |change, acct| {
+                rewrite.normalize(
+                    change.start(),
+                    change.source(),
+                    change.normalized_scalars(),
+                    change.normalized_utf8_len(),
+                    acct,
+                )
+            })?;
+        }
+        _ => return Err(Exhaustion::Internal.into()),
+    }
+    rewrite.finish(acct)?;
     // CR and CRLF are already whole line-break clusters. NFC preserves
     // grapheme boundaries under canonical equivalence.
-    if !changes.is_empty() && !matches!(rule, Rule::Cr | Rule::NonNfc) {
-        check_segmentation(edition, input, output, &changes, work, |work| {
-            decide_conflict(RepairConflictCause::ChangesGraphemeSegmentation, work);
-        })?;
+    if !rewrite.blocks.is_empty() && !matches!(rule, RuleId::CR_V1 | RuleId::NON_NFC_V1) {
+        check_segmentation(edition, input, rewrite.output, &rewrite.blocks, acct)?;
     }
-    Ok(changes)
+    Ok(())
+}
+
+fn extract_coalesced_replacements(
+    pass: &EditPass,
+    pass_output: &str,
+    acct: &mut Accounting<'_>,
+) -> Result<Vec<String>, Exhaustion> {
+    let mut replacements = Vec::new();
+    let mut replacements_cap = 0usize;
+    let edits = pass.edits();
+    let mut cursor = 0usize;
+    while let Some(first) = edits.get(cursor) {
+        acct.work.charge_u64(1)?;
+        let out_start =
+            usize::try_from(first.record_after().start).map_err(|_| Exhaustion::Internal)?;
+        let mut in_end = first.record_before().end;
+        let mut out_end =
+            usize::try_from(first.record_after().end).map_err(|_| Exhaustion::Internal)?;
+        cursor += 1;
+
+        while let Some(next) = edits.get(cursor) {
+            if next.record_before().start != in_end {
+                break;
+            }
+            acct.work.charge_u64(1)?;
+            in_end = next.record_before().end;
+            out_end = usize::try_from(next.record_after().end).map_err(|_| Exhaustion::Internal)?;
+            cursor += 1;
+        }
+
+        let repl_slice = pass_output
+            .get(out_start..out_end)
+            .ok_or(Exhaustion::Internal)?;
+        acct.work.read(repl_slice.len())?;
+        let mut owned = String::new();
+        let mut owned_cap = 0usize;
+        if let Err(ex) = acct.push_str_tracked(&mut owned, &mut owned_cap, repl_slice) {
+            acct.release_tracked_vec(&mut replacements, &mut replacements_cap);
+            return Err(ex);
+        }
+        if let Err(ex) = acct.push_tracked(&mut replacements, &mut replacements_cap, owned) {
+            acct.release_tracked_vec(&mut replacements, &mut replacements_cap);
+            return Err(ex);
+        }
+    }
+    Ok(replacements)
 }
 
 fn check_line_end_marks(
     edition: Edition,
     input: &str,
-    work: &mut Work<'_>,
-    decide: impl Fn(&mut Work<'_>),
+    acct: &mut Accounting<'_>,
 ) -> Result<(), Failure> {
     // A final cluster can contain whitespace followed by attached marks.
     // Check whether trimming its whitespace would move a boundary.
@@ -254,7 +411,7 @@ fn check_line_end_marks(
     let mut conflict = None;
     let mut end = input.len();
     let mut chars = input.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
         if scan::is_line_break(scalar) && conflict.is_some() {
             end = at;
             break;
@@ -283,17 +440,20 @@ fn check_line_end_marks(
         }
     }
     if let Some((preceding, start)) = conflict {
-        decide(work);
         let mut sources = ConflictSources::new();
-        if let Some(preceding) = preceding
-            && let Err(err) = sources.push(preceding, work)
-        {
-            sources.release(work);
-            return Err(err.into());
+        if let Some(preceding) = preceding {
+            let p_start = Offset::try_from(preceding.start).map_err(|_| Exhaustion::Internal)?;
+            let p_end = Offset::try_from(preceding.end).map_err(|_| Exhaustion::Internal)?;
+            if let Err(ex) = sources.push(p_start..p_end, acct) {
+                sources.release(acct);
+                return Err(ex.into());
+            }
         }
-        if let Err(err) = sources.push(start..end, work) {
-            sources.release(work);
-            return Err(err.into());
+        let c_start = Offset::try_from(start).map_err(|_| Exhaustion::Internal)?;
+        let c_end = Offset::try_from(end).map_err(|_| Exhaustion::Internal)?;
+        if let Err(ex) = sources.push(c_start..c_end, acct) {
+            sources.release(acct);
+            return Err(ex.into());
         }
         return Err(Failure::Conflict(sources));
     }
@@ -315,7 +475,11 @@ impl<'a> BoundaryCursor<'a> {
         }
     }
 
-    fn has_boundary(&mut self, offset: usize, work: &mut Work<'_>) -> Result<bool, Error> {
+    fn has_boundary(
+        &mut self,
+        offset: usize,
+        work: &mut WorkMeter<'_>,
+    ) -> Result<bool, Exhaustion> {
         while self.chars.offset() <= offset {
             let Some((at, scalar)) = work.next_char_index(&mut self.chars)? else {
                 return Ok(true);
@@ -327,14 +491,18 @@ impl<'a> BoundaryCursor<'a> {
         Ok(self.cluster_start == offset)
     }
 
-    fn cluster(&mut self, work: &mut Work<'_>) -> Result<Range<usize>, Error> {
+    fn cluster(&mut self, work: &mut WorkMeter<'_>) -> Result<Range<Offset>, Exhaustion> {
         let start = self.cluster_start;
         while let Some((at, scalar)) = work.next_char_index(&mut self.chars)? {
             if self.boundaries.starts_cluster(scalar) {
-                return Ok(start..at);
+                let s = Offset::try_from(start).map_err(|_| Exhaustion::Internal)?;
+                let e = Offset::try_from(at).map_err(|_| Exhaustion::Internal)?;
+                return Ok(s..e);
             }
         }
-        Ok(start..self.chars.offset())
+        let s = Offset::try_from(start).map_err(|_| Exhaustion::Internal)?;
+        let e = Offset::try_from(self.chars.offset()).map_err(|_| Exhaustion::Internal)?;
+        Ok(s..e)
     }
 }
 
@@ -342,41 +510,42 @@ fn check_segmentation(
     edition: Edition,
     input: &str,
     output: &str,
-    changes: &[Change],
-    work: &mut Work<'_>,
-    decide: impl Fn(&mut Work<'_>),
+    blocks: &[EditBlock],
+    acct: &mut Accounting<'_>,
 ) -> Result<(), Failure> {
     let mut before = BoundaryCursor::new(edition, input);
     let mut after = BoundaryCursor::new(edition, output);
-    let mut edits = changes.iter();
-    let (mut start, mut mapped_start) = (0, 0);
+    let mut edits = blocks.iter();
+    let (mut start, mut mapped_start) = (0usize, 0usize);
     loop {
-        let change = work.next_entry(&mut edits)?;
-        let end = change.map_or(input.len(), |edit| edit.before.start);
+        let block = acct.work.next_entry(&mut edits)?;
+        let end = match block {
+            Some(b) => usize::try_from(b.before().start).map_err(|_| Exhaustion::Internal)?,
+            None => input.len(),
+        };
         if start < end {
             // Compare each unchanged run, including both edges. At a deletion
             // the two source edges map to the same output position.
             let mut offset = start;
             loop {
-                let old = before.has_boundary(offset, work)?;
-                let new = after.has_boundary(mapped_start + (offset - start), work)?;
+                let old = before.has_boundary(offset, &mut acct.work)?;
+                let new = after.has_boundary(mapped_start + (offset - start), &mut acct.work)?;
                 if old != new {
-                    decide(work);
                     let mut sources = ConflictSources::new();
                     let res = if old {
-                        match after.cluster(work) {
-                            Ok(cluster) => visit_sources(cluster, changes, &mut sources, work),
-                            Err(err) => Err(err),
+                        match after.cluster(&mut acct.work) {
+                            Ok(cluster) => visit_sources(cluster, blocks, &mut sources, acct),
+                            Err(ex) => Err(ex),
                         }
                     } else {
-                        match before.cluster(work) {
-                            Ok(cluster) => sources.push(cluster, work),
-                            Err(err) => Err(err),
+                        match before.cluster(&mut acct.work) {
+                            Ok(cluster) => sources.push(cluster, acct),
+                            Err(ex) => Err(ex),
                         }
                     };
-                    if let Err(err) = res {
-                        sources.release(work);
-                        return Err(err.into());
+                    if let Err(ex) = res {
+                        sources.release(acct);
+                        return Err(ex.into());
                     }
                     return Err(Failure::Conflict(sources));
                 }
@@ -386,9 +555,9 @@ fn check_segmentation(
                 offset = before.chars.offset();
             }
         }
-        let Some(change) = change else { break };
-        start = change.before.end;
-        mapped_start = change.after.end;
+        let Some(block) = block else { break };
+        start = usize::try_from(block.before().end).map_err(|_| Exhaustion::Internal)?;
+        mapped_start = usize::try_from(block.after().end).map_err(|_| Exhaustion::Internal)?;
     }
     Ok(())
 }
@@ -397,226 +566,80 @@ fn check_segmentation(
 // has two edges at the same offset, so a start takes the right edge and an end
 // takes the left edge.
 fn source_edge(
-    offset: usize,
+    offset: Offset,
     start: bool,
-    changes: &[Change],
-    work: &mut Work<'_>,
-) -> Result<(usize, usize), Error> {
-    let (index, previous, next) = adjacent_changes(changes, work, |change| {
-        change.after.end < offset || (start && change.after.end == offset)
+    blocks: &[EditBlock],
+    work: &mut WorkMeter<'_>,
+) -> Result<(usize, Offset), Exhaustion> {
+    let (index, previous, next) = adjacent_blocks(blocks, work, |block| {
+        let after = block.after();
+        after.end < offset || (start && after.end == offset)
     })?;
-    let mapped = if let Some(change) = next.filter(|change| change.after.start <= offset) {
-        if start || offset == change.after.start {
-            change.before.start
+    let mapped = if let Some(block) = next.filter(|b| b.after().start <= offset) {
+        let before = block.before();
+        if start || offset == block.after().start {
+            before.start
         } else {
-            change.before.end
+            before.end
         }
     } else {
-        previous.map_or(offset, |change| {
-            change.before.end + (offset - change.after.end)
-        })
+        previous.map_or(offset, |b| b.before().end + (offset - b.after().end))
     };
     Ok((index, mapped))
 }
 
 // Keep the neighbours from the search so mapping needs no second lookup.
-fn adjacent_changes<'a>(
-    changes: &'a [Change],
-    work: &mut Work<'_>,
-    mut before: impl FnMut(&Change) -> bool,
-) -> Result<(usize, Option<&'a Change>, Option<&'a Change>), Error> {
-    let (mut lo, mut hi) = (0, changes.len());
+fn adjacent_blocks<'a>(
+    blocks: &'a [EditBlock],
+    work: &mut WorkMeter<'_>,
+    mut before: impl FnMut(&EditBlock) -> bool,
+) -> Result<(usize, Option<&'a EditBlock>, Option<&'a EditBlock>), Exhaustion> {
+    let (mut lo, mut hi) = (0, blocks.len());
     let (mut previous, mut next) = (None, None);
     while lo < hi {
         let middle = lo + (hi - lo) / 2;
         work.read(1)?;
-        let change = changes.get(middle).ok_or(Error::Internal)?;
-        if before(change) {
-            previous = Some(change);
+        let block = blocks.get(middle).ok_or(Exhaustion::Internal)?;
+        if before(block) {
+            previous = Some(block);
             lo = middle + 1;
         } else {
-            next = Some(change);
+            next = Some(block);
             hi = middle;
         }
     }
     Ok((lo, previous, next))
 }
 
-pub(super) fn original_span(
-    mut span: Range<usize>,
-    maps: &[Vec<Change>],
-    work: &mut Work<'_>,
-) -> Result<Range<usize>, Error> {
-    for changes in maps.iter().rev().filter(|changes| !changes.is_empty()) {
-        let (_, start) = source_edge(span.start, true, changes, work)?;
-        let end = if span.is_empty() {
-            start
-        } else {
-            source_edge(span.end, false, changes, work)?.1
-        };
-        span = start..end;
-    }
-    Ok(span)
-}
-
-pub(super) fn original_sources(
-    mut sources: ConflictSources,
-    maps: &[Vec<Change>],
-    work: &mut Work<'_>,
-) -> Result<(Vec<Range<usize>>, usize), Error> {
-    for changes in maps.iter().rev().filter(|changes| !changes.is_empty()) {
-        let mut previous = ConflictSources::new();
-        for span in &sources.vec {
-            if let Err(err) = work.read(1) {
-                previous.release(work);
-                sources.release(work);
-                return Err(err);
-            }
-            if let Err(err) = visit_sources(span.clone(), changes, &mut previous, work) {
-                previous.release(work);
-                sources.release(work);
-                return Err(err);
-            }
-        }
-        sources.release(work);
-        sources = previous;
-    }
-    let cap = std::mem::take(&mut sources.cap);
-    let vec = std::mem::take(&mut sources.vec);
-    Ok((vec, cap))
-}
-
 fn visit_sources(
-    span: Range<usize>,
-    changes: &[Change],
+    span: Range<Offset>,
+    blocks: &[EditBlock],
     out: &mut ConflictSources,
-    work: &mut Work<'_>,
-) -> Result<(), Error> {
+    acct: &mut Accounting<'_>,
+) -> Result<(), Exhaustion> {
     let mut start = span.start;
-    let (index, mut source) = source_edge(start, true, changes, work)?;
-    let mut remaining = changes.get(index..).ok_or(Error::Internal)?;
+    let (index, mut source) = source_edge(start, true, blocks, &mut acct.work)?;
+    let mut remaining = blocks.get(index..).ok_or(Exhaustion::Internal)?;
     while !remaining.is_empty() {
-        work.read(1)?;
-        let (change, rest) = remaining.split_first().ok_or(Error::Internal)?;
-        if change.after.start >= span.end {
+        acct.work.read(1)?;
+        let (block, rest) = remaining.split_first().ok_or(Exhaustion::Internal)?;
+        let after = block.after();
+        let before = block.before();
+        if after.start >= span.end {
             break;
         }
         remaining = rest;
-        if start < change.after.start {
-            out.push(source..change.before.start, work)?;
+        if start < after.start {
+            out.push(source..before.start, acct)?;
         }
-        if !change.after.is_empty() {
-            out.push(change.before.clone(), work)?;
+        if !after.is_empty() {
+            out.push(before.clone(), acct)?;
         }
-        start = change.after.end;
-        source = change.before.end;
+        start = after.end;
+        source = before.end;
     }
     if start < span.end {
-        out.push(source..source + (span.end - start), work)?;
+        out.push(source..source + (span.end - start), acct)?;
     }
     Ok(())
-}
-
-pub(super) fn build_pass_provenance(
-    rule: RuleId,
-    pass_input: &str,
-    pass_output: &str,
-    changes: &[Change],
-    work: &mut Work<'_>,
-) -> Result<(EditPass, Vec<String>), Error> {
-    let input_len = Offset::try_from(pass_input.len()).map_err(|_| Error::Internal)?;
-    let output_len = Offset::try_from(pass_output.len()).map_err(|_| Error::Internal)?;
-    let mut blocks = Vec::new();
-    let mut blocks_cap = 0usize;
-    work.reserve_tracked_vec(&mut blocks, &mut blocks_cap, changes.len(), false)?;
-
-    for change in changes {
-        work.charge(1)?;
-        let in_start = Offset::try_from(change.edited.start).map_err(|_| Error::Internal)?;
-        let in_end = Offset::try_from(change.edited.end).map_err(|_| Error::Internal)?;
-        let prefix = change
-            .before
-            .start
-            .checked_sub(change.edited.start)
-            .ok_or(Error::Internal)?;
-        let suffix = change
-            .edited
-            .end
-            .checked_sub(change.before.end)
-            .ok_or(Error::Internal)?;
-        let rec_out_start = change
-            .after
-            .start
-            .checked_sub(prefix)
-            .ok_or(Error::Internal)?;
-        let rec_out_end = change
-            .after
-            .end
-            .checked_add(suffix)
-            .ok_or(Error::Internal)?;
-        let out_start = Offset::try_from(rec_out_start).map_err(|_| Error::Internal)?;
-        let out_end = Offset::try_from(rec_out_end).map_err(|_| Error::Internal)?;
-
-        let block = if rule == RuleId::NON_NFC_V1 {
-            let orig_seg = pass_input
-                .get(change.edited.clone())
-                .ok_or(Error::Internal)?;
-            let nfc_seg = pass_output
-                .get(rec_out_start..rec_out_end)
-                .ok_or(Error::Internal)?;
-            work.read(orig_seg.len().saturating_add(nfc_seg.len()))?;
-            let block = EditBlock::nfc_segment(in_start, orig_seg, out_start, nfc_seg)
-                .ok_or(Error::Internal)?;
-            let before_start =
-                Offset::try_from(change.before.start).map_err(|_| Error::Internal)?;
-            let before_end = Offset::try_from(change.before.end).map_err(|_| Error::Internal)?;
-            let after_start = Offset::try_from(change.after.start).map_err(|_| Error::Internal)?;
-            let after_end = Offset::try_from(change.after.end).map_err(|_| Error::Internal)?;
-            if block.before() != (before_start..before_end)
-                || block.after() != (after_start..after_end)
-            {
-                return Err(Error::Internal);
-            }
-            block
-        } else {
-            if change.edited != change.before {
-                return Err(Error::Internal);
-            }
-            EditBlock::new(in_start..in_end, out_start..out_end).ok_or(Error::Internal)?
-        };
-        blocks.push(block);
-    }
-
-    let pass = EditPass::new_with_cap(rule, input_len, output_len, blocks, blocks_cap)
-        .ok_or(Error::Internal)?;
-    let mut replacements = Vec::new();
-    let mut replacements_cap = 0usize;
-    let edits = pass.edits();
-    let mut cursor = 0usize;
-    while let Some(first) = edits.get(cursor) {
-        work.charge(1)?;
-        let out_start = usize::try_from(first.record_after().start).map_err(|_| Error::Internal)?;
-        let mut in_end = first.record_before().end;
-        let mut out_end = usize::try_from(first.record_after().end).map_err(|_| Error::Internal)?;
-        cursor += 1;
-
-        while let Some(next) = edits.get(cursor) {
-            if next.record_before().start != in_end {
-                break;
-            }
-            work.charge(1)?;
-            in_end = next.record_before().end;
-            out_end = usize::try_from(next.record_after().end).map_err(|_| Error::Internal)?;
-            cursor += 1;
-        }
-
-        let repl_slice = pass_output.get(out_start..out_end).ok_or(Error::Internal)?;
-        work.read(repl_slice.len())?;
-        let mut owned = String::new();
-        let mut owned_cap = 0usize;
-        work.push_str_tracked(&mut owned, &mut owned_cap, repl_slice)?;
-        work.push_tracked(&mut replacements, &mut replacements_cap, owned)?;
-    }
-
-    Ok((pass, replacements))
 }

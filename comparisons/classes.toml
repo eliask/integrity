@@ -241,10 +241,10 @@ class = "Finding amplification"
 description = "Overlapping checks can produce many diagnostics."
 example = "One \\xFF followed by 100000 NULs"
 consequence = "Retaining every finding can dominate memory or report size."
-handling = "With text-policy, set Budget.findings and Budget.work. A known refusal survives a zero findings cap."
+handling = "With text-policy, set ReportOptions::findings and Budget.work. A known refusal survives a zero findings cap."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/src/scan.rs::malformed_source_prepays_findings_consolidation_at_any_retention_cap", bytes = "\\xFF" },
+    { test = "text-policy/tests/core_rules.rs::finding_amplification_refuses_malformed_bytes_and_caps_retained_findings", bytes = "\\xFF" },
     { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", rule = "tag-payloads@1" },
 ]
 incidents = []
@@ -559,7 +559,7 @@ class = "Isolated UTF-16 surrogates"
 description = "A lone surrogate code unit arrives from a UTF-16 interface."
 example = "UTF-16 0xD800"
 consequence = "A lossy conversion can erase the original error."
-handling = "With text-policy, pass UTF-16 bytes (`Input::utf16_le_bytes`, `utf16_be_bytes`, `utf16_native_bytes`) or code units (`Input::utf16_units`) for strict surrogate rejection."
+handling = "With text-policy, pass UTF-16 bytes (`Input::utf16_le_bytes`, `utf16_be_bytes`) or code units (`Input::utf16_units`) for strict surrogate rejection."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/ingress.rs::core1_malformed_utf16_examples", bytes = "\\xD8" },

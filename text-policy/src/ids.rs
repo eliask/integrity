@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::{Rule, UnknownId};
+use crate::UnknownId;
 
 /// Classification of what a schema-1 repair changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -259,30 +259,6 @@ impl RuleId {
     pub const fn repair_impact(&self) -> Option<RepairImpact> {
         self.descriptor().impact
     }
-
-    pub(crate) const fn as_rule(&self) -> Rule {
-        match self.0 {
-            RuleIdInner::TagPayloadsV1 => Rule::TagPayloads,
-            RuleIdInner::EmojiV1 => Rule::Emoji,
-            RuleIdInner::BidiControlsV1 => Rule::BidiControls,
-            RuleIdInner::InvisiblesV1 => Rule::Invisibles,
-            RuleIdInner::ControlsV1 => Rule::Controls,
-            RuleIdInner::ControlsExceptTabLfV1 => Rule::ControlsExceptTabLf,
-            RuleIdInner::StyledAlphanumericsV1 => Rule::StyledAlphanumerics,
-            RuleIdInner::PrivateUseV1 => Rule::PrivateUse,
-            RuleIdInner::UnassignedV1 => Rule::Unassigned,
-            RuleIdInner::NonNfcV1 => Rule::NonNfc,
-            RuleIdInner::CrV1 => Rule::Cr,
-            RuleIdInner::LineBreaksV1 => Rule::LineBreaks,
-            RuleIdInner::PasteDebrisV1 => Rule::PasteDebris,
-            RuleIdInner::SpaceVariantsV1 => Rule::SpaceVariants,
-            RuleIdInner::HyphenVariantsV1 => Rule::HyphenVariants,
-            RuleIdInner::LineEndWhitespaceV1 => Rule::LineEndWhitespace,
-            RuleIdInner::OuterWhitespaceV1 => Rule::OuterWhitespace,
-            RuleIdInner::RepeatedSpacesV1 => Rule::RepeatedSpaces,
-            RuleIdInner::MixedScriptWordsV1 => Rule::MixedScriptWords,
-        }
-    }
 }
 
 impl Ord for RuleId {
@@ -314,33 +290,6 @@ impl std::str::FromStr for RuleId {
 
     fn from_str(id: &str) -> Result<Self, Self::Err> {
         Self::from_id(id).ok_or(UnknownId)
-    }
-}
-
-impl Rule {
-    pub(crate) const fn as_rule_id(self) -> Option<RuleId> {
-        match self {
-            Self::TagPayloads => Some(RuleId::TAG_PAYLOADS_V1),
-            Self::Emoji => Some(RuleId::EMOJI_V1),
-            Self::BidiControls => Some(RuleId::BIDI_CONTROLS_V1),
-            Self::Invisibles => Some(RuleId::INVISIBLES_V1),
-            Self::Controls => Some(RuleId::CONTROLS_V1),
-            Self::ControlsExceptTabLf => Some(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
-            Self::StyledAlphanumerics => Some(RuleId::STYLED_ALPHANUMERICS_V1),
-            Self::PrivateUse => Some(RuleId::PRIVATE_USE_V1),
-            Self::Unassigned => Some(RuleId::UNASSIGNED_V1),
-            Self::NonNfc => Some(RuleId::NON_NFC_V1),
-            Self::Cr => Some(RuleId::CR_V1),
-            Self::LineBreaks => Some(RuleId::LINE_BREAKS_V1),
-            Self::PasteDebris => Some(RuleId::PASTE_DEBRIS_V1),
-            Self::SpaceVariants => Some(RuleId::SPACE_VARIANTS_V1),
-            Self::HyphenVariants => Some(RuleId::HYPHEN_VARIANTS_V1),
-            Self::LineEndWhitespace => Some(RuleId::LINE_END_WHITESPACE_V1),
-            Self::OuterWhitespace => Some(RuleId::OUTER_WHITESPACE_V1),
-            Self::RepeatedSpaces => Some(RuleId::REPEATED_SPACES_V1),
-            Self::Repertoire => None,
-            Self::MixedScriptWords => Some(RuleId::MIXED_SCRIPT_WORDS_V1),
-        }
     }
 }
 

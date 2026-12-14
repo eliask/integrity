@@ -2470,3 +2470,80 @@ fn accounting_boundaries_fail_one_unit_before_completion() {
     // Ensure all 7 repair rules appear in ALL_REPAIRS constant.
     assert_eq!(ALL_REPAIRS.len(), 7);
 }
+
+#[test]
+fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
+    let profile = Profile::from_resolved_policy(
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .reject(RuleId::CONTROLS_V1)
+            .build()
+            .unwrap(),
+    )
+    .unwrap();
+
+    // Invalid UTF-8 prefix (\xFF) followed by many NUL bytes refuses at ingress without
+    // scanning the tail or retaining optional findings.
+    let mut malformed = b"\xFF".to_vec();
+    malformed.extend(std::iter::repeat_n(0u8, 10_000));
+    let ev_malformed = profile.evaluate_with_options(
+        Input::utf8_bytes(&malformed),
+        Budget::new()
+            .with_input_bytes(malformed.len() as u64)
+            .with_output_bytes(malformed.len() as u64)
+            .with_work(16),
+        &ReportOptions::new().counts(false).findings(0),
+    );
+    let Outcome::Refuse(refused_malformed) = ev_malformed.outcome() else {
+        panic!(
+            "expected Refuse for malformed prefix, got {:?}",
+            ev_malformed.outcome()
+        );
+    };
+    assert_eq!(
+        refused_malformed.deciding_refusal().class(),
+        RefusalClass::InvalidEncoding
+    );
+
+    // Valid repeated NULs under a tight findings retention cap still produce a known refusal
+    // while bounding retained findings to the configured cap.
+    let nuls = "\0".repeat(1_000);
+    let budget = Budget::for_max_input(nuls.len() as u64);
+
+    let ev_zero = profile.evaluate_with_options(
+        nuls.as_str(),
+        budget,
+        &ReportOptions::new().counts(false).findings(0),
+    );
+    let Outcome::Refuse(refused_zero) = ev_zero.outcome() else {
+        panic!("expected Refuse at zero findings cap");
+    };
+    assert_eq!(
+        refused_zero.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::CONTROLS_V1)
+    );
+    assert!(ev_zero.report().findings().is_empty());
+    assert_eq!(
+        ev_zero.report().findings_state(),
+        text_policy::SectionState::Omitted
+    );
+
+    let ev_capped = profile.evaluate_with_options(
+        nuls.as_str(),
+        budget,
+        &ReportOptions::new().counts(false).findings(2),
+    );
+    let Outcome::Refuse(refused_capped) = ev_capped.outcome() else {
+        panic!("expected Refuse at capped findings");
+    };
+    assert_eq!(
+        refused_capped.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::CONTROLS_V1)
+    );
+    assert_eq!(ev_capped.report().findings().len(), 2);
+    assert_eq!(ev_capped.report().omitted_findings(), 998);
+    assert_eq!(
+        ev_capped.report().findings_state(),
+        text_policy::SectionState::Complete
+    );
+}

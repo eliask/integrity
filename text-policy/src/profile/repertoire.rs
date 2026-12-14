@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use bounded_unicode::Edition;
 
+use crate::accounting::{MatchControl, WorkMeter};
 #[cfg(feature = "pack-cjk")]
 use crate::generated_properties::{CJK_LIMITED_LETTERS, CJK_LIMITED_MARKED};
 #[cfg(feature = "pack-cyrillic")]
@@ -13,7 +14,7 @@ use crate::generated_properties::{CYRILLIC_LIMITED_LETTERS, CYRILLIC_LIMITED_MAR
 use crate::generated_properties::{GREEK_LIMITED_LETTERS, GREEK_LIMITED_MARKED};
 #[cfg(feature = "pack-latin")]
 use crate::generated_properties::{LATIN_LETTERS, LATIN_MARKED};
-use crate::{BuildError, Error, FindingKind, UnknownId, Work, range_value};
+use crate::{BuildError, Exhaustion, FindingKind, UnknownId, range_value};
 
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const IDEOGRAPHIC_SPACE: char = '\u{3000}';
@@ -420,7 +421,7 @@ fn admitted_hangul_pair(
     edition: Edition,
     first: char,
     next: Option<(usize, char)>,
-) -> Result<Option<char>, Error> {
+) -> Result<Option<char>, Exhaustion> {
     #[cfg(feature = "pack-cjk")]
     {
         let Some((_, second)) = next else {
@@ -441,8 +442,8 @@ fn cjk_on_right(
     edition: Edition,
     next: Option<(usize, char)>,
     chars: &std::str::CharIndices<'_>,
-    work: &mut Work<'_>,
-) -> Result<bool, Error> {
+    work: &mut WorkMeter<'_>,
+) -> Result<bool, Exhaustion> {
     let Some((_, scalar)) = next else {
         return Ok(false);
     };
@@ -456,9 +457,13 @@ pub(crate) fn matches(
     edition: Edition,
     packs: &PackSet,
     text: &str,
-    work: &mut Work<'_>,
-    mut emit: impl FnMut(Option<Range<usize>>, FindingKind, &mut Work<'_>) -> Result<(), Error>,
-) -> Result<(), Error> {
+    work: &mut WorkMeter<'_>,
+    mut emit: impl FnMut(
+        Option<Range<usize>>,
+        FindingKind,
+        &mut WorkMeter<'_>,
+    ) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;
     let mut chars = text.char_indices();
@@ -472,18 +477,28 @@ pub(crate) fn matches(
             && !hangul_lead
             && !packs.iter().any(|id| id.as_pack().contains(scalar))
         {
-            emit(
-                Some(start..start + scalar.len_utf8()),
-                FindingKind::OutsideRepertoire { scalar },
-                work,
-            )?;
+            if matches!(
+                emit(
+                    Some(start..start + scalar.len_utf8()),
+                    FindingKind::OutsideRepertoire { scalar },
+                    work,
+                )?,
+                MatchControl::Decided(())
+            ) {
+                return Ok(MatchControl::Decided(()));
+            }
             previous_cjk = false;
             next = work.next_char_index(&mut chars)?;
             continue;
         }
         let mut invalid = detached;
-        if invalid {
-            emit(None, FindingKind::InvalidMarkSequence, work)?;
+        if invalid
+            && matches!(
+                emit(None, FindingKind::InvalidMarkSequence, work)?,
+                MatchControl::Decided(())
+            )
+        {
+            return Ok(MatchControl::Decided(()));
         }
         next = work.next_char_index(&mut chars)?;
         let mut last_base = scalar;
@@ -497,20 +512,30 @@ pub(crate) fn matches(
                 next = work.next_char_index(&mut chars)?;
             }
         } else if hangul_lead {
-            emit(
-                Some(start..start + scalar.len_utf8()),
-                FindingKind::OutsideRepertoire { scalar },
-                work,
-            )?;
+            if matches!(
+                emit(
+                    Some(start..start + scalar.len_utf8()),
+                    FindingKind::OutsideRepertoire { scalar },
+                    work,
+                )?,
+                MatchControl::Decided(())
+            ) {
+                return Ok(MatchControl::Decided(()));
+            }
             previous_cjk = false;
             continue;
         }
         if space && !previous_cjk && !cjk_on_right(edition, next, &chars, work)? {
-            emit(
-                Some(start..start + scalar.len_utf8()),
-                FindingKind::IdeographicSpaceContext,
-                work,
-            )?;
+            if matches!(
+                emit(
+                    Some(start..start + scalar.len_utf8()),
+                    FindingKind::IdeographicSpaceContext,
+                    work,
+                )?,
+                MatchControl::Decided(())
+            ) {
+                return Ok(MatchControl::Decided(()));
+            }
             previous_cjk = false;
             continue;
         }
@@ -528,7 +553,7 @@ pub(crate) fn matches(
             if !invalid {
                 let prefix = text
                     .get(start..at + mark.len_utf8())
-                    .ok_or(Error::Internal)?;
+                    .ok_or(Exhaustion::Internal)?;
                 accepted = false;
                 current_cjk = false;
                 invalid = true;
@@ -543,8 +568,13 @@ pub(crate) fn matches(
                     }
                 }
                 // Once no spelling can extend this prefix, only the range needs lookahead.
-                if invalid {
-                    emit(None, FindingKind::InvalidMarkSequence, work)?;
+                if invalid
+                    && matches!(
+                        emit(None, FindingKind::InvalidMarkSequence, work)?,
+                        MatchControl::Decided(())
+                    )
+                {
+                    return Ok(MatchControl::Decided(()));
                 }
             }
             next = work.next_char_index(&mut chars)?;
@@ -552,10 +582,15 @@ pub(crate) fn matches(
         previous_cjk = accepted && current_cjk;
         if !accepted {
             let end = next.map_or(text.len(), |(at, _)| at);
-            emit(Some(start..end), FindingKind::InvalidMarkSequence, work)?;
+            if matches!(
+                emit(Some(start..end), FindingKind::InvalidMarkSequence, work)?,
+                MatchControl::Decided(())
+            ) {
+                return Ok(MatchControl::Decided(()));
+            }
         }
     }
-    Ok(())
+    Ok(MatchControl::Continue)
 }
 
 #[cfg(test)]

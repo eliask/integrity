@@ -3,7 +3,8 @@ use std::ops::Range;
 use bounded_unicode::Edition;
 use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 
-use crate::{Error, Work};
+use crate::Exhaustion;
+use crate::accounting::WorkMeter;
 
 const SINGLE: SequenceFacts = SequenceFacts::RGI
     .union(SequenceFacts::VALID_FLAG_TAG)
@@ -21,7 +22,7 @@ fn advance(cursor: EmojiCursor, is_root: bool, scalar: char) -> Option<(EmojiCur
     (accepted || next.continuation_facts().intersects(MULTI)).then_some((next, accepted))
 }
 
-fn element(edition: Edition, text: &str, work: &mut Work<'_>) -> Result<bool, Error> {
+fn element(edition: Edition, text: &str, work: &mut WorkMeter<'_>) -> Result<bool, Exhaustion> {
     let mut cursor = edition.emoji_cursor();
     let mut is_root = true;
     let mut accepted = false;
@@ -36,7 +37,7 @@ fn element(edition: Edition, text: &str, work: &mut Work<'_>) -> Result<bool, Er
     Ok(accepted)
 }
 
-fn joined(edition: Edition, cluster: &str, work: &mut Work<'_>) -> Result<bool, Error> {
+fn joined(edition: Edition, cluster: &str, work: &mut WorkMeter<'_>) -> Result<bool, Exhaustion> {
     let mut rest = cluster;
     let mut linked = false;
     loop {
@@ -52,23 +53,23 @@ fn joined(edition: Edition, cluster: &str, work: &mut Work<'_>) -> Result<bool, 
         if !linked && end == rest.len() {
             return Ok(false);
         }
-        if !element(edition, rest.get(..end).ok_or(Error::Internal)?, work)? {
+        if !element(edition, rest.get(..end).ok_or(Exhaustion::Internal)?, work)? {
             return Ok(false);
         }
         if end == rest.len() {
             return Ok(true);
         }
         linked = true;
-        rest = rest.get(end + 3..).ok_or(Error::Internal)?;
+        rest = rest.get(end + 3..).ok_or(Exhaustion::Internal)?;
     }
 }
 
 pub(super) fn listed_cluster(
     edition: Edition,
     cluster: &str,
-    work: &mut Work<'_>,
-) -> Result<bool, Error> {
-    work.charge(1)?;
+    work: &mut WorkMeter<'_>,
+) -> Result<bool, Exhaustion> {
+    work.charge_u64(1)?;
     let mut chars = cluster.chars();
     if let Some(scalar) = chars.next()
         && chars.as_str() == "\u{FE0E}"
@@ -79,7 +80,7 @@ pub(super) fn listed_cluster(
     element(edition, cluster, work)
 }
 
-fn longest(edition: Edition, text: &str, work: &mut Work<'_>) -> Result<usize, Error> {
+fn longest(edition: Edition, text: &str, work: &mut WorkMeter<'_>) -> Result<usize, Exhaustion> {
     let mut chars = text.char_indices();
     let mut cursor = edition.emoji_cursor();
     let mut is_root = true;
@@ -100,24 +101,24 @@ fn longest(edition: Edition, text: &str, work: &mut Work<'_>) -> Result<usize, E
     Ok(end)
 }
 
-pub(super) fn matches<E: From<Error>>(
+pub(super) fn matches<E: From<Exhaustion>>(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut Work<'_>,
-    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut Work<'_>) -> Result<(), E>,
+    work: &mut WorkMeter<'_>,
+    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut WorkMeter<'_>) -> Result<(), E>,
 ) -> Result<(), E> {
     edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
         cluster_matches(edition, base, cluster, work, &mut visit)
     })
 }
 
-pub(super) fn cluster_matches<E: From<Error>>(
+pub(super) fn cluster_matches<E: From<Exhaustion>>(
     edition: Edition,
     base: usize,
     cluster: &str,
-    work: &mut Work<'_>,
-    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut Work<'_>) -> Result<(), E>,
+    work: &mut WorkMeter<'_>,
+    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut WorkMeter<'_>) -> Result<(), E>,
 ) -> Result<(), E> {
     let span = base..base + cluster.len();
     if joined(edition, cluster, work)? {
@@ -125,10 +126,10 @@ pub(super) fn cluster_matches<E: From<Error>>(
     }
     let mut i = 0;
     while i < cluster.len() {
-        work.charge(1)?;
-        let tail = cluster.get(i..).ok_or(Error::Internal)?;
+        work.charge_u64(1)?;
+        let tail = cluster.get(i..).ok_or(Exhaustion::Internal)?;
         let mut chars = tail.chars();
-        let first = chars.next().ok_or(Error::Internal)?;
+        let first = chars.next().ok_or(Exhaustion::Internal)?;
         if chars.as_str().starts_with("\u{FE0E}") && edition.text_presentation_base(first) {
             i += first.len_utf8() + '\u{FE0E}'.len_utf8();
             continue;

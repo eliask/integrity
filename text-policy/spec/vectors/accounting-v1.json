@@ -34,7 +34,7 @@
             "input_bytes": 1024,
             "output_bytes": 1024,
             "working_storage_bytes": null,
-            "work": 162,
+            "work": 147,
             "optional_work": null,
             "optional_storage_bytes": null
           },
@@ -48,7 +48,7 @@
             "input_bytes": 1024,
             "output_bytes": 1024,
             "working_storage_bytes": null,
-            "work": 163,
+            "work": 148,
             "optional_work": null,
             "optional_storage_bytes": null
           },
@@ -105,7 +105,7 @@
             "input_bytes": 64,
             "output_bytes": 64,
             "working_storage_bytes": null,
-            "work": 19,
+            "work": 14,
             "optional_work": null,
             "optional_storage_bytes": null
           },
@@ -119,7 +119,7 @@
             "input_bytes": 64,
             "output_bytes": 64,
             "working_storage_bytes": null,
-            "work": 20,
+            "work": 15,
             "optional_work": null,
             "optional_storage_bytes": null
           },
@@ -150,7 +150,7 @@
             "input_bytes": 64,
             "output_bytes": 64,
             "working_storage_bytes": null,
-            "work": 21,
+            "work": 16,
             "optional_work": null,
             "optional_storage_bytes": null
           },
@@ -236,7 +236,7 @@
       },
       "work_start": 0,
       "work_end_inclusive": 64,
-      "first_decided_work": 22,
+      "first_decided_work": 15,
       "expected_incomplete_exhaustion": "work",
       "expected_refusal": {
         "deciding_refusal": {
@@ -368,7 +368,7 @@
       "exhaust_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 2839,
+        "working_storage_bytes": 2135,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
@@ -376,7 +376,7 @@
       "pass_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 2840,
+        "working_storage_bytes": 2136,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
@@ -384,8 +384,8 @@
       "expected_output": "a\n\u00e9b",
       "expected_reg_live_bytes": 160,
       "expected_post_eval_live_bytes": 712,
-      "expected_peak_bytes": 2840,
-      "expected_work": 106,
+      "expected_peak_bytes": 2136,
+      "expected_work": 89,
       "sweep_start_bytes": 64,
       "sweep_end_inclusive": 2968,
       "sweep_step": 8
@@ -440,7 +440,7 @@
       "optional_only_pass_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 8552,
+        "working_storage_bytes": 6760,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
@@ -448,7 +448,7 @@
       "exhaust_required_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 10823,
+        "working_storage_bytes": 9031,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
@@ -456,13 +456,13 @@
       "pass_required_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 10824,
+        "working_storage_bytes": 9032,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
       },
-      "expected_peak_bytes": 10824,
-      "expected_work": 445
+      "expected_peak_bytes": 9032,
+      "expected_work": 341
     },
     {
       "id": "two-field-composite-execution-isolation-pass",
@@ -555,8 +555,8 @@
       "budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 2376,
-        "work": 164,
+        "working_storage_bytes": 2032,
+        "work": 135,
         "optional_work": null,
         "optional_storage_bytes": null
       },
@@ -671,8 +671,8 @@
       "budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 2376,
-        "work": 142,
+        "working_storage_bytes": 1864,
+        "work": 112,
         "optional_work": null,
         "optional_storage_bytes": null
       },

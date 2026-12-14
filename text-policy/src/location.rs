@@ -815,6 +815,27 @@ impl EditBlock {
         })
     }
 
+    pub(crate) fn nfc_with_edges(
+        record_before: Range<Offset>,
+        record_after: Range<Offset>,
+        prefix: Offset,
+        suffix: Offset,
+    ) -> Option<Self> {
+        let before_start = record_before.start.checked_add(prefix)?;
+        let before_end = record_before.end.checked_sub(suffix)?;
+        let after_start = record_after.start.checked_add(prefix)?;
+        let after_end = record_after.end.checked_sub(suffix)?;
+        if before_start > before_end || after_start > after_end {
+            return None;
+        }
+        Some(Self {
+            record_before,
+            record_after,
+            before: before_start..before_end,
+            after: after_start..after_end,
+        })
+    }
+
     /// Pass-input range included in the coalesced repair record.
     pub fn record_before(&self) -> Range<Offset> {
         self.record_before.clone()
@@ -866,16 +887,16 @@ impl EditPass {
         edits: Vec<EditBlock>,
     ) -> Option<Self> {
         let cap = edits.len();
-        Self::new_with_cap(rule, input_len, output_len, edits, cap)
+        Self::try_new_with_cap(rule, input_len, output_len, edits, cap).ok()
     }
 
-    pub(crate) fn new_with_cap(
+    pub(crate) fn try_new_with_cap(
         rule: RuleId,
         input_len: Offset,
         output_len: Offset,
         edits: Vec<EditBlock>,
         requested_edits_cap: usize,
-    ) -> Option<Self> {
+    ) -> Result<Self, (Vec<EditBlock>, usize)> {
         let mut prev_rec_in_end = 0;
         let mut prev_rec_out_end = 0;
         let mut prev_in_end = 0;
@@ -887,31 +908,35 @@ impl EditPass {
                 || edit.before.end > edit.record_before.end
                 || edit.record_before.end > input_len
             {
-                return None;
+                return Err((edits, requested_edits_cap));
             }
             if edit.record_after.start > edit.after.start
                 || edit.after.start > edit.after.end
                 || edit.after.end > edit.record_after.end
                 || edit.record_after.end > output_len
             {
-                return None;
+                return Err((edits, requested_edits_cap));
             }
             let prefix_in = edit.before.start - edit.record_before.start;
             let prefix_out = edit.after.start - edit.record_after.start;
             let suffix_in = edit.record_before.end - edit.before.end;
             let suffix_out = edit.record_after.end - edit.after.end;
             if prefix_in != prefix_out || suffix_in != suffix_out {
-                return None;
+                return Err((edits, requested_edits_cap));
             }
             if edit.record_before.start < prev_rec_in_end
                 || edit.record_after.start < prev_rec_out_end
             {
-                return None;
+                return Err((edits, requested_edits_cap));
             }
-            let gap_in = edit.before.start.checked_sub(prev_in_end)?;
-            let gap_out = edit.after.start.checked_sub(prev_out_end)?;
+            let Some(gap_in) = edit.before.start.checked_sub(prev_in_end) else {
+                return Err((edits, requested_edits_cap));
+            };
+            let Some(gap_out) = edit.after.start.checked_sub(prev_out_end) else {
+                return Err((edits, requested_edits_cap));
+            };
             if gap_in != gap_out {
-                return None;
+                return Err((edits, requested_edits_cap));
             }
             prev_rec_in_end = edit.record_before.end;
             prev_rec_out_end = edit.record_after.end;
@@ -919,13 +944,17 @@ impl EditPass {
             prev_out_end = edit.after.end;
         }
 
-        let tail_in = input_len.checked_sub(prev_in_end)?;
-        let tail_out = output_len.checked_sub(prev_out_end)?;
+        let Some(tail_in) = input_len.checked_sub(prev_in_end) else {
+            return Err((edits, requested_edits_cap));
+        };
+        let Some(tail_out) = output_len.checked_sub(prev_out_end) else {
+            return Err((edits, requested_edits_cap));
+        };
         if tail_in != tail_out {
-            return None;
+            return Err((edits, requested_edits_cap));
         }
 
-        Some(Self {
+        Ok(Self {
             rule,
             input_len,
             output_len,
@@ -938,6 +967,10 @@ impl EditPass {
         u64::try_from(self.requested_edits_cap)
             .unwrap_or(u64::MAX)
             .saturating_mul(u64::try_from(size_of::<EditBlock>()).unwrap_or(u64::MAX))
+    }
+
+    pub(crate) fn into_parts(self) -> (Vec<EditBlock>, usize) {
+        (self.edits, self.requested_edits_cap)
     }
 
     pub(crate) fn try_clone_tracked(

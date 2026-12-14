@@ -1051,13 +1051,17 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
     let profile = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .repertoire(Repertoire::unrestricted())
+            .reject(RuleId::CONTROLS_V1)
             .build()
             .unwrap(),
     )
     .unwrap();
     let ev_one = profile.evaluate_with_options(
         spaces.as_str(),
-        Budget::new().with_input_bytes(65_536).with_work(1),
+        Budget::new()
+            .with_input_bytes(65_536)
+            .with_output_bytes(65_536)
+            .with_work(1),
         &obs_only,
     );
     assert_eq!(ev_one.outcome(), &Outcome::Incomplete(Exhaustion::Work));

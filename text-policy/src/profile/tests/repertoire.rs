@@ -639,10 +639,10 @@ fn ideographic_space_context_agrees_for_every_admitted_scalar() {
                     bounded_unicode::Edition::U18_0_2026,
                     &packs,
                     &input,
-                    &mut Work::new(u64::MAX),
+                    &mut crate::accounting::WorkMeter::new(u64::MAX),
                     |span, kind, _| {
                         actual.push((span.unwrap(), kind));
-                        Ok(())
+                        Ok(crate::accounting::MatchControl::Continue)
                     },
                 )
                 .unwrap();
