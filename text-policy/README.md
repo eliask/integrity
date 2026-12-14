@@ -42,4 +42,4 @@ PRECIS defines string classes for application protocols, including an identifier
 
 See adapter boundaries and ordinary limit guidance for platform integrations. [Platform limits and adapters](docs/destinations.md)
 
-To implement or check the versioned policy contract, use the evaluation rules, document schema and test vectors. [Policy specification](spec/README.md) · [Guarantees and resource sizing](docs/guarantees.md)
+To implement or check the versioned policy contract, use the evaluation rules, document schema and test vectors. [Policy specification](spec/README.md) · [Guarantees and resource sizing](docs/guarantees.md) · [C, Python, and WebAssembly bindings](../text-policy-ffi/README.md)

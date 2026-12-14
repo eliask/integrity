@@ -176,6 +176,38 @@ trap 'rm -f -- "$catalogue_tests"' EXIT
 cargo test --workspace --locked --offline --message-format=json-render-diagnostics 2>&1 \
     | tee "$catalogue_tests" | sed -u '/^{"reason":/d'
 
+echo "== FFI native library, C11 smoke, and Python ctypes bindings =="
+cargo build -p text-policy-ffi --locked --offline
+if command -v gcc >/dev/null; then
+    (
+        c_smoke_bin=$(mktemp "$TMPDIR/c_smoke.XXXXXX")
+        trap 'rm -f -- "$c_smoke_bin"' EXIT
+        ffi_lib="target/debug/libtext_policy_ffi.so"
+        if [[ -f "target/debug/libtext_policy_ffi.dylib" ]]; then
+            ffi_lib="target/debug/libtext_policy_ffi.dylib"
+        fi
+        gcc -std=c11 -Wall -Wextra -Werror -Itext-policy-ffi/include \
+            text-policy-ffi/tests/c_smoke.c "$ffi_lib" \
+            -Wl,-rpath,"$PWD/target/debug" -o "$c_smoke_bin"
+        "$c_smoke_bin"
+    )
+else
+    echo "Skipped C11 smoke test because gcc is not installed."
+fi
+"${run_python[@]}" text-policy-ffi/bindings/python/test_text_policy.py -v
+
+echo "== WebAssembly build and JS/WASM bindings =="
+if command -v rustup >/dev/null && rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
+    cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
+    if command -v node >/dev/null; then
+        node --test text-policy-ffi/bindings/js/test.mjs
+    else
+        echo "Skipped JS/WASM tests because node is not installed."
+    fi
+else
+    echo "Skipped WASM build and JS/WASM tests because wasm32-unknown-unknown target is not installed."
+fi
+
 echo "== ICU4X property comparison =="
 oracle=text-policy/tools/unicode-oracle
 icu_version=$(sed -n '/^name = "icu_properties"$/{n;s/^version = "\(.*\)"$/\1/p;}' "$oracle/Cargo.lock")
