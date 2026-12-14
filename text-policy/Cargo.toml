@@ -99,6 +99,10 @@ name = "profiles"
 required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 
 [[test]]
+name = "properties"
+required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
 name = "repair_ledger"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 

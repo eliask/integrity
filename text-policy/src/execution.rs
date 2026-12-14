@@ -527,7 +527,7 @@ pub(crate) fn grow_tracked_vec<T>(
         return Ok(());
     }
     let elem_size = u64::try_from(size_of::<T>()).map_err(|_| StorageFail::WorkingStorage)?;
-    let doubled_cap = if doubling {
+    let target_cap = if doubling {
         if needed_cap <= 4 {
             4
         } else {
@@ -537,22 +537,10 @@ pub(crate) fn grow_tracked_vec<T>(
         needed_cap
     };
 
-    let mut target_cap = doubled_cap;
-    let mut delta_bytes = u64::try_from(target_cap - *requested_cap)
+    let delta_bytes = u64::try_from(target_cap - *requested_cap)
         .ok()
         .and_then(|d| d.checked_mul(elem_size))
         .ok_or(StorageFail::WorkingStorage)?;
-
-    if let Some(acc) = storage.as_deref()
-        && delta_bytes > acc.remaining()
-        && target_cap > needed_cap
-    {
-        target_cap = needed_cap;
-        delta_bytes = u64::try_from(target_cap - *requested_cap)
-            .ok()
-            .and_then(|d| d.checked_mul(elem_size))
-            .ok_or(StorageFail::WorkingStorage)?;
-    }
 
     if let Some(acc) = storage {
         acc.reserve(delta_bytes)
@@ -583,7 +571,7 @@ pub(crate) fn grow_tracked_string(
     if needed_cap <= *requested_cap {
         return Ok(());
     }
-    let doubled_cap = if doubling {
+    let target_cap = if doubling {
         if needed_cap <= 64 {
             64
         } else {
@@ -593,18 +581,8 @@ pub(crate) fn grow_tracked_string(
         needed_cap
     };
 
-    let mut target_cap = doubled_cap;
-    let mut delta_bytes =
+    let delta_bytes =
         u64::try_from(target_cap - *requested_cap).map_err(|_| StorageFail::WorkingStorage)?;
-
-    if let Some(acc) = storage.as_deref()
-        && delta_bytes > acc.remaining()
-        && target_cap > needed_cap
-    {
-        target_cap = needed_cap;
-        delta_bytes =
-            u64::try_from(target_cap - *requested_cap).map_err(|_| StorageFail::WorkingStorage)?;
-    }
 
     if let Some(acc) = storage {
         acc.reserve(delta_bytes)
