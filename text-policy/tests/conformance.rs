@@ -7,11 +7,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use bounded_unicode::{Edition, MajorCategory};
 use text_policy::{
     Attribution, Budget, BuildError, Class, Classes, Counts, DecidingTarget, DecompositionTag,
-    EncodingErrorKind, Evaluation, Exhaustion, FindingKind, Input, MeasureOutcome, Outcome,
-    PolicyBuilder, PolicyMatcher, RefusalClass, RefusalReason, Repertoire, ReportOptions, RuleId,
-    SectionState, UNICODE_VERSION, Unit, escape, inspect_input, measure_input,
+    EncodingErrorKind, Evaluation, Exhaustion, FieldId, FindingKind, IngressConfig, Input, Limits,
+    MeasureOutcome, Outcome, PolicyBuilder, PolicyMatcher, Profile, RefusalClass, RefusalReason,
+    Repertoire, ReportOptions, RuleId, SectionState, UNICODE_VERSION, Unit, escape, inspect_input,
+    measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -551,6 +553,86 @@ fn every_registered_variation_pair_and_unlisted_selectors_pass_hidden_content() 
     ] {
         assert!(hidden_passes(input));
     }
+}
+
+#[test]
+fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks() {
+    let mut sv_count = 0usize;
+    let mut punct_count = 0usize;
+    let prose_unrestricted = Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::unrestricted(),
+        Limits::empty(),
+        IngressConfig::strict_text(),
+    )
+    .unwrap();
+
+    for row in rows(data!("StandardizedVariants.txt")) {
+        let s = spelling(row.split_once(';').unwrap().0);
+        assert!(
+            refusals(&s, RuleId::INVISIBLES_V1).is_empty(),
+            "invisibles refused SV row: {row}"
+        );
+        let first = s.chars().next().unwrap();
+        if Edition::U18_0_2026.major_category(first) == MajorCategory::Punctuation {
+            assert!(
+                refusals(&s, RuleId::DETACHED_MARKS_V1).is_empty(),
+                "detached-marks refused punctuation SV row: {row}"
+            );
+            assert_eq!(
+                prose_unrestricted
+                    .evaluate(s.as_str(), FULL)
+                    .accepted()
+                    .unwrap()
+                    .as_str(),
+                s,
+                "unrestricted prose@1 refused punctuation SV row: {row}"
+            );
+            punct_count += 1;
+        }
+        sv_count += 1;
+    }
+    assert_eq!(sv_count, 1437);
+    assert_eq!(punct_count, 28);
+
+    let mut ivd_count = 0usize;
+    for row in rows(data!("IVD_Sequences.txt")) {
+        let s = spelling(row.split_once(';').unwrap().0);
+        assert!(
+            refusals(&s, RuleId::INVISIBLES_V1).is_empty(),
+            "invisibles refused IVD row: {row}"
+        );
+        ivd_count += 1;
+    }
+    assert_eq!(ivd_count, 39509);
+
+    assert!(refusals("\u{1000}\u{1031}\u{FE00}", RuleId::INVISIBLES_V1).is_empty());
+    assert!(refusals("\u{1000}\u{1031}\u{FE00}", RuleId::DETACHED_MARKS_V1).is_empty());
+
+    assert_eq!(refusals("A\u{FE00}", RuleId::INVISIBLES_V1).len(), 1);
+    assert_eq!(refusals("\u{FE00}", RuleId::INVISIBLES_V1).len(), 1);
+    assert_eq!(
+        refusals("\u{3402}\u{E0100}\u{E0100}", RuleId::INVISIBLES_V1)
+            .into_iter()
+            .map(|(r, _)| r)
+            .collect::<Vec<_>>(),
+        [7..11]
+    );
+    assert_eq!(
+        refusals("\u{3402}\u{0301}\u{E0100}", RuleId::INVISIBLES_V1).len(),
+        1
+    );
+    assert_eq!(
+        refusals("\u{2018}\u{FE00}\u{0301}", RuleId::DETACHED_MARKS_V1)
+            .into_iter()
+            .map(|(r, _)| r)
+            .collect::<Vec<_>>(),
+        [6..8]
+    );
+    assert_eq!(
+        refusals("\u{1031}\u{FE00}", RuleId::DETACHED_MARKS_V1).len(),
+        1
+    );
 }
 
 #[test]

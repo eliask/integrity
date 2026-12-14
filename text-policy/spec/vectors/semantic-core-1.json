@@ -3062,6 +3062,200 @@
           "offset_unit": "bytes"
         }
       }
+    },
+    {
+      "id": "variation-sequence-pass-sv-digit-zero",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "0\ufe00"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "0\ufe00",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      },
+      "reentry": {
+        "outcome": "pass",
+        "output": "0\ufe00",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      }
+    },
+    {
+      "id": "variation-sequence-pass-ivd-cjk",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u3402\udb40\udd00"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u3402\udb40\udd00",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      },
+      "reentry": {
+        "outcome": "pass",
+        "output": "\u3402\udb40\udd00",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      }
+    },
+    {
+      "id": "variation-sequence-pass-sv-punct-quote",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u2018\ufe00"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u2018\ufe00",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      },
+      "reentry": {
+        "outcome": "pass",
+        "output": "\u2018\ufe00",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      }
+    },
+    {
+      "id": "variation-sequence-pass-sv-mongolian",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u1820\u180b"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u1820\u180b",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      },
+      "reentry": {
+        "outcome": "pass",
+        "output": "\u1820\u180b",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": []
+      }
+    },
+    {
+      "id": "variation-sequence-refuse-unregistered",
+      "policy": {
+        "schema": 1,
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "field": "prose@1",
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        }
+      },
+      "input": {
+        "kind": "str",
+        "text": "A\ufe00"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "rule",
+          "matcher": "invisibles@1"
+        },
+        "attribution": {
+          "kind": "exact",
+          "span": [
+            1,
+            4
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
     }
   ],
   "equivalence_pairs": [

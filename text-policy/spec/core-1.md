@@ -63,7 +63,7 @@ Read the table from highest to lowest priority. Each rule's catalogue descriptor
 | 24 | Repertoire |
 | 25 | `mixed-script-words@1` |
 
-`core@1` derives the order at each decision stage by taking the active matchers in this fixed order. For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 are admitted (while `cjk-limited@1` under Repertoire checks single-scalar U+3000 adjacency). [`RuleId::ALL` and `PolicyMatcher`](../src/ids.rs) · [`CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
+`core@1` derives the order at each decision stage by taking the active matchers in this fixed order. For `nonstandard-separators@1`, contiguous runs of U+3000 adjacent to a CJK script letter (`Hani`, `Hira`, `Kana`, `Hang`, `Bopo`), listed CJK punctuation, or U+3007 are admitted (while `cjk-limited@1` under Repertoire checks single-scalar U+3000 adjacency). For `invisibles@1` and `detached-marks@1`, registered two-scalar non-emoji variation sequences from `StandardizedVariants.txt` and `IVD_Sequences.txt` are admitted alongside emoji sequences (while restricted packs still admit only pack-defined spellings). [`RuleId::ALL` and `PolicyMatcher`](../src/ids.rs) · [`CompiledPlan` in profile.rs](../src/profile.rs) · [`check_matchers` in evaluation.rs](../src/evaluation.rs)
 
 ### Tie-break table
 

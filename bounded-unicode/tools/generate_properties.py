@@ -241,6 +241,36 @@ def annex_c(data):
                         yield code
 
 
+def pack_variation_selector(vs):
+    if 0x180B <= vs <= 0x180F:
+        return vs - 0x180B
+    if 0xFE00 <= vs <= 0xFE0F:
+        return 5 + (vs - 0xFE00)
+    if 0xE0100 <= vs <= 0xE01EF:
+        return 21 + (vs - 0xE0100)
+    raise ValueError(f"unsupported variation selector U+{vs:04X}")
+
+
+def variation_tables(data, out):
+    for name, filename in (
+        ("STANDARDIZED_VARIANTS", "StandardizedVariants.txt"),
+        ("IVD_SEQUENCES", "IVD_Sequences.txt"),
+    ):
+        packed = set()
+        for field, *_ in rows(data, filename):
+            parts = [int(cp, 16) for cp in field.split()]
+            assert len(parts) == 2, (filename, field)
+            base, vs = parts
+            assert 0 <= base <= 0x10FFFF, (filename, field)
+            packed.add((base << 9) | pack_variation_selector(vs))
+        ordered = sorted(packed)
+        out.write(f"\n#[rustfmt::skip]\npub(super) static {name}: &[u32] = &[\n")
+        for idx in range(0, len(ordered), 8):
+            chunk = ", ".join(f"0x{value:08X}" for value in ordered[idx:idx + 8])
+            out.write(f"    {chunk},\n")
+        out.write("];\n")
+
+
 def emoji_tables(data, out):
     qualifications = {
         "fully-qualified": "FULLY_QUALIFIED",
@@ -440,6 +470,7 @@ def generate(data, out):
         property_table(out, name, [
             (*span(field), key) for field, key, *_ in rows(data, filename) if key == prop
         ])
+    variation_tables(data, out)
     emoji_tables(data, out)
 
 

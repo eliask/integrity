@@ -6,7 +6,9 @@ use crate::{
     generated_properties::{STYLED_COMPATIBILITY, WORD_SCRIPT_GROUPS},
     range_value,
 };
-use bounded_unicode::{Edition, JoiningType, MajorCategory, Script, ScriptSet};
+use bounded_unicode::{
+    Edition, JoiningType, MajorCategory, Script, ScriptSet, VariationSequenceKind,
+};
 
 const fn resolve_word_script_groups_for(edition: Edition) -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
     let mut out = [ScriptSet::EMPTY; WORD_SCRIPT_GROUPS.len()];
@@ -332,6 +334,18 @@ pub(super) fn invisible(
             {
                 continue;
             }
+            if offset > 0
+                && classes.contains(Class::VariationSelector)
+                && let Some(base) = prev_scalar
+            {
+                work.read(1)?;
+                if matches!(
+                    edition.registered_variation_sequence(base, scalar),
+                    Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
+                ) {
+                    continue;
+                }
+            }
             let allowed = match listed {
                 Some(allowed) => allowed,
                 None => {
@@ -583,6 +597,25 @@ enum MarkAttachState {
     EmojiVariationBase,
 }
 
+fn is_non_mark_variation_pair(
+    edition: Edition,
+    prev_scalar: Option<char>,
+    scalar: char,
+    work: &mut WorkMeter<'_>,
+) -> Result<bool, Exhaustion> {
+    let Some(base) = prev_scalar else {
+        return Ok(false);
+    };
+    if edition.is_mark(base) || edition.is_grapheme_extender(base) {
+        return Ok(false);
+    }
+    work.read(1)?;
+    Ok(matches!(
+        edition.registered_variation_sequence(base, scalar),
+        Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
+    ))
+}
+
 pub(super) fn detached_marks(
     edition: Edition,
     text: &str,
@@ -591,11 +624,13 @@ pub(super) fn detached_marks(
     mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut state = MarkAttachState::Detached;
+    let mut prev_scalar: Option<char> = None;
     let mut bad_start: Option<usize> = None;
     let mut failed = false;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
         if edition.is_mark(scalar) || edition.is_grapheme_extender(scalar) {
+            let mut is_detached = false;
             match state {
                 MarkAttachState::Attached => {}
                 MarkAttachState::KeycapBase { is_digit } => match scalar {
@@ -615,14 +650,13 @@ pub(super) fn detached_marks(
                     _ if is_digit => {
                         state = MarkAttachState::Attached;
                     }
+                    _ if !failed
+                        && is_non_mark_variation_pair(edition, prev_scalar, scalar, work)? =>
+                    {
+                        state = MarkAttachState::Detached;
+                    }
                     _ => {
-                        bad_start.get_or_insert(at);
-                        if !failed {
-                            failed = true;
-                            if matches!(emit(None, work)?, MatchControl::Decided(())) {
-                                return Ok(MatchControl::Decided(()));
-                            }
-                        }
+                        is_detached = true;
                         state = MarkAttachState::Detached;
                     }
                 },
@@ -630,40 +664,39 @@ pub(super) fn detached_marks(
                     if allow_enclosing && scalar == '\u{20E3}' {
                         state = MarkAttachState::Detached;
                     } else {
-                        bad_start.get_or_insert(at);
-                        if !failed {
-                            failed = true;
-                            if matches!(emit(None, work)?, MatchControl::Decided(())) {
-                                return Ok(MatchControl::Decided(()));
-                            }
-                        }
+                        is_detached = true;
                         state = MarkAttachState::Detached;
                     }
                 }
                 MarkAttachState::EmojiVariationBase => {
-                    if matches!(scalar, '\u{FE0E}' | '\u{FE0F}') {
+                    if matches!(scalar, '\u{FE0E}' | '\u{FE0F}')
+                        || (!failed
+                            && is_non_mark_variation_pair(edition, prev_scalar, scalar, work)?)
+                    {
                         state = MarkAttachState::Detached;
                     } else {
-                        bad_start.get_or_insert(at);
-                        if !failed {
-                            failed = true;
-                            if matches!(emit(None, work)?, MatchControl::Decided(())) {
-                                return Ok(MatchControl::Decided(()));
-                            }
-                        }
+                        is_detached = true;
                         state = MarkAttachState::Detached;
                     }
                 }
                 MarkAttachState::Detached => {
-                    bad_start.get_or_insert(at);
-                    if !failed {
-                        failed = true;
-                        if matches!(emit(None, work)?, MatchControl::Decided(())) {
-                            return Ok(MatchControl::Decided(()));
-                        }
+                    if !failed && is_non_mark_variation_pair(edition, prev_scalar, scalar, work)? {
+                        state = MarkAttachState::Detached;
+                    } else {
+                        is_detached = true;
                     }
                 }
             }
+            if is_detached {
+                bad_start.get_or_insert(at);
+                if !failed {
+                    failed = true;
+                    if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                        return Ok(MatchControl::Decided(()));
+                    }
+                }
+            }
+            prev_scalar = Some(scalar);
             continue;
         }
 
@@ -702,6 +735,7 @@ pub(super) fn detached_marks(
                 }
             }
         };
+        prev_scalar = Some(scalar);
     }
 
     if closed

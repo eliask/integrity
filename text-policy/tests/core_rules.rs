@@ -3469,11 +3469,17 @@ fn assumption_removal_and_cross_rule_interactions() {
             "{bad:?}"
         );
     }
-    // Non-emoji standardized and IVD variation sequences pass detached-marks@1 alone
-    // while invisibles@1 currently refuses their variation selectors.
+    // Registered non-emoji standardized and IVD variation sequences pass both
+    // detached-marks@1 and invisibles@1 (as well as unrestricted prose@1 and label@1),
+    // while unregistered bases, chained selectors, and trailing marks are still refused.
     let detached_only = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
     let invis_only = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
-    for seq in ["0\u{FE00}", "\u{3402}\u{E0100}"] {
+    for seq in [
+        "0\u{FE00}",
+        "\u{3402}\u{E0100}",
+        "\u{2018}\u{FE00}",
+        "\u{1820}\u{180B}",
+    ] {
         assert_eq!(
             detached_only
                 .evaluate(seq, full_budget())
@@ -3482,15 +3488,33 @@ fn assumption_removal_and_cross_rule_interactions() {
                 .as_str(),
             seq
         );
-        let ev = invis_only.evaluate(seq, full_budget());
+        assert_eq!(
+            invis_only
+                .evaluate(seq, full_budget())
+                .accepted()
+                .unwrap()
+                .as_str(),
+            seq
+        );
+    }
+    for bad in ["A\u{FE00}", "\u{3402}\u{E0100}\u{E0100}"] {
+        let ev = invis_only.evaluate(bad, full_budget());
         let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected invisibles@1 Refuse on {seq:?}");
+            panic!("expected invisibles@1 Refuse on {bad:?}");
         };
         assert_eq!(
             refused.deciding_refusal().target(),
             &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
         );
     }
+    let ev_trailing_mark = detached_only.evaluate("\u{2018}\u{FE00}\u{0301}", full_budget());
+    let Outcome::Refuse(ref_trailing) = ev_trailing_mark.outcome() else {
+        panic!("expected detached-marks@1 Refuse on trailing mark after variation sequence");
+    };
+    assert_eq!(
+        ref_trailing.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
+    );
 
     // (d) Blank × trimming × min_limit.
     let label_trim_blank_min = Profile::from_resolved_policy(

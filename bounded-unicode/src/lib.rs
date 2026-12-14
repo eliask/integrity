@@ -232,6 +232,8 @@ pub(crate) struct EditionBackend {
     pub modern_hangul_lead: fn(char) -> bool,
     pub compose_hangul: fn(char, char) -> Result<Option<char>, normalization::NormalizationError>,
     pub decompose_hangul: fn(char) -> Option<([u32; 3], usize)>,
+    pub standardized_variants: &'static [u32],
+    pub ivd_sequences: &'static [u32],
     pub has_emoji_data: bool,
     #[cfg(feature = "emoji")]
     pub emoji_nodes: &'static [(usize, usize, u8, u8)],
@@ -268,6 +270,8 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     modern_hangul_lead: normalization::tables::unicode_modern_hangul_lead,
     compose_hangul: normalization::tables::unicode_compose_hangul,
     decompose_hangul: normalization::tables::unicode_decompose_hangul,
+    standardized_variants: generated_properties::STANDARDIZED_VARIANTS,
+    ivd_sequences: generated_properties::IVD_SEQUENCES,
     has_emoji_data: cfg!(feature = "emoji"),
     #[cfg(feature = "emoji")]
     emoji_nodes: generated_properties::EMOJI_NODES,
@@ -276,6 +280,34 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     #[cfg(feature = "emoji")]
     text_presentation: generated_properties::TEXT_PRESENTATION,
 };
+
+/// Kind of sanctioned two-scalar Unicode variation sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VariationSequenceKind {
+    Standardized,
+    Ideographic,
+    Emoji,
+}
+
+const fn pack_variation_selector(selector: char) -> Option<u32> {
+    let cp = selector as u32;
+    if cp >= 0x180B && cp <= 0x180F {
+        Some(cp - 0x180B)
+    } else if cp >= 0xFE00 && cp <= 0xFE0F {
+        Some(5 + (cp - 0xFE00))
+    } else if cp >= 0xE0100 && cp <= 0xE01EF {
+        Some(21 + (cp - 0xE0100))
+    } else {
+        None
+    }
+}
+
+pub(crate) const fn pack_variation_sequence(base: char, selector: char) -> Option<u32> {
+    let Some(vs_idx) = pack_variation_selector(selector) else {
+        return None;
+    };
+    Some(((base as u32) << 9) | vs_idx)
+}
 
 /// Handle selecting a pinned Unicode, Emoji and CLDR data and algorithm edition.
 #[derive(Clone, Copy)]
@@ -563,6 +595,36 @@ impl Edition {
     pub fn text_presentation_base(&self, scalar: char) -> bool {
         emoji::text_presentation_base_in(self.backend, scalar)
     }
+
+    /// Classify a sanctioned two-scalar `(base, selector)` variation sequence under this edition.
+    pub fn registered_variation_sequence(
+        &self,
+        base: char,
+        selector: char,
+    ) -> Option<VariationSequenceKind> {
+        let packed = pack_variation_sequence(base, selector)?;
+        if self
+            .backend
+            .standardized_variants
+            .binary_search(&packed)
+            .is_ok()
+        {
+            return Some(VariationSequenceKind::Standardized);
+        }
+        if self.backend.ivd_sequences.binary_search(&packed).is_ok() {
+            return Some(VariationSequenceKind::Ideographic);
+        }
+        if self.has_emoji_data()
+            && self
+                .emoji_cursor()
+                .step(base)
+                .and_then(|c| c.step(selector))
+                .is_some_and(|c| c.facts().contains(emoji::SequenceFacts::EMOJI_VARIATION))
+        {
+            return Some(VariationSequenceKind::Emoji);
+        }
+        None
+    }
 }
 
 /// Dyn-compatible work meter: decides whether Unicode processing continues.
@@ -817,6 +879,8 @@ mod tests {
     static TEST_COMPOSITION: &[(u32, u32, u32)] = &[
         (0x44, 0x42, 0x45), // 'D' + 'B' -> 'E'
     ];
+    static TEST_STANDARDIZED_VARIANTS: &[u32] = &[((0x41u32) << 9) | 5]; // ('A', '\u{FE00}')
+    static TEST_IVD_SEQUENCES: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
 
     #[cfg(feature = "emoji")]
     static TEST_EMOJI_NODES: &[(usize, usize, u8, u8)] = &[
@@ -865,6 +929,8 @@ mod tests {
         modern_hangul_lead: test_modern_hangul_lead,
         compose_hangul: test_compose_hangul,
         decompose_hangul: test_decompose_hangul,
+        standardized_variants: TEST_STANDARDIZED_VARIANTS,
+        ivd_sequences: TEST_IVD_SEQUENCES,
         has_emoji_data: cfg!(feature = "emoji"),
         #[cfg(feature = "emoji")]
         emoji_nodes: TEST_EMOJI_NODES,
@@ -1214,6 +1280,62 @@ mod tests {
         assert!(!TEST_EDITION.text_presentation_base('#'));
         assert!(Edition::U18_0_2026.text_presentation_base('#'));
         assert!(!Edition::U18_0_2026.text_presentation_base('z'));
+    }
+
+    #[cfg(feature = "edition-u18")]
+    #[test]
+    fn classifies_and_dispatches_registered_variation_sequences() {
+        let u18 = Edition::U18_0_2026;
+        for (base, vs) in [
+            ('0', '\u{FE00}'),
+            ('\u{2229}', '\u{FE00}'),
+            ('\u{2018}', '\u{FE00}'),
+            ('\u{1820}', '\u{180B}'),
+            ('\u{1031}', '\u{FE00}'),
+        ] {
+            assert_eq!(
+                u18.registered_variation_sequence(base, vs),
+                Some(VariationSequenceKind::Standardized),
+                "expected Standardized for (U+{:04X}, U+{:04X})",
+                u32::from(base),
+                u32::from(vs)
+            );
+        }
+        assert_eq!(
+            u18.registered_variation_sequence('\u{3402}', '\u{E0100}'),
+            Some(VariationSequenceKind::Ideographic)
+        );
+        assert_eq!(
+            u18.registered_variation_sequence('\u{203C}', '\u{FE0F}'),
+            if cfg!(feature = "emoji") {
+                Some(VariationSequenceKind::Emoji)
+            } else {
+                None
+            }
+        );
+        assert_eq!(u18.registered_variation_sequence('A', '\u{FE00}'), None);
+        assert_eq!(
+            u18.registered_variation_sequence('\u{E0100}', '\u{3402}'),
+            None
+        );
+        assert_eq!(
+            u18.registered_variation_sequence('\u{3402}', '\u{0301}'),
+            None
+        );
+
+        // Synthetic second backend dispatch:
+        assert_eq!(
+            TEST_EDITION.registered_variation_sequence('A', '\u{FE00}'),
+            Some(VariationSequenceKind::Standardized)
+        );
+        assert_eq!(
+            TEST_EDITION.registered_variation_sequence('B', '\u{E0100}'),
+            Some(VariationSequenceKind::Ideographic)
+        );
+        assert_eq!(
+            TEST_EDITION.registered_variation_sequence('0', '\u{FE00}'),
+            None
+        );
     }
 
     #[test]
