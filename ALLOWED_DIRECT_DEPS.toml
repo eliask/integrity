@@ -1,3 +1,0 @@
-# Direct crates.io dependencies are test-only and must appear here.
-[allowed]
-unicode-normalization = { reason = "Independent NFC and NFD oracle" }

@@ -2,6 +2,15 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
+# --full adds the checks whose answer does not change with a commit: RustSec advisories, which change
+# when advisories are published, and the ICU4X comparison, which matters when Unicode data changes.
+full=false
+case "${1:-}" in
+    "") ;;
+    --full) full=true ;;
+    *) echo "Usage: $0 [--full]" >&2; exit 2 ;;
+esac
+
 export CARGO_HOME="$PWD/target/gate/cargo"
 export CARGO_TARGET_DIR="$PWD/target"
 export TMPDIR="$PWD/target/gate/tmp"
@@ -12,7 +21,7 @@ mkdir -p -- "$TMPDIR"
 # cargo-deny 0.20.2 uses this directory name for the default RustSec URL.
 advisory_db=target/gate/advisory-dbs/advisory-db-3157b0e258782691
 
-if [[ ! -d "$CARGO_HOME/registry" || ! -d "$advisory_db/.git" ]]; then
+if [[ ! -d "$CARGO_HOME/registry" ]] || { $full && [[ ! -d "$advisory_db/.git" ]]; }; then
     echo "Prepare the offline gate caches as described in text-policy/tools/README.md." >&2
     exit 1
 fi
@@ -29,10 +38,9 @@ require_tool() {
     fi
 }
 
-require_tool deny 0.20.2 cargo-deny
-require_tool vet 0.10.2 cargo-vet
-# The pinned cargo audit reports its nested subcommand in the banner.
-require_tool audit 0.22.2 cargo-audit-audit
+if $full; then
+    require_tool deny 0.20.2 cargo-deny
+fi
 
 # The dependency policy and the Markdown checks run Python through uv. The policy needs
 # Python 3.11 or newer for tomllib.
@@ -84,18 +92,14 @@ echo "== Policy document digest vectors =="
 )
 
 echo "== Dependency policy =="
-ignored_advisories=$(
-    "${run_python[@]}" - <<'PY'
+"${run_python[@]}" - <<'PY'
 import json
 import subprocess
 import tomllib
 from pathlib import Path
 
-with open("supply-chain/config.toml", "rb") as file:
-    if tomllib.load(file).get("exemptions"):
-        raise SystemExit("supply-chain/config.toml: cargo-vet exemptions are forbidden")
-
-with open("ALLOWED_DIRECT_DEPS.toml", "rb") as file:
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+with open("ALLOWED_DEPS.toml", "rb") as file:
     allowed = tomllib.load(file)["allowed"]
 
 metadata = json.loads(subprocess.check_output([
@@ -132,32 +136,34 @@ for package in metadata["packages"]:
             continue
         if dependency["kind"] != "dev":
             raise SystemExit(f"{context}: all direct dependencies must be test-only")
-        if name not in allowed:
-            raise SystemExit(f"{context}: missing from ALLOWED_DIRECT_DEPS.toml")
-        if dependency["source"] != "registry+https://github.com/rust-lang/crates.io-index":
+        if not allowed.get(name, {}).get("direct"):
+            raise SystemExit(f"{context}: missing from ALLOWED_DEPS.toml as a direct dependency")
+        if dependency["source"] != CRATES_IO:
             raise SystemExit(f"{context}: direct dependencies must come from crates.io")
 
-with open("deny.toml", "rb") as file:
-    for advisory in tomllib.load(file)["advisories"]["ignore"]:
-        print(advisory if isinstance(advisory, str) else advisory["id"])
+# Every package outside the workspace, transitive ones included, is listed at its locked version.
+with open("Cargo.lock", "rb") as file:
+    packages = tomllib.load(file)["package"]
+locked = {}
+for package in packages:
+    if "source" not in package:
+        continue  # a workspace path crate
+    name = package["name"]
+    if package["source"] != CRATES_IO or "checksum" not in package:
+        raise SystemExit(f"Cargo.lock: {name} must come from crates.io with a checksum")
+    if name in locked:
+        raise SystemExit(f"Cargo.lock: {name} is locked at two versions")
+    locked[name] = package["version"]
+listed = {name: spec["version"] for name, spec in allowed.items()}
+if locked != listed:
+    raise SystemExit(f"Cargo.lock has {sorted(locked.items())}, ALLOWED_DEPS.toml lists {sorted(listed.items())}")
 PY
-)
-echo "Direct dependency allowlist and zero-exemption policy passed."
+echo "Dependency allowlist passed."
 
-echo "== cargo-deny =="
-cargo deny --locked --offline check
-
-echo "== cargo-vet =="
-cargo vet --locked --frozen --no-minimize-exemptions --cache-dir target/gate/cargo-vet
-
-echo "== cargo-audit =="
-audit_args=(--db "$advisory_db" --no-fetch --no-yanked)
-if [[ -n "$ignored_advisories" ]]; then
-    while IFS= read -r advisory; do
-        audit_args+=(--ignore "$advisory")
-    done <<< "$ignored_advisories"
+if $full; then
+    echo "== cargo-deny =="
+    cargo deny --locked --offline check
 fi
-cargo audit "${audit_args[@]}"
 
 echo "== Formatting =="
 cargo fmt --all -- --check
@@ -224,13 +230,9 @@ else
     echo "Skipped WASM build and JS/WASM tests because wasm32-unknown-unknown target is not installed."
 fi
 
-echo "== ICU4X property comparison =="
-oracle=text-policy/tools/unicode-oracle
-icu_version=$(sed -n '/^name = "icu_properties"$/{n;s/^version = "\(.*\)"$/\1/p;}' "$oracle/Cargo.lock")
-if compgen -G "$CARGO_HOME/registry/cache/*/icu_properties-$icu_version.crate" >/dev/null; then
-    cargo run --release --locked --offline --manifest-path "$oracle/Cargo.toml"
-else
-    echo "Skipped the ICU4X comparison because icu_properties $icu_version is missing from the offline Cargo cache."
+if $full; then
+    echo "== ICU4X property comparison =="
+    cargo run --release --locked --offline --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
 fi
 
 echo "== Markdown checks =="

@@ -1,0 +1,7 @@
+# Every crates.io package in Cargo.lock, at its locked version. The workspace ships no third-party
+# code, so a direct dependency must be test-only and provide an independent check worth reviewing.
+# Before adding a package or changing a version, review its source; the Chromium and Mozilla
+# supply-chain audits are a good start.
+[allowed]
+unicode-normalization = { version = "0.1.26", direct = true, reason = "Independent NFC and NFD oracle" }
+tinyvec = { version = "1.13.3", reason = "Required by unicode-normalization" }

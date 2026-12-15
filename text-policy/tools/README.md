@@ -4,24 +4,23 @@ Run `./scripts/gate.sh` from the repository root to verify the pinned data and r
 
 ## Prepare the offline gate
 
-Run these commands from the repository root on a connected machine. Put `uv`, local Python 3.11 or newer, and `sha256sum` on `PATH`. The gate keeps its caches under `target/gate/`, where cargo-deny and cargo-audit share one RustSec advisory database.
+Run these commands from the repository root on a connected machine. Put `uv`, local Python 3.11 or newer, and `sha256sum` on `PATH`. The gate keeps its caches under `target/gate/`.
 
 ```sh
 rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy --no-self-update
-cargo install --locked --version 0.20.2 cargo-deny
-cargo install --locked --version 0.10.2 cargo-vet
-cargo install --locked --version 0.22.2 cargo-audit
 CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked
-CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
-cargo deny --locked fetch db
-mkdir -p target/gate/cargo-vet
 ```
 
-The cargo-vet cache can start empty because the gate uses the checked-in audits and imports in locked mode. Refresh the advisory database with `cargo deny --locked fetch db` while connected. [Audit imports](../../supply-chain/imports.lock)
+Run `./scripts/gate.sh` after preparation. It checks every commit's work, and CI runs it on each push to master.
 
-For an offline machine, copy `target/gate/` from a checkout prepared with the same workspace and oracle lockfiles and a current advisory database. Put the same tools on `PATH`.
+`./scripts/gate.sh --full` adds the checks whose answer does not change with a commit: RustSec advisories through cargo-deny 0.20.2, and the ICU4X comparison below. Run it after regenerating the Unicode tables and before a release; CI runs it for release tags and manual runs. Prepare it with cargo-deny on `PATH` (a release binary or `cargo install --locked --version 0.20.2 cargo-deny`) and:
 
-Run `./scripts/gate.sh` after preparation.
+```sh
+CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
+cargo deny --locked fetch db
+```
+
+For an offline machine, copy `target/gate/` from a checkout prepared with the same lockfiles and, for `--full`, a current advisory database.
 
 ## Verify the pinned inputs
 
@@ -99,7 +98,7 @@ The gate compares all six regenerated files byte for byte, including the inspect
 
 ## Independent property comparison
 
-The gate builds and runs the comparison offline when its Cargo cache contains the locked `icu_properties` crate. If that crate is absent, the gate prints that the comparison was skipped. If the crate is present and the build or comparison fails, the gate fails. Fetch the separately locked dependencies during gate preparation. [Offline gate fetches](#prepare-the-offline-gate)
+`./scripts/gate.sh --full` builds and runs the comparison offline and fails if the build or the comparison fails. Fetch its separately locked dependencies during gate preparation. [Offline gate fetches](#prepare-the-offline-gate)
 
 To run just the comparison from the repository root with the prepared cache, use the data bundled in ICU4X.
 
