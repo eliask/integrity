@@ -56,7 +56,7 @@ next = "[Follow Alacritty issue #9131][alacritty-9131]"
 page = "kitty.md"
 component = "kitty"
 status = "Sanitized paste displays DEL as `⑿`."
-next = "[Update both replacement functions][kitty-replace]"
+next = "[Follow kitty issue #11116][kitty-11116]"
 
 [[reports]]
 page = "st.md"
