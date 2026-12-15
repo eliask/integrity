@@ -50,7 +50,7 @@ next = "[Follow xterm.js issue #6402][xtermjs-6402]"
 page = "alacritty.md"
 component = "Alacritty"
 status = "Bracketed paste strips ESC and interrupt. Quit and suspend still pass through."
-next = "[Extend the bracketed-paste filter][alacritty-paste]"
+next = "[Follow Alacritty issue #9131][alacritty-9131]"
 
 [[reports]]
 page = "kitty.md"

@@ -14,7 +14,7 @@ Check your component’s status and follow its next step to use a fix, review a 
 | [PDFium](pdfium.md) | Replacing unresolved controls in page text is a feature request. | [Follow Chromium issue 594838299][pdfium] |
 | [WezTerm](wezterm.md) | Signal-character substitution in ordinary pastes is pending. | [Follow WezTerm issue #8455][wezterm-8455] |
 | [xterm.js](xtermjs.md) | [Merged PR #5716][xtermjs-pr] substitutes ESC in bracketed paste on [master at `196f7bca`][xtermjs-master]. The tested [6.0.0 release][xtermjs-results] predates the change. Both forward the usual interrupt, quit and suspend characters. | [Follow xterm.js issue #6402][xtermjs-6402] |
-| [Alacritty](alacritty.md) | Bracketed paste strips ESC and interrupt. Quit and suspend still pass through. | [Extend the bracketed-paste filter][alacritty-paste] |
+| [Alacritty](alacritty.md) | Bracketed paste strips ESC and interrupt. Quit and suspend still pass through. | [Follow Alacritty issue #9131][alacritty-9131] |
 | [kitty](kitty.md) | Sanitized paste displays DEL as `⑿`. | [Update both replacement functions][kitty-replace] |
 | [st](st.md) | Selection paste forwards ESC and the usual interrupt, quit and suspend characters. | [Filter in the selection handler][st-selection] |
 | [ghostty-web](ghostty-web.md) | The change to replace controls with spaces in web pastes, with bracketed paste on or off, is open. | [Review PR #193][ghostty-web] |
@@ -39,7 +39,7 @@ Check your component’s status and follow its next step to use a fix, review a 
 [xtermjs-results]: ../evidence/xtermjs-e2e/README.md
 [xtermjs-pr]: https://github.com/xtermjs/xterm.js/pull/5716
 [xtermjs-6402]: https://github.com/xtermjs/xterm.js/issues/6402
-[alacritty-paste]: https://github.com/alacritty/alacritty/blob/966f93a352aefc06ab26de9f34a5e85ab0e77a8a/alacritty/src/event.rs#L1377-L1419
+[alacritty-9131]: https://github.com/alacritty/alacritty/issues/9131
 [kitty-replace]: https://github.com/kovidgoyal/kitty/blob/b1e13cb6bb214a3290f31d1aff86bdbea2d2c7e9/kitty/data-types.c#L605-L647
 [st-selection]: https://repo.or.cz/st.mirror.git/blob/fdaadd5b1e1bc900769b3c38031c0a658e5cd4da:/x.c
 [ghostty-web]: https://github.com/coder/ghostty-web/pull/193
