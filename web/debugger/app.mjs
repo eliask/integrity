@@ -573,7 +573,10 @@ export class DebuggerApp {
               "div",
               { className: "rule-row-head" },
               el("h2", { className: "rule-title", textContent: rule.title }),
-              el("span", { className: "rule-action-badge", textContent: rule.actionWord }),
+              el("span", {
+                className: "rule-action-label",
+                textContent: `Action: ${rule.actionWord.toLowerCase()}`,
+              }),
             ),
             el("p", { className: "rule-desc", textContent: rule.description }),
             el("p", { className: "rule-effect", textContent: rule.effectLine }),

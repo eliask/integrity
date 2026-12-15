@@ -460,7 +460,7 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
 
       assert.match(snapshot.policyHeadText, /Multiline prose/);
       assert.match(snapshot.policyRulesText, /Hidden paste characters/);
-      assert.match(snapshot.policyRulesText, /Remove/);
+      assert.match(snapshot.policyRulesText, /Action:\s*remove/);
       assert.match(snapshot.policyRulesText, /Applied 1 repair in this text\./);
 
       if (vp.mobile) {

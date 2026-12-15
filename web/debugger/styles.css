@@ -476,16 +476,10 @@ button {
   font-weight: 600;
 }
 
-.rule-action-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.14rem 0.55rem;
-  border-radius: 0.35rem;
-  border: 1px solid var(--mark-border);
-  background: var(--mark-bg);
-  color: var(--mark-fg);
-  font-size: 0.84rem;
+.rule-action-label {
+  font-size: 0.85rem;
   font-weight: 600;
+  color: var(--muted);
 }
 
 .rule-desc {
