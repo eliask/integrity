@@ -11,13 +11,14 @@ import {
   buildBeforeSegments,
   presentFieldProfile,
   presentRule,
-  utf8ByteOffsetToUtf16Index,
 } from "../debugger/present.mjs";
+import { buildSourceMap } from "../debugger/source-map.mjs";
 import {
   createInitialState,
   deriveFirstScreenViewModel,
   reduce,
 } from "../debugger/state.mjs";
+import { createSpecimen } from "../shared/specimen.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -247,13 +248,12 @@ async function launchChromiumCdp(binPath, userDataDir) {
 test("Increment A stylesheets enforce [hidden] { display: none !important; }", () => {
   for (const relPath of [
     "web/debugger/styles.css",
-    "web/paste/styles.css",
     "web/index.html",
   ]) {
     const css = fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
     assert.match(
       css,
-      /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/,
+      /\[hidden\][\s\S]{0,60}\{\s*display:\s*none\s*!important;\s*\}/,
       `${relPath} must explicitly declare [hidden] { display: none !important; }`,
     );
   }
@@ -261,10 +261,12 @@ test("Increment A stylesheets enforce [hidden] { display: none !important; }", (
 
 test("Increment A state reducer ignores stale evalSeq, toggles selection cleanly, and derives plain presentation", () => {
   const bytes = new TextEncoder().encode("note\u{200B}book");
-  assert.equal(utf8ByteOffsetToUtf16Index(bytes, 4), 4);
-  assert.equal(utf8ByteOffsetToUtf16Index(bytes, 7), 5);
+  const spec = createSpecimen({ kind: "bytes", data: bytes, origin: "preset" });
+  const sourceMap = buildSourceMap(spec);
+  assert.equal(sourceMap.nativeToDisplayOffset(4), 4);
+  assert.equal(sourceMap.nativeToDisplayOffset(7), 5);
 
-  const segments = buildBeforeSegments(bytes, [{ byteStart: 4, byteEnd: 7 }]);
+  const segments = buildBeforeSegments(sourceMap, [{ nativeStart: 4, nativeEnd: 7 }]);
   assert.deepEqual(
     segments.map((s) => (s.kind === "token" ? `[${s.token}]` : s.text)),
     ["note", "[ZWSP]", "book"],
@@ -281,7 +283,7 @@ test("Increment A state reducer ignores stale evalSeq, toggles selection cleanly
     type: "EVAL_STARTED",
     evalSeq: 2,
     example: { id: "zwsp-inside-word", title: "Example: Zero-width space inside a word", text: "note\u{200B}book" },
-    sourceText: "note\u{200B}book",
+    specimen: spec,
   });
   assert.equal(st.phase, "checking");
 
@@ -351,8 +353,8 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
 
     await cdp.waitFor(
       `() => {
-        const res = document.getElementById('region-result')?.textContent || '';
-        const marker = document.querySelector('.text-marker');
+        const res = document.querySelector('[data-part="decision"]')?.textContent || '';
+        const marker = document.querySelector('.itd-text-marker');
         return res.includes('Accepted with 1 repair') && Boolean(marker);
       }`,
       "Increment A settled evaluation and visible overlay marker",
@@ -382,31 +384,34 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
       );
 
       const snapshot = await cdp.evaluate(`(() => {
-        const src = document.getElementById('source-text');
-        const stage = document.getElementById('text-stage');
-        const marker = document.querySelector('.text-marker');
-        const pin = document.querySelector('.text-marker-line');
-        const markedList = document.getElementById('marked-list');
-        const reveal = document.getElementById('active-line-reveal');
-        const ruleSelect = document.querySelector('.rule-action-select');
-        const result = document.getElementById('region-result');
-        const stored = document.getElementById('stored-text-value');
-        const policyHead = document.getElementById('region-policy-head');
-        const mainRegion = document.getElementById('region-main');
-        const policyRules = document.getElementById('region-policy-rules');
-        const detail = document.getElementById('character-detail');
+        const inputEl = document.querySelector('[data-role="text-input"]');
+        const mirror = document.querySelector('[data-role="text-mirror"]');
+        const stage = document.querySelector('[data-role="text-stage"]');
+        const marker = document.querySelector('.itd-text-marker');
+        const pin = document.querySelector('.itd-text-marker-line');
+        const markedList = document.querySelector('[data-role="marked-list"]');
+        const reveal = document.querySelector('[data-role="active-line-reveal"]');
+        const ruleSelect = document.querySelector('.itd-rule-action-select');
+        const result = document.querySelector('[data-part="decision"]');
+        const stored = document.querySelector('[data-role="stored-text"]');
+        const policyHead = document.querySelector('[data-part="policy-head"]');
+        const mainRegion = document.querySelector('.itd-main-surface');
+        const policyRules = document.querySelector('[data-part="policy-rules"]');
+        const detail = document.querySelector('[data-part="character-detail"]');
         const hiddenNonNone = Array.from(document.querySelectorAll('[hidden]'))
-          .map((el) => ({ id: el.id || el.className, display: getComputedStyle(el).display }))
+          .map((el) => ({ id: el.getAttribute('data-role') || el.className, display: getComputedStyle(el).display }))
           .filter((x) => x.display !== 'none');
 
         const stageRect = stage.getBoundingClientRect();
         const markerRect = marker.getBoundingClientRect();
         const pinRect = pin.getBoundingClientRect();
-        const srcRect = src.getBoundingClientRect();
+        const mr = document.createRange();
+        mr.selectNodeContents(mirror.firstChild);
+        const srcRect = mr.getBoundingClientRect();
 
-        const clippedControls = Array.from(document.querySelectorAll('a, button, .card'))
+        const clippedControls = Array.from(document.querySelectorAll('a, button, select, textarea, .itd-part'))
           .filter((el) => getComputedStyle(el).display !== 'none' && !el.closest('[hidden]'))
-          .map((el) => ({ id: el.id || el.className, right: el.getBoundingClientRect().right, left: el.getBoundingClientRect().left }))
+          .map((el) => ({ id: el.getAttribute('data-role') || el.className, right: el.getBoundingClientRect().right, left: el.getBoundingClientRect().left }))
           .filter((r) => r.left < 0 || r.right > document.documentElement.clientWidth + 1);
 
         const attrStrings = Array.from(document.querySelectorAll('[aria-label], [title]'))
@@ -414,8 +419,8 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
           .filter(Boolean);
 
         return {
-          textContent: src.textContent,
-          childNodeCount: src.childNodes.length,
+          textContent: inputEl.value,
+          childNodeCount: mirror.childNodes.length,
           scrollWidth: document.documentElement.scrollWidth,
           innerWidth: window.innerWidth,
           markerLabel: marker.getAttribute('aria-label'),
@@ -508,13 +513,13 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await cdp.evaluate("document.querySelector('.text-marker').click()");
+    await cdp.evaluate("document.querySelector('.itd-text-marker').click()");
     await cdp.waitFor(
-      "() => document.getElementById('character-detail').hidden === false",
+      "() => document.querySelector('[data-part=\"character-detail\"]').hidden === false",
       "character detail expansion",
     );
     const detailCheck = await cdp.evaluate(`(() => {
-      const detail = document.getElementById('character-detail');
+      const detail = document.querySelector('[data-part="character-detail"]');
       const rect = detail.getBoundingClientRect();
       return {
         text: detail.textContent,
@@ -531,9 +536,9 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
     assert.equal(detailCheck.hiddenNonNone, 0);
 
     // Click again to close
-    await cdp.evaluate("document.querySelector('.marked-item-btn').click()");
+    await cdp.evaluate("document.querySelector('.itd-marked-item-btn').click()");
     await cdp.waitFor(
-      "() => document.getElementById('character-detail').hidden === true && getComputedStyle(document.getElementById('character-detail')).display === 'none'",
+      "() => document.querySelector('[data-part=\"character-detail\"]').hidden === true && getComputedStyle(document.querySelector('[data-part=\"character-detail\"]')).display === 'none'",
       "character detail collapse",
     );
 

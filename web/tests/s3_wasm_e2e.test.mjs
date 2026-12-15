@@ -12,12 +12,6 @@ import {
   preflightRenderRisk,
   applyRawRangeEdit,
 } from "../shared/specimen.mjs";
-import {
-  SelectionController,
-  brushFromRefusal,
-  brushFromRepair,
-} from "../shared/selection.mjs";
-import { decodeResponse } from "../shared/protocol.mjs";
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import {
   buildCaseFile,
@@ -39,11 +33,6 @@ import {
   EvaluationController,
   deriveEvaluationViewModel,
 } from "../debugger/evaluation.mjs";
-import { buildAnatomyDockModel } from "../debugger/anatomy.mjs";
-import {
-  buildRepairLedgerViewModel,
-  requestBoundedProjectionBrush,
-} from "../debugger/provenance.mjs";
 import { AUTO_CORE_BUDGET, deriveBudgetPolicyForSpecimen } from "../debugger/budget.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -132,7 +121,7 @@ function createRealWasmPortFactory(bridge) {
   return { factory, ports, handler };
 }
 
-test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, diagnose unsupported, and dispose", async () => {
+test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", async () => {
   const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
     buildId: TEST_BUILD_ID,
     artifactSha256: WASM_SHA256,
@@ -166,42 +155,7 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, diagnose unsuppo
   assert.equal(capMap.get("bidi")?.status, "unavailable");
   assert.equal(capMap.get("nfkc")?.status, "unavailable");
   assert.equal(capMap.get("stages")?.status, "available");
-  assert.equal(capMap.get("diagnose")?.status, "available");
   assert.equal(capMap.get("normalization")?.status, "available");
-
-  // diagnose validates missing primary run / specimen cleanly (never unsupported-capability)
-  const diagResp = handler({
-    schema: { family: "integrity-debugger", major: 0, minor: 1, required_extensions: [] },
-    request: "req-diag-1",
-    worker_epoch: "1",
-    buffers: [],
-    operation: {
-      op: "diagnose",
-      key: {
-        run: "run-diag",
-        worker_epoch: "1",
-        specimen: { id: "spec-F01", revision: "1" },
-        interpretation: { kind: "raw-bytes", encoding: "utf-8" },
-        provider: caps.provider,
-        analysis_options: {},
-        policy: {
-          canonical_document: "{}",
-          digest: "0".repeat(64),
-          field: null,
-          core: "core@1",
-          schema: "policy-document@1",
-          edition: caps.provider.edition,
-        },
-        core_budget: AUTO_CORE_BUDGET,
-        report_options: {},
-      },
-      primary_run: { run: "run-1", worker_epoch: "1" },
-      budget: { work: "1024", retained_bytes: "4096", serialized_bytes: "4096", events: 0, page_items: 8 },
-      event_kinds: [],
-    },
-  });
-  assert.equal(diagResp.status, "error");
-  assert.notEqual(diagResp.error.code, "unsupported-capability");
 
   bridge.dispose();
   assert.equal(bridge.disposed, true);
@@ -245,15 +199,12 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
       budget: { work: "65536", retained_bytes: "262144", serialized_bytes: "262144", events: 0, page_items: 32 },
     });
     assert.equal(anatF04.response.status, "ok");
-    const dockF04 = buildAnatomyDockModel({
-      specimen: f04,
-      interpretation: { kind: "native-utf16" },
-      frame: anatF04.response.operation.frame,
-      capabilities,
-    });
-    assert.equal(dockF04.tracks.scalars.firstMalformedStop.unit, "utf16-unit");
-    assert.deepEqual([...dockF04.tracks.scalars.firstMalformedStop.rawUnits], [55296]);
-    assert.equal(dockF04.tracks.scalars.verifiedPrefixEnd, 1);
+    const itemsF04 = anatF04.response.operation.frame.anatomy.value.items;
+    const stopItemF04 = itemsF04.find((t) => t.token.kind === "invalid-unit");
+    assert.ok(stopItemF04);
+    assert.equal(stopItemF04.token.unit, "utf16-unit");
+    assert.deepEqual([...stopItemF04.token.raw_units], [55296]);
+    assert.equal(stopItemF04.span.start, 1);
 
     // 2. F06, F07, F08, F09, F10 malformed / encoding cases
     for (const id of ["F01", "F02", "F03", "F05", "F06", "F07", "F08", "F09", "F10", "F29"]) {
@@ -301,28 +252,20 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
       budget: { work: "524288", retained_bytes: "1048576", serialized_bytes: "262144", events: 0, page_items: 32 },
     });
     const frame34 = anatF34.response.operation.frame;
-    const dock34 = buildAnatomyDockModel({
-      specimen: f34,
-      interpretation: f34.defaultInterpretation,
-      frame: frame34,
-      capabilities,
-    });
-    assert.ok(dock34.tracks.scalars.items.length > 0);
-    assert.equal(dock34.tracks.scalars.items[0].name.kind, "formal");
-    assert.ok(dock34.tracks.scalars.items[0].rawProperties.some((p) => p.id === "general_category"));
-    assert.ok(dock34.tracks.scalars.items[0].rawProperties.some((p) => p.id === "script_extensions"));
-    assert.equal(dock34.tracks.graphemes.isGlyphTrack, false);
-    assert.ok(dock34.tracks.graphemes.clusters.length > 0);
-    assert.equal(dock34.capabilityNotices.glyphs.status, "unavailable");
-    assert.equal(dock34.capabilityNotices.bidi.status, "unavailable");
-    assert.equal(dock34.capabilityNotices.nfkc.status, "unavailable");
+    const items34 = frame34.anatomy.value.items;
+    assert.ok(items34.length > 0);
+    assert.equal(items34[0].properties.find((p) => p.id === "name")?.value?.status, "available");
+    assert.ok(items34[0].properties.some((p) => p.id === "general_category"));
+    assert.ok(items34[0].properties.some((p) => p.id === "script_extensions"));
+    assert.ok(frame34.relations.some((r) => r.semantics === "grapheme-cluster"));
+    assert.equal(frame34.glyphs?.status, "unsupported");
   } finally {
     client.dispose();
     bridge.dispose();
   }
 });
 
-test("NFC repair (F13), many-to-one project forward/backward, Refusal candidate, Incomplete budget, field: null, and reenter-accepted", async () => {
+test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete budget, and field: null", async () => {
   const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
     buildId: TEST_BUILD_ID,
     artifactSha256: WASM_SHA256,
@@ -373,61 +316,10 @@ test("NFC repair (F13), many-to-one project forward/backward, Refusal candidate,
     assert.deepEqual([...accBytes], [0xc3, 0xa9]);
 
     // Repair ledger preserves exact many-to-one attribution
-    const ledgerVm = buildRepairLedgerViewModel({
-      ledgerPage: evalNfc.viewModel.frame.ledgers[0],
-      values: evalNfc.viewModel.frame.values,
-      evidenceRecords: evalNfc.viewModel.frame.evidence_records,
-    });
-    assert.equal(ledgerVm.entries.length, 1);
-    assert.equal(ledgerVm.entries[0].precisionLabel, "exact");
-    assert.equal(ledgerVm.entries[0].allowsLinearInterpolation, false);
-
-    // Forward project [0, 3) -> exact [0, 2) and Backward project [0, 2) -> exact [0, 3)
-    const origVal = evalNfc.viewModel.frame.values.find((v) => v.role === "original");
-    assert.ok(origVal);
-    const runRef = { run: evalNfc.viewModel.bindings.runId, worker_epoch: evalNfc.viewModel.bindings.workerEpoch };
-    const fwd = await requestBoundedProjectionBrush({
-      client,
-      runRef,
-      sourceSpan: { value: origVal.id, space: origVal.primary_space, start: 0, end: 3 },
-      targetValue: accVal,
-      direction: "forward",
-    });
-    assert.equal(fwd.status, "available");
-    assert.equal(fwd.kind, "exact");
-    assert.equal(fwd.target.start, 0);
-    assert.equal(fwd.target.end, 2);
-
-    const bwd = await requestBoundedProjectionBrush({
-      client,
-      runRef,
-      sourceSpan: { value: accVal.id, space: accVal.primary_space, start: 0, end: 2 },
-      targetValue: origVal,
-      direction: "backward",
-    });
-    assert.equal(bwd.status, "available");
-    assert.equal(bwd.kind, "exact");
-    assert.deepEqual(bwd.sources.map((s) => [s.start, s.end]), [[0, 3]]);
-
-    // Re-enter accepted output as decoded-text
-    const reenter = await client.runPrimary({
-      op: "reenter-accepted-as-decoded-text",
-      key: {
-        run: "run-reenter-f13",
-        worker_epoch: client.workerEpoch,
-        specimen: { id: "spec-F13-accepted", revision: "1" },
-        interpretation: { kind: "decoded-text" },
-        provider,
-        analysis_options: {},
-        policy: compNfc.policy,
-        core_budget: AUTO_CORE_BUDGET,
-        report_options: { counts: true, edit_map: true },
-      },
-      accepted_run: runRef,
-    });
-    assert.equal(reenter.response.status, "ok");
-    const reenterFrame = reenter.response.operation.frame;
-    assert.equal(reenterFrame.evaluations[0].core.value.kind, "pass");
+    const ledgerItems = evalNfc.viewModel.frame.ledgers?.[0]?.items ?? [];
+    assert.equal(ledgerItems.length, 1);
+    assert.equal(ledgerItems[0].attribution.kind, "exact");
+    assert.deepEqual([ledgerItems[0].attribution.source.start, ledgerItems[0].attribution.source.end], [0, 3]);
 
     // 2. Refusal candidate ("Candidate — not admitted") & backward attribution on F01 under prose-with-emoji-refusal
     composer.applyRecipe("prose-with-emoji-refusal");
@@ -714,95 +606,6 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
     fs.rmSync(siteB, { recursive: true, force: true });
     fs.rmSync(zipA, { force: true });
     fs.rmSync(zipB, { force: true });
-  }
-});
-
-test("Regression (P2 #3): reenter-accepted-as-decoded-text succeeds from revision >= 2 and adopts frame cleanly", async () => {
-  const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
-    buildId: TEST_BUILD_ID,
-    artifactSha256: WASM_SHA256,
-  });
-  const { factory } = createRealWasmPortFactory(bridge);
-  const client = new DebuggerWorkerClient({ workerFactory: factory });
-
-  try {
-    const capSettled = await client.runPrimary({ op: "capabilities" });
-    const capabilities = capSettled.response.operation.capabilities;
-    const provider = capabilities.provider;
-    const composer = new PolicyComposerController(capabilities.catalogue);
-    composer.applyRecipe("minimal-nfc");
-    const comp = await composer.compile({ client });
-
-    // Edit F13 to revision "2"
-    const f13Rev1 = instantiateFixture("F13");
-    const f13Rev2 = applyRawRangeEdit(f13Rev1, {
-      expectedRevision: "1",
-      start: 0,
-      end: 0,
-      replacement: new Uint8Array([0x61]), // "ae\u0301"
-    });
-    assert.equal(f13Rev2.revision, "2");
-
-    const evalCtrl = new EvaluationController(client);
-    evalCtrl.setContext({
-      specimen: f13Rev2,
-      interpretation: f13Rev2.defaultInterpretation,
-      policy: comp.policy,
-      provider,
-      policyIsStale: false,
-    });
-    const evalRev2 = await evalCtrl.evaluate({
-      specimen: f13Rev2,
-      coreBudget: { ...AUTO_CORE_BUDGET, optional_work: "262144", optional_storage_bytes: "1048576" },
-      reportOptions: { counts: true, edit_map: true },
-      trigger: "manual",
-    });
-    assert.equal(evalRev2.viewModel.verdictKind, "pass");
-
-    const settled = await client.runPrimary(
-      {
-        op: "reenter-accepted-as-decoded-text",
-        key: {
-          run: "run-reenter-rev2",
-          worker_epoch: client.workerEpoch,
-          specimen: { id: `${f13Rev2.id}-accepted`, revision: "1" },
-          interpretation: { kind: "decoded-text" },
-          provider,
-          analysis_options: {},
-          policy: comp.policy,
-          core_budget: { ...AUTO_CORE_BUDGET, optional_work: "262144", optional_storage_bytes: "1048576" },
-          report_options: { counts: true, edit_map: true },
-        },
-        accepted_run: { run: evalRev2.viewModel.bindings.runId, worker_epoch: evalRev2.viewModel.bindings.workerEpoch },
-      },
-      { bindings: { sourceSpecimenRevision: f13Rev2.revision } },
-    );
-    assert.equal(settled.host.kind, "finished");
-    assert.equal(settled.response.status, "ok");
-
-    const accBytes = settled.outboundBuffers[0].bytes;
-    const reenteredSpec = createSpecimen({
-      id: `${f13Rev2.id}-accepted`,
-      revision: "1",
-      kind: "bytes",
-      data: accBytes,
-      origin: "conversion",
-      interpretation: { kind: "decoded-text" },
-    });
-    evalCtrl.setContext({
-      specimen: reenteredSpec,
-      interpretation: { kind: "decoded-text" },
-      policy: comp.policy,
-      provider,
-      policyIsStale: false,
-    });
-    const adoptedVm = evalCtrl.adoptSettledEvaluation(settled);
-    assert.equal(adoptedVm.status, "evaluated");
-    assert.equal(adoptedVm.verdictKind, "pass");
-    assert.equal(adoptedVm.stale, false);
-  } finally {
-    client.dispose();
-    bridge.dispose();
   }
 });
 

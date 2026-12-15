@@ -11,13 +11,14 @@ import {
   buildCompactContextLine,
   buildLogicalLineSegments,
   formatPolicyDifference,
-  splitUtf8Lines,
 } from "../debugger/present.mjs";
+import { buildSourceMap } from "../debugger/source-map.mjs";
 import {
   createInitialState,
   deriveFirstScreenViewModel,
   reduce,
 } from "../debugger/state.mjs";
+import { createSpecimen } from "../shared/specimen.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -52,8 +53,9 @@ const BANNED_UI_PATTERNS = [
 
 const EXAMPLE_IDS = [
   "zwsp-inside-word",
-  "bidi-override-filename",
   "hidden-control-copied",
+  "bidi-override-filename",
+  "decomposed-accent",
   "dense-pasted-excerpt",
 ];
 
@@ -244,10 +246,11 @@ async function launchChromiumCdp(binPath, userDataDir) {
 
 test("Increment B pure state reducer, policy diff, logical line segments, and compact context", () => {
   const bytes = new TextEncoder().encode("note\u{200B}book");
-  const lines = splitUtf8Lines(bytes);
-  assert.equal(lines.length, 1);
+  const spec = createSpecimen({ kind: "bytes", data: bytes, origin: "preset" });
+  const sourceMap = buildSourceMap(spec);
+  assert.equal(sourceMap.lines.length, 1);
   const ctx = buildCompactContextLine(
-    bytes,
+    sourceMap,
     4,
     7,
     { span: { start: 3, end: 4 }, token: { code_point: 101 } },
@@ -256,12 +259,13 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
   assert.equal(ctx, 'Between e and b of "note|book".');
 
   const f01Bytes = new TextEncoder().encode("\u{202E}txt.exe");
-  const logicalSegs = buildLogicalLineSegments(f01Bytes, 0, f01Bytes.length, [
+  const f01Map = buildSourceMap(createSpecimen({ kind: "bytes", data: f01Bytes, origin: "preset" }));
+  const logicalSegs = buildLogicalLineSegments(f01Map, f01Map.lines[0], [
     {
       id: "m0",
       kind: "refuse",
-      byteStart: 0,
-      byteEnd: 3,
+      nativeStart: 0,
+      nativeEnd: 3,
       token: "RLO",
       label: "Right-to-left override",
       codePointHex: "U+202E",
@@ -289,7 +293,12 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
     baseRules: { "bidi-controls@1": "reject", "invisibles@1": "reject" },
     catalogueRules: { "bidi-controls@1": { supportsRepair: false } },
   });
-  st = reduce(st, { type: "EVAL_STARTED", evalSeq: 2, example: { id: "bidi-override-filename", title: "F01" }, sourceText: "\u{202E}txt.exe" });
+  st = reduce(st, {
+    type: "EVAL_STARTED",
+    evalSeq: 2,
+    example: { id: "bidi-override-filename", title: "F01" },
+    specimen: createSpecimen({ kind: "bytes", data: f01Bytes, origin: "preset" }),
+  });
   st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "bidi-controls@1", nextAction: "off" });
   assert.equal(st.phase, "checking");
   assert.equal(st.ruleOverrides["bidi-controls@1"], "off");
@@ -308,7 +317,7 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
   assert.equal(st.phase, "checking");
 });
 
-test("Increment B full Chromium suite: F01 overlapping rules & live toggle, control refusal, dense 4-line 8-marker non-overlap + active-line move, and 16-pair history independence", async (t) => {
+test("Increment B full Chromium suite: F01 overlapping rules & live toggle, control refusal, dense 4-line 8-marker non-overlap + active-line move, and 25-pair history independence", async (t) => {
   const binPath = findChromiumBinary();
   if (!binPath) {
     t.skip("No Chromium binary available in Playwright cache or PATH");
@@ -366,11 +375,11 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     const checkInvariantsAtViewport = async (label) => {
       const info = await cdp.evaluate(`(() => {
         const hiddenNonNone = Array.from(document.querySelectorAll('[hidden]'))
-          .map((el) => ({ id: el.id || el.className, display: getComputedStyle(el).display }))
+          .map((el) => ({ id: el.getAttribute('data-role') || el.className, display: getComputedStyle(el).display }))
           .filter((x) => x.display !== 'none');
-        const clipped = Array.from(document.querySelectorAll('a, button, select, .card'))
+        const clipped = Array.from(document.querySelectorAll('a, button, select, textarea, .itd-part'))
           .filter((el) => getComputedStyle(el).display !== 'none' && !el.closest('[hidden]'))
-          .map((el) => ({ id: el.id || el.className, left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right }))
+          .map((el) => ({ id: el.getAttribute('data-role') || el.className, left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right }))
           .filter((r) => r.left < -1 || r.right > document.documentElement.clientWidth + 1);
         const attrStrings = Array.from(document.querySelectorAll('[aria-label], [title]'))
           .flatMap((el) => [el.getAttribute('aria-label'), el.getAttribute('title')])
@@ -393,7 +402,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
 
     const selectExampleAndWait = async (exampleId, readyCheck) => {
       await cdp.evaluate(`(() => {
-        const sel = document.getElementById('sel-example');
+        const sel = document.querySelector('[data-role="example-select"]');
         sel.value = ${JSON.stringify(exampleId)};
         sel.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
@@ -401,48 +410,45 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       await cdp.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
     };
 
-    // Baseline fresh-load DOM snapshots for all 4 examples (used for exhaustive 16-pair check)
+    // Baseline fresh-load DOM snapshots for all 5 examples (used for exhaustive 25-pair check)
     const freshSnapshots = new Map();
     const captureNormalizedDom = () => cdp.evaluate(`({
-      example: document.getElementById('sel-example').value,
-      marked: document.getElementById('marked-list').textContent,
-      reveal: document.getElementById('active-line-reveal').textContent,
-      detailHidden: document.getElementById('character-detail').hidden,
-      result: document.getElementById('region-result').textContent,
-      policyHead: document.getElementById('region-policy-head').textContent,
-      policyRules: Array.from(document.querySelectorAll('.rule-row')).map((r) => ({
-        title: r.querySelector('.rule-title')?.textContent,
-        action: r.querySelector('.rule-action-select')?.value,
-        effect: r.querySelector('.rule-effect')?.textContent,
+      example: document.querySelector('[data-role="example-select"]').value,
+      marked: document.querySelector('[data-role="marked-list"]').textContent,
+      reveal: document.querySelector('[data-role="active-line-reveal"]').textContent,
+      detailHidden: document.querySelector('[data-part="character-detail"]').hidden,
+      result: document.querySelector('[data-part="decision"]').textContent,
+      policyHead: document.querySelector('[data-part="policy-head"]').textContent,
+      policyRules: Array.from(document.querySelectorAll('.itd-rule-row')).map((r) => ({
+        title: r.querySelector('.itd-rule-title')?.textContent,
+        action: r.querySelector('.itd-rule-action-select')?.value,
+        effect: r.querySelector('.itd-rule-effect')?.textContent,
       })),
     })`);
+
+    const readyCheckFor = (id) =>
+      id === "zwsp-inside-word" || id === "decomposed-accent"
+        ? "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')"
+        : "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('.itd-result-alternative') !== null";
 
     for (const id of EXAMPLE_IDS) {
       await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
       await setViewport(1280, 800);
       await cdp.waitFor(
-        "() => document.querySelectorAll('#sel-example option').length === 4 && document.getElementById('region-result').textContent.includes('Accepted with 1 repair')",
+        "() => document.querySelectorAll('[data-role=\"example-select\"] option:not([disabled])').length === 5 && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')",
         `fresh boot before ${id}`,
       );
       if (id !== EXAMPLE_IDS[0]) {
-        const expected =
-          id === "zwsp-inside-word"
-            ? "() => document.getElementById('region-result').textContent.includes('Accepted with 1 repair')"
-            : "() => document.getElementById('region-result').textContent.includes('Refused') && document.querySelector('.result-alternative') !== null";
-        await selectExampleAndWait(id, expected);
+        await selectExampleAndWait(id, readyCheckFor(id));
       }
       freshSnapshots.set(id, await captureNormalizedDom());
     }
 
-    // --- Walk all 16 ordered pairs (4x4) in a single browser session ---
+    // --- Walk all 25 ordered pairs (5x5) in a single browser session ---
     for (const fromId of EXAMPLE_IDS) {
       for (const toId of EXAMPLE_IDS) {
-        const readyFor = (id) =>
-          id === "zwsp-inside-word"
-            ? "() => document.getElementById('region-result').textContent.includes('Accepted with 1 repair')"
-            : "() => document.getElementById('region-result').textContent.includes('Refused') && document.querySelector('.result-alternative') !== null";
-        await selectExampleAndWait(fromId, readyFor(fromId));
-        await selectExampleAndWait(toId, readyFor(toId));
+        await selectExampleAndWait(fromId, readyCheckFor(fromId));
+        await selectExampleAndWait(toId, readyCheckFor(toId));
         assert.deepEqual(
           await captureNormalizedDom(),
           freshSnapshots.get(toId),
@@ -455,15 +461,15 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await setViewport(1280, 800);
     await selectExampleAndWait(
       "bidi-override-filename",
-      "() => document.getElementById('region-result').textContent.includes('Refused') && document.querySelector('.result-alternative') !== null",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('.itd-result-alternative') !== null",
     );
     await checkInvariantsAtViewport("F01 1280x800");
     const f01State = await cdp.evaluate(`({
-      result: document.getElementById('region-result').textContent,
-      reveal: document.getElementById('active-line-reveal').textContent,
-      hasStored: Boolean(document.getElementById('stored-text-value')),
-      hasCopy: Boolean(document.getElementById('btn-copy-accepted')),
-      markerClass: document.querySelector('.text-marker')?.className ?? '',
+      result: document.querySelector('[data-part="decision"]').textContent,
+      reveal: document.querySelector('[data-role="active-line-reveal"]').textContent,
+      hasStored: Boolean(document.querySelector('[data-role="stored-text"]')),
+      hasCopy: Boolean(document.querySelector('[data-role="copy-accepted"]')),
+      markerClass: document.querySelector('.itd-text-marker')?.className ?? '',
     })`);
     assert.match(f01State.result, /Two rules reject this character: Direction controls and Invisible characters\./);
     assert.match(f01State.result, /Stored as "txt\.exe", but most viewers display it as "exe\.txt"\./);
@@ -491,7 +497,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.getElementById('region-result').textContent.includes('Turning off Invisible characters would accept this text unchanged.')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Turning off Invisible characters would accept this text unchanged.')",
       "F01 live refusal shift to Invisible characters",
     );
     const f01BidiOff = await captureNormalizedDom();
@@ -506,23 +512,23 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // Switch back to ZWSP with Direction controls still off: zero F01 refusal trace!
     await selectExampleAndWait(
       "zwsp-inside-word",
-      "() => document.getElementById('region-result').textContent.includes('Accepted with 1 repair')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')",
     );
     const zwspAfterF01 = await captureNormalizedDom();
     assert.doesNotMatch(zwspAfterF01.result, /Refused|Direction controls|Invisible characters/);
     assert.match(zwspAfterF01.policyHead, /Multiline prose, with Direction controls off/);
 
     // Reset policy cleanly
-    await cdp.evaluate("document.getElementById('btn-reset-policy').click()");
+    await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");
     await cdp.waitFor(
-      "() => !document.getElementById('btn-reset-policy') && document.getElementById('region-result').textContent.includes('Accepted with 1 repair')",
+      "() => !document.querySelector('[data-role=\"reset-policy\"]') && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')",
       "policy reset",
     );
 
     // --- 2. Hidden control (U+0003) & live toggle ---
     await selectExampleAndWait(
       "hidden-control-copied",
-      "() => document.getElementById('region-result').textContent.includes('Turning off Control characters would accept this text unchanged.')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Turning off Control characters would accept this text unchanged.')",
     );
     await checkInvariantsAtViewport("Ctrl 1280x800");
     await capture("increment-b-ctrl-1280x800");
@@ -533,26 +539,26 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.getElementById('region-result').textContent.includes('Accepted unchanged')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
       "Control characters off -> Accepted unchanged",
     );
-    await cdp.evaluate("document.getElementById('btn-reset-policy').click()");
+    await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");
     await cdp.waitFor(
-      "() => document.getElementById('region-result').textContent.includes('Refused')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused')",
       "reset after control toggle",
     );
 
     // --- 3. Dense 4-line example (8 marked items, non-overlap, grouped list, active-line switch, result stays in viewport) ---
     await selectExampleAndWait(
       "dense-pasted-excerpt",
-      "() => document.querySelectorAll('.text-marker').length === 8 && document.querySelector('.result-alternative') !== null",
+      "() => document.querySelectorAll('.itd-text-marker').length === 8 && document.querySelector('.itd-result-alternative') !== null",
     );
 
     for (const [w, h] of [[1900, 1850], [1280, 800], [390, 844]]) {
       await setViewport(w, h);
       await checkInvariantsAtViewport(`Dense ${w}x${h}`);
       const denseGeom = await cdp.evaluate(`(() => {
-        const pins = Array.from(document.querySelectorAll('.text-marker')).map((el) => {
+        const pins = Array.from(document.querySelectorAll('.itd-text-marker')).map((el) => {
           const r = el.getBoundingClientRect();
           return { id: el.getAttribute('data-marker-id'), label: el.getAttribute('aria-label'), left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
         });
@@ -570,13 +576,13 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
           minW: Math.min(...pins.map((p) => p.width)),
           minH: Math.min(...pins.map((p) => p.height)),
           overlaps,
-          markedText: document.getElementById('marked-list').textContent,
-          markedTop: document.getElementById('marked-list').getBoundingClientRect().top,
-          stageTop: document.getElementById('text-stage').getBoundingClientRect().top,
-          revealText: document.getElementById('active-line-reveal').textContent,
-          resultText: document.getElementById('region-result').textContent,
-          jumpText: document.getElementById('btn-jump-refusal')?.textContent ?? '',
-          rulesText: document.getElementById('region-policy-rules').textContent,
+          markedText: document.querySelector('[data-role="marked-list"]').textContent,
+          markedTop: document.querySelector('[data-role="marked-list"]').getBoundingClientRect().top,
+          stageTop: document.querySelector('[data-role="text-stage"]').getBoundingClientRect().top,
+          revealText: document.querySelector('[data-role="active-line-reveal"]').textContent,
+          resultText: document.querySelector('[data-part="decision"]').textContent,
+          jumpText: document.querySelector('[data-role="jump-refusal"]')?.textContent ?? '',
+          rulesText: document.querySelector('[data-part="policy-rules"]').textContent,
         };
       })()`);
 
@@ -600,21 +606,21 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       await capture(`increment-b-dense-${w}x${h}`);
     }
 
-    // Select Soft hyphen on Line 2 -> active line moves to Line 2 & detail opens while #region-result stays inside 1280x800 viewport!
+    // Select Soft hyphen on Line 2 -> active line moves to Line 2 & detail opens while [data-part="decision"] stays inside 1280x800 viewport!
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
-      const btn = Array.from(document.querySelectorAll('.marked-item-btn')).find((b) => b.textContent.includes('Soft hyphen'));
+      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('Soft hyphen'));
       btn.click();
     })()`);
     await cdp.waitFor(
-      "() => document.getElementById('character-detail').hidden === false && document.getElementById('active-line-reveal').textContent.includes('Line 2 (logical order)')",
+      "() => document.querySelector('[data-part=\"character-detail\"]').hidden === false && document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 2 (logical order)')",
       "dense line 2 active reveal + detail open",
     );
     await checkInvariantsAtViewport("Dense Line 2 detail 1280x800");
     const viewportCheck1280 = await cdp.evaluate(`({
-      detailText: document.getElementById('character-detail').textContent,
-      revealText: document.getElementById('active-line-reveal').textContent,
-      resultBottom: document.getElementById('region-result').getBoundingClientRect().bottom,
+      detailText: document.querySelector('[data-part="character-detail"]').textContent,
+      revealText: document.querySelector('[data-role="active-line-reveal"]').textContent,
+      resultBottom: document.querySelector('[data-part="decision"]').getBoundingClientRect().bottom,
       winHeight: window.innerHeight,
     })`);
     assert.match(viewportCheck1280.revealText, /ZWSP.*SHY|SHY/);
@@ -629,26 +635,26 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
 
     // Cycle Zero-width space x3 -> confirms 1 of 3 -> 2 of 3 on Line 3!
     await cdp.evaluate(`(() => {
-      const btn = Array.from(document.querySelectorAll('.marked-item-btn')).find((b) => b.textContent.includes('Zero-width space'));
+      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('Zero-width space'));
       btn.click();
     })()`);
     await cdp.waitFor(
-      "() => document.getElementById('character-detail').textContent.includes('1 of 3')",
+      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('1 of 3')",
       "ZWSP group 1 of 3",
     );
     await cdp.evaluate(`(() => {
-      const btn = Array.from(document.querySelectorAll('.marked-item-btn')).find((b) => b.textContent.includes('Zero-width space'));
+      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('Zero-width space'));
       btn.click();
     })()`);
     await cdp.waitFor(
-      "() => document.getElementById('character-detail').textContent.includes('2 of 3') && document.getElementById('active-line-reveal').textContent.includes('Line 3 (logical order)')",
+      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('2 of 3') && document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 3 (logical order)')",
       "ZWSP group 2 of 3 moves active reveal to Line 3",
     );
 
-    // Jump back to line 4 refusal via #btn-jump-refusal -> active reveal returns to Line 4 & detail opens U+202E
-    await cdp.evaluate("document.getElementById('btn-jump-refusal').click()");
+    // Jump back to line 4 refusal via [data-role="jump-refusal"] -> active reveal returns to Line 4 & detail opens U+202E
+    await cdp.evaluate("document.querySelector('[data-role=\"jump-refusal\"]').click()");
     await cdp.waitFor(
-      "() => document.getElementById('active-line-reveal').textContent.includes('Line 4 (logical order)') && document.getElementById('character-detail').textContent.includes('U+202E') && document.getElementById('character-detail').textContent.includes('E2 80 AE')",
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 4 (logical order)') && document.querySelector('[data-part=\"character-detail\"]').textContent.includes('U+202E') && document.querySelector('[data-part=\"character-detail\"]').textContent.includes('E2 80 AE')",
       "jump to line 4 selects RLO on line 4",
     );
 
@@ -669,7 +675,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.getElementById('region-result').textContent.includes('Invisible characters') && document.querySelector('select[data-rule-id=\"invisibles@1\"]') !== null",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Invisible characters') && document.querySelector('select[data-rule-id=\"invisibles@1\"]') !== null",
       "dense excerpt bidi off before toggling invisibles",
     );
     await cdp.evaluate(`(() => {
@@ -678,13 +684,13 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.getElementById('region-result').textContent.includes('Accepted with')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with')",
       "dense excerpt accepted with repairs when bidi + invisibles off",
     );
     await checkInvariantsAtViewport("Dense accepted repairs 1280x800");
-    await cdp.evaluate("document.getElementById('btn-reset-policy').click()");
+    await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");
     await cdp.waitFor(
-      "() => document.getElementById('region-result').textContent.includes('Refused')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused')",
       "dense policy reset",
     );
 

@@ -3,8 +3,8 @@
  *
  * - Exports `createWasmWorkerHandler` routing every Protocol 0.1 request through
  *   `WasmDemoBridge` (`capabilities`, `register-specimen`, `release-specimen`,
- *   `inspect-range`, `page`, `read-value`, `compile-policy`, `evaluate`,
- *   `reenter-accepted-as-decoded-text`, `project`, `diagnose`), plus `getCatalogue()`.
+ *   `inspect-range`, `page`, `read-value`, `compile-policy`, `evaluate`),
+ *   plus `getCatalogue()`.
  * - Preserves `createStubProviderIdentity`, `createStubCapabilities`, and
  *   `createWorkerHandler` for S0/S1/S2 isolated contract unit tests.
  * - When executing inside a real browser Web Worker (`WorkerGlobalScope`), loads

@@ -1,0 +1,165 @@
+/**
+ * Embeddable decision-explanation part (`.itd-part.itd-decision`).
+ *
+ * Mounts strictly inside the provided container with zero global IDs or state,
+ * displaying verdict pill, refusal jump action, before/stored diff, and copy action.
+ */
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, val] of Object.entries(props)) {
+    if (val === undefined || val === null) continue;
+    if (key === "className") {
+      node.className = val;
+    } else if (key === "textContent") {
+      node.textContent = String(val);
+    } else if (key === "hidden") {
+      node.hidden = Boolean(val);
+    } else if (key === "onClick" && typeof val === "function") {
+      node.addEventListener("click", val);
+    } else if (key.startsWith("aria-") || key.startsWith("data-")) {
+      node.setAttribute(key, String(val));
+    } else {
+      node[key] = val;
+    }
+  }
+  for (const child of children) {
+    if (child === null || child === undefined) continue;
+    if (typeof child === "string") {
+      node.appendChild(document.createTextNode(child));
+    } else {
+      node.appendChild(child);
+    }
+  }
+  return node;
+}
+
+export function createDecisionView(container, callbacks = {}) {
+  const root = el("section", {
+    className: "itd-part itd-decision",
+    "data-part": "decision",
+    "aria-live": "polite",
+    "aria-label": "Policy decision",
+  });
+  container.replaceChildren(root);
+
+  return {
+    element: root,
+
+    update(vm) {
+      const dec = vm?.decision;
+      if (!dec) {
+        root.replaceChildren();
+        return;
+      }
+
+      const pillClass =
+        dec.kind === "pass"
+          ? "itd-verdict-pill is-pass"
+          : dec.kind === "refuse" || dec.kind === "error"
+            ? "itd-verdict-pill is-refuse"
+            : "itd-verdict-pill is-checking";
+
+      const headerItems = [
+        el("span", {
+          className: pillClass,
+          "data-role": "verdict-heading",
+          textContent: dec.heading,
+        }),
+      ];
+
+      if (dec.refusalLocation) {
+        headerItems.push(
+          el("button", {
+            type: "button",
+            className: "itd-btn-compact",
+            "data-role": "jump-refusal",
+            textContent: dec.refusalLocation.label,
+            onClick: () => callbacks.onJumpToRefusal?.(dec.refusalLocation),
+          }),
+        );
+      }
+
+      const children = [
+        el("div", { className: "itd-result-header" }, ...headerItems),
+        el("p", {
+          className: "itd-result-summary",
+          "data-role": "result-summary",
+          textContent: dec.summary,
+        }),
+      ];
+
+      if (dec.orderNote) {
+        children.push(
+          el("p", { className: "itd-result-note", "data-role": "result-order-note", textContent: dec.orderNote }),
+        );
+      }
+      if (dec.overlapSentence) {
+        children.push(
+          el("p", { className: "itd-result-overlap", "data-role": "result-overlap", textContent: dec.overlapSentence }),
+        );
+      }
+      if (dec.incompleteNotice) {
+        children.push(
+          el("p", { className: "itd-result-note", textContent: dec.incompleteNotice }),
+        );
+      }
+      if (dec.alternativeSentence) {
+        children.push(
+          el("p", {
+            className: "itd-result-alternative",
+            "data-role": "result-alternative",
+            textContent: dec.alternativeSentence,
+          }),
+        );
+      }
+
+      if (dec.showStoredPreview) {
+        const beforeNode = el("div", { className: "itd-diff-value", "data-role": "before-text" });
+        for (const seg of dec.beforeSegments) {
+          if (seg.kind === "token") {
+            beforeNode.appendChild(
+              el("span", { className: "itd-code-chip", title: seg.title, textContent: seg.token }),
+            );
+          } else {
+            beforeNode.appendChild(document.createTextNode(seg.text));
+          }
+        }
+
+        const copyBtn = el("button", {
+          type: "button",
+          className: "itd-btn-secondary",
+          "data-role": "copy-accepted",
+          textContent: vm.copiedFeedback ? "Copied" : "Copy accepted text",
+          onClick: () => callbacks.onCopyAccepted?.(dec.afterText),
+        });
+
+        children.push(
+          el(
+            "div",
+            { className: "itd-diff-grid" },
+            el("span", { className: "itd-diff-label", textContent: "Before" }),
+            beforeNode,
+            el("span", { className: "itd-diff-label", textContent: "Stored text" }),
+            el(
+              "div",
+              { className: "itd-diff-after-row" },
+              el("span", {
+                className: "itd-diff-value",
+                "data-role": "stored-text",
+                textContent: dec.afterText,
+              }),
+              dec.canCopyAccepted ? copyBtn : null,
+            ),
+          ),
+        );
+      }
+
+      root.replaceChildren(...children);
+    },
+
+    destroy() {
+      root.replaceChildren();
+    },
+  };
+}

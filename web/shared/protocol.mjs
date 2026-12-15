@@ -215,10 +215,7 @@ export const VALID_OPS = Object.freeze([
   "compile-policy",
   "evaluate",
   "inspect-range",
-  "project",
   "read-value",
-  "diagnose",
-  "reenter-accepted-as-decoded-text",
   "page",
   "release-run",
   "release-specimen",
@@ -1370,30 +1367,12 @@ function validateRequestOperation(op) {
       for (const l of op.lenses) assertNonEmptyString(l, "operation.lenses[]");
       validateDebugBudget(op.budget, "operation.budget");
       return op;
-    case "project":
-      validateRetainedRunRef(op.run, "operation.run");
-      validateContractSpan(op.range);
-      assertNonEmptyString(op.target, "operation.target");
-      assertEnum(op.direction, ["forward", "backward"], "unknown-direction", "operation.direction");
-      validateDebugBudget(op.budget, "operation.budget");
-      return op;
     case "read-value":
       validateRetainedRunRef(op.run, "operation.run");
       assertNonEmptyString(op.value, "operation.value");
       validateContractSpan(op.range);
       assertNonEmptyString(op.query, "operation.query");
       validateDebugBudget(op.budget, "operation.budget");
-      return op;
-    case "diagnose":
-      validateRunKey(op.key, "operation.key");
-      validateRetainedRunRef(op.primary_run, "operation.primary_run");
-      validateDebugBudget(op.budget, "operation.budget");
-      if (!Array.isArray(op.event_kinds)) throw new ProtocolError("invalid-request", "operation.event_kinds must be array");
-      for (const ek of op.event_kinds) assertNonEmptyString(ek, "operation.event_kinds[]");
-      return op;
-    case "reenter-accepted-as-decoded-text":
-      validateRunKey(op.key, "operation.key");
-      validateRetainedRunRef(op.accepted_run, "operation.accepted_run");
       return op;
     case "page":
       validateRetainedRunRef(op.run, "operation.run");
@@ -1463,25 +1442,7 @@ function validateResponseOperation(op, limits = PROTOCOL_LIMITS) {
       return op;
     case "evaluate":
     case "inspect-range":
-    case "diagnose":
       validateFrame(op.frame, limits);
-      return op;
-    case "reenter-accepted-as-decoded-text":
-      validateSpecimenRecord(op.specimen, "operation.specimen");
-      validateFrame(op.frame, limits);
-      return op;
-    case "project":
-      validateRetainedRunRef(op.run, "operation.run");
-      validateContractSpan(op.range);
-      assertNonEmptyString(op.target, "operation.target");
-      assertPlainObject(op.result, "operation.result");
-      if (op.result.direction === "forward") {
-        validateForwardProjection(op.result.projection);
-      } else if (op.result.direction === "backward") {
-        validateBackwardAttribution(op.result.attribution);
-      } else {
-        throw new ProtocolError("unknown-direction", `Unsupported project direction: ${String(op.result.direction)}`);
-      }
       return op;
     case "read-value":
       validateAvailable(

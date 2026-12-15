@@ -226,7 +226,7 @@ fn protocol_envelope_validation_and_fail_closed_errors() {
         "r6",
         "1",
         &format!(
-            "{{\"op\":\"project\",\"run\":{{\"run\":\"run-x\",\"worker_epoch\":\"1\"}},\"range\":{{\"value\":\"v\",\"space\":\"s\",\"start\":0,\"end\":1}},\"target\":\"t\",\"direction\":\"forward\",\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"100\",\"serialized_bytes\":\"1000\",\"events\":0,\"page_items\":{}}}}}",
+            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-x\",\"worker_epoch\":\"1\"}},\"value\":\"v\",\"range\":{{\"value\":\"v\",\"space\":\"s\",\"start\":0,\"end\":1}},\"query\":\"q\",\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"100\",\"serialized_bytes\":\"1000\",\"events\":0,\"page_items\":{}}}}}",
             MAX_PAGE_ITEMS + 1
         ),
     );
@@ -329,10 +329,6 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
     );
     assert_eq!(
         find_cap("stages").get("status").unwrap().as_str(),
-        Some("available")
-    );
-    assert_eq!(
-        find_cap("diagnose").get("status").unwrap().as_str(),
         Some("available")
     );
     assert_eq!(
@@ -868,7 +864,7 @@ fn compile_policy_preserves_field_null_and_rejects_empty_pack_union() {
 }
 
 #[test]
-fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
+fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::latest().unwrap();
     let prov = provider_stub_json(ed.id(), ed.digest());
@@ -909,7 +905,7 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
         .as_object()
         .unwrap();
 
-    // Explicit evaluate non-requested stages notice (diagnose records stages)
+    // Explicit evaluate non-requested stages notice
     assert_eq!(
         frame
             .get("stages")
@@ -934,7 +930,7 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
         .as_object()
         .unwrap();
     assert_eq!(core_pass.get("kind").unwrap().as_str(), Some("pass"));
-    let accepted_val_id = core_pass.get("accepted").unwrap().as_str().unwrap();
+    let _accepted_val_id = core_pass.get("accepted").unwrap().as_str().unwrap();
     // Outbound buffer carries exact accepted UTF-8 bytes "a\né"
     let acc_buf = eval_reply
         .buffers
@@ -948,62 +944,6 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
         .as_object()
         .unwrap();
     assert_eq!(ledger.get("items").unwrap().as_array().unwrap().len(), 2);
-
-    // Forward project [3, 6) ("e\u{0301}") -> Exact [2, 4) ("é")
-    let proj_fwd = envelope(
-        "proj-fwd",
-        "1",
-        &format!(
-            "{{\"op\":\"project\",\"run\":{{\"run\":\"run-pass\",\"worker_epoch\":\"1\"}},\"range\":{{\"value\":\"val-run-pass-orig\",\"space\":\"space-run-pass-orig\",\"start\":3,\"end\":6}},\"target\":\"{accepted_val_id}\",\"direction\":\"forward\",\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
-        ),
-    );
-    let fwd_res = parse_json(&engine.handle_json_only(&proj_fwd));
-    let fwd_proj = fwd_res
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("projection")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(fwd_proj.get("kind").unwrap().as_str(), Some("exact"));
-    let target_sp = fwd_proj.get("target").unwrap().as_object().unwrap();
-    assert_eq!(target_sp.get("start").unwrap().as_u64(), Some(2));
-    assert_eq!(target_sp.get("end").unwrap().as_u64(), Some(4));
-
-    // Backward project [2, 4) ("é") -> Exact [3, 6) ("e\u{0301}")
-    let proj_bwd = envelope(
-        "proj-bwd",
-        "1",
-        "{\"op\":\"project\",\"run\":{\"run\":\"run-pass\",\"worker_epoch\":\"1\"},\"range\":{\"value\":\"val-run-pass-accepted\",\"space\":\"space-run-pass-accepted\",\"start\":2,\"end\":4},\"target\":\"val-run-pass-orig\",\"direction\":\"backward\",\"budget\":{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
-    );
-    let bwd_res = parse_json(&engine.handle_json_only(&proj_bwd));
-    let bwd_attr = bwd_res
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("attribution")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(bwd_attr.get("kind").unwrap().as_str(), Some("exact"));
-    let src_sp = bwd_attr.get("source").unwrap().as_object().unwrap();
-    assert_eq!(src_sp.get("start").unwrap().as_u64(), Some(3));
-    assert_eq!(src_sp.get("end").unwrap().as_u64(), Some(6));
 
     // 2. ReportOptions isolation check: compare mandatory_work + ledger + accepted bytes
     let eval_min_req = envelope(
@@ -1130,34 +1070,6 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
             .as_str(),
         Some("available")
     );
-    // Project targeting refused-candidate returns Unavailable
-    let proj_ref = envelope(
-        "proj-ref",
-        "1",
-        "{\"op\":\"project\",\"run\":{\"run\":\"run-refuse\",\"worker_epoch\":\"1\"},\"range\":{\"value\":\"val-run-refuse-orig\",\"space\":\"space-run-refuse-orig\",\"start\":0,\"end\":3},\"target\":\"val-run-refuse-candidate\",\"direction\":\"forward\",\"budget\":{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
-    );
-    let proj_ref_res = parse_json(&engine.handle_json_only(&proj_ref));
-    assert_eq!(
-        proj_ref_res
-            .as_object()
-            .unwrap()
-            .get("operation")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("result")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("projection")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("kind")
-            .unwrap()
-            .as_str(),
-        Some("unavailable")
-    );
 
     // 4. Tight budget -> Incomplete(Work)
     let tight_budget = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"1\",\"optional_work\":\"0\",\"optional_storage_bytes\":\"0\"}";
@@ -1198,7 +1110,7 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
     assert_eq!(inc_core.get("kind").unwrap().as_str(), Some("incomplete"));
     assert_eq!(inc_core.get("exhaustion").unwrap().as_str(), Some("work"));
 
-    // 5. Release run -> subsequent project returns released-run
+    // 5. Release run -> subsequent read-value returns released-run
     let rel_req = envelope(
         "rel-1",
         "1",
@@ -1209,7 +1121,12 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
         rel_res.as_object().unwrap().get("status").unwrap().as_str(),
         Some("ok")
     );
-    let post_rel = parse_json(&engine.handle_json_only(&proj_fwd));
+    let post_rel_req = envelope(
+        "rv-rel",
+        "1",
+        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-pass\",\"worker_epoch\":\"1\"},\"value\":\"val-run-pass-accepted\",\"range\":{\"value\":\"val-run-pass-accepted\",\"space\":\"space-run-pass-accepted\",\"start\":0,\"end\":1},\"query\":\"q-rv-rel\",\"budget\":{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
+    );
+    let post_rel = parse_json(&engine.handle_json_only(&post_rel_req));
     assert_eq!(
         post_rel
             .as_object()
@@ -1224,7 +1141,7 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
         Some("released-run")
     );
 
-    // 6. read-value + reenter-accepted-as-decoded-text on run-min
+    // 6. read-value on run-min
     let read_req = envelope(
         "rv-1",
         "1",
@@ -1238,39 +1155,6 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
     );
     assert_eq!(rv_reply.buffers.len(), 1);
     assert_eq!(rv_reply.buffers[0].bytes, "a\n\u{00e9}".as_bytes());
-
-    let reenter_req = envelope(
-        "reenter-1",
-        "1",
-        &format!(
-            "{{\"op\":\"reenter-accepted-as-decoded-text\",\"key\":{{\"run\":\"run-reenter\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1-re\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"decoded-text\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"accepted_run\":{{\"run\":\"run-min\",\"worker_epoch\":\"1\"}}}}"
-        ),
-    );
-    let re_reply = engine.handle_json(&reenter_req, None);
-    let re_json = parse_json(&re_reply.json);
-    assert_eq!(
-        re_json.as_object().unwrap().get("status").unwrap().as_str(),
-        Some("ok")
-    );
-    // Re-entering accepted prose@1 output produces zero repairs (idempotent)!
-    let re_ledger = re_json
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("ledgers")
-        .unwrap()
-        .as_array()
-        .unwrap()[0]
-        .as_object()
-        .unwrap();
-    assert_eq!(re_ledger.get("items").unwrap().as_array().unwrap().len(), 0);
 }
 
 #[test]
@@ -1720,7 +1604,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
         Some("invalid-request")
     );
 
-    // 5. Evaluate an independent run ("a\r\nb" -> "a\nb") and verify reenter into existing ("imm-1", "1") rejects conflict
+    // 5. Verify ("imm-1", "1") still contains original b"alpha" under an independent policy run
     let compact = format!(
         "{{\"schema\":1,\"edition\":\"{}\",\"field\":\"prose@1\",\"repertoire\":{{\"mode\":\"packs\",\"packs\":[\"latin@1\"]}}}}",
         ed.id()
@@ -1742,39 +1626,6 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
         .to_canonical_string();
     let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"100000\",\"optional_work\":\"100000\",\"optional_storage_bytes\":\"65536\"}";
 
-    let _ = register_bytes(&mut engine, "src-crlf", "1", "1", b"a\r\nb");
-    let eval_src = envelope(
-        "eval-crlf",
-        "1",
-        &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-crlf\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"src-crlf\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{}}}}}}"
-        ),
-    );
-    let _ = parse_json(&engine.handle_json_only(&eval_src));
-
-    let reenter_conflict = envelope(
-        "reenter-conflict",
-        "1",
-        &format!(
-            "{{\"op\":\"reenter-accepted-as-decoded-text\",\"key\":{{\"run\":\"run-re-c\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"imm-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"decoded-text\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"accepted_run\":{{\"run\":\"run-crlf\",\"worker_epoch\":\"1\"}}}}"
-        ),
-    );
-    let rc_json = parse_json(&engine.handle_json_only(&reenter_conflict));
-    assert_eq!(
-        rc_json
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("invalid-request")
-    );
-
-    // 6. Verify ("imm-1", "1") still contains original b"alpha"
     let eval_imm = envelope(
         "eval-imm",
         "1",
@@ -1792,7 +1643,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
 }
 
 #[test]
-fn policy_cache_cap_diagnose_validation_and_optional_report_states() {
+fn policy_cache_cap_and_optional_report_states() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::latest().unwrap();
     let prov = provider_stub_json(ed.id(), ed.digest());
@@ -1836,23 +1687,7 @@ fn policy_cache_cap_diagnose_validation_and_optional_report_states() {
         );
     }
 
-    // 2. "diagnose" validates fields before returning unsupported-capability
-    let bad_diag = envelope("diag-bad", "1", "{\"op\":\"diagnose\",\"event_kinds\":[]}");
-    let bad_diag_res = parse_json(&engine.handle_json_only(&bad_diag));
-    assert_eq!(
-        bad_diag_res
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("invalid-request")
-    );
-
+    // 2. Zero optional budget with refused_candidate=true reports incomplete candidate and non-established ev-eval-opt
     let comp0 = compile_policy(
         &mut engine,
         "{\"schema\":\"policy-document@1\",\"field\":null,\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":{\"bidi-controls@1\":{\"action\":\"reject\",\"parameters\":{}}},\"limits\":{}}",
@@ -1871,53 +1706,6 @@ fn policy_cache_cap_diagnose_validation_and_optional_report_states() {
         .get("policy")
         .unwrap()
         .to_canonical_string();
-
-    let empty_ek_diag = envelope(
-        "diag-empty-ek",
-        "1",
-        &format!(
-            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"run-diag\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"p-spec\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol0_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"run-pol-69\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[\"\"]}}"
-        ),
-    );
-    let empty_ek_res = parse_json(&engine.handle_json_only(&empty_ek_diag));
-    assert_eq!(
-        empty_ek_res
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("invalid-request")
-    );
-
-    // Mismatched policy vs primary_run fails parity check cleanly while preserving primary_run
-    let mismatched_diag = envelope(
-        "diag-mismatched",
-        "1",
-        &format!(
-            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"run-diag\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"p-spec\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol0_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"run-pol-69\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[\"rule-match\"]}}"
-        ),
-    );
-    let mismatched_diag_res = parse_json(&engine.handle_json_only(&mismatched_diag));
-    assert_eq!(
-        mismatched_diag_res
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("invalid-request")
-    );
-
-    // 3. Zero optional budget with refused_candidate=true reports incomplete candidate and non-established ev-eval-opt
     let _ = register_bytes(
         &mut engine,
         "f01-opt",
@@ -1982,348 +1770,7 @@ fn policy_cache_cap_diagnose_validation_and_optional_report_states() {
 }
 
 #[test]
-fn diagnose_produces_authoritative_stages_work_breakdown_snapshots_and_normalization_lens() {
-    let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
-    let prov = provider_stub_json(ed.id(), ed.digest());
-
-    let prose_doc = format!(
-        "{{\"schema\":1,\"edition\":\"{}\",\"field\":\"prose@1\",\"repertoire\":{{\"mode\":\"unrestricted\"}}}}",
-        ed.id()
-    );
-    let comp = compile_policy(&mut engine, &prose_doc);
-    let pol_ident = comp
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("policy")
-        .unwrap()
-        .to_canonical_string();
-    let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"100000\",\"optional_work\":\"100000\",\"optional_storage_bytes\":\"65536\"}";
-
-    // Test canonical normalization lens cases + stage trace + work breakdown
-    let cases = [
-        ("diag-e-acute", "e\u{0301}", false, false, true, false),
-        ("diag-precomposed", "é", true, false, true, false),
-        ("diag-cafe", "Cafe\u{0301}", false, false, true, false),
-        ("diag-0344", "\u{0344}", true, false, false, false),
-        (
-            "diag-hangul",
-            "\u{AC00}\u{1100}\u{1161}",
-            true,
-            false,
-            true,
-            false,
-        ),
-        (
-            "diag-blocked",
-            "e\u{030A}\u{0301}",
-            false,
-            false,
-            false,
-            true,
-        ),
-        (
-            "diag-ccc-reorder",
-            "e\u{0301}\u{0323}",
-            false,
-            true,
-            true,
-            false,
-        ),
-    ];
-
-    for (idx, (spec_id, text, expect_decomp, expect_order, expect_comp, expect_blocked)) in
-        cases.iter().enumerate()
-    {
-        let _ = register_bytes(&mut engine, spec_id, "1", "1", text.as_bytes());
-        let prim_run = format!("prim-{idx}");
-        let eval_req = envelope(
-            &format!("eval-{idx}"),
-            "1",
-            &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{prim_run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true,\"edit_map\":true}}}}}}"
-            ),
-        );
-        let eval_res = parse_json(&engine.handle_json_only(&eval_req));
-        assert_eq!(
-            eval_res
-                .as_object()
-                .unwrap()
-                .get("status")
-                .unwrap()
-                .as_str(),
-            Some("ok")
-        );
-
-        let diag_run = format!("diag-{idx}");
-        let diag_req = envelope(
-            &format!("diag-req-{idx}"),
-            "1",
-            &format!(
-                "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"{diag_run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true,\"edit_map\":true}}}},\"primary_run\":{{\"run\":\"{prim_run}\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"10000\",\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"events\":4096,\"page_items\":256}},\"event_kinds\":[]}}"
-            ),
-        );
-        let diag_res = parse_json(&engine.handle_json_only(&diag_req));
-        let diag_obj = diag_res.as_object().unwrap();
-        assert_eq!(diag_obj.get("status").unwrap().as_str(), Some("ok"));
-        let frame = diag_obj
-            .get("operation")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("frame")
-            .unwrap()
-            .as_object()
-            .unwrap();
-
-        // 1. Verified diagnostic binding
-        let bindings = frame
-            .get("diagnostic_bindings")
-            .unwrap()
-            .as_array()
-            .unwrap();
-        assert_eq!(bindings.len(), 1);
-        assert_eq!(
-            bindings[0]
-                .as_object()
-                .unwrap()
-                .get("status")
-                .unwrap()
-                .as_str(),
-            Some("verified-corresponding")
-        );
-
-        // 2. Stages available + work breakdown sum == mandatory_work_used
-        let stages = frame.get("stages").unwrap().as_object().unwrap();
-        assert_eq!(stages.get("status").unwrap().as_str(), Some("available"));
-        let stage_items = stages.get("value").unwrap().as_array().unwrap();
-        assert_eq!(stage_items.len(), 9);
-        let stage_work_sum: u64 = stage_items
-            .iter()
-            .map(|st| {
-                st.as_object()
-                    .unwrap()
-                    .get("exclusive_mandatory_work")
-                    .unwrap()
-                    .as_object()
-                    .unwrap()
-                    .get("value")
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .parse::<u64>()
-                    .unwrap()
-            })
-            .sum();
-
-        let meta = frame.get("metadata").unwrap().as_object().unwrap();
-        let wb = meta.get("work_breakdown").unwrap().as_object().unwrap();
-        let mandatory_work: u64 = wb
-            .get("mandatory_work_used")
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        let unattr: u64 = wb
-            .get("unattributed_mandatory_work")
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        assert_eq!(stage_work_sum + unattr, mandatory_work);
-        assert_eq!(unattr, 0);
-
-        // 3. Normalization lens
-        let norm = frame.get("normalization").unwrap().as_object().unwrap();
-        assert_eq!(norm.get("status").unwrap().as_str(), Some("available"));
-        let norm_items = norm
-            .get("value")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("items")
-            .unwrap()
-            .as_array()
-            .unwrap();
-        for item in norm_items {
-            assert_eq!(
-                item.as_object().unwrap().get("method").unwrap().as_str(),
-                Some("canonical-construction")
-            );
-        }
-        let has_kind = |k: &str| {
-            norm_items
-                .iter()
-                .any(|it| it.as_object().unwrap().get("kind").unwrap().as_str() == Some(k))
-        };
-        assert_eq!(has_kind("decomposition"), *expect_decomp, "case {spec_id}");
-        assert_eq!(
-            has_kind("canonical-ordering"),
-            *expect_order,
-            "case {spec_id}"
-        );
-        assert_eq!(has_kind("composition"), *expect_comp, "case {spec_id}");
-        assert_eq!(
-            has_kind("blocked-composition"),
-            *expect_blocked,
-            "case {spec_id}"
-        );
-
-        let norm_lens = meta.get("normalization_lens").unwrap().as_object().unwrap();
-        assert_eq!(
-            norm_lens.get("kind").unwrap().as_str(),
-            Some("explanatory-canonical-construction")
-        );
-        assert_eq!(
-            norm_lens
-                .get("nfkc")
-                .unwrap()
-                .as_object()
-                .unwrap()
-                .get("status")
-                .unwrap()
-                .as_str(),
-            Some("unavailable")
-        );
-    }
-
-    // 4. Forced trace-budget exhaustion (max_events: 1) returns partial trace and preserves primary run
-    let exh_req = envelope(
-        "diag-exhaust-1",
-        "1",
-        &format!(
-            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"diag-exh-1\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"diag-cafe\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"prim-2\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"10000\",\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"events\":1,\"page_items\":64}},\"event_kinds\":[]}}"
-        ),
-    );
-    let exh_res = parse_json(&engine.handle_json_only(&exh_req));
-    let exh_frame = exh_res
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    let exh_stages = exh_frame.get("stages").unwrap().as_object().unwrap();
-    assert_eq!(exh_stages.get("status").unwrap().as_str(), Some("partial"));
-    assert_eq!(
-        exh_stages.get("value").unwrap().as_array().unwrap().len(),
-        1
-    );
-    let exh_trace = exh_frame
-        .get("metadata")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("trace")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(exh_trace.get("truncated"), Some(&JcsValue::Bool(true)));
-
-    // Primary run prim-2 is still intact and readable via read-value!
-    let read_prim = envelope(
-        "read-prim-2",
-        "1",
-        "{\"op\":\"read-value\",\"run\":{\"run\":\"prim-2\",\"worker_epoch\":\"1\"},\"value\":\"val-prim-2-accepted\",\"range\":{\"value\":\"val-prim-2-accepted\",\"space\":\"space-prim-2-accepted\",\"start\":0,\"end\":5},\"query\":\"q-prim\",\"budget\":{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
-    );
-    let read_res = parse_json(&engine.handle_json_only(&read_prim));
-    assert_eq!(
-        read_res
-            .as_object()
-            .unwrap()
-            .get("status")
-            .unwrap()
-            .as_str(),
-        Some("ok")
-    );
-
-    // 5. Malformed diagnose requests fail closed
-    // 5a: unknown event_kind
-    let bad_ek = envelope(
-        "diag-bad-ek",
-        "1",
-        &format!(
-            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"diag-bad-ek\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"diag-cafe\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"prim-2\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[\"invented-kind\"]}}"
-        ),
-    );
-    let bad_ek_res = parse_json(&engine.handle_json_only(&bad_ek));
-    assert_eq!(
-        bad_ek_res
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("invalid-request")
-    );
-
-    // 5b: key.run == primary_run.run
-    let same_run = envelope(
-        "diag-same-run",
-        "1",
-        &format!(
-            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"prim-2\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"diag-cafe\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"prim-2\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[]}}"
-        ),
-    );
-    let same_run_res = parse_json(&engine.handle_json_only(&same_run));
-    assert_eq!(
-        same_run_res
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("invalid-request")
-    );
-
-    // 5c: released/unknown primary_run
-    let missing_run = envelope(
-        "diag-missing-run",
-        "1",
-        &format!(
-            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"diag-missing\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"diag-cafe\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"no-such-run\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[]}}"
-        ),
-    );
-    let missing_run_res = parse_json(&engine.handle_json_only(&missing_run));
-    assert_eq!(
-        missing_run_res
-            .as_object()
-            .unwrap()
-            .get("error")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("code")
-            .unwrap()
-            .as_str(),
-        Some("released-run")
-    );
-}
-
-#[test]
-fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_project_refreshes_lru() {
+fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_refreshes_lru() {
     let mut engine = DemoEngine::new();
     let cats =
         parse_json(&engine.handle_json_only(&envelope("cats", "1", "{\"op\":\"capabilities\"}")));
@@ -2433,18 +1880,18 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_project_refres
         );
     }
 
-    let proj_req = |qid: &str, run_id: &str| {
+    let rv_req = |qid: &str, run_id: &str| {
         envelope(
             qid,
             "1",
             &format!(
-                "{{\"op\":\"project\",\"run\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\"}},\"range\":{{\"value\":\"val-run-1-1-accepted\",\"space\":\"space-run-1-1-accepted\",\"start\":3,\"end\":5}},\"target\":\"val-run-1-1-orig\",\"direction\":\"backward\",\"budget\":{{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
+                "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run_id}-accepted\",\"range\":{{\"value\":\"val-{run_id}-accepted\",\"space\":\"space-{run_id}-accepted\",\"start\":0,\"end\":1}},\"query\":\"q-{qid}\",\"budget\":{{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
             ),
         )
     };
     let _ = (acc_val_id, acc_space_id);
 
-    let p_after_anat = parse_json(&engine.handle_json_only(&proj_req("proj-anat", "run-1-1")));
+    let p_after_anat = parse_json(&engine.handle_json_only(&rv_req("rv-anat", "run-1-1")));
     assert_eq!(
         p_after_anat
             .as_object()
@@ -2455,7 +1902,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_project_refres
         Some("ok")
     );
 
-    // Fill remaining 31 evaluation slots (run-1-2..=run-1-32), refresh run-1-1 via project, then add run-1-33
+    // Fill remaining 31 evaluation slots (run-1-2..=run-1-32), refresh run-1-1 via read-value, then add run-1-33
     for i in 2..=32 {
         let r = parse_json(&engine.handle_json_only(&eval_req(&format!("run-1-{i}"))));
         assert_eq!(
@@ -2463,7 +1910,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_project_refres
             Some("ok")
         );
     }
-    let p_refresh = parse_json(&engine.handle_json_only(&proj_req("proj-refresh", "run-1-1")));
+    let p_refresh = parse_json(&engine.handle_json_only(&rv_req("rv-refresh", "run-1-1")));
     assert_eq!(
         p_refresh
             .as_object()
@@ -2480,16 +1927,12 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_project_refres
     );
 
     // run-1-1 stayed alive (LRU refreshed), while untouched run-1-2 was evicted
-    let p_kept = parse_json(&engine.handle_json_only(&proj_req("proj-kept", "run-1-1")));
+    let p_kept = parse_json(&engine.handle_json_only(&rv_req("rv-kept", "run-1-1")));
     assert_eq!(
         p_kept.as_object().unwrap().get("status").unwrap().as_str(),
         Some("ok")
     );
-    let r2_evicted = parse_json(&engine.handle_json_only(&envelope(
-        "proj-r2",
-        "1",
-        "{\"op\":\"project\",\"run\":{\"run\":\"run-1-2\",\"worker_epoch\":\"1\"},\"range\":{\"value\":\"val-run-1-2-accepted\",\"space\":\"space-run-1-2-accepted\",\"start\":0,\"end\":1},\"target\":\"val-run-1-2-orig\",\"direction\":\"backward\",\"budget\":{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}",
-    )));
+    let r2_evicted = parse_json(&engine.handle_json_only(&rv_req("rv-r2", "run-1-2")));
     assert_eq!(
         r2_evicted
             .as_object()

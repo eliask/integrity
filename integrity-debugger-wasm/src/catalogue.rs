@@ -8,8 +8,7 @@ use text_policy::{
 
 use crate::codec::{
     FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES,
-    MAX_SPECIMEN_UTF16_UNITS, MAX_TRACE_BYTES, MAX_TRACE_EVENTS, write_known_str, write_schema,
-    write_str,
+    MAX_SPECIMEN_UTF16_UNITS, MAX_TRACE_EVENTS, write_known_str, write_schema, write_str,
 };
 
 #[derive(Clone, Debug)]
@@ -425,14 +424,6 @@ pub(crate) fn write_capabilities_json(
             ],
         },
         CapSpec {
-            id: "project",
-            available: has_edition,
-            reason: None,
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["core@1"],
-            limits: &[],
-        },
-        CapSpec {
             id: "page",
             available: has_edition,
             reason: None,
@@ -457,14 +448,6 @@ pub(crate) fn write_capabilities_json(
             reason: None,
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
             algorithm_ids: &[],
-            limits: &[],
-        },
-        CapSpec {
-            id: "reenter-accepted-as-decoded-text",
-            available: has_edition,
-            reason: None,
-            input_kinds: &["decoded-text"],
-            algorithm_ids: &["core@1"],
             limits: &[],
         },
         CapSpec {
@@ -507,22 +490,6 @@ pub(crate) fn write_capabilities_json(
             algorithm_ids: &["core@1", ACCOUNTING_EDITION],
             limits: &[
                 ("max_trace_events", MAX_TRACE_EVENTS),
-                ("max_frame_bytes", MAX_FRAME_BYTES),
-            ],
-        },
-        CapSpec {
-            id: "diagnose",
-            available: has_edition,
-            reason: if has_edition {
-                None
-            } else {
-                Some("edition disabled in build")
-            },
-            input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["core@1", ACCOUNTING_EDITION, "uax15-nfc"],
-            limits: &[
-                ("max_trace_events", MAX_TRACE_EVENTS),
-                ("max_retained_bytes", MAX_TRACE_BYTES),
                 ("max_frame_bytes", MAX_FRAME_BYTES),
             ],
         },

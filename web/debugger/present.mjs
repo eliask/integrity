@@ -2,9 +2,13 @@
  * Plain-language presentation helpers for the Integrity text-policy debugger.
  *
  * Pure ES module (zero DOM or browser-storage dependencies). Maps engine IDs,
- * scalar code points, refusal reasons, and UTF-8 spans into reader-facing
+ * scalar code points, refusal reasons, and source spans into reader-facing
  * language without exposing internal protocol vocabulary.
  */
+
+import { formatBytesUpperHex, formatUnitsUpperHex } from "./source-map.mjs";
+
+export { formatBytesUpperHex, formatUnitsUpperHex };
 
 export const FIELD_PRESENTATION = Object.freeze({
   "prose@1": Object.freeze({
@@ -92,7 +96,8 @@ export const RULE_PRESENTATION = Object.freeze({
   }),
   "non-nfc@1": Object.freeze({
     name: "Combining accent normalization",
-    description: "Accented letters written with separate combining marks instead of one precomposed character.",
+    description:
+      "Accented letters written with separate combining marks instead of one precomposed character.",
     actions: Object.freeze({
       repair: "Normalize",
       reject: "Refuse",
@@ -100,7 +105,7 @@ export const RULE_PRESENTATION = Object.freeze({
     }),
   }),
   "cr@1": Object.freeze({
-    name: "Windows/Mac line endings",
+    name: "Windows line endings",
     description: "Carriage returns (CR and CRLF) standardized to line feed (LF).",
     actions: Object.freeze({
       repair: "Normalize to LF",
@@ -129,6 +134,16 @@ export const SPECIAL_SCALARS = Object.freeze({
     token: "ETX",
     shortName: "End of text (Ctrl+C)",
     gloss: "A non-printing control character that terminals treat as an interrupt signal.",
+  }),
+  0x0009: Object.freeze({
+    token: "TAB",
+    shortName: "Tab",
+    gloss: "A horizontal tab character.",
+  }),
+  0x000d: Object.freeze({
+    token: "CR",
+    shortName: "Carriage return",
+    gloss: "A carriage-return line-ending control character.",
   }),
   0x001b: Object.freeze({
     token: "ESC",
@@ -217,12 +232,8 @@ export const SPECIAL_SCALARS = Object.freeze({
   }),
 });
 
-/**
- * Maps observed special code points to known repair rules in the policy
- * catalogue so the rules panel can surface relevant repair rules even on
- * refused inputs without claiming per-character repairs that weren't reported.
- */
 export const REPAIR_RULE_BY_SCALAR = Object.freeze({
+  0x000d: "cr@1",
   0x00a0: "space-variants@1",
   0x00ad: "paste-debris@1",
   0x200b: "paste-debris@1",
@@ -230,18 +241,10 @@ export const REPAIR_RULE_BY_SCALAR = Object.freeze({
   0xfeff: "paste-debris@1",
 });
 
-const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
+const COMBINING_MARK_RE = /^\p{M}$/u;
 
 export function formatCodePointHex(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
-}
-
-export function formatBytesUpperHex(bytes) {
-  const parts = [];
-  for (let i = 0; i < bytes.length; i += 1) {
-    parts.push(bytes[i].toString(16).toUpperCase().padStart(2, "0"));
-  }
-  return parts.join(" ");
 }
 
 export function presentFieldProfile(fieldId) {
@@ -310,55 +313,28 @@ export function formatUnicodeVersion(editionId) {
   return m ? m[1] : null;
 }
 
-export function utf8ByteOffsetToUtf16Index(bytes, targetByteOffset) {
-  const clamped = Math.max(0, Math.min(targetByteOffset, bytes.length));
-  let bytePos = 0;
-  let u16Pos = 0;
-  while (bytePos < clamped) {
-    const b0 = bytes[bytePos];
-    let byteStep = 1;
-    let u16Step = 1;
-    if (b0 <= 0x7f) {
-      byteStep = 1;
-    } else if (b0 >= 0xc2 && b0 <= 0xdf) {
-      byteStep = 2;
-    } else if (b0 >= 0xe0 && b0 <= 0xef) {
-      byteStep = 3;
-    } else if (b0 >= 0xf0 && b0 <= 0xf4) {
-      byteStep = 4;
-      u16Step = 2;
-    }
-    if (bytePos + byteStep > clamped) {
-      break;
-    }
-    bytePos += byteStep;
-    u16Pos += u16Step;
-  }
-  return u16Pos;
+function titleCaseUnicodeName(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const lower = raw.toLowerCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
-export function decodeUtf8Slice(bytes, startByte, endByte) {
-  const s = Math.max(0, Math.min(startByte, bytes.length));
-  const e = Math.max(s, Math.min(endByte, bytes.length));
-  return utf8Decoder.decode(bytes.subarray(s, e));
-}
-
-function formatNeighborDisplayLabel(scalarBytes) {
-  const decoded = utf8Decoder.decode(scalarBytes);
-  const cp = decoded.codePointAt(0);
+function formatNeighborDisplayLabel(textSlice) {
+  if (!textSlice) return "character";
+  const cp = textSlice.codePointAt(0);
   if (cp === 0x0a) return "line break";
+  if (cp === 0x0d) return "carriage return";
   if (cp === 0x20) return "space";
   const spec = typeof cp === "number" ? SPECIAL_SCALARS[cp] : null;
   if (spec) return spec.shortName.toLowerCase();
-  return decoded;
+  return textSlice;
 }
 
-function tokenSliceVisible(bytes) {
-  const decoded = utf8Decoder.decode(bytes);
+function visibleWordSlice(text) {
   let out = "";
-  for (const ch of decoded) {
+  for (const ch of text) {
     const cp = ch.codePointAt(0);
-    if (cp === 0x0a) {
+    if (cp === 0x0a || cp === 0x0d) {
       out += " ";
     } else if (SPECIAL_SCALARS[cp]) {
       out += "";
@@ -371,84 +347,155 @@ function tokenSliceVisible(bytes) {
 
 /**
  * Produces a concise inline context sentence without repeating full Unicode names.
- * Example: "Between the e and the b of note|book."
  */
-export function buildCompactContextLine(sourceBytes, byteStart, byteEnd, prevItem, nextItem) {
-  // Expand backward/forward within current line up to a space or line break
-  let leftWordStart = byteStart;
-  while (leftWordStart > 0 && sourceBytes[leftWordStart - 1] !== 0x0a && sourceBytes[leftWordStart - 1] !== 0x20) {
-    leftWordStart -= 1;
+export function buildCompactContextLine(sourceMap, nativeStart, nativeEnd, prevItem, nextItem) {
+  const lineIdx = sourceMap.findLineForNativeOffset(nativeStart);
+  const ln = sourceMap.lines[lineIdx] ?? { nativeStart: 0, nativeEnd: sourceMap.nativeLength };
+  const lineDispStart = sourceMap.nativeToDisplayOffset(ln.nativeStart);
+  const lineDispEnd = sourceMap.nativeToDisplayOffset(ln.nativeEnd);
+  const targetDispStart = Math.max(lineDispStart, Math.min(sourceMap.nativeToDisplayOffset(nativeStart), lineDispEnd));
+  const targetDispEnd = Math.max(targetDispStart, Math.min(sourceMap.nativeToDisplayOffset(nativeEnd), lineDispEnd));
+
+  const lineStr = sourceMap.displayText.slice(lineDispStart, lineDispEnd);
+  const relStart = targetDispStart - lineDispStart;
+  const relEnd = targetDispEnd - lineDispStart;
+
+  let leftWordRel = relStart;
+  while (leftWordRel > 0 && lineStr[leftWordRel - 1] !== " " && lineStr[leftWordRel - 1] !== "\t") {
+    leftWordRel -= 1;
   }
-  let rightWordEnd = byteEnd;
-  while (rightWordEnd < sourceBytes.length && sourceBytes[rightWordEnd] !== 0x0a && sourceBytes[rightWordEnd] !== 0x20) {
-    rightWordEnd += 1;
+  let rightWordRel = relEnd;
+  while (rightWordRel < lineStr.length && lineStr[rightWordRel] !== " " && lineStr[rightWordRel] !== "\t") {
+    rightWordRel += 1;
   }
 
-  const leftText = tokenSliceVisible(sourceBytes.subarray(leftWordStart, byteStart));
-  const rightText = tokenSliceVisible(sourceBytes.subarray(byteEnd, rightWordEnd));
+  const leftText = visibleWordSlice(lineStr.slice(leftWordRel, relStart));
+  const rightText = visibleWordSlice(lineStr.slice(relEnd, rightWordRel));
   const wordSnap = leftText || rightText ? `${leftText}|${rightText}` : null;
 
-  const hasPrev = Boolean(prevItem && prevItem.span && prevItem.token?.code_point !== 0x0a);
-  const hasNext = Boolean(nextItem && nextItem.span && nextItem.token?.code_point !== 0x0a);
+  const isPrevOnLine =
+    prevItem?.span &&
+    prevItem.span.start >= ln.nativeStart &&
+    prevItem.token?.code_point !== 0x0a &&
+    prevItem.token?.code_point !== 0x0d;
+  const isNextOnLine =
+    nextItem?.span &&
+    nextItem.span.end <= ln.nativeEnd &&
+    nextItem.token?.code_point !== 0x0a &&
+    nextItem.token?.code_point !== 0x0d;
 
-  if (hasPrev && hasNext) {
-    const prevLbl = formatNeighborDisplayLabel(sourceBytes.subarray(prevItem.span.start, prevItem.span.end));
-    const nextLbl = formatNeighborDisplayLabel(sourceBytes.subarray(nextItem.span.start, nextItem.span.end));
+  const prevSlice = isPrevOnLine
+    ? sourceMap.decodeNativeSlice(prevItem.span.start, prevItem.span.end)
+    : null;
+  const nextSlice = isNextOnLine
+    ? sourceMap.decodeNativeSlice(nextItem.span.start, nextItem.span.end)
+    : null;
+
+  if (prevSlice && nextSlice) {
     return wordSnap
-      ? `Between ${prevLbl} and ${nextLbl} of "${wordSnap}".`
-      : `Between ${prevLbl} and ${nextLbl}.`;
+      ? `Between ${formatNeighborDisplayLabel(prevSlice)} and ${formatNeighborDisplayLabel(nextSlice)} of "${wordSnap}".`
+      : `Between ${formatNeighborDisplayLabel(prevSlice)} and ${formatNeighborDisplayLabel(nextSlice)}.`;
   }
-  if (!hasPrev && hasNext) {
-    const nextLbl = formatNeighborDisplayLabel(sourceBytes.subarray(nextItem.span.start, nextItem.span.end));
+  if (!prevSlice && nextSlice) {
     return wordSnap
-      ? `At the start of line before ${nextLbl} ("${wordSnap}").`
-      : `At the start before ${nextLbl}.`;
+      ? `At the start of line before ${formatNeighborDisplayLabel(nextSlice)} ("${wordSnap}").`
+      : `At the start before ${formatNeighborDisplayLabel(nextSlice)}.`;
   }
-  if (hasPrev && !hasNext) {
-    const prevLbl = formatNeighborDisplayLabel(sourceBytes.subarray(prevItem.span.start, prevItem.span.end));
+  if (prevSlice && !nextSlice) {
     return wordSnap
-      ? `After ${prevLbl} ("${wordSnap}").`
-      : `After ${prevLbl}.`;
+      ? `After ${formatNeighborDisplayLabel(prevSlice)} ("${wordSnap}").`
+      : `After ${formatNeighborDisplayLabel(prevSlice)}.`;
   }
   return "Standalone character in the text.";
 }
 
-export function describeScalarForDisplay(item, bytes) {
-  const cp = item.token?.code_point;
+export function describeScalarForDisplay(item, sourceMap) {
   const start = item.span?.start ?? 0;
   const end = item.span?.end ?? start;
-  const slice = bytes.subarray(start, end);
+
+  if (item.token?.kind === "invalid-unit") {
+    const unitKind = item.token.unit === "utf16-unit" ? "utf16-unit" : "byte";
+    const rawUnits = Array.isArray(item.token.raw_units) ? item.token.raw_units : [];
+    const hexParts = rawUnits.map((u) =>
+      unitKind === "utf16-unit"
+        ? u.toString(16).toUpperCase().padStart(4, "0")
+        : u.toString(16).toUpperCase().padStart(2, "0"),
+    );
+    const hexStr = hexParts.join(" ");
+    const token = hexParts.join("");
+    const plainName =
+      unitKind === "utf16-unit"
+        ? "Unpaired UTF-16 surrogate"
+        : sourceMap.encoding?.startsWith("utf-16")
+          ? "Invalid UTF-16 byte sequence"
+          : "Invalid UTF-8 byte sequence";
+    return Object.freeze({
+      isInvalidUnit: true,
+      unitKind,
+      codePoint: null,
+      codePointHex: unitKind === "utf16-unit" ? `UTF-16 ${hexStr}` : `Byte ${hexStr}`,
+      utf8Hex: hexStr,
+      utf16Hex: unitKind === "utf16-unit" ? hexStr : null,
+      showUtf16: unitKind === "utf16-unit",
+      nativeStart: start,
+      nativeEnd: end,
+      isInvisible: true,
+      glyphOrToken: token || "ERR",
+      plainName,
+      gloss: null,
+      unicodeName: null,
+    });
+  }
+
+  const cp = item.token?.code_point;
+  const unitInfo = sourceMap.formatNativeSliceUnits(start, end, cp);
   const special = typeof cp === "number" ? SPECIAL_SCALARS[cp] ?? null : null;
   const nameProp = item.properties?.find((p) => p.id === "name")?.value;
   const formalName =
-    nameProp?.status === "available"
-      ? (nameProp.value?.name ?? null)
-      : null;
+    nameProp?.status === "available" ? (nameProp.value?.name ?? null) : null;
 
   const isLineBreak = cp === 0x0a;
   const isOrdinarySpace = cp === 0x20;
+  const isCombiningMark =
+    typeof cp === "number" && COMBINING_MARK_RE.test(String.fromCodePoint(cp));
   const glyphOrToken = special
     ? special.token
     : isLineBreak
       ? "LF"
       : isOrdinarySpace
         ? "SPC"
-        : typeof cp === "number"
-          ? String.fromCodePoint(cp)
-          : "";
+        : isCombiningMark
+          ? `\u25CC${String.fromCodePoint(cp)}`
+          : typeof cp === "number"
+            ? String.fromCodePoint(cp)
+            : "";
   const isInvisible = Boolean(special || isLineBreak || isOrdinarySpace);
   const plainName =
     special?.shortName ??
-    (isLineBreak ? "Line feed" : isOrdinarySpace ? "Space" : titleCaseUnicodeName(formalName)) ??
+    (isLineBreak
+      ? "Line feed"
+      : isOrdinarySpace
+        ? "Space"
+        : titleCaseUnicodeName(formalName)) ??
     formatCodePointHex(cp ?? 0);
 
+  const showUtf16 =
+    (typeof cp === "number" && (cp > 0xffff || (cp >= 0xd800 && cp <= 0xdfff))) ||
+    sourceMap.encoding === "utf-16le" ||
+    sourceMap.encoding === "utf-16be";
+
   return Object.freeze({
+    isInvalidUnit: false,
+    unitKind: unitInfo.unitKind,
     codePoint: cp,
     codePointHex: typeof cp === "number" ? formatCodePointHex(cp) : "",
-    utf8Hex: formatBytesUpperHex(slice),
-    byteStart: start,
-    byteEnd: end,
+    utf8Hex: unitInfo.utf8Hex,
+    utf16Hex: showUtf16 ? unitInfo.utf16Hex : null,
+    showUtf16,
+    nativeStart: start,
+    nativeEnd: end,
     isInvisible,
+    isCombiningMark,
     glyphOrToken,
     plainName,
     gloss: special?.gloss ?? null,
@@ -456,20 +503,32 @@ export function describeScalarForDisplay(item, bytes) {
   });
 }
 
-function titleCaseUnicodeName(raw) {
-  if (!raw || typeof raw !== "string") return null;
-  const lower = raw.toLowerCase();
-  return lower.charAt(0).toUpperCase() + lower.slice(1);
-}
-
 export function presentRefusalExplanation({
   ruleId,
+  refusalTargetKind,
   codePoint,
+  nativeStart,
+  sourceMap,
   afterLineText,
   lineLogicalPreview,
   lineNumber,
   totalLines,
 }) {
+  if (refusalTargetKind === "invalid-encoding") {
+    const offset = typeof nativeStart === "number" ? nativeStart : 0;
+    if (sourceMap.kind === "utf16-units") {
+      return {
+        headline: `Unpaired UTF-16 surrogate at UTF-16 unit ${offset}.`,
+        orderNote: null,
+      };
+    }
+    const encLabel = sourceMap.encoding === "utf-8" ? "UTF-8" : sourceMap.encoding.toUpperCase();
+    return {
+      headline: `Invalid ${encLabel} byte sequence at byte offset ${offset}.`,
+      orderNote: null,
+    };
+  }
+
   if (codePoint === 0x202e) {
     const cleanAfter = afterLineText?.trim() ?? "";
     const reversedPreview = cleanAfter ? [...cleanAfter].reverse().join("") : "";
@@ -512,32 +571,43 @@ export function presentRefusalExplanation({
   };
 }
 
-export function buildBeforeSegments(sourceBytes, repairs) {
+export function buildBeforeSegments(sourceMap, repairs) {
   const segments = [];
   const sorted = [...repairs]
-    .filter((r) => typeof r.byteStart === "number" && typeof r.byteEnd === "number")
-    .sort((a, b) => a.byteStart - b.byteStart || a.byteEnd - b.byteEnd);
+    .filter((r) => typeof r.nativeStart === "number" && typeof r.nativeEnd === "number")
+    .sort((a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd);
 
   let cursor = 0;
   for (const rep of sorted) {
-    const start = Math.max(cursor, Math.min(rep.byteStart, sourceBytes.length));
-    const end = Math.max(start, Math.min(rep.byteEnd, sourceBytes.length));
+    const start = Math.max(cursor, Math.min(rep.nativeStart, sourceMap.nativeLength));
+    const end = Math.max(start, Math.min(rep.nativeEnd, sourceMap.nativeLength));
     if (start > cursor) {
       segments.push({
         kind: "text",
-        text: decodeUtf8Slice(sourceBytes, cursor, start),
+        text: sourceMap.decodeNativeSlice(cursor, start).replace(/\r\n|\r|\n/g, "\n"),
       });
     }
-    const spanBytes = sourceBytes.subarray(start, end);
-    const decoded = utf8Decoder.decode(spanBytes);
-    for (const ch of decoded) {
+    const rawSlice = sourceMap.decodeNativeSlice(start, end);
+    for (const ch of rawSlice) {
       const cp = ch.codePointAt(0);
-      const spec = SPECIAL_SCALARS[cp];
-      if (spec) {
+      if (cp === 0x0a) {
+        segments.push({
+          kind: "token",
+          token: "LF",
+          title: "Line feed (U+000A)",
+        });
+      } else if (SPECIAL_SCALARS[cp]) {
+        const spec = SPECIAL_SCALARS[cp];
         segments.push({
           kind: "token",
           token: spec.token,
           title: `${spec.shortName} (${formatCodePointHex(cp)})`,
+        });
+      } else if (COMBINING_MARK_RE.test(ch)) {
+        segments.push({
+          kind: "token",
+          token: formatCodePointHex(cp),
+          title: `Combining mark (${formatCodePointHex(cp)})`,
         });
       } else {
         segments.push({
@@ -548,59 +618,32 @@ export function buildBeforeSegments(sourceBytes, repairs) {
     }
     cursor = end;
   }
-  if (cursor < sourceBytes.length) {
+  if (cursor < sourceMap.nativeLength) {
     segments.push({
       kind: "text",
-      text: decodeUtf8Slice(sourceBytes, cursor, sourceBytes.length),
+      text: sourceMap.decodeNativeSlice(cursor, sourceMap.nativeLength).replace(/\r\n|\r|\n/g, "\n"),
     });
   }
   return segments;
 }
 
 /**
- * Splits UTF-8 `sourceBytes` into logical lines partitioned by `\n` (0x0A).
- */
-export function splitUtf8Lines(sourceBytes) {
-  const lines = [];
-  let lineStart = 0;
-  let u16Start = 0;
-  for (let i = 0; i <= sourceBytes.length; i += 1) {
-    if (i === sourceBytes.length || sourceBytes[i] === 0x0a) {
-      const lineEnd = i;
-      const u16End = utf8ByteOffsetToUtf16Index(sourceBytes, lineEnd);
-      lines.push(
-        Object.freeze({
-          index: lines.length,
-          lineNumber: lines.length + 1,
-          byteStart: lineStart,
-          byteEnd: lineEnd,
-          utf16Start: u16Start,
-          utf16End: u16End,
-        }),
-      );
-      lineStart = i + 1;
-      u16Start = u16End + 1;
-    }
-  }
-  return Object.freeze(lines);
-}
-
-/**
  * Builds ordered inline text & clickable token segments for one line in true
  * logical order so directional controls never reorder neighboring characters.
  */
-export function buildLogicalLineSegments(sourceBytes, lineByteStart, lineByteEnd, lineMarkers) {
+export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
   const segments = [];
   const sorted = [...lineMarkers]
-    .filter((m) => m.byteStart >= lineByteStart && m.byteEnd <= lineByteEnd)
-    .sort((a, b) => a.byteStart - b.byteStart || a.byteEnd - b.byteEnd);
+    .filter((m) => m.nativeStart >= line.nativeStart && m.nativeStart <= line.lineBreakEnd)
+    .sort((a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd);
 
-  let cursor = lineByteStart;
+  const lineSliceEnd = line.lineBreakEnd;
+  let cursor = line.nativeStart;
   for (const m of sorted) {
-    if (m.byteStart > cursor) {
+    if (m.nativeStart > cursor) {
       segments.push({
         kind: "text",
-        text: decodeUtf8Slice(sourceBytes, cursor, m.byteStart),
+        text: sourceMap.decodeNativeSlice(cursor, Math.min(m.nativeStart, line.nativeEnd)),
       });
     }
     segments.push({
@@ -611,12 +654,12 @@ export function buildLogicalLineSegments(sourceBytes, lineByteStart, lineByteEnd
       label: m.label,
       codePointHex: m.codePointHex,
     });
-    cursor = Math.max(cursor, m.byteEnd);
+    cursor = Math.max(cursor, Math.min(m.nativeEnd, lineSliceEnd));
   }
-  if (cursor < lineByteEnd) {
+  if (cursor < line.nativeEnd) {
     segments.push({
       kind: "text",
-      text: decodeUtf8Slice(sourceBytes, cursor, lineByteEnd),
+      text: sourceMap.decodeNativeSlice(cursor, line.nativeEnd),
     });
   }
   return Object.freeze(segments);

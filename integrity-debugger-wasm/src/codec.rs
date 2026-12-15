@@ -16,7 +16,6 @@ pub const MAX_FRAME_BYTES: usize = 8_388_608; // 8 MiB
 pub const MAX_BUFFERS_PER_ENVELOPE: usize = 64;
 pub const MAX_JSON_DEPTH: usize = 32;
 pub const MAX_TRACE_EVENTS: usize = 4_096;
-pub const MAX_TRACE_BYTES: usize = 1_048_576; // 1 MiB
 
 pub(crate) struct FallibleString {
     buf: String,
@@ -309,6 +308,7 @@ pub(crate) struct ParsedDebugBudget {
     pub(crate) work: u64,
     pub(crate) retained_bytes: u64,
     pub(crate) serialized_bytes: u64,
+    #[allow(dead_code)]
     pub(crate) events: usize,
     pub(crate) page_items: usize,
 }
@@ -339,12 +339,6 @@ pub(crate) struct ParsedRunKey {
     pub(crate) policy: ParsedPolicyIdentity,
     pub(crate) core_budget: ParsedCoreBudget,
     pub(crate) report_options: JcsValue,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ProjectDirection {
-    Forward,
-    Backward,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -418,13 +412,6 @@ pub(crate) enum RequestOp {
         lenses: Vec<String>,
         budget: ParsedDebugBudget,
     },
-    Project {
-        run: RetainedRunRef,
-        range: ParsedSpan,
-        target: String,
-        direction: ProjectDirection,
-        budget: ParsedDebugBudget,
-    },
     ReadValue {
         run: RetainedRunRef,
         value: String,
@@ -439,16 +426,6 @@ pub(crate) enum RequestOp {
     },
     ReleaseRun {
         run: RetainedRunRef,
-    },
-    ReenterAcceptedAsDecodedText {
-        key: ParsedRunKey,
-        accepted_run: RetainedRunRef,
-    },
-    Diagnose {
-        key: ParsedRunKey,
-        primary_run: RetainedRunRef,
-        budget: ParsedDebugBudget,
-        event_kinds: Vec<String>,
     },
 }
 
@@ -493,10 +470,7 @@ fn known_op_name(s: &str) -> Option<&'static str> {
         "compile-policy" => Some("compile-policy"),
         "evaluate" => Some("evaluate"),
         "inspect-range" => Some("inspect-range"),
-        "project" => Some("project"),
         "read-value" => Some("read-value"),
-        "diagnose" => Some("diagnose"),
-        "reenter-accepted-as-decoded-text" => Some("reenter-accepted-as-decoded-text"),
         "page" => Some("page"),
         "release-run" => Some("release-run"),
         "release-specimen" => Some("release-specimen"),
@@ -1568,39 +1542,6 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
                 budget,
             }
         }
-        "project" => {
-            let run_val = op_obj.get("run").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.run is required")
-            })?;
-            let run = parse_retained_run_ref(run_val, "operation.run", &ctx)?;
-            let range_val = op_obj.get("range").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.range is required")
-            })?;
-            let range = parse_span(range_val, "operation.range", &ctx)?;
-            let target = req_non_empty_str(op_obj, "target", "operation.target", &ctx)?.to_owned();
-            let dir_str = req_str(op_obj, "direction", "operation.direction", &ctx)?;
-            let direction = match dir_str {
-                "forward" => ProjectDirection::Forward,
-                "backward" => ProjectDirection::Backward,
-                other => {
-                    return Err(ctx.err(
-                        RpcErrorCode::InvalidRequest,
-                        format!("unsupported project direction: {other}"),
-                    ));
-                }
-            };
-            let budget_val = op_obj.get("budget").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.budget is required")
-            })?;
-            let budget = parse_debug_budget(budget_val, "operation.budget", &ctx)?;
-            RequestOp::Project {
-                run,
-                range,
-                target,
-                direction,
-                budget,
-            }
-        }
         "read-value" => {
             let run_val = op_obj.get("run").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.run is required")
@@ -1652,71 +1593,6 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
             })?;
             let run = parse_retained_run_ref(run_val, "operation.run", &ctx)?;
             RequestOp::ReleaseRun { run }
-        }
-        "reenter-accepted-as-decoded-text" => {
-            let key_val = op_obj.get("key").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.key is required")
-            })?;
-            let key = parse_run_key(key_val, "operation.key", &ctx)?;
-            let acc_val = op_obj.get("accepted_run").ok_or_else(|| {
-                ctx.err(
-                    RpcErrorCode::InvalidRequest,
-                    "operation.accepted_run is required",
-                )
-            })?;
-            let accepted_run = parse_retained_run_ref(acc_val, "operation.accepted_run", &ctx)?;
-            RequestOp::ReenterAcceptedAsDecodedText { key, accepted_run }
-        }
-        "diagnose" => {
-            let key_val = op_obj.get("key").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.key is required")
-            })?;
-            let key = parse_run_key(key_val, "operation.key", &ctx)?;
-            let primary_val = op_obj.get("primary_run").ok_or_else(|| {
-                ctx.err(
-                    RpcErrorCode::InvalidRequest,
-                    "operation.primary_run is required",
-                )
-            })?;
-            let primary_run = parse_retained_run_ref(primary_val, "operation.primary_run", &ctx)?;
-            let budget_val = op_obj.get("budget").ok_or_else(|| {
-                ctx.err(RpcErrorCode::InvalidRequest, "operation.budget is required")
-            })?;
-            let budget = parse_debug_budget(budget_val, "operation.budget", &ctx)?;
-            let ek_arr = op_obj
-                .get("event_kinds")
-                .and_then(|v| v.as_array())
-                .ok_or_else(|| {
-                    ctx.err(
-                        RpcErrorCode::InvalidRequest,
-                        "operation.event_kinds must be an array",
-                    )
-                })?;
-            let mut event_kinds = Vec::new();
-            event_kinds.try_reserve_exact(ek_arr.len()).map_err(|_| {
-                ctx.err(RpcErrorCode::ResourceLimit, "event_kinds allocation failed")
-            })?;
-            for (idx, item) in ek_arr.iter().enumerate() {
-                let Some(s) = item.as_str() else {
-                    return Err(ctx.err(
-                        RpcErrorCode::InvalidRequest,
-                        format!("operation.event_kinds[{idx}] must be a string"),
-                    ));
-                };
-                if s.is_empty() {
-                    return Err(ctx.err(
-                        RpcErrorCode::InvalidRequest,
-                        format!("operation.event_kinds[{idx}] must be non-empty"),
-                    ));
-                }
-                event_kinds.push(s.to_owned());
-            }
-            RequestOp::Diagnose {
-                key,
-                primary_run,
-                budget,
-                event_kinds,
-            }
         }
         _ => {
             return Err(ctx.err(

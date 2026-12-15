@@ -6,52 +6,28 @@
   <title>Text policy debugger — Integrity</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
-<body>
-  <div class="page-shell">
-    <header class="page-header">
-      <div class="header-inner">
-        <a class="back-link" href="../">Integrity</a>
-        <h1 class="page-title">Text policy debugger</h1>
+<body class="itd-page">
+  <div class="itd-page-shell" data-debugger-root>
+    <header class="itd-page-header">
+      <div class="itd-header-inner">
+        <a class="itd-back-link" href="../">Integrity</a>
+        <h1 class="itd-page-title">Text policy debugger</h1>
       </div>
     </header>
 
-    <main class="debugger-layout" aria-label="Text policy inspection">
-      <section id="region-policy-head" class="policy-head card" aria-labelledby="policy-head-title">
-        <p class="eyebrow" id="policy-head-title">Field policy</p>
-        <div id="policy-head-body"></div>
-      </section>
+    <main class="itd-layout" aria-label="Text policy inspection">
+      <div class="itd-slot-policy-head" data-slot="policy-head"></div>
 
-      <section id="region-main" class="main-surface" aria-label="Inspected text and result">
-        <div class="text-card card">
-          <div class="text-card-header">
-            <label class="example-picker" for="sel-example">
-              <span class="example-picker-label">Example</span>
-              <select id="sel-example" class="example-select" aria-label="Choose an example"></select>
-            </label>
-            <span class="input-mode-note">Typing your own text comes next.</span>
-          </div>
-          <div id="marked-list" class="marked-list" aria-label="Marked characters in text"></div>
-          <div id="text-stage" class="text-stage">
-            <div class="text-stage-line">
-              <span id="source-text" class="source-text"></span>
-            </div>
-            <div id="marker-overlay" class="marker-overlay" aria-label="Marked character pointers"></div>
-          </div>
-          <div id="active-line-reveal" class="active-line-reveal" aria-label="Active line in logical order"></div>
-        </div>
+      <div class="itd-main-surface" aria-label="Inspected text and result">
+        <div data-slot="marked-text"></div>
+        <div data-slot="character-detail"></div>
+        <div data-slot="decision"></div>
+      </div>
 
-        <section id="character-detail" class="character-detail card" hidden aria-label="Selected character details"></section>
-
-        <section id="region-result" class="result-card card" aria-live="polite" aria-label="Policy decision"></section>
-      </section>
-
-      <section id="region-policy-rules" class="policy-rules card" aria-labelledby="policy-rules-title">
-        <p class="eyebrow" id="policy-rules-title">Affects this text</p>
-        <div id="policy-rules-body"></div>
-      </section>
+      <div class="itd-slot-policy-rules" data-slot="policy-rules"></div>
     </main>
 
-    <footer id="region-footer" class="page-footer"></footer>
+    <footer class="itd-page-footer" data-slot="footer"></footer>
   </div>
 
   <script type="module" src="./app.mjs"></script>

@@ -5,8 +5,8 @@ use std::fmt::{self, Write as _};
 
 use text_policy::{
     Affinity, Attribution, Budget, DecidingTarget, Edition, Evaluation, Exhaustion, FitBoundary,
-    Input, JcsValue, Outcome, PolicyMatcher, ProjectedSpan, RefusalClass, RefusalReason,
-    RepairImpact, RepairRecord, ReportOptions, SectionState, Span, WorkBudget, sha256_hex,
+    Input, JcsValue, Outcome, PolicyMatcher, RefusalClass, RefusalReason, RepairImpact,
+    RepairRecord, ReportOptions, SectionState, sha256_hex,
 };
 
 use crate::anatomy_bridge::{
@@ -18,10 +18,9 @@ use crate::codec::{
     BufferResidency, ByteEncoding, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
     PageKind, ParsedAnalysisKey, ParsedBufferRef, ParsedCoreBudget, ParsedDebugBudget,
     ParsedInterpretation, ParsedPageRef, ParsedRequest, ParsedRunKey, ParsedSpan, ParsedSpecimen,
-    ProjectDirection, RequestError, RequestOp, RetainedRunRef, RpcErrorCode, SpecimenKind,
-    SpecimenOrigin, SpecimenRef, SpecimenSerialization, finalize_serialized_page_json,
-    parse_request_envelope, serialize_error_response, write_buffer_ref, write_schema, write_span,
-    write_specimen_json, write_str,
+    RequestError, RequestOp, RetainedRunRef, RpcErrorCode, SpecimenKind, SpecimenRef,
+    finalize_serialized_page_json, parse_request_envelope, serialize_error_response,
+    write_buffer_ref, write_schema, write_span, write_specimen_json, write_str,
 };
 use crate::policy_bridge::{
     CompiledPolicy, PolicyCompileOutcome, compile_policy_document, write_compile_result_json,
@@ -206,13 +205,6 @@ impl DemoEngine {
                 lenses,
                 budget,
             } => self.op_inspect_range(req, key, range, query, lenses, budget),
-            RequestOp::Project {
-                run,
-                range,
-                target,
-                direction,
-                budget,
-            } => self.op_project(req, run, range, target, *direction, budget),
             RequestOp::ReadValue {
                 run,
                 value,
@@ -226,15 +218,6 @@ impl DemoEngine {
                 budget,
             } => self.op_page(req, run, reference, budget),
             RequestOp::ReleaseRun { run } => self.op_release_run(req, run),
-            RequestOp::ReenterAcceptedAsDecodedText { key, accepted_run } => {
-                self.op_reenter_accepted(req, key, accepted_run)
-            }
-            RequestOp::Diagnose {
-                key,
-                primary_run,
-                budget,
-                event_kinds,
-            } => self.op_diagnose(req, key, primary_run, budget, event_kinds),
         }
     }
 
@@ -714,230 +697,7 @@ impl DemoEngine {
             budget,
             &report_options,
             report_flags,
-            None,
         )
-    }
-
-    fn op_reenter_accepted(
-        &mut self,
-        req: &ParsedRequest,
-        key: &ParsedRunKey,
-        accepted_run: &RetainedRunRef,
-    ) -> Result<EngineReply, RequestError> {
-        if key.analysis.worker_epoch != req.worker_epoch
-            || accepted_run.worker_epoch != req.worker_epoch
-        {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "worker_epoch mismatch on reenter-accepted-as-decoded-text",
-            ));
-        }
-        if !matches!(
-            key.analysis.interpretation,
-            ParsedInterpretation::DecodedText
-        ) {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidRequest,
-                "reenter-accepted-as-decoded-text requires decoded-text interpretation",
-            ));
-        }
-        let accepted_bytes = match self.runs.get(&accepted_run.run) {
-            Some((_, RetainedRun::Evaluate(ev))) => {
-                if ev.worker_epoch != req.worker_epoch {
-                    return Err(RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::StaleEpoch,
-                        "accepted_run belongs to another worker_epoch",
-                    ));
-                }
-                match ev.eval.accepted() {
-                    Some(acc) => acc.as_str().as_bytes().to_vec(),
-                    None => {
-                        return Err(RequestError::new(
-                            &req.request_id,
-                            &req.worker_epoch,
-                            req.op_name,
-                            RpcErrorCode::InvalidValue,
-                            "accepted_run did not pass; cannot reenter refused or incomplete run",
-                        ));
-                    }
-                }
-            }
-            Some((_, RetainedRun::Anatomy(_))) => {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::InvalidValue,
-                    "accepted_run is not an evaluation run",
-                ));
-            }
-            None => {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::ReleasedRun,
-                    format!("run {} is not retained", accepted_run.run),
-                ));
-            }
-        };
-
-        let digest = sha256_hex(&accepted_bytes);
-        let len = accepted_bytes.len();
-        let target_key = (
-            key.analysis.specimen.id.clone(),
-            key.analysis.specimen.revision.clone(),
-        );
-        let specimen = if let Some(existing) = self.specimens.get(&target_key) {
-            if matches!(existing.payload, SpecimenPayload::Bytes(_))
-                && existing.content_digest == digest
-                && existing.payload.len() == len
-            {
-                existing.clone()
-            } else {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::InvalidRequest,
-                    format!(
-                        "specimen {}@{} already registered with different kind, length, or content_digest (specimen-conflict)",
-                        target_key.0, target_key.1
-                    ),
-                ));
-            }
-        } else {
-            self.enforce_specimen_cache_bounds(len);
-            let seq = self.alloc_seq();
-            let s = RetainedSpecimen {
-                id: target_key.0.clone(),
-                revision: target_key.1.clone(),
-                payload: SpecimenPayload::Bytes(accepted_bytes),
-                content_digest: digest.clone(),
-                seq,
-            };
-            self.specimens.insert(target_key, s.clone());
-            s
-        };
-
-        let compiled = self.resolve_policy_for_run(req, &key.policy)?;
-        let (report_options, report_flags) = parse_report_options_with_flags(&key.report_options)
-            .map_err(|msg| {
-            RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidRequest,
-                msg,
-            )
-        })?;
-        let budget = budget_from_core(&key.core_budget);
-        let reenter_buf = ParsedBufferRef {
-            id: format!("buf-{}-reenter", key.analysis.run),
-            byte_length: len,
-            sha256: Some(digest),
-            residency: BufferResidency::WorkerHandle {
-                worker_epoch: req.worker_epoch.clone(),
-            },
-        };
-        self.execute_evaluation(
-            req,
-            key,
-            &specimen,
-            &compiled,
-            budget,
-            &report_options,
-            report_flags,
-            Some(&reenter_buf),
-        )
-    }
-
-    fn op_diagnose(
-        &mut self,
-        req: &ParsedRequest,
-        key: &ParsedRunKey,
-        primary_ref: &RetainedRunRef,
-        budget: &ParsedDebugBudget,
-        event_kinds: &[String],
-    ) -> Result<EngineReply, RequestError> {
-        if key.analysis.worker_epoch != req.worker_epoch
-            || primary_ref.worker_epoch != req.worker_epoch
-        {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "diagnose worker_epoch does not match request worker_epoch",
-            ));
-        }
-
-        let primary_ev = match self.runs.get(&primary_ref.run) {
-            Some((_, RetainedRun::Evaluate(ev))) => {
-                if ev.worker_epoch != req.worker_epoch {
-                    return Err(RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::StaleEpoch,
-                        "primary_run belongs to another worker_epoch",
-                    ));
-                }
-                ev.as_ref().clone()
-            }
-            Some((_, RetainedRun::Anatomy(_))) => {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::InvalidValue,
-                    "primary_run is not an evaluation run",
-                ));
-            }
-            None => {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::ReleasedRun,
-                    format!("primary_run {} is not retained", primary_ref.run),
-                ));
-            }
-        };
-
-        // Keep primary_run fresh in LRU so inserting the diagnostic run never evicts it.
-        let fresh_seq = self.alloc_seq();
-        if let Some((seq, _)) = self.runs.get_mut(&primary_ref.run) {
-            *seq = fresh_seq;
-        }
-
-        let compiled = self.resolve_policy_for_run(req, &key.policy)?;
-        let seq_hint = self.alloc_seq();
-        let (reply, diag_retained) = crate::diagnose_bridge::run_diagnose_operation(
-            &self.provider,
-            req,
-            key,
-            primary_ref,
-            &primary_ev,
-            &compiled,
-            budget,
-            event_kinds,
-            seq_hint,
-        )?;
-        self.insert_run(
-            diag_retained.run_id.clone(),
-            RetainedRun::Evaluate(Box::new(diag_retained)),
-        );
-        Ok(reply)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -950,7 +710,6 @@ impl DemoEngine {
         budget: Budget,
         report_options: &ReportOptions,
         report_flags: ReportFlags,
-        reenter_specimen_buf: Option<&ParsedBufferRef>,
     ) -> Result<EngineReply, RequestError> {
         let temp_utf8: String;
         let (input, orig_unit, orig_encoding): (Input<'_>, &'static str, Option<&'static str>) =
@@ -1086,21 +845,6 @@ impl DemoEngine {
             out.write_str(frame_buf.as_str())?;
             out.write_str(",\"op\":")?;
             write_str(&mut out, req.op_name)?;
-            if let Some(buf) = reenter_specimen_buf {
-                out.write_str(",\"specimen\":")?;
-                write_specimen_json(
-                    &mut out,
-                    &specimen.id,
-                    &specimen.revision,
-                    SpecimenKind::Bytes,
-                    buf.byte_length,
-                    Some(&specimen.content_digest),
-                    SpecimenOrigin::Conversion,
-                    None,
-                    buf,
-                    SpecimenSerialization::Bytes,
-                )?;
-            }
             out.write_str("}}")
         })();
         env_res
@@ -1421,9 +1165,9 @@ impl DemoEngine {
             // Metadata: structured report details (counts, findings, observations, limits)
             out.write_str(",\"metadata\":{\"report\":")?;
             write_report_metadata_json(ev, eval, out)?;
-            out.write_str(",\"stage_work_breakdown\":\"use diagnose for stage trace\"}")?;
+            out.write_str("}")?;
 
-            out.write_str(",\"normalization\":{\"reason\":\"use diagnose for normalization lens\",\"status\":\"not-requested\"}")?;
+            out.write_str(",\"normalization\":{\"reason\":\"not-requested\",\"status\":\"not-requested\"}")?;
             out.write_str(",\"providers\":[")?;
             write_provider_identity(&self.provider, out)?;
             out.write_str("],\"relations\":[],\"schema\":")?;
@@ -1464,7 +1208,7 @@ impl DemoEngine {
                 )?;
             }
 
-            out.write_str("],\"specimens\":[],\"stages\":{\"reason\":\"use diagnose for stage trace\",\"status\":\"not-requested\"}")?;
+            out.write_str("],\"specimens\":[],\"stages\":{\"reason\":\"not-requested\",\"status\":\"not-requested\"}")?;
 
             // Values
             out.write_str(",\"values\":[{\"available_ranges\":[")?;
@@ -1709,209 +1453,6 @@ impl DemoEngine {
                 req.op_name,
                 RpcErrorCode::ResourceLimit,
                 "allocation failed serializing inspect-range frame",
-            )
-        })
-    }
-
-    fn op_project(
-        &mut self,
-        req: &ParsedRequest,
-        run_ref: &RetainedRunRef,
-        range: &ParsedSpan,
-        target: &str,
-        direction: ProjectDirection,
-        budget: &ParsedDebugBudget,
-    ) -> Result<EngineReply, RequestError> {
-        if run_ref.worker_epoch != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "run worker_epoch does not match request worker_epoch",
-            ));
-        }
-
-        let next_seq = self.alloc_seq();
-        if let Some((seq, entry)) = self.runs.get_mut(&run_ref.run) {
-            if entry.worker_epoch() != req.worker_epoch {
-                return Err(RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::StaleEpoch,
-                    "retained run belongs to a different worker_epoch",
-                ));
-            }
-            *seq = next_seq;
-        }
-        let Some((_, entry)) = self.runs.get(&run_ref.run) else {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::ReleasedRun,
-                format!("run {} is not retained or was released", run_ref.run),
-            ));
-        };
-
-        let RetainedRun::Evaluate(ev) = entry else {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidValue,
-                "project requires an evaluation run",
-            ));
-        };
-
-        let ev_proj_id = "ev-project-1";
-        let orig_len = u64::try_from(ev.orig_payload.len()).unwrap_or(u64::MAX);
-        let mut out = FallibleString::new();
-
-        let res = (|| -> fmt::Result {
-            // Write envelope with interned evidence record for projection
-            out.write_str("{\"buffers\":[],\"evidence_records\":[{\"assumptions\":[],\"basis\":\"engine-result\",\"claim_support\":\"established\",\"domain\":[")?;
-            write_span(&mut out, &ev.orig_val_id, &ev.orig_space_id, 0, orig_len)?;
-            out.write_str("],\"domain_scan\":\"complete\",\"id\":")?;
-            write_str(&mut out, ev_proj_id)?;
-            out.write_str(",\"provider\":")?;
-            write_str(&mut out, &self.provider.id)?;
-            out.write_str(",\"references\":[\"core@1\",\"edit-map\"]}],\"operation\":{\"op\":\"project\",\"range\":")?;
-            write_span(&mut out, &range.value, &range.space, range.start, range.end)?;
-            out.write_str(",\"result\":")?;
-
-            match direction {
-                ProjectDirection::Forward => {
-                    out.write_str("{\"direction\":\"forward\",\"projection\":")?;
-                    if target != ev.accepted_val_id {
-                        out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Projection scope is accepted-only; target lacks an explicit diagnostic relation map\"}")?;
-                    } else if range.value != ev.orig_val_id || range.space != ev.orig_space_id {
-                        out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Forward projection requires an original-space span\"}")?;
-                    } else if let Some(acc) = ev.eval.accepted() {
-                        if let Some(edit_map) = acc.edit_map() {
-                            if let Some(orig_span) =
-                                Span::new(edit_map.original_source().id(), range.start, range.end)
-                            {
-                                let mut meter = WorkBudget::new(budget.work);
-                                match edit_map.project_span(orig_span, &mut meter) {
-                                    Ok(ProjectedSpan::Exact(s)) => {
-                                        out.write_str("{\"evidence\":")?;
-                                        write_str(&mut out, ev_proj_id)?;
-                                        out.write_str(",\"kind\":\"exact\",\"target\":")?;
-                                        write_span(
-                                            &mut out,
-                                            &ev.accepted_val_id,
-                                            &ev.accepted_space_id,
-                                            s.start(),
-                                            s.end(),
-                                        )?;
-                                        out.write_char('}')?;
-                                    }
-                                    Ok(ProjectedSpan::Ambiguous { covering }) => {
-                                        out.write_str("{\"covering\":")?;
-                                        write_span(
-                                            &mut out,
-                                            &ev.accepted_val_id,
-                                            &ev.accepted_space_id,
-                                            covering.start(),
-                                            covering.end(),
-                                        )?;
-                                        out.write_str(",\"evidence\":")?;
-                                        write_str(&mut out, ev_proj_id)?;
-                                        out.write_str(",\"kind\":\"ambiguous\"}")?;
-                                    }
-                                    Ok(ProjectedSpan::Deleted(anchor)) => {
-                                        out.write_str("{\"anchor\":")?;
-                                        crate::codec::write_anchor(
-                                            &mut out,
-                                            &ev.accepted_val_id,
-                                            &ev.accepted_space_id,
-                                            anchor.offset(),
-                                            affinity_str(anchor.affinity()),
-                                        )?;
-                                        out.write_str(",\"evidence\":")?;
-                                        write_str(&mut out, ev_proj_id)?;
-                                        out.write_str(",\"kind\":\"deleted\"}")?;
-                                    }
-                                    Ok(ProjectedSpan::Unavailable) | Err(_) | Ok(_) => {
-                                        out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Projection budget exhausted or span out of bounds\"}")?;
-                                    }
-                                }
-                            } else {
-                                out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Invalid projection span\"}")?;
-                            }
-                        } else {
-                            out.write_str("{\"kind\":\"unavailable\",\"reason\":\"edit_map was not enabled in ReportOptions for this run\"}")?;
-                        }
-                    } else {
-                        out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Evaluation did not pass; no accepted output exists\"}")?;
-                    }
-                    out.write_char('}')?;
-                }
-                ProjectDirection::Backward => {
-                    out.write_str("{\"attribution\":")?;
-                    if range.value != ev.accepted_val_id || range.space != ev.accepted_space_id {
-                        out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Backward projection requires an accepted-output span\"}")?;
-                    } else if target != ev.orig_val_id {
-                        out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Backward projection targets the original value\"}")?;
-                    } else if let Some(acc) = ev.eval.accepted() {
-                        if let Some(edit_map) = acc.edit_map() {
-                            let min_work = 1u64.saturating_add(
-                                u64::try_from(edit_map.passes().len()).unwrap_or(u64::MAX),
-                            );
-                            if budget.work < min_work {
-                                out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Projection work budget exhausted\"}")?;
-                            } else if range.end
-                                > u64::try_from(acc.as_str().len()).unwrap_or(u64::MAX)
-                            {
-                                out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Output span out of bounds\"}")?;
-                            } else {
-                                let attr = edit_map.attribute_output_range(range.start, range.end);
-                                write_backward_attribution_json(
-                                    &attr,
-                                    &ev.orig_val_id,
-                                    &ev.orig_space_id,
-                                    ev_proj_id,
-                                    &mut out,
-                                )?;
-                            }
-                        } else {
-                            out.write_str("{\"kind\":\"unavailable\",\"reason\":\"edit_map was not enabled in ReportOptions for this run\"}")?;
-                        }
-                    } else {
-                        out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Evaluation did not pass; no accepted output exists\"}")?;
-                    }
-                    out.write_str(",\"direction\":\"backward\"}")?;
-                }
-            }
-
-            out.write_str(",\"run\":{\"run\":")?;
-            write_str(&mut out, &run_ref.run)?;
-            out.write_str(",\"worker_epoch\":")?;
-            write_str(&mut out, &run_ref.worker_epoch)?;
-            out.write_str("},\"target\":")?;
-            write_str(&mut out, target)?;
-            out.write_str("},\"request\":")?;
-            write_str(&mut out, &req.request_id)?;
-            out.write_str(",\"schema\":")?;
-            write_schema(&mut out)?;
-            out.write_str(",\"status\":\"ok\",\"worker_epoch\":")?;
-            write_str(&mut out, &req.worker_epoch)?;
-            out.write_char('}')
-        })();
-
-        res.map(|()| EngineReply {
-            json: out.into_string(),
-            buffers: Vec::new(),
-        })
-        .map_err(|_| {
-            RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::ResourceLimit,
-                "allocation failed serializing project response",
             )
         })
     }
