@@ -722,16 +722,17 @@ export function presentRefusalExplanation({
 }) {
   if (refusalClass === "invalid-encoding" || refusalTargetKind === "invalid-encoding") {
     const offset = typeof nativeStart === "number" ? nativeStart : 0;
+    const offsetLabel = offset.toLocaleString("en-US");
     if (sourceMap.kind === "utf16-units") {
       return {
-        headline: `Unpaired UTF-16 surrogate at UTF-16 unit ${offset}.`,
+        headline: `Unpaired UTF-16 surrogate at UTF-16 unit ${offsetLabel}.`,
         orderNote: null,
         namesDecidingRule: true,
       };
     }
     const encLabel = sourceMap.encoding === "utf-8" ? "UTF-8" : sourceMap.encoding.toUpperCase();
     return {
-      headline: `Invalid ${encLabel} byte sequence at byte offset ${offset}.`,
+      headline: `Invalid ${encLabel} byte sequence at byte offset ${offsetLabel}.`,
       orderNote: null,
       namesDecidingRule: true,
     };
@@ -945,16 +946,12 @@ export function presentRefusalExplanation({
   };
 }
 
-export function buildBeforeSegments(sourceMap, repairs) {
-  const segments = [];
-  const sorted = [...repairs]
-    .filter((r) => typeof r.nativeStart === "number" && typeof r.nativeEnd === "number")
-    .sort((a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd);
-
-  let cursor = 0;
-  for (const rep of sorted) {
-    const start = Math.max(cursor, Math.min(rep.nativeStart, sourceMap.nativeLength));
-    const end = Math.max(start, Math.min(rep.nativeEnd, sourceMap.nativeLength));
+function appendSegmentsForRange(segments, sourceMap, repairs, rangeStart, rangeEnd) {
+  let cursor = rangeStart;
+  for (const rep of repairs) {
+    if (rep.nativeEnd <= rangeStart || rep.nativeStart >= rangeEnd) continue;
+    const start = Math.max(cursor, Math.max(rangeStart, rep.nativeStart));
+    const end = Math.max(start, Math.min(rangeEnd, rep.nativeEnd));
     if (start > cursor) {
       segments.push({
         kind: "text",
@@ -992,22 +989,107 @@ export function buildBeforeSegments(sourceMap, repairs) {
     }
     cursor = end;
   }
-  if (cursor < sourceMap.nativeLength) {
+  if (cursor < rangeEnd) {
     segments.push({
       kind: "text",
-      text: sourceMap.decodeNativeSlice(cursor, sourceMap.nativeLength).replace(/\r\n|\r|\n/g, "\n"),
+      text: sourceMap.decodeNativeSlice(cursor, rangeEnd).replace(/\r\n|\r|\n/g, "\n"),
     });
   }
+}
+
+export function buildBeforeSegments(sourceMap, repairs) {
+  const segments = [];
+  const sorted = [...repairs]
+    .filter((r) => typeof r.nativeStart === "number" && typeof r.nativeEnd === "number")
+    .sort((a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd);
+  appendSegmentsForRange(segments, sourceMap, sorted, 0, sourceMap.nativeLength);
   return segments;
+}
+
+export function buildChangedLineDiffPreview(sourceMap, repairs, acceptedText) {
+  const lines = sourceMap.lines ?? [];
+  const sorted = [...repairs]
+    .filter((r) => typeof r.nativeStart === "number" && typeof r.nativeEnd === "number")
+    .sort((a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd);
+  if (lines.length <= 4 || sorted.length === 0 || typeof acceptedText !== "string") {
+    return {
+      beforeSegments: buildBeforeSegments(sourceMap, sorted),
+      afterPreview: acceptedText,
+    };
+  }
+
+  const changedSet = new Set();
+  for (const rep of sorted) {
+    for (let i = 0; i < lines.length; i += 1) {
+      const ln = lines[i];
+      if (rep.nativeStart <= ln.lineBreakEnd && rep.nativeEnd >= ln.nativeStart) {
+        changedSet.add(i);
+      }
+    }
+  }
+  const changedIndices = [...changedSet].sort((a, b) => a - b);
+  if (changedIndices.length === 0 || changedIndices.length >= lines.length) {
+    return {
+      beforeSegments: buildBeforeSegments(sourceMap, sorted),
+      afterPreview: acceptedText,
+    };
+  }
+
+  const acceptedLines = acceptedText.split("\n");
+  if (acceptedLines.length !== lines.length) {
+    return {
+      beforeSegments: buildBeforeSegments(sourceMap, sorted),
+      afterPreview: acceptedText,
+    };
+  }
+
+  const shownIndices = changedIndices.slice(0, 12);
+  const beforeSegments = [];
+  const afterLines = [];
+  for (let k = 0; k < shownIndices.length; k += 1) {
+    const idx = shownIndices[k];
+    const ln = lines[idx];
+    const prefix = `${k > 0 ? "\n" : ""}Line ${ln.lineNumber}: `;
+    beforeSegments.push({ kind: "text", text: prefix });
+    appendSegmentsForRange(beforeSegments, sourceMap, sorted, ln.nativeStart, ln.nativeEnd);
+    afterLines.push(`Line ${ln.lineNumber}: ${acceptedLines[idx]}`);
+  }
+  const unchangedCount = lines.length - changedIndices.length;
+  const hiddenChanged = changedIndices.length - shownIndices.length;
+  const noteParts = [];
+  if (hiddenChanged > 0) {
+    noteParts.push(`${hiddenChanged} more changed ${hiddenChanged === 1 ? "line" : "lines"}`);
+  }
+  if (unchangedCount > 0) {
+    noteParts.push(`${unchangedCount.toLocaleString("en-US")} unchanged ${unchangedCount === 1 ? "line" : "lines"}`);
+  }
+  if (noteParts.length > 0) {
+    const noteText = `\n… (${noteParts.join(", ")})`;
+    beforeSegments.push({ kind: "text", text: noteText });
+    afterLines.push(`… (${noteParts.join(", ")})`);
+  }
+  return {
+    beforeSegments,
+    afterPreview: afterLines.join("\n"),
+  };
 }
 
 /**
  * Builds ordered inline text & clickable token segments for one line in true
  * logical order so directional controls never reorder neighboring characters.
  */
-function boundRevealText(text, maxChars = 256) {
-  if (!text || text.length <= maxChars) return text;
-  return `${text.slice(0, maxChars)}…`;
+function boundRevealRun(text, side, maxChars = 36) {
+  if (!text) return text;
+  const chars = [...text];
+  if (chars.length <= maxChars) return text;
+  if (side === "tail") {
+    return `…${chars.slice(-maxChars).join("")}`;
+  }
+  if (side === "head") {
+    return `${chars.slice(0, maxChars).join("")}…`;
+  }
+  const half = Math.max(12, Math.floor(maxChars / 2));
+  return `${chars.slice(0, half).join("")}…${chars.slice(-half).join("")}`;
 }
 
 export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
@@ -1018,14 +1100,14 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
 
   const lineSliceEnd = line.lineBreakEnd;
   let cursor = line.nativeStart;
-  for (const m of sorted) {
+  for (let i = 0; i < sorted.length; i += 1) {
+    const m = sorted[i];
     if (segments.length >= 64) break;
     if (m.nativeStart > cursor) {
+      const raw = sourceMap.decodeNativeSlice(cursor, Math.min(m.nativeStart, line.nativeEnd));
       segments.push({
         kind: "text",
-        text: boundRevealText(
-          sourceMap.decodeNativeSlice(cursor, Math.min(m.nativeStart, line.nativeEnd)),
-        ),
+        text: boundRevealRun(raw, i === 0 ? "tail" : "middle", i === 0 ? 36 : 48),
       });
     }
     segments.push({
@@ -1039,9 +1121,10 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
     cursor = Math.max(cursor, Math.min(m.nativeEnd, lineSliceEnd));
   }
   if (cursor < line.nativeEnd && segments.length < 64) {
+    const raw = sourceMap.decodeNativeSlice(cursor, line.nativeEnd);
     segments.push({
       kind: "text",
-      text: boundRevealText(sourceMap.decodeNativeSlice(cursor, line.nativeEnd)),
+      text: boundRevealRun(raw, "head", sorted.length === 0 ? 64 : 36),
     });
   }
   return Object.freeze(segments);

@@ -14,14 +14,6 @@ export const DISPLAY_WINDOW_MAX_UNITS = 16384;
 export const FOLD_CLUSTER_MIN_MARKS = 32;
 export const FOLD_JAMO_MIN_RUN = 64;
 export const MAX_DISPLAY_SEGMENTS = 1024;
-export const MAX_SPECIAL_SCALARS = 1024;
-const TRACKED_SPECIAL_SCALARS = new Set([
-  0x0000, 0x0003, 0x0009, 0x000d, 0x001b,
-  0x00a0, 0x00ad, 0x200b, 0x200c, 0x200d,
-  0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
-  0x2060, 0x2066, 0x2067, 0x2068, 0x2069,
-  0xfeff,
-]);
 
 const COMBINING_MARK_CP_RE = /^\p{M}$/u;
 
@@ -46,8 +38,6 @@ function probeStreamAndWindow(nLen, targetStart, maxUnits, stepAt) {
   let characterCount = 0;
   let hasMalformation = false;
   let hasFoldedClusters = false;
-  const specialScalars = [];
-  let specialScalarsTruncated = false;
   let markRun = 0;
   let jamoRun = 0;
 
@@ -71,14 +61,6 @@ function probeStreamAndWindow(nLen, targetStart, maxUnits, stepAt) {
     const step = stepAt(pos, nLen);
     if (!step) break;
     characterCount += 1;
-
-    if (step.valid && TRACKED_SPECIAL_SCALARS.has(step.cp)) {
-      if (specialScalars.length < MAX_SPECIAL_SCALARS) {
-        specialScalars.push(Object.freeze({ scalar: step.cp, start: pos, end: step.nextPos }));
-      } else {
-        specialScalarsTruncated = true;
-      }
-    }
 
     if (!step.valid) {
       hasMalformation = true;
@@ -135,8 +117,6 @@ function probeStreamAndWindow(nLen, targetStart, maxUnits, stepAt) {
       winStart: 0,
       winEnd: nLen,
       baseLineOffset: 0,
-      specialScalars: Object.freeze(specialScalars),
-      specialScalarsTruncated,
     };
   }
 
@@ -172,8 +152,6 @@ function probeStreamAndWindow(nLen, targetStart, maxUnits, stepAt) {
     winStart: bestWinStart,
     winEnd,
     baseLineOffset: exactBaseLineOffset,
-    specialScalars: Object.freeze(specialScalars),
-    specialScalarsTruncated,
   };
 }
 
@@ -326,8 +304,6 @@ function runBoundedWindowScan({
   needsReadOnlyStage,
   hasMalformation: initialHasMalformation = false,
   hasFoldedClusters: initialHasFoldedClusters = false,
-  specialScalars,
-  specialScalarsTruncated,
   stepAt,
 }) {
   const nativeToDisplay = new Int32Array(nativeLength + 1);
@@ -633,8 +609,6 @@ function runBoundedWindowScan({
     windowEnd: actualWindowEnd,
     totalLineCount,
     characterCount,
-    specialScalars,
-    specialScalarsTruncated,
   });
 }
 
@@ -702,8 +676,6 @@ function scanUtf8Bytes(bytes, options = {}) {
     needsReadOnlyStage: probe.needsReadOnlyStage,
     hasMalformation: probe.hasMalformation,
     hasFoldedClusters: probe.hasFoldedClusters,
-    specialScalars: probe.specialScalars,
-    specialScalarsTruncated: probe.specialScalarsTruncated,
     stepAt,
   });
 }
@@ -823,8 +795,6 @@ function scanUtf16Sequence({
     needsReadOnlyStage: probe.needsReadOnlyStage,
     hasMalformation: probe.hasMalformation,
     hasFoldedClusters: probe.hasFoldedClusters,
-    specialScalars: probe.specialScalars,
-    specialScalarsTruncated: probe.specialScalarsTruncated,
     stepAt,
   });
 }
@@ -848,8 +818,6 @@ function buildResultObject({
   windowEnd = nativeLength,
   totalLineCount = lineInfos.length,
   characterCount = 0,
-  specialScalars = Object.freeze([]),
-  specialScalarsTruncated = false,
 }) {
   const dispLen = displayText.length;
   const displayToNative = new Int32Array(dispLen + 1);
@@ -979,8 +947,6 @@ function buildResultObject({
     hasFoldedClusters,
     hasCrLineEndings,
     foldedClusters: Object.freeze(foldedClusters),
-    specialScalars,
-    specialScalarsTruncated,
     displaySegments: Object.freeze(displaySegments.map((seg) => Object.freeze(seg))),
     lines: Object.freeze(lineInfos),
     nativeToDisplayOffset(nativeOffset) {
@@ -1033,8 +999,6 @@ export function buildSourceMap(specimen, options = {}) {
       windowEnd: 0,
       totalLineCount: 1,
       characterCount: 0,
-      specialScalars: Object.freeze([]),
-      specialScalarsTruncated: false,
     });
   }
 

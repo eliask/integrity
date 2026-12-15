@@ -604,6 +604,7 @@ pub struct ReportOptions {
     counts: bool,
     findings: usize,
     observations: usize,
+    exclude_plain_ascii_whitespace: bool,
     refused_candidate: bool,
     edit_map: bool,
 }
@@ -622,6 +623,7 @@ impl ReportOptions {
             counts: true,
             findings: 64,
             observations: 0,
+            exclude_plain_ascii_whitespace: false,
             refused_candidate: false,
             edit_map: false,
         }
@@ -642,6 +644,16 @@ impl ReportOptions {
     /// Maximum number of neutral [`TextObservation`] entries to retain (`0` omits observations).
     pub const fn observations(mut self, cap: usize) -> Self {
         self.observations = cap;
+        self
+    }
+
+    /// Exclude ordinary ASCII space (`U+0020`) and line feed (`U+000A`) from [`TextObservation`] reports.
+    ///
+    /// When enabled (`false` by default), all other Unicode classes defined by [`Classes`]—including
+    /// non-ASCII spaces, invisible format controls, bidi controls, joiners, unassigned code points,
+    /// and non-LF controls—remain emitted from the pinned edition tables.
+    pub const fn exclude_plain_ascii_whitespace(mut self, exclude: bool) -> Self {
+        self.exclude_plain_ascii_whitespace = exclude;
         self
     }
 
@@ -966,6 +978,7 @@ pub fn inspect_input<'a>(
                 &text,
                 &edit_map,
                 options.observations,
+                options.exclude_plain_ascii_whitespace,
                 &mut opt_acct,
             )
         } else {
@@ -1121,6 +1134,7 @@ pub(crate) fn inspect_in_execution(
                 &text,
                 &edit_map,
                 options.observations,
+                options.exclude_plain_ascii_whitespace,
                 &mut opt_acct,
             );
             let opt_rem = opt_acct.work.remaining();
@@ -4005,7 +4019,14 @@ fn finish_pass_evaluation_observed<'a, O: EvaluationObserver>(
     };
 
     let (observations, observations_state, omitted_observations) = if options.observations > 0 {
-        collect_observations(edition, decoded, edit_map, options.observations, opt_acct)
+        collect_observations(
+            edition,
+            decoded,
+            edit_map,
+            options.observations,
+            options.exclude_plain_ascii_whitespace,
+            opt_acct,
+        )
     } else {
         (Vec::new(), SectionState::Omitted, 0)
     };
@@ -4389,6 +4410,7 @@ fn finish_refusal_evaluation_observed<'a, O: EvaluationObserver>(
             decoded,
             &provenance.edit_map,
             options.observations,
+            options.exclude_plain_ascii_whitespace,
             opt_acct,
         )
     } else {
@@ -5299,6 +5321,7 @@ fn collect_observations(
     decoded: &str,
     edit_map: &EditMap,
     cap: usize,
+    exclude_plain_ascii_whitespace: bool,
     acct: &mut Accounting<'_>,
 ) -> (Vec<TextObservation>, SectionState, usize) {
     let mut observations = Vec::new();
@@ -5312,6 +5335,9 @@ fn collect_observations(
             Ok(None) => break,
             Err(ex) => return (observations, SectionState::Incomplete(ex), omitted),
         };
+        if exclude_plain_ascii_whitespace && matches!(scalar, ' ' | '\n') {
+            continue;
+        }
         let classes = Classes::for_edition(edition, scalar);
         if classes.is_empty() {
             continue;

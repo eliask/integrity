@@ -532,6 +532,13 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       "() => document.querySelector('textarea[data-role=\"text-input\"]').value.endsWith('Edited.') && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with 1 repair')",
       "Live typing and re-evaluation settle inside 50 KB editable textarea",
     );
+    const prose50Check = await cdp.evaluate(`({
+      decText: document.querySelector('[data-part="decision"]').textContent,
+      storedText: document.querySelector('[data-role="stored-text"]')?.textContent ?? '',
+    })`);
+    assert.doesNotMatch(prose50Check.decText, /Documentat/, "Repair summary must not bleed onto next line");
+    assert.match(prose50Check.storedText, /^Line 1: Opening line with a zero-widthspace for inspection\./);
+    assert.match(prose50Check.storedText, /862 unchanged lines/);
     await checkInvariants("Editable 50 KB prose 1280x800");
     await capture("increment-e-50kb-editable-1280x800");
     await setViewport(1900, 1850);
@@ -546,6 +553,9 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     const urlBench = await measureEditablePaste(url3k, "3k-unbroken-url", 0);
     assert.equal(urlBench.scopeHidden, true);
     assert.match(urlBench.decisionText, /Accepted with 1 repair/);
+    const urlReveal = await cdp.evaluate("document.querySelector('[data-role=\"active-line-reveal\"]').textContent");
+    assert.ok(urlReveal.length < 120, `Expected compact Logical order around active marker, got len=${urlReveal.length}: ${urlReveal}`);
+    assert.match(urlReveal, /\?x=1 and note/);
     await checkInvariants("Editable 3,000-char URL 1280x800");
     await capture("increment-e-3k-url-editable-1280x800");
     await setViewport(1900, 1850);
@@ -581,6 +591,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     );
     const largeInit = await cdp.evaluate(`({
       scope: document.querySelector('[data-role="scope-bar"]').textContent,
+      badge: document.querySelector('[data-role="source-badge"]').textContent,
+      decText: document.querySelector('[data-part="decision"]').textContent,
       jumpLabel: document.querySelector('[data-role="jump-refusal"]')?.textContent ?? '',
       hasWindowButtons: Boolean(
         document.querySelector('[data-role="window-prev"], [data-role="window-next"]'),
@@ -588,6 +600,9 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       firstLineText: document.querySelector('[data-role="malformed-text"]')?.textContent?.slice(0, 40) ?? '',
     })`);
     assert.equal(largeInit.hasWindowButtons, false);
+    assert.match(largeInit.badge, /isn't valid UTF-8, so it can't be edited here/);
+    assert.doesNotMatch(largeInit.badge, /read-only malformed view/);
+    assert.match(largeInit.decText, /byte offset 80,007\./);
     assert.match(largeInit.scope, /^Showing lines 1–/);
     assert.match(largeInit.scope, /Checked up to the first invalid sequence/);
     assert.equal(largeInit.jumpLabel, "Jump to refusal");
@@ -606,6 +621,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     })`);
     assert.doesNotMatch(largeJumped.scope, /^Showing lines 1–/);
     assert.match(largeJumped.detailText, /Invalid UTF-8 byte sequence/);
+    assert.match(largeJumped.detailText, /byte offset 80,007/);
     assert.match(largeJumped.firstLineText, /^Clean line \d{4} /, `Jumped window must align to line start, got: ${largeJumped.firstLineText}`);
     await checkInvariants("Large windowed malformed file jumped 1280x800");
     await capture("increment-e-windowed-1280x800");
@@ -833,20 +849,19 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     );
     const incCheck = await cdp.evaluate(`({
       decText: document.querySelector('[data-part="decision"]').textContent,
+      markedHidden: document.querySelector('[data-role="marked-list"]')?.hidden ?? true,
       markedText: document.querySelector('[data-role="marked-list"]').textContent,
       rulesEmptyText: document.querySelector('[data-part="policy-rules"]').textContent,
+      scopeHidden: document.querySelector('[data-role="scope-bar"]')?.hidden ?? true,
       scopeText: document.querySelector('[data-role="scope-bar"]')?.textContent ?? '',
     })`);
     assert.match(incCheck.decText, /Could not finish/);
     assert.match(incCheck.decText, /than the page's checking limit allows/i);
     assert.doesNotMatch(incCheck.markedText, /No marked characters/i);
     assert.doesNotMatch(incCheck.markedText, /UTF-16 units/);
-    assert.match(incCheck.markedText, /Could not finish scanning all characters/);
+    assert.equal(incCheck.markedHidden, true, "Incomplete state must hide redundant marked-list strip");
+    assert.equal(incCheck.scopeHidden, true, "Incomplete unwindowed state must hide redundant scope bar");
     assert.match(incCheck.rulesEmptyText, /Checking ran out of allowed steps/);
-    assert.equal(
-      incCheck.scopeText.trim(),
-      "Checking stopped early before finishing; later characters were not checked.",
-    );
     await checkInvariants("Incomplete Could not finish 1280x800");
     await capture("increment-e-incomplete-1280x800");
     await setViewport(1900, 1850);

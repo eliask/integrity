@@ -1007,6 +1007,72 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
         acc_buf.bytes
     );
 
+    // Filtered observations omit plain ASCII space/LF while keeping engine-detected special scalars
+    let _ = register_bytes(
+        &mut engine,
+        "obs-prose",
+        "1",
+        "1",
+        format!("{}note\u{200b}book\u{00a0}end", "word \n".repeat(120)).as_bytes(),
+    );
+    let obs_req = envelope(
+        "eval-obs-filtered",
+        "1",
+        &format!(
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-obs-filtered\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"obs-prose\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":64,\"exclude_plain_whitespace\":true,\"refused_candidate\":false,\"edit_map\":false}}}}}}"
+        ),
+    );
+    let obs_reply = engine.handle_json(&obs_req, None);
+    let obs_json = parse_json(&obs_reply.json);
+    let obs_report = obs_json
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("frame")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("metadata")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("report")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    assert_eq!(
+        obs_report
+            .get("observations_state")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .unwrap()
+            .as_str(),
+        Some("complete")
+    );
+    assert_eq!(
+        obs_report.get("omitted_observations").unwrap().as_u64(),
+        Some(0)
+    );
+    let obs_scalars: Vec<Option<u64>> = obs_report
+        .get("observations")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| {
+            o.as_object()
+                .unwrap()
+                .get("scalar")
+                .and_then(|v| v.as_u64())
+        })
+        .collect();
+    assert_eq!(obs_scalars, vec![Some(0x200b), Some(0x00a0)]);
+
     // 3. Refuse with candidate + attribution (unclosed RLO: F01)
     let _ = register_bytes(&mut engine, "f01", "1", "1", "\u{202e}txt.exe".as_bytes());
     let ref_req = envelope(

@@ -2269,6 +2269,14 @@ pub(crate) fn parse_report_options_with_flags(
                 opts = opts.observations(cap);
                 flags.observations = cap > 0;
             }
+            "exclude_plain_whitespace" => {
+                let JcsValue::Bool(b) = v else {
+                    return Err(
+                        "report_options.exclude_plain_whitespace must be boolean".to_owned()
+                    );
+                };
+                opts = opts.exclude_plain_ascii_whitespace(*b);
+            }
             other => {
                 return Err(format!("unknown report_options field: {other}"));
             }

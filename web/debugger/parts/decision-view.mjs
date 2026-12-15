@@ -131,7 +131,7 @@ export function createDecisionView(container, callbacks = {}) {
           className: "itd-btn-secondary",
           "data-role": "copy-accepted",
           textContent: vm.copiedFeedback ? "Copied" : "Copy accepted text",
-          onClick: () => callbacks.onCopyAccepted?.(dec.afterText),
+          onClick: () => callbacks.onCopyAccepted?.(dec.copyText ?? dec.afterText),
         });
 
         children.push(

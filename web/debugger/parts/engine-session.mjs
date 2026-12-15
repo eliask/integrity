@@ -101,7 +101,8 @@ export const INCREMENT_B_EXAMPLES = CURATED_EXAMPLES;
 const REPORT_OPTIONS_DEFAULT = Object.freeze({
   counts: true,
   findings: 64,
-  observations: 0,
+  observations: 256,
+  exclude_plain_whitespace: true,
   refused_candidate: true,
   edit_map: true,
 });

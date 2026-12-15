@@ -1130,3 +1130,51 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
     assert!(matches!(ev_opt.outcome(), Outcome::Pass(_)));
     assert_eq!(ev_opt.report().observations_state(), SectionState::Complete);
 }
+
+#[test]
+fn exclude_plain_ascii_whitespace_skips_space_and_lf_while_keeping_special_scalars() {
+    let mut text = "a b\nc ".repeat(300);
+    text.push_str("\u{00A0}\u{200B}\u{202E}\t");
+
+    let filtered = ReportOptions::new()
+        .observations(64)
+        .exclude_plain_ascii_whitespace(true);
+    let MeasureOutcome::Complete(report) =
+        inspect_input(text.as_str(), Budget::for_max_input(16_384), &filtered)
+    else {
+        panic!("expected Complete report for filtered inspect_input");
+    };
+    assert_eq!(report.observations_state(), SectionState::Complete);
+    assert_eq!(report.omitted_observations(), 0);
+    let scalars: Vec<Option<char>> = report
+        .observations()
+        .iter()
+        .map(text_policy::TextObservation::scalar)
+        .collect();
+    assert_eq!(
+        scalars,
+        vec![
+            Some('\u{00A0}'),
+            Some('\u{200B}'),
+            Some('\u{202E}'),
+            Some('\t'),
+        ]
+    );
+
+    let MeasureOutcome::Complete(default_report) = inspect_input(
+        "a \n\u{200B}",
+        Budget::for_max_input(16_384),
+        &ReportOptions::new().observations(64),
+    ) else {
+        panic!("expected Complete report for default inspect_input");
+    };
+    let default_scalars: Vec<Option<char>> = default_report
+        .observations()
+        .iter()
+        .map(text_policy::TextObservation::scalar)
+        .collect();
+    assert_eq!(
+        default_scalars,
+        vec![Some(' '), Some('\n'), Some('\u{200B}')]
+    );
+}

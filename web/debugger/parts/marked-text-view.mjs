@@ -819,6 +819,7 @@ export function createMarkedTextView(container, callbacks = {}) {
 
   function renderMarkedList(vm) {
     if (vm.phase === "loading" || vm.phase === "checking") {
+      markedList.hidden = false;
       markedList.replaceChildren(
         el("span", { className: "itd-marked-list-label", textContent: "Checking text…" }),
       );
@@ -826,6 +827,12 @@ export function createMarkedTextView(container, callbacks = {}) {
     }
 
     if (vm.markedGroups.length === 0) {
+      if (vm.emptyMarkedLabel === null) {
+        markedList.hidden = true;
+        markedList.replaceChildren();
+        return;
+      }
+      markedList.hidden = false;
       markedList.replaceChildren(
         el("span", {
           className: "itd-marked-list-label",
@@ -834,6 +841,8 @@ export function createMarkedTextView(container, callbacks = {}) {
       );
       return;
     }
+
+    markedList.hidden = false;
 
     const items = [
       el("strong", {

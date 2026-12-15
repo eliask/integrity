@@ -7,6 +7,7 @@
 
 import {
   buildBeforeSegments,
+  buildChangedLineDiffPreview,
   buildCompactContextLine,
   buildLogicalLineSegments,
   describeScalarForDisplay,
@@ -377,6 +378,38 @@ function extractGraphemeClusters(anatomyFrame) {
   return clusters;
 }
 
+function boundAdjacentContext(raw, side, maxChars = 20) {
+  if (!raw) return "";
+  const lines = raw.split(/\r\n|\r|\n/);
+  const sameLine = side === "before" ? (lines[lines.length - 1] ?? "") : (lines[0] ?? "");
+  const chars = [...sameLine];
+  if (chars.length <= maxChars) return sameLine;
+  if (side === "before") {
+    const slice = chars.slice(-maxChars).join("");
+    const cutMidWord =
+      !/\s/.test(chars[chars.length - maxChars - 1] ?? "") &&
+      !/\s/.test(chars[chars.length - maxChars] ?? "");
+    if (cutMidWord) {
+      const spIdx = slice.search(/\s+\S/);
+      if (spIdx > 0 && spIdx < slice.length - 1) {
+        return slice.slice(spIdx).trimStart();
+      }
+      return `…${slice.trimStart()}`;
+    }
+    return slice.trimStart();
+  }
+  const slice = chars.slice(0, maxChars).join("");
+  const cutMidWord = !/\s/.test(chars[maxChars - 1] ?? "") && !/\s/.test(chars[maxChars] ?? "");
+  if (cutMidWord) {
+    const lastSp = slice.search(/\s+\S*$/);
+    if (lastSp > 0) {
+      return slice.slice(0, lastSp).trimEnd();
+    }
+    return `${slice.trimEnd()}…`;
+  }
+  return slice.trimEnd();
+}
+
 function sliceAcceptedUtf8Span(acceptedText, finalSurvival) {
   if (
     typeof acceptedText !== "string" ||
@@ -513,10 +546,9 @@ function deriveReportCompleteness(state) {
   const vm = state.evaluationVm;
   const report = vm?.frame?.metadata?.report ?? null;
   const obsIncomplete = Boolean(
-    (report &&
+    report &&
       (report.observations_state?.kind === "incomplete" ||
-        (report.omitted_observations ?? 0) > 0)) ||
-      state.sourceMap?.specialScalarsTruncated,
+        (report.omitted_observations ?? 0) > 0),
   );
   const findingsIncomplete = Boolean(
     report &&
@@ -685,19 +717,10 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const findClusterForOffset = (offset) =>
     clusters.find((c) => offset >= c.start && offset < c.end) ?? null;
 
-  const reportObservations = vm?.frame?.metadata?.report?.observations ?? [];
-  const observations =
-    reportObservations.length > 0
-      ? reportObservations
-      : vm && (vm.verdictKind === "pass" || vm.verdictKind === "refuse") && !isInvalidEncoding
-        ? (sourceMap.specialScalars ?? []).map((s) => ({
-            scalar: s.scalar,
-            attribution: { source: { start: s.start, end: s.end } },
-          }))
-        : [];
+  const observations = vm?.frame?.metadata?.report?.observations ?? [];
   for (const obs of observations) {
     const cp = obs.scalar;
-    if (typeof cp !== "number" || !SPECIAL_SCALARS[cp]) continue;
+    if (typeof cp !== "number" || cp === 0x20 || cp === 0x0a) continue;
     const src = obs.attribution?.source ?? null;
     if (!src) continue;
 
@@ -717,7 +740,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
           ).length;
 
           let customLabel = "Combined glyph sequence";
-          let customToken = SPECIAL_SCALARS[cp].token;
+          let customToken = SPECIAL_SCALARS[cp]?.token ?? formatCodePointHex(cp);
           if (zwjCount > 0) {
             customLabel =
               zwjCount === 1
@@ -956,8 +979,8 @@ function buildMarkers({ state, repairs, sourceMap }) {
       if (seed.refusalTargetKind === "invalid-encoding") {
         policyEffectSentence =
           sourceMap.kind === "utf16-units"
-            ? `Rejected at UTF-16 unit ${seed.nativeStart}: not valid Unicode.`
-            : `Rejected at byte offset ${seed.nativeStart}: not valid ${sourceMap.encoding.toUpperCase()}.`;
+            ? `Rejected at UTF-16 unit ${seed.nativeStart.toLocaleString("en-US")}: not valid Unicode.`
+            : `Rejected at byte offset ${seed.nativeStart.toLocaleString("en-US")}: not valid ${sourceMap.encoding.toUpperCase()}.`;
       } else if (seed.refusalTargetKind === "repertoire") {
         policyEffectSentence = "Excluded by the selected Allowed characters packs.";
       } else if (matchingRuleTitles.length >= 2) {
@@ -1079,22 +1102,20 @@ function buildMarkers({ state, repairs, sourceMap }) {
       neighbors: finalNeighbors,
       contextSentence: finalContextSentence,
       policyEffectSentence,
-      beforeContext: (() => {
-        const raw = sourceMap.decodeNativeSlice(
+      beforeContext: boundAdjacentContext(
+        sourceMap.decodeNativeSlice(
           Math.max(sourceMap.windowStart ?? 0, seed.nativeStart - 48),
           seed.nativeStart,
-        );
-        const chars = [...raw];
-        return chars.length > 32 ? `…${chars.slice(-32).join("")}` : raw;
-      })(),
-      afterContext: (() => {
-        const raw = sourceMap.decodeNativeSlice(
+        ),
+        "before",
+      ),
+      afterContext: boundAdjacentContext(
+        sourceMap.decodeNativeSlice(
           seed.nativeEnd,
           Math.min(sourceMap.windowEnd ?? sourceMap.nativeLength, seed.nativeEnd + 48),
-        );
-        const chars = [...raw];
-        return chars.length > 32 ? `${chars.slice(0, 32).join("")}…` : raw;
-      })(),
+        ),
+        "after",
+      ),
     });
   });
 
@@ -1400,9 +1421,10 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     summary = `Applied ${repairCount} policy ${repairCount === 1 ? "repair" : "repairs"}.`;
   }
 
-  const beforeSegments = changed
-    ? Object.freeze(buildBeforeSegments(sourceMap, repairs))
-    : Object.freeze([]);
+  const diffPreview = changed
+    ? buildChangedLineDiffPreview(sourceMap, repairs, acceptedText)
+    : { beforeSegments: Object.freeze([]), afterPreview: acceptedText };
+  const beforeSegments = Object.freeze(diffPreview.beforeSegments);
   const heading =
     repairCount === 0
       ? "Accepted unchanged"
@@ -1430,7 +1452,8 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     incompleteNotice: passIncompleteNotice,
     alternativeSentence: null,
     beforeSegments,
-    afterText: acceptedText,
+    afterText: diffPreview.afterPreview,
+    copyText: acceptedText,
     showStoredPreview: changed && typeof acceptedText === "string",
     canCopyAccepted: changed && typeof acceptedText === "string",
   });
@@ -1582,10 +1605,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
 
   const observedRelevantRules = new Set();
   if (vm?.verdictKind === "refuse" && !isInvalidEncoding) {
-    const reportObs = vm?.frame?.metadata?.report?.observations ?? [];
-    const obsSource =
-      reportObs.length > 0 ? reportObs : (sourceMap?.specialScalars ?? []);
-    for (const obs of obsSource) {
+    for (const obs of vm?.frame?.metadata?.report?.observations ?? []) {
       const ruleId =
         typeof obs.scalar === "number" ? REPAIR_RULE_BY_SCALAR[obs.scalar] : null;
       if (!ruleId) continue;
@@ -1744,9 +1764,9 @@ function buildSourceBadge(state, sourceMap) {
   if (src.kind === "file") {
     const enc = String(src.encoding ?? "utf-8").toUpperCase();
     const byteCount = src.byteLength ?? state.specimen?.length ?? 0;
-    const base = `File: ${src.filename || "untitled"} · ${enc} (${byteCount} bytes)`;
+    const base = `File: ${src.filename || "untitled"} · ${enc} (${byteCount.toLocaleString("en-US")} bytes)`;
     return sourceMap.hasMalformation
-      ? `${base} · read-only malformed view`
+      ? `${base} · isn't valid ${enc}, so it can't be edited here`
       : sourceMap.hasCrLineEndings
         ? `${base} · CRLF preserved`
         : base;
@@ -1807,9 +1827,8 @@ function buildScopeBar(
         : `Checked up to the first invalid sequence; later ${pluralUnit} are shown but not checked.`;
     text = winPrefix ? `${winPrefix}. ${checkPart}` : checkPart;
   } else if (isIncompleteEval) {
-    text = winPrefix
-      ? `${winPrefix}; checking stopped early before finishing, so later characters were not checked.`
-      : "Checking stopped early before finishing; later characters were not checked.";
+    if (!isWindowed) return null;
+    text = `${winPrefix}; checking stopped early before finishing, so later characters were not checked.`;
   } else if (vm?.verdictKind === "refuse" && partialReport) {
     text = winPrefix
       ? `${winPrefix}; checking stopped at this refusal, so later characters were not checked.`
@@ -1929,7 +1948,7 @@ export function deriveFirstScreenViewModel(state) {
     } else if (state.phase === "error") {
       emptyMarkedLabel = "Inspection did not complete; characters were not scanned";
     } else if (isIncompleteEval) {
-      emptyMarkedLabel = "Could not finish scanning all characters";
+      emptyMarkedLabel = null;
     } else if (isInvalidEncoding) {
       emptyMarkedLabel = "Stopped at invalid encoding before scanning later characters";
     } else if (anatomyTruncated || obsIncomplete || findingsIncomplete) {
