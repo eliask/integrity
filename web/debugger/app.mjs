@@ -67,6 +67,8 @@ import {
   deriveBudgetPolicyForSpecimen,
   validateBudgetEditorDraft,
 } from "./budget.mjs";
+import { TraceController, buildTraceViewModel } from "./trace.mjs";
+import { buildNormalizationLensViewModel } from "./normalization.mjs";
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
@@ -660,6 +662,7 @@ export class WorkbenchApp {
       watchdogTimeoutMs: options.watchdogTimeoutMs ?? 10000,
     });
     this.evalController = new EvaluationController(this.client);
+    this.traceController = new TraceController(this.client);
     this.pageController = new PagedPageController();
     this.policyComposer = null;
     this.capabilities = null;
@@ -694,6 +697,10 @@ export class WorkbenchApp {
     this.latestAnatomyFrame = null;
     this.latestAnatomyStatus = null;
     this.latestEvaluationVm = null;
+    this.latestTraceVm = null;
+    this.latestNormVm = null;
+    this.latestTraceError = null;
+    this.traceEventsCap = 256;
     this.latestOutboundBuffers = new Map();
     this.latestResultBytes = null;
     this.latestResultSurfacePlan = null;
@@ -775,10 +782,14 @@ export class WorkbenchApp {
       dockTabBrowser: get("dock-tab-browser"),
       dockTabCaps: get("dock-tab-caps"),
       dockTabBudget: get("dock-tab-budget"),
+      dockTabTrace: get("dock-tab-trace"),
+      dockTabNorm: get("dock-tab-norm"),
       dockPanelAnatomy: get("dock-panel-anatomy"),
       dockPanelBrowser: get("dock-panel-browser"),
       dockPanelCaps: get("dock-panel-caps"),
       dockPanelBudget: get("dock-panel-budget"),
+      dockPanelTrace: get("dock-panel-trace"),
+      dockPanelNorm: get("dock-panel-norm"),
       policyDialog: get("policy-dialog"),
       policyDialogBody: get("policy-dialog-body"),
       convertDialog: get("convert-dialog"),
@@ -853,9 +864,14 @@ export class WorkbenchApp {
         validateInterpretation(nextInterp, this.specimen.kind);
         this.interpretation = nextInterp;
         this.clearAlert();
+        this.#markDiagnosticTraceStale("Interpretation changed; re-run evaluation and authoritative trace.");
         this.renderSourcePane();
         if (this.autoEvalEnabled && this.specimen.autoEvaluationEligible) {
           this.runEvaluation("auto");
+        } else {
+          this.renderResultPane();
+          this.renderTracePanel();
+          this.renderNormalizationPanel();
         }
       } catch (err) {
         this.showAlert(`Interpretation switch rejected: ${err.message}. Use Convert… to change storage representation.`);
@@ -1053,6 +1069,8 @@ export class WorkbenchApp {
     this.dom.dockTabBrowser.addEventListener("click", () => this.#switchDockTab("browser"));
     this.dom.dockTabCaps.addEventListener("click", () => this.#switchDockTab("caps"));
     this.dom.dockTabBudget.addEventListener("click", () => this.#switchDockTab("budget"));
+    this.dom.dockTabTrace.addEventListener("click", () => this.#switchDockTab("trace"));
+    this.dom.dockTabNorm.addEventListener("click", () => this.#switchDockTab("norm"));
 
     this.dom.btnDockToggle.addEventListener("click", () => {
       const collapsed = this.dom.inspectorDock.classList.toggle("is-collapsed");
@@ -1162,6 +1180,7 @@ export class WorkbenchApp {
     this.latestAnatomyStatus = null;
     this.latestForwardProjection = null;
     this.latestBrowserObservation = null;
+    this.#clearDiagnosticTrace();
 
     if (!preserveId) {
       const presetOpt = this.presets.find((p) => `spec-${p.id}` === specimen.id);
@@ -1204,6 +1223,8 @@ export class WorkbenchApp {
     this.renderSourcePane();
     if (this.editorOpen) this.renderEditorPanel();
     this.renderBudgetPanel();
+    this.renderTracePanel();
+    this.renderNormalizationPanel();
 
     if (autoTrigger && this.autoEvalEnabled) {
       if (specimen.autoEvaluationEligible) {
@@ -1493,6 +1514,8 @@ export class WorkbenchApp {
   }
 
   async #onSelectionChanged() {
+    const specId = this.specimen.id;
+    const specRev = this.specimen.revision;
     const active = this.selectionController.activeSelection;
     const span = active?.ranges?.[0] ?? null;
     if (span) {
@@ -1513,9 +1536,12 @@ export class WorkbenchApp {
 
     if (span) {
       await Promise.all([
-        this.#inspectSelectionRange(span),
-        this.#projectSelectionForward(span),
+        this.#inspectSelectionRange(span, specId, specRev),
+        this.#projectSelectionForward(span, specId, specRev),
       ]);
+      if (this.specimen.id !== specId || this.specimen.revision !== specRev) {
+        return;
+      }
     } else {
       this.latestForwardProjection = null;
       clearBrowserRangeHighlight({ highlightName: "integrity-debugger-brush" });
@@ -1525,16 +1551,19 @@ export class WorkbenchApp {
     this.renderBrowserObservationPanel();
   }
 
-  async #inspectSelectionRange(span) {
+  async #inspectSelectionRange(span, expectedSpecId = this.specimen.id, expectedSpecRev = this.specimen.revision) {
     if (!this.capabilities) return;
-    const reg = await this.client.registerSpecimen(this.specimen);
+    const specSnapshot = this.specimen;
+    const interpSnapshot = this.interpretation;
+    const reg = await this.client.registerSpecimen(specSnapshot);
+    if (this.specimen.id !== expectedSpecId || this.specimen.revision !== expectedSpecRev) return;
     if (reg.host.kind !== "finished" || reg.response?.status !== "ok") return;
 
     this.inspectSeq += 1n;
     const runId = `anat-${this.client.workerEpoch}-${this.inspectSeq.toString()}`;
     const origRange = {
-      value: `val-${this.specimen.id}-r${this.specimen.revision}-orig`,
-      space: `space-${this.specimen.id}-r${this.specimen.revision}-orig`,
+      value: `val-${specSnapshot.id}-r${specSnapshot.revision}-orig`,
+      space: `space-${specSnapshot.id}-r${specSnapshot.revision}-orig`,
       start: span.start,
       end: span.end,
     };
@@ -1543,8 +1572,8 @@ export class WorkbenchApp {
       key: {
         run: runId,
         worker_epoch: this.client.workerEpoch,
-        specimen: { id: this.specimen.id, revision: this.specimen.revision },
-        interpretation: this.interpretation,
+        specimen: { id: specSnapshot.id, revision: specSnapshot.revision },
+        interpretation: interpSnapshot,
         provider: this.capabilities.provider,
         analysis_options: {},
       },
@@ -1559,6 +1588,7 @@ export class WorkbenchApp {
         page_items: 64,
       },
     });
+    if (this.specimen.id !== expectedSpecId || this.specimen.revision !== expectedSpecRev) return;
     if (settled.host.kind === "finished" && settled.response?.status === "ok") {
       this.latestAnatomyFrame = settled.response.operation.frame;
       this.latestAnatomyStatus = null;
@@ -1567,7 +1597,7 @@ export class WorkbenchApp {
     }
   }
 
-  async #projectSelectionForward(span) {
+  async #projectSelectionForward(span, expectedSpecId = this.specimen.id, expectedSpecRev = this.specimen.revision) {
     clearBrowserRangeHighlight({ highlightName: "integrity-debugger-brush" });
     const vm = this.latestEvaluationVm;
     if (!vm || vm.verdictKind !== "pass" || !vm.acceptedOutput?.value) {
@@ -1591,6 +1621,7 @@ export class WorkbenchApp {
       targetValue: vm.acceptedOutput.value,
       direction: "forward",
     });
+    if (this.specimen.id !== expectedSpecId || this.specimen.revision !== expectedSpecRev) return;
     this.latestForwardProjection = proj;
 
     if (
@@ -1683,10 +1714,18 @@ export class WorkbenchApp {
     this.#updateWorkerBadge();
     if (
       this.client.workerEpoch !== epochAtStart ||
-      outcome.viewModel?.hostStatus?.kind === "host-cancelled"
+      outcome.viewModel?.hostStatus?.kind === "host-cancelled" ||
+      outcome.viewModel?.hostStatus?.kind === "host-timeout"
     ) {
       this.latestEvaluationVm = this.evalController.getCurrentViewModel();
-      await this.renderResultPane("Evaluation cancelled by host Stop; retained snapshot preserved.");
+      const abortMsg =
+        outcome.viewModel?.hostStatus?.kind === "host-timeout"
+          ? "Evaluation aborted by worker watchdog timeout; retained snapshot preserved."
+          : "Evaluation cancelled by host Stop; retained snapshot preserved.";
+      this.#markDiagnosticTraceStale(abortMsg);
+      await this.renderResultPane(abortMsg);
+      this.renderTracePanel();
+      this.renderNormalizationPanel();
       this.renderBudgetPanel();
       return;
     }
@@ -1705,16 +1744,22 @@ export class WorkbenchApp {
       this.latestOutboundBuffers.set(buf.id, buf.bytes);
     }
     this.latestEvaluationVm = outcome.viewModel;
+    this.#markDiagnosticTraceStale("Primary evaluation re-run; diagnostic trace belongs to an earlier run.");
     await this.renderResultPane();
     this.renderBudgetPanel();
+    this.renderTracePanel();
+    this.renderNormalizationPanel();
   }
 
   handleStop() {
     const res = this.evalController.stop("user");
     this.#updateWorkerBadge();
     this.latestEvaluationVm = res.preservedSnapshot;
+    this.#markDiagnosticTraceStale("Worker stopped and epoch advanced; retained trace is historical.");
     this.showAlert(res.note);
     this.renderResultPane();
+    this.renderTracePanel();
+    this.renderNormalizationPanel();
   }
 
   async reenterAcceptedAsDecodedText() {
@@ -1774,8 +1819,11 @@ export class WorkbenchApp {
       this.latestOutboundBuffers.set(buf.id, buf.bytes);
     }
     this.latestEvaluationVm = this.evalController.adoptSettledEvaluation(settled);
+    this.#markDiagnosticTraceStale("Accepted output re-entered; run Authoritative Trace for the new specimen.");
     await this.renderResultPane();
     this.renderBudgetPanel();
+    this.renderTracePanel();
+    this.renderNormalizationPanel();
     this.showAlert(`Re-entered accepted output as "${newId}@r1" with decoded-text interpretation.`);
   }
 
@@ -2204,12 +2252,20 @@ export class WorkbenchApp {
   renderBudgetPanel() {
     const advice = deriveBudgetPolicyForSpecimen(this.specimen);
     const vm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+    const hasFreshTrace = Boolean(
+      this.latestTraceVm &&
+      this.latestTraceVm.status === "diagnosed" &&
+      !this.latestTraceVm.stale &&
+      vm?.bindings?.runId &&
+      this.latestTraceVm.bindings?.primaryRunId === vm.bindings.runId &&
+      (this.latestTraceVm.stages?.status === "available" || this.latestTraceVm.stages?.status === "partial"),
+    );
     const readout = buildUsageReadout({
       usageAvailability: vm.usage,
       budget: this.budgetDraft,
       specimen: this.specimen,
       mode: advice.autoEligible ? "auto" : "manual-required",
-      stagesAvailable: vm.stageBreakdownHonesty?.recorded === true,
+      stagesAvailable: hasFreshTrace || vm.stageBreakdownHonesty?.recorded === true,
     });
 
     const fields = ["input_bytes", "output_bytes", "working_storage_bytes", "work", "optional_work", "optional_storage_bytes"];
@@ -2257,7 +2313,12 @@ export class WorkbenchApp {
           "div",
           { className: "dock-card" },
           el("h3", { textContent: "Actual Resource Usage" }),
-          el("p", { className: "mono-meta", textContent: STAGE_WORK_BREAKDOWN_S3_NOTICE }),
+          el("p", {
+            className: "mono-meta",
+            textContent: hasFreshTrace
+              ? `Stage work breakdown recorded in Trace & Work (${this.latestTraceVm.stages.items.length} stage(s), reconciled=${this.latestTraceVm.workBreakdown?.reconciled}).`
+              : STAGE_WORK_BREAKDOWN_S3_NOTICE,
+          }),
           el("pre", {
             className: "mono",
             textContent:
@@ -2705,6 +2766,577 @@ export class WorkbenchApp {
     URL.revokeObjectURL(url);
   }
 
+  #clearDiagnosticTrace() {
+    this.traceController.clear();
+    this.latestTraceVm = null;
+    this.latestNormVm = null;
+    this.latestTraceError = null;
+  }
+
+  #markDiagnosticTraceStale(reason) {
+    if (this.latestTraceVm && this.latestTraceVm.status === "diagnosed") {
+      this.traceController.markStale(reason);
+      this.latestTraceVm = this.traceController.getLatestTraceViewModel();
+    }
+  }
+
+  async runAuthoritativeTrace({ eventsCap = this.traceEventsCap } = {}) {
+    if (!this.policyComposer || !this.capabilities) return null;
+    const vm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+    if (
+      !vm ||
+      vm.status !== "evaluated" ||
+      vm.stale ||
+      vm.epochRetired ||
+      !vm.bindings?.runId
+    ) {
+      this.latestTraceError = "Evaluate a primary run on the current specimen/policy before running Authoritative Trace.";
+      this.renderTracePanel();
+      this.renderNormalizationPanel();
+      return null;
+    }
+
+    const budgetCheck = validateBudgetEditorDraft(this.budgetDraft);
+    if (!budgetCheck.valid) {
+      this.showAlert(`Invalid CoreBudget: ${budgetCheck.errors[0].message}`);
+      return null;
+    }
+
+    const parsedCap = Number.parseInt(String(eventsCap), 10);
+    const resolvedCap = Number.isInteger(parsedCap) && parsedCap > 0 ? parsedCap : 256;
+    this.traceEventsCap = resolvedCap;
+
+    const specIdAtStart = this.specimen.id;
+    const specRevAtStart = this.specimen.revision;
+    const interpKindAtStart = this.interpretation.kind;
+    const interpEncAtStart = this.interpretation.encoding ?? null;
+    const policyDigestAtStart = this.policyComposer.lastCompiledPolicy?.digest ?? null;
+    const epochAtStart = this.client.workerEpoch;
+
+    const result = await this.traceController.runDiagnose({
+      specimen: this.specimen,
+      interpretation: this.interpretation,
+      policy: this.policyComposer.lastCompiledPolicy,
+      provider: this.capabilities.provider,
+      coreBudget: budgetCheck.budget,
+      primaryRun: {
+        run: vm.bindings.runId,
+        worker_epoch: vm.bindings.workerEpoch,
+      },
+      reportOptions: {
+        counts: true,
+        refused_candidate: true,
+        edit_map: true,
+        findings: 256,
+        observations: 256,
+      },
+      debugBudget: {
+        work: "262144",
+        retained_bytes: "1048576",
+        serialized_bytes: "262144",
+        events: resolvedCap,
+        page_items: 256,
+      },
+      eventKinds: [],
+      primarySnapshot: vm,
+    });
+
+    if (
+      result?.superseded ||
+      this.specimen.id !== specIdAtStart ||
+      this.specimen.revision !== specRevAtStart ||
+      this.interpretation.kind !== interpKindAtStart ||
+      (this.interpretation.encoding ?? null) !== interpEncAtStart ||
+      (this.policyComposer.lastCompiledPolicy?.digest ?? null) !== policyDigestAtStart ||
+      this.client.workerEpoch !== epochAtStart
+    ) {
+      return null;
+    }
+
+    this.#updateWorkerBadge();
+    if (!result.executed) {
+      this.latestTraceError = result.viewModel?.compactStatus ?? "Diagnostic trace failed";
+      this.renderTracePanel();
+      this.renderNormalizationPanel();
+      return result;
+    }
+
+    this.latestTraceError = null;
+    this.latestTraceVm = result.viewModel;
+    this.latestNormVm = result.normalizationViewModel;
+    this.renderTracePanel();
+    this.renderNormalizationPanel();
+    this.renderBudgetPanel();
+    return result;
+  }
+
+  renderTracePanel() {
+    if (!this.dom.dockPanelTrace) return;
+    const evalVm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+    const canRunTrace = Boolean(
+      evalVm &&
+      evalVm.status === "evaluated" &&
+      !evalVm.stale &&
+      !evalVm.epochRetired &&
+      evalVm.bindings?.runId,
+    );
+
+    const selCap = el(
+      "select",
+      {
+        "aria-label": "Trace events cap",
+        onChange: () => {
+          const parsed = Number.parseInt(selCap.value, 10);
+          if (Number.isInteger(parsed) && parsed > 0) {
+            this.traceEventsCap = parsed;
+          }
+        },
+      },
+      ...[256, 1, 4, 64, 4096].map((n) =>
+        el("option", {
+          value: String(n),
+          textContent: n === 1 ? "events: 1 (truncation test)" : n === 4 ? "events: 4 (tight)" : `events: ${n}`,
+        }),
+      ),
+    );
+    selCap.value = String(this.traceEventsCap);
+
+    const btnRunTrace = el("button", {
+      type: "button",
+      className: "btn btn-sm btn-primary",
+      disabled: !canRunTrace,
+      textContent: "Run Authoritative Trace (diagnose)",
+      onClick: () => {
+        const parsed = Number.parseInt(selCap.value, 10);
+        this.runAuthoritativeTrace({ eventsCap: Number.isInteger(parsed) ? parsed : 256 });
+      },
+    });
+
+    const toolbarChildren = [btnRunTrace, el("label", { className: "ctrl-inline" }, "Budget cap ", selCap)];
+    const vm = this.latestTraceVm;
+
+    if (vm && vm.status === "diagnosed" && vm.binding) {
+      const b = vm.binding;
+      const badgeClass = b.verifiedCorresponding ? "tag tag-ok" : "tag tag-err";
+      toolbarChildren.push(
+        el("span", {
+          className: badgeClass,
+          textContent: `Binding: ${b.status} (${b.primaryRun} <-> ${b.diagnosticRun})`,
+        }),
+      );
+    }
+
+    const blocks = [el("div", { className: "trace-toolbar" }, ...toolbarChildren)];
+
+    if (this.latestTraceError) {
+      blocks.push(el("div", { className: "notice-banner", textContent: this.latestTraceError }));
+    }
+
+    if (!vm || vm.status !== "diagnosed") {
+      blocks.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: canRunTrace
+            ? "Click \"Run Authoritative Trace (diagnose)\" to execute an isolated secondary trace bound to the active primary run."
+            : "Evaluate a primary run first to enable Authoritative Trace.",
+        }),
+      );
+      this.dom.dockPanelTrace.replaceChildren(...blocks);
+      return;
+    }
+
+    const matchesCurrentPrimary =
+      canRunTrace &&
+      vm.bindings?.primaryRunId === evalVm.bindings.runId &&
+      vm.bindings?.workerEpoch === this.client.workerEpoch &&
+      !vm.stale;
+
+    if (!matchesCurrentPrimary) {
+      const reason =
+        vm.staleReasons.length > 0
+          ? vm.staleReasons.join("; ")
+          : "Trace belongs to an earlier evaluation or worker epoch.";
+      blocks.push(
+        el("div", {
+          className: "notice-banner",
+          textContent: `Stale diagnostic trace: ${reason} Re-run Authoritative Trace to refresh.`,
+        }),
+      );
+    }
+
+    if (vm.trace?.truncated) {
+      blocks.push(
+        el("div", {
+          className: "notice-banner",
+          textContent: `Trace truncated (${vm.trace.eventsRecorded}/${vm.trace.eventsAttempted} events recorded${vm.trace.truncationReason ? `: ${vm.trace.truncationReason}` : ""}). ${vm.trace.primaryUnchangedNotice}`,
+        }),
+      );
+    }
+
+    // Work breakdown invariant bar
+    const wb = vm.workBreakdown;
+    if (wb && wb.available) {
+      const invBadgeClass = wb.reconciled ? "tag tag-ok" : "tag tag-err";
+      blocks.push(
+        el(
+          "div",
+          { className: "work-invariant-bar" },
+          el("span", {
+            className: invBadgeClass,
+            textContent: wb.reconciled
+              ? `Work invariant VERIFIED: ${wb.attributedStageWorkSum} + ${wb.unattributedMandatoryWork} === ${wb.mandatoryWorkUsed}`
+              : `Work invariant MISMATCH: ${wb.attributedStageWorkSum} + ${wb.unattributedMandatoryWork} != ${wb.mandatoryWorkUsed}`,
+          }),
+          el("span", {
+            className: "mono-meta",
+            textContent: `accounting=${wb.accountingId} · optional_work=${wb.optionalWorkUsed ?? "-"} · debugger_work=${wb.debuggerWorkUsed ?? "-"}`,
+          }),
+          el("span", {
+            className: "tag",
+            textContent: `optional-reports exclusive_mandatory_work: ${wb.optionalReportsExclusiveWork ?? "unrecorded"}`,
+          }),
+        ),
+      );
+      if (wb.explanation) {
+        blocks.push(el("p", { className: "mono-meta", textContent: wb.explanation }));
+      }
+    }
+
+    // Stages table
+    const stageRows = vm.stages.items.map((st) =>
+      el(
+        "tr",
+        {},
+        el("td", { className: "mono", textContent: st.semanticStage }),
+        el("td", { textContent: st.disposition }),
+        el("td", { textContent: st.completion }),
+        el("td", { textContent: st.proofMethod }),
+        el("td", { textContent: st.result }),
+        el("td", { textContent: st.decidingRole }),
+        el("td", {
+          className: "mono",
+          textContent:
+            st.exclusiveMandatoryWork.status === "available"
+              ? st.exclusiveMandatoryWork.value
+              : st.exclusiveMandatoryWork.status,
+        }),
+        el("td", {
+          className: "mono-meta",
+          textContent: st.stopReason ?? (st.findings.status === "available" ? `findings=${st.findings.value}` : "-"),
+        }),
+      ),
+    );
+    const stagesCard = el(
+      "div",
+      { className: "dock-card" },
+      el("h3", { textContent: `Pipeline Stages (${vm.stages.status}, ${vm.stages.items.length} recorded)` }),
+      stageRows.length > 0
+        ? el(
+            "table",
+            { className: "data-table" },
+            el(
+              "thead",
+              {},
+              el(
+                "tr",
+                {},
+                el("th", { textContent: "Stage" }),
+                el("th", { textContent: "Disposition" }),
+                el("th", { textContent: "Completion" }),
+                el("th", { textContent: "Proof / Est." }),
+                el("th", { textContent: "Result" }),
+                el("th", { textContent: "Role" }),
+                el("th", { textContent: "Mandatory Work" }),
+                el("th", { textContent: "Notes" }),
+              ),
+            ),
+            el("tbody", {}, ...stageRows),
+          )
+        : el("p", { className: "mono-meta", textContent: vm.stages.reason ?? "No stage rows recorded." }),
+    );
+
+    // Rule events card
+    const ruleRows = (vm.trace?.ruleEvents ?? []).slice(0, 64).map((re) =>
+      el(
+        "tr",
+        {},
+        el("td", { className: "mono", textContent: re.stage }),
+        el("td", { className: "mono", textContent: re.matcher }),
+        el("td", { textContent: re.kind }),
+        el("td", { className: "mono", textContent: `matched=${re.matched} changed=${re.changed}` }),
+        el("td", { className: "mono", textContent: re.span ? `[${re.span[0]}, ${re.span[1]})` : "-" }),
+        el("td", { className: "mono", textContent: re.workDelta }),
+      ),
+    );
+    const rulesCard = el(
+      "div",
+      { className: "dock-card" },
+      el("h3", {
+        textContent: `Rule Events (${vm.trace?.ruleEvents?.length ?? 0}${vm.trace?.ruleEventsOmitted ? `, +${vm.trace.ruleEventsOmitted} omitted` : ""})`,
+      }),
+      ruleRows.length > 0
+        ? el(
+            "table",
+            { className: "data-table" },
+            el(
+              "thead",
+              {},
+              el(
+                "tr",
+                {},
+                el("th", { textContent: "Stage" }),
+                el("th", { textContent: "Matcher" }),
+                el("th", { textContent: "Kind" }),
+                el("th", { textContent: "Outcome" }),
+                el("th", { textContent: "Span" }),
+                el("th", { textContent: "Work" }),
+              ),
+            ),
+            el("tbody", {}, ...ruleRows),
+          )
+        : el("p", { className: "mono-meta", textContent: "No rule sub-events recorded." }),
+    );
+
+    // Intermediate snapshots card
+    const snapItems = (vm.snapshots ?? []).map((snap) =>
+      el(
+        "div",
+        { className: "disclosure-box" },
+        el("strong", { textContent: `${snap.kind}` }),
+        " ",
+        el("span", {
+          className: "mono-meta",
+          textContent: `(${snap.byteLength} UTF-8 B · ${snap.valueId})`,
+        }),
+        snap.available
+          ? el("pre", {
+              className: "snapshot-preview-box",
+              textContent: snap.previewTruncated ? `${snap.previewText} …` : snap.previewText || "(empty)",
+            })
+          : el("p", { className: "mono-meta", textContent: snap.reason ?? "Snapshot unavailable" }),
+      ),
+    );
+    const snapshotsCard = el(
+      "div",
+      { className: "dock-card" },
+      el("h3", {
+        textContent: `Intermediate Snapshots (${vm.snapshots?.length ?? 0}${vm.trace?.snapshotsTruncated ? ", truncated" : ""})`,
+      }),
+      snapItems.length > 0
+        ? el("div", {}, ...snapItems)
+        : el("p", { className: "mono-meta", textContent: "No intermediate snapshots captured." }),
+    );
+
+    blocks.push(stagesCard, el("div", { className: "dock-grid", style: "margin-top:0.5rem" }, rulesCard, snapshotsCard));
+    this.dom.dockPanelTrace.replaceChildren(...blocks);
+  }
+
+  renderNormalizationPanel() {
+    if (!this.dom.dockPanelNorm) return;
+    const norm = this.latestNormVm ?? buildNormalizationLensViewModel(null);
+    const traceVm = this.latestTraceVm;
+    const evalVm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+
+    if (norm.status === "idle") {
+      const canRunTrace = Boolean(
+        evalVm &&
+        evalVm.status === "evaluated" &&
+        !evalVm.stale &&
+        !evalVm.epochRetired &&
+        evalVm.bindings?.runId,
+      );
+      this.dom.dockPanelNorm.replaceChildren(
+        el(
+          "div",
+          { className: "norm-toolbar" },
+          el("button", {
+            type: "button",
+            className: "btn btn-sm btn-primary",
+            disabled: !canRunTrace,
+            textContent: "Run Authoritative Trace (diagnose)",
+            onClick: () => this.runAuthoritativeTrace(),
+          }),
+          el("span", { className: "tag tag-unavailable", textContent: `nfkc: ${norm.nfkc.status}` }),
+        ),
+        el("p", { className: "mono-meta", textContent: norm.reason }),
+        el("p", { className: "mono-meta", textContent: norm.methodDisclosure }),
+      );
+      return;
+    }
+
+    const blocks = [];
+    if (traceVm?.stale) {
+      blocks.push(
+        el("div", {
+          className: "notice-banner",
+          textContent: `Stale normalization lens (${traceVm.staleReasons.join("; ")}). Re-run Authoritative Trace to refresh.`,
+        }),
+      );
+    }
+
+    blocks.push(
+      el(
+        "div",
+        { className: "norm-toolbar" },
+        el("span", { className: "tag tag-ok", textContent: `kind: ${norm.kind}` }),
+        el("span", { className: "tag", textContent: `method: ${norm.method}` }),
+        el("span", { className: "tag", textContent: `source_stage: ${norm.sourceStage ?? "-"}` }),
+        el("span", {
+          className: "tag tag-unavailable",
+          title: norm.nfkc.reason,
+          textContent: `nfkc: ${norm.nfkc.status}`,
+        }),
+      ),
+      el("p", {
+        className: "mono-meta",
+        textContent: `${norm.methodDisclosure} ${norm.sourceStageDisclosure ?? ""} (${norm.nfkc.reason})`,
+      }),
+    );
+
+    if (norm.status !== "available" && norm.status !== "partial") {
+      blocks.push(
+        el("div", {
+          className: "disclosure-box",
+          textContent: `Normalization lens ${norm.status}: ${norm.reason}`,
+        }),
+      );
+      this.dom.dockPanelNorm.replaceChildren(...blocks);
+      return;
+    }
+
+    if (norm.truncated || !norm.complete) {
+      blocks.push(
+        el("div", {
+          className: "notice-banner",
+          textContent: "Normalization lens was truncated by scalar/step/debug budget; showing bounded prefix.",
+        }),
+      );
+    }
+
+    // 4 scalar tracks
+    const trackCards = norm.tracks.map((track) => {
+      const chips = track.scalars.slice(0, 64).map((s) =>
+        el("span", {
+          className: "norm-scalar-chip",
+          title: `bytes [${s.byteStart}, ${s.byteEnd})`,
+          textContent: `${s.charDisplay} ${s.hex} (CCC=${s.ccc})`,
+        }),
+      );
+      if (track.scalars.length > 64) {
+        chips.push(
+          el("span", {
+            className: "mono-meta",
+            textContent: `+${track.scalars.length - 64} more scalars`,
+          }),
+        );
+      }
+      return el(
+        "div",
+        { className: "dock-card" },
+        el("h3", { textContent: `${track.label} (${track.scalarCount} scalars)` }),
+        el("div", {
+          className: "snapshot-preview-box",
+          textContent: track.previewTruncated ? `${track.previewText} …` : track.previewText || "(empty)",
+        }),
+        el("div", { className: "norm-scalar-list" }, ...chips),
+      );
+    });
+    blocks.push(el("div", { className: "norm-tracks-grid" }, ...trackCards));
+
+    // Step table
+    const isStaleTrace = Boolean(traceVm?.stale);
+    const selectStep = (step) => {
+      if (!step.sourceSpan || isStaleTrace) return;
+      const st = this.selectionController.state;
+      this.selectionController.pin(
+        {
+          value: st.valueId,
+          space: st.spaceId,
+          start: step.sourceSpan.start,
+          end: step.sourceSpan.end,
+        },
+        {
+          origin: "normalization-lens",
+          clearHover: true,
+          note: `${step.kindLabel} (${step.form}): ${step.reason}`,
+        },
+      );
+    };
+
+    const stepRows = norm.steps.map((step) => {
+      const canSelectStep = Boolean(step.sourceSpan) && !isStaleTrace;
+      return el(
+        "tr",
+        {
+          className: "norm-step-row",
+          onClick: () => selectStep(step),
+        },
+        el("td", { className: "mono", textContent: String(step.index + 1) }),
+        el("td", { className: "mono", textContent: step.kindLabel }),
+        el("td", { className: "mono", textContent: step.form }),
+        el("td", { className: "mono", textContent: step.method }),
+        el("td", {
+          className: "mono",
+          textContent: `${step.inputScalars.join(" ") || "-"} -> ${step.outputScalars.join(" ") || "-"}`,
+        }),
+        el("td", { textContent: step.reason }),
+        el(
+          "td",
+          {},
+          el("button", {
+            type: "button",
+            className: "btn btn-sm",
+            disabled: !canSelectStep,
+            textContent: step.sourceSpan
+              ? isStaleTrace
+                ? `Stale [${step.sourceSpan.start}, ${step.sourceSpan.end})`
+                : `Select [${step.sourceSpan.start}, ${step.sourceSpan.end})`
+              : "N/A (unmapped)",
+            onClick: (e) => {
+              e?.stopPropagation?.();
+              selectStep(step);
+            },
+          }),
+        ),
+      );
+    });
+
+    blocks.push(
+      el(
+        "div",
+        { className: "dock-card" },
+        el("h3", { textContent: `Canonical Construction Steps (${norm.steps.length})` }),
+        stepRows.length > 0
+          ? el(
+              "table",
+              { className: "data-table" },
+              el(
+                "thead",
+                {},
+                el(
+                  "tr",
+                  {},
+                  el("th", { textContent: "#" }),
+                  el("th", { textContent: "Kind" }),
+                  el("th", { textContent: "Form" }),
+                  el("th", { textContent: "Method" }),
+                  el("th", { textContent: "Scalars" }),
+                  el("th", { textContent: "Reason & Notes" }),
+                  el("th", { textContent: "Source" }),
+                ),
+              ),
+              el("tbody", {}, ...stepRows),
+            )
+          : el("p", {
+              className: "mono-meta",
+              textContent: "No canonical decomposition, ordering, or composition transformations occurred (input already in NFC).",
+            }),
+      ),
+    );
+
+    this.dom.dockPanelNorm.replaceChildren(...blocks);
+  }
+
   #switchResultTab(tab) {
     this.activeResultTab = tab;
     this.dom.tabLedger.classList.toggle("active", tab === "ledger");
@@ -2722,6 +3354,8 @@ export class WorkbenchApp {
       browser: [this.dom.dockTabBrowser, this.dom.dockPanelBrowser],
       caps: [this.dom.dockTabCaps, this.dom.dockPanelCaps],
       budget: [this.dom.dockTabBudget, this.dom.dockPanelBudget],
+      trace: [this.dom.dockTabTrace, this.dom.dockPanelTrace],
+      norm: [this.dom.dockTabNorm, this.dom.dockPanelNorm],
     };
     for (const [k, [btn, panel]] of Object.entries(map)) {
       const active = k === tab;

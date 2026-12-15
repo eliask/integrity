@@ -705,3 +705,79 @@ button, input, select, textarea {
   background: var(--surface-alt);
   font-size: 0.82rem;
 }
+
+.trace-toolbar, .norm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.65rem;
+  margin-bottom: 0.55rem;
+}
+
+.tag-ok {
+  border-color: var(--pass-border);
+  color: var(--pass-fg);
+  background: var(--pass-bg);
+}
+
+.tag-err {
+  border-color: var(--refuse-border);
+  color: var(--refuse-fg);
+  background: var(--refuse-bg);
+}
+
+.work-invariant-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+  background: var(--surface-alt);
+  margin-bottom: 0.55rem;
+  font-size: 0.81rem;
+}
+
+.norm-tracks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.norm-scalar-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.3rem;
+}
+
+.norm-scalar-chip {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  padding: 0.1rem 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 0.2rem;
+  background: var(--surface);
+}
+
+.norm-step-row {
+  cursor: pointer;
+}
+
+.norm-step-row:hover {
+  background: var(--surface-alt);
+}
+
+.snapshot-preview-box {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  padding: 0.3rem 0.45rem;
+  margin: 0.25rem 0 0;
+}

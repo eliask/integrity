@@ -181,7 +181,9 @@ export function deriveEvaluationViewModel({
     }
     if (
       expectedContext.interpretation !== undefined &&
-      JSON.stringify(evaluation.key.interpretation) !== JSON.stringify(expectedContext.interpretation)
+      (evaluation.key.interpretation?.kind !== expectedContext.interpretation?.kind ||
+        (evaluation.key.interpretation?.encoding ?? null) !==
+          (expectedContext.interpretation?.encoding ?? null))
     ) {
       staleReasons.push("Interpretation mismatch");
     }
