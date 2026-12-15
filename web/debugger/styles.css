@@ -620,6 +620,7 @@ body.itd-page {
   border-radius: 0.25rem;
   background: transparent;
   cursor: pointer;
+  transform: translateX(-50%);
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -663,6 +664,34 @@ body.itd-page {
 .itd-marked-text button.itd-text-marker.is-structure .itd-text-marker-pip {
   background: var(--itd-surface);
   border: 2px solid var(--itd-pin-color);
+  box-shadow: none;
+}
+
+.itd-marked-text .itd-text-marker-pip.is-count {
+  width: auto;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  font-family: var(--itd-sans);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.itd-marked-text button.itd-text-marker.is-refuse .itd-text-marker-pip.is-count {
+  border-radius: 3px;
+  transform: none;
+}
+
+.itd-marked-text button.itd-text-marker.is-structure .itd-text-marker-pip.is-count {
+  background: var(--itd-surface);
+  color: var(--itd-struct-line);
+  border: 1.5px solid var(--itd-struct-line);
   box-shadow: none;
 }
 
@@ -751,6 +780,22 @@ body.itd-page {
 
 .itd-marked-text .itd-reveal-text-run {
   unicode-bidi: isolate;
+}
+
+.itd-marked-text .itd-reveal-selection {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.16rem;
+  background: rgba(37, 99, 235, 0.14);
+  outline: 1px solid rgba(37, 99, 235, 0.35);
+  border-radius: 0.25rem;
+  padding: 0.02rem 0.18rem;
+  color: inherit;
+}
+
+.itd-marked-text button.itd-reveal-token.is-hovered {
+  box-shadow: 0 0 0 2px var(--itd-accent);
 }
 
 .itd-marked-text button.itd-reveal-token {

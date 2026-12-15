@@ -551,7 +551,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // --- 3. Dense 4-line example (8 marked items, non-overlap, grouped list, active-line switch, result stays in viewport) ---
     await selectExampleAndWait(
       "dense-pasted-excerpt",
-      "() => document.querySelectorAll('.itd-text-marker').length === 8 && document.querySelector('.itd-result-alternative') !== null",
+      "() => document.querySelectorAll('.itd-text-marker').length === 7 && document.querySelector('.itd-result-alternative') !== null",
     );
 
     for (const [w, h] of [[1900, 1850], [1280, 800], [390, 844]]) {
@@ -571,8 +571,16 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
             if (horiz && vert) overlaps.push([a.id, b.id]);
           }
         }
+        const boundaryCounts = Array.from(document.querySelectorAll('.itd-text-marker')).map(
+          (el) => Number(el.getAttribute('data-boundary-count') || '1'),
+        );
+        const countPipTexts = Array.from(document.querySelectorAll('.itd-text-marker-pip.is-count')).map(
+          (el) => el.textContent,
+        );
         return {
           pinCount: pins.length,
+          totalBoundaryCount: boundaryCounts.reduce((a, b) => a + b, 0),
+          countPipTexts,
           minW: Math.min(...pins.map((p) => p.width)),
           minH: Math.min(...pins.map((p) => p.height)),
           overlaps,
@@ -586,7 +594,9 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
         };
       })()`);
 
-      assert.equal(denseGeom.pinCount, 8, `Expected 8 visible markers at ${w}x${h}`);
+      assert.equal(denseGeom.pinCount, 7, `Expected 7 distinct boundary/glyph markers at ${w}x${h}`);
+      assert.equal(denseGeom.totalBoundaryCount, 8, `Expected 8 underlying marks summed across boundary pins at ${w}x${h}`);
+      assert.deepEqual(denseGeom.countPipTexts, ["2"], `Expected one grouped count-2 pip at ${w}x${h}`);
       assert.ok(denseGeom.minW >= 14 && denseGeom.minH >= 20, `Hitboxes too small at ${w}x${h}`);
       assert.deepEqual(denseGeom.overlaps, [], `Marker overlaps at ${w}x${h}: ${JSON.stringify(denseGeom.overlaps)}`);
       assert.ok(denseGeom.markedTop <= denseGeom.stageTop, "Grouped summary must sit above text");

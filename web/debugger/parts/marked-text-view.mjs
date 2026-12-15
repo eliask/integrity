@@ -40,75 +40,52 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function layoutNonOverlappingPins(measuredItems, stageWidth) {
-  const MIN_PIN_GAP = 18;
-  const EDGE_PAD = 10;
-  const maxX = Math.max(EDGE_PAD, stageWidth - EDGE_PAD);
+const BIDI_OPENING_CONTROLS = new Set([0x202a, 0x202b, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068]);
+const BIDI_BOUNDARY_CONTROLS = new Set([0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]);
 
+const KIND_PRIORITY = { refuse: 3, repair: 2, structure: 1 };
+
+function groupMeasuredMarkers(measuredItems) {
   const sorted = [...measuredItems].sort(
     (a, b) =>
       a.glyphTop - b.glyphTop ||
       a.rawPinX - b.rawPinX ||
-      a.marker.displayStart - b.marker.displayStart,
+      a.marker.nativeStart - b.marker.nativeStart,
   );
-  const lines = [];
+  const grouped = [];
   for (const item of sorted) {
-    const curLine = lines[lines.length - 1];
-    if (!curLine || Math.abs(item.glyphTop - curLine[0].glyphTop) > 14) {
-      lines.push([item]);
-    } else {
-      curLine.push(item);
+    if (item.spanBox !== null) {
+      grouped.push({
+        ...item,
+        primaryMarker: item.marker,
+        markers: [item.marker],
+        kind: item.marker.kind,
+      });
+      continue;
     }
-  }
-
-  for (const lineItems of lines) {
-    lineItems.sort(
-      (a, b) => a.rawPinX - b.rawPinX || a.marker.displayStart - b.marker.displayStart,
+    const match = grouped.find(
+      (g) =>
+        g.spanBox === null &&
+        Math.abs(g.glyphTop - item.glyphTop) <= 10 &&
+        Math.abs(g.rawPinX - item.rawPinX) <= 1.5,
     );
-    const clusters = [];
-    for (const item of lineItems) {
-      const prevCluster = clusters[clusters.length - 1];
-      if (!prevCluster) {
-        clusters.push([item]);
-        continue;
+    if (match) {
+      match.markers.push(item.marker);
+      match.markers.sort((a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd);
+      match.primaryMarker = match.markers[0];
+      if ((KIND_PRIORITY[item.marker.kind] ?? 0) > (KIND_PRIORITY[match.kind] ?? 0)) {
+        match.kind = item.marker.kind;
       }
-      const prevLast = prevCluster[prevCluster.length - 1];
-      const expectedSpan = prevCluster.length * MIN_PIN_GAP;
-      if (
-        item.rawPinX - prevLast.rawPinX < MIN_PIN_GAP ||
-        item.rawPinX - prevCluster[0].rawPinX < expectedSpan
-      ) {
-        prevCluster.push(item);
-      } else {
-        clusters.push([item]);
-      }
-    }
-
-    for (const cluster of clusters) {
-      const mean = cluster.reduce((sum, it) => sum + it.rawPinX, 0) / cluster.length;
-      const halfSpan = ((cluster.length - 1) * MIN_PIN_GAP) / 2;
-      const startX = Math.max(
-        EDGE_PAD,
-        Math.min(mean - halfSpan, maxX - (cluster.length - 1) * MIN_PIN_GAP),
-      );
-      for (let i = 0; i < cluster.length; i += 1) {
-        cluster[i].displayX = Math.max(EDGE_PAD, Math.min(startX + i * MIN_PIN_GAP, maxX));
-      }
-    }
-
-    for (let i = 1; i < lineItems.length; i += 1) {
-      if (lineItems[i].displayX - lineItems[i - 1].displayX < MIN_PIN_GAP) {
-        lineItems[i].displayX = Math.min(maxX, lineItems[i - 1].displayX + MIN_PIN_GAP);
-      }
-    }
-    for (let i = lineItems.length - 2; i >= 0; i -= 1) {
-      if (lineItems[i + 1].displayX - lineItems[i].displayX < MIN_PIN_GAP) {
-        lineItems[i].displayX = Math.max(EDGE_PAD, lineItems[i + 1].displayX - MIN_PIN_GAP);
-      }
+    } else {
+      grouped.push({
+        ...item,
+        primaryMarker: item.marker,
+        markers: [item.marker],
+        kind: item.marker.kind,
+      });
     }
   }
-
-  return measuredItems;
+  return grouped;
 }
 
 export function createMarkedTextView(container, callbacks = {}) {
@@ -117,12 +94,17 @@ export function createMarkedTextView(container, callbacks = {}) {
   const examples = callbacks.examples ?? [];
 
   let latestVm = null;
-  let hoveredMarkerId = null;
+  let hoveredMarkerIds = new Set();
   let lastMeasured = [];
   let lastStageRect = null;
   let lastPointerWasTouch = false;
   let lastExternalSourceKey = null;
+  let currentTextareaSelection = null;
+  let pendingPasteCaret = null;
+  let lastSyncedSelectedMarkerId = null;
+  let lastSeenSourceKey = null;
   let suppressNextInput = false;
+  let suppressNextSelectionSync = false;
   let isComposing = false;
   let disposed = false;
 
@@ -318,16 +300,58 @@ export function createMarkedTextView(container, callbacks = {}) {
     }
   };
 
-  const detectCaretLineIndex = () => {
-    if (!textInput || !latestVm?.lines || latestVm.lines.length <= 1) return;
-    const pos = textInput.selectionStart ?? 0;
+  const findLineIndexForDisplayPos = (pos) => {
+    if (!latestVm?.lines?.length) return -1;
+    const clamped = Math.max(0, Math.min(pos, latestVm.sourceText?.length ?? pos));
     const idx = latestVm.lines.findIndex(
-      (ln) => pos >= ln.displayStart && pos <= ln.displayEnd,
+      (ln) => clamped >= ln.displayStart && clamped <= ln.displayEnd,
     );
+    return idx >= 0 ? idx : latestVm.lines.length - 1;
+  };
+
+  const syncCaretAndSelection = (ev) => {
+    if (suppressNextSelectionSync || !textInput || textInput.hidden || !latestVm?.lines?.length) {
+      return;
+    }
+    const rawStart = textInput.selectionStart ?? 0;
+    const rawEnd = textInput.selectionEnd ?? rawStart;
+    const start = Math.min(rawStart, rawEnd);
+    const end = Math.max(rawStart, rawEnd);
+    const focusPos = textInput.selectionDirection === "backward" ? start : end;
+    if (
+      (ev?.type === "selectionchange" || ev?.type === "select") &&
+      pendingPasteCaret &&
+      start === pendingPasteCaret.start &&
+      end === pendingPasteCaret.end
+    ) {
+      currentTextareaSelection = { start, end, focusPos };
+      return;
+    }
+    pendingPasteCaret = null;
+    const prevSel = currentTextareaSelection;
+    const selChanged =
+      !prevSel ||
+      prevSel.start !== start ||
+      prevSel.end !== end ||
+      prevSel.focusPos !== focusPos;
+    currentTextareaSelection = { start, end, focusPos };
+
+    const idx = findLineIndexForDisplayPos(focusPos);
     if (idx >= 0 && idx !== latestVm.activeLine?.index) {
       callbacks.onSetActiveLine?.(idx, true);
+    } else if (selChanged) {
+      renderActiveLineReveal(latestVm);
     }
   };
+
+  const onDocumentSelectionChange = (ev) => {
+    if (typeof document !== "undefined" && document.activeElement === textInput) {
+      syncCaretAndSelection(ev);
+    }
+  };
+  if (typeof document !== "undefined") {
+    document.addEventListener("selectionchange", onDocumentSelectionChange);
+  }
 
   if (textInput) {
     textInput.addEventListener("compositionstart", () => {
@@ -338,11 +362,13 @@ export function createMarkedTextView(container, callbacks = {}) {
       if (suppressNextInput) return;
       syncMirrorAndHeight(textInput.value);
       callbacks.onInputText?.(textInput.value, { fromComposition: true });
+      syncCaretAndSelection();
     });
     textInput.addEventListener("input", () => {
       if (suppressNextInput) return;
       syncMirrorAndHeight(textInput.value);
       callbacks.onInputText?.(textInput.value, { isComposing });
+      syncCaretAndSelection();
     });
     textInput.addEventListener("paste", (ev) => {
       if (!ev.clipboardData || typeof ev.clipboardData.getData !== "function") return;
@@ -358,6 +384,7 @@ export function createMarkedTextView(container, callbacks = {}) {
         textInput.value.slice(selEnd);
 
       suppressNextInput = true;
+      suppressNextSelectionSync = true;
       let cleanExec = false;
       try {
         if (typeof document.execCommand === "function") {
@@ -370,7 +397,12 @@ export function createMarkedTextView(container, callbacks = {}) {
       if (!cleanExec) {
         textInput.setRangeText(displayInserted, selStart, selEnd, "end");
       }
+      suppressNextSelectionSync = false;
       suppressNextInput = false;
+      const pStart = textInput.selectionStart ?? 0;
+      const pEnd = textInput.selectionEnd ?? pStart;
+      pendingPasteCaret = { start: Math.min(pStart, pEnd), end: Math.max(pStart, pEnd) };
+      currentTextareaSelection = { start: pendingPasteCaret.start, end: pendingPasteCaret.end, focusPos: pEnd };
       syncMirrorAndHeight(textInput.value);
       callbacks.onInterceptedPaste?.({
         rawPasted,
@@ -382,8 +414,9 @@ export function createMarkedTextView(container, callbacks = {}) {
       syncMirrorAndHeight(textInput.value);
       renderOverlayAndBands(latestVm);
     });
-    textInput.addEventListener("keyup", detectCaretLineIndex);
-    textInput.addEventListener("mouseup", detectCaretLineIndex);
+    for (const evName of ["selectionchange", "keyup", "mouseup", "select", "click", "focus"]) {
+      textInput.addEventListener(evName, syncCaretAndSelection);
+    }
   }
 
   // Drag & drop files
@@ -556,6 +589,34 @@ export function createMarkedTextView(container, callbacks = {}) {
       };
     }
 
+    // Documented BiDi opening-control anchor: visual left edge of the run it opens
+    const targetCp = start < textLen ? text.codePointAt(start) : null;
+    if (typeof targetCp === "number" && BIDI_OPENING_CONTROLS.has(targetCp)) {
+      let runEnd = end;
+      while (runEnd < textLen && text[runEnd] !== "\n") {
+        const nextCp = text.codePointAt(runEnd);
+        if (typeof nextCp === "number" && BIDI_BOUNDARY_CONTROLS.has(nextCp)) break;
+        runEnd += nextCp > 0xffff ? 2 : 1;
+      }
+      if (runEnd > end) {
+        const runRange = document.createRange();
+        runRange.setStart(mirrorTextNode, end);
+        runRange.setEnd(mirrorTextNode, runEnd);
+        const runRect = runRange.getBoundingClientRect();
+        if (runRect.height > 0 && runRect.width > 0) {
+          const pinX = Math.max(0, runRect.left - stageRect.left);
+          return {
+            marker,
+            rawPinX: pinX,
+            displayX: pinX,
+            glyphTop: runRect.top,
+            glyphBottom: runRect.bottom,
+            spanBox: null,
+          };
+        }
+      }
+    }
+
     // Walk backward on current line (e.g. collapsed ZWSP or CRLF at line end)
     let k = start;
     while (k > 0 && text[k - 1] !== "\n") {
@@ -564,7 +625,7 @@ export function createMarkedTextView(container, callbacks = {}) {
       r.setEnd(mirrorTextNode, k);
       const b = r.getBoundingClientRect();
       if (b.height > 0 && b.width > 0.5) {
-        const pinX = b.right - stageRect.left;
+        const pinX = Math.max(0, b.right - stageRect.left);
         return {
           marker,
           rawPinX: pinX,
@@ -577,7 +638,7 @@ export function createMarkedTextView(container, callbacks = {}) {
       k -= 1;
     }
 
-    // Line start / index 0 (e.g. U+202E at start of line)
+    // Line start / index 0 (e.g. zero-width mark at start of line)
     let f = end;
     while (f < textLen && text[f] !== "\n") {
       const r = document.createRange();
@@ -591,11 +652,11 @@ export function createMarkedTextView(container, callbacks = {}) {
         lr.setStart(mirrorTextNode, f);
         lr.setEnd(mirrorTextNode, lineEnd);
         const lb = lr.getBoundingClientRect();
-        const pinX = (lb.width > 0 ? lb.left : b.left) - stageRect.left;
+        const pinX = Math.max(0, (lb.width > 0 ? lb.left : b.left) - stageRect.left);
         return {
           marker,
-          rawPinX: Math.max(10, pinX),
-          displayX: Math.max(10, pinX),
+          rawPinX: pinX,
+          displayX: pinX,
           glyphTop: b.top,
           glyphBottom: b.bottom,
           spanBox: null,
@@ -604,10 +665,11 @@ export function createMarkedTextView(container, callbacks = {}) {
       f += 1;
     }
 
+    const fallbackX = Math.max(0, fallbackRect.left - stageRect.left);
     return {
       marker,
-      rawPinX: Math.max(10, fallbackRect.left - stageRect.left),
-      displayX: Math.max(10, fallbackRect.left - stageRect.left),
+      rawPinX: fallbackX,
+      displayX: fallbackX,
       glyphTop: fallbackRect.top,
       glyphBottom: fallbackRect.bottom,
       spanBox: null,
@@ -615,33 +677,43 @@ export function createMarkedTextView(container, callbacks = {}) {
   }
 
   function syncPinActiveState() {
-    const nodes = [
-      ...markerOverlay.querySelectorAll("button.itd-text-marker"),
-      ...bandLayer.querySelectorAll(".itd-span-highlight-box"),
-    ];
-    for (const node of nodes) {
-      const markerId = node.getAttribute("data-marker-id");
-      const isActive =
-        markerId === latestVm?.selectedMarker?.id || markerId === hoveredMarkerId;
-      node.classList.toggle("is-active", isActive);
+    const selectedId = latestVm?.selectedMarker?.id ?? null;
+    for (const pin of markerOverlay.querySelectorAll("button.itd-text-marker")) {
+      const idsRaw = pin.getAttribute("data-marker-ids") || pin.getAttribute("data-marker-id") || "";
+      const ids = idsRaw ? idsRaw.split(",") : [];
+      const isActive = ids.some((id) => id === selectedId || hoveredMarkerIds.has(id));
+      pin.classList.toggle("is-active", isActive);
+    }
+    for (const box of bandLayer.querySelectorAll(".itd-span-highlight-box")) {
+      const id = box.getAttribute("data-marker-id");
+      box.classList.toggle("is-active", Boolean(id && (id === selectedId || hoveredMarkerIds.has(id))));
+    }
+    for (const tok of activeLineReveal.querySelectorAll(".itd-reveal-token")) {
+      const id = tok.getAttribute("data-marker-id");
+      tok.classList.toggle("is-hovered", Boolean(id && hoveredMarkerIds.has(id)));
     }
   }
 
   function renderTooltip() {
-    if (!hoveredMarkerId || !lastStageRect || !lastMeasured.length) {
+    if (!hoveredMarkerIds.size || !lastStageRect || !lastMeasured.length) {
       tooltipLayer.replaceChildren();
       return;
     }
-    const hoveredEntry = lastMeasured.find((e) => e.marker.id === hoveredMarkerId) ?? null;
+    const hoveredEntry =
+      lastMeasured.find((e) => e.markers.some((m) => hoveredMarkerIds.has(m.id))) ?? null;
     if (!hoveredEntry) {
       tooltipLayer.replaceChildren();
       return;
     }
-    const m = hoveredEntry.marker;
+    const markers = hoveredEntry.markers;
+    const text =
+      markers.length > 1
+        ? `${markers.length} marks: ${markers.map((m) => m.token).join(" + ")}`
+        : `${markers[0].token} · ${markers[0].label}`;
     const tooltipNode = el(
       "div",
-      { className: `itd-marker-tooltip is-${m.kind}` },
-      el("span", { textContent: `${m.token} · ${m.label}` }),
+      { className: `itd-marker-tooltip is-${hoveredEntry.kind}` },
+      el("span", { textContent: text }),
     );
     tooltipNode.style.left = "0px";
     tooltipNode.style.top = "0px";
@@ -652,7 +724,7 @@ export function createMarkedTextView(container, callbacks = {}) {
     const bottomLocal = hoveredEntry.glyphBottom - lastStageRect.top;
     const desiredTop =
       topLocal >= ttRect.height + 6 ? topLocal - ttRect.height - 4 : bottomLocal + 12;
-    const desiredLeft = hoveredEntry.displayX - ttRect.width / 2;
+    const desiredLeft = hoveredEntry.rawPinX - ttRect.width / 2;
     const maxLeft = Math.max(8, lastStageRect.width - ttRect.width - 8);
     tooltipNode.style.left = `${Math.round(Math.max(8, Math.min(desiredLeft, maxLeft)))}px`;
     tooltipNode.style.top = `${Math.round(desiredTop)}px`;
@@ -710,30 +782,30 @@ export function createMarkedTextView(container, callbacks = {}) {
       return;
     }
 
-    const measured = [];
+    const rawMeasured = [];
     for (const marker of vm.markers) {
       if (marker.inDisplayWindow === false) continue;
       const pos = measureMarkerPosition(marker, stageRect, vm);
-      if (pos) measured.push(pos);
+      if (pos) rawMeasured.push(pos);
     }
 
-    layoutNonOverlappingPins(measured, stageRect.width);
-    lastMeasured = measured;
+    const grouped = groupMeasuredMarkers(rawMeasured);
+    lastMeasured = grouped;
     lastStageRect = stageRect;
 
     const pinNodes = [];
 
-    for (const entry of measured) {
-      const { marker, displayX, glyphTop, glyphBottom, spanBox } = entry;
-      const isSelected = vm.selectedMarker?.id === marker.id;
-      const isHovered = hoveredMarkerId === marker.id;
+    for (const entry of grouped) {
+      const { primaryMarker, markers, kind, rawPinX, glyphTop, glyphBottom, spanBox } = entry;
+      const isSelected = markers.some((m) => vm.selectedMarker?.id === m.id);
+      const isHovered = markers.some((m) => hoveredMarkerIds.has(m.id));
       const isActive = isSelected || isHovered;
       const hasBox = Boolean(spanBox);
 
       if (spanBox) {
         const hl = el("span", {
-          className: `itd-span-highlight-box is-${marker.kind}${isActive ? " is-active" : ""}`,
-          "data-marker-id": marker.id,
+          className: `itd-span-highlight-box is-${kind}${isActive ? " is-active" : ""}`,
+          "data-marker-id": primaryMarker.id,
         });
         hl.style.left = `${Math.round(spanBox.left - (backdropRect.left - stageRect.left))}px`;
         hl.style.top = `${Math.round(spanBox.top - (backdropRect.top - stageRect.top))}px`;
@@ -748,62 +820,78 @@ export function createMarkedTextView(container, callbacks = {}) {
         continue;
       }
 
+      const ariaLabel =
+        markers.length > 1
+          ? `${markers.length} marks at this boundary: ${markers.map((m) => `${m.label} (${m.codePointHex})`).join(", ")}`
+          : `${primaryMarker.label} (${primaryMarker.codePointHex})`;
+
+      const pipNode =
+        markers.length > 1
+          ? el("span", {
+              className: "itd-text-marker-pip is-count",
+              textContent: String(markers.length),
+            })
+          : el("span", { className: "itd-text-marker-pip" });
+
       const pin = el(
         "button",
         {
           type: "button",
-          className: `itd-text-marker is-${marker.kind}${hasBox ? " is-boxed" : ""}${isActive ? " is-active" : ""}`,
-          "aria-label": `${marker.label} (${marker.codePointHex})`,
+          className: `itd-text-marker is-${kind}${hasBox ? " is-boxed" : ""}${isActive ? " is-active" : ""}`,
+          "aria-label": ariaLabel,
           "aria-expanded": String(isSelected),
-          "data-marker-id": marker.id,
-          onClick: () => callbacks.onSelectMarker?.(marker.id),
+          "data-marker-id": primaryMarker.id,
+          "data-marker-ids": markers.map((m) => m.id).join(","),
+          "data-boundary-count": String(markers.length),
+          onClick: () => callbacks.onSelectMarker?.(primaryMarker.id),
         },
         hasBox ? null : el("span", { className: "itd-text-marker-line" }),
-        el("span", { className: "itd-text-marker-pip" }),
+        pipNode,
       );
-      pin.style.left = `${Math.round(displayX - 8)}px`;
+      pin.style.left = `${rawPinX}px`;
       pin.style.top = `${pinTop}px`;
       pin.style.height = `${pinHeight}px`;
+
+      const entryIds = markers.map((m) => m.id);
+      const setEntryHovered = (on) => {
+        if (on) {
+          hoveredMarkerIds = new Set(entryIds);
+        } else {
+          const next = new Set(hoveredMarkerIds);
+          let removed = false;
+          for (const id of entryIds) {
+            if (next.delete(id)) removed = true;
+          }
+          if (!removed) return;
+          hoveredMarkerIds = next;
+        }
+        syncPinActiveState();
+        renderTooltip();
+      };
 
       pin.addEventListener("pointerenter", (ev) => {
         if (ev.pointerType === "touch") return;
         lastPointerWasTouch = false;
-        if (hoveredMarkerId !== marker.id) {
-          hoveredMarkerId = marker.id;
-          syncPinActiveState();
-          renderTooltip();
-        }
+        setEntryHovered(true);
       });
       pin.addEventListener("pointerleave", (ev) => {
         if (ev.pointerType === "touch") return;
-        if (hoveredMarkerId === marker.id) {
-          hoveredMarkerId = null;
-          syncPinActiveState();
-          renderTooltip();
-        }
+        setEntryHovered(false);
       });
       pin.addEventListener("pointerdown", (ev) => {
         lastPointerWasTouch = ev.pointerType === "touch";
-        if (lastPointerWasTouch) {
-          hoveredMarkerId = null;
+        if (lastPointerWasTouch && hoveredMarkerIds.size) {
+          hoveredMarkerIds = new Set();
           syncPinActiveState();
           renderTooltip();
         }
       });
       pin.addEventListener("focus", () => {
         if (lastPointerWasTouch) return;
-        if (hoveredMarkerId !== marker.id) {
-          hoveredMarkerId = marker.id;
-          syncPinActiveState();
-          renderTooltip();
-        }
+        setEntryHovered(true);
       });
       pin.addEventListener("blur", () => {
-        if (hoveredMarkerId === marker.id) {
-          hoveredMarkerId = null;
-          syncPinActiveState();
-          renderTooltip();
-        }
+        setEntryHovered(false);
       });
 
       pinNodes.push(pin);
@@ -906,22 +994,99 @@ export function createMarkedTextView(container, callbacks = {}) {
       return;
     }
 
-    activeLineReveal.hidden = false;
-    const tokenNodes = segs.map((seg) => {
-      if (seg.kind === "text") {
-        return el("span", { className: "itd-reveal-text-run", textContent: seg.text });
-      }
-      const isSelected = vm.selectedMarker?.id === seg.markerId;
-      return el("button", {
-        type: "button",
-        className: `itd-reveal-token is-${seg.markerKind}`,
-        textContent: seg.token,
-        "aria-label": `${seg.label} (${seg.codePointHex})`,
-        "aria-expanded": String(isSelected),
-        onClick: () => callbacks.onSelectMarker?.(seg.markerId),
-      });
-    });
+    const sel =
+      vm.sourceMap.isTextareaLossless &&
+      currentTextareaSelection &&
+      currentTextareaSelection.end > currentTextareaSelection.start &&
+      currentTextareaSelection.start >= vm.activeLine.utf16Start &&
+      currentTextareaSelection.end <= vm.activeLine.utf16End
+        ? currentTextareaSelection
+        : null;
 
+    const pieces = [];
+    for (const seg of segs) {
+      if (seg.kind === "text") {
+        if (
+          sel &&
+          !seg.isTruncated &&
+          typeof seg.displayStart === "number" &&
+          typeof seg.displayEnd === "number" &&
+          seg.displayEnd - seg.displayStart === seg.text.length &&
+          seg.displayEnd > sel.start &&
+          seg.displayStart < sel.end
+        ) {
+          const splitA = Math.max(0, sel.start - seg.displayStart);
+          const splitB = Math.min(seg.text.length, sel.end - seg.displayStart);
+          if (splitA > 0) {
+            pieces.push({
+              selected: false,
+              node: el("span", { className: "itd-reveal-text-run", textContent: seg.text.slice(0, splitA) }),
+            });
+          }
+          if (splitB > splitA) {
+            pieces.push({
+              selected: true,
+              node: el("span", { className: "itd-reveal-text-run", textContent: seg.text.slice(splitA, splitB) }),
+            });
+          }
+          if (splitB < seg.text.length) {
+            pieces.push({
+              selected: false,
+              node: el("span", { className: "itd-reveal-text-run", textContent: seg.text.slice(splitB) }),
+            });
+          }
+        } else {
+          pieces.push({
+            selected: false,
+            node: el("span", { className: "itd-reveal-text-run", textContent: seg.text }),
+          });
+        }
+        continue;
+      }
+
+      const isSelected = vm.selectedMarker?.id === seg.markerId;
+      const isHovered = Boolean(seg.markerId && hoveredMarkerIds.has(seg.markerId));
+      const inSelection = Boolean(
+        sel &&
+          typeof seg.displayStart === "number" &&
+          typeof seg.displayEnd === "number" &&
+          (seg.displayEnd > seg.displayStart
+            ? seg.displayEnd > sel.start && seg.displayStart < sel.end
+            : sel.start < seg.displayStart && seg.displayStart < sel.end),
+      );
+      pieces.push({
+        selected: inSelection,
+        node: el("button", {
+          type: "button",
+          className: `itd-reveal-token is-${seg.markerKind}${isHovered ? " is-hovered" : ""}`,
+          textContent: seg.token,
+          "data-marker-id": seg.markerId,
+          "aria-label": `${seg.label} (${seg.codePointHex})`,
+          "aria-expanded": String(isSelected),
+          onClick: () => callbacks.onSelectMarker?.(seg.markerId),
+        }),
+      });
+    }
+
+    const tokenNodes = [];
+    let activeMark = null;
+    for (const p of pieces) {
+      if (p.selected) {
+        if (!activeMark) {
+          activeMark = el("mark", {
+            className: "itd-reveal-selection",
+            "data-role": "reveal-selection",
+          });
+          tokenNodes.push(activeMark);
+        }
+        activeMark.appendChild(p.node);
+      } else {
+        activeMark = null;
+        tokenNodes.push(p.node);
+      }
+    }
+
+    activeLineReveal.hidden = false;
     activeLineReveal.replaceChildren(
       el("span", { className: "itd-active-line-label", textContent: vm.activeLine.label }),
       el("div", { className: "itd-active-line-tokens" }, ...tokenNodes),
@@ -1010,6 +1175,51 @@ export function createMarkedTextView(container, callbacks = {}) {
       { className: "itd-bad-text-runs", "data-role": "malformed-text", tabindex: "0" },
       ...nodes,
     );
+    runsEl.addEventListener("click", (ev) => {
+      if (ev.target?.closest?.('[data-role="byte-badge"], [data-role="folded-cluster"]')) {
+        return;
+      }
+      if (!latestVm?.lines?.length) return;
+      let clickedDispPos = null;
+      let caretNode = null;
+      let caretOffset = 0;
+      if (typeof document.caretPositionFromPoint === "function") {
+        const pos = document.caretPositionFromPoint(ev.clientX, ev.clientY);
+        if (pos) {
+          caretNode = pos.offsetNode;
+          caretOffset = pos.offset;
+        }
+      } else if (typeof document.caretRangeFromPoint === "function") {
+        const range = document.caretRangeFromPoint(ev.clientX, ev.clientY);
+        if (range) {
+          caretNode = range.startContainer;
+          caretOffset = range.startOffset;
+        }
+      }
+      if (caretNode) {
+        const match = nodeRanges.find(
+          (nr) => nr.node === caretNode || nr.node.contains?.(caretNode),
+        );
+        if (match) {
+          clickedDispPos = match.displayStart + (caretNode.nodeType === Node.TEXT_NODE ? caretOffset : 0);
+        }
+      }
+      let targetIdx = -1;
+      if (typeof clickedDispPos === "number") {
+        targetIdx = latestVm.lines.findIndex(
+          (ln) => clickedDispPos >= ln.displayStart && clickedDispPos <= ln.displayEnd,
+        );
+      }
+      if (targetIdx < 0) {
+        const rect = runsEl.getBoundingClientRect();
+        const relY = Math.max(0, ev.clientY - rect.top + runsEl.scrollTop);
+        const lh = parseFloat(getComputedStyle(runsEl).lineHeight) || 24;
+        targetIdx = Math.max(0, Math.min(Math.floor(relY / lh), latestVm.lines.length - 1));
+      }
+      if (targetIdx >= 0 && targetIdx !== latestVm.activeLine?.index) {
+        callbacks.onSetActiveLine?.(targetIdx, true);
+      }
+    });
     if (vm.scopeBar?.isWindowed) {
       runsEl.addEventListener("scroll", () => {
         const sb = latestVm?.scopeBar;
@@ -1036,6 +1246,12 @@ export function createMarkedTextView(container, callbacks = {}) {
     update(vm) {
       latestVm = vm;
       if (!vm) return;
+
+      if (vm.sourceKey !== lastSeenSourceKey) {
+        lastSeenSourceKey = vm.sourceKey;
+        currentTextareaSelection = null;
+        lastSyncedSelectedMarkerId = null;
+      }
 
       if (selExample) {
         if (vm.exampleId) {
@@ -1097,6 +1313,33 @@ export function createMarkedTextView(container, callbacks = {}) {
         }
       }
 
+      const selId = vm.selectedMarker?.id ?? null;
+      if (selId !== lastSyncedSelectedMarkerId) {
+        lastSyncedSelectedMarkerId = selId;
+        if (
+          selId &&
+          !useMalformed &&
+          textInput &&
+          !textInput.hidden &&
+          !isComposing &&
+          textInput.value === vm.sourceText &&
+          document.activeElement !== textInput
+        ) {
+          const pos = Math.max(
+            0,
+            Math.min(vm.selectedMarker.displayStart ?? 0, textInput.value.length),
+          );
+          suppressNextSelectionSync = true;
+          try {
+            textInput.setSelectionRange(pos, pos);
+          } catch {
+            // ignore unsupported selection on detached element
+          }
+          currentTextareaSelection = { start: pos, end: pos, focusPos: pos };
+          suppressNextSelectionSync = false;
+        }
+      }
+
       renderMarkedList(vm);
       renderScopeBar(vm);
       renderOverlayAndBands(vm);
@@ -1108,6 +1351,9 @@ export function createMarkedTextView(container, callbacks = {}) {
       if (resizeObserver) resizeObserver.disconnect();
       if (typeof window !== "undefined") {
         window.removeEventListener("resize", onWindowResize);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("selectionchange", onDocumentSelectionChange);
       }
       root.removeEventListener("dragover", onDragOver);
       root.removeEventListener("drop", onDrop);

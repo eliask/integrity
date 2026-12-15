@@ -1038,7 +1038,8 @@ export function createDebuggerSession(options = {}) {
         void this.setDisplayWindow(nextWinStart, { selectMarkerId: markerId });
         return;
       }
-      dispatch({ type: "SELECT_MARKER", markerId, forceSelect, lineIndex });
+      const resolvedLine = typeof lineIndex === "number" ? lineIndex : marker?.lineIndex;
+      dispatch({ type: "SELECT_MARKER", markerId, forceSelect, lineIndex: resolvedLine });
     },
 
     clearSelection() {

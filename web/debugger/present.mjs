@@ -1264,10 +1264,15 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
     const m = sorted[i];
     if (segments.length >= 64) break;
     if (m.nativeStart > cursor) {
-      const raw = sourceMap.decodeNativeSlice(cursor, Math.min(m.nativeStart, line.nativeEnd));
+      const segEnd = Math.min(m.nativeStart, line.nativeEnd);
+      const raw = sourceMap.decodeNativeSlice(cursor, segEnd);
+      const bounded = boundRevealRun(raw, i === 0 ? "tail" : "middle", i === 0 ? 36 : 48);
       segments.push({
         kind: "text",
-        text: boundRevealRun(raw, i === 0 ? "tail" : "middle", i === 0 ? 36 : 48),
+        text: bounded,
+        displayStart: sourceMap.nativeToDisplayOffset(cursor),
+        displayEnd: sourceMap.nativeToDisplayOffset(segEnd),
+        isTruncated: bounded !== raw,
       });
     }
     const explodeCluster =
@@ -1279,6 +1284,10 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
     if (explodeCluster) {
       for (const c of m.constituents) {
         if (segments.length >= 64) break;
+        const cStart = c.nativeStart ?? m.nativeStart;
+        const cEnd = c.nativeEnd ?? m.nativeEnd;
+        const cDispStart = sourceMap.nativeToDisplayOffset(cStart);
+        const cDispEnd = sourceMap.nativeToDisplayOffset(cEnd);
         const isRi =
           typeof c.codePoint === "number" && c.codePoint >= 0x1f1e6 && c.codePoint <= 0x1f1ff;
         const isModOrHidden =
@@ -1300,11 +1309,16 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
                 : c.glyphOrToken,
             label: c.plainName,
             codePointHex: c.codePointHex,
+            displayStart: cDispStart,
+            displayEnd: cDispEnd,
           });
         } else {
           segments.push({
             kind: "text",
             text: c.glyphOrToken,
+            displayStart: cDispStart,
+            displayEnd: cDispEnd,
+            isTruncated: false,
           });
         }
       }
@@ -1316,15 +1330,21 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
         token: m.token,
         label: m.label,
         codePointHex: m.codePointHex,
+        displayStart: m.displayStart ?? sourceMap.nativeToDisplayOffset(m.nativeStart),
+        displayEnd: m.displayEnd ?? sourceMap.nativeToDisplayOffset(m.nativeEnd),
       });
     }
     cursor = Math.max(cursor, Math.min(m.nativeEnd, lineSliceEnd));
   }
   if (cursor < line.nativeEnd && segments.length < 64) {
     const raw = sourceMap.decodeNativeSlice(cursor, line.nativeEnd);
+    const bounded = boundRevealRun(raw, "head", sorted.length === 0 ? 64 : 36);
     segments.push({
       kind: "text",
-      text: boundRevealRun(raw, "head", sorted.length === 0 ? 64 : 36),
+      text: bounded,
+      displayStart: sourceMap.nativeToDisplayOffset(cursor),
+      displayEnd: sourceMap.nativeToDisplayOffset(line.nativeEnd),
+      isTruncated: bounded !== raw,
     });
   }
   return Object.freeze(segments);

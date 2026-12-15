@@ -942,6 +942,153 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       "Refusal -> Pass -> Empty leaves zero stale refusal/marker state",
     );
 
+    // --- 9b. True-position stems (caret-x invariant), boundary grouping & caret/selection/hover exploded line ---
+    await selectExample(
+      "dense-pasted-excerpt",
+      "() => document.querySelectorAll('button.itd-text-marker').length === 7 && document.querySelector('[data-boundary-count=\"2\"]') !== null",
+    );
+    const stemAlignmentCheck = await cdp.evaluate(`(() => {
+      const mirrorNode = document.querySelector('[data-role="text-mirror"]').firstChild;
+      const text = mirrorNode.textContent;
+      // Independent boundary display-offset ground truth (exact boundary after/at char)
+      const boundarySpecs = [
+        { label: "line2-zwsp", anchorBefore: text.indexOf("note\\u200Bbook") + 4 },
+        { label: "line2-shy", anchorBefore: text.indexOf("hand\\u00ADbook") + 4 },
+        { label: "line3-zwsp-wj", anchorBefore: text.indexOf("pass\\u200B\\u2060word") + 4, expectedCount: 2 },
+        { label: "line3-zwsp2", anchorBefore: text.indexOf("key\\u200Bword") + 3 },
+        { label: "line4-rlo", anchorRunStart: text.indexOf("\\u202Etxt.exe") + 1, runEnd: text.indexOf("\\u202Etxt.exe") + 8 },
+      ];
+      const expectedXs = boundarySpecs.map((spec) => {
+        const r = document.createRange();
+        if (typeof spec.anchorRunStart === "number") {
+          r.setStart(mirrorNode, spec.anchorRunStart);
+          r.setEnd(mirrorNode, spec.runEnd);
+          const rect = r.getBoundingClientRect();
+          return { label: spec.label, x: rect.left, y: rect.top };
+        }
+        r.setStart(mirrorNode, spec.anchorBefore - 1);
+        r.setEnd(mirrorNode, spec.anchorBefore);
+        const rect = r.getBoundingClientRect();
+        return { label: spec.label, x: rect.right, y: rect.top };
+      });
+      const stems = Array.from(document.querySelectorAll('button.itd-text-marker:not(.is-boxed)')).map((btn) => {
+        const lineRect = btn.querySelector('.itd-text-marker-line').getBoundingClientRect();
+        return {
+          id: btn.getAttribute('data-marker-id'),
+          count: Number(btn.getAttribute('data-boundary-count') || '1'),
+          pipText: btn.querySelector('.itd-text-marker-pip')?.textContent ?? '',
+          x: (lineRect.left + lineRect.right) / 2,
+          y: lineRect.top,
+        };
+      });
+      return { expectedXs, stems };
+    })()`);
+    assert.equal(stemAlignmentCheck.stems.length, 5, "5 distinct zero-width boundary stems on dense-pasted-excerpt");
+    for (let i = 0; i < stemAlignmentCheck.expectedXs.length; i += 1) {
+      const exp = stemAlignmentCheck.expectedXs[i];
+      const match = stemAlignmentCheck.stems.find(
+        (s) => Math.abs(s.y - exp.y) <= 16 && Math.abs(s.x - exp.x) <= 1.0,
+      );
+      assert.ok(
+        match,
+        `Stem ${exp.label} expected near x=${exp.x.toFixed(2)}, stems=${JSON.stringify(stemAlignmentCheck.stems)}`,
+      );
+    }
+    const groupedStem = stemAlignmentCheck.stems.find((s) => s.count === 2);
+    assert.ok(groupedStem && groupedStem.pipText === "2", "Shared boundary renders single stem with '2' pip");
+
+    // Click grouped count-2 boundary stem -> selects first mark at boundary (ZWSP)
+    await cdp.evaluate("document.querySelector('[data-boundary-count=\"2\"]').click()");
+    await cdp.waitFor(
+      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && document.querySelector('[data-role=\"detail-title\"]')?.textContent?.includes('Zero-width space')",
+      "Clicking grouped boundary stem selects first mark (ZWSP)",
+    );
+
+    // Caret click on line 4 -> exploded line moves to Line 4; ArrowUp -> Line 3; selection inside Line 3 highlights pass + ZWSP + WJ + word; hover plain line 1 -> no change
+    await cdp.evaluate(`(() => {
+      const ta = document.querySelector('textarea[data-role="text-input"]');
+      const line4Pos = ta.value.indexOf("Page\\u00A04");
+      ta.focus();
+      ta.setSelectionRange(line4Pos, line4Pos);
+      ta.dispatchEvent(new Event("click", { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 4 (logical order)')",
+      "Caret click moves exploded line to Line 4",
+    );
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 });
+    await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]').textContent.includes('Line 3 (logical order)')",
+      "ArrowUp moves exploded line to Line 3",
+    );
+    await cdp.evaluate(`(() => {
+      const ta = document.querySelector('textarea[data-role="text-input"]');
+      const s = ta.value.indexOf("pass\\u200B\\u2060word");
+      const e = s + "pass\\u200B\\u2060word".length;
+      ta.setSelectionRange(s, e);
+      ta.dispatchEvent(new Event("select", { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"reveal-selection\"]')?.textContent?.includes('passZWSPWJword')",
+      "Single-line selection highlights pass + ZWSP + WJ + word in exploded line",
+    );
+    const selCheck = await cdp.evaluate(`({
+      revealLabel: document.querySelector('.itd-active-line-label').textContent,
+      highlightText: document.querySelector('[data-role="reveal-selection"]').textContent,
+      tokensInSel: Array.from(document.querySelectorAll('[data-role="reveal-selection"] .itd-reveal-token')).map((t) => t.textContent),
+    })`);
+    assert.deepEqual(selCheck.tokensInSel, ["ZWSP", "WJ"]);
+    await checkInvariants("Dense Line 3 selection highlight 1280x800");
+    await capture("increment-e-dense-selection-1280x800");
+
+    // Plain text hover on Line 1 must NOT move active line off Line 3
+    await cdp.evaluate(`(() => {
+      const stage = document.querySelector('[data-role="text-stage"]');
+      const r = stage.getBoundingClientRect();
+      stage.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: r.left + 20, clientY: r.top + 12 }));
+      stage.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false, clientX: r.left + 20, clientY: r.top + 12 }));
+    })()`);
+    const hoverReveal = await cdp.evaluate("document.querySelector('.itd-active-line-label').textContent");
+    assert.equal(hoverReveal, "Line 3 (logical order)", "Plain text hover must not change active line");
+
+    // Read-only stage click on multiline malformed upload switches exploded line cleanly
+    await uploadBytes(
+      [0x61, 0xff, 0x62, 0x0a, 0x63, 0xe2, 0x80, 0x8b, 0x64],
+      "multiline-bad.bin",
+    );
+    await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"malformed-text\"]')?.textContent?.includes('a[FF]b') && document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 1 (logical order)')",
+      "Multiline malformed upload ready",
+    );
+    await cdp.evaluate(`(() => {
+      const el = document.querySelector('[data-role="malformed-text"]');
+      const r = el.getBoundingClientRect();
+      const lh = parseFloat(getComputedStyle(el).lineHeight) || 24;
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + 24, clientY: r.top + lh * 1.4 }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('Line 2 (logical order)')",
+      "Clicking line 2 in read-only stage moves exploded line to Line 2",
+    );
+
+    // Also verify standalone line-start RLO stem in bidi-override-filename sits at line start within 1px
+    await selectExample(
+      "bidi-override-filename",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Direction controls')",
+    );
+    const rloStemCheck = await cdp.evaluate(`(() => {
+      const mirrorNode = document.querySelector('[data-role="text-mirror"]').firstChild;
+      const runRange = document.createRange();
+      runRange.setStart(mirrorNode, 1);
+      runRange.setEnd(mirrorNode, mirrorNode.textContent.length);
+      const expX = runRange.getBoundingClientRect().left;
+      const stem = document.querySelector('button.itd-text-marker:not(.is-boxed) .itd-text-marker-line').getBoundingClientRect();
+      const stemX = (stem.left + stem.right) / 2;
+      return { expX, stemX, diff: Math.abs(stemX - expX) };
+    })()`);
+    assert.ok(rloStemCheck.diff <= 1.0, `Line-start RLO stem must align with visual start of run (diff=${rloStemCheck.diff})`);
+
     // --- 10. Real WASM Incomplete verdict ("Could not finish") inside full page header/footer layout ---
     const incPageHtml = `<!DOCTYPE html>
 <html lang="en">

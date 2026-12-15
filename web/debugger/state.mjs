@@ -167,7 +167,9 @@ export function reduce(state, action) {
         policy: action.policy ?? state.policy,
         ...(typeof action.activeLineIndex === "number"
           ? { activeLineIndex: action.activeLineIndex }
-          : {}),
+          : typeof action.selectedMarkerId === "string"
+            ? { activeLineIndex: null }
+            : {}),
       });
 
     case "EVAL_SETTLED":
@@ -299,7 +301,11 @@ export function reduce(state, action) {
         ...state,
         selectedMarkerId: nextId,
         activeLineIndex:
-          typeof action.lineIndex === "number" ? action.lineIndex : state.activeLineIndex,
+          typeof action.lineIndex === "number"
+            ? action.lineIndex
+            : nextId !== null
+              ? null
+              : state.activeLineIndex,
       });
     }
 
@@ -331,7 +337,9 @@ export function reduce(state, action) {
           : {}),
         ...(typeof action.activeLineIndex === "number"
           ? { activeLineIndex: action.activeLineIndex }
-          : {}),
+          : typeof action.selectedMarkerId === "string"
+            ? { activeLineIndex: null }
+            : {}),
       });
     }
 
@@ -1904,13 +1912,13 @@ export function deriveFirstScreenViewModel(state) {
   }
 
   let effectiveLineIndex;
-  if (selectedMarker && selectedMarker.inDisplayWindow !== false) {
-    effectiveLineIndex = selectedMarker.lineIndex;
-  } else if (typeof state.activeLineIndex === "number") {
+  if (typeof state.activeLineIndex === "number") {
     effectiveLineIndex = Math.max(
       0,
       Math.min(state.activeLineIndex, Math.max(0, sourceMap.lines.length - 1)),
     );
+  } else if (selectedMarker && selectedMarker.inDisplayWindow !== false) {
+    effectiveLineIndex = selectedMarker.lineIndex;
   } else {
     const windowMarkers = markers.filter((m) => m.inDisplayWindow !== false);
     const priorityMarker =
