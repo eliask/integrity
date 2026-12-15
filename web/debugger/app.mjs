@@ -31,6 +31,7 @@ import {
 } from "../shared/selection.mjs";
 import {
   PAGED_VIEW_LIMITS,
+  PagedPageController,
   evaluateWindowAdmission,
   sliceLogicalWindow,
 } from "../shared/paged-view.mjs";
@@ -132,9 +133,12 @@ function hexToBytes(hex) {
 
 function buildPresets() {
   return [
+    // 1. Multilingual & Packs
     {
       id: "F34",
+      group: "1. Multilingual & Packs",
       label: "F34 — Multilingual prose (~300 words)",
+      hint: "Continuous shaping across Latin, Yoruba, Arabic, Devanagari, CJK, Hangul",
       create: () =>
         createSpecimen({
           id: "spec-F34",
@@ -156,8 +160,59 @@ function buildPresets() {
         }),
     },
     {
+      id: "EX-FI-FAST",
+      group: "1. Multilingual & Packs",
+      label: "Clean Finnish / European Latin (latin@1 fast path)",
+      hint: "Passes clean under latin@1 singleton fast path with 0 repairs",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-FI-FAST",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode(
+            "Hyv\u00e4\u00e4 huomenta! T\u00e4m\u00e4 k\u00e4ytt\u00f6liittym\u00e4 s\u00e4ilytt\u00e4\u00e4 suomen kielen \u00e4\u00e4kk\u00f6set ja ranskan \u00ab guillemets \u00bb.",
+          ),
+        }),
+    },
+    {
+      id: "EX-PACKS",
+      group: "1. Multilingual & Packs",
+      label: "Greek + Cyrillic + Unihan CJK + Hangul (all 4 packs)",
+      hint: "Tests greek-limited@1, cyrillic-limited@1, and cjk-limited@1 kUnihanCore2020/kJIS0213",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-PACKS",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode(
+            "\u0391\u03b8\u03ae\u03bd\u03b1 \u00b7 \u041a\u0438\u0457\u0432 \u00b7 \u5c71\ufa11 \u00b7 \u70b8\u5206\u6790 \u00b7 \ud842\udf9f\u308b \u00b7 \ud55c\uae00",
+          ),
+        }),
+    },
+    {
+      id: "EX-POLYGLOT",
+      group: "1. Multilingual & Packs",
+      label: "Non-pack scripts (Unrestricted vs limited packs)",
+      hint: "Admitted by Unrestricted, refused under 4-pack union (Arabic, Thai, Cherokee, Devanagari)",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-POLYGLOT",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode(
+            "\u0627\u0644\u0639\u0631\u0628\u064a\u0629 \u00b7 \u0926\u0947\u0935\u0928\u093e\u0917\u0930\u0940 \u00b7 \u0e01\u0e33 \u00b7 \u13e3\u13b3\u13a9",
+          ),
+        }),
+    },
+    // 2. Normalization & CCC
+    {
       id: "F13",
-      label: "F13 — Decomposed e + U+0301 (NFC repair)",
+      group: "2. Normalization & CCC",
+      label: "F13 — Decomposed e + U+0301 (NFC many-to-one repair)",
+      hint: "3 UTF-8 bytes [0,3) compress to 2 bytes [0,2) via non-nfc@1",
       create: () =>
         createSpecimen({
           id: "spec-F13",
@@ -168,8 +223,95 @@ function buildPresets() {
         }),
     },
     {
+      id: "EX-CCC",
+      group: "2. Normalization & CCC",
+      label: "Canonical CCC reordering + composition (a + U+0301 + U+0323)",
+      hint: "NFD reorders CCC=230 / CCC=220 marks before composing \u1ea1 + U+0301",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-CCC",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode("a\u0301\u0323 + e\u0323\u0302"),
+        }),
+    },
+    {
+      id: "EX-JAMO-DECOMP",
+      group: "2. Normalization & CCC",
+      label: "Hangul Jamo composition + U+0344 (1->2 excluded decomposition)",
+      hint: "Algorithmic Hangul U+1100+U+1161 -> U+AC00 alongside U+0344 -> U+0308 U+0301",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-JAMO-DECOMP",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode("\u1100\u1161 \u0344"),
+        }),
+    },
+    // 3. Repairs, Whitespace & Conflicts
+    {
+      id: "EX-REPAIR-MIX",
+      group: "3. Repairs, Whitespace & Conflicts",
+      label: "Multi-pass repair showcase (outer/space/hyphen/debris/CR)",
+      hint: "Exercises cr@1, paste-debris@1, space-variants@1, hyphen-variants@1, line-end/outer whitespace",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-REPAIR-MIX",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode("  Hello\u00a0world\u2010test\u200b \r\nSecond\rline  "),
+        }),
+    },
+    {
+      id: "F11",
+      group: "3. Repairs, Whitespace & Conflicts",
+      label: "F11 — Exact native CRLF (UTF-16 units)",
+      hint: "Ineligible for native textarea (preserves exact CR+LF tokens across core@1)",
+      create: () =>
+        createSpecimen({
+          id: "spec-F11",
+          kind: "utf16-units",
+          origin: "preset",
+          data: [65, 13, 10, 66],
+        }),
+    },
+    {
+      id: "EX-IDEMPOTENCE",
+      group: "3. Repairs, Whitespace & Conflicts",
+      label: "Custom idempotence counterexample (a + SP + U+0301 + SP + LF)",
+      hint: "Deleting trailing space before LF leaves whitespace before NFC; contrasts named field profiles",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-IDEMPOTENCE",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode("a \u0301 \n"),
+        }),
+    },
+    {
+      id: "EX-CONFLICT",
+      group: "3. Repairs, Whitespace & Conflicts",
+      label: "Repair conflict (combining acute on NBSP: a + U+00A0 + U+0301)",
+      hint: "Triggers RepairConflict rather than inventing an unauthorized space+mark merge",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-CONFLICT",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode("a\u00a0\u0301b"),
+        }),
+    },
+    // 4. Spoofing, Bidi & Controls
+    {
       id: "F01",
-      label: "F01 — Unclosed RLO (U+202E txt.exe)",
+      group: "4. Spoofing, Bidi & Controls",
+      label: "F01 — Unclosed Bidi RLO (U+202E txt.exe)",
+      hint: "Refused by bidi@1 with unescaped control hazard highlighted in source span",
       create: () =>
         createSpecimen({
           id: "spec-F01",
@@ -180,42 +322,24 @@ function buildPresets() {
         }),
     },
     {
-      id: "F04",
-      label: "F04 — Native lone high surrogate (UTF-16 units)",
+      id: "EX-BIDI-NEST",
+      group: "4. Spoofing, Bidi & Controls",
+      label: "Unclosed nested Bidi isolate/override (FSI + RLI without PDI)",
+      hint: "Triggers bidi@1 stack imbalance check cleanly",
       create: () =>
         createSpecimen({
-          id: "spec-F04",
-          kind: "utf16-units",
-          origin: "preset",
-          data: [65, 55296, 66],
-        }),
-    },
-    {
-      id: "F08",
-      label: "F08 — UTF-16LE BOM + odd trailing byte",
-      create: () =>
-        createSpecimen({
-          id: "spec-F08",
+          id: "spec-EX-BIDI-NEST",
           kind: "bytes",
-          declaredEncoding: "utf-16le",
+          declaredEncoding: "utf-8",
           origin: "preset",
-          data: hexToBytes("fffe610062"),
-        }),
-    },
-    {
-      id: "F11",
-      label: "F11 — Exact native CRLF (UTF-16 units)",
-      create: () =>
-        createSpecimen({
-          id: "spec-F11",
-          kind: "utf16-units",
-          origin: "preset",
-          data: [65, 13, 10, 66],
+          data: utf8Encoder.encode("user=\u2068\u2067admin\u2069"),
         }),
     },
     {
       id: "F21",
-      label: "F21 — Mixed Latin/Cyrillic (p\\u0430ypal)",
+      group: "4. Spoofing, Bidi & Controls",
+      label: "F21 — Mixed Latin/Cyrillic homograph (p\\u0430ypal)",
+      hint: "Refused by mixed-script-words@1; Latin+Cyrillic letters in one word token",
       create: () =>
         createSpecimen({
           id: "spec-F21",
@@ -226,8 +350,39 @@ function buildPresets() {
         }),
     },
     {
+      id: "EX-CLOSURE-WITNESS",
+      group: "4. Spoofing, Bidi & Controls",
+      label: "NFC contextual witness (a + U+0303 + ZWSP + Thai Ko Kai)",
+      hint: "Guards against unsafe post-NFC closure skip when U+200B/U+2060/U+00AD are present",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-CLOSURE-WITNESS",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode("a\u0303\u200b\u0e01\u2060\u00ad"),
+        }),
+    },
+    {
+      id: "EX-C0-ANSI",
+      group: "4. Spoofing, Bidi & Controls",
+      label: "C0 / ANSI terminal escape sequence (ESC[31m + BEL + DEL)",
+      hint: "Refused by controls@1; rendered safely via logical/escaped preview without raw ESC emission",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-C0-ANSI",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode("ls \u001b[31m; rm -rf\u0007\u007f"),
+        }),
+    },
+    // 5. Graphemes, Shaping & Emoji
+    {
       id: "F24",
+      group: "5. Graphemes, Shaping & Emoji",
       label: "F24 — Arabic lam-alef joining context",
+      hint: "Tests continuous single-node shaping (no per-scalar isolation) + JoiningType inspection",
       create: () =>
         createSpecimen({
           id: "spec-F24",
@@ -239,19 +394,108 @@ function buildPresets() {
     },
     {
       id: "F27",
-      label: "F27 — Emoji ZWJ sequence",
+      group: "5. Graphemes, Shaping & Emoji",
+      label: "F27 — Emoji ZWJ, keycap, flag, skin tone, VS15/16, 0+FE00",
+      hint: "Grapheme cluster invariants + terminal-width divergence triggers (VS15 vs VS16, 0+FE00)",
       create: () =>
         createSpecimen({
           id: "spec-F27",
           kind: "bytes",
           declaredEncoding: "utf-8",
           origin: "preset",
-          data: hexToBytes("f09f91a9e2808df09f92bb"),
+          data: utf8Encoder.encode("\ud83d\udc69\u200d\ud83d\udcbb \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67\u200d\ud83d\udc66 \ud83d\udc4d\ud83c\udffb 1\ufe0f\u20e3 \ud83c\uddeb\ud83c\uddee \u2764\ufe0e \u2764\ufe0f 0\ufe00"),
         }),
     },
     {
+      id: "EX-INDIC",
+      group: "5. Graphemes, Shaping & Emoji",
+      label: "Devanagari virama conjunct (InCB=Linker cluster: \u0915\u094d\u0937\u093f)",
+      hint: "Single extended grapheme cluster formed via Indic_Conjunct_Break rules",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-INDIC",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: utf8Encoder.encode("\u0915\u094d\u0937\u093f"),
+        }),
+    },
+    // 6. Encodings, BOM & Malformed
+    {
+      id: "EX-UTF8-BOM",
+      group: "6. Encodings, BOM & Malformed",
+      label: "UTF-8 BOM + Cafe\\u0301 (ingress signature + NFC offsets)",
+      hint: "Shows [0,3) BOM alongside [3,10) payload and composed accepted output",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-UTF8-BOM",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: hexToBytes("efbbbf43616665cc81"),
+        }),
+    },
+    {
+      id: "EX-BAD-UTF8",
+      group: "6. Encodings, BOM & Malformed",
+      label: "Malformed UTF-8 maximal subparts (ok + FF + mid + E2 82 + end)",
+      hint: "Verified-prefix anatomy stops cleanly at exact byte offset without guessing past errors",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-BAD-UTF8",
+          kind: "bytes",
+          declaredEncoding: "utf-8",
+          origin: "preset",
+          data: hexToBytes("6f6bff6d6964e282656e64"),
+        }),
+    },
+    {
+      id: "F04",
+      group: "6. Encodings, BOM & Malformed",
+      label: "F04 — Native lone high surrogate (UTF-16 units)",
+      hint: "Preserves exact 0xD800 unit in memory; refused from textarea and policy admission",
+      create: () =>
+        createSpecimen({
+          id: "spec-F04",
+          kind: "utf16-units",
+          origin: "preset",
+          data: [65, 55296, 66],
+        }),
+    },
+    {
+      id: "F08",
+      group: "6. Encodings, BOM & Malformed",
+      label: "F08 — UTF-16LE BOM + odd trailing byte",
+      hint: "Authoritative byte-axis coordinates on truncated UTF-16LE sequence",
+      create: () =>
+        createSpecimen({
+          id: "spec-F08",
+          kind: "bytes",
+          declaredEncoding: "utf-16le",
+          origin: "preset",
+          data: hexToBytes("fffe610062"),
+        }),
+    },
+    {
+      id: "EX-UTF16BE",
+      group: "6. Encodings, BOM & Malformed",
+      label: "UTF-16BE BOM + supplementary emoji ( 😀 )",
+      hint: "Tests big-endian surrogate pair byte span [2,6) -> 4-byte UTF-8 output",
+      create: () =>
+        createSpecimen({
+          id: "spec-EX-UTF16BE",
+          kind: "bytes",
+          declaredEncoding: "utf-16be",
+          origin: "preset",
+          data: hexToBytes("feffd83dde0000200061"),
+        }),
+    },
+    // 7. Scale & Safety Boundaries
+    {
       id: "F30",
+      group: "7. Scale & Safety Boundaries",
       label: "F30 — 10,000 combining marks (render-guarded)",
+      hint: "Triggers preflight DoS guard: raw textarea & continuous paint suppressed safely",
       create: () => {
         const units = new Uint16Array(10001);
         units[0] = 97;
@@ -266,7 +510,9 @@ function buildPresets() {
     },
     {
       id: "F31",
+      group: "7. Scale & Safety Boundaries",
       label: "F31 — 4,096 Hangul leading jamo",
+      hint: "Long cluster composition & bounded page window stress case",
       create: () => {
         const units = new Uint16Array(4096).fill(4352);
         return createSpecimen({
@@ -279,7 +525,9 @@ function buildPresets() {
     },
     {
       id: "F42",
-      label: "F42 — Literal markup stays data",
+      group: "7. Scale & Safety Boundaries",
+      label: "F42 — Literal markup stays inert data",
+      hint: "Rendered strictly via textContent; never HTML-interpreted",
       create: () =>
         createSpecimen({
           id: "spec-F42",
@@ -291,7 +539,9 @@ function buildPresets() {
     },
     {
       id: "F35",
+      group: "7. Scale & Safety Boundaries",
       label: "F35 — Empty source (0 bytes)",
+      hint: "Zero-length valid representation; allows [0,0) range",
       create: () =>
         createSpecimen({
           id: "spec-F35",
@@ -401,18 +651,19 @@ function mapUtf8ByteRangeToUtf16(utf8Bytes, start, end) {
   return { start: mappedStart, end: mappedEnd };
 }
 
-class WorkbenchApp {
-  constructor() {
+export class WorkbenchApp {
+  constructor(options = {}) {
     this.presets = buildPresets();
     this.client = new DebuggerWorkerClient({
-      workerUrl: new URL("./worker.mjs", import.meta.url).href,
-      watchdogTimeoutMs: 10000,
+      workerUrl: options.workerUrl ?? new URL("./worker.mjs", import.meta.url).href,
+      workerFactory: options.workerFactory,
+      watchdogTimeoutMs: options.watchdogTimeoutMs ?? 10000,
     });
     this.evalController = new EvaluationController(this.client);
     this.pageController = new PagedPageController();
     this.policyComposer = null;
     this.capabilities = null;
-    this.buildMeta = null;
+    this.buildMeta = options.buildMeta ?? null;
 
     this.specimen = this.presets[0].create();
     this.specimenSha256 = null;
@@ -540,8 +791,17 @@ class WorkbenchApp {
   }
 
   #bindEvents() {
+    const groups = new Map();
     for (const preset of this.presets) {
-      this.dom.selPreset.appendChild(el("option", { value: preset.id, textContent: preset.label }));
+      const opt = el("option", { value: preset.id, textContent: preset.label, title: preset.hint ?? "" });
+      const groupLabel = preset.group ?? "Examples";
+      let groupEl = groups.get(groupLabel);
+      if (!groupEl) {
+        groupEl = el("optgroup", { label: groupLabel });
+        groups.set(groupLabel, groupEl);
+        this.dom.selPreset.appendChild(groupEl);
+      }
+      groupEl.appendChild(opt);
     }
 
     this.dom.selPreset.addEventListener("change", () => {
@@ -825,6 +1085,7 @@ class WorkbenchApp {
   }
 
   async #loadBuildMeta() {
+    if (this.buildMeta) return;
     try {
       const resp = await fetch("./build-meta.json", { cache: "no-store" });
       if (resp.ok) {
@@ -850,7 +1111,14 @@ class WorkbenchApp {
     if (!this.policyComposer && this.capabilities.catalogue) {
       this.policyComposer = new PolicyComposerController(this.capabilities.catalogue);
       if (this.capabilities.catalogue.fields.length > 0) {
-        this.policyComposer.selectNamedFieldPreset(this.capabilities.catalogue.fields[0].id);
+        const defaultField =
+          this.capabilities.catalogue.fields.find((f) => f.id === "prose@1") ??
+          this.capabilities.catalogue.fields[0];
+        this.policyComposer.selectNamedFieldPreset(defaultField.id, {
+          repertoire: { mode: "unrestricted" },
+          rules: {},
+          limits: {},
+        });
       }
       await this.compileCurrentPolicy();
     }
@@ -967,7 +1235,9 @@ class WorkbenchApp {
   renderSourcePane() {
     const unitName = this.specimen.kind === "bytes" ? "bytes" : "utf16-units";
     const shaShort = this.specimenSha256 ? this.specimenSha256.slice(0, 12) : "…";
-    this.dom.sourceMeta.textContent = `${this.specimen.id}@r${this.specimen.revision} · ${this.specimen.length} ${unitName} (${this.specimen.storageBytes} B) · sha256:${shaShort}`;
+    const matchedPreset = this.presets.find((p) => `spec-${p.id}` === this.specimen.id && this.specimen.revision === "1");
+    const hintSuffix = matchedPreset?.hint ? ` · ${matchedPreset.hint}` : "";
+    this.dom.sourceMeta.textContent = `${this.specimen.id}@r${this.specimen.revision} · ${this.specimen.length} ${unitName} (${this.specimen.storageBytes} B) · sha256:${shaShort}${hintSuffix}`;
 
     clearBrowserRangeHighlight({ highlightName: "integrity-debugger-selection" });
 
@@ -2462,7 +2732,7 @@ class WorkbenchApp {
   }
 }
 
-if (typeof document !== "undefined") {
+if (typeof document !== "undefined" && !globalThis.__INTEGRITY_DISABLE_AUTOBOOT__) {
   const app = new WorkbenchApp();
   app.init().catch((err) => {
     const alert = document.getElementById("global-alert-bar");

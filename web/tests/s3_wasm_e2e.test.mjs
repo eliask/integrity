@@ -35,6 +35,7 @@ import {
   loadPackagedBuildMetadata,
 } from "../debugger/worker.mjs";
 import {
+  WorkbenchApp,
   assessNativeEditorAdmission,
   normalizeOriginalBrushRanges,
 } from "../debugger/app.mjs";
@@ -169,9 +170,11 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, diagnose unsuppo
   assert.equal(capMap.get("glyphs")?.status, "unavailable");
   assert.equal(capMap.get("bidi")?.status, "unavailable");
   assert.equal(capMap.get("nfkc")?.status, "unavailable");
-  assert.equal(capMap.get("stages")?.status, "unavailable");
+  assert.equal(capMap.get("stages")?.status, "available");
+  assert.equal(capMap.get("diagnose")?.status, "available");
+  assert.equal(capMap.get("normalization")?.status, "available");
 
-  // diagnose is explicitly unavailable until S4
+  // diagnose validates missing primary run / specimen cleanly (never unsupported-capability)
   const diagResp = handler({
     schema: { family: "integrity-debugger", major: 0, minor: 1, required_extensions: [] },
     request: "req-diag-1",
@@ -203,7 +206,7 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, diagnose unsuppo
     },
   });
   assert.equal(diagResp.status, "error");
-  assert.equal(diagResp.error.code, "unsupported-capability");
+  assert.notEqual(diagResp.error.code, "unsupported-capability");
 
   bridge.dispose();
   assert.equal(bridge.disposed, true);
@@ -1005,5 +1008,200 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
     );
   } finally {
     fs.rmSync(tmpSite, { recursive: true, force: true });
+  }
+});
+
+test("WorkbenchApp boots cleanly with DOM stub + real WASM, renders curated preset gallery, and guards F30 editor", async () => {
+  const html = fs.readFileSync(path.join(REPO_ROOT, "web/debugger/index.html"), "utf8");
+  const ids = [...new Set([...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]))];
+
+  function createFakeNode(tagName, id = "") {
+    const attrs = new Map();
+    const listeners = new Map();
+    const classSet = new Set();
+    let textVal = "";
+    const node = {
+      tagName: tagName.toUpperCase(),
+      id,
+      hidden: false,
+      disabled: false,
+      checked: false,
+      value: "",
+      open: false,
+      style: {},
+      dataset: {},
+      children: [],
+      files: [],
+      classList: {
+        add(...names) { for (const n of names) classSet.add(n); },
+        remove(...names) { for (const n of names) classSet.delete(n); },
+        toggle(name, force) {
+          const next = force === undefined ? !classSet.has(name) : Boolean(force);
+          if (next) classSet.add(name);
+          else classSet.delete(name);
+          return next;
+        },
+        contains(name) { return classSet.has(name); },
+      },
+      set className(v) {
+        classSet.clear();
+        for (const n of String(v).split(/\s+/).filter(Boolean)) classSet.add(n);
+      },
+      get className() { return [...classSet].join(" "); },
+      set textContent(v) {
+        textVal = String(v ?? "");
+        node.children = [];
+      },
+      get textContent() {
+        return node.children.length > 0
+          ? node.children.map((c) => c.textContent ?? "").join("")
+          : textVal;
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      appendChild(child) {
+        node.children.push(child);
+        if (tagName === "select" && child.tagName === "OPTION" && !node.value) {
+          node.value = child.value;
+        }
+        return child;
+      },
+      replaceChildren(...items) {
+        node.children = [];
+        for (const item of items) node.appendChild(item);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      async dispatch(type, evt = {}) {
+        for (const fn of listeners.get(type) ?? []) {
+          await fn({ target: node, preventDefault() {}, ...evt });
+        }
+      },
+      querySelectorAll() { return []; },
+      showModal() { node.open = true; },
+      close() { node.open = false; },
+    };
+    return node;
+  }
+
+  const byId = new Map();
+  for (const id of ids) {
+    const tag = id.startsWith("sel-") ? "select" : id.startsWith("inp-") || id.startsWith("txt-") || id.startsWith("chk-") ? "input" : "div";
+    const node = createFakeNode(tag, id);
+    const openTagMatch = html.match(new RegExp(`<[^>]+id="${id}"[^>]*>`));
+    if (openTagMatch && /\bhidden\b/.test(openTagMatch[0])) {
+      node.hidden = true;
+    }
+    byId.set(id, node);
+  }
+  const fakeDoc = {
+    getElementById(id) { return byId.get(id) ?? null; },
+    createElement(tag) { return createFakeNode(tag); },
+    createTextNode(text) { return { nodeType: 3, textContent: String(text), length: String(text).length }; },
+    querySelectorAll() { return []; },
+  };
+
+  const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
+    buildId: TEST_BUILD_ID,
+    artifactSha256: WASM_SHA256,
+  });
+  const { factory: liveWorkerFactory } = createRealWasmPortFactory(bridge);
+
+  const prevDoc = globalThis.document;
+  globalThis.__INTEGRITY_DISABLE_AUTOBOOT__ = true;
+  globalThis.document = fakeDoc;
+  let app = null;
+  try {
+    app = new WorkbenchApp({
+      workerFactory: liveWorkerFactory,
+      buildMeta: { build_id: TEST_BUILD_ID, wasm_sha256: WASM_SHA256 },
+    });
+    await app.init();
+
+    assert.equal(
+      byId.get("global-alert-bar").hidden,
+      true,
+      `unexpected global alert on init: ${byId.get("global-alert-bar").textContent}`,
+    );
+    assert.ok(app.presets.length >= 25, `expected curated preset gallery >= 25, got ${app.presets.length}`);
+    assert.ok(byId.get("sel-preset").children.some((c) => c.tagName === "OPTGROUP"));
+    assert.match(byId.get("verdict-badge").textContent, /PASS|REFUSE/i);
+
+    // Every curated preset constructs a valid Specimen with distinct metadata
+    const seenIds = new Set();
+    for (const preset of app.presets) {
+      assert.ok(preset.group && preset.hint);
+      const spec = preset.create();
+      assert.ok(spec.id && !seenIds.has(spec.id), `duplicate preset id ${spec.id}`);
+      seenIds.add(spec.id);
+    }
+
+    // Exercise key showcase specimens across real WASM
+    const findPreset = (id) => app.presets.find((p) => p.id === id);
+    await app.setActiveSpecimen(findPreset("F13").create(), { autoTrigger: true });
+    assert.equal(app.latestEvaluationVm.verdictKind, "pass");
+    assert.ok((app.latestEvaluationVm.frame?.ledgers?.[0]?.items?.length ?? 0) >= 1);
+
+    await app.setActiveSpecimen(findPreset("EX-CONFLICT").create(), { autoTrigger: true });
+    assert.equal(app.latestEvaluationVm.verdictKind, "refuse");
+
+    await app.setActiveSpecimen(findPreset("F21").create(), { autoTrigger: true });
+    assert.equal(app.latestEvaluationVm.verdictKind, "refuse");
+
+    // F30 (10,000 combining marks): triggers preflight fallback & refuses native textarea render
+    await app.setActiveSpecimen(findPreset("F30").create(), { autoTrigger: false });
+    app.editorOpen = true;
+    app.renderEditorPanel();
+    assert.equal(byId.get("native-editor-box").hidden, true);
+    assert.equal(byId.get("txt-native-editor").disabled, true);
+    assert.equal(byId.get("txt-native-editor").value, "");
+    assert.match(byId.get("editor-eligibility-note").textContent, /preflight-guarded/i);
+
+    // Policy composer: switching named fields (prose@1 -> label@1) and toggling a single
+    // rule off hydrated prose@1 both compile cleanly without field-rule-mismatch
+    app.policyComposer.selectNamedFieldPreset("label@1");
+    await app.compileCurrentPolicy();
+    assert.equal(byId.get("global-alert-bar").hidden, true);
+    assert.equal(app.policyComposer.lastCompiledPolicy.field, "label@1");
+
+    app.policyComposer.selectNamedFieldPreset("prose@1");
+    await app.compileCurrentPolicy();
+    assert.equal(app.policyComposer.lastCompiledPolicy.field, "prose@1");
+    const activeRows = app.policyComposer
+      .getRuleRows()
+      .filter((r) => r.currentAction !== "off");
+    assert.ok(activeRows.length >= 2, "expected compiled prose@1 rules to hydrate composer draft");
+    const targetRule = activeRows.find((r) => r.supportsRepair && r.currentAction === "repair") ?? activeRows[0];
+    app.policyComposer.setRuleAction(
+      targetRule.id,
+      targetRule.currentAction === "repair" ? "reject" : "off",
+    );
+    await app.compileCurrentPolicy();
+    assert.equal(byId.get("global-alert-bar").hidden, true);
+    assert.equal(app.policyComposer.lastCompiledPolicy.field, null);
+
+    // Compiling a raw-JSON override for another policy must NOT corrupt `#draft.rules`
+    app.policyComposer.selectNamedFieldPreset("prose@1");
+    const draftRulesBeforeRaw = JSON.stringify(app.policyComposer.draft.rules);
+    const rawOk = app.policyComposer.setRawJsonDraft(
+      JSON.stringify({
+        schema: "policy-document@1",
+        field: "label@1",
+        repertoire: { mode: "unrestricted" },
+        limits: {},
+      }),
+    );
+    assert.equal(rawOk.ok, true);
+    await app.compileCurrentPolicy();
+    assert.equal(app.policyComposer.lastCompiledPolicy.field, "label@1");
+    assert.equal(JSON.stringify(app.policyComposer.draft.rules), draftRulesBeforeRaw);
+  } finally {
+    if (app?.client) app.client.dispose();
+    bridge.dispose();
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+    delete globalThis.__INTEGRITY_DISABLE_AUTOBOOT__;
   }
 });

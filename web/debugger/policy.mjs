@@ -353,11 +353,12 @@ export function buildPolicyDocumentFromDraft(draft, catalogue) {
       ? { mode: "unrestricted" }
       : { mode: "pack-union", packs: [...new Set(draft.repertoire.packs)].sort() };
 
+  const includeRules = draft.field === null || Object.keys(orderedRules).length > 0;
   const docObj = {
     schema: "policy-document@1",
     field: draft.field, // preserves explicit `null` for custom policies!
     repertoire,
-    rules: orderedRules,
+    ...(includeRules ? { rules: orderedRules } : {}),
     limits: validation.normalizedLimits,
   };
   if (draft.baseField !== undefined && draft.field === null) {
@@ -538,9 +539,19 @@ export class PolicyComposerController {
       throw new PolicyComposerError("unknown-field-id", `Unknown catalogue field: ${String(fieldId)}`);
     }
     if (presetConfig) {
-      this.#draft = structuredClone({ ...presetConfig, field: fieldId });
+      const nextDraft = structuredClone({ ...presetConfig, field: fieldId });
+      nextDraft.rules = nextDraft.rules ?? {};
+      nextDraft.limits = nextDraft.limits ?? {};
+      this.#draft = nextDraft;
     } else {
+      const resetRules = {};
+      for (const r of this.#catalogue.rules) {
+        resetRules[r.id] = { action: "off", parameters: {} };
+      }
       this.#draft.field = fieldId;
+      delete this.#draft.baseField;
+      delete this.#draft.includeOffRules;
+      this.#draft.rules = resetRules;
     }
     this.#markDirty();
     return this.validateDraft();
@@ -749,9 +760,10 @@ export class PolicyComposerController {
    */
   async compile({ client, parseLimits = { max_input_bytes: MAX_POLICY_DOCUMENT_BYTES, max_depth: PROTOCOL_LIMITS.maxJsonDepth } }) {
     const draftVersionAtStart = this.#draftVersion;
+    const usedRawOverride = this.#rawJsonOverride !== null;
     let document;
     let compiledRepertoireSnapshot = null;
-    if (this.#rawJsonOverride !== null) {
+    if (usedRawOverride) {
       const parsed = parseRawPolicyJsonDraft(this.#rawJsonOverride);
       if (!parsed.ok) {
         this.#lastCompileError = Object.freeze({
@@ -802,8 +814,9 @@ export class PolicyComposerController {
 
     validatePolicyIdentity(res.policy);
     let canonicalRep = compiledRepertoireSnapshot;
+    let parsedCanon = null;
     try {
-      const parsedCanon = JSON.parse(res.policy.canonical_document);
+      parsedCanon = JSON.parse(res.policy.canonical_document);
       if (parsedCanon?.repertoire) {
         canonicalRep = parsedCanon.repertoire;
       }
@@ -812,6 +825,29 @@ export class PolicyComposerController {
     }
 
     const editedInFlight = this.#draftVersion !== draftVersionAtStart;
+    if (
+      !editedInFlight &&
+      !usedRawOverride &&
+      this.#draft.field !== null &&
+      parsedCanon?.field === this.#draft.field &&
+      Array.isArray(parsedCanon?.rules)
+    ) {
+      const knownRules = new Set(this.#catalogue.rules.map((r) => r.id));
+      const hydratedRules = {};
+      for (const r of this.#catalogue.rules) {
+        hydratedRules[r.id] = { action: "off", parameters: {} };
+      }
+      for (const entry of parsedCanon.rules) {
+        if (
+          entry &&
+          knownRules.has(entry.id) &&
+          (entry.action === "reject" || entry.action === "repair")
+        ) {
+          hydratedRules[entry.id] = { action: entry.action, parameters: {} };
+        }
+      }
+      this.#draft.rules = hydratedRules;
+    }
     this.#lastCompiledPolicy = Object.freeze({ ...res.policy });
     this.#lastCompiledRepertoire = canonicalRep ? Object.freeze(structuredClone(canonicalRep)) : null;
     this.#lastCompileError = null;
