@@ -811,7 +811,10 @@ export function createMarkedTextView(container, callbacks = {}) {
 
     if (vm.markedGroups.length === 0) {
       markedList.replaceChildren(
-        el("span", { className: "itd-marked-list-label", textContent: "No marked characters" }),
+        el("span", {
+          className: "itd-marked-list-label",
+          textContent: vm.emptyMarkedLabel ?? "Inspection did not finish scanning characters",
+        }),
       );
       return;
     }
@@ -819,7 +822,7 @@ export function createMarkedTextView(container, callbacks = {}) {
     const items = [
       el("strong", {
         className: "itd-marked-summary-count",
-        textContent: `${vm.totalMarkedCount} marked:`,
+        textContent: vm.markedCountLabel ?? `${vm.totalMarkedCount} marked:`,
       }),
     ];
     for (const group of vm.markedGroups) {

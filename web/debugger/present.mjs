@@ -345,6 +345,43 @@ function visibleWordSlice(text) {
   return out;
 }
 
+function formatNeighborPair(prevSlice, nextSlice) {
+  const prevCp = prevSlice.codePointAt(0);
+  const nextCp = nextSlice.codePointAt(0);
+  if (prevSlice === " " && nextSlice === " ") return "two spaces";
+  if (prevCp === 0x09 && nextCp === 0x09) return "two tabs";
+  if (prevCp === 0x0a && nextCp === 0x0a) return "two line breaks";
+  if (prevCp === nextCp && SPECIAL_SCALARS[prevCp]) {
+    return `two ${SPECIAL_SCALARS[prevCp].shortName.toLowerCase()}s`;
+  }
+  return `${formatNeighborDisplayLabel(prevSlice)} and ${formatNeighborDisplayLabel(nextSlice)}`;
+}
+
+function buildAdjacentLineSnippet(lineStr, relStart, relEnd) {
+  const leftChunk = visibleWordSlice(lineStr.slice(Math.max(0, relStart - 24), relStart))
+    .replace(/\s+/g, " ")
+    .trim();
+  const rightChunk = visibleWordSlice(lineStr.slice(relEnd, Math.min(lineStr.length, relEnd + 24)))
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const leftWords = leftChunk ? leftChunk.split(" ") : [];
+  const leftPick = leftWords.length > 0 ? leftWords[leftWords.length - 1] : "";
+
+  let rightPick = "";
+  if (rightChunk) {
+    const tokens = rightChunk.split(" ");
+    for (const tok of tokens) {
+      const candidate = rightPick ? `${rightPick} ${tok}` : tok;
+      if (candidate.length > 10 && rightPick) break;
+      rightPick = candidate;
+    }
+  }
+
+  if (leftPick && rightPick) return `${leftPick} ${rightPick}`;
+  return leftPick || rightPick || null;
+}
+
 /**
  * Produces a concise inline context sentence without repeating full Unicode names.
  */
@@ -372,6 +409,7 @@ export function buildCompactContextLine(sourceMap, nativeStart, nativeEnd, prevI
   const leftText = visibleWordSlice(lineStr.slice(leftWordRel, relStart));
   const rightText = visibleWordSlice(lineStr.slice(relEnd, rightWordRel));
   const wordSnap = leftText || rightText ? `${leftText}|${rightText}` : null;
+  const lineSnippet = wordSnap ? null : buildAdjacentLineSnippet(lineStr, relStart, relEnd);
 
   const isPrevOnLine =
     prevItem?.span &&
@@ -392,21 +430,33 @@ export function buildCompactContextLine(sourceMap, nativeStart, nativeEnd, prevI
     : null;
 
   if (prevSlice && nextSlice) {
-    return wordSnap
-      ? `Between ${formatNeighborDisplayLabel(prevSlice)} and ${formatNeighborDisplayLabel(nextSlice)} of "${wordSnap}".`
-      : `Between ${formatNeighborDisplayLabel(prevSlice)} and ${formatNeighborDisplayLabel(nextSlice)}.`;
+    const pairLabel = formatNeighborPair(prevSlice, nextSlice);
+    if (wordSnap) return `Between ${pairLabel} of "${wordSnap}".`;
+    if (lineSnippet) return `Between ${pairLabel} in "${lineSnippet}".`;
+    return `Between ${pairLabel}.`;
   }
   if (!prevSlice && nextSlice) {
-    return wordSnap
-      ? `At the start of line before ${formatNeighborDisplayLabel(nextSlice)} ("${wordSnap}").`
-      : `At the start before ${formatNeighborDisplayLabel(nextSlice)}.`;
+    const nextLbl = formatNeighborDisplayLabel(nextSlice);
+    if (wordSnap) return `At the start of line before ${nextLbl} ("${wordSnap}").`;
+    if (lineSnippet) return `At the start of line before ${nextLbl} in "${lineSnippet}".`;
+    return `At the start before ${nextLbl}.`;
   }
   if (prevSlice && !nextSlice) {
-    return wordSnap
-      ? `After ${formatNeighborDisplayLabel(prevSlice)} ("${wordSnap}").`
-      : `After ${formatNeighborDisplayLabel(prevSlice)}.`;
+    const prevLbl = formatNeighborDisplayLabel(prevSlice);
+    if (wordSnap) return `After ${prevLbl} ("${wordSnap}").`;
+    if (lineSnippet) return `After ${prevLbl} in "${lineSnippet}".`;
+    return `After ${prevLbl}.`;
   }
   return "Standalone character in the text.";
+}
+
+export function formatMalformedLabel(unitKind, encoding) {
+  if (unitKind === "utf16-unit") {
+    return "Unpaired UTF-16 surrogate";
+  }
+  return encoding?.startsWith("utf-16")
+    ? "Invalid UTF-16 byte sequence"
+    : "Invalid UTF-8 byte sequence";
 }
 
 export function describeScalarForDisplay(item, sourceMap) {
@@ -423,12 +473,7 @@ export function describeScalarForDisplay(item, sourceMap) {
     );
     const hexStr = hexParts.join(" ");
     const token = hexParts.join("");
-    const plainName =
-      unitKind === "utf16-unit"
-        ? "Unpaired UTF-16 surrogate"
-        : sourceMap.encoding?.startsWith("utf-16")
-          ? "Invalid UTF-16 byte sequence"
-          : "Invalid UTF-8 byte sequence";
+    const plainName = formatMalformedLabel(unitKind, sourceMap.encoding);
     return Object.freeze({
       isInvalidUnit: true,
       unitKind,
@@ -505,6 +550,7 @@ export function describeScalarForDisplay(item, sourceMap) {
 
 export function presentRefusalExplanation({
   ruleId,
+  refusalClass,
   refusalTargetKind,
   codePoint,
   nativeStart,
@@ -514,7 +560,7 @@ export function presentRefusalExplanation({
   lineNumber,
   totalLines,
 }) {
-  if (refusalTargetKind === "invalid-encoding") {
+  if (refusalClass === "invalid-encoding" || refusalTargetKind === "invalid-encoding") {
     const offset = typeof nativeStart === "number" ? nativeStart : 0;
     if (sourceMap.kind === "utf16-units") {
       return {
@@ -525,6 +571,31 @@ export function presentRefusalExplanation({
     const encLabel = sourceMap.encoding === "utf-8" ? "UTF-8" : sourceMap.encoding.toUpperCase();
     return {
       headline: `Invalid ${encLabel} byte sequence at byte offset ${offset}.`,
+      orderNote: null,
+    };
+  }
+
+  if (refusalClass === "max-limit-exceeded" || refusalTargetKind === "max-limit") {
+    return {
+      headline: "This text exceeds the maximum length allowed by this field.",
+      orderNote: null,
+    };
+  }
+  if (refusalClass === "min-limit-not-met" || refusalTargetKind === "min-limit") {
+    return {
+      headline: "This text is shorter than the minimum length required by this field.",
+      orderNote: null,
+    };
+  }
+  if (refusalClass === "repair-conflict") {
+    return {
+      headline: "This text triggers conflicting policy repairs.",
+      orderNote: null,
+    };
+  }
+  if (refusalTargetKind === "repertoire") {
+    return {
+      headline: "This character is outside the characters allowed by this field policy.",
       orderNote: null,
     };
   }

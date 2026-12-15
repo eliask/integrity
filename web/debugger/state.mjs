@@ -13,6 +13,7 @@ import {
   formatActionLabel,
   formatCodePointHex,
   formatListPlain,
+  formatMalformedLabel,
   formatPolicyDifference,
   formatUnicodeVersion,
   presentFieldProfile,
@@ -382,10 +383,47 @@ function buildMarkerDetails({
   };
 }
 
+function deriveReportCompleteness(state) {
+  const vm = state.evaluationVm;
+  const report = vm?.frame?.metadata?.report ?? null;
+  const obsIncomplete = Boolean(
+    report &&
+      (report.observations_state?.kind !== "complete" || (report.omitted_observations ?? 0) > 0),
+  );
+  const findingsIncomplete = Boolean(
+    report &&
+      (report.findings_state?.kind !== "complete" || (report.omitted_findings ?? 0) > 0),
+  );
+  const refusalClass = vm?.verdictKind === "refuse" ? (vm.refusalSummary?.class ?? null) : null;
+  const isInvalidEncoding = refusalClass === "invalid-encoding";
+  const isIncompleteEval =
+    state.phase === "error" ||
+    (state.phase === "ready" &&
+      (!vm || (vm.verdictKind !== "pass" && vm.verdictKind !== "refuse")));
+  const isCompletePass =
+    state.phase === "ready" &&
+    vm?.verdictKind === "pass" &&
+    !obsIncomplete &&
+    !findingsIncomplete;
+  const hasTruncatedScan =
+    isIncompleteEval || isInvalidEncoding || obsIncomplete || findingsIncomplete;
+
+  return {
+    vm,
+    obsIncomplete,
+    findingsIncomplete,
+    refusalClass,
+    isInvalidEncoding,
+    isIncompleteEval,
+    isCompletePass,
+    hasTruncatedScan,
+  };
+}
+
 function buildMarkers({ state, repairs, sourceMap }) {
   const anatomyItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
   const clusters = extractGraphemeClusters(state.anatomyFrame);
-  const vm = state.evaluationVm;
+  const { vm, findingsIncomplete } = deriveReportCompleteness(state);
   const spanMap = new Map();
   const keyFor = (s, e) => `${s}:${e}`;
 
@@ -616,8 +654,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       repairRuleId: null,
       finalSurvival: null,
       isLaterBadUnit: true,
-      customLabel:
-        seg.unitKind === "utf16-unit" ? "Unpaired UTF-16 surrogate" : "Invalid byte sequence",
+      customLabel: formatMalformedLabel(seg.unitKind, sourceMap.encoding),
       customToken: seg.token,
       extraSummary: null,
     });
@@ -697,11 +734,17 @@ function buildMarkers({ state, repairs, sourceMap }) {
       }
     } else if (seed.isLaterBadUnit) {
       policyEffectSentence =
-        "Inspection stopped at the first invalid sequence earlier in this text.";
+        "Also invalid; found after the first error. Inspection stopped at the first invalid sequence earlier in this text.";
     } else if (graphemeSummary) {
       policyEffectSentence = graphemeSummary;
     } else if (vm?.verdictKind === "refuse") {
       policyEffectSentence = "On a refused text, repairs to other characters aren't reported here.";
+    } else if (!vm || vm.verdictKind !== "pass") {
+      policyEffectSentence =
+        "Inspection did not finish, so whether rules affect this character is not known.";
+    } else if (findingsIncomplete) {
+      policyEffectSentence =
+        "Left unchanged by reported rules; the full finding check stopped early.";
     } else {
       policyEffectSentence = "Left unchanged under current rules.";
     }
@@ -839,15 +882,15 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     });
   }
 
-  const vm = state.evaluationVm;
-  const obsIncomplete =
-    vm?.frame?.metadata?.report?.observations_state?.kind !== "complete" ||
-    (vm?.frame?.metadata?.report?.omitted_observations ?? 0) > 0;
-  const findingsIncomplete =
-    vm?.frame?.metadata?.report?.findings_state?.kind !== "complete" ||
-    (vm?.frame?.metadata?.report?.omitted_findings ?? 0) > 0;
+  const {
+    vm,
+    obsIncomplete,
+    findingsIncomplete,
+    refusalClass,
+    isInvalidEncoding,
+  } = deriveReportCompleteness(state);
 
-  if (!vm || vm.verdictKind === "incomplete") {
+  if (!vm || (vm.verdictKind !== "pass" && vm.verdictKind !== "refuse")) {
     return Object.freeze({
       kind: "incomplete",
       heading: "Could not finish",
@@ -867,10 +910,9 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
   if (vm.verdictKind === "refuse") {
     const refMarker = markers.find((m) => m.kind === "refuse") ?? null;
     const refLine = refMarker ? sourceMap.lines[refMarker.lineIndex] ?? null : null;
-    const refTargetKind =
-      vm.refusalSummary?.class === "invalid-encoding"
-        ? "invalid-encoding"
-        : (vm.refusalSummary?.target?.kind ?? refMarker?.refusalTargetKind ?? null);
+    const refTargetKind = isInvalidEncoding
+      ? "invalid-encoding"
+      : (vm.refusalSummary?.target?.kind ?? refMarker?.refusalTargetKind ?? null);
     const ruleId = refTargetKind === "rule" ? vm.refusalSummary.target.id : null;
 
     const afterLineText =
@@ -881,6 +923,7 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
 
     const refExplain = presentRefusalExplanation({
       ruleId,
+      refusalClass,
       refusalTargetKind: refTargetKind,
       codePoint: refMarker?.codePoint,
       nativeStart: refMarker?.nativeStart,
@@ -903,11 +946,12 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       }
     }
 
-    const incompleteNotice =
-      refTargetKind === "invalid-encoding"
-        ? "Later characters after this invalid sequence were not checked."
-        : findingsIncomplete
-          ? "Other rules may also match this text because the full finding check did not finish."
+    const incompleteNotice = isInvalidEncoding
+      ? "Later characters after this invalid sequence were not checked."
+      : findingsIncomplete
+        ? "Other rules may also match this text because the full finding check did not finish."
+        : obsIncomplete
+          ? "Character markers stopped early because this input exceeded the report limit."
           : null;
 
     const refusalLocation = refMarker
@@ -969,6 +1013,18 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       ? "Accepted unchanged"
       : `Accepted with ${repairCount} ${repairCount === 1 ? "repair" : "repairs"}`;
 
+  let passIncompleteNotice = null;
+  if (obsIncomplete && findingsIncomplete) {
+    passIncompleteNotice =
+      "Character markers and rule diagnostics stopped early because this input exceeded report limits.";
+  } else if (obsIncomplete) {
+    passIncompleteNotice =
+      "Observation markers stopped early because this input exceeded the observation limit.";
+  } else if (findingsIncomplete) {
+    passIncompleteNotice =
+      "Rule diagnostics stopped early because this input exceeded the finding limit.";
+  }
+
   return Object.freeze({
     kind: "pass",
     heading,
@@ -976,9 +1032,7 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     orderNote: null,
     refusalLocation: null,
     overlapSentence: null,
-    incompleteNotice: obsIncomplete
-      ? "Observation markers stopped early because this input exceeded the observation limit."
-      : null,
+    incompleteNotice: passIncompleteNotice,
     alternativeSentence: null,
     beforeSegments,
     afterText: acceptedText,
@@ -987,7 +1041,7 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
   });
 }
 
-function buildPolicyPanel({ state, repairs }) {
+function buildPolicyPanel({ state, repairs, sourceMap }) {
   const fieldId = state.policy?.field ?? state.baseFieldId ?? "prose@1";
   const fieldPres = presentFieldProfile(state.baseFieldId ?? fieldId);
   const diffSummary = formatPolicyDifference(
@@ -996,7 +1050,16 @@ function buildPolicyPanel({ state, repairs }) {
   );
   const canReset = Object.keys(state.ruleOverrides ?? {}).length > 0;
 
-  const vm = state.evaluationVm;
+  const {
+    vm,
+    obsIncomplete,
+    findingsIncomplete,
+    refusalClass,
+    isInvalidEncoding,
+    isIncompleteEval,
+    isCompletePass,
+  } = deriveReportCompleteness(state);
+
   const decidingRuleId =
     vm?.verdictKind === "refuse" && vm.refusalSummary?.target?.kind === "rule"
       ? vm.refusalSummary.target.id
@@ -1079,12 +1142,51 @@ function buildPolicyPanel({ state, repairs }) {
     });
   });
 
+  let emptyReason = null;
+  if (affectedRules.length === 0) {
+    if (state.phase === "loading" || state.phase === "checking") {
+      emptyReason = "Checking active rules…";
+    } else if (state.phase === "error") {
+      emptyReason = "Inspection did not complete, so whether rules matched is not known.";
+    } else if (isIncompleteEval) {
+      emptyReason =
+        "Checking ran out of allowed steps before finishing; rules that did not run may still apply.";
+    } else if (isInvalidEncoding) {
+      emptyReason =
+        sourceMap?.kind === "utf16-units"
+          ? "No rule ran: the text was refused as unpaired UTF-16 surrogates before the rules."
+          : `No rule ran: the text was refused as invalid ${sourceMap?.encoding === "utf-8" || !sourceMap?.encoding ? "UTF-8" : sourceMap.encoding.toUpperCase()} before the rules.`;
+    } else if (refusalClass === "max-limit-exceeded" || refusalClass === "min-limit-not-met") {
+      emptyReason = "Stopped at a field length limit; rules that did not run are not reported.";
+    } else if (refusalClass === "repair-conflict") {
+      emptyReason = "Stopped by a policy repair conflict; other rule matches are not reported.";
+    } else if (vm?.verdictKind === "refuse") {
+      emptyReason =
+        findingsIncomplete || obsIncomplete
+          ? "Checking stopped early; other rule matches are not known."
+          : "Stopped by a field policy check; other rule matches are not reported for this refused text.";
+    } else if (findingsIncomplete || obsIncomplete) {
+      emptyReason = "Checking finished with a partial report; omitted rule matches are not known.";
+    } else if (isCompletePass) {
+      emptyReason = "No rule matched or changed this text.";
+    } else {
+      emptyReason = "Inspection did not complete, so whether rules matched is not known.";
+    }
+  }
+
+  const incompleteNotice =
+    affectedRules.length > 0 && (findingsIncomplete || obsIncomplete || isIncompleteEval)
+      ? "The full check stopped early; other rules may also match this text."
+      : null;
+
   return Object.freeze({
     fieldName: fieldPres.name,
     fieldSummary: fieldPres.summary,
     diffSummary,
     canReset,
     affectedRules: Object.freeze(affectedRules),
+    emptyReason,
+    incompleteNotice,
   });
 }
 
@@ -1183,7 +1285,44 @@ export function deriveFirstScreenViewModel(state) {
   });
 
   const decision = buildDecisionSummary({ state, repairs, markers, sourceMap });
-  const policyPanel = buildPolicyPanel({ state, repairs });
+  const policyPanel = buildPolicyPanel({ state, repairs, sourceMap });
+  const {
+    vm: evalVm,
+    obsIncomplete,
+    findingsIncomplete,
+    isInvalidEncoding,
+    isIncompleteEval,
+    isCompletePass,
+    hasTruncatedScan,
+  } = deriveReportCompleteness(state);
+
+  let emptyMarkedLabel = null;
+  if (markedGroups.length === 0) {
+    if (state.phase === "loading" || state.phase === "checking") {
+      emptyMarkedLabel = "Checking text…";
+    } else if (state.phase === "error") {
+      emptyMarkedLabel = "Inspection did not complete; characters were not scanned";
+    } else if (isIncompleteEval) {
+      emptyMarkedLabel = "Could not finish scanning all characters";
+    } else if (isInvalidEncoding) {
+      emptyMarkedLabel = "Stopped at invalid encoding before scanning later characters";
+    } else if (obsIncomplete || findingsIncomplete) {
+      emptyMarkedLabel = "Scan stopped early; marked characters may be omitted";
+    } else if (evalVm?.verdictKind === "refuse") {
+      emptyMarkedLabel = "Refused; other character markers are not reported";
+    } else if (isCompletePass) {
+      emptyMarkedLabel = "No marked characters";
+    } else {
+      emptyMarkedLabel = "Inspection did not finish scanning characters";
+    }
+  }
+
+  const markedCountLabel =
+    markers.length > 0
+      ? hasTruncatedScan
+        ? `${markers.length} marked (stopped early):`
+        : `${markers.length} marked:`
+      : null;
 
   const aboutParts = [];
   if (state.unicodeVersion) {
@@ -1206,6 +1345,8 @@ export function deriveFirstScreenViewModel(state) {
     activeLine,
     markers,
     totalMarkedCount: markers.length,
+    markedCountLabel,
+    emptyMarkedLabel,
     markedGroups,
     selectedMarker,
     decision,

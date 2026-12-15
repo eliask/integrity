@@ -116,10 +116,12 @@ export function createPolicyPanelView(target, callbacks = {}) {
         rulesBody.replaceChildren(
           el("p", {
             className: "itd-rule-desc",
+            "data-role": "policy-empty-reason",
             textContent:
-              vm.phase === "ready"
-                ? "No rule matched or changed this text."
-                : "Checking active rules…",
+              panel.emptyReason ??
+              (vm.phase === "loading" || vm.phase === "checking"
+                ? "Checking active rules…"
+                : "Inspection did not complete, so whether rules matched is not known."),
           }),
         );
         return;
@@ -156,9 +158,17 @@ export function createPolicyPanelView(target, callbacks = {}) {
         );
       });
 
-      rulesBody.replaceChildren(
-        el("div", { className: "itd-policy-rules-list" }, ...rows),
-      );
+      const listChildren = [el("div", { className: "itd-policy-rules-list" }, ...rows)];
+      if (panel.incompleteNotice) {
+        listChildren.push(
+          el("p", {
+            className: "itd-rule-desc",
+            "data-role": "policy-incomplete-note",
+            textContent: panel.incompleteNotice,
+          }),
+        );
+      }
+      rulesBody.replaceChildren(...listChildren);
     },
 
     destroy() {

@@ -14,6 +14,8 @@ import {
   stringToUtf16Units,
   utf16UnitsToString,
 } from "../debugger/source-map.mjs";
+import { buildCompactContextLine } from "../debugger/present.mjs";
+import { createInitialState, deriveFirstScreenViewModel } from "../debugger/state.mjs";
 import { createSpecimen } from "../shared/specimen.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -271,6 +273,170 @@ test("Increment C source-map contracts: exact UTF-16 units, CRLF mapping, BOM de
   assert.equal(crlfMap.lines[1].nativeStart, 5); // "two" starts at UTF-16 index 5 after "one\r\n"
   const spliced = spliceBackingUnits(initialCrlfUnits, crlfMap, 4, 7, "X\r\nY");
   assert.equal(utf16UnitsToString(spliced), "one\r\nX\r\nY\r\n");
+});
+
+test("Req 15 absence-claim guard across all refusal classes, incomplete, error, and omitted reports + wording clarity", () => {
+  const ABSENCE_RE = /No rule matched|No marked characters|No characters were removed|nothing marked/i;
+  const spec = createSpecimen({
+    kind: "utf16-units",
+    origin: "editor-observation",
+    data: stringToUtf16Units("alpha"),
+  });
+  const utf8BadSpec = createSpecimen({
+    kind: "bytes",
+    declaredEncoding: "utf-8",
+    origin: "file",
+    data: new Uint8Array([0x61, 0xff]),
+  });
+
+  const collectVisibleStrings = (vm) =>
+    [
+      vm.emptyMarkedLabel,
+      vm.markedCountLabel,
+      vm.decision?.heading,
+      vm.decision?.summary,
+      vm.decision?.incompleteNotice,
+      vm.decision?.overlapSentence,
+      vm.policyPanel?.emptyReason,
+      vm.policyPanel?.incompleteNotice,
+      ...vm.markers.map((m) => `${m.label} ${m.contextSentence} ${m.policyEffectSentence}`),
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  const makeReport = ({ observations_state = "complete", findings_state = "complete", omitted_observations = 0, omitted_findings = 0 } = {}) => ({
+    observations_state: { kind: observations_state },
+    findings_state: { kind: findings_state },
+    omitted_observations,
+    omitted_findings,
+    observations: [],
+    findings: [],
+    actions: [],
+  });
+
+  // 1. All 5 refusal classes + repertoire target
+  const refusalCases = [
+    { name: "invalid-encoding-utf8", cls: "invalid-encoding", target: { kind: "absent" }, spec: utf8BadSpec, expectPolicy: /No rule ran: the text was refused as invalid UTF-8 before the rules\./ },
+    { name: "invalid-encoding-utf16", cls: "invalid-encoding", target: { kind: "absent" }, spec, expectPolicy: /No rule ran: the text was refused as unpaired UTF-16 surrogates before the rules\./ },
+    { name: "rule", cls: "rule", target: { kind: "rule", id: "controls@1" } },
+    { name: "repertoire", cls: "rule", target: { kind: "repertoire" } },
+    { name: "repair-conflict", cls: "repair-conflict", target: { kind: "absent" } },
+    { name: "max-limit-exceeded", cls: "max-limit-exceeded", target: { kind: "max-limit", unit: "bytes", bound: "10" } },
+    { name: "min-limit-not-met", cls: "min-limit-not-met", target: { kind: "min-limit", unit: "bytes", bound: "10" } },
+  ];
+
+  for (const rc of refusalCases) {
+    const activeSpec = rc.spec ?? spec;
+    for (const omitted of [false, true]) {
+      const state = {
+        ...createInitialState(),
+        phase: "ready",
+        specimen: activeSpec,
+        sourceMap: buildSourceMap(activeSpec),
+        evaluationVm: {
+          status: "evaluated",
+          verdictKind: "refuse",
+          refusalSummary: {
+            class: rc.cls,
+            target: rc.target,
+            attribution: null,
+          },
+          frame: {
+            metadata: {
+              report: makeReport({
+                findings_state: omitted ? "omitted" : "complete",
+                omitted_findings: omitted ? 2 : 0,
+              }),
+            },
+          },
+        },
+      };
+      const vm = deriveFirstScreenViewModel(state);
+      const visible = collectVisibleStrings(vm);
+      assert.doesNotMatch(visible, ABSENCE_RE, `Refusal ${rc.name} (omitted=${omitted}) must not claim absence`);
+      if (rc.expectPolicy) {
+        assert.match(vm.policyPanel.emptyReason ?? "", rc.expectPolicy);
+      }
+    }
+  }
+
+  // 2. verdictKind === "incomplete"
+  {
+    const state = {
+      ...createInitialState(),
+      phase: "ready",
+      specimen: spec,
+      sourceMap: buildSourceMap(spec),
+      evaluationVm: {
+        status: "evaluated",
+        verdictKind: "incomplete",
+        incompleteSummary: { exhaustion: "work-budget" },
+        frame: { metadata: { report: makeReport({ observations_state: "omitted", findings_state: "omitted", omitted_observations: 1, omitted_findings: 1 }) } },
+      },
+    };
+    const vm = deriveFirstScreenViewModel(state);
+    assert.doesNotMatch(collectVisibleStrings(vm), ABSENCE_RE, "Incomplete verdict must not claim absence");
+  }
+
+  // 3. phase === "error"
+  {
+    const state = {
+      ...createInitialState(),
+      phase: "error",
+      specimen: spec,
+      sourceMap: buildSourceMap(spec),
+      errorMessage: "Inspection could not finish for this text.",
+      evaluationVm: null,
+    };
+    const vm = deriveFirstScreenViewModel(state);
+    assert.doesNotMatch(collectVisibleStrings(vm), ABSENCE_RE, "Error phase must not claim absence");
+  }
+
+  // 4. Omitted findings or observations on pass verdict
+  for (const kind of ["findings", "observations"]) {
+    const state = {
+      ...createInitialState(),
+      phase: "ready",
+      specimen: spec,
+      sourceMap: buildSourceMap(spec),
+      evaluationVm: {
+        status: "evaluated",
+        verdictKind: "pass",
+        frame: {
+          metadata: {
+            report: makeReport({
+              observations_state: kind === "observations" ? "omitted" : "complete",
+              findings_state: kind === "findings" ? "omitted" : "complete",
+              omitted_observations: kind === "observations" ? 3 : 0,
+              omitted_findings: kind === "findings" ? 2 : 0,
+            }),
+          },
+        },
+      },
+    };
+    const vm = deriveFirstScreenViewModel(state);
+    assert.doesNotMatch(
+      collectVisibleStrings(vm),
+      /No rule matched|No marked characters|nothing marked/i,
+      `Partial pass report (${kind}) must not claim no rules/markers exist`,
+    );
+  }
+
+  // 5. Wording Note 1: "Between two spaces in \"y_i + 1\"."
+  const arxivSpec = createSpecimen({
+    kind: "utf16-units",
+    origin: "editor-observation",
+    data: stringToUtf16Units("eq (7): x_i = y_i \u0003 + 1"),
+  });
+  const arxivMap = buildSourceMap(arxivSpec);
+  const ctx = buildCompactContextLine(
+    arxivMap,
+    18,
+    19,
+    { span: { start: 17, end: 18 }, token: { code_point: 0x20 } },
+    { span: { start: 19, end: 20 }, token: { code_point: 0x20 } },
+  );
+  assert.equal(ctx, 'Between two spaces in "y_i + 1".');
 });
 
 test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CRLF paste/file, BOM/malformed/oversize files, caret/IME/undo, emoji, keyboard/touch, and Req 16 embed isolation", async (t) => {
@@ -538,6 +704,10 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('U+0003')",
       "arXiv U+0003 detail opens",
     );
+    const arxivDetailText = await cdp.evaluate(
+      "document.querySelector('[data-part=\"character-detail\"]').textContent",
+    );
+    assert.match(arxivDetailText, /Between two spaces in "y_i \+ 1"\./);
     await checkInvariants("arXiv U+0003 paste 1280x800");
     await capture("increment-c-arxiv-paste-1280x800");
     await setViewport(390, 844);
@@ -714,10 +884,42 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       malformedText: document.querySelector('[data-role="malformed-text"]').textContent,
       badges: Array.from(document.querySelectorAll('[data-role="byte-badge"]')).map((b) => b.textContent),
       refMarker: document.querySelector('.itd-text-marker.is-refuse')?.getAttribute('aria-label'),
+      markedList: document.querySelector('[data-role="marked-list"]').textContent,
+      policyRules: document.querySelector('[data-part="policy-rules"]').textContent,
+      fullBody: document.body.textContent,
     })`);
     assert.equal(badFileCheck.malformedText, "a[FF]b[C3](");
     assert.deepEqual(badFileCheck.badges, ["[FF]", "[C3]"]);
     assert.match(badFileCheck.refMarker, /FF/);
+    assert.match(badFileCheck.policyRules, /No rule ran: the text was refused as invalid UTF-8 before the rules\./);
+    assert.match(badFileCheck.markedList, /2 marked \(stopped early\):/);
+    assert.deepEqual(
+      await cdp.evaluate(
+        "Array.from(document.querySelectorAll('[data-role=\"marked-list\"] .itd-marked-item-btn')).map((b) => b.textContent)",
+      ),
+      ["FFInvalid UTF-8 byte sequence", "C3Invalid UTF-8 byte sequence"],
+    );
+    assert.doesNotMatch(
+      badFileCheck.fullBody,
+      /No rule matched|No marked characters|No characters were removed/i,
+    );
+    // Clicking the [C3] pill shows consistent label + trailing detail
+    await cdp.evaluate("document.querySelectorAll('[data-role=\"marked-list\"] .itd-marked-item-btn')[1].click()");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('Also invalid; found after the first error')",
+      "Secondary [C3] malformed byte detail opens",
+    );
+    const c3Detail = await cdp.evaluate(
+      "document.querySelector('[data-part=\"character-detail\"]').textContent",
+    );
+    assert.match(c3Detail, /Invalid UTF-8 byte sequence/);
+    assert.match(c3Detail, /Also invalid; found after the first error/);
+    // Capture clean malformed view (with detail closed, matching first look)
+    await cdp.evaluate("document.querySelector('[data-role=\"detail-close\"]').click()");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"character-detail\"]').hidden === true",
+      "Malformed detail closes before screenshot",
+    );
     await capture("increment-c-malformed-file-1280x800");
 
     // "Clear to type" recovers editable textarea
@@ -739,6 +941,11 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     await cdp.waitFor(
       "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('1 MiB inspection cap')",
       "Oversize file rejection",
+    );
+    const oversizeBody = await cdp.evaluate("document.body.textContent");
+    assert.doesNotMatch(
+      oversizeBody,
+      /No rule matched|No marked characters|No characters were removed/i,
     );
     await checkInvariants("Oversize file rejection");
 
