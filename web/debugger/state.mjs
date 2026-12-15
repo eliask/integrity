@@ -1,5 +1,5 @@
 /**
- * Authoritative Increment A state store and pure view-model derivation.
+ * Authoritative Increment B state store and pure view-model derivation.
  *
  * Pure ES module (zero DOM or browser API dependencies). Every async WASM
  * outcome binds monotonically to `evalSeq` so stale replies can never surface.
@@ -7,23 +7,41 @@
 
 import {
   buildBeforeSegments,
+  buildCompactContextLine,
+  buildLogicalLineSegments,
   decodeUtf8Slice,
   describeScalarForDisplay,
+  formatActionLabel,
   formatBytesUpperHex,
   formatCodePointHex,
+  formatListPlain,
+  formatPolicyDifference,
   formatUnicodeVersion,
   presentFieldProfile,
+  presentRefusalExplanation,
   presentRule,
   SPECIAL_SCALARS,
+  splitUtf8Lines,
   utf8ByteOffsetToUtf16Index,
 } from "./present.mjs";
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 
+const KIND_PRIORITY = Object.freeze({
+  refuse: 0,
+  repair: 1,
+  structure: 2,
+});
+
 export function createInitialState() {
   return Object.freeze({
     phase: "loading", // "loading" | "checking" | "ready" | "error"
     evalSeq: 0,
+    unicodeVersion: null,
+    baseFieldId: "prose@1",
+    baseRules: Object.freeze({}),
+    catalogueRules: Object.freeze({}),
+    ruleOverrides: Object.freeze({}),
     example: null,
     specimen: null,
     sourceText: "",
@@ -31,10 +49,28 @@ export function createInitialState() {
     evaluationVm: null,
     anatomyFrame: null,
     acceptedText: null,
+    alternativeProbe: null,
     selectedMarkerId: null,
+    activeLineIndex: null,
     copiedFeedback: false,
     errorMessage: null,
-    unicodeVersion: null,
+  });
+}
+
+function nextEvalState(state, evalSeq, patch = {}) {
+  return Object.freeze({
+    ...state,
+    phase: "checking",
+    evalSeq,
+    ...patch,
+    evaluationVm: null,
+    anatomyFrame: null,
+    acceptedText: null,
+    alternativeProbe: null,
+    selectedMarkerId: null,
+    activeLineIndex: null,
+    copiedFeedback: false,
+    errorMessage: null,
   });
 }
 
@@ -44,23 +80,17 @@ export function reduce(state, action) {
       return Object.freeze({
         ...state,
         unicodeVersion: formatUnicodeVersion(action.editionId),
+        baseFieldId: action.baseFieldId ?? state.baseFieldId,
+        baseRules: Object.freeze({ ...(action.baseRules ?? {}) }),
+        catalogueRules: Object.freeze({ ...(action.catalogueRules ?? {}) }),
       });
 
     case "EVAL_STARTED":
-      return Object.freeze({
-        ...state,
-        phase: "checking",
-        evalSeq: action.evalSeq,
+      return nextEvalState(state, action.evalSeq, {
         example: action.example ?? state.example,
         specimen: action.specimen ?? state.specimen,
         sourceText: action.sourceText ?? state.sourceText,
         policy: action.policy ?? state.policy,
-        evaluationVm: null,
-        anatomyFrame: null,
-        acceptedText: null,
-        selectedMarkerId: null,
-        copiedFeedback: false,
-        errorMessage: null,
       });
 
     case "EVAL_SETTLED":
@@ -77,6 +107,15 @@ export function reduce(state, action) {
         errorMessage: null,
       });
 
+    case "ALT_PROBE_SETTLED":
+      if (action.evalSeq !== state.evalSeq) {
+        return state;
+      }
+      return Object.freeze({
+        ...state,
+        alternativeProbe: action.probe ?? null,
+      });
+
     case "EVAL_FAILED":
       if (action.evalSeq !== state.evalSeq) {
         return state;
@@ -87,16 +126,50 @@ export function reduce(state, action) {
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
+        alternativeProbe: null,
         errorMessage: action.message || "Could not inspect this text.",
       });
 
+    case "POLICY_RULE_CHANGED": {
+      const nextOverrides = { ...state.ruleOverrides };
+      const defaultAction = state.baseRules[action.ruleId] ?? "off";
+      if (action.nextAction === defaultAction) {
+        delete nextOverrides[action.ruleId];
+      } else {
+        nextOverrides[action.ruleId] = action.nextAction;
+      }
+      return nextEvalState(state, action.evalSeq, {
+        ruleOverrides: Object.freeze(nextOverrides),
+        policy: action.policy ?? state.policy,
+      });
+    }
+
+    case "POLICY_RESET":
+      return nextEvalState(state, action.evalSeq, {
+        ruleOverrides: Object.freeze({}),
+        policy: action.policy ?? state.policy,
+      });
+
     case "SELECT_MARKER": {
-      const nextId = state.selectedMarkerId === action.markerId ? null : action.markerId;
+      const nextId =
+        !action.forceSelect && state.selectedMarkerId === action.markerId
+          ? null
+          : action.markerId;
       return Object.freeze({
         ...state,
         selectedMarkerId: nextId,
+        activeLineIndex:
+          typeof action.lineIndex === "number" ? action.lineIndex : state.activeLineIndex,
       });
     }
+
+    case "SET_ACTIVE_LINE":
+      return Object.freeze({
+        ...state,
+        activeLineIndex: action.lineIndex,
+        selectedMarkerId:
+          action.preserveSelection ? state.selectedMarkerId : null,
+      });
 
     case "SET_COPIED":
       return Object.freeze({
@@ -109,10 +182,6 @@ export function reduce(state, action) {
   }
 }
 
-/**
- * Extracts repair records with exact source byte attributions from the WASM
- * evaluation frame.
- */
 function extractRepairs(evaluationVm) {
   const ledgerPage = evaluationVm?.frame?.ledgers?.[0] ?? null;
   const items = Array.isArray(ledgerPage?.items) ? ledgerPage.items : [];
@@ -132,87 +201,247 @@ function extractRepairs(evaluationVm) {
   return repairs;
 }
 
-function buildMarkersAndDetails({ state, repairs }) {
+function buildMarkerDetails({ byteStart, byteEnd, bytes, anatomyItems }) {
+  const spanBytes = bytes.subarray(byteStart, byteEnd);
+  const decodedSpan = utf8Decoder.decode(spanBytes);
+  const firstCp = decodedSpan.codePointAt(0);
+  const special = typeof firstCp === "number" ? SPECIAL_SCALARS[firstCp] ?? null : null;
+
+  const scalarIdx = anatomyItems.findIndex(
+    (it) => it.span?.start === byteStart && it.span?.end === byteEnd,
+  );
+  const scalarItem = scalarIdx >= 0 ? anatomyItems[scalarIdx] : null;
+  const scalarInfo = scalarItem
+    ? describeScalarForDisplay(scalarItem, bytes)
+    : {
+        codePoint: firstCp,
+        codePointHex: typeof firstCp === "number" ? formatCodePointHex(firstCp) : "",
+        utf8Hex: formatBytesUpperHex(spanBytes),
+        byteStart,
+        byteEnd,
+        isInvisible: Boolean(special),
+        glyphOrToken: special?.token ?? decodedSpan,
+        plainName: special?.shortName ?? "Marked character",
+        gloss: special?.gloss ?? null,
+        unicodeName: null,
+      };
+
+  const prevItem = scalarIdx > 0 ? anatomyItems[scalarIdx - 1] : null;
+  const nextItem =
+    scalarIdx >= 0 && scalarIdx + 1 < anatomyItems.length ? anatomyItems[scalarIdx + 1] : null;
+
+  const neighbors = [];
+  if (prevItem) {
+    neighbors.push({ role: "before", ...describeScalarForDisplay(prevItem, bytes) });
+  }
+  if (scalarItem) {
+    neighbors.push({ role: "target", ...scalarInfo });
+  }
+  if (nextItem) {
+    neighbors.push({ role: "after", ...describeScalarForDisplay(nextItem, bytes) });
+  }
+
+  return {
+    scalarInfo,
+    neighbors: Object.freeze(neighbors),
+    contextSentence: buildCompactContextLine(bytes, byteStart, byteEnd, prevItem, nextItem),
+  };
+}
+
+function buildMarkers({ state, repairs }) {
   const bytes = state.specimen?.getBytesCopy?.() ?? new Uint8Array(0);
   const anatomyItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
-  const markers = [];
+  const vm = state.evaluationVm;
 
+  // Map spanKey -> marker seed
+  const spanMap = new Map();
+  const keyFor = (s, e) => `${s}:${e}`;
+
+  // 1. Refusal & findings (higher severity visually than repairs/structure)
+  const ref = vm?.verdictKind === "refuse" ? vm.refusalSummary : null;
+  const refSpan = ref?.attribution?.source ?? null;
+  const decidingRuleId = ref?.target?.kind === "rule" ? ref.target.id : null;
+  if (refSpan) {
+    const k = keyFor(refSpan.start, refSpan.end);
+    spanMap.set(k, {
+      id: `m-ref-${refSpan.start}-${refSpan.end}`,
+      kind: "refuse",
+      byteStart: refSpan.start,
+      byteEnd: refSpan.end,
+      matchingRuleIds: decidingRuleId ? [decidingRuleId] : [],
+      decidingRuleId,
+      repairRuleId: null,
+    });
+  }
+
+  const findings = vm?.frame?.metadata?.report?.findings ?? [];
+  for (const f of findings) {
+    const src = f.attribution?.source ?? null;
+    if (!src) continue;
+    const k = keyFor(src.start, src.end);
+    let entry = spanMap.get(k);
+    if (!entry) {
+      entry = {
+        id: `m-find-${src.start}-${src.end}`,
+        kind: "refuse",
+        byteStart: src.start,
+        byteEnd: src.end,
+        matchingRuleIds: [],
+        decidingRuleId: null,
+        repairRuleId: null,
+      };
+      spanMap.set(k, entry);
+    }
+    if (f.matcher && !entry.matchingRuleIds.includes(f.matcher)) {
+      entry.matchingRuleIds.push(f.matcher);
+    }
+  }
+
+  // 2. Repairs
   for (let i = 0; i < repairs.length; i += 1) {
     const rep = repairs[i];
-    const spanBytes = bytes.subarray(rep.byteStart, rep.byteEnd);
-    const decodedSpan = utf8Decoder.decode(spanBytes);
-    const firstCp = decodedSpan.codePointAt(0);
-    const special = typeof firstCp === "number" ? SPECIAL_SCALARS[firstCp] ?? null : null;
-    const rulePres = presentRule(rep.ruleId);
-
-    // Match anatomy item at the repaired span to get formal engine properties & context
-    const scalarIdx = anatomyItems.findIndex(
-      (it) => it.span?.start === rep.byteStart && it.span?.end === rep.byteEnd,
-    );
-    const scalarItem = scalarIdx >= 0 ? anatomyItems[scalarIdx] : null;
-    const scalarInfo = scalarItem
-      ? describeScalarForDisplay(scalarItem, bytes)
-      : {
-          codePoint: firstCp,
-          codePointHex: typeof firstCp === "number" ? formatCodePointHex(firstCp) : "",
-          utf8Hex: formatBytesUpperHex(spanBytes),
-          byteStart: rep.byteStart,
-          byteEnd: rep.byteEnd,
-          isInvisible: Boolean(special),
-          glyphOrToken: special?.token ?? decodedSpan,
-          plainName: special?.shortName ?? "Removed character",
-          gloss: special?.gloss ?? null,
-          unicodeName: null,
-        };
-
-    const neighbors = [];
-    if (scalarIdx > 0) {
-      neighbors.push({ role: "before", ...describeScalarForDisplay(anatomyItems[scalarIdx - 1], bytes) });
+    const k = keyFor(rep.byteStart, rep.byteEnd);
+    const existing = spanMap.get(k);
+    if (existing) {
+      existing.repairRuleId = rep.ruleId;
+      continue;
     }
-    if (scalarItem) {
-      neighbors.push({ role: "target", ...scalarInfo });
-    }
-    if (scalarIdx >= 0 && scalarIdx + 1 < anatomyItems.length) {
-      neighbors.push({ role: "after", ...describeScalarForDisplay(anatomyItems[scalarIdx + 1], bytes) });
-    }
-
-    const beforeContext = decodeUtf8Slice(bytes, 0, rep.byteStart);
-    const afterContext = decodeUtf8Slice(bytes, rep.byteEnd, bytes.length);
-
-    markers.push(
-      Object.freeze({
-        id: `marker-${rep.id ?? i}`,
-        kind: "decision",
-        utf16Start: utf8ByteOffsetToUtf16Index(bytes, rep.byteStart),
-        utf16End: utf8ByteOffsetToUtf16Index(bytes, rep.byteEnd),
-        byteStart: rep.byteStart,
-        byteEnd: rep.byteEnd,
-        label: scalarInfo.plainName,
-        token: scalarInfo.glyphOrToken,
-        codePointHex: scalarInfo.codePointHex,
-        utf8Hex: scalarInfo.utf8Hex,
-        gloss: scalarInfo.gloss,
-        ruleId: rep.ruleId,
-        ruleTitle: rulePres.name,
-        actionWord: rulePres.actionWord,
-        beforeContext,
-        afterContext,
-        neighbors: Object.freeze(neighbors),
-        contextSentence: buildMarkerContextSentence({ beforeContext, afterContext, neighbors }),
-      }),
-    );
+    spanMap.set(k, {
+      id: `m-rep-${rep.id ?? i}`,
+      kind: "repair",
+      byteStart: rep.byteStart,
+      byteEnd: rep.byteEnd,
+      matchingRuleIds: [],
+      decidingRuleId: null,
+      repairRuleId: rep.ruleId,
+    });
   }
+
+  // 3. Structural special scalars from engine observations
+  const observations = vm?.frame?.metadata?.report?.observations ?? [];
+  for (const obs of observations) {
+    const cp = obs.scalar;
+    if (typeof cp !== "number" || !SPECIAL_SCALARS[cp]) continue;
+    const src = obs.attribution?.source ?? null;
+    if (!src) continue;
+    const k = keyFor(src.start, src.end);
+    if (spanMap.has(k)) continue;
+    spanMap.set(k, {
+      id: `m-obs-${src.start}-${src.end}`,
+      kind: "structure",
+      byteStart: src.start,
+      byteEnd: src.end,
+      matchingRuleIds: [],
+      decidingRuleId: null,
+      repairRuleId: null,
+    });
+  }
+
+  const ordered = [...spanMap.values()].sort(
+    (a, b) => a.byteStart - b.byteStart || a.byteEnd - b.byteEnd,
+  );
+
+  const markers = ordered.map((seed) => {
+    const details = buildMarkerDetails({
+      byteStart: seed.byteStart,
+      byteEnd: seed.byteEnd,
+      bytes,
+      anatomyItems,
+    });
+    const info = details.scalarInfo;
+    const matchingRuleTitles = seed.matchingRuleIds.map((rid) => presentRule(rid).name);
+    const repairRuleTitle = seed.repairRuleId ? presentRule(seed.repairRuleId).name : null;
+
+    let policyEffectSentence;
+    if (seed.kind === "refuse") {
+      if (matchingRuleTitles.length >= 2) {
+        policyEffectSentence = `Refused by ${formatListPlain(matchingRuleTitles)}.`;
+      } else if (matchingRuleTitles.length === 1) {
+        policyEffectSentence = `Refused by ${matchingRuleTitles[0]}.`;
+      } else {
+        policyEffectSentence = "Refused by this field policy.";
+      }
+    } else if (seed.kind === "repair") {
+      policyEffectSentence = repairRuleTitle
+        ? `Removed or modified by ${repairRuleTitle}.`
+        : "Modified by this field policy.";
+    } else {
+      policyEffectSentence = "Marked in the text; not reached or unchanged under current rules.";
+    }
+
+    return Object.freeze({
+      id: seed.id,
+      kind: seed.kind,
+      byteStart: seed.byteStart,
+      byteEnd: seed.byteEnd,
+      utf16Start: utf8ByteOffsetToUtf16Index(bytes, seed.byteStart),
+      utf16End: utf8ByteOffsetToUtf16Index(bytes, seed.byteEnd),
+      codePoint: info.codePoint,
+      codePointHex: info.codePointHex,
+      label: info.plainName,
+      token: info.glyphOrToken,
+      utf8Hex: info.utf8Hex,
+      gloss: info.gloss,
+      matchingRuleIds: Object.freeze(seed.matchingRuleIds),
+      matchingRuleTitles: Object.freeze(matchingRuleTitles),
+      decidingRuleId: seed.decidingRuleId,
+      repairRuleId: seed.repairRuleId,
+      repairRuleTitle,
+      neighbors: details.neighbors,
+      contextSentence: details.contextSentence,
+      policyEffectSentence,
+      beforeContext: decodeUtf8Slice(bytes, 0, seed.byteStart),
+      afterContext: decodeUtf8Slice(bytes, seed.byteEnd, bytes.length),
+    });
+  });
 
   return Object.freeze(markers);
 }
 
-function buildMarkerContextSentence({ beforeContext, afterContext, neighbors }) {
-  const prev = neighbors.find((n) => n.role === "before");
-  const next = neighbors.find((n) => n.role === "after");
-  if (prev && next) {
-    return `Sitting inside "${beforeContext}" + "${afterContext}", between ${prev.plainName.toLowerCase()} and ${next.plainName.toLowerCase()}.`;
+function buildMarkedGroups(markers) {
+  const groupsMap = new Map();
+  for (const m of markers) {
+    const key = `${m.codePointHex}:${m.kind}`;
+    let g = groupsMap.get(key);
+    if (!g) {
+      g = {
+        key,
+        kind: m.kind,
+        token: m.token,
+        label: m.label,
+        markerIds: [],
+      };
+      groupsMap.set(key, g);
+    }
+    g.markerIds.push(m.id);
   }
-  return "Detected in the submitted text.";
+  return Object.freeze(
+    [...groupsMap.values()]
+      .sort((a, b) => (KIND_PRIORITY[a.kind] ?? 9) - (KIND_PRIORITY[b.kind] ?? 9))
+      .map((g) => Object.freeze({ ...g, count: g.markerIds.length, markerIds: Object.freeze(g.markerIds) })),
+  );
+}
+
+function formatAlternativeSentence(probe) {
+  if (!probe) return null;
+  const decidingTitle = presentRule(probe.decidingRuleId).name;
+  if (probe.incomplete) {
+    return `Could not finish checking what happens when ${decidingTitle} is turned off.`;
+  }
+  if (probe.verdictKind === "refuse") {
+    if (probe.nextRefusalRuleId) {
+      const nextTitle = presentRule(probe.nextRefusalRuleId).name;
+      return `Turning off ${decidingTitle} alone still results in refusal by ${nextTitle}.`;
+    }
+    return `Turning off ${decidingTitle} alone still results in refusal.`;
+  }
+  if (probe.verdictKind === "pass") {
+    if (probe.repairCount === 0) {
+      return `Turning off ${decidingTitle} would accept this text unchanged.`;
+    }
+    return `Turning off ${decidingTitle} would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
+  }
+  return null;
 }
 
 function buildDecisionSummary({ state, repairs, markers }) {
@@ -221,6 +450,10 @@ function buildDecisionSummary({ state, repairs, markers }) {
       kind: "checking",
       heading: "Checking text…",
       summary: "Evaluating against the active field policy.",
+      orderNote: null,
+      overlapSentence: null,
+      incompleteNotice: null,
+      alternativeSentence: null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -233,6 +466,10 @@ function buildDecisionSummary({ state, repairs, markers }) {
       kind: "error",
       heading: "Could not complete check",
       summary: state.errorMessage ?? "Inspection did not finish.",
+      orderNote: null,
+      overlapSentence: null,
+      incompleteNotice: null,
+      alternativeSentence: null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -241,11 +478,60 @@ function buildDecisionSummary({ state, repairs, markers }) {
   }
 
   const vm = state.evaluationVm;
-  if (!vm || vm.verdictKind !== "pass") {
+  const obsIncomplete =
+    vm?.frame?.metadata?.report?.observations_state?.kind !== "complete" ||
+    (vm?.frame?.metadata?.report?.omitted_observations ?? 0) > 0;
+  const findingsIncomplete =
+    vm?.frame?.metadata?.report?.findings_state?.kind !== "complete" ||
+    (vm?.frame?.metadata?.report?.omitted_findings ?? 0) > 0;
+
+  if (!vm || vm.verdictKind === "incomplete") {
     return Object.freeze({
-      kind: vm?.verdictKind ?? "incomplete",
-      heading: vm?.verdictKind === "refuse" ? "Refused by policy" : "Could not finish",
-      summary: vm?.refusalSummary?.cause ?? vm?.incompleteSummary?.note ?? "Evaluation did not accept this text.",
+      kind: "incomplete",
+      heading: "Could not finish",
+      summary: "The inspection ran out of allowed checking steps before reaching a final answer.",
+      orderNote: null,
+      overlapSentence: null,
+      incompleteNotice: null,
+      alternativeSentence: null,
+      beforeSegments: Object.freeze([]),
+      afterText: null,
+      showStoredPreview: false,
+      canCopyAccepted: false,
+    });
+  }
+
+  if (vm.verdictKind === "refuse") {
+    const refMarker = markers.find((m) => m.kind === "refuse") ?? null;
+    const ruleId = vm.refusalSummary?.target?.kind === "rule" ? vm.refusalSummary.target.id : null;
+    const refExplain = presentRefusalExplanation({
+      ruleId,
+      codePoint: refMarker?.codePoint,
+      afterText: refMarker?.afterContext,
+    });
+
+    const matchTitles = refMarker?.matchingRuleTitles ?? [];
+    let overlapSentence = null;
+    if (matchTitles.length === 2) {
+      overlapSentence = `Two rules reject this character: ${matchTitles[0]} and ${matchTitles[1]}.`;
+    } else if (matchTitles.length > 2) {
+      overlapSentence = `${matchTitles.length} rules reject this character: ${formatListPlain(matchTitles)}.`;
+    } else if (matchTitles.length === 1) {
+      overlapSentence = `Rejected by ${matchTitles[0]}.`;
+    }
+
+    const incompleteNotice = findingsIncomplete
+      ? "Other rules may also match this text because the full finding check did not finish."
+      : null;
+
+    return Object.freeze({
+      kind: "refuse",
+      heading: "Refused",
+      summary: refExplain.headline,
+      orderNote: refExplain.orderNote,
+      overlapSentence,
+      incompleteNotice,
+      alternativeSentence: formatAlternativeSentence(state.alternativeProbe),
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -261,13 +547,11 @@ function buildDecisionSummary({ state, repairs, markers }) {
   let summary;
   if (repairCount === 0 && !changed) {
     summary = "No characters were removed or rewritten.";
-  } else if (markers.length === 1) {
+  } else if (markers.length === 1 && markers[0].kind === "repair") {
     const m = markers[0];
-    if (m.beforeContext && m.afterContext) {
-      summary = `Removed a ${m.label.toLowerCase()} between "${m.beforeContext}" and "${m.afterContext}".`;
-    } else {
-      summary = `Removed a ${m.label.toLowerCase()}.`;
-    }
+    summary = m.beforeContext && m.afterContext
+      ? `Removed a ${m.label.toLowerCase()} between "${m.beforeContext}" and "${m.afterContext}".`
+      : `Removed a ${m.label.toLowerCase()}.`;
   } else {
     summary = `Applied ${repairCount} policy ${repairCount === 1 ? "repair" : "repairs"}.`;
   }
@@ -282,6 +566,12 @@ function buildDecisionSummary({ state, repairs, markers }) {
     kind: "pass",
     heading,
     summary,
+    orderNote: null,
+    overlapSentence: null,
+    incompleteNotice: obsIncomplete
+      ? "Observation markers stopped early because this input exceeded the observation limit."
+      : null,
+    alternativeSentence: null,
     beforeSegments,
     afterText: acceptedText,
     showStoredPreview: changed && typeof acceptedText === "string",
@@ -290,44 +580,152 @@ function buildDecisionSummary({ state, repairs, markers }) {
 }
 
 function buildPolicyPanel({ state, repairs }) {
-  const fieldId = state.policy?.field ?? "prose@1";
-  const fieldPres = presentFieldProfile(fieldId);
+  const fieldId = state.policy?.field ?? state.baseFieldId ?? "prose@1";
+  const fieldPres = presentFieldProfile(state.baseFieldId ?? fieldId);
+  const diffSummary = formatPolicyDifference(state.baseFieldId ?? "prose@1", state.ruleOverrides);
+  const canReset = Object.keys(state.ruleOverrides ?? {}).length > 0;
 
-  const byRule = new Map();
-  for (const rep of repairs) {
-    const existing = byRule.get(rep.ruleId) ?? { id: rep.ruleId, count: 0 };
-    existing.count += 1;
-    byRule.set(rep.ruleId, existing);
+  const vm = state.evaluationVm;
+  const decidingRuleId =
+    vm?.verdictKind === "refuse" && vm.refusalSummary?.target?.kind === "rule"
+      ? vm.refusalSummary.target.id
+      : null;
+  const findingRules = new Set();
+  for (const f of vm?.frame?.metadata?.report?.findings ?? []) {
+    if (f.matcher) findingRules.add(f.matcher);
+  }
+  const repairCounts = new Map();
+  for (const r of repairs) {
+    repairCounts.set(r.ruleId, (repairCounts.get(r.ruleId) ?? 0) + 1);
   }
 
-  const affectedRules = [];
-  for (const entry of byRule.values()) {
-    const rulePres = presentRule(entry.id);
-    affectedRules.push(
-      Object.freeze({
-        id: entry.id,
-        title: rulePres.name,
-        actionWord: rulePres.actionWord,
-        description: rulePres.description,
-        effectLine:
-          entry.count === 1
-            ? "Applied 1 repair in this text."
-            : `Applied ${entry.count} repairs in this text.`,
-      }),
-    );
-  }
+  const orderedRuleIds = [];
+  const addId = (id) => {
+    if (id && !orderedRuleIds.includes(id)) orderedRuleIds.push(id);
+  };
+  addId(decidingRuleId);
+  for (const fid of findingRules) addId(fid);
+  for (const rid of repairCounts.keys()) addId(rid);
+  for (const oid of Object.keys(state.ruleOverrides ?? {})) addId(oid);
+
+  const affectedRules = orderedRuleIds.map((ruleId) => {
+    const pres = presentRule(ruleId);
+    const cat = state.catalogueRules[ruleId];
+    const currentAction =
+      state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
+    const allowedActions = cat?.supportsRepair
+      ? ["repair", "reject", "off"]
+      : ["reject", "off"];
+
+    let effectLine;
+    if (ruleId === decidingRuleId) {
+      effectLine = "Refuses this text.";
+    } else if (findingRules.has(ruleId)) {
+      effectLine = "Also rejects this text.";
+    } else if (repairCounts.has(ruleId)) {
+      const cnt = repairCounts.get(ruleId);
+      effectLine =
+        cnt === 1 ? "Applied 1 repair in this text." : `Applied ${cnt} repairs in this text.`;
+    } else if (currentAction === "off") {
+      effectLine = "Turned off right now.";
+    } else {
+      effectLine = "Changed from default.";
+    }
+
+    return Object.freeze({
+      id: ruleId,
+      title: pres.name,
+      description: pres.description,
+      currentAction,
+      allowedActions: Object.freeze(
+        allowedActions.map((act) =>
+          Object.freeze({ value: act, label: formatActionLabel(ruleId, act) }),
+        ),
+      ),
+      effectLine,
+      isDeciding: ruleId === decidingRuleId,
+      isModified: Boolean(state.ruleOverrides[ruleId]),
+    });
+  });
 
   return Object.freeze({
     fieldName: fieldPres.name,
     fieldSummary: fieldPres.summary,
+    diffSummary,
+    canReset,
     affectedRules: Object.freeze(affectedRules),
   });
 }
 
 export function deriveFirstScreenViewModel(state) {
+  const bytes = state.specimen?.getBytesCopy?.() ?? new Uint8Array(0);
+  const lines = splitUtf8Lines(bytes);
   const repairs = state.phase === "ready" ? extractRepairs(state.evaluationVm) : [];
-  const markers = state.phase === "ready" ? buildMarkersAndDetails({ state, repairs }) : Object.freeze([]);
-  const selectedMarker = markers.find((m) => m.id === state.selectedMarkerId) ?? null;
+  const rawMarkers = state.phase === "ready" ? buildMarkers({ state, repairs }) : Object.freeze([]);
+  const findLineForByte = (byteStart) => {
+    const idx = lines.findIndex((ln) => byteStart >= ln.byteStart && byteStart <= ln.byteEnd);
+    return idx >= 0 ? idx : 0;
+  };
+  const markers = Object.freeze(
+    rawMarkers.map((m) => Object.freeze({ ...m, lineIndex: findLineForByte(m.byteStart) })),
+  );
+  const markedGroups = buildMarkedGroups(markers);
+
+  let selectedMarker = markers.find((m) => m.id === state.selectedMarkerId) ?? null;
+  if (selectedMarker) {
+    const group = markedGroups.find((g) => g.markerIds.includes(selectedMarker.id));
+    if (group) {
+      const idx = group.markerIds.indexOf(selectedMarker.id);
+      const prevMarkerId =
+        group.markerIds[(idx - 1 + group.markerIds.length) % group.markerIds.length];
+      const nextMarkerId =
+        group.markerIds[(idx + 1) % group.markerIds.length];
+      selectedMarker = Object.freeze({
+        ...selectedMarker,
+        groupCount: group.count,
+        groupIndex: idx,
+        prevMarkerId,
+        nextMarkerId,
+      });
+    }
+  }
+
+  let effectiveLineIndex;
+  if (selectedMarker) {
+    effectiveLineIndex = selectedMarker.lineIndex;
+  } else if (typeof state.activeLineIndex === "number") {
+    effectiveLineIndex = Math.max(0, Math.min(state.activeLineIndex, lines.length - 1));
+  } else {
+    const priorityMarker =
+      markers.find((m) => m.kind === "refuse") ??
+      markers.find((m) => m.kind === "repair") ??
+      markers[0] ??
+      null;
+    effectiveLineIndex = priorityMarker ? priorityMarker.lineIndex : 0;
+  }
+
+  const curLine = lines[effectiveLineIndex] ?? lines[0] ?? {
+    index: 0,
+    lineNumber: 1,
+    byteStart: 0,
+    byteEnd: bytes.length,
+    utf16Start: 0,
+    utf16End: state.sourceText.length,
+  };
+  const lineMarkers = markers.filter((m) => m.lineIndex === curLine.index);
+  const activeLine = Object.freeze({
+    index: curLine.index,
+    lineNumber: curLine.lineNumber,
+    totalLines: lines.length,
+    utf16Start: curLine.utf16Start,
+    utf16End: curLine.utf16End,
+    label:
+      lines.length > 1
+        ? `Line ${curLine.lineNumber} (logical order)`
+        : "Logical order",
+    segments: buildLogicalLineSegments(bytes, curLine.byteStart, curLine.byteEnd, lineMarkers),
+  });
+
   const decision = buildDecisionSummary({ state, repairs, markers });
   const policyPanel = buildPolicyPanel({ state, repairs });
 
@@ -341,10 +739,15 @@ export function deriveFirstScreenViewModel(state) {
 
   return Object.freeze({
     phase: state.phase,
+    exampleId: state.example?.id ?? null,
     exampleTitle: state.example?.title ?? "",
     sourceKey: state.specimen ? `${state.specimen.id}:${state.specimen.revision}` : "none",
     sourceText: state.sourceText,
+    lines,
+    activeLine,
     markers,
+    totalMarkedCount: markers.length,
+    markedGroups,
     selectedMarker,
     decision,
     policyPanel,

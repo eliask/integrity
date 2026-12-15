@@ -385,7 +385,10 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
         const src = document.getElementById('source-text');
         const stage = document.getElementById('text-stage');
         const marker = document.querySelector('.text-marker');
-        const pin = document.querySelector('.marker-pin-line');
+        const pin = document.querySelector('.text-marker-line');
+        const markedList = document.getElementById('marked-list');
+        const reveal = document.getElementById('active-line-reveal');
+        const ruleSelect = document.querySelector('.rule-action-select');
         const result = document.getElementById('region-result');
         const stored = document.getElementById('stored-text-value');
         const policyHead = document.getElementById('region-policy-head');
@@ -421,10 +424,16 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
           stageRect: { left: stageRect.left, right: stageRect.right, width: stageRect.width },
           pinLeft: pinRect.left,
           srcRange: { left: srcRect.left, right: srcRect.right },
+          markedText: markedList.textContent,
+          revealText: reveal.textContent,
+          markedTop: markedList.getBoundingClientRect().top,
+          stageTop: stageRect.top,
           resultText: result.textContent,
           storedText: stored?.textContent ?? null,
           policyHeadText: policyHead.textContent,
           policyRulesText: policyRules.textContent,
+          ruleActionVal: ruleSelect?.value ?? null,
+          ruleActionLabel: ruleSelect?.selectedOptions?.[0]?.textContent ?? null,
           detailHidden: detail.hidden,
           hiddenNonNone,
           clippedControls,
@@ -447,10 +456,13 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
       assert.equal(snapshot.detailHidden, true);
 
       assert.match(snapshot.markerLabel, /zero-width space/i);
-      assert.ok(snapshot.markerRect.width >= 16 && snapshot.markerRect.height >= 16);
+      assert.ok(snapshot.markerRect.width >= 14 && snapshot.markerRect.height >= 20);
       assert.ok(snapshot.markerRect.left >= snapshot.stageRect.left - 1);
       assert.ok(snapshot.markerRect.right <= snapshot.stageRect.right + 1);
       assert.ok(snapshot.pinLeft > snapshot.srcRange.left && snapshot.pinLeft < snapshot.srcRange.right);
+      assert.ok(snapshot.markedTop <= snapshot.stageTop, "Marked summary sits above text");
+      assert.match(snapshot.markedText, /1 marked:/);
+      assert.match(snapshot.revealText, /ZWSP/);
 
       assert.match(snapshot.resultText, /Accepted with 1 repair/);
       assert.match(snapshot.resultText, /Between|between/i);
@@ -460,7 +472,8 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
 
       assert.match(snapshot.policyHeadText, /Multiline prose/);
       assert.match(snapshot.policyRulesText, /Hidden paste characters/);
-      assert.match(snapshot.policyRulesText, /Action:\s*remove/);
+      assert.equal(snapshot.ruleActionVal, "repair");
+      assert.equal(snapshot.ruleActionLabel, "Remove");
       assert.match(snapshot.policyRulesText, /Applied 1 repair in this text\./);
 
       if (vp.mobile) {
