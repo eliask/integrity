@@ -24,8 +24,10 @@ export const FINDINGS_CAP = 65_536;
 const WORD_PROBE_UNITS = 256;
 /** Mixed-script words that get per-letter detail. */
 const WORD_DETAIL_LIMIT = 8;
-/** Spots and distinct characters kept per item for display. */
+/** Spots, distinct samples and distinct characters kept for display. */
 const SPOTS_KEPT = 32;
+const SAMPLES_KEPT = 6;
+const SAMPLE_UNITS = 16;
 const SCALARS_KEPT = 8;
 
 /** Control-character rules, strictest first. Each later rule admits more. */
@@ -118,6 +120,21 @@ function distinctScalars(text, ranges, limit) {
     .sort((a, b) => b[1] - a[1] || a[0] - b[0])
     .slice(0, limit)
     .map(([cp, count]) => ({ cp, count }));
+}
+
+/** Distinct texts of the ranges no longer than SAMPLE_UNITS, most frequent first, at most `limit`. */
+function distinctSamples(text, ranges, limit) {
+  const counts = new Map();
+  for (const [start, end] of ranges) {
+    if (end - start <= SAMPLE_UNITS) {
+      const sample = text.slice(start, end);
+      counts.set(sample, (counts.get(sample) ?? 0) + 1);
+    }
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .slice(0, limit)
+    .map(([sample, count]) => ({ text: sample, count }));
 }
 
 /** Replace the given UTF-16 ranges with ASCII spaces, keeping every other offset unchanged. */
@@ -359,7 +376,7 @@ export function createInspector(tp, catalogue, options = {}) {
         return {
           rule: item.rule,
           count: item.count,
-          scalars: item.rule === MIXED_SCRIPT_WORDS ? [] : distinctScalars(text, ranges, SCALARS_KEPT),
+          samples: item.rule === MIXED_SCRIPT_WORDS ? [] : distinctSamples(text, ranges, SAMPLES_KEPT),
           spots: item.spots.slice(0, SPOTS_KEPT).map((spot) => ({
             start: spot.start,
             end: spot.end,

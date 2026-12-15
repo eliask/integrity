@@ -1,6 +1,7 @@
 // Popup: the latest checked copy in this tab, and a box to check any pasted text.
-// Everything is built with textContent; copied text never reaches innerHTML.
-import { codePointLabel } from "./present.mjs";
+// Everything is built with textContent; copied text never reaches innerHTML, and every
+// excerpt is drawn in its own left-to-right isolated run with unsafe characters as code points.
+import { codePointLabel, itemName } from "./present.mjs";
 
 const PASTE_DELAY_MS = 150;
 
@@ -22,8 +23,8 @@ function el(tag, attributes = {}, ...children) {
 }
 
 /** Draw safe segments: plain text, highlighted characters and code-point boxes, in an isolated run. */
-function segmentsNode(segments) {
-  const box = el("span", { class: "excerpt", dir: "ltr" });
+function segmentsNode(segments, inline = false) {
+  const box = el("span", { class: inline ? "excerpt inline" : "excerpt", dir: "ltr" });
   for (const segment of segments) {
     if (segment.gap) {
       box.append(el("span", { class: "gap" }, "…"));
@@ -38,98 +39,140 @@ function segmentsNode(segments) {
   return box;
 }
 
+function headlineNode(text, loud) {
+  return el("h1", { class: loud ? "loud" : "", title: text }, text);
+}
+
+/** "U+00A0 ×4", or the drawn characters themselves, each kind once. */
+function samplesNode(samples) {
+  const line = el("div", { class: "samples" });
+  for (const sample of samples) {
+    const count = sample.count > 1 ? ` ×${sample.count.toLocaleString("en")}` : "";
+    line.append(
+      sample.drawn !== null
+        ? el("span", { class: "drawn", dir: "ltr" }, sample.drawn)
+        : el("span", { class: "code" }, sample.label),
+      count,
+      " ",
+    );
+  }
+  return line;
+}
+
 function itemNode(item) {
-  const loud = item.level === "loud";
-  const scalars = item.scalars.map((s) => (s.count > 1 ? `${s.label} ×${s.count}` : s.label)).join(", ");
   const node = el(
     "li",
     {},
-    el("div", { class: loud ? "item-title loud" : "item-title" }, `${item.title} (${item.count})`),
-    scalars ? el("div", { class: "muted" }, scalars) : null,
-    item.explanation ? el("div", { class: "explanation" }, item.explanation) : null,
+    el("div", { class: item.level === "loud" ? "item-title loud" : "item-title" }, itemName(item)),
+    item.samples.length > 0 ? samplesNode(item.samples) : null,
   );
   for (const word of item.words ?? []) {
     node.append(segmentsNode(word.segments));
     for (const odd of word.odd) {
-      node.append(el("div", { class: "muted" }, `${odd.label}: ${odd.packs.length > 0 ? odd.packs.join(", ") : "outside every writing-system set"}`));
+      const where = odd.packs.length > 0 ? odd.packs.join(", ") : "outside every pack";
+      node.append(el("div", { class: "muted" }, `${odd.label} · ${where}`));
     }
   }
-  if (!item.words) {
-    for (const segments of item.excerpts) {
-      node.append(segmentsNode(segments));
-    }
+  for (const segments of item.excerpts) {
+    node.append(segmentsNode(segments));
+  }
+  if (item.explanation) {
+    node.append(el("div", { class: "explanation" }, item.explanation));
   }
   return node;
 }
 
-/** One inspected text: headline, the writing systems, then every item, loud first. */
-function inspectionNode(view, { headline = true } = {}) {
+/** Details of one inspected text: loud items, the writing systems, quiet items, then layout. */
+function detailsNode(view) {
   const box = el("div");
-  if (headline) {
-    box.append(el("h1", { class: view.loud ? "loud" : "" }, view.headline));
-  }
   if (view.incomplete) {
     box.append(el("p", {}, view.incomplete));
+  }
+  const loud = view.items.filter((item) => item.level === "loud");
+  const quiet = view.items.filter((item) => item.level === "quiet");
+  const layout = view.items.filter((item) => item.level === "layout");
+  if (loud.length > 0) {
+    box.append(el("ul", {}, ...loud.map(itemNode)));
   }
   if (view.packs && view.loud) {
     box.append(el("p", { class: "muted" }, `Writing systems: ${view.packs}`));
   }
-  if (view.other && view.other.scalars.length > 0) {
-    const sample = view.other.scalars.map((s) => `${String.fromCodePoint(s.cp)} ${codePointLabel(s.cp)}`).join(", ");
-    box.append(el("p", { class: "muted" }, `Outside the Latin, Greek, Cyrillic and CJK sets: ${sample}`));
+  if (view.other && view.other.samples.length > 0) {
+    box.append(el("p", { class: "muted" }, `${view.other.heading}:`), samplesNode(view.other.samples));
   }
-  const order = { loud: 0, quiet: 1, layout: 2 };
-  const items = [...view.items].sort((a, b) => order[a.level] - order[b.level]);
-  if (items.length > 0) {
-    box.append(el("ul", {}, ...items.map(itemNode)));
+  if (quiet.length > 0) {
+    box.append(el("ul", {}, ...quiet.map(itemNode)));
+  }
+  if (layout.length > 0) {
+    box.append(el("p", { class: "muted" }, `Spacing: ${layout.map(itemName).join(", ")}`));
   }
   return box;
 }
 
 function differencesNode(differences) {
   const box = el("div");
+  const place = { end: "at the end", start: "at the start", middle: `after character ${differences.at.toLocaleString("en")}` }[
+    differences.where
+  ];
   if (differences.removed) {
-    box.append(el("p", { class: "muted" }, "Left out of your selection:"), segmentsNode(differences.removed.segments));
+    const more = differences.removed.more > 0 ? ` (and ${differences.removed.more.toLocaleString("en")} more characters)` : "";
+    box.append(el("p", { class: "muted" }, `Left out ${place}${more}:`), segmentsNode(differences.removed.segments));
   }
   if (differences.added) {
-    const more = differences.added.more > 0 ? ` (${differences.added.more} more characters not shown)` : "";
-    box.append(el("p", { class: "muted" }, `Added to your selection${more}:`), segmentsNode(differences.added.segments));
+    const more = differences.added.more > 0 ? ` (and ${differences.added.more.toLocaleString("en")} more characters)` : "";
+    box.append(el("p", { class: "muted" }, `Added ${place}${more}:`), segmentsNode(differences.added.segments));
   }
   return box;
 }
 
+function selectionNode(selection) {
+  if (selection.length === null) {
+    return null;
+  }
+  const length = `${selection.length.toLocaleString("en")} character${selection.length === 1 ? "" : "s"}`;
+  if (selection.opening === null) {
+    return el("p", { class: "muted" }, `You selected ${length}.`);
+  }
+  return el("p", { class: "muted" }, `You selected ${length}: `, segmentsNode(selection.opening, true));
+}
+
 function copyNode(view) {
   const box = el("div");
-  box.append(el("h1", { class: view.loud ? "loud" : "" }, view.headline));
+  box.append(headlineNode(view.headline, view.loud));
   const page = view.page;
   const pageDiffers = page && !page.same;
-  if (view.selected) {
-    if (pageDiffers) {
-      box.append(el("h2", {}, "You selected"));
-      box.append(inspectionNode(view.selected));
-    } else {
-      box.append(inspectionNode(view.selected, { headline: false }));
-    }
-  }
+  box.append(selectionNode(view.selection));
   if (pageDiffers) {
-    box.append(el("h2", {}, "The page supplied"));
-    if (page.view) {
-      box.append(inspectionNode(page.view));
-    }
     if (page.differences) {
       box.append(differencesNode(page.differences));
     }
     if (page.types) {
-      box.append(el("p", { class: "muted" }, `Data types: ${page.types.join(", ")}`));
+      box.append(el("p", { class: "muted" }, `It supplied: ${page.types.join(", ")}`));
     }
-  } else if (page && page.same) {
-    box.append(el("p", { class: "muted" }, "The page supplied the copy itself; it matches your selection."));
+    if (view.selected) {
+      box.append(el("h2", {}, `Your selection: ${view.selected.headline}`), detailsNode(view.selected));
+    }
+    if (page.view) {
+      box.append(el("h2", {}, `What the page supplied: ${page.view.headline}`), detailsNode(page.view));
+    }
+  } else if (view.selected) {
+    box.append(detailsNode(view.selected));
+  }
+  const notes = [];
+  if (page && page.same) {
+    notes.push("The page supplied the copy itself; it matches your selection.");
   }
   if (view.source !== "page") {
-    box.append(el("p", { class: "muted" }, `Copied from a text ${view.source === "input" ? "field" : "box"}.`));
+    notes.push(`Copied from a text ${view.source === "input" ? "field" : "box"}.`);
   }
   if (view.trigger === "other") {
-    box.append(el("p", { class: "muted" }, "This copy did not start from a copy shortcut or the right-click menu."));
+    notes.push("This copy did not start from a copy shortcut or the right-click menu.");
+  }
+  if (view.observed === "after-copy" && !pageDiffers) {
+    notes.push("A page script stopped the copy event early, so this describes your selection, not the page's final copy.");
+  }
+  for (const note of notes) {
+    box.append(el("p", { class: "muted" }, note));
   }
   return box;
 }
@@ -145,7 +188,7 @@ async function showLatestCopy() {
   }
   if (reply === undefined) {
     target.replaceChildren(
-      el("h1", {}, "This page cannot be checked"),
+      headlineNode("This page cannot be checked", false),
       el(
         "p",
         { class: "muted" },
@@ -174,7 +217,7 @@ function setUpPasteBox() {
       }
       const view = await browser.runtime.sendMessage({ type: "check", text: input.value });
       if (mine === generation) {
-        output.replaceChildren(inspectionNode(view));
+        output.replaceChildren(headlineNode(view.headline, view.loud), detailsNode(view));
       }
     }, PASTE_DELAY_MS);
   });

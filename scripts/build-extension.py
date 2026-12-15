@@ -38,7 +38,7 @@ BINDING = ROOT / "text-policy-ffi/bindings/js/text-policy.mjs"
 CATALOGUE = ROOT / "text-policy/catalogue.toml"
 
 # Files copied from browser-extension/ into the package, relative to that directory.
-PACKAGED = ("manifest.json", "src")
+PACKAGED = ("manifest.json", "icons", "src")
 FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 
 

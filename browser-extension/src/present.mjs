@@ -1,12 +1,13 @@
 /**
- * Turn an inspection result into what the reader sees: a headline, whether it is loud,
- * and the items with their counts, characters and excerpts. Names and explanations come
+ * Turn an inspection result into what the reader sees: a one-line headline, whether it is
+ * loud, and the items with their counts, samples and excerpts. Names and explanations come
  * from the generated catalogue. Pure ES module.
  */
 
 /**
- * Rules whose findings warn: hidden or deceptive content. Every other rule is ordinary
- * typography (quiet) or line layout (listed only in the details).
+ * How each catalogue rule's findings are presented. Loud findings warn: hidden or deceptive
+ * content. Quiet findings are ordinary typography, named without a warning. Layout findings
+ * are line and spacing details, listed last. Every catalogue rule must be in exactly one set.
  */
 export const LOUD_RULES = new Set([
   "tag-payloads@1",
@@ -21,6 +22,15 @@ export const LOUD_RULES = new Set([
   "excessive-marks@1",
   "mixed-script-words@1",
 ]);
+export const QUIET_RULES = new Set([
+  "emoji@1",
+  "controls-except-lf@1",
+  "private-use@1",
+  "non-nfc@1",
+  "cr@1",
+  "space-variants@1",
+  "hyphen-variants@1",
+]);
 export const LAYOUT_RULES = new Set([
   "controls@1",
   "line-breaks@1",
@@ -29,18 +39,35 @@ export const LAYOUT_RULES = new Set([
   "repeated-spaces@1",
   "blank@1",
 ]);
+/** Rules whose matches are best shown as drawn: their look is the point. */
+const DRAWN_RULES = new Set(["emoji@1", "styled-alphanumerics@1"]);
+/** The packs a text is described against; tested to be the catalogue's packs. */
+export const PACK_IDS = ["latin@1", "greek-limited@1", "cyrillic-limited@1", "cjk-limited@1"];
+const ALL_PACKS_PHRASE = "the Latin, Greek, Cyrillic and CJK packs";
 
 const EXCERPT_CONTEXT = 12;
 const DIFF_SHOWN = 160;
+const SELECTION_SHOWN = 80;
 const QUIET_IN_HEADLINE = 2;
+const TAB = "\t";
 /**
  * Characters never drawn raw: controls, format and direction characters, separators,
  * private-use and unassigned code points, and spaces that look like an ordinary space.
  */
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
+const MARK = /^\p{M}$/u;
+const ONLY_WHITESPACE = /^\p{White_Space}+$/u;
 
 export function codePointLabel(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+function codePoints(text) {
+  return Array.from(text, (char) => char.codePointAt(0));
+}
+
+function plural(count, one, many = `${one}s`) {
+  return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }
 
 function catalogueIndex(catalogue) {
@@ -50,7 +77,7 @@ function catalogueIndex(catalogue) {
   };
 }
 
-function loudness(rule) {
+function level(rule) {
   if (LOUD_RULES.has(rule)) {
     return "loud";
   }
@@ -109,8 +136,17 @@ function isLowSurrogate(unit) {
   return unit >= 0xdc00 && unit <= 0xdfff;
 }
 
-/** Plain-text rendering of excerpt segments, for the badge tooltip and notifications. */
-export function excerptText(segments) {
+/** The start of `text`, at most `limit` code units, as safe segments followed by {gap} if cut. */
+function opening(text, limit) {
+  let end = Math.min(text.length, limit);
+  if (end < text.length && isLowSurrogate(text.charCodeAt(end))) {
+    end += 1;
+  }
+  return [...safeSegments(text, 0, end), ...(end < text.length ? [{ gap: true }] : [])];
+}
+
+/** Plain-text rendering of segments, for the headline, tooltip and notifications. */
+export function segmentsText(segments) {
   return segments
     .map((segment) => {
       if (segment.gap) {
@@ -124,34 +160,25 @@ export function excerptText(segments) {
     .join("");
 }
 
-function packLine(packs, index) {
-  const label = (id) => index.pack.get(id).short_label;
-  switch (packs.kind) {
-    case "empty":
-      return "Nothing selected";
-    case "shared":
-      return "Digits and punctuation";
-    case "packs":
-      return packs.packs.length === 1 ? `${label(packs.packs[0])} text` : packs.packs.map(label).join(" + ");
-    case "other": {
-      const count = packs.other.count;
-      const others = `${count} other character${count === 1 ? "" : "s"}`;
-      return packs.packs && packs.packs.length > 0 ? `${packs.packs.map(label).join(" + ")} + ${others}` : others;
-    }
-    default:
-      throw new Error(`unknown pack line kind ${packs.kind}`);
+/** A sample is drawn as itself when its look is the point, otherwise named by its code points. */
+function describeSample(rule, sample) {
+  if (DRAWN_RULES.has(rule)) {
+    return { drawn: sample.text, label: sample.text, count: sample.count };
   }
+  return { drawn: null, label: codePoints(sample.text).map(codePointLabel).join(" "), count: sample.count };
 }
 
 function describeItem(item, text, index) {
   const entry = index.rule.get(item.rule);
+  const onlyTabs = item.rule === "controls-except-lf@1" && item.samples.length > 0 && item.samples.every((s) => s.text === TAB);
   const view = {
     rule: item.rule,
-    title: entry.title,
-    explanation: entry.summary || entry.description,
+    // Until the catalogue has a reader label for it, a tab-only finding is called what it is.
+    title: onlyTabs ? "Tabs" : entry.title,
+    explanation: onlyTabs ? null : entry.summary || null,
     count: item.count,
-    level: loudness(item.rule),
-    scalars: item.scalars.map(({ cp, count }) => ({ cp, label: codePointLabel(cp), count })),
+    level: level(item.rule),
+    samples: onlyTabs ? [] : item.samples.map((sample) => describeSample(item.rule, sample)),
     excerpts: [],
   };
   if (item.words) {
@@ -169,7 +196,7 @@ function describeItem(item, text, index) {
       })),
     }));
   }
-  if (view.level === "loud") {
+  if (view.level === "loud" && !item.words) {
     view.excerpts = item.spots
       .filter((spot) => spot.start !== null)
       .slice(0, 3)
@@ -178,63 +205,114 @@ function describeItem(item, text, index) {
   return view;
 }
 
-/** One line naming an item, e.g. "Look-alike spaces (3)" or "Mixed-script words: p[а]ypal · U+0430 Cyrillic". */
-export function itemLine(view) {
+/** The item as a short name: "Look-alike spaces (3)", "Tabs (2)". */
+export function itemName(view) {
+  return `${view.title} (${view.atLeast ? "at least " : ""}${view.count.toLocaleString("en")})`;
+}
+
+/** A loud item for the headline: its name, then the word or the one kind of character it found. */
+function loudLine(view) {
   if (view.words && view.words.length > 0) {
-    const [word] = view.words;
-    const odd = word.odd.map((o) => [o.label, ...o.packs].join(" ")).join(", ");
-    const count = view.count > 1 ? ` (${view.count})` : "";
-    return `${view.title}${count}: ${excerptText(word.segments)}${odd ? ` · ${odd}` : ""}`;
+    const count = view.count > 1 ? ` (${view.count.toLocaleString("en")})` : "";
+    return `${view.title}${count}: ${segmentsText(view.words[0].segments)}`;
   }
-  const scalars = view.scalars.slice(0, 3).map((s) => s.label).join(", ");
-  return `${view.title} (${view.count})${scalars ? ` · ${scalars}` : ""}`;
+  const sample = view.samples.length === 1 ? ` · ${view.samples[0].label}` : "";
+  return `${itemName(view)}${sample}`;
+}
+
+function packLine(result, text, index) {
+  const named = (ids) => {
+    const labels = ids.map((id) => index.pack.get(id).short_label);
+    return labels.length === 1 ? `${labels[0]} text` : labels.join(" + ");
+  };
+  const packs = result.packs;
+  if (packs.kind === "empty") {
+    return "Nothing selected";
+  }
+  if (ONLY_WHITESPACE.test(text)) {
+    return "Only spaces and line breaks";
+  }
+  switch (packs.kind) {
+    case "shared":
+      return "Digits and punctuation";
+    case "packs":
+      return named(packs.packs);
+    case "other": {
+      const outside = `${plural(packs.other.count, "character")} outside ${ALL_PACKS_PHRASE}`;
+      return packs.packs && packs.packs.length > 0 ? `${named(packs.packs)} · ${outside}` : outside;
+    }
+    default:
+      throw new Error(`unknown pack line kind ${packs.kind}`);
+  }
+}
+
+/** Characters outside every pack, drawn where they are letters; marks are shown on a dotted circle. */
+function describeOther(other) {
+  if (!other) {
+    return null;
+  }
+  return {
+    count: other.count,
+    heading: `Outside ${ALL_PACKS_PHRASE}`,
+    samples: other.scalars.map(({ cp, count }) => {
+      const char = String.fromCodePoint(cp);
+      const drawn = UNSAFE.test(char) ? null : MARK.test(char) ? `\u25CC${char}` : char;
+      return { drawn, label: codePointLabel(cp), count };
+    }),
+    complete: other.scalarsComplete,
+  };
 }
 
 /**
  * The reader's view of one inspected text: { headline, loud, packs, items, incomplete }.
+ * The headline is one line; everything else is detail.
  */
 export function presentInspection(result, text, catalogue) {
   const index = catalogueIndex(catalogue);
-  const items = result.items.map((item) => describeItem(item, text, index));
+  const order = { loud: 0, quiet: 1, layout: 2 };
+  const items = result.items.map((item) => describeItem(item, text, index)).sort((a, b) => order[a.level] - order[b.level]);
   if (result.status !== "complete") {
-    return {
-      headline: "Could not finish checking this text",
-      loud: true,
-      incomplete: describeIncomplete(result),
-      packs: null,
-      items,
-    };
+    // Counts from a truncated list of findings are lower bounds.
+    for (const item of items) {
+      item.atLeast = result.reason === "too-many-findings";
+    }
+    return { headline: "Could not finish checking this text", loud: true, incomplete: describeIncomplete(result), packs: null, other: null, items };
   }
-  const packs = packLine(result.packs, index);
+  const packs = packLine(result, text, index);
   const loudItems = items.filter((item) => item.level === "loud");
   const quietItems = items.filter((item) => item.level === "quiet");
-  let headline;
-  if (loudItems.length > 0) {
-    headline = itemLine(loudItems[0]);
-  } else {
-    headline = [packs, ...quietItems.slice(0, QUIET_IN_HEADLINE).map(itemLine)].join(" · ");
-  }
-  return { headline, loud: loudItems.length > 0, incomplete: null, packs, other: result.packs.other ?? null, items };
+  const headline =
+    loudItems.length > 0
+      ? loudLine(loudItems[0])
+      : [packs, ...quietItems.slice(0, QUIET_IN_HEADLINE).map(itemName)].join(" · ");
+  return {
+    headline,
+    loud: loudItems.length > 0,
+    incomplete: null,
+    packs,
+    other: describeOther(result.packs.other),
+    items,
+  };
 }
 
 function describeIncomplete(result) {
   switch (result.reason) {
     case "too-long":
-      return `The text is ${result.units.toLocaleString("en")} characters long; the check stops at ${result.maxUnits.toLocaleString("en")}.`;
+      return `It is ${plural(result.units, "character")} long; the check stops at ${result.maxUnits.toLocaleString("en")}.`;
     case "too-many-findings":
-      return `It has more than ${result.detail.shown.toLocaleString("en")} findings; those found so far are listed.`;
+      return `It has more than ${result.detail.shown.toLocaleString("en")} findings. Those found before the check stopped are listed.`;
     case "invalid-encoding":
-      return `It contains a broken character (an unpaired surrogate) at position ${result.detail.span[0]}.`;
+      return `It contains a broken character (an unpaired surrogate) at position ${result.detail.span[0].toLocaleString("en")}.`;
     case "budget":
-      return "The check ran out of its work allowance before it finished.";
+      return "The check used up its work allowance before it finished.";
     default:
       return "The check could not confirm its own result.";
   }
 }
 
 /**
- * Where `supplied` differs from `selected`: the common start and end, and what the page
- * removed and added in between, each cut to a readable length.
+ * Where `supplied` differs from `selected`: the position of the first difference, and what
+ * the page left out and added there, each cut to a readable length.
  */
 export function differences(selected, supplied) {
   let prefix = 0;
@@ -260,6 +338,7 @@ export function differences(selected, supplied) {
     return { segments: safeSegments(part, 0, end), more: part.length - end };
   };
   return {
+    where: prefix === selected.length ? "end" : prefix === 0 ? "start" : "middle",
     at: prefix,
     removed: shown(selected.slice(prefix, selected.length - suffix)),
     added: shown(supplied.slice(prefix, supplied.length - suffix)),
@@ -303,6 +382,7 @@ export function presentCopy(copy, selectedView, suppliedView) {
     : selectedView
       ? selectedView.headline
       : "Copied from a field whose selection cannot be read";
+  const selectedText = copy.selected.text;
   return {
     action: copy.action,
     trigger: copy.trigger,
@@ -310,6 +390,10 @@ export function presentCopy(copy, selectedView, suppliedView) {
     observed: copy.observed,
     headline,
     loud: pageDiffers || Boolean(selectedView?.loud) || Boolean(page?.view?.loud),
+    selection: {
+      length: copy.selected.length,
+      opening: selectedText === null ? null : opening(selectedText, SELECTION_SHOWN),
+    },
     selected: selectedView,
     page,
   };

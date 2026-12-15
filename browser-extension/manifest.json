@@ -8,29 +8,56 @@
       "id": "copied-text-check@integrity-engineering",
       "strict_min_version": "128.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": [
+          "none"
+        ]
       }
     }
   },
+  "icons": {
+    "48": "icons/clipboard-dark.svg",
+    "96": "icons/clipboard-dark.svg"
+  },
   "background": {
-    "scripts": ["src/background.mjs"],
+    "scripts": [
+      "src/background.mjs"
+    ],
     "type": "module"
   },
   "action": {
     "default_title": "Copied text check",
     "default_popup": "src/popup.html",
-    "default_area": "navbar"
+    "default_area": "navbar",
+    "default_icon": "icons/clipboard-dark.svg",
+    "theme_icons": [
+      {
+        "light": "icons/clipboard-light.svg",
+        "dark": "icons/clipboard-dark.svg",
+        "size": 16
+      },
+      {
+        "light": "icons/clipboard-light.svg",
+        "dark": "icons/clipboard-dark.svg",
+        "size": 32
+      }
+    ]
   },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["src/content.js"],
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "src/content.js"
+      ],
       "run_at": "document_start",
       "all_frames": true,
       "match_about_blank": true
     }
   ],
-  "optional_permissions": ["notifications"],
+  "optional_permissions": [
+    "notifications"
+  ],
   "content_security_policy": {
     "extension_pages": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'; img-src 'self'"
   }

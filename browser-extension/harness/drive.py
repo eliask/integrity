@@ -133,6 +133,8 @@ class Driver:
             "ui.systemUsesDarkTheme": 0,
             "accessibility.force_disabled": -1,
             "toolkit.cosmeticAnimations.enabled": False,
+            # The VM has no desktop notification service; draw Firefox's own alert window instead.
+            "alerts.useSystemBackend": False,
         }
         capabilities = {
             "browserName": "firefox",
@@ -224,6 +226,8 @@ def run_fixture(driver: Driver, server: str, fixture: dict, out: Path, tag: str)
     button = driver.script(BUTTON_SCRIPT, WIDGET_ID)
     record["button"] = button
     if button:
+        badge = out / f"{Path(fixture['page']).stem}-{tag}-badge.png"
+        x11("import", "-window", "root", "-crop", f"96x40+{button['x'] - 48}+{button['y'] - 20}", str(badge))
         x11("xdotool", "mousemove", str(button["x"]), str(button["y"]), "click", "1")
         time.sleep(2.5)
         record["popup"] = driver.script(POPUP_TEXT_SCRIPT, asynchronous=True)
@@ -235,6 +239,42 @@ def run_fixture(driver: Driver, server: str, fixture: dict, out: Path, tag: str)
     driver.context("content")
     record["paste_box"] = paste_box(driver)
     return record
+
+
+GRANT_NOTIFICATIONS_SCRIPT = """
+const done = arguments[arguments.length - 1];
+const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+const policy = WebExtensionPolicy.getByID(arguments[0]);
+ExtensionPermissions.add(arguments[0], { permissions: ["notifications"], origins: [] }, policy.extension)
+  .then(() => done(true), (error) => done(String(error)));
+"""
+
+
+ALERTS_SCRIPT = """
+return {
+  alerts: [...Services.wm.getEnumerator("alert:alert")].length,
+  console: Services.console.getMessageArray().map((m) => m.message).filter((m) => /notif|alert|copied-text/i.test(m)).slice(-5),
+};
+"""
+
+
+def notification_check(driver: Driver, server: str, fixture: dict, out: Path, tag: str) -> dict[str, object]:
+    """Grant the optional notifications permission, as ticking the popup's box would, and copy a loud page."""
+    driver.context("chrome")
+    granted = driver.script(GRANT_NOTIFICATIONS_SCRIPT, ADDON_ID, asynchronous=True)
+    driver.context("content")
+    driver.navigate(f"{server}/{fixture['page']}")
+    time.sleep(0.3)
+    driver.script(SELECT_SCRIPT)
+    x11("xdotool", "windowactivate", "--sync", firefox_window())
+    x11("xdotool", "key", "--clearmodifiers", "ctrl+c")
+    time.sleep(1.0)
+    shot = out / f"notification-{tag}.png"
+    x11("import", "-window", "root", str(shot))
+    driver.context("chrome")
+    seen = driver.script(ALERTS_SCRIPT)
+    driver.context("content")
+    return {"page": "notification", "granted": granted, "seen": seen, "screenshot": shot.name}
 
 
 def paste_box(driver: Driver) -> str | None:
@@ -289,6 +329,12 @@ def main() -> int:
             except Exception as error:  # Keep going; the comparison reports the failure.
                 records.append({"page": fixture["page"], "error": str(error)})
             print(f"{fixture['page']}: done", flush=True)
+        states = [args.out / f"{page}-{tag}-badge.png" for page in ("plain-english", "mixed-script", "password")]
+        if all(state.exists() for state in states):
+            x11("convert", *map(str, states), "+append", "-scale", "200%", str(args.out / f"badge-states-{tag}.png"))
+        loud = next((f for f in fixtures if f["page"] == "mixed-script.html"), None)
+        if loud:
+            records.append(notification_check(driver, args.server, loud, args.out, tag))
     finally:
         driver.quit()
     (args.out / f"results-{tag}.json").write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
