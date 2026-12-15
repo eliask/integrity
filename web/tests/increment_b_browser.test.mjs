@@ -278,7 +278,7 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
 
   assert.equal(
     formatPolicyDifference("prose@1", { "bidi-controls@1": "off" }),
-    "Multiline prose, plus Direction controls off",
+    "Multiline prose, plus Direction controls: off",
   );
   assert.doesNotMatch(
     formatPolicyDifference("prose@1", { "bidi-controls@1": "off" }),
@@ -501,7 +501,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       "F01 live refusal shift to Invisible characters",
     );
     const f01BidiOff = await captureNormalizedDom();
-    assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction controls off/);
+    assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction controls: off/);
     assert.deepEqual(
       f01BidiOff.policyRules.map((r) => `${r.title}:${r.action}`),
       ["Invisible characters:reject", "Direction controls:off"],
@@ -516,7 +516,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     );
     const zwspAfterF01 = await captureNormalizedDom();
     assert.doesNotMatch(zwspAfterF01.result, /Refused|Direction controls|Invisible characters/);
-    assert.match(zwspAfterF01.policyHead, /Multiline prose, plus Direction controls off/);
+    assert.match(zwspAfterF01.policyHead, /Multiline prose, plus Direction controls: off/);
 
     // Reset policy cleanly
     await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");

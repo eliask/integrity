@@ -1387,6 +1387,7 @@ impl DemoEngine {
         let anat = analyze_anatomy(
             &specimen.payload,
             key,
+            range,
             budget,
             edition,
             snapshot_id,

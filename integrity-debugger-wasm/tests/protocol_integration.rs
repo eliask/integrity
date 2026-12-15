@@ -1947,3 +1947,349 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
         Some("released-run")
     );
 }
+
+#[test]
+fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_evaluation_stops_strictly()
+ {
+    let mut engine = DemoEngine::new();
+    let ed = text_policy::Edition::latest().unwrap();
+    let prov = provider_stub_json(ed.id(), ed.digest());
+
+    // 1. UTF-8 multi-malformation: `61 FF 62 C3 28` => a[FF]b[C3](
+    let payload = b"\x61\xff\x62\xc3\x28";
+    let _ = register_bytes(&mut engine, "mal-e1", "1", "1", payload);
+    let insp_req = envelope(
+        "anat-mal-e1",
+        "1",
+        &format!(
+            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-mal-e1\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-mal-e1\",\"lenses\":[\"anatomy\",\"grapheme\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+        ),
+    );
+    let res = parse_json(&engine.handle_json_only(&insp_req));
+    let items = res
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("frame")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("anatomy")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("items")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        items.len(),
+        5,
+        "all 5 segments scanned: a, [FF], b, [C3], ("
+    );
+    let token_kinds: Vec<(&str, u64, u64)> = items
+        .iter()
+        .map(|it| {
+            let obj = it.as_object().unwrap();
+            let span = obj.get("span").unwrap().as_object().unwrap();
+            let kind = obj
+                .get("token")
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .get("kind")
+                .unwrap()
+                .as_str()
+                .unwrap();
+            (
+                kind,
+                span.get("start").unwrap().as_u64().unwrap(),
+                span.get("end").unwrap().as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        token_kinds,
+        vec![
+            ("scalar", 0, 1),
+            ("invalid-unit", 1, 2),
+            ("scalar", 2, 3),
+            ("invalid-unit", 3, 4),
+            ("scalar", 4, 5),
+        ]
+    );
+    let lp_name = items[4]
+        .as_object()
+        .unwrap()
+        .get("properties")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p.as_object().unwrap().get("id").unwrap().as_str() == Some("name"))
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("name")
+        .unwrap()
+        .as_str();
+    assert_eq!(lp_name, Some("LEFT PARENTHESIS"));
+
+    // Admission evaluation STILL stops strictly at first invalid byte [1, 2)
+    let comp = compile_policy(
+        &mut engine,
+        r#"{"schema":"policy-document@1","field":"prose@1","repertoire":{"mode":"unrestricted"}}"#,
+    );
+    let pol_ident = comp
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("result")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("policy")
+        .unwrap()
+        .to_canonical_string();
+    let cb = default_core_budget_json(65536);
+    let eval_req = envelope(
+        "eval-mal-e1",
+        "1",
+        &format!(
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-eval-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":16,\"observations\":64,\"refused_candidate\":false,\"edit_map\":false}}}}}}"
+        ),
+    );
+    let eval_res = parse_json(&engine.handle_json_only(&eval_req));
+    let ref_core = eval_res
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("frame")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("evaluations")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]
+        .as_object()
+        .unwrap()
+        .get("core")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    assert_eq!(ref_core.get("kind").unwrap().as_str(), Some("refuse"));
+    let refusal = ref_core.get("refusal").unwrap().as_object().unwrap();
+    assert_eq!(
+        refusal.get("class").unwrap().as_str(),
+        Some("invalid-encoding")
+    );
+    let ref_span = refusal
+        .get("attribution")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("source")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    assert_eq!(ref_span.get("start").unwrap().as_u64(), Some(1));
+    assert_eq!(ref_span.get("end").unwrap().as_u64(), Some(2));
+
+    // 2. UTF-16LE bytes with two unpaired surrogates + valid tail + tiny work budget yielding unexamined
+    let utf16_mal: Vec<u8> = [0x41u16, 0xD800u16, 0x42u16, 0xDC00u16, 0x43u16]
+        .iter()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let _ = register_bytes(&mut engine, "mal-u16", "1", "1", &utf16_mal);
+    let insp_u16 = envelope(
+        "anat-u16",
+        "1",
+        &format!(
+            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-u16-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+        ),
+    );
+    let res_u16 = parse_json(&engine.handle_json_only(&insp_u16));
+    let u16_items = res_u16
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("frame")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("anatomy")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("items")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(u16_items.len(), 5);
+    assert_eq!(
+        u16_items[4]
+            .as_object()
+            .unwrap()
+            .get("token")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("code_point")
+            .unwrap()
+            .as_u64(),
+        Some(0x43)
+    );
+
+    let insp_u16_tiny = envelope(
+        "anat-u16-tiny",
+        "1",
+        &format!(
+            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-u16-tiny\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"3\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+        ),
+    );
+    let res_tiny = parse_json(&engine.handle_json_only(&insp_u16_tiny));
+    let tiny_items = res_tiny
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("frame")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("anatomy")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("items")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        tiny_items
+            .last()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("token")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("kind")
+            .unwrap()
+            .as_str(),
+        Some("unexamined")
+    );
+
+    // 4. Windowed resume-malformed slices directly at [start, end) on 32 KiB payload
+    let mut big_buf = vec![b'a'; 32768];
+    big_buf[24000] = 0x03;
+    let _ = register_bytes(&mut engine, "win-32k", "1", "1", &big_buf);
+    let win_req = envelope(
+        "anat-win",
+        "1",
+        &format!(
+            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-win-32k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"win-32k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003}},\"query\":\"q-win\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":16}}}}"
+        ),
+    );
+    let win_res = parse_json(&engine.handle_json_only(&win_req));
+    let win_items = win_res
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("frame")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("anatomy")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("value")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("items")
+        .unwrap()
+        .as_array()
+        .unwrap();
+    assert_eq!(win_items.len(), 5);
+    assert_eq!(
+        win_items[2]
+            .as_object()
+            .unwrap()
+            .get("token")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("code_point")
+            .unwrap()
+            .as_u64(),
+        Some(0x03)
+    );
+
+    // 3. Invalid analysis_options.display_scan value fails closed
+    let bad_scan = envelope(
+        "anat-bad-scan",
+        "1",
+        &format!(
+            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-bad-scan\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"bogus\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-bad\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+        ),
+    );
+    let bad_res = parse_json(&engine.handle_json_only(&bad_scan));
+    assert_eq!(
+        bad_res
+            .as_object()
+            .unwrap()
+            .get("error")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("code")
+            .unwrap()
+            .as_str(),
+        Some("invalid-request")
+    );
+}

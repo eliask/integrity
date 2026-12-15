@@ -365,6 +365,36 @@ export function formatListPlain(items) {
   return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 }
 
+const DOC_REPO_BLOB_BASE = "https://github.com/eliask/integrity/blob/master/";
+
+const DOC_TARGET_LABELS = Object.freeze({
+  "#field-profiles": "Field profile rules",
+  "#writing-system-packs": "Writing-system pack rules",
+  "#hidden-tag-payloads": "Hidden tag payload rules",
+  "#emoji-matching": "Emoji matching rules",
+  "#bidirectional-controls": "Bidirectional control rules",
+  "#invisibles-and-format-characters": "Invisibles and format character rules",
+  "#control-characters": "Control character rules",
+  "#styled-alphanumerics": "Styled alphanumeric rules",
+  "#private-use-and-unassigned-scalars": "Private-use and unassigned scalar rules",
+  "#normalization-and-lines": "Normalization and line-ending rules",
+  "#copy-paste-repairs-and-spacing": "Copy-paste repair and spacing rules",
+  "#hidden-channels-in-whitespace": "Hidden whitespace channel rules",
+  "#first-principles-rules": "First-principles rules",
+  "#mixed-script-words": "Mixed-script word rules",
+});
+
+export function formatDocReference(docTarget) {
+  if (!docTarget || typeof docTarget !== "string") return null;
+  const hashIdx = docTarget.indexOf("#");
+  const hash = hashIdx >= 0 ? docTarget.slice(hashIdx) : "";
+  const label = DOC_TARGET_LABELS[hash] ?? "Policy rules documentation";
+  return Object.freeze({
+    url: `${DOC_REPO_BLOB_BASE}${docTarget}`,
+    label,
+  });
+}
+
 export function formatPolicyDifference(
   baseFieldId,
   ruleOverrides,
@@ -389,7 +419,7 @@ export function formatPolicyDifference(
   for (const ruleId of keys) {
     const rule = presentRule(ruleId, catalogue?.rules);
     const act = formatActionLabel(ruleId, ruleOverrides[ruleId], catalogue?.rules).toLowerCase();
-    parts.push(`${rule.name} ${act}`);
+    parts.push(`${rule.name}: ${act}`);
   }
   return `${fieldName}, plus ${formatListPlain(parts)}`;
 }
@@ -675,6 +705,9 @@ export function presentRefusalExplanation({
   catalogueRules = null,
   mixedScripts = null,
   rawSlice = null,
+  markerLabel = null,
+  markerToken = null,
+  selectedPackNames = null,
 }) {
   if (refusalClass === "invalid-encoding" || refusalTargetKind === "invalid-encoding") {
     const offset = typeof nativeStart === "number" ? nativeStart : 0;
@@ -705,15 +738,45 @@ export function presentRefusalExplanation({
   }
   if (refusalClass === "repair-conflict") {
     return {
-      headline: "This text triggers conflicting policy repairs.",
+      headline:
+        "This text triggers conflicting policy repairs: applying one repair (such as removing an invisible character between a letter and a combining accent) can change which character the accent attaches to, so the policy refuses the text instead of guessing.",
       orderNote: null,
     };
   }
   if (refusalTargetKind === "repertoire") {
+    const packList =
+      Array.isArray(selectedPackNames) && selectedPackNames.length > 0
+        ? selectedPackNames.join(", ")
+        : "selected packs";
+    let charPart;
+    if (rawSlice && markerLabel && rawSlice !== markerLabel) {
+      charPart = `${rawSlice} (${markerLabel})`;
+    } else if (markerLabel) {
+      charPart = markerLabel;
+    } else {
+      charPart = "This character or spelling";
+    }
     return {
-      headline:
-        "This character or spelling is outside the selected Allowed characters packs (which restrict letters, spellings, punctuation, and symbols).",
+      headline: `${charPart} isn't in the selected packs (${packList}).`,
       orderNote: null,
+      namesDecidingRule: true,
+    };
+  }
+  if (ruleId === "emoji@1") {
+    let subject;
+    if (markerToken && markerLabel && markerToken !== markerLabel) {
+      subject = `${markerToken} ${markerLabel}`;
+    } else if (rawSlice && markerLabel && rawSlice !== markerLabel) {
+      subject = `${rawSlice} ${markerLabel}`;
+    } else if (markerLabel) {
+      subject = markerLabel;
+    } else {
+      subject = "This character";
+    }
+    return {
+      headline: `${subject} is an emoji, and this field's Emoji rule refuses emoji.`,
+      orderNote: null,
+      namesDecidingRule: true,
     };
   }
   if (ruleId === "mixed-script-words@1") {
@@ -842,6 +905,11 @@ export function buildBeforeSegments(sourceMap, repairs) {
  * Builds ordered inline text & clickable token segments for one line in true
  * logical order so directional controls never reorder neighboring characters.
  */
+function boundRevealText(text, maxChars = 256) {
+  if (!text || text.length <= maxChars) return text;
+  return `${text.slice(0, maxChars)}…`;
+}
+
 export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
   const segments = [];
   const sorted = [...lineMarkers]
@@ -851,10 +919,13 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
   const lineSliceEnd = line.lineBreakEnd;
   let cursor = line.nativeStart;
   for (const m of sorted) {
+    if (segments.length >= 64) break;
     if (m.nativeStart > cursor) {
       segments.push({
         kind: "text",
-        text: sourceMap.decodeNativeSlice(cursor, Math.min(m.nativeStart, line.nativeEnd)),
+        text: boundRevealText(
+          sourceMap.decodeNativeSlice(cursor, Math.min(m.nativeStart, line.nativeEnd)),
+        ),
       });
     }
     segments.push({
@@ -867,10 +938,10 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
     });
     cursor = Math.max(cursor, Math.min(m.nativeEnd, lineSliceEnd));
   }
-  if (cursor < line.nativeEnd) {
+  if (cursor < line.nativeEnd && segments.length < 64) {
     segments.push({
       kind: "text",
-      text: sourceMap.decodeNativeSlice(cursor, line.nativeEnd),
+      text: boundRevealText(sourceMap.decodeNativeSlice(cursor, line.nativeEnd)),
     });
   }
   return Object.freeze(segments);

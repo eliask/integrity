@@ -177,20 +177,31 @@ fn map_utf8_range_to_orig(
 pub(crate) fn analyze_anatomy(
     payload: &SpecimenPayload,
     key: &ParsedAnalysisKey,
+    req_range: &ParsedSpan,
     budget: &ParsedDebugBudget,
     edition: Edition,
     snapshot_id: String,
     orig_val_id: String,
     orig_space_id: String,
 ) -> Result<RetainedAnatomy, (&'static str, String)> {
-    let (raw_source, orig_unit, orig_encoding) = match (payload, key.interpretation) {
-        (SpecimenPayload::Bytes(b), ParsedInterpretation::RawBytes { encoding }) => {
-            let rs = match encoding {
-                ByteEncoding::Utf8 => RawSource::utf8(b),
-                ByteEncoding::Utf16Le => RawSource::utf16_le(b),
-                ByteEncoding::Utf16Be => RawSource::utf16_be(b),
-            };
-            (rs, "byte", Some(encoding.as_str()))
+    let resume_malformed = match key
+        .analysis_options
+        .as_object()
+        .and_then(|o| o.get("display_scan"))
+    {
+        None => false,
+        Some(v) if v.as_str() == Some("resume-malformed") => true,
+        Some(_) => {
+            return Err((
+                "invalid-request",
+                "unsupported analysis_options.display_scan".to_owned(),
+            ));
+        }
+    };
+
+    let (orig_unit, orig_encoding, check_decoded_utf16_only) = match (payload, key.interpretation) {
+        (SpecimenPayload::Bytes(_), ParsedInterpretation::RawBytes { encoding }) => {
+            ("byte", Some(encoding.as_str()), false)
         }
         (SpecimenPayload::Bytes(b), ParsedInterpretation::DecodedText) => {
             if std::str::from_utf8(b).is_err() {
@@ -199,26 +210,13 @@ pub(crate) fn analyze_anatomy(
                     "decoded-text interpretation requires valid UTF-8 bytes".to_owned(),
                 ));
             }
-            (RawSource::utf8(b), "byte", Some("utf-8"))
+            ("byte", Some("utf-8"), false)
         }
-        (SpecimenPayload::Utf16Units(u), ParsedInterpretation::NativeUtf16) => {
-            (RawSource::utf16_units(u), "utf16-unit", None)
+        (SpecimenPayload::Utf16Units(_), ParsedInterpretation::NativeUtf16) => {
+            ("utf16-unit", None, false)
         }
-        (SpecimenPayload::Utf16Units(u), ParsedInterpretation::DecodedText) => {
-            // Check strictly decodable UTF-16 first for decoded-text
-            let mut unlimited = WorkBudget::new(u64::MAX);
-            match observe_verified_prefix(RawSource::utf16_units(u), &mut unlimited, |_, _| {
-                Ok::<(), WorkExhausted>(())
-            }) {
-                Ok(DecodePrefixOutcome::Complete { .. }) => {}
-                _ => {
-                    return Err((
-                        "invalid-value",
-                        "decoded-text interpretation requires valid UTF-16 units without unpaired surrogates".to_owned(),
-                    ));
-                }
-            }
-            (RawSource::utf16_units(u), "utf16-unit", None)
+        (SpecimenPayload::Utf16Units(_), ParsedInterpretation::DecodedText) => {
+            ("utf16-unit", None, true)
         }
         _ => {
             return Err((
@@ -228,180 +226,300 @@ pub(crate) fn analyze_anatomy(
         }
     };
 
+    if check_decoded_utf16_only && let SpecimenPayload::Utf16Units(u) = payload {
+        let mut unlimited = WorkBudget::new(u64::MAX);
+        match observe_verified_prefix(RawSource::utf16_units(u), &mut unlimited, |_, _| {
+            Ok::<(), WorkExhausted>(())
+        }) {
+            Ok(DecodePrefixOutcome::Complete { .. }) => {}
+            _ => {
+                return Err((
+                    "invalid-value",
+                    "decoded-text interpretation requires valid UTF-16 units without unpaired surrogates".to_owned(),
+                ));
+            }
+        }
+    }
+
     let mut meter = BridgeMeter::new(budget.work);
     let mut tokens = Vec::<CompactAnatomyToken>::new();
     let mut scalar_offsets = Vec::<ScalarOffsetMap>::new();
+    let mut valid_runs = Vec::<(usize, usize)>::new();
     let mut decoded_utf8 = String::new();
     let mut retained_bytes: u64 = 0;
-    let mut last_orig_end: usize = 0;
 
     let token_stride = u64::try_from(size_of::<CompactAnatomyToken>()).unwrap_or(64);
     let map_stride = u64::try_from(size_of::<ScalarOffsetMap>()).unwrap_or(40);
-
-    let decode_res = observe_verified_prefix(raw_source, &mut meter, |ds, _| {
-        let next_bytes = retained_bytes
-            .saturating_add(token_stride)
-            .saturating_add(map_stride)
-            .saturating_add(u64::try_from(ds.scalar.len_utf8()).unwrap_or(4));
-        if next_bytes > budget.retained_bytes {
-            return Err(BridgeMeterErr::RetainedExhausted);
-        }
-        let utf8_start = decoded_utf8.len();
-        if decoded_utf8.try_reserve(ds.scalar.len_utf8()).is_err() {
-            return Err(BridgeMeterErr::RetainedExhausted);
-        }
-        decoded_utf8.push(ds.scalar);
-        let utf8_end = decoded_utf8.len();
-
-        let orig_start = u64::try_from(ds.start).unwrap_or(u64::MAX);
-        let orig_end = u64::try_from(ds.end).unwrap_or(u64::MAX);
-        let token_index = tokens.len();
-
-        if tokens.try_reserve(1).is_err() || scalar_offsets.try_reserve(1).is_err() {
-            return Err(BridgeMeterErr::RetainedExhausted);
-        }
-        tokens.push(CompactAnatomyToken {
-            start: orig_start,
-            end: orig_end,
-            kind: CompactTokenKind::Scalar {
-                scalar: ds.scalar,
-                changes_under_nfc: false,
-            },
-        });
-        scalar_offsets.push(ScalarOffsetMap {
-            utf8_start,
-            utf8_end,
-            orig_start,
-            orig_end,
-            token_index,
-        });
-        retained_bytes = next_bytes;
-        last_orig_end = ds.end;
-        Ok(())
-    });
-
     let total_len = payload.len();
-    let (decode_complete, valid_prefix_end, mut stop_reason) = match decode_res {
-        Ok(DecodePrefixOutcome::Complete { consumed }) => (true, consumed, None),
-        Ok(DecodePrefixOutcome::Invalid {
-            valid_prefix_end,
-            failure,
-        }) => {
-            let (is_byte, raw_units): (bool, Vec<u32>) = match payload {
-                SpecimenPayload::Bytes(_) => (
-                    true,
-                    payload
-                        .slice_raw_bytes(failure.start, failure.end)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(u32::from)
-                        .collect(),
-                ),
-                SpecimenPayload::Utf16Units(_) => (
-                    false,
-                    payload
-                        .slice_raw_u16(failure.start, failure.end)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(u32::from)
-                        .collect(),
-                ),
-            };
-            tokens.try_reserve(2).map_err(|_| {
-                (
-                    "resource-limit",
-                    "allocation failed recording anatomy stop tokens".to_owned(),
-                )
-            })?;
+
+    let (start_cursor, scan_limit) = if resume_malformed {
+        let s = usize::try_from(req_range.start).unwrap_or(0).min(total_len);
+        let e = usize::try_from(req_range.end)
+            .unwrap_or(total_len)
+            .min(total_len);
+        (s, e.max(s))
+    } else {
+        (0, total_len)
+    };
+    let mut cursor = start_cursor;
+    let mut last_orig_end = start_cursor;
+    let mut first_valid_prefix_end: Option<usize> = None;
+    let mut stop_reason: Option<String> = None;
+    let mut hit_budget = false;
+
+    while cursor < scan_limit {
+        let raw_source = match (payload, key.interpretation) {
+            (SpecimenPayload::Bytes(b), ParsedInterpretation::RawBytes { encoding }) => {
+                let tail = b.get(cursor..scan_limit).unwrap_or(&[]);
+                match encoding {
+                    ByteEncoding::Utf8 => RawSource::utf8(tail),
+                    ByteEncoding::Utf16Le => RawSource::utf16_le(tail),
+                    ByteEncoding::Utf16Be => RawSource::utf16_be(tail),
+                }
+            }
+            (SpecimenPayload::Bytes(b), ParsedInterpretation::DecodedText) => {
+                RawSource::utf8(b.get(cursor..scan_limit).unwrap_or(&[]))
+            }
+            (SpecimenPayload::Utf16Units(u), _) => {
+                RawSource::utf16_units(u.get(cursor..scan_limit).unwrap_or(&[]))
+            }
+            _ => break,
+        };
+
+        let run_utf8_start = decoded_utf8.len();
+        let decode_res = observe_verified_prefix(raw_source, &mut meter, |ds, _| {
+            let next_bytes = retained_bytes
+                .saturating_add(token_stride)
+                .saturating_add(map_stride)
+                .saturating_add(u64::try_from(ds.scalar.len_utf8()).unwrap_or(4));
+            if next_bytes > budget.retained_bytes {
+                return Err(BridgeMeterErr::RetainedExhausted);
+            }
+            let utf8_start = decoded_utf8.len();
+            if decoded_utf8.try_reserve(ds.scalar.len_utf8()).is_err() {
+                return Err(BridgeMeterErr::RetainedExhausted);
+            }
+            decoded_utf8.push(ds.scalar);
+            let utf8_end = decoded_utf8.len();
+
+            let abs_start = cursor.saturating_add(ds.start);
+            let abs_end = cursor.saturating_add(ds.end);
+            let orig_start = u64::try_from(abs_start).unwrap_or(u64::MAX);
+            let orig_end = u64::try_from(abs_end).unwrap_or(u64::MAX);
+            let token_index = tokens.len();
+
+            if tokens.try_reserve(1).is_err() || scalar_offsets.try_reserve(1).is_err() {
+                return Err(BridgeMeterErr::RetainedExhausted);
+            }
             tokens.push(CompactAnatomyToken {
-                start: u64::try_from(failure.start).unwrap_or(u64::MAX),
-                end: u64::try_from(failure.end).unwrap_or(u64::MAX),
-                kind: CompactTokenKind::InvalidUnit {
-                    is_byte,
-                    raw_units,
-                    reason: failure.reason.as_str(),
+                start: orig_start,
+                end: orig_end,
+                kind: CompactTokenKind::Scalar {
+                    scalar: ds.scalar,
+                    changes_under_nfc: false,
                 },
             });
-            if failure.end < total_len {
-                tokens.push(CompactAnatomyToken {
-                    start: u64::try_from(failure.end).unwrap_or(u64::MAX),
-                    end: u64::try_from(total_len).unwrap_or(u64::MAX),
-                    kind: CompactTokenKind::Unexamined {
-                        reason: "after-malformed-stop",
-                    },
-                });
+            scalar_offsets.push(ScalarOffsetMap {
+                utf8_start,
+                utf8_end,
+                orig_start,
+                orig_end,
+                token_index,
+            });
+            retained_bytes = next_bytes;
+            last_orig_end = abs_end;
+            Ok(())
+        });
+
+        if decoded_utf8.len() > run_utf8_start {
+            valid_runs.push((run_utf8_start, decoded_utf8.len()));
+        }
+
+        match decode_res {
+            Ok(DecodePrefixOutcome::Complete { consumed }) => {
+                cursor = cursor.saturating_add(consumed);
+                last_orig_end = cursor;
+                break;
             }
-            (
-                false,
+            Ok(DecodePrefixOutcome::Invalid {
                 valid_prefix_end,
-                Some(failure.reason.as_str().to_owned()),
-            )
-        }
-        Err(BridgeMeterErr::WorkExhausted) => {
-            if last_orig_end < total_len {
-                tokens.try_reserve(1).map_err(|_| {
+                failure,
+            }) => {
+                let abs_prefix_end = cursor.saturating_add(valid_prefix_end);
+                let abs_start = cursor.saturating_add(failure.start);
+                let abs_end = cursor.saturating_add(failure.end);
+                if first_valid_prefix_end.is_none() {
+                    first_valid_prefix_end = Some(abs_prefix_end);
+                    stop_reason = Some(failure.reason.as_str().to_owned());
+                }
+
+                let (is_byte, raw_units): (bool, Vec<u32>) = match payload {
+                    SpecimenPayload::Bytes(_) => (
+                        true,
+                        payload
+                            .slice_raw_bytes(abs_start, abs_end)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(u32::from)
+                            .collect(),
+                    ),
+                    SpecimenPayload::Utf16Units(_) => (
+                        false,
+                        payload
+                            .slice_raw_u16(abs_start, abs_end)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(u32::from)
+                            .collect(),
+                    ),
+                };
+
+                let invalid_cost = token_stride
+                    .saturating_add(u64::try_from(raw_units.len().saturating_mul(4)).unwrap_or(0));
+                let next_bytes = retained_bytes.saturating_add(invalid_cost);
+                if next_bytes > budget.retained_bytes {
+                    tokens.try_reserve(1).map_err(|_| {
+                        (
+                            "resource-limit",
+                            "allocation failed recording unexamined anatomy token".to_owned(),
+                        )
+                    })?;
+                    tokens.push(CompactAnatomyToken {
+                        start: u64::try_from(abs_start).unwrap_or(u64::MAX),
+                        end: u64::try_from(scan_limit).unwrap_or(u64::MAX),
+                        kind: CompactTokenKind::Unexamined {
+                            reason: "debug-budget-retained-bytes-exhausted",
+                        },
+                    });
+                    if stop_reason.is_none() {
+                        stop_reason = Some("debug budget retained_bytes exhausted".to_owned());
+                    }
+                    hit_budget = true;
+                    break;
+                }
+                retained_bytes = next_bytes;
+
+                tokens.try_reserve(2).map_err(|_| {
                     (
                         "resource-limit",
-                        "allocation failed recording unexamined anatomy token".to_owned(),
+                        "allocation failed recording anatomy stop tokens".to_owned(),
                     )
                 })?;
                 tokens.push(CompactAnatomyToken {
-                    start: u64::try_from(last_orig_end).unwrap_or(u64::MAX),
-                    end: u64::try_from(total_len).unwrap_or(u64::MAX),
-                    kind: CompactTokenKind::Unexamined {
-                        reason: "debug-budget-work-exhausted",
+                    start: u64::try_from(abs_start).unwrap_or(u64::MAX),
+                    end: u64::try_from(abs_end).unwrap_or(u64::MAX),
+                    kind: CompactTokenKind::InvalidUnit {
+                        is_byte,
+                        raw_units,
+                        reason: failure.reason.as_str(),
                     },
                 });
+                last_orig_end = abs_end;
+
+                if !resume_malformed {
+                    if abs_end < scan_limit {
+                        tokens.push(CompactAnatomyToken {
+                            start: u64::try_from(abs_end).unwrap_or(u64::MAX),
+                            end: u64::try_from(scan_limit).unwrap_or(u64::MAX),
+                            kind: CompactTokenKind::Unexamined {
+                                reason: "after-malformed-stop",
+                            },
+                        });
+                    }
+                    break;
+                }
+
+                if abs_end <= cursor {
+                    break;
+                }
+                cursor = abs_end;
             }
-            (
-                false,
-                last_orig_end,
-                Some("debug budget work exhausted".to_owned()),
-            )
-        }
-        Err(BridgeMeterErr::RetainedExhausted) => {
-            if last_orig_end < total_len {
-                tokens.try_reserve(1).map_err(|_| {
-                    (
-                        "resource-limit",
-                        "allocation failed recording unexamined anatomy token".to_owned(),
-                    )
-                })?;
-                tokens.push(CompactAnatomyToken {
-                    start: u64::try_from(last_orig_end).unwrap_or(u64::MAX),
-                    end: u64::try_from(total_len).unwrap_or(u64::MAX),
-                    kind: CompactTokenKind::Unexamined {
-                        reason: "debug-budget-retained-bytes-exhausted",
-                    },
-                });
+            Err(BridgeMeterErr::WorkExhausted) => {
+                if last_orig_end < scan_limit {
+                    tokens.try_reserve(1).map_err(|_| {
+                        (
+                            "resource-limit",
+                            "allocation failed recording unexamined anatomy token".to_owned(),
+                        )
+                    })?;
+                    tokens.push(CompactAnatomyToken {
+                        start: u64::try_from(last_orig_end).unwrap_or(u64::MAX),
+                        end: u64::try_from(scan_limit).unwrap_or(u64::MAX),
+                        kind: CompactTokenKind::Unexamined {
+                            reason: "debug-budget-work-exhausted",
+                        },
+                    });
+                }
+                if stop_reason.is_none() {
+                    stop_reason = Some("debug budget work exhausted".to_owned());
+                }
+                hit_budget = true;
+                break;
             }
-            (
-                false,
-                last_orig_end,
-                Some("debug budget retained_bytes exhausted".to_owned()),
-            )
+            Err(BridgeMeterErr::RetainedExhausted) => {
+                if last_orig_end < scan_limit {
+                    tokens.try_reserve(1).map_err(|_| {
+                        (
+                            "resource-limit",
+                            "allocation failed recording unexamined anatomy token".to_owned(),
+                        )
+                    })?;
+                    tokens.push(CompactAnatomyToken {
+                        start: u64::try_from(last_orig_end).unwrap_or(u64::MAX),
+                        end: u64::try_from(scan_limit).unwrap_or(u64::MAX),
+                        kind: CompactTokenKind::Unexamined {
+                            reason: "debug-budget-retained-bytes-exhausted",
+                        },
+                    });
+                }
+                if stop_reason.is_none() {
+                    stop_reason = Some("debug budget retained_bytes exhausted".to_owned());
+                }
+                hit_budget = true;
+                break;
+            }
+            Err(_) => {
+                if stop_reason.is_none() {
+                    stop_reason = Some("decode interrupted".to_owned());
+                }
+                hit_budget = true;
+                break;
+            }
         }
-        Err(_) => (false, last_orig_end, Some("decode interrupted".to_owned())),
-    };
+    }
+
+    let decode_complete =
+        first_valid_prefix_end.is_none() && !hit_budget && last_orig_end == scan_limit;
+    let valid_prefix_end = first_valid_prefix_end.unwrap_or(last_orig_end);
 
     let mut graphemes = Vec::<GraphemeSpanRecord>::new();
     let grapheme_stride = u64::try_from(size_of::<GraphemeSpanRecord>()).unwrap_or(24);
     let mut grapheme_complete = decode_complete;
 
-    if !decoded_utf8.is_empty() {
-        let mut next_idx = 0u64;
+    for (idx, &(run_start, run_end)) in valid_runs.iter().enumerate() {
+        let Some(run_slice) = decoded_utf8.get(run_start..run_end) else {
+            continue;
+        };
+        let is_last_run = idx.saturating_add(1) == valid_runs.len();
+        let segment_complete = if is_last_run && first_valid_prefix_end.is_none() {
+            decode_complete
+        } else {
+            true
+        };
+        let mut next_idx = u64::try_from(graphemes.len()).unwrap_or(0);
         let g_res = edition.grapheme_clusters(
-            &decoded_utf8,
-            decode_complete,
+            run_slice,
+            segment_complete,
             &mut meter,
             |offset, cluster, _| {
                 let next_bytes = retained_bytes.saturating_add(grapheme_stride);
                 if next_bytes > budget.retained_bytes {
                     return Err(BridgeMeterErr::RetainedExhausted);
                 }
-                let u8_end = offset.saturating_add(cluster.len());
+                let u8_start = run_start.saturating_add(offset);
+                let u8_end = u8_start.saturating_add(cluster.len());
                 if let Some((orig_start, orig_end)) =
-                    map_utf8_range_to_orig(&scalar_offsets, offset, u8_end)
+                    map_utf8_range_to_orig(&scalar_offsets, u8_start, u8_end)
                 {
                     if graphemes.try_reserve(1).is_err() {
                         return Err(BridgeMeterErr::RetainedExhausted);
@@ -422,14 +540,24 @@ pub(crate) fn analyze_anatomy(
             if stop_reason.is_none() {
                 stop_reason = Some("grapheme segmentation interrupted by debug budget".to_owned());
             }
+            break;
         }
     }
 
     let mut nfc_complete = decode_complete;
-    if !decoded_utf8.is_empty() {
+    for (idx, &(run_start, run_end)) in valid_runs.iter().enumerate() {
+        let Some(run_slice) = decoded_utf8.get(run_start..run_end) else {
+            continue;
+        };
+        let is_last_run = idx.saturating_add(1) == valid_runs.len();
+        let segment_complete = if is_last_run && first_valid_prefix_end.is_none() {
+            decode_complete
+        } else {
+            true
+        };
         let n_res =
-            edition.normalization_changes(&decoded_utf8, decode_complete, &mut meter, |chg, _| {
-                let seg_start = chg.start();
+            edition.normalization_changes(run_slice, segment_complete, &mut meter, |chg, _| {
+                let seg_start = run_start.saturating_add(chg.start());
                 let seg_end = seg_start.saturating_add(chg.source().len());
                 let first = scalar_offsets.partition_point(|e| e.utf8_end <= seg_start);
                 let last = scalar_offsets.partition_point(|e| e.utf8_start < seg_end);
@@ -448,6 +576,7 @@ pub(crate) fn analyze_anatomy(
             });
         if n_res.is_err() {
             nfc_complete = false;
+            break;
         }
     }
 

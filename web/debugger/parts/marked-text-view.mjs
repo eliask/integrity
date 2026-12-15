@@ -218,6 +218,13 @@ export function createMarkedTextView(container, callbacks = {}) {
     "aria-label": "Marked characters in text",
   });
 
+  const scopeBar = el("div", {
+    className: "itd-scope-bar",
+    "data-role": "scope-bar",
+    "aria-label": "Inspection scope",
+    hidden: true,
+  });
+
   const bandLayer = el("div", { className: "itd-band-layer", "data-role": "band-layer" });
   const textMirror = el("div", { className: "itd-text-mirror", "data-role": "text-mirror" });
   let mirrorTextNode = document.createTextNode("");
@@ -283,7 +290,7 @@ export function createMarkedTextView(container, callbacks = {}) {
     hidden: true,
   });
 
-  root.append(markedList, textStage, activeLineReveal);
+  root.append(markedList, scopeBar, textStage, activeLineReveal);
   container.replaceChildren(root);
 
   let malformedNodeRanges = [];
@@ -694,6 +701,7 @@ export function createMarkedTextView(container, callbacks = {}) {
 
     const measured = [];
     for (const marker of vm.markers) {
+      if (marker.inDisplayWindow === false) continue;
       const pos = measureMarkerPosition(marker, stageRect, vm);
       if (pos) measured.push(pos);
     }
@@ -896,6 +904,62 @@ export function createMarkedTextView(container, callbacks = {}) {
     );
   }
 
+  function renderScopeBar(vm) {
+    const sb = vm.scopeBar;
+    if (!sb) {
+      scopeBar.replaceChildren();
+      scopeBar.hidden = true;
+      return;
+    }
+    scopeBar.hidden = false;
+    const summaryChildren = [
+      el(
+        "span",
+        { className: "itd-scope-item" },
+        el("strong", { textContent: "Accepted: " }),
+        sb.acceptedText,
+      ),
+      el(
+        "span",
+        { className: "itd-scope-item" },
+        el("strong", { textContent: "Evaluated: " }),
+        sb.evaluatedText,
+      ),
+      el(
+        "span",
+        { className: "itd-scope-item" },
+        el("strong", { textContent: "Displayed: " }),
+        sb.displayedText,
+      ),
+    ];
+    const barChildren = [el("div", { className: "itd-scope-summary" }, ...summaryChildren)];
+    if (sb.isWindowed) {
+      barChildren.push(
+        el(
+          "div",
+          { className: "itd-scope-nav" },
+          el("button", {
+            type: "button",
+            className: "itd-btn-compact",
+            "data-role": "window-prev",
+            disabled: !sb.canPrevWindow,
+            textContent: "Previous window",
+            onClick: () => callbacks.onWindowChange?.(sb.prevWindowStart),
+          }),
+          el("button", {
+            type: "button",
+            className: "itd-btn-compact",
+            "data-role": "window-next",
+            disabled: !sb.canNextWindow,
+            textContent: "Next window",
+            onClick: () => callbacks.onWindowChange?.(sb.nextWindowStart),
+          }),
+        ),
+      );
+    }
+    scopeBar.replaceChildren(...barChildren);
+  }
+
   function renderMalformedStage(vm) {
     const nodes = [];
     const nodeRanges = [];
@@ -909,11 +973,42 @@ export function createMarkedTextView(container, callbacks = {}) {
           nativeEnd: seg.nativeEnd,
           displayStart: seg.displayStart,
         });
+      } else if (seg.kind === "folded-cluster") {
+        const ovMarker =
+          vm.markers.find((m) => m.nativeStart < seg.nativeEnd && m.nativeEnd > seg.nativeStart) ??
+          null;
+        const isSelected = ovMarker && vm.selectedMarker?.id === ovMarker.id;
+        const badge = el("button", {
+          type: "button",
+          className: `itd-folded-badge${ovMarker ? ` is-${ovMarker.kind}` : ""}`,
+          "data-role": "folded-cluster",
+          "aria-expanded": ovMarker ? String(Boolean(isSelected)) : undefined,
+          textContent: seg.summaryLabel,
+          onClick: ovMarker ? () => callbacks.onSelectMarker?.(ovMarker.id, { forceSelect: true }) : undefined,
+        });
+        nodes.push(badge);
+        nodeRanges.push({
+          node: badge,
+          nativeStart: seg.nativeStart,
+          nativeEnd: seg.nativeEnd,
+          displayStart: seg.displayStart,
+        });
+      } else if (seg.kind === "window-tail") {
+        const tailSpan = el("span", {
+          className: "itd-window-tail",
+          "data-role": "window-tail",
+          textContent: seg.text,
+        });
+        nodes.push(tailSpan);
       } else {
+        const ovMarker =
+          vm.markers.find((m) => m.nativeStart < seg.nativeEnd && m.nativeEnd > seg.nativeStart) ??
+          null;
         const badge = el("span", {
           className: "itd-byte-badge",
           "data-role": "byte-badge",
           textContent: `[${seg.token}]`,
+          onClick: ovMarker ? () => callbacks.onSelectMarker?.(ovMarker.id, { forceSelect: true }) : undefined,
         });
         nodes.push(badge);
         nodeRanges.push({
@@ -926,13 +1021,19 @@ export function createMarkedTextView(container, callbacks = {}) {
     }
     malformedNodeRanges = nodeRanges;
 
+    const noteText = vm.sourceMap.hasMalformation
+      ? "Invalid bytes or unpaired surrogates are shown as inline hex badges."
+      : vm.sourceMap.hasFoldedClusters
+        ? "Repeated mark or jamo sequences are folded to keep display responsive; the full exact text is still evaluated."
+        : "Showing a bounded window of the text to keep display responsive; the full exact text is still evaluated.";
+
     const actions = editable
       ? el(
           "div",
           { className: "itd-malformed-actions" },
           el("span", {
             className: "itd-malformed-note",
-            textContent: "Invalid bytes or unpaired surrogates are shown as inline hex badges.",
+            textContent: noteText,
           }),
           el("button", {
             type: "button",
@@ -990,7 +1091,12 @@ export function createMarkedTextView(container, callbacks = {}) {
 
       const useMalformed = !vm.sourceMap.isTextareaLossless;
       if (useMalformed) {
-        if (textInput) textInput.hidden = true;
+        if (textInput) {
+          textInput.hidden = true;
+          textInput.value = "";
+          lastExternalSourceKey = null;
+        }
+        mirrorTextNode.textContent = "";
         textBackdrop.hidden = true;
         malformedStage.hidden = false;
         renderMalformedStage(vm);
@@ -1020,6 +1126,7 @@ export function createMarkedTextView(container, callbacks = {}) {
       }
 
       renderMarkedList(vm);
+      renderScopeBar(vm);
       renderOverlayAndBands(vm);
       renderActiveLineReveal(vm);
     },

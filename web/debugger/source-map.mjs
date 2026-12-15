@@ -10,6 +10,34 @@
 const utf8DecoderFatal = new TextDecoder("utf-8", { fatal: true });
 const utf8Encoder = new TextEncoder();
 
+export const DISPLAY_WINDOW_MAX_UNITS = 16384;
+export const FOLD_CLUSTER_MIN_MARKS = 32;
+export const FOLD_JAMO_MIN_RUN = 64;
+export const MAX_UNBROKEN_RUN_TEXTAREA = 2048;
+export const MAX_DISPLAY_SEGMENTS = 1024;
+
+const COMBINING_MARK_CP_RE = /^\p{M}$/u;
+
+function formatCpHexUpper(cp) {
+  return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+function isCombiningMarkCodePoint(cp) {
+  return cp >= 0x0300 && COMBINING_MARK_CP_RE.test(String.fromCodePoint(cp));
+}
+
+function isHangulJamoCodePoint(cp) {
+  return (
+    (cp >= 0x1100 && cp <= 0x11ff) ||
+    (cp >= 0xa960 && cp <= 0xa97f) ||
+    (cp >= 0xd7b0 && cp <= 0xd7ff)
+  );
+}
+
+function isHorizontalOrBreakSpace(cp) {
+  return cp === 0x20 || cp === 0x09 || cp === 0x0a || cp === 0x0d || cp < 0x20;
+}
+
 export function detectEncodingFromBytes(bytes) {
   if (!(bytes instanceof Uint8Array)) return "utf-8";
   if (bytes.byteLength >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
@@ -117,23 +145,66 @@ function nextUtf8Step(bytes, pos) {
   return { valid: false, byteLen: 1 };
 }
 
-function scanUtf8Bytes(bytes) {
+function alignUtf8Offset(bytes, rawPos) {
   const nLen = bytes.byteLength;
-  const nativeToDisplay = new Int32Array(nLen + 1);
-  const displaySegments = []; // { kind, text?, token?, rawHex?, nativeStart, nativeEnd, displayStart, displayEnd, unitKind? }
+  const pos = Math.max(0, Math.min(Math.floor(rawPos), nLen));
+  if (pos === 0 || pos >= nLen) return pos;
+  for (let back = 1; back <= 3 && pos - back >= 0; back += 1) {
+    const step = nextUtf8Step(bytes, pos - back);
+    if (step.valid && pos - back + step.byteLen > pos) {
+      return pos - back;
+    }
+  }
+  return pos;
+}
+
+function alignUtf16Offset(units, stride, nLen, rawPos) {
+  const clamped = Math.max(0, Math.min(Math.floor(rawPos), nLen));
+  const ui = Math.min(units.length, Math.floor(clamped / stride));
+  if (ui > 0 && ui < units.length) {
+    const u = units[ui];
+    const prev = units[ui - 1];
+    if (u >= 0xdc00 && u <= 0xdfff && prev >= 0xd800 && prev <= 0xdbff) {
+      return (ui - 1) * stride;
+    }
+  }
+  return ui * stride;
+}
+
+function runBoundedWindowScan({
+  kind,
+  encoding,
+  unitKind,
+  nativeLength,
+  nativeBuffer,
+  littleEndian = true,
+  windowStart,
+  windowEnd,
+  scanEndLimit,
+  baseLineOffset,
+  stepAt,
+}) {
+  const nativeToDisplay = new Int32Array(nativeLength + 1);
+  const displaySegments = [];
+  const foldedClusters = [];
   const lineInfos = [];
 
-  let displayParts = [];
+  const displayParts = [];
   let displayLen = 0;
   let hasMalformation = false;
   let hasCrLineEndings = false;
+  let hasFoldedClusters = false;
+  let hasLongUnbrokenRun = false;
+  let currentUnbrokenRun = 0;
+  let hitSegmentCap = false;
 
-  let curLineNativeStart = 0;
+  let curLineNativeStart = windowStart;
   let curLineDisplayStart = 0;
 
   let curText = "";
-  let curTextNativeStart = 0;
+  let curTextNativeStart = windowStart;
   let curTextDisplayStart = 0;
+  let lastScalar = null;
 
   const flushText = (endNative) => {
     if (curText.length > 0) {
@@ -147,48 +218,67 @@ function scanUtf8Bytes(bytes) {
       });
       curText = "";
     }
+    lastScalar = null;
   };
 
-  let pos = 0;
-  while (pos < nLen) {
+  let pos = windowStart;
+  while (pos < windowEnd) {
+    if (displaySegments.length + (curText.length > 0 ? 1 : 0) >= MAX_DISPLAY_SEGMENTS - 1) {
+      flushText(pos);
+      const tailText = "… remaining text in window omitted to keep display responsive";
+      const dispStart = displayLen;
+      displayParts.push(tailText);
+      displayLen += tailText.length;
+      displaySegments.push({
+        kind: "window-tail",
+        text: tailText,
+        nativeStart: pos,
+        nativeEnd: windowEnd,
+        displayStart: dispStart,
+        displayEnd: displayLen,
+      });
+      hitSegmentCap = true;
+      break;
+    }
+
     nativeToDisplay[pos] = displayLen;
-    const step = nextUtf8Step(bytes, pos);
+    const step = stepAt(pos, scanEndLimit);
+    if (!step) break;
+
     if (!step.valid) {
       hasMalformation = true;
+      currentUnbrokenRun = 0;
       flushText(pos);
-      const rawBytes = bytes.subarray(pos, pos + step.byteLen);
-      const hex = formatBytesUpperHex(rawBytes).replace(/ /g, "");
-      const badgeText = `[${hex}]`;
       const dispStart = displayLen;
+      const badgeText = `[${step.token}]`;
       displayParts.push(badgeText);
       displayLen += badgeText.length;
-      for (let k = pos; k < pos + step.byteLen; k += 1) {
+      for (let k = pos; k < step.nextPos; k += 1) {
         nativeToDisplay[k] = dispStart;
       }
       displaySegments.push({
         kind: "bad-unit",
-        token: hex,
-        rawHex: formatBytesUpperHex(rawBytes),
+        token: step.token,
+        rawHex: step.rawHex,
         nativeStart: pos,
-        nativeEnd: pos + step.byteLen,
+        nativeEnd: step.nextPos,
         displayStart: dispStart,
         displayEnd: displayLen,
-        unitKind: "byte",
+        unitKind: step.unitKind,
       });
-      pos += step.byteLen;
+      pos = step.nextPos;
       curTextNativeStart = pos;
       curTextDisplayStart = displayLen;
       continue;
     }
 
-    if (step.cp === 0x0d) {
-      hasCrLineEndings = true;
-      const isCrlf = pos + 1 < nLen && bytes[pos + 1] === 0x0a;
-      const breakBytes = isCrlf ? 2 : 1;
+    if (step.isCr || step.cp === 0x0a) {
+      if (step.isCr) hasCrLineEndings = true;
+      currentUnbrokenRun = 0;
       const dispStart = displayLen;
-      nativeToDisplay[pos] = dispStart;
-      if (isCrlf) nativeToDisplay[pos + 1] = dispStart;
-
+      for (let k = pos; k < step.nextPos; k += 1) {
+        nativeToDisplay[k] = dispStart;
+      }
       if (curText.length === 0) {
         curTextNativeStart = pos;
         curTextDisplayStart = displayLen;
@@ -196,57 +286,163 @@ function scanUtf8Bytes(bytes) {
       curText += "\n";
       displayParts.push("\n");
       displayLen += 1;
+      lastScalar = null;
 
       lineInfos.push(
         Object.freeze({
           index: lineInfos.length,
-          lineNumber: lineInfos.length + 1,
+          lineNumber: baseLineOffset + lineInfos.length + 1,
           nativeStart: curLineNativeStart,
           nativeEnd: pos,
-          lineBreakEnd: pos + breakBytes,
+          lineBreakEnd: step.nextPos,
           displayStart: curLineDisplayStart,
           displayEnd: dispStart,
-          lineEnding: isCrlf ? "crlf" : "cr",
+          lineEnding: step.lineEnding,
         }),
       );
-      pos += breakBytes;
+      pos = step.nextPos;
       curLineNativeStart = pos;
       curLineDisplayStart = displayLen;
       continue;
     }
 
-    if (step.cp === 0x0a) {
-      const dispStart = displayLen;
-      nativeToDisplay[pos] = dispStart;
-      if (curText.length === 0) {
+    // Detect folded combining-mark cluster (>= FOLD_CLUSTER_MIN_MARKS)
+    if (isCombiningMarkCodePoint(step.cp)) {
+      let markCount = 0;
+      let uniformCp = step.cp;
+      let scanPos = pos;
+      while (scanPos < scanEndLimit) {
+        const peek = stepAt(scanPos, scanEndLimit);
+        if (!peek || !peek.valid || !isCombiningMarkCodePoint(peek.cp)) break;
+        if (peek.cp !== uniformCp) uniformCp = null;
+        markCount += 1;
+        scanPos = peek.nextPos;
+      }
+      if (markCount >= FOLD_CLUSTER_MIN_MARKS) {
+        hasFoldedClusters = true;
+        currentUnbrokenRun += markCount;
+        if (currentUnbrokenRun > MAX_UNBROKEN_RUN_TEXTAREA) {
+          hasLongUnbrokenRun = true;
+        }
+        let baseChar = null;
+        let foldStart = pos;
+        if (
+          lastScalar &&
+          lastScalar.nativeEnd === pos &&
+          !isHorizontalOrBreakSpace(lastScalar.cp) &&
+          !isCombiningMarkCodePoint(lastScalar.cp) &&
+          !isHangulJamoCodePoint(lastScalar.cp)
+        ) {
+          baseChar = lastScalar.ch;
+          foldStart = lastScalar.nativeStart;
+          curText = curText.slice(0, -lastScalar.ch.length);
+          if (displayParts.length > 0 && displayParts[displayParts.length - 1] === lastScalar.ch) {
+            displayParts.pop();
+            displayLen -= lastScalar.ch.length;
+          }
+        }
+        flushText(foldStart);
+        const countFormatted = markCount.toLocaleString("en-US");
+        const summaryLabel =
+          uniformCp !== null
+            ? `${baseChar ? `${baseChar} + ` : ""}${countFormatted} × ${formatCpHexUpper(uniformCp)}`
+            : `${baseChar ? `${baseChar} + ` : ""}${countFormatted} combining marks`;
+        const dispStart = displayLen;
+        const badgeText = `[${summaryLabel}]`;
+        displayParts.push(badgeText);
+        displayLen += badgeText.length;
+        for (let k = foldStart; k < scanPos; k += 1) {
+          nativeToDisplay[k] = dispStart;
+        }
+        const seg = {
+          kind: "folded-cluster",
+          foldKind: "combining",
+          baseChar,
+          markCount,
+          uniformCodePoint: uniformCp,
+          token: uniformCp !== null ? formatCpHexUpper(uniformCp) : "Marks",
+          summaryLabel,
+          nativeStart: foldStart,
+          nativeEnd: scanPos,
+          displayStart: dispStart,
+          displayEnd: displayLen,
+        };
+        displaySegments.push(seg);
+        foldedClusters.push(Object.freeze({ ...seg }));
+        pos = scanPos;
+        if (pos > windowEnd) windowEnd = pos;
         curTextNativeStart = pos;
         curTextDisplayStart = displayLen;
+        continue;
       }
-      curText += "\n";
-      displayParts.push("\n");
-      displayLen += 1;
+    }
 
-      lineInfos.push(
-        Object.freeze({
-          index: lineInfos.length,
-          lineNumber: lineInfos.length + 1,
-          nativeStart: curLineNativeStart,
-          nativeEnd: pos,
-          lineBreakEnd: pos + 1,
-          displayStart: curLineDisplayStart,
-          displayEnd: dispStart,
-          lineEnding: "lf",
-        }),
-      );
-      pos += 1;
-      curLineNativeStart = pos;
-      curLineDisplayStart = displayLen;
-      continue;
+    // Detect folded Hangul conjoining jamo run (>= FOLD_JAMO_MIN_RUN)
+    if (isHangulJamoCodePoint(step.cp)) {
+      let jamoCount = 0;
+      let uniformCp = step.cp;
+      let scanPos = pos;
+      while (scanPos < scanEndLimit) {
+        const peek = stepAt(scanPos, scanEndLimit);
+        if (!peek || !peek.valid || !isHangulJamoCodePoint(peek.cp)) break;
+        if (peek.cp !== uniformCp) uniformCp = null;
+        jamoCount += 1;
+        scanPos = peek.nextPos;
+      }
+      if (jamoCount >= FOLD_JAMO_MIN_RUN) {
+        hasFoldedClusters = true;
+        currentUnbrokenRun += jamoCount;
+        if (currentUnbrokenRun > MAX_UNBROKEN_RUN_TEXTAREA) {
+          hasLongUnbrokenRun = true;
+        }
+        flushText(pos);
+        const countFormatted = jamoCount.toLocaleString("en-US");
+        const summaryLabel =
+          uniformCp !== null
+            ? `${countFormatted} Hangul jamo (${formatCpHexUpper(uniformCp)})`
+            : `${countFormatted} Hangul jamo`;
+        const dispStart = displayLen;
+        const badgeText = `[${summaryLabel}]`;
+        displayParts.push(badgeText);
+        displayLen += badgeText.length;
+        for (let k = pos; k < scanPos; k += 1) {
+          nativeToDisplay[k] = dispStart;
+        }
+        const seg = {
+          kind: "folded-cluster",
+          foldKind: "hangul-jamo",
+          baseChar: null,
+          markCount: jamoCount,
+          uniformCodePoint: uniformCp,
+          token: "Jamo",
+          summaryLabel,
+          nativeStart: pos,
+          nativeEnd: scanPos,
+          displayStart: dispStart,
+          displayEnd: displayLen,
+        };
+        displaySegments.push(seg);
+        foldedClusters.push(Object.freeze({ ...seg }));
+        pos = scanPos;
+        if (pos > windowEnd) windowEnd = pos;
+        curTextNativeStart = pos;
+        curTextDisplayStart = displayLen;
+        continue;
+      }
     }
 
     const ch = String.fromCodePoint(step.cp);
+    if (isHorizontalOrBreakSpace(step.cp)) {
+      currentUnbrokenRun = 0;
+    } else {
+      currentUnbrokenRun += 1;
+      if (currentUnbrokenRun > MAX_UNBROKEN_RUN_TEXTAREA) {
+        hasLongUnbrokenRun = true;
+      }
+    }
+
     const dispStart = displayLen;
-    for (let k = pos; k < pos + step.byteLen; k += 1) {
+    for (let k = pos; k < step.nextPos; k += 1) {
       nativeToDisplay[k] = dispStart;
     }
     if (curText.length === 0) {
@@ -256,18 +452,29 @@ function scanUtf8Bytes(bytes) {
     curText += ch;
     displayParts.push(ch);
     displayLen += ch.length;
-    pos += step.byteLen;
+    lastScalar = {
+      ch,
+      cp: step.cp,
+      nativeStart: pos,
+      nativeEnd: step.nextPos,
+    };
+    pos = step.nextPos;
   }
 
-  nativeToDisplay[nLen] = displayLen;
-  flushText(nLen);
+  const actualWindowEnd = pos;
+  for (let k = actualWindowEnd; k <= nativeLength; k += 1) {
+    nativeToDisplay[k] = displayLen;
+  }
+  if (!hitSegmentCap) {
+    flushText(actualWindowEnd);
+  }
   lineInfos.push(
     Object.freeze({
       index: lineInfos.length,
-      lineNumber: lineInfos.length + 1,
+      lineNumber: baseLineOffset + lineInfos.length + 1,
       nativeStart: curLineNativeStart,
-      nativeEnd: nLen,
-      lineBreakEnd: nLen,
+      nativeEnd: actualWindowEnd,
+      lineBreakEnd: actualWindowEnd,
       displayStart: curLineDisplayStart,
       displayEnd: displayLen,
       lineEnding: null,
@@ -275,277 +482,226 @@ function scanUtf8Bytes(bytes) {
   );
 
   return buildResultObject({
+    kind,
+    encoding,
+    unitKind,
+    nativeLength,
+    nativeBuffer,
+    littleEndian,
+    nativeToDisplay,
+    displayText: displayParts.join(""),
+    displaySegments,
+    foldedClusters,
+    lineInfos,
+    hasMalformation,
+    hasCrLineEndings,
+    hasFoldedClusters,
+    hasLongUnbrokenRun,
+    windowStart,
+    windowEnd: actualWindowEnd,
+  });
+}
+
+function scanUtf8Bytes(bytes, options = {}) {
+  const nLen = bytes.byteLength;
+  const maxUnits = Math.max(256, options.windowMaxUnits ?? DISPLAY_WINDOW_MAX_UNITS);
+  const winStart = alignUtf8Offset(bytes, options.windowStart ?? 0);
+  const rawEnd = Math.min(nLen, winStart + maxUnits);
+  const winEnd = rawEnd >= nLen ? nLen : alignUtf8Offset(bytes, rawEnd);
+
+  let baseLineOffset = 0;
+  for (let p = 0; p < winStart; ) {
+    const st = nextUtf8Step(bytes, p);
+    if (st.valid && st.cp === 0x0d) {
+      baseLineOffset += 1;
+      p += p + 1 < winStart && bytes[p + 1] === 0x0a ? 2 : 1;
+    } else if (st.valid && st.cp === 0x0a) {
+      baseLineOffset += 1;
+      p += 1;
+    } else {
+      p += st.byteLen;
+    }
+  }
+
+  const stepAt = (pos, limit) => {
+    if (pos >= limit) return null;
+    const step = nextUtf8Step(bytes, pos);
+    if (!step.valid) {
+      const nextPos = Math.min(limit, pos + step.byteLen);
+      const rawBytes = bytes.subarray(pos, nextPos);
+      const hex = formatBytesUpperHex(rawBytes).replace(/ /g, "");
+      return {
+        valid: false,
+        token: hex,
+        rawHex: formatBytesUpperHex(rawBytes),
+        nextPos,
+        unitKind: "byte",
+      };
+    }
+    if (step.cp === 0x0d) {
+      const isCrlf = pos + 1 < limit && bytes[pos + 1] === 0x0a;
+      return {
+        valid: true,
+        cp: 0x0d,
+        isCr: true,
+        lineEnding: isCrlf ? "crlf" : "cr",
+        nextPos: pos + (isCrlf ? 2 : 1),
+      };
+    }
+    if (step.cp === 0x0a) {
+      return {
+        valid: true,
+        cp: 0x0a,
+        isCr: false,
+        lineEnding: "lf",
+        nextPos: pos + 1,
+      };
+    }
+    return {
+      valid: true,
+      cp: step.cp,
+      isCr: false,
+      nextPos: pos + step.byteLen,
+    };
+  };
+
+  return runBoundedWindowScan({
     kind: "bytes",
     encoding: "utf-8",
     unitKind: "byte",
     nativeLength: nLen,
     nativeBuffer: bytes,
-    nativeToDisplay,
-    displayText: displayParts.join(""),
-    displaySegments,
-    lineInfos,
-    hasMalformation,
-    hasCrLineEndings,
+    windowStart: winStart,
+    windowEnd: winEnd,
+    scanEndLimit: nLen,
+    baseLineOffset,
+    stepAt,
   });
 }
 
-function scanUtf16Sequence({ units, byteBuffer = null, littleEndian = true, encoding = "utf-16" }) {
+function scanUtf16Sequence({
+  units,
+  byteBuffer = null,
+  littleEndian = true,
+  encoding = "utf-16",
+  options = {},
+}) {
   const isBytes = byteBuffer !== null;
   const stride = isBytes ? 2 : 1;
   const nLen = isBytes ? byteBuffer.byteLength : units.length;
   const unitCount = units.length;
-  const nativeToDisplay = new Int32Array(nLen + 1);
-  const displaySegments = [];
-  const lineInfos = [];
+  const maxUnits = Math.max(256, options.windowMaxUnits ?? DISPLAY_WINDOW_MAX_UNITS);
+  const winStart = alignUtf16Offset(units, stride, nLen, options.windowStart ?? 0);
+  const rawEnd = Math.min(nLen, winStart + maxUnits);
+  const winEnd = rawEnd >= nLen ? nLen : alignUtf16Offset(units, stride, nLen, rawEnd);
 
-  const displayParts = [];
-  let displayLen = 0;
-  let hasMalformation = false;
-  let hasCrLineEndings = false;
-
-  let curLineNativeStart = 0;
-  let curLineDisplayStart = 0;
-
-  let curText = "";
-  let curTextNativeStart = 0;
-  let curTextDisplayStart = 0;
-
-  const flushText = (endNative) => {
-    if (curText.length > 0) {
-      displaySegments.push({
-        kind: "text",
-        text: curText,
-        nativeStart: curTextNativeStart,
-        nativeEnd: endNative,
-        displayStart: curTextDisplayStart,
-        displayEnd: displayLen,
-      });
-      curText = "";
-    }
-  };
-
-  let ui = 0;
-  while (ui < unitCount) {
-    const nPos = ui * stride;
+  let baseLineOffset = 0;
+  const startUnit = Math.floor(winStart / stride);
+  for (let ui = 0; ui < startUnit; ui += 1) {
     const u = units[ui];
+    if (u === 0x000d) {
+      baseLineOffset += 1;
+      if (ui + 1 < startUnit && units[ui + 1] === 0x000a) ui += 1;
+    } else if (u === 0x000a) {
+      baseLineOffset += 1;
+    }
+  }
 
+  const stepAt = (pos, limit) => {
+    if (pos >= limit) return null;
+    const ui = Math.floor(pos / stride);
+    if (ui >= unitCount) {
+      const tail = byteBuffer.subarray(pos, Math.min(limit, nLen));
+      const hex = formatBytesUpperHex(tail).replace(/ /g, "");
+      return {
+        valid: false,
+        token: hex,
+        rawHex: formatBytesUpperHex(tail),
+        nextPos: Math.min(limit, nLen),
+        unitKind: "byte",
+      };
+    }
+    const u = units[ui];
     if (u >= 0xd800 && u <= 0xdbff) {
       const next = ui + 1 < unitCount ? units[ui + 1] : -1;
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        const ch = String.fromCharCode(u, next);
-        const spanNative = 2 * stride;
-        const dispStart = displayLen;
-        for (let k = nPos; k < nPos + spanNative; k += 1) {
-          nativeToDisplay[k] = dispStart;
-        }
-        if (curText.length === 0) {
-          curTextNativeStart = nPos;
-          curTextDisplayStart = displayLen;
-        }
-        curText += ch;
-        displayParts.push(ch);
-        displayLen += 2;
-        ui += 2;
-        continue;
+      if (next >= 0xdc00 && next <= 0xdfff && pos + 2 * stride <= limit) {
+        const hiBits = u - 0xd800;
+        const loBits = next - 0xdc00;
+        return {
+          valid: true,
+          cp: 0x10000 + ((hiBits << 10) | loBits),
+          isCr: false,
+          nextPos: pos + 2 * stride,
+        };
       }
-      // Unpaired high surrogate
-      hasMalformation = true;
-      flushText(nPos);
       const hex = isBytes
-        ? formatBytesUpperHex(byteBuffer.subarray(nPos, nPos + stride)).replace(/ /g, "")
+        ? formatBytesUpperHex(byteBuffer.subarray(pos, pos + stride)).replace(/ /g, "")
         : u.toString(16).toUpperCase().padStart(4, "0");
       const rawHex = isBytes
-        ? formatBytesUpperHex(byteBuffer.subarray(nPos, nPos + stride))
-        : u.toString(16).toUpperCase().padStart(4, "0");
-      const badge = `[${hex}]`;
-      const dispStart = displayLen;
-      for (let k = nPos; k < nPos + stride; k += 1) {
-        nativeToDisplay[k] = dispStart;
-      }
-      displayParts.push(badge);
-      displayLen += badge.length;
-      displaySegments.push({
-        kind: "bad-unit",
+        ? formatBytesUpperHex(byteBuffer.subarray(pos, pos + stride))
+        : hex;
+      return {
+        valid: false,
         token: hex,
         rawHex,
-        nativeStart: nPos,
-        nativeEnd: nPos + stride,
-        displayStart: dispStart,
-        displayEnd: displayLen,
+        nextPos: pos + stride,
         unitKind: isBytes ? "byte" : "utf16-unit",
-      });
-      ui += 1;
-      curTextNativeStart = ui * stride;
-      curTextDisplayStart = displayLen;
-      continue;
+      };
     }
-
     if (u >= 0xdc00 && u <= 0xdfff) {
-      // Unpaired low surrogate
-      hasMalformation = true;
-      flushText(nPos);
       const hex = isBytes
-        ? formatBytesUpperHex(byteBuffer.subarray(nPos, nPos + stride)).replace(/ /g, "")
+        ? formatBytesUpperHex(byteBuffer.subarray(pos, pos + stride)).replace(/ /g, "")
         : u.toString(16).toUpperCase().padStart(4, "0");
       const rawHex = isBytes
-        ? formatBytesUpperHex(byteBuffer.subarray(nPos, nPos + stride))
-        : u.toString(16).toUpperCase().padStart(4, "0");
-      const badge = `[${hex}]`;
-      const dispStart = displayLen;
-      for (let k = nPos; k < nPos + stride; k += 1) {
-        nativeToDisplay[k] = dispStart;
-      }
-      displayParts.push(badge);
-      displayLen += badge.length;
-      displaySegments.push({
-        kind: "bad-unit",
+        ? formatBytesUpperHex(byteBuffer.subarray(pos, pos + stride))
+        : hex;
+      return {
+        valid: false,
         token: hex,
         rawHex,
-        nativeStart: nPos,
-        nativeEnd: nPos + stride,
-        displayStart: dispStart,
-        displayEnd: displayLen,
+        nextPos: pos + stride,
         unitKind: isBytes ? "byte" : "utf16-unit",
-      });
-      ui += 1;
-      curTextNativeStart = ui * stride;
-      curTextDisplayStart = displayLen;
-      continue;
+      };
     }
-
     if (u === 0x000d) {
-      hasCrLineEndings = true;
-      const isCrlf = ui + 1 < unitCount && units[ui + 1] === 0x000a;
-      const breakUnits = isCrlf ? 2 : 1;
-      const breakNative = breakUnits * stride;
-      const dispStart = displayLen;
-      for (let k = nPos; k < nPos + breakNative; k += 1) {
-        nativeToDisplay[k] = dispStart;
-      }
-      if (curText.length === 0) {
-        curTextNativeStart = nPos;
-        curTextDisplayStart = displayLen;
-      }
-      curText += "\n";
-      displayParts.push("\n");
-      displayLen += 1;
-
-      lineInfos.push(
-        Object.freeze({
-          index: lineInfos.length,
-          lineNumber: lineInfos.length + 1,
-          nativeStart: curLineNativeStart,
-          nativeEnd: nPos,
-          lineBreakEnd: nPos + breakNative,
-          displayStart: curLineDisplayStart,
-          displayEnd: dispStart,
-          lineEnding: isCrlf ? "crlf" : "cr",
-        }),
-      );
-      ui += breakUnits;
-      curLineNativeStart = ui * stride;
-      curLineDisplayStart = displayLen;
-      continue;
+      const isCrlf = ui + 1 < unitCount && units[ui + 1] === 0x000a && pos + 2 * stride <= limit;
+      return {
+        valid: true,
+        cp: 0x000d,
+        isCr: true,
+        lineEnding: isCrlf ? "crlf" : "cr",
+        nextPos: pos + (isCrlf ? 2 : 1) * stride,
+      };
     }
-
     if (u === 0x000a) {
-      const dispStart = displayLen;
-      for (let k = nPos; k < nPos + stride; k += 1) {
-        nativeToDisplay[k] = dispStart;
-      }
-      if (curText.length === 0) {
-        curTextNativeStart = nPos;
-        curTextDisplayStart = displayLen;
-      }
-      curText += "\n";
-      displayParts.push("\n");
-      displayLen += 1;
-
-      lineInfos.push(
-        Object.freeze({
-          index: lineInfos.length,
-          lineNumber: lineInfos.length + 1,
-          nativeStart: curLineNativeStart,
-          nativeEnd: nPos,
-          lineBreakEnd: nPos + stride,
-          displayStart: curLineDisplayStart,
-          displayEnd: dispStart,
-          lineEnding: "lf",
-        }),
-      );
-      ui += 1;
-      curLineNativeStart = ui * stride;
-      curLineDisplayStart = displayLen;
-      continue;
+      return {
+        valid: true,
+        cp: 0x000a,
+        isCr: false,
+        lineEnding: "lf",
+        nextPos: pos + stride,
+      };
     }
+    return {
+      valid: true,
+      cp: u,
+      isCr: false,
+      nextPos: pos + stride,
+    };
+  };
 
-    const ch = String.fromCharCode(u);
-    const dispStart = displayLen;
-    for (let k = nPos; k < nPos + stride; k += 1) {
-      nativeToDisplay[k] = dispStart;
-    }
-    if (curText.length === 0) {
-      curTextNativeStart = nPos;
-      curTextDisplayStart = displayLen;
-    }
-    curText += ch;
-    displayParts.push(ch);
-    displayLen += 1;
-    ui += 1;
-  }
-
-  // Trailing odd byte on UTF-16 byte file
-  const pairedEnd = unitCount * stride;
-  if (isBytes && pairedEnd < nLen) {
-    hasMalformation = true;
-    flushText(pairedEnd);
-    const tail = byteBuffer.subarray(pairedEnd, nLen);
-    const hex = formatBytesUpperHex(tail).replace(/ /g, "");
-    const badge = `[${hex}]`;
-    const dispStart = displayLen;
-    nativeToDisplay[pairedEnd] = dispStart;
-    displayParts.push(badge);
-    displayLen += badge.length;
-    displaySegments.push({
-      kind: "bad-unit",
-      token: hex,
-      rawHex: formatBytesUpperHex(tail),
-      nativeStart: pairedEnd,
-      nativeEnd: nLen,
-      displayStart: dispStart,
-      displayEnd: displayLen,
-      unitKind: "byte",
-    });
-  }
-
-  nativeToDisplay[nLen] = displayLen;
-  flushText(nLen);
-  lineInfos.push(
-    Object.freeze({
-      index: lineInfos.length,
-      lineNumber: lineInfos.length + 1,
-      nativeStart: curLineNativeStart,
-      nativeEnd: nLen,
-      lineBreakEnd: nLen,
-      displayStart: curLineDisplayStart,
-      displayEnd: displayLen,
-      lineEnding: null,
-    }),
-  );
-
-  return buildResultObject({
+  return runBoundedWindowScan({
     kind: isBytes ? "bytes" : "utf16-units",
     encoding,
     unitKind: isBytes ? "byte" : "utf16-unit",
     nativeLength: nLen,
     nativeBuffer: isBytes ? byteBuffer : units,
     littleEndian,
-    nativeToDisplay,
-    displayText: displayParts.join(""),
-    displaySegments,
-    lineInfos,
-    hasMalformation,
-    hasCrLineEndings,
+    windowStart: winStart,
+    windowEnd: winEnd,
+    scanEndLimit: nLen,
+    baseLineOffset,
+    stepAt,
   });
 }
 
@@ -559,9 +715,14 @@ function buildResultObject({
   nativeToDisplay,
   displayText,
   displaySegments,
+  foldedClusters = [],
   lineInfos,
   hasMalformation,
   hasCrLineEndings,
+  hasFoldedClusters = false,
+  hasLongUnbrokenRun = false,
+  windowStart = 0,
+  windowEnd = nativeLength,
 }) {
   const dispLen = displayText.length;
   const displayToNative = new Int32Array(dispLen + 1);
@@ -670,15 +831,22 @@ function buildResultObject({
     };
   };
 
+  const isWindowed = windowStart > 0 || windowEnd < nativeLength;
   return Object.freeze({
     kind,
     encoding,
     unitKind,
     nativeLength,
+    windowStart,
+    windowEnd,
+    isWindowed,
     displayText,
-    isTextareaLossless: !hasMalformation,
+    isTextareaLossless: !hasMalformation && !hasFoldedClusters && !isWindowed && !hasLongUnbrokenRun,
     hasMalformation,
+    hasFoldedClusters,
+    hasLongUnbrokenRun,
     hasCrLineEndings,
+    foldedClusters: Object.freeze(foldedClusters),
     displaySegments: Object.freeze(displaySegments.map((seg) => Object.freeze(seg))),
     lines: Object.freeze(lineInfos),
     nativeToDisplayOffset(nativeOffset) {
@@ -700,7 +868,7 @@ function buildResultObject({
   });
 }
 
-export function buildSourceMap(specimen) {
+export function buildSourceMap(specimen, options = {}) {
   if (!specimen) {
     return buildResultObject({
       kind: "utf16-units",
@@ -711,6 +879,7 @@ export function buildSourceMap(specimen) {
       nativeToDisplay: new Int32Array([0]),
       displayText: "",
       displaySegments: [],
+      foldedClusters: [],
       lineInfos: [
         Object.freeze({
           index: 0,
@@ -725,12 +894,16 @@ export function buildSourceMap(specimen) {
       ],
       hasMalformation: false,
       hasCrLineEndings: false,
+      hasFoldedClusters: false,
+      hasLongUnbrokenRun: false,
+      windowStart: 0,
+      windowEnd: 0,
     });
   }
 
   if (specimen.kind === "utf16-units") {
     const units = specimen.getUnitsCopy();
-    return scanUtf16Sequence({ units, byteBuffer: null, encoding: "native-utf16" });
+    return scanUtf16Sequence({ units, byteBuffer: null, encoding: "native-utf16", options });
   }
 
   const bytes = specimen.getBytesCopy();
@@ -740,7 +913,7 @@ export function buildSourceMap(specimen) {
       : "utf-8";
 
   if (encoding === "utf-8") {
-    return scanUtf8Bytes(bytes);
+    return scanUtf8Bytes(bytes, options);
   }
 
   const le = encoding === "utf-16le";
@@ -750,7 +923,7 @@ export function buildSourceMap(specimen) {
   for (let i = 0; i < pairCount; i += 1) {
     units[i] = dv.getUint16(i * 2, le);
   }
-  return scanUtf16Sequence({ units, byteBuffer: bytes, littleEndian: le, encoding });
+  return scanUtf16Sequence({ units, byteBuffer: bytes, littleEndian: le, encoding, options });
 }
 
 /**

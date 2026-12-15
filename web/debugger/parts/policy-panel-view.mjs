@@ -5,6 +5,8 @@
  * host pages can place the field profile above/beside the text independently.
  */
 
+import { formatDocReference } from "../present.mjs";
+
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, val] of Object.entries(props)) {
@@ -126,14 +128,23 @@ export function createPolicyPanelView(target, callbacks = {}) {
       body.appendChild(list);
     }
     if (docTarget) {
-      body.appendChild(
-        el(
-          "p",
-          { className: "itd-doc-ref-line" },
-          "Reference: ",
-          el("code", { className: "itd-doc-ref", textContent: docTarget }),
-        ),
-      );
+      const ref = formatDocReference(docTarget);
+      if (ref) {
+        body.appendChild(
+          el(
+            "p",
+            { className: "itd-doc-ref-line" },
+            "Documentation: ",
+            el("a", {
+              className: "itd-doc-link",
+              href: ref.url,
+              target: "_blank",
+              rel: "noopener noreferrer",
+              textContent: ref.label,
+            }),
+          ),
+        );
+      }
     }
     details.appendChild(body);
     return details;

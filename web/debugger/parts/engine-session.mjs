@@ -61,6 +61,22 @@ export const CURATED_EXAMPLES = Object.freeze([
     bytes: utf8Encoder.encode("p\u0430ypal"),
   }),
   Object.freeze({
+    id: "malformed-utf8-bytes",
+    title: "Malformed UTF-8 byte sequence",
+    kind: "bytes",
+    declaredEncoding: "utf-8",
+    text: null,
+    bytes: parseRawHex("61ff62c328").bytes,
+  }),
+  Object.freeze({
+    id: "emoji-in-text",
+    title: "Emoji sequence in prose",
+    text: "Status \u{1F600} and family \u{1F469}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466} (\u{1F1EB}\u{1F1EE})",
+    bytes: utf8Encoder.encode(
+      "Status \u{1F600} and family \u{1F469}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466} (\u{1F1EB}\u{1F1EE})",
+    ),
+  }),
+  Object.freeze({
     id: "dense-pasted-excerpt",
     title: "Pasted excerpt with several hidden characters",
     text: [
@@ -262,7 +278,9 @@ export function createDebuggerSession(options = {}) {
 
           runSeq += 1;
           const myRunId = `${sessionId}-eval-${client.workerEpoch}-${runSeq}`;
-          const coreBudget = deriveBudgetPolicyForSpecimen(targetSpecimen).recommendedBudget;
+          const coreBudget =
+            options.coreBudgetOverride ??
+            deriveBudgetPolicyForSpecimen(targetSpecimen).recommendedBudget;
 
           const settled = await enqueueWorkerTask(client, async () => {
             await client.registerSpecimen(targetSpecimen, {
@@ -316,7 +334,12 @@ export function createDebuggerSession(options = {}) {
             if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
           }
 
-          const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq);
+          const winStart = state.sourceMap?.windowStart ?? 0;
+          const winEnd = state.sourceMap?.windowEnd ?? targetSpecimen.length;
+          const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, {
+            start: winStart,
+            end: winEnd,
+          });
           if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
 
           dispatch({
@@ -405,31 +428,33 @@ export function createDebuggerSession(options = {}) {
     return utf8Decoder.decode(outBytes);
   };
 
-  const fetchAnatomyFrame = async (specimen, evalSeq) => {
+  const fetchAnatomyFrame = async (specimen, evalSeq, windowRange = null) => {
+    const start = Math.max(0, windowRange?.start ?? 0);
+    const end = Math.min(specimen.length, windowRange?.end ?? specimen.length);
     const settled = await enqueueWorkerTask(client, () =>
       client.runSecondary(
         {
           op: "inspect-range",
           key: {
-            run: `${sessionId}-anat-${client.workerEpoch}-${evalSeq}`,
+            run: `${sessionId}-anat-${client.workerEpoch}-${evalSeq}-w${start}`,
             worker_epoch: client.workerEpoch,
             specimen: { id: specimen.id, revision: specimen.revision },
             interpretation: specimen.defaultInterpretation,
             provider: capabilities.provider,
-            analysis_options: {},
+            analysis_options: { display_scan: "resume-malformed" },
           },
           range: {
             value: `val-${specimen.id}-r${specimen.revision}-orig`,
             space: `space-${specimen.id}-r${specimen.revision}-orig`,
-            start: 0,
-            end: specimen.length,
+            start,
+            end,
           },
-          query: `q-${sessionId}-${evalSeq}`,
+          query: `q-${sessionId}-${evalSeq}-w${start}`,
           lenses: ["anatomy", "grapheme", "nfc"],
           budget: {
-            work: "262144",
-            retained_bytes: "1048576",
-            serialized_bytes: "262144",
+            work: "524288",
+            retained_bytes: "4194304",
+            serialized_bytes: "1048576",
             events: 0,
             page_items: 256,
           },
@@ -475,7 +500,8 @@ export function createDebuggerSession(options = {}) {
       );
       if (disposed || evalSeq !== state.evalSeq || !compiled?.compiled) return;
 
-      const coreBudget = deriveBudgetPolicyForSpecimen(specimen).recommendedBudget;
+      const coreBudget =
+        options.coreBudgetOverride ?? deriveBudgetPolicyForSpecimen(specimen).recommendedBudget;
       const altSettled = await enqueueWorkerTask(client, () =>
         client.runSecondary(
           {
@@ -717,7 +743,7 @@ export function createDebuggerSession(options = {}) {
         id: `${sessionId}-ex-${example.id}`,
         revision: nextRevision(),
         kind: "bytes",
-        declaredEncoding: "utf-8",
+        declaredEncoding: example.declaredEncoding ?? "utf-8",
         origin: "preset",
         data: example.bytes,
       });
@@ -965,7 +991,38 @@ export function createDebuggerSession(options = {}) {
       return waitForSettled(evalSeq);
     },
 
+    async setDisplayWindow(windowStart, { selectMarkerId = undefined } = {}) {
+      if (disposed || !state.specimen || !capabilities) return latestVm;
+      const targetSeq = state.evalSeq;
+      const targetSpecimen = state.specimen;
+      dispatch({
+        type: "DISPLAY_WINDOW_CHANGED",
+        windowStart: Math.max(0, windowStart),
+        ...(selectMarkerId ? { selectedMarkerId: selectMarkerId } : {}),
+      });
+      const nextStart = state.sourceMap?.windowStart ?? 0;
+      const nextEnd = state.sourceMap?.windowEnd ?? targetSpecimen.length;
+      const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, {
+        start: nextStart,
+        end: nextEnd,
+      });
+      if (disposed || targetSeq !== state.evalSeq) return latestVm;
+      dispatch({
+        type: "DISPLAY_WINDOW_CHANGED",
+        windowStart: nextStart,
+        anatomyFrame,
+        ...(selectMarkerId ? { selectedMarkerId: selectMarkerId } : {}),
+      });
+      return latestVm;
+    },
+
     selectMarker(markerId, { forceSelect = false, lineIndex = undefined } = {}) {
+      const marker = latestVm?.markers?.find((m) => m.id === markerId) ?? null;
+      if (marker && marker.inDisplayWindow === false) {
+        const nextWinStart = Math.max(0, marker.nativeStart - 160);
+        void this.setDisplayWindow(nextWinStart, { selectMarkerId: markerId });
+        return;
+      }
       dispatch({ type: "SELECT_MARKER", markerId, forceSelect, lineIndex });
     },
 

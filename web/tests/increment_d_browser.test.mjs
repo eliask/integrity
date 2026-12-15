@@ -408,7 +408,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       { id: "cjk-limited@1", checked: false },
     ]);
     assert.equal(packCheck.diffText, "Multiline prose, plus Allowed characters: Latin");
-    assert.match(packCheck.decText, /spellings, punctuation, and symbols/);
+    assert.match(packCheck.decText, /α \(Greek small letter alpha\) isn't in the selected packs \(Latin\)\./);
     assert.match(packCheck.decText, /Switching Allowed characters to Any writing system would accept this text unchanged\./);
     assert.match(packCheck.affectedRep, /Allowed characters/);
     await checkInvariants("Packs refusal 1280x800");
@@ -484,9 +484,15 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     const emojiMeta = await cdp.evaluate(`({
       options: Array.from(document.querySelector('select[data-rule-id="emoji@1"]').options).map((o) => o.value),
       docText: document.querySelector('[data-rule-row="emoji@1"] details.itd-doc-disclosure').textContent,
+      docHref: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.getAttribute('href') ?? '',
+      docLinkText: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.textContent ?? '',
     })`);
     assert.deepEqual(emojiMeta.options, ["reject", "off"]);
-    assert.match(emojiMeta.docText, /text-policy\/docs\/policies\.md#emoji-matching/);
+    assert.equal(
+      emojiMeta.docHref,
+      "https://github.com/eliask/integrity/blob/master/text-policy/docs/policies.md#emoji-matching",
+    );
+    assert.equal(emojiMeta.docLinkText, "Emoji matching rules");
     assert.match(emojiMeta.docText, /Copyright/);
 
     // Toggle Emoji -> Refuse live from Other rules -> stays open/moves to Affects this text + updates diff
@@ -501,9 +507,12 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     );
     const emojiAfter = await cdp.evaluate(`({
       diffText: document.querySelector('[data-role="policy-diff-text"]').textContent,
+      decText: document.querySelector('[data-part="decision"]').textContent,
       otherOpen: document.querySelector('[data-role="other-rules"]').open,
     })`);
-    assert.equal(emojiAfter.diffText, "Multiline prose, plus Emoji refuse");
+    assert.equal(emojiAfter.diffText, "Multiline prose, plus Emoji: refuse");
+    assert.match(emojiAfter.decText, /😀 Grinning face is an emoji, and this field's Emoji rule refuses emoji\./);
+    assert.doesNotMatch(emojiAfter.decText, /Rejected by Emoji\./);
     assert.equal(emojiAfter.otherOpen, true, "Other rules <details> stays open across live toggles");
     await checkInvariants("Other rules emoji refusal 1280x800");
     await capture("increment-d-other-rules-1280x800");

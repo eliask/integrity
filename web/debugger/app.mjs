@@ -46,6 +46,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
     initialExampleId: options.initialExampleId ?? CURATED_EXAMPLES[0].id,
     initialText: options.initialText,
     initialRuleOverrides: options.initialRuleOverrides,
+    coreBudgetOverride: options.coreBudgetOverride,
     buildMeta: options.buildMeta,
   });
 
@@ -73,6 +74,9 @@ export function mountDebuggerPage(rootEl, options = {}) {
     },
     onClearSelection: () => {
       session.clearSelection();
+    },
+    onWindowChange: (windowStart) => {
+      void session.setDisplayWindow(windowStart);
     },
   });
 

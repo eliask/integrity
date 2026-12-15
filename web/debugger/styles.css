@@ -477,6 +477,8 @@ body.itd-page {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   unicode-bidi: isolate;
+  max-height: 18rem;
+  overflow-y: auto;
 }
 
 .itd-marked-text .itd-byte-badge {
@@ -490,6 +492,80 @@ body.itd-page {
   border: 1px solid var(--itd-refuse-border);
   background: var(--itd-refuse-bg);
   color: var(--itd-refuse-fg);
+  cursor: pointer;
+}
+
+.itd-marked-text .itd-folded-badge {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--itd-mono);
+  font-size: 0.84em;
+  font-weight: 700;
+  padding: 0.08rem 0.42rem;
+  margin: 0 0.14rem;
+  border-radius: 0.32rem;
+  border: 1px solid var(--itd-struct-border);
+  background: var(--itd-struct-bg);
+  color: var(--itd-struct-fg);
+  cursor: pointer;
+}
+
+.itd-marked-text .itd-folded-badge.is-refuse {
+  border-color: var(--itd-refuse-border);
+  background: var(--itd-refuse-bg);
+  color: var(--itd-refuse-fg);
+}
+
+.itd-marked-text .itd-folded-badge.is-repair {
+  border-color: var(--itd-mark-border);
+  background: var(--itd-mark-bg);
+  color: var(--itd-mark-fg);
+}
+
+.itd-marked-text .itd-folded-badge[aria-expanded="true"] {
+  outline: 1.5px solid var(--itd-fg);
+}
+
+.itd-marked-text .itd-window-tail {
+  display: inline-block;
+  margin-left: 0.35rem;
+  font-size: 0.82rem;
+  font-style: italic;
+  color: var(--itd-muted);
+}
+
+.itd-marked-text .itd-scope-bar[hidden] {
+  display: none !important;
+}
+
+.itd-marked-text .itd-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.85rem;
+  padding: 0.42rem 1rem;
+  border-bottom: 1px solid var(--itd-border);
+  background: var(--itd-surface-subtle);
+  font-size: 0.81rem;
+  color: var(--itd-muted);
+}
+
+.itd-marked-text .itd-scope-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 0.9rem;
+}
+
+.itd-marked-text .itd-scope-item strong {
+  color: var(--itd-fg);
+  font-weight: 600;
+}
+
+.itd-marked-text .itd-scope-nav {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
 }
 
 .itd-marked-text .itd-malformed-actions {
@@ -1235,4 +1311,10 @@ body.itd-page {
 
 .itd-part .itd-doc-ref {
   font-family: var(--itd-mono);
+}
+
+.itd-part .itd-doc-link {
+  color: var(--itd-accent);
+  font-weight: 600;
+  text-decoration: underline;
 }

@@ -523,7 +523,28 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
       const codeText = f.endsWith(".html")
         ? rawText
         : rawText.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-      assert.equal(/https?:\/\//i.test(rawText), false, `Forbidden external URL in ${f}`);
+      const strippedDocUrls = rawText
+        .replace(
+          /https:\/\/github\.com\/eliask\/integrity\/blob\/master\/text-policy\/docs\/policies\.md(?:#[a-z0-9-]+)?/g,
+          "",
+        )
+        .replace(/"https:\/\/github\.com\/eliask\/integrity\/blob\/master\/"/g, '""');
+      assert.equal(/https?:\/\//i.test(strippedDocUrls), false, `Forbidden external URL in ${f}`);
+      assert.equal(
+        /(?:src|href)\s*=\s*["']https?:/i.test(codeText),
+        false,
+        `Forbidden static external resource in ${f}`,
+      );
+      assert.equal(
+        /url\(\s*["']?https?:/i.test(codeText),
+        false,
+        `Forbidden CSS external url() in ${f}`,
+      );
+      assert.equal(
+        /(?:fetch|import)\(\s*["']https?:/i.test(codeText),
+        false,
+        `Forbidden runtime external fetch/import in ${f}`,
+      );
       assert.equal(/\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/.test(codeText), false, `Forbidden storage API in ${f}`);
       assert.equal(/\.innerHTML\b/.test(codeText), false, `Forbidden innerHTML in ${f}`);
     }
