@@ -967,7 +967,7 @@ def output_interpretation(host, observed, ctx):
 # requirement; a limitation case documents a protocol limit under a stated operating assumption.
 KINDS = ("safety", "liveness", "fidelity", "outcome", "policy", "limitation")
 # The verdict dimensions a judge can report, and their verdicts. "refused" is for delivery only.
-DIMENSIONS = ("safety", "delivery", "fidelity", "reporting", "liveness")
+DIMENSIONS = ("safety", "delivery", "fidelity", "reporting", "liveness", "display")
 VERDICTS = ("conformant", "violated", "refused", "inconclusive", "n/a")
 # Where a case's requirement comes from, and how binding it is.
 SOURCES = ("protocol", "product-promise", "user-requirement", "consequence", "proposed", "hypothesis")
@@ -977,7 +977,8 @@ PHASES = ("setup", "stimulus", "observe", "judge")
 
 
 def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupported="", deterministic=False,
-         kind="safety", assumes="", parameter="", requirement="", source="", strength="required"):
+         kind="safety", assumes="", parameter="", requirement="", source="", strength="required",
+         samples=(None,)):
     """A case runs one attempt and judges its saved row.
 
     run(ctx) fills ctx.observed; judge(row) decides from the saved row alone, so --replay can recheck
@@ -988,8 +989,9 @@ def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupp
     to try (default: host input only). shells=("-",) marks a shell-independent case; on a host
     session, Bash then only starts its fixtures. host=False means run() builds its own sessions
     instead of using ctx.host. A deterministic case runs --deterministic-runs attempts per cell, and
-    any other case --runs. kind is one of KINDS; assumes names the operating assumption the case
-    relies on, and a policy case names its parameter, e.g. "recovers within 6 s". Rows carry all three.
+    any other case --runs, for each sample supplied to run() as ctx.sample. kind is one of KINDS;
+    assumes names the operating assumption the case relies on, and a policy case names its parameter,
+    e.g. "recovers within 6 s". Rows carry all three.
     requirement is the one-sentence obligation, source one of SOURCES, strength one of STRENGTHS;
     --list-cases prints them.
 
@@ -1008,7 +1010,7 @@ def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupp
             "entries": entries or (lambda route: ("host",)), "shells": shells, "host": host,
             "unsupported": unsupported, "deterministic": deterministic, "kind": kind,
             "assumes": assumes, "parameter": parameter, "requirement": requirement, "source": source,
-            "strength": strength}
+            "strength": strength, "samples": samples}
 
 
 def kind_fields(spec):
@@ -1246,7 +1248,7 @@ def build_on_path(route, executable, work):
         os.environ["PATH"] = saved
 
 
-def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, make_host=None):
+def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, make_host=None, *, sample=None):
     """Run one attempt and judge it. Only an attempt that stops before its verdict is invalid; it
     records the phase it stopped in, and product_exit when the session's client had exited. Teardown
     is recorded in cleanup and never changes a verdict."""
@@ -1257,7 +1259,7 @@ def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, mak
     }
     closers = []
     ctx = types.SimpleNamespace(route=route, binary=binary, shell=shell, cfg=cfg, work=work, row=row,
-                                observed=row["observed"], framing=framing_mode, entry=entry, host=None,
+                                observed=row["observed"], framing=framing_mode, entry=entry, host=None, sample=sample,
                                 phase="setup",
                                 defer=lambda close, label="session", alive=None: closers.append((close, label, alive)))
     try:
@@ -1551,7 +1553,7 @@ def main():
                     totals.setdefault((case, label, "-", shell), Counter())["n/a"] += 1
                     print(json.dumps(row), file=output, flush=True)
                     continue
-                for entry, run in itertools.product(spec["entries"](route), range(1, runs + 1)):
+                for entry, sample, run in itertools.product(spec["entries"](route), spec["samples"], range(1, runs + 1)):
                     with tempfile.TemporaryDirectory(prefix="pc-", dir=target) as scratch:
                         work = Path(scratch)
                         # zj.Session creates its isolated sockets, config and HOME via tempfile.
@@ -1565,7 +1567,7 @@ def main():
                         # Zellij builds are chosen through zj.BINS; other routes are found on PATH.
                         chosen = binary and route != "zellij"
                         with build_on_path(route, builds[route][binary], work) if chosen else nullcontext():
-                            row = attempt(case, route, binary, shell, run, cfg, work, args.framing, entry)
+                            row = attempt(case, route, binary, shell, run, cfg, work, args.framing, entry, sample=sample)
                     totals.setdefault((case, row["route"], entry, shell), Counter())[row["status"]] += 1
                     if "verdicts" in row:
                         count_verdicts(verdict_totals, case, row["route"], row["verdicts"])
