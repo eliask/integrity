@@ -206,6 +206,93 @@ const fn cmp_bytes(mut a: &[u8], mut b: &[u8]) -> Ordering {
     }
 }
 
+#[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
+pub(crate) enum CommonPropsSource {
+    Paged {
+        top: &'static [u8],
+        mid: &'static [u16],
+        pages: &'static [u8],
+        leaf: &'static [u32],
+    },
+    #[cfg(test)]
+    Ranges {
+        scalar_classes: &'static [(u32, u32, u16)],
+        major_category: &'static [(u32, u32, MajorCategory)],
+        marks: &'static [(u32, u32, bool)],
+        joining_type: &'static [(u32, u32, JoiningType)],
+        grapheme_break: &'static [(u32, u32, u8)],
+        indic_conjunct_break: &'static [(u32, u32, u8)],
+        extended_pictographic: &'static [(u32, u32, u8)],
+        nfc_not_yes: &'static [(u32, u32, u8)],
+    },
+}
+
+#[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
+impl CommonPropsSource {
+    #[inline]
+    pub(crate) fn lookup(&self, scalar: char) -> u32 {
+        match self {
+            Self::Paged {
+                top,
+                mid,
+                pages,
+                leaf,
+            } => {
+                let Ok(cp) = usize::try_from(u32::from(scalar)) else {
+                    return 0;
+                };
+                let Some(&group) = top.get(cp >> 9) else {
+                    return 0;
+                };
+                let Some(&page) = mid.get((usize::from(group) << 5) | ((cp >> 4) & 0x1F)) else {
+                    return 0;
+                };
+                let Some(&row) = pages.get((usize::from(page) << 4) | (cp & 0x0F)) else {
+                    return 0;
+                };
+                leaf.get(usize::from(row)).copied().unwrap_or(0)
+            }
+            #[cfg(test)]
+            Self::Ranges {
+                scalar_classes,
+                major_category,
+                marks,
+                joining_type,
+                grapheme_break,
+                indic_conjunct_break,
+                extended_pictographic,
+                nfc_not_yes,
+            } => {
+                let classes = u32::from(range_value(scalar_classes, scalar));
+                let cat = match range_value(major_category, scalar) {
+                    MajorCategory::Other => 0u32,
+                    MajorCategory::Letter => 1,
+                    MajorCategory::Mark => 2,
+                    MajorCategory::Number => 3,
+                    MajorCategory::Punctuation => 4,
+                    MajorCategory::Symbol => 5,
+                    MajorCategory::Separator => 6,
+                };
+                let jt = match range_value(joining_type, scalar) {
+                    JoiningType::NonJoining => 0u32,
+                    JoiningType::JoinCausing => 1,
+                    JoiningType::Dual => 2,
+                    JoiningType::Left => 3,
+                    JoiningType::Right => 4,
+                    JoiningType::Transparent => 5,
+                };
+                let mark = u32::from(range_value(marks, scalar));
+                let gcb = range_value(grapheme_break, scalar);
+                let ep = u8::from(range_value(extended_pictographic, scalar) != 0);
+                let incb = range_value(indic_conjunct_break, scalar);
+                let gclass = u32::from(grapheme::class_from_triple(gcb, ep, incb));
+                let nfc = u32::from(range_value(nfc_not_yes, scalar) != 0);
+                classes | (cat << 13) | (jt << 16) | (mark << 19) | (gclass << 20) | (nfc << 25)
+            }
+        }
+    }
+}
+
 pub(crate) struct EditionBackend {
     pub id: &'static str,
     pub digest: &'static str,
@@ -213,18 +300,11 @@ pub(crate) struct EditionBackend {
     pub unicode_version: &'static str,
     pub emoji_version: &'static str,
     pub cldr_version: &'static str,
-    pub scalar_classes: &'static [(u32, u32, u16)],
-    pub major_category: &'static [(u32, u32, MajorCategory)],
-    pub marks: &'static [(u32, u32, bool)],
+    pub common_props: CommonPropsSource,
     pub script_names: &'static [(&'static str, Script)],
     pub letter_scripts: &'static [(u32, u32, Option<ScriptSet>)],
     pub mark_scripts: &'static [(u32, u32, Option<ScriptSet>)],
-    pub joining_type: &'static [(u32, u32, JoiningType)],
     pub flag_ids: &'static [&'static str],
-    pub grapheme_break: &'static [(u32, u32, u8)],
-    pub indic_conjunct_break: &'static [(u32, u32, u8)],
-    pub extended_pictographic: &'static [(u32, u32, u8)],
-    pub nfc_not_yes: &'static [(u32, u32, u8)],
     pub canonical_combining_class: &'static [(u32, u8)],
     pub canonical_decomposition: &'static [(u32, u32, u8)],
     pub canonical_decomposition_chars: &'static [u32],
@@ -236,11 +316,20 @@ pub(crate) struct EditionBackend {
     pub ivd_sequences: &'static [u32],
     pub has_emoji_data: bool,
     #[cfg(feature = "emoji")]
-    pub emoji_nodes: &'static [(usize, usize, u8, u8)],
+    pub emoji_records: &'static [(u16, u8, u8)],
     #[cfg(feature = "emoji")]
-    pub emoji_edges: &'static [(u32, usize)],
+    pub emoji_arcs: &'static [u32],
+    #[cfg(feature = "emoji")]
+    pub emoji_ranks: &'static [u16],
     #[cfg(feature = "emoji")]
     pub text_presentation: &'static [u32],
+}
+
+impl EditionBackend {
+    #[inline]
+    pub(crate) fn is_nfc_not_yes(&self, scalar: char) -> bool {
+        (self.common_props.lookup(scalar) & (1 << 25)) != 0
+    }
 }
 
 #[cfg(feature = "edition-u18")]
@@ -251,18 +340,16 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     unicode_version: "18.0.0",
     emoji_version: "18.0",
     cldr_version: "49",
-    scalar_classes: generated_properties::SCALAR_CLASSES,
-    major_category: generated_properties::MAJOR_CATEGORY,
-    marks: generated_properties::MARKS,
+    common_props: CommonPropsSource::Paged {
+        top: generated_properties::COMMON_PROPS_TOP,
+        mid: generated_properties::COMMON_PROPS_MID,
+        pages: generated_properties::COMMON_PROPS_PAGES,
+        leaf: generated_properties::COMMON_PROPS_LEAF,
+    },
     script_names: generated_properties::SCRIPT_NAMES,
     letter_scripts: generated_properties::LETTER_SCRIPTS,
     mark_scripts: generated_properties::MARK_SCRIPTS,
-    joining_type: generated_properties::JOINING_TYPE,
     flag_ids: generated_properties::FLAG_IDS,
-    grapheme_break: generated_properties::GRAPHEME_BREAK,
-    indic_conjunct_break: generated_properties::INDIC_CONJUNCT_BREAK,
-    extended_pictographic: generated_properties::EXTENDED_PICTOGRAPHIC,
-    nfc_not_yes: generated_properties::NFC_NOT_YES,
     canonical_combining_class: normalization::tables::CANONICAL_COMBINING_CLASS,
     canonical_decomposition: normalization::tables::CANONICAL_DECOMPOSITION,
     canonical_decomposition_chars: normalization::tables::CANONICAL_DECOMPOSITION_CHARS,
@@ -274,9 +361,11 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     ivd_sequences: generated_properties::IVD_SEQUENCES,
     has_emoji_data: cfg!(feature = "emoji"),
     #[cfg(feature = "emoji")]
-    emoji_nodes: generated_properties::EMOJI_NODES,
+    emoji_records: generated_properties::EMOJI_RECORDS,
     #[cfg(feature = "emoji")]
-    emoji_edges: generated_properties::EMOJI_EDGES,
+    emoji_arcs: generated_properties::EMOJI_ARCS,
+    #[cfg(feature = "emoji")]
+    emoji_ranks: generated_properties::EMOJI_RANKS,
     #[cfg(feature = "emoji")]
     text_presentation: generated_properties::TEXT_PRESENTATION,
 };
@@ -407,17 +496,26 @@ impl Edition {
 
     /// Return the available general category and binary property flags under this edition.
     pub fn scalar_classes(&self, scalar: char) -> ScalarClasses {
-        ScalarClasses(range_value(self.backend.scalar_classes, scalar))
+        let bits = self.backend.common_props.lookup(scalar) & 0x1FFF;
+        ScalarClasses(u16::try_from(bits).unwrap_or(0))
     }
 
     /// Major `General_Category` group of `scalar` under this edition.
     pub fn major_category(&self, scalar: char) -> MajorCategory {
-        range_value(self.backend.major_category, scalar)
+        match (self.backend.common_props.lookup(scalar) >> 13) & 0x7 {
+            1 => MajorCategory::Letter,
+            2 => MajorCategory::Mark,
+            3 => MajorCategory::Number,
+            4 => MajorCategory::Punctuation,
+            5 => MajorCategory::Symbol,
+            6 => MajorCategory::Separator,
+            _ => MajorCategory::Other,
+        }
     }
 
     /// Whether `scalar` is a combining mark (`Mn`, `Mc` or `Me`) under this edition.
     pub fn is_mark(&self, scalar: char) -> bool {
-        range_value(self.backend.marks, scalar)
+        (self.backend.common_props.lookup(scalar) & (1 << 19)) != 0
     }
 
     /// Whether `scalar` extends a preceding grapheme cluster (`Extend` or `SpacingMark` under UAX #29).
@@ -470,7 +568,14 @@ impl Edition {
 
     /// Joining type of `scalar` under this edition.
     pub fn joining_type(&self, scalar: char) -> JoiningType {
-        range_value(self.backend.joining_type, scalar)
+        match (self.backend.common_props.lookup(scalar) >> 16) & 0x7 {
+            1 => JoiningType::JoinCausing,
+            2 => JoiningType::Dual,
+            3 => JoiningType::Left,
+            4 => JoiningType::Right,
+            5 => JoiningType::Transparent,
+            _ => JoiningType::NonJoining,
+        }
     }
 
     /// Whether `id` is a valid CLDR Annex C flag tag payload under this edition.
@@ -883,23 +988,24 @@ mod tests {
     static TEST_IVD_SEQUENCES: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
 
     #[cfg(feature = "emoji")]
-    static TEST_EMOJI_NODES: &[(usize, usize, u8, u8)] = &[
+    static TEST_EMOJI_RECORDS: &[(u16, u8, u8)] = &[
         (
             0,
-            1,
             0,
             generated_properties::EMOJI_RGI | generated_properties::EMOJI_FULLY_QUALIFIED,
         ),
         (
             1,
-            2,
             generated_properties::EMOJI_RGI,
             generated_properties::EMOJI_FULLY_QUALIFIED,
         ),
-        (2, 2, generated_properties::EMOJI_FULLY_QUALIFIED, 0),
+        (2, generated_properties::EMOJI_FULLY_QUALIFIED, 0),
+        (2, 0, 0),
     ];
     #[cfg(feature = "emoji")]
-    static TEST_EMOJI_EDGES: &[(u32, usize)] = &[(0x78, 1), (0x79, 2)];
+    static TEST_EMOJI_ARCS: &[u32] = &[(0x78 << 11) | 1, (0x79 << 11) | 2];
+    #[cfg(feature = "emoji")]
+    static TEST_EMOJI_RANKS: &[u16] = &[1, 1];
     #[cfg(feature = "emoji")]
     static TEST_TEXT_PRESENTATION: &[u32] = &[0x7A];
 
@@ -910,18 +1016,20 @@ mod tests {
         unicode_version: "99.0.0",
         emoji_version: "99.0",
         cldr_version: "99",
-        scalar_classes: TEST_SCALAR_CLASSES,
-        major_category: TEST_MAJOR_CATEGORY,
-        marks: TEST_MARKS,
+        common_props: CommonPropsSource::Ranges {
+            scalar_classes: TEST_SCALAR_CLASSES,
+            major_category: TEST_MAJOR_CATEGORY,
+            marks: TEST_MARKS,
+            joining_type: TEST_JOINING_TYPE,
+            grapheme_break: TEST_GRAPHEME_BREAK,
+            indic_conjunct_break: TEST_INDIC_CONJUNCT_BREAK,
+            extended_pictographic: TEST_EXTENDED_PICTOGRAPHIC,
+            nfc_not_yes: TEST_NFC_NOT_YES,
+        },
         script_names: TEST_SCRIPT_NAMES,
         letter_scripts: TEST_LETTER_SCRIPTS,
         mark_scripts: TEST_MARK_SCRIPTS,
-        joining_type: TEST_JOINING_TYPE,
         flag_ids: TEST_FLAG_IDS,
-        grapheme_break: TEST_GRAPHEME_BREAK,
-        indic_conjunct_break: TEST_INDIC_CONJUNCT_BREAK,
-        extended_pictographic: TEST_EXTENDED_PICTOGRAPHIC,
-        nfc_not_yes: TEST_NFC_NOT_YES,
         canonical_combining_class: TEST_COMBINING_CLASS,
         canonical_decomposition: TEST_DECOMPOSITION,
         canonical_decomposition_chars: TEST_DECOMPOSITION_CHARS,
@@ -933,9 +1041,11 @@ mod tests {
         ivd_sequences: TEST_IVD_SEQUENCES,
         has_emoji_data: cfg!(feature = "emoji"),
         #[cfg(feature = "emoji")]
-        emoji_nodes: TEST_EMOJI_NODES,
+        emoji_records: TEST_EMOJI_RECORDS,
         #[cfg(feature = "emoji")]
-        emoji_edges: TEST_EMOJI_EDGES,
+        emoji_arcs: TEST_EMOJI_ARCS,
+        #[cfg(feature = "emoji")]
+        emoji_ranks: TEST_EMOJI_RANKS,
         #[cfg(feature = "emoji")]
         text_presentation: TEST_TEXT_PRESENTATION,
     };
@@ -1280,6 +1390,23 @@ mod tests {
         assert!(!TEST_EDITION.text_presentation_base('#'));
         assert!(Edition::U18_0_2026.text_presentation_base('#'));
         assert!(!Edition::U18_0_2026.text_presentation_base('z'));
+
+        // Two distinct prefixes that share a minimized DFA suffix state must remain distinct cursors.
+        let c1 = Edition::U18_0_2026
+            .emoji_cursor()
+            .step('\u{1F44D}')
+            .unwrap()
+            .step('\u{1F3FB}')
+            .unwrap();
+        let c2 = Edition::U18_0_2026
+            .emoji_cursor()
+            .step('\u{1F44E}')
+            .unwrap()
+            .step('\u{1F3FB}')
+            .unwrap();
+        assert_ne!(c1, c2);
+        assert_eq!(c1.facts(), c2.facts());
+        assert_eq!(c1.continuation_facts(), c2.continuation_facts());
     }
 
     #[cfg(feature = "edition-u18")]

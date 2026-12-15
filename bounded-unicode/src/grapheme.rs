@@ -1,69 +1,37 @@
 //! Default extended grapheme boundaries (UAX #29, Unicode 18).
-use crate::{Edition, EditionBackend, Meter, range_value};
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Break {
-    #[default]
-    Other,
-    Cr,
-    Lf,
-    Control,
-    L,
-    V,
-    Lv,
-    Lvt,
-    T,
-    Extend,
-    Zwj,
-    SpacingMark,
-    Prepend,
-    Ri,
-}
-
-impl Break {
-    fn of(table: &[(u32, u32, u8)], c: char) -> Self {
-        const VALUES: [Break; 14] = [
-            Break::Other,
-            Break::Cr,
-            Break::Lf,
-            Break::Control,
-            Break::L,
-            Break::V,
-            Break::Lv,
-            Break::Lvt,
-            Break::T,
-            Break::Extend,
-            Break::Zwj,
-            Break::SpacingMark,
-            Break::Prepend,
-            Break::Ri,
-        ];
-        VALUES
-            .get(usize::from(range_value(table, c)))
-            .copied()
-            .unwrap_or_default()
-    }
-
-    fn control(self) -> bool {
-        matches!(self, Self::Cr | Self::Lf | Self::Control)
-    }
-}
+use crate::{Edition, EditionBackend, Meter, generated_properties};
 
 pub(crate) fn is_extender_in(backend: &EditionBackend, c: char) -> bool {
-    matches!(
-        Break::of(backend.grapheme_break, c),
-        Break::Extend | Break::SpacingMark
-    )
+    let class = (backend.common_props.lookup(c) >> 20) & 0x1F;
+    ((generated_properties::GRAPHEME_EXTENDER_MASK >> class) & 1) != 0
+}
+
+#[cfg(test)]
+pub(crate) fn class_from_triple(gcb: u8, ep: u8, incb: u8) -> u8 {
+    let key = (gcb, ep, incb);
+    if let Some(pos) = generated_properties::GRAPHEME_INPUT_TRIPLES
+        .iter()
+        .position(|&triple| triple == key)
+    {
+        return u8::try_from(pos).unwrap_or(0);
+    }
+    // Synthetic test backends may use ZWJ (10) without InCB=Extend (2).
+    if gcb == 10
+        && ep == 0
+        && incb == 0
+        && let Some(pos) = generated_properties::GRAPHEME_INPUT_TRIPLES
+            .iter()
+            .position(|&triple| triple == (10, 0, 2))
+    {
+        return u8::try_from(pos).unwrap_or(0);
+    }
+    0
 }
 
 #[derive(Clone, Copy)]
 pub struct Boundaries {
     backend: &'static EditionBackend,
-    previous: Option<Break>,
-    odd_ri: bool,
-    pictographic_extend: bool,
-    zwj_after_pictographic: bool,
-    indic_linker: bool,
+    state: u8,
 }
 
 impl Boundaries {
@@ -71,40 +39,21 @@ impl Boundaries {
     pub const fn for_edition(edition: Edition) -> Self {
         Self {
             backend: edition.backend,
-            previous: None,
-            odd_ri: false,
-            pictographic_extend: false,
-            zwj_after_pictographic: false,
-            indic_linker: false,
+            state: 0,
         }
     }
 
     /// Whether a cluster starts immediately before this scalar.
     pub fn starts_cluster(&mut self, c: char) -> bool {
-        use Break::*;
-        let current = Break::of(self.backend.grapheme_break, c);
-        let pictographic = range_value(self.backend.extended_pictographic, c) != 0;
-        let indic = range_value(self.backend.indic_conjunct_break, c);
-        let start = match (self.previous, current) {
-            (None, _) => true,                                                      // GB1
-            (Some(Cr), Lf) => false,                                                // GB3
-            (Some(previous), _) if previous.control() || current.control() => true, // GB4–5
-            (Some(L), L | V | Lv | Lvt)
-            | (Some(Lv | V), V | T)
-            | (Some(Lvt | T), T)
-            | (_, Extend | Zwj | SpacingMark)
-            | (Some(Prepend), _) => false, // GB6–9b
-            _ if self.indic_linker && indic == 3 => false,                          // GB9c
-            _ if self.zwj_after_pictographic && pictographic => false,              // GB11
-            (Some(Ri), Ri) if self.odd_ri => false,                                 // GB12–13
-            _ => true,
-        };
-        self.odd_ri = current == Ri && !self.odd_ri;
-        self.zwj_after_pictographic = current == Zwj && self.pictographic_extend;
-        self.pictographic_extend = pictographic || (current == Extend && self.pictographic_extend);
-        self.indic_linker = indic == 1 || (indic == 2 && self.indic_linker);
-        self.previous = Some(current);
-        start
+        let class =
+            usize::try_from((self.backend.common_props.lookup(c) >> 20) & 0x1F).unwrap_or(0);
+        let idx = usize::from(self.state) * generated_properties::GRAPHEME_CLASSES + class;
+        let packed = generated_properties::GRAPHEME_DFA
+            .get(idx)
+            .copied()
+            .unwrap_or(0x80);
+        self.state = packed & 0x7F;
+        (packed & 0x80) != 0
     }
 }
 

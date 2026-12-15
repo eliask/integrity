@@ -37,7 +37,8 @@ impl SequenceFacts {
 #[derive(Clone, Copy)]
 pub struct EmojiCursor {
     backend: &'static EditionBackend,
-    node: usize,
+    state: u16,
+    prefix: u16,
 }
 
 impl fmt::Debug for EmojiCursor {
@@ -50,7 +51,7 @@ impl fmt::Debug for EmojiCursor {
 
 impl PartialEq for EmojiCursor {
     fn eq(&self, other: &Self) -> bool {
-        self.backend.id == other.backend.id && self.node == other.node
+        self.backend.id == other.backend.id && self.prefix == other.prefix
     }
 }
 
@@ -60,76 +61,92 @@ impl EmojiCursor {
     pub(crate) const fn new(edition: Edition) -> Self {
         Self {
             backend: edition.backend,
-            node: 0,
+            state: 0,
+            prefix: 0,
         }
     }
 
     /// Advance the trie on `scalar`, returning the next cursor state if an edge exists.
     pub fn step(&self, scalar: char) -> Option<Self> {
-        edge_in(self.backend, self.node, scalar).map(|node| Self {
+        step_in(self.backend, self.state, self.prefix, scalar).map(|(state, prefix)| Self {
             backend: self.backend,
-            node,
+            state,
+            prefix,
         })
     }
 
     /// Facts about the emoji sequence ending at this cursor position.
     pub fn facts(&self) -> SequenceFacts {
-        facts_in(self.backend, self.node)
+        facts_in(self.backend, self.state)
     }
 
     /// Union of facts for all sequences that extend this cursor position by at least one scalar.
     pub fn continuation_facts(&self) -> SequenceFacts {
-        continuation_facts_in(self.backend, self.node)
+        continuation_facts_in(self.backend, self.state)
     }
 }
 
-pub(crate) fn edge_in(backend: &EditionBackend, node: usize, scalar: char) -> Option<usize> {
+pub(crate) fn step_in(
+    backend: &EditionBackend,
+    state: u16,
+    prefix: u16,
+    scalar: char,
+) -> Option<(u16, u16)> {
     #[cfg(feature = "emoji")]
     {
-        let &(start, end, _, _) = backend.emoji_nodes.get(node)?;
-        let edges = backend.emoji_edges.get(start..end)?;
-        let i = edges
-            .binary_search_by_key(&u32::from(scalar), |&(cp, _)| cp)
-            .ok()?;
-        edges.get(i).map(|&(_, child)| child)
+        let idx = usize::from(state);
+        let &(start, _, _) = backend.emoji_records.get(idx)?;
+        let &(end, _, _) = backend.emoji_records.get(idx.checked_add(1)?)?;
+        let arcs = backend
+            .emoji_arcs
+            .get(usize::from(start)..usize::from(end))?;
+        let cp = u32::from(scalar);
+        let i = arcs.binary_search_by_key(&cp, |&arc| arc >> 11).ok()?;
+        let packed = *arcs.get(i)?;
+        let next_state = u16::try_from(packed & 0x7FF).ok()?;
+        let delta = *backend
+            .emoji_ranks
+            .get(usize::from(start).checked_add(i)?)?;
+        let next_prefix = prefix.checked_add(delta)?;
+        Some((next_state, next_prefix))
     }
     #[cfg(not(feature = "emoji"))]
     {
-        let _ = (backend, node, scalar);
+        let _ = (backend, state, prefix, scalar);
         None
     }
 }
 
-pub(crate) fn facts_in(backend: &EditionBackend, node: usize) -> SequenceFacts {
+pub(crate) fn facts_in(backend: &EditionBackend, state: u16) -> SequenceFacts {
     #[cfg(feature = "emoji")]
     {
         SequenceFacts(
             backend
-                .emoji_nodes
-                .get(node)
-                .map_or(0, |&(_, _, facts, _)| facts),
+                .emoji_records
+                .get(usize::from(state))
+                .map_or(0, |&(_, facts, _)| facts),
         )
     }
     #[cfg(not(feature = "emoji"))]
     {
-        let _ = (backend, node);
+        let _ = (backend, state);
         SequenceFacts::EMPTY
     }
 }
 
-pub(crate) fn continuation_facts_in(backend: &EditionBackend, node: usize) -> SequenceFacts {
+pub(crate) fn continuation_facts_in(backend: &EditionBackend, state: u16) -> SequenceFacts {
     #[cfg(feature = "emoji")]
     {
         SequenceFacts(
             backend
-                .emoji_nodes
-                .get(node)
-                .map_or(0, |&(_, _, _, facts)| facts),
+                .emoji_records
+                .get(usize::from(state))
+                .map_or(0, |&(_, _, facts)| facts),
         )
     }
     #[cfg(not(feature = "emoji"))]
     {
-        let _ = (backend, node);
+        let _ = (backend, state);
         SequenceFacts::EMPTY
     }
 }

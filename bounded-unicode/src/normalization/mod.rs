@@ -6,7 +6,7 @@
 use std::fmt;
 use std::mem::size_of;
 
-use crate::{Edition, EditionBackend, Meter, range_value};
+use crate::{Edition, EditionBackend, Meter};
 
 #[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
 pub(crate) mod tables;
@@ -415,7 +415,7 @@ where
         return Ok(());
     };
     while let Some((offset, c)) = next_char_index(meter, &mut chars)? {
-        if tables::combining_class_in(backend, c) == 0 && range_value(backend.nfc_not_yes, c) == 0 {
+        if tables::combining_class_in(backend, c) == 0 && !backend.is_nfc_not_yes(c) {
             visit_segment(
                 backend,
                 text.get(start..offset)
@@ -456,7 +456,7 @@ fn visit_segment<M: Meter + ?Sized>(
 where
     M::Error: From<NormalizationError>,
 {
-    if first.len_utf8() == segment.len() && range_value(backend.nfc_not_yes, first) == 0 {
+    if first.len_utf8() == segment.len() && !backend.is_nfc_not_yes(first) {
         return Ok(());
     }
     // Keep normalization state as scalars until the caller can check the UTF-8 cap.

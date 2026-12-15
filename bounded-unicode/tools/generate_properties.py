@@ -117,9 +117,7 @@ def scalar_tables(data, out, unicode_data):
     masks = scalar_masks(data, unicode_data)
     for name, mask in CLASSES.items():
         out.write(f"pub const CLASS_{name.upper()}: u16 = {mask};\n")
-    table(out, "SCALAR_CLASSES", "(u32, u32, u16)", (
-        f"(0x{start:X}, 0x{end:X}, {mask})" for start, end, mask in contiguous(masks)
-    ))
+    return masks
 
 
 def scripts(data):
@@ -148,6 +146,17 @@ def script_words(mask):
     return ", ".join(f"0x{(mask >> shift) & ((1 << 64) - 1):X}" for shift in (0, 64, 128))
 
 
+def chunked_table(out, name, type_, values, per_line, cfg=None):
+    out.write("\n")
+    if cfg:
+        out.write(f"#[cfg({cfg})]\n")
+    out.write(f"#[rustfmt::skip]\npub(super) static {name}: &[{type_}] = &[\n")
+    values = list(values)
+    for idx in range(0, len(values), per_line):
+        out.write(f"    {', '.join(values[idx:idx + per_line])},\n")
+    out.write("];\n")
+
+
 def category_and_script_tables(data, out, unicode_data):
     aliases, primary, extensions = scripts(data)
     indices = concrete_script_indices(aliases)
@@ -157,18 +166,18 @@ def category_and_script_tables(data, out, unicode_data):
     mark_scripts = [None] * LIMIT
     marks = bytearray(LIMIT)
     major_groups = {
-        "L": "Letter",
-        "M": "Mark",
-        "N": "Number",
-        "P": "Punctuation",
-        "S": "Symbol",
-        "Z": "Separator",
+        "L": 1,  # Letter
+        "M": 2,  # Mark
+        "N": 3,  # Number
+        "P": 4,  # Punctuation
+        "S": 5,  # Symbol
+        "Z": 6,  # Separator
     }
-    major_categories = [None] * LIMIT
+    major_categories = bytearray(LIMIT)
     for start, end, _, category, _ in unicode_data:
-        group = major_groups.get(category[0])
-        if group is not None:
-            major_categories[start:end + 1] = [group] * (end + 1 - start)
+        group = major_groups.get(category[0], 0)
+        if group:
+            major_categories[start:end + 1] = bytes([group]) * (end + 1 - start)
         if category.startswith("M"):
             marks[start:end + 1] = b"\1" * (end + 1 - start)
             for cp in range(start, end + 1):
@@ -187,13 +196,6 @@ def category_and_script_tables(data, out, unicode_data):
     table(out, "SCRIPT_NAMES", "(&str, Script)", (
         f'("{script}", Script::from_bit({index}))' for script, index in indices.items()
     ))
-    table(out, "MAJOR_CATEGORY", "(u32, u32, MajorCategory)", (
-        f"(0x{start:X}, 0x{end:X}, MajorCategory::{group})"
-        for start, end, group in contiguous(major_categories)
-    ))
-    table(out, "MARKS", "(u32, u32, bool)", (
-        f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(marks)
-    ))
     table(out, "LETTER_SCRIPTS", "(u32, u32, Option<ScriptSet>)", (
         f"(0x{start:X}, 0x{end:X}, Some(ScriptSet::from_raw([{script_words(mask)}])))"
         for start, end, (mask,) in contiguous(letters)
@@ -202,27 +204,193 @@ def category_and_script_tables(data, out, unicode_data):
         f"(0x{start:X}, 0x{end:X}, Some(ScriptSet::from_raw([{script_words(mask)}])))"
         for start, end, (mask,) in contiguous(mark_scripts)
     ))
+    return major_categories, marks
 
 
-def joining_table(data, out):
-    joining = {"C": "JoinCausing", "D": "Dual", "L": "Left", "R": "Right", "T": "Transparent"}
-    table(out, "JOINING_TYPE", "(u32, u32, JoiningType)", (
-        f"(0x{start:X}, 0x{end:X}, JoiningType::{joining[value]})"
-        for start, end, value in sorted(
-            (*span(field), value) for field, value in rows(data, "DerivedJoiningType.txt")
-        )
-    ))
+def joining_values(data):
+    joining = {"C": 1, "D": 2, "L": 3, "R": 4, "T": 5}
+    result = bytearray(LIMIT)
+    for field, value in rows(data, "DerivedJoiningType.txt"):
+        start, end = span(field)
+        result[start:end + 1] = bytes([joining[value]]) * (end + 1 - start)
+    return result
 
 
-def property_table(out, name, rows, values=None):
+def property_values(entries, values=None):
     if values:
         values_by_name = {value: i for i, value in enumerate(values, 1)}
     else:
-        values_by_name = {row[2]: 1 for row in rows}
-    table(out, name, "(u32, u32, u8)", (
-        f"(0x{start:X}, 0x{end:X}, {values_by_name[value]})"
-        for start, end, value in sorted(rows)
+        values_by_name = {row[2]: 1 for row in entries}
+    result = bytearray(LIMIT)
+    for start, end, value in entries:
+        result[start:end + 1] = bytes([values_by_name[value]]) * (end + 1 - start)
+    return result
+
+
+def grapheme_dfa_and_classes(data, out, gb, ep, incb):
+    triples = sorted(set(zip(gb, ep, incb)))
+    assert len(triples) <= 32, len(triples)
+    triple_to_class = {triple: i for i, triple in enumerate(triples)}
+    gclass = bytearray(triple_to_class[t] for t in zip(gb, ep, incb))
+
+    extender_mask = 0
+    for i, (cur, _, _) in enumerate(triples):
+        if cur in (9, 11):  # Extend | SpacingMark
+            extender_mask |= 1 << i
+    for cp in range(LIMIT):
+        assert ((extender_mask >> gclass[cp]) & 1) == (1 if gb[cp] in (9, 11) else 0)
+
+    other, cr, lf, control, l, v, lv, lvt, t, extend, zwj, spacing, prepend, ri = range(14)
+    controls = {cr, lf, control}
+    initial = (None, False, False, False, False)
+
+    def transition(st, facts):
+        prev, odd, pic_extend, after_zwj, link = st
+        cur, pic, indic = facts
+        if prev is None:
+            new = True
+        elif prev == cr and cur == lf:
+            new = False
+        elif prev in controls or cur in controls:
+            new = True
+        elif (
+            prev == l and cur in (l, v, lv, lvt)
+            or prev in (lv, v) and cur in (v, t)
+            or prev in (lvt, t) and cur == t
+        ):
+            new = False
+        elif cur in (extend, zwj, spacing) or prev == prepend:
+            new = False
+        elif link and indic == 3 or after_zwj and pic or prev == cur == ri and odd:
+            new = False
+        else:
+            new = True
+        return new, (
+            cur,
+            cur == ri and not odd,
+            bool(pic or cur == extend and pic_extend),
+            cur == zwj and pic_extend,
+            indic == 1 or indic == 2 and link,
+        )
+
+    reachable = [initial]
+    for st in reachable:
+        for facts in triples:
+            nxt = transition(st, facts)[1]
+            if nxt not in reachable:
+                reachable.append(nxt)
+    group = dict.fromkeys(reachable, 0)
+    while True:
+        labels, refined = {}, {}
+        for st in reachable:
+            row = tuple((new, group[dst]) for new, dst in (transition(st, f) for f in triples))
+            refined[st] = labels.setdefault(row, len(labels))
+        if group == refined:
+            break
+        group = refined
+    assert group[initial] == 0
+    assert len(labels) <= 128
+    dfa = bytes((new << 7) | target for row in labels for new, target in row)
+    for st in reachable:
+        for i, facts in enumerate(triples):
+            new, dst = transition(st, facts)
+            assert dfa[group[st] * len(triples) + i] == ((new << 7) | group[dst])
+
+    cases = 0
+    for line in (data / "GraphemeBreakTest.txt").read_text(encoding="utf-8").splitlines():
+        tokens = line.partition("#")[0].split()
+        if not tokens:
+            continue
+        state = 0
+        assert tokens[-1] == "÷"
+        for marker, hex_cp in zip(tokens[:-1:2], tokens[1::2], strict=True):
+            cp = int(hex_cp, 16)
+            packed = dfa[state * len(triples) + gclass[cp]]
+            assert ("÷" if packed & 0x80 else "×") == marker, line
+            state = packed & 0x7F
+        cases += 1
+    assert cases == 853
+
+    out.write(f"\npub(super) const GRAPHEME_CLASSES: usize = {len(triples)};\n")
+    out.write(f"pub(super) const GRAPHEME_EXTENDER_MASK: u32 = 0x{extender_mask:X};\n")
+    chunked_table(
+        out,
+        "GRAPHEME_DFA",
+        "u8",
+        (f"0x{byte:02X}" for byte in dfa),
+        len(triples),
+    )
+    table(
+        out,
+        "GRAPHEME_INPUT_TRIPLES",
+        "(u8, u8, u8)",
+        (f"({cur}, {pic}, {indic})" for cur, pic, indic in triples),
+        cfg="test",
+    )
+    return gclass
+
+
+def common_props_tables(out, masks, major_cat, joining, marks, gclass, nfc_not_yes):
+    assert max(masks) < (1 << 13)
+    assert max(major_cat) < (1 << 3)
+    assert max(joining) < (1 << 3)
+    assert max(marks) <= 1
+    assert max(gclass) < (1 << 5)
+    assert max(nfc_not_yes) <= 1
+
+    basic = array("I", (
+        masks[cp]
+        | (major_cat[cp] << 13)
+        | (joining[cp] << 16)
+        | (marks[cp] << 19)
+        | (gclass[cp] << 20)
+        | (nfc_not_yes[cp] << 25)
+        for cp in range(LIMIT)
     ))
+    leaf_map = {}
+    row_ids = array("B", (leaf_map.setdefault(v, len(leaf_map)) for v in basic))
+    leaf_values = list(leaf_map)
+    assert len(leaf_values) <= 256
+
+    page_size = 16
+    group_size = 32
+    page_map = {}
+    leaf_pages = bytearray()
+    page_ids = array("H")
+    for i in range(0, LIMIT, page_size):
+        block = bytes(row_ids[i:i + page_size])
+        page_id = page_map.get(block)
+        if page_id is None:
+            page_id = len(page_map)
+            page_map[block] = page_id
+            leaf_pages.extend(block)
+        page_ids.append(page_id)
+    assert len(page_map) <= 65536
+
+    group_map = {}
+    mid_groups = array("H")
+    top = bytearray()
+    for i in range(0, len(page_ids), group_size):
+        slice_ids = page_ids[i:i + group_size]
+        block = slice_ids.tobytes()
+        group_id = group_map.get(block)
+        if group_id is None:
+            group_id = len(group_map)
+            group_map[block] = group_id
+            mid_groups.extend(slice_ids)
+        top.append(group_id)
+    assert len(group_map) <= 256
+
+    for cp in range(LIMIT):
+        g = top[cp >> 9]
+        p = mid_groups[(g << 5) | ((cp >> 4) & 31)]
+        r = leaf_pages[(p << 4) | (cp & 15)]
+        assert leaf_values[r] == basic[cp]
+
+    chunked_table(out, "COMMON_PROPS_TOP", "u8", (f"{v}" for v in top), 16)
+    chunked_table(out, "COMMON_PROPS_MID", "u16", (f"{v}" for v in mid_groups), 12)
+    chunked_table(out, "COMMON_PROPS_PAGES", "u8", (f"{v}" for v in leaf_pages), 16)
+    chunked_table(out, "COMMON_PROPS_LEAF", "u32", (f"0x{v:08X}" for v in leaf_values), 8)
 
 
 def annex_c(data):
@@ -322,24 +490,103 @@ def emoji_tables(data, out):
                 continuations.append(0)
             node = nodes[node][ch]
         terminal[node] = mask
-    edges = []
-    transitions = []
+    raw_edges = []
+    raw_nodes = []
     for i, children in enumerate(nodes):
-        start = len(edges)
-        edges.extend(sorted(children.items()))
-        transitions.append(f"({start}, {len(edges)}, {terminal[i]}, {continuations[i]})")
-    table(
+        start = len(raw_edges)
+        raw_edges.extend((ord(ch), child) for ch, child in sorted(children.items()))
+        raw_nodes.append((start, len(raw_edges), terminal[i], continuations[i]))
+
+    classes = {}
+    keys = []
+    state = [None] * len(raw_nodes)
+    deltas = []
+    for i in reversed(range(len(raw_nodes))):
+        lo, hi, node_facts, continuation = raw_nodes[i]
+        out_edges = raw_edges[lo:hi]
+        assert 0 <= lo <= hi <= len(raw_edges)
+        assert all(0 <= cp < LIMIT and i < child < len(raw_nodes) for cp, child in out_edges)
+        assert all(a[0] < b[0] for a, b in zip(out_edges, out_edges[1:]))
+        assert 0 <= node_facts < 256 and 0 <= continuation < 256
+        key = node_facts, continuation, tuple((cp, state[child]) for cp, child in out_edges)
+        relative = tuple(child - i for _, child in out_edges)
+        if key not in classes:
+            classes[key] = len(keys)
+            keys.append(key)
+            deltas.append(relative)
+        state[i] = classes[key]
+        assert relative == deltas[state[i]]
+
+    num_states = len(keys)
+    assert num_states <= 2048
+    assert len(raw_nodes) <= 0x10000
+    assert state[0] == num_states - 1
+    remap = [num_states - 1 - s for s in range(num_states)]
+    state = [remap[s] for s in state]
+    assert state[0] == 0
+
+    records = []
+    arcs = []
+    ranks = []
+    for (node_facts, continuation, out_edges), relative in zip(
+        reversed(keys), reversed(deltas), strict=True
+    ):
+        records.append((len(arcs), node_facts, continuation))
+        for (cp, old_target), delta in zip(out_edges, relative, strict=True):
+            target = remap[old_target]
+            assert 0 <= cp < LIMIT and 0 <= target < num_states and 0 <= delta <= 0xFFFF
+            arcs.append((cp << 11) | target)
+            ranks.append(delta)
+    assert len(arcs) <= 0xFFFF
+    records.append((len(arcs), 0, 0))
+
+    visited = set()
+    valid_flags = []
+    flag_bit = facts["VALID_FLAG_TAG"]
+
+    def verify(i, j, prefix):
+        assert i == len(visited) and i not in visited and j == state[i]
+        visited.add(i)
+        lo, hi, node_facts, continuation = raw_nodes[i]
+        offset, f, c = records[j]
+        end = records[j + 1][0]
+        assert (f, c, end - offset) == (node_facts, continuation, hi - lo)
+        if f & flag_bit:
+            assert prefix[0] == 0x1F3F4 and prefix[-1] == 0xE007F
+            valid_flags.append("".join(chr(cp - 0xE0000) for cp in prefix[1:-1]))
+        for k in range(offset, end):
+            packed = arcs[k]
+            delta = ranks[k]
+            cp, target = packed >> 11, packed & 2047
+            assert (cp, i + delta) == raw_edges[lo + k - offset]
+            verify(i + delta, target, prefix + (cp,))
+
+    verify(0, 0, ())
+    assert len(visited) == len(raw_nodes)
+    assert sorted(valid_flags) == flags
+
+    chunked_table(
         out,
-        "EMOJI_NODES",
-        "(usize, usize, u8, u8)",
-        transitions,
+        "EMOJI_RECORDS",
+        "(u16, u8, u8)",
+        (f"({offset}, {f}, {c})" for offset, f, c in records),
+        4,
         cfg='feature = "emoji"',
     )
-    table(
+    chunked_table(
         out,
-        "EMOJI_EDGES",
-        "(u32, usize)",
-        (f"(0x{ord(ch):X}, {node})" for ch, node in edges),
+        "EMOJI_ARCS",
+        "u32",
+        (f"0x{arc:08X}" for arc in arcs),
+        8,
+        cfg='feature = "emoji"',
+    )
+    chunked_table(
+        out,
+        "EMOJI_RANKS",
+        "u16",
+        (f"{delta}" for delta in ranks),
+        16,
         cfg='feature = "emoji"',
     )
     table(
@@ -444,32 +691,39 @@ def edition_manifest(data):
 
 def generate(data, out):
     out.write("// Generated by bounded-unicode/tools/generate_properties.py.\n\n")
-    out.write("use crate::{JoiningType, MajorCategory, Script, ScriptSet};\n\n")
+    out.write("use crate::{Script, ScriptSet};\n\n")
     edition_id, edition_digest, edition_manifest_json = edition_manifest(data)
     out.write(f"pub const EDITION_ID: &str = {rust_string_literal(edition_id)};\n")
     out.write(f"pub const EDITION_DIGEST: &str = {rust_string_literal(edition_digest)};\n")
     out.write("#[rustfmt::skip]\n")
     out.write(f"pub const EDITION_MANIFEST_JSON: &str = {rust_string_literal(edition_manifest_json)};\n\n")
     unicode_data = list(unicode_ranges(data))
-    scalar_tables(data, out, unicode_data)
-    joining_table(data, out)
-    category_and_script_tables(data, out, unicode_data)
-    property_table(out, "GRAPHEME_BREAK", [
+    masks = scalar_tables(data, out, unicode_data)
+    joining = joining_values(data)
+    major_categories, marks = category_and_script_tables(data, out, unicode_data)
+    grapheme_break = property_values([
         (*span(field), prop) for field, prop, *_ in rows(data, "GraphemeBreakProperty.txt")
     ], ("CR", "LF", "Control", "L", "V", "LV", "LVT", "T", "Extend", "ZWJ",
         "SpacingMark", "Prepend", "Regional_Indicator"))
-    property_table(out, "INDIC_CONJUNCT_BREAK", [
+    indic_conjunct_break = property_values([
         (*span(field), value)
         for field, prop, *values in rows(data, "DerivedCoreProperties.txt")
         if prop == "InCB" for value in values
     ], ("Linker", "Extend", "Consonant"))
-    for name, filename, prop in (
-        ("EXTENDED_PICTOGRAPHIC", "emoji-data.txt", "Extended_Pictographic"),
-        ("NFC_NOT_YES", "DerivedNormalizationProps.txt", "NFC_QC"),
-    ):
-        property_table(out, name, [
-            (*span(field), key) for field, key, *_ in rows(data, filename) if key == prop
-        ])
+    extended_pictographic = property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "emoji-data.txt")
+        if key == "Extended_Pictographic"
+    ])
+    nfc_not_yes = property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "DerivedNormalizationProps.txt")
+        if key == "NFC_QC"
+    ])
+    gclass = grapheme_dfa_and_classes(
+        data, out, grapheme_break, extended_pictographic, indic_conjunct_break
+    )
+    common_props_tables(out, masks, major_categories, joining, marks, gclass, nfc_not_yes)
     variation_tables(data, out)
     emoji_tables(data, out)
 
