@@ -1,0 +1,19 @@
+[package]
+name = "text-policy-wasm-demo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "Protocol 0.1 WASM and native debugger engine bridge for text-policy and bounded-unicode."
+repository = "https://github.com/eliask/integrity"
+license = "MIT AND Unicode-3.0"
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bounded-unicode = { path = "../bounded-unicode", version = "0.1.0", default-features = false, features = ["edition-u18", "anatomy", "scalar-names", "emoji"] }
+text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"] }
