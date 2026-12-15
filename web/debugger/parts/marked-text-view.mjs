@@ -615,12 +615,15 @@ export function createMarkedTextView(container, callbacks = {}) {
   }
 
   function syncPinActiveState() {
-    const pins = markerOverlay.querySelectorAll("button.itd-text-marker");
-    for (const pin of pins) {
-      const markerId = pin.getAttribute("data-marker-id");
+    const nodes = [
+      ...markerOverlay.querySelectorAll("button.itd-text-marker"),
+      ...bandLayer.querySelectorAll(".itd-span-highlight-box"),
+    ];
+    for (const node of nodes) {
+      const markerId = node.getAttribute("data-marker-id");
       const isActive =
         markerId === latestVm?.selectedMarker?.id || markerId === hoveredMarkerId;
-      pin.classList.toggle("is-active", isActive);
+      node.classList.toggle("is-active", isActive);
     }
   }
 
@@ -725,9 +728,13 @@ export function createMarkedTextView(container, callbacks = {}) {
       const isSelected = vm.selectedMarker?.id === marker.id;
       const isHovered = hoveredMarkerId === marker.id;
       const isActive = isSelected || isHovered;
+      const hasBox = Boolean(spanBox);
 
       if (spanBox) {
-        const hl = el("span", { className: `itd-span-highlight-box is-${marker.kind}` });
+        const hl = el("span", {
+          className: `itd-span-highlight-box is-${marker.kind}${isActive ? " is-active" : ""}`,
+          "data-marker-id": marker.id,
+        });
         hl.style.left = `${Math.round(spanBox.left - (backdropRect.left - stageRect.left))}px`;
         hl.style.top = `${Math.round(spanBox.top - (backdropRect.top - stageRect.top))}px`;
         hl.style.width = `${Math.max(4, Math.round(spanBox.width))}px`;
@@ -745,13 +752,13 @@ export function createMarkedTextView(container, callbacks = {}) {
         "button",
         {
           type: "button",
-          className: `itd-text-marker is-${marker.kind}${isActive ? " is-active" : ""}`,
+          className: `itd-text-marker is-${marker.kind}${hasBox ? " is-boxed" : ""}${isActive ? " is-active" : ""}`,
           "aria-label": `${marker.label} (${marker.codePointHex})`,
           "aria-expanded": String(isSelected),
           "data-marker-id": marker.id,
           onClick: () => callbacks.onSelectMarker?.(marker.id),
         },
-        el("span", { className: "itd-text-marker-line" }),
+        hasBox ? null : el("span", { className: "itd-text-marker-line" }),
         el("span", { className: "itd-text-marker-pip" }),
       );
       pin.style.left = `${Math.round(displayX - 8)}px`;

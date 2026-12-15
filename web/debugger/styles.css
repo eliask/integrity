@@ -605,6 +605,10 @@ body.itd-page {
   outline: 1px solid var(--itd-struct-border);
 }
 
+.itd-marked-text .itd-span-highlight-box.is-active {
+  outline-width: 2px;
+}
+
 .itd-marked-text button.itd-text-marker {
   position: absolute;
   z-index: 2;
@@ -662,9 +666,18 @@ body.itd-page {
   box-shadow: none;
 }
 
+.itd-marked-text button.itd-text-marker.is-boxed {
+  justify-content: flex-end;
+}
+
 .itd-marked-text button.itd-text-marker:hover,
 .itd-marked-text button.itd-text-marker.is-active {
   background: rgba(148, 163, 184, 0.16);
+}
+
+.itd-marked-text button.itd-text-marker.is-boxed:hover,
+.itd-marked-text button.itd-text-marker.is-boxed.is-active {
+  background: transparent;
 }
 
 .itd-marked-text button.itd-text-marker.is-active .itd-text-marker-pip {

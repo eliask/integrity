@@ -362,6 +362,9 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
         decText: document.querySelector('[data-part="decision"]').textContent,
         scopeText: document.querySelector('[data-role="scope-bar"]')?.textContent ?? '',
         markedBtns: Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent),
+        stemCount: document.querySelectorAll('.itd-text-marker-line').length,
+        boxCount: document.querySelectorAll('.itd-span-highlight-box').length,
+        pipCount: document.querySelectorAll('.itd-text-marker-pip').length,
         hasWindowButtons: Boolean(
           document.querySelector('[data-role="window-prev"], [data-role="window-next"]'),
         ),
@@ -375,6 +378,9 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     assert.equal(malInfo.taLen, 0);
     assert.equal(malInfo.hasWindowButtons, false);
     assert.equal(malInfo.hasClearBtn, false);
+    assert.equal(malInfo.stemCount, 0, "Malformed badges must not render vertical stem strikethroughs");
+    assert.equal(malInfo.boxCount, 2);
+    assert.equal(malInfo.pipCount, 2);
     assert.match(malInfo.decText, /Invalid UTF-8 byte sequence at byte offset 1\./);
     assert.equal(
       malInfo.scopeText.trim(),
@@ -438,8 +444,14 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
         scope,
         decText,
         altText,
+        stemCount: document.querySelectorAll('.itd-text-marker-line').length,
+        boxCount: document.querySelectorAll('.itd-span-highlight-box').length,
+        pipCount: document.querySelectorAll('.itd-text-marker-pip').length,
       };
     })()`);
+    assert.equal(floodCheck.stemCount, 0, "Folded badge must not render a vertical stem strikethrough");
+    assert.equal(floodCheck.boxCount, 1);
+    assert.equal(floodCheck.pipCount, 1);
     assert.equal(floodCheck.taHidden, true);
     assert.equal(floodCheck.taLen, 0, "Pathological text must never enter textarea");
     assert.ok(floodCheck.stageNodes <= 120, `Expected <= 120 DOM nodes, got ${floodCheck.stageNodes}`);
@@ -547,7 +559,11 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     const prose50Check = await cdp.evaluate(`({
       decText: document.querySelector('[data-part="decision"]').textContent,
       storedText: document.querySelector('[data-role="stored-text"]')?.textContent ?? '',
+      stemCount: document.querySelectorAll('.itd-text-marker-line').length,
+      boxCount: document.querySelectorAll('.itd-span-highlight-box').length,
     })`);
+    assert.ok(prose50Check.stemCount >= 1, "Zero-width ZWSP marker must keep its vertical stem");
+    assert.equal(prose50Check.boxCount, 0);
     assert.doesNotMatch(prose50Check.decText, /Documentat/, "Repair summary must not bleed onto next line");
     assert.match(prose50Check.storedText, /^Line 1: Opening line with a zero-widthspace for inspection\./);
     assert.match(prose50Check.storedText, /862 unchanged lines/);
@@ -743,11 +759,17 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       diffText: document.querySelector('[data-role="policy-diff-text"]').textContent,
       btnTexts: Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent),
       pinCount: document.querySelectorAll('button.itd-text-marker').length,
+      stemCount: document.querySelectorAll('.itd-text-marker-line').length,
+      boxCount: document.querySelectorAll('.itd-span-highlight-box').length,
+      pipCount: document.querySelectorAll('.itd-text-marker-pip').length,
       docHref: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.getAttribute('href') ?? '',
       docText: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.textContent ?? '',
     })`);
     assert.equal(emojiCheck.btnTexts.length, 3);
     assert.equal(emojiCheck.pinCount, 3);
+    assert.equal(emojiCheck.stemCount, 0, "Emoji boxes must not render vertical stem strikethroughs");
+    assert.equal(emojiCheck.boxCount, 3);
+    assert.equal(emojiCheck.pipCount, 3);
     assert.match(emojiCheck.decText, /😀 Grinning face is an emoji, and this field's Emoji rule refuses emoji\./);
     assert.doesNotMatch(emojiCheck.decText, /Rejected by Emoji\./);
     assert.equal(emojiCheck.diffText, "Multiline prose, plus Emoji: refuse");
@@ -781,10 +803,16 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       markedText: document.querySelector('[data-role="marked-list"]').textContent,
       btnTexts: Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent),
       pinCount: document.querySelectorAll('button.itd-text-marker').length,
+      stemCount: document.querySelectorAll('.itd-text-marker-line').length,
+      boxCount: document.querySelectorAll('.itd-span-highlight-box').length,
+      pipCount: document.querySelectorAll('.itd-text-marker-pip').length,
       revealText: document.querySelector('[data-role="active-line-reveal"]').textContent,
     })`);
     assert.equal(latinEmojiCheck.btnTexts.length, 3);
     assert.equal(latinEmojiCheck.pinCount, 3);
+    assert.equal(latinEmojiCheck.stemCount, 0, "Latin-pack emoji boxes must not render vertical stem strikethroughs");
+    assert.equal(latinEmojiCheck.boxCount, 3);
+    assert.equal(latinEmojiCheck.pipCount, 3);
     assert.match(latinEmojiCheck.markedText, /3 marked:/);
     assert.doesNotMatch(latinEmojiCheck.markedText, /Zero-width joiner|Regional indicator|\bWoman\b/);
     assert.ok(latinEmojiCheck.btnTexts.some((t) => /Grinning face/.test(t)));
