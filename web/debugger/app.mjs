@@ -57,6 +57,16 @@ export function mountDebuggerPage(rootEl, options = {}) {
     onSelectExample: (id) => {
       void session.selectExample(id);
     },
+    onSelectCustom: () => {
+      const ta = markedText.getTextInput();
+      if (ta) {
+        ta.value = "";
+      }
+      void session.setTypedText("");
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => markedText.getTextInput()?.focus());
+      }
+    },
     onInputText: (text) => {
       void session.setTypedText(text);
     },

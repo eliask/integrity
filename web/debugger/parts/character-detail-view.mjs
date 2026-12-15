@@ -101,18 +101,25 @@ export function createCharacterDetailView(container, callbacks = {}) {
       );
 
       const cells = sel.neighbors.map((n) => {
-        const metaLines = [
-          el("div", { className: "itd-neighbor-cp", textContent: n.codePointHex }),
-        ];
+        const metaLines = [];
         if (n.isInvalidUnit) {
+          const offsetLabel =
+            n.unitKind === "utf16-unit"
+              ? `at unit ${n.nativeStart.toLocaleString("en-US")}`
+              : `at byte ${n.nativeStart.toLocaleString("en-US")}`;
           metaLines.push(
             el("div", {
+              className: "itd-neighbor-cp",
+              textContent: n.unitKind === "utf16-unit" ? "Unpaired surrogate" : "Invalid byte",
+            }),
+            el("div", {
               className: "itd-neighbor-bytes",
-              textContent: n.unitKind === "utf16-unit" ? `Unit ${n.utf8Hex}` : `Byte ${n.utf8Hex}`,
+              textContent: offsetLabel,
             }),
           );
         } else {
           metaLines.push(
+            el("div", { className: "itd-neighbor-cp", textContent: n.codePointHex }),
             el("div", { className: "itd-neighbor-bytes", textContent: `UTF-8 ${n.utf8Hex}` }),
           );
           if (n.showUtf16 && n.utf16Hex) {

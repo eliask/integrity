@@ -13,8 +13,15 @@ const utf8Encoder = new TextEncoder();
 export const DISPLAY_WINDOW_MAX_UNITS = 16384;
 export const FOLD_CLUSTER_MIN_MARKS = 32;
 export const FOLD_JAMO_MIN_RUN = 64;
-export const MAX_UNBROKEN_RUN_TEXTAREA = 2048;
 export const MAX_DISPLAY_SEGMENTS = 1024;
+export const MAX_SPECIAL_SCALARS = 1024;
+const TRACKED_SPECIAL_SCALARS = new Set([
+  0x0000, 0x0003, 0x0009, 0x000d, 0x001b,
+  0x00a0, 0x00ad, 0x200b, 0x200c, 0x200d,
+  0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
+  0x2060, 0x2066, 0x2067, 0x2068, 0x2069,
+  0xfeff,
+]);
 
 const COMBINING_MARK_CP_RE = /^\p{M}$/u;
 
@@ -34,8 +41,140 @@ function isHangulJamoCodePoint(cp) {
   );
 }
 
-function isHorizontalOrBreakSpace(cp) {
-  return cp === 0x20 || cp === 0x09 || cp === 0x0a || cp === 0x0d || cp < 0x20;
+function probeStreamAndWindow(nLen, targetStart, maxUnits, stepAt) {
+  let totalLineCount = 1;
+  let characterCount = 0;
+  let hasMalformation = false;
+  let hasFoldedClusters = false;
+  const specialScalars = [];
+  let specialScalarsTruncated = false;
+  let markRun = 0;
+  let jamoRun = 0;
+
+  let curLineStart = 0;
+  let bestWinStart = 0;
+  let winStartLocked = targetStart <= 0;
+  let baseLineOffset = 0;
+
+  let prevLineEndBeforeCap = 0;
+  let firstLineEndAfterCap = null;
+  let rawEndFallback = Math.min(nLen, maxUnits);
+
+  let pos = 0;
+  while (pos < nLen) {
+    if (!winStartLocked && pos >= targetStart) {
+      bestWinStart = curLineStart;
+      winStartLocked = true;
+      rawEndFallback = Math.min(nLen, bestWinStart + maxUnits);
+    }
+
+    const step = stepAt(pos, nLen);
+    if (!step) break;
+    characterCount += 1;
+
+    if (step.valid && TRACKED_SPECIAL_SCALARS.has(step.cp)) {
+      if (specialScalars.length < MAX_SPECIAL_SCALARS) {
+        specialScalars.push(Object.freeze({ scalar: step.cp, start: pos, end: step.nextPos }));
+      } else {
+        specialScalarsTruncated = true;
+      }
+    }
+
+    if (!step.valid) {
+      hasMalformation = true;
+      markRun = 0;
+      jamoRun = 0;
+    } else if (step.isCr || step.cp === 0x0a) {
+      totalLineCount += 1;
+      if (!winStartLocked) {
+        baseLineOffset += 1;
+        curLineStart = step.nextPos;
+      } else {
+        if (step.nextPos <= bestWinStart + maxUnits) {
+          prevLineEndBeforeCap = step.nextPos;
+        } else if (firstLineEndAfterCap === null && step.nextPos <= bestWinStart + maxUnits + 256) {
+          firstLineEndAfterCap = step.nextPos;
+        }
+      }
+      markRun = 0;
+      jamoRun = 0;
+    } else {
+      if (isCombiningMarkCodePoint(step.cp)) {
+        markRun += 1;
+        if (markRun >= FOLD_CLUSTER_MIN_MARKS) hasFoldedClusters = true;
+      } else {
+        markRun = 0;
+      }
+      if (isHangulJamoCodePoint(step.cp)) {
+        jamoRun += 1;
+        if (jamoRun >= FOLD_JAMO_MIN_RUN) hasFoldedClusters = true;
+      } else {
+        jamoRun = 0;
+      }
+    }
+
+    if (pos < rawEndFallback && step.nextPos >= rawEndFallback) {
+      rawEndFallback = step.nextPos;
+    }
+    pos = step.nextPos;
+  }
+
+  if (!winStartLocked) {
+    bestWinStart = curLineStart;
+    rawEndFallback = nLen;
+  }
+
+  const needsReadOnlyStage = hasMalformation || hasFoldedClusters;
+  if (!needsReadOnlyStage || nLen <= maxUnits) {
+    return {
+      totalLineCount,
+      characterCount,
+      hasMalformation,
+      hasFoldedClusters,
+      needsReadOnlyStage,
+      winStart: 0,
+      winEnd: nLen,
+      baseLineOffset: 0,
+      specialScalars: Object.freeze(specialScalars),
+      specialScalarsTruncated,
+    };
+  }
+
+  let winEnd;
+  if (bestWinStart + maxUnits >= nLen) {
+    winEnd = nLen;
+  } else if (firstLineEndAfterCap !== null) {
+    winEnd = firstLineEndAfterCap;
+  } else if (prevLineEndBeforeCap > bestWinStart) {
+    winEnd = prevLineEndBeforeCap;
+  } else {
+    winEnd = Math.min(nLen, Math.max(bestWinStart + maxUnits, rawEndFallback));
+  }
+
+  // Recompute baseLineOffset accurately for bestWinStart in case bestWinStart stepped back to curLineStart
+  let exactBaseLineOffset = 0;
+  let scanP = 0;
+  while (scanP < bestWinStart) {
+    const st = stepAt(scanP, bestWinStart);
+    if (!st) break;
+    if (st.valid && (st.isCr || st.cp === 0x0a)) {
+      exactBaseLineOffset += 1;
+    }
+    scanP = st.nextPos;
+  }
+
+  return {
+    totalLineCount,
+    characterCount,
+    hasMalformation,
+    hasFoldedClusters,
+    needsReadOnlyStage,
+    winStart: bestWinStart,
+    winEnd,
+    baseLineOffset: exactBaseLineOffset,
+    specialScalars: Object.freeze(specialScalars),
+    specialScalarsTruncated,
+  };
 }
 
 export function detectEncodingFromBytes(bytes) {
@@ -182,6 +321,13 @@ function runBoundedWindowScan({
   windowEnd,
   scanEndLimit,
   baseLineOffset,
+  totalLineCount,
+  characterCount,
+  needsReadOnlyStage,
+  hasMalformation: initialHasMalformation = false,
+  hasFoldedClusters: initialHasFoldedClusters = false,
+  specialScalars,
+  specialScalarsTruncated,
   stepAt,
 }) {
   const nativeToDisplay = new Int32Array(nativeLength + 1);
@@ -191,11 +337,9 @@ function runBoundedWindowScan({
 
   const displayParts = [];
   let displayLen = 0;
-  let hasMalformation = false;
+  let hasMalformation = Boolean(initialHasMalformation);
   let hasCrLineEndings = false;
-  let hasFoldedClusters = false;
-  let hasLongUnbrokenRun = false;
-  let currentUnbrokenRun = 0;
+  let hasFoldedClusters = Boolean(initialHasFoldedClusters);
   let hitSegmentCap = false;
 
   let curLineNativeStart = windowStart;
@@ -223,7 +367,10 @@ function runBoundedWindowScan({
 
   let pos = windowStart;
   while (pos < windowEnd) {
-    if (displaySegments.length + (curText.length > 0 ? 1 : 0) >= MAX_DISPLAY_SEGMENTS - 1) {
+    if (
+      needsReadOnlyStage &&
+      displaySegments.length + (curText.length > 0 ? 1 : 0) >= MAX_DISPLAY_SEGMENTS - 1
+    ) {
       flushText(pos);
       const tailText = "… remaining text in window omitted to keep display responsive";
       const dispStart = displayLen;
@@ -247,7 +394,6 @@ function runBoundedWindowScan({
 
     if (!step.valid) {
       hasMalformation = true;
-      currentUnbrokenRun = 0;
       flushText(pos);
       const dispStart = displayLen;
       const badgeText = `[${step.token}]`;
@@ -274,7 +420,6 @@ function runBoundedWindowScan({
 
     if (step.isCr || step.cp === 0x0a) {
       if (step.isCr) hasCrLineEndings = true;
-      currentUnbrokenRun = 0;
       const dispStart = displayLen;
       for (let k = pos; k < step.nextPos; k += 1) {
         nativeToDisplay[k] = dispStart;
@@ -320,16 +465,14 @@ function runBoundedWindowScan({
       }
       if (markCount >= FOLD_CLUSTER_MIN_MARKS) {
         hasFoldedClusters = true;
-        currentUnbrokenRun += markCount;
-        if (currentUnbrokenRun > MAX_UNBROKEN_RUN_TEXTAREA) {
-          hasLongUnbrokenRun = true;
-        }
         let baseChar = null;
         let foldStart = pos;
         if (
           lastScalar &&
           lastScalar.nativeEnd === pos &&
-          !isHorizontalOrBreakSpace(lastScalar.cp) &&
+          lastScalar.cp !== 0x20 &&
+          lastScalar.cp !== 0x09 &&
+          lastScalar.cp >= 0x20 &&
           !isCombiningMarkCodePoint(lastScalar.cp) &&
           !isHangulJamoCodePoint(lastScalar.cp)
         ) {
@@ -360,7 +503,10 @@ function runBoundedWindowScan({
           baseChar,
           markCount,
           uniformCodePoint: uniformCp,
-          token: uniformCp !== null ? formatCpHexUpper(uniformCp) : "Marks",
+          token:
+            uniformCp !== null
+              ? `${countFormatted} × ${formatCpHexUpper(uniformCp)}`
+              : `${countFormatted} marks`,
           summaryLabel,
           nativeStart: foldStart,
           nativeEnd: scanPos,
@@ -391,10 +537,6 @@ function runBoundedWindowScan({
       }
       if (jamoCount >= FOLD_JAMO_MIN_RUN) {
         hasFoldedClusters = true;
-        currentUnbrokenRun += jamoCount;
-        if (currentUnbrokenRun > MAX_UNBROKEN_RUN_TEXTAREA) {
-          hasLongUnbrokenRun = true;
-        }
         flushText(pos);
         const countFormatted = jamoCount.toLocaleString("en-US");
         const summaryLabel =
@@ -414,7 +556,7 @@ function runBoundedWindowScan({
           baseChar: null,
           markCount: jamoCount,
           uniformCodePoint: uniformCp,
-          token: "Jamo",
+          token: `${countFormatted} jamo`,
           summaryLabel,
           nativeStart: pos,
           nativeEnd: scanPos,
@@ -432,15 +574,6 @@ function runBoundedWindowScan({
     }
 
     const ch = String.fromCodePoint(step.cp);
-    if (isHorizontalOrBreakSpace(step.cp)) {
-      currentUnbrokenRun = 0;
-    } else {
-      currentUnbrokenRun += 1;
-      if (currentUnbrokenRun > MAX_UNBROKEN_RUN_TEXTAREA) {
-        hasLongUnbrokenRun = true;
-      }
-    }
-
     const dispStart = displayLen;
     for (let k = pos; k < step.nextPos; k += 1) {
       nativeToDisplay[k] = dispStart;
@@ -496,32 +629,19 @@ function runBoundedWindowScan({
     hasMalformation,
     hasCrLineEndings,
     hasFoldedClusters,
-    hasLongUnbrokenRun,
     windowStart,
     windowEnd: actualWindowEnd,
+    totalLineCount,
+    characterCount,
+    specialScalars,
+    specialScalarsTruncated,
   });
 }
 
 function scanUtf8Bytes(bytes, options = {}) {
   const nLen = bytes.byteLength;
   const maxUnits = Math.max(256, options.windowMaxUnits ?? DISPLAY_WINDOW_MAX_UNITS);
-  const winStart = alignUtf8Offset(bytes, options.windowStart ?? 0);
-  const rawEnd = Math.min(nLen, winStart + maxUnits);
-  const winEnd = rawEnd >= nLen ? nLen : alignUtf8Offset(bytes, rawEnd);
-
-  let baseLineOffset = 0;
-  for (let p = 0; p < winStart; ) {
-    const st = nextUtf8Step(bytes, p);
-    if (st.valid && st.cp === 0x0d) {
-      baseLineOffset += 1;
-      p += p + 1 < winStart && bytes[p + 1] === 0x0a ? 2 : 1;
-    } else if (st.valid && st.cp === 0x0a) {
-      baseLineOffset += 1;
-      p += 1;
-    } else {
-      p += st.byteLen;
-    }
-  }
+  const rawTarget = alignUtf8Offset(bytes, options.windowStart ?? 0);
 
   const stepAt = (pos, limit) => {
     if (pos >= limit) return null;
@@ -565,16 +685,25 @@ function scanUtf8Bytes(bytes, options = {}) {
     };
   };
 
+  const probe = probeStreamAndWindow(nLen, rawTarget, maxUnits, stepAt);
+
   return runBoundedWindowScan({
     kind: "bytes",
     encoding: "utf-8",
     unitKind: "byte",
     nativeLength: nLen,
     nativeBuffer: bytes,
-    windowStart: winStart,
-    windowEnd: winEnd,
+    windowStart: probe.winStart,
+    windowEnd: probe.winEnd,
     scanEndLimit: nLen,
-    baseLineOffset,
+    baseLineOffset: probe.baseLineOffset,
+    totalLineCount: probe.totalLineCount,
+    characterCount: probe.characterCount,
+    needsReadOnlyStage: probe.needsReadOnlyStage,
+    hasMalformation: probe.hasMalformation,
+    hasFoldedClusters: probe.hasFoldedClusters,
+    specialScalars: probe.specialScalars,
+    specialScalarsTruncated: probe.specialScalarsTruncated,
     stepAt,
   });
 }
@@ -591,21 +720,7 @@ function scanUtf16Sequence({
   const nLen = isBytes ? byteBuffer.byteLength : units.length;
   const unitCount = units.length;
   const maxUnits = Math.max(256, options.windowMaxUnits ?? DISPLAY_WINDOW_MAX_UNITS);
-  const winStart = alignUtf16Offset(units, stride, nLen, options.windowStart ?? 0);
-  const rawEnd = Math.min(nLen, winStart + maxUnits);
-  const winEnd = rawEnd >= nLen ? nLen : alignUtf16Offset(units, stride, nLen, rawEnd);
-
-  let baseLineOffset = 0;
-  const startUnit = Math.floor(winStart / stride);
-  for (let ui = 0; ui < startUnit; ui += 1) {
-    const u = units[ui];
-    if (u === 0x000d) {
-      baseLineOffset += 1;
-      if (ui + 1 < startUnit && units[ui + 1] === 0x000a) ui += 1;
-    } else if (u === 0x000a) {
-      baseLineOffset += 1;
-    }
-  }
+  const rawTarget = alignUtf16Offset(units, stride, nLen, options.windowStart ?? 0);
 
   const stepAt = (pos, limit) => {
     if (pos >= limit) return null;
@@ -690,6 +805,8 @@ function scanUtf16Sequence({
     };
   };
 
+  const probe = probeStreamAndWindow(nLen, rawTarget, maxUnits, stepAt);
+
   return runBoundedWindowScan({
     kind: isBytes ? "bytes" : "utf16-units",
     encoding,
@@ -697,10 +814,17 @@ function scanUtf16Sequence({
     nativeLength: nLen,
     nativeBuffer: isBytes ? byteBuffer : units,
     littleEndian,
-    windowStart: winStart,
-    windowEnd: winEnd,
+    windowStart: probe.winStart,
+    windowEnd: probe.winEnd,
     scanEndLimit: nLen,
-    baseLineOffset,
+    baseLineOffset: probe.baseLineOffset,
+    totalLineCount: probe.totalLineCount,
+    characterCount: probe.characterCount,
+    needsReadOnlyStage: probe.needsReadOnlyStage,
+    hasMalformation: probe.hasMalformation,
+    hasFoldedClusters: probe.hasFoldedClusters,
+    specialScalars: probe.specialScalars,
+    specialScalarsTruncated: probe.specialScalarsTruncated,
     stepAt,
   });
 }
@@ -720,9 +844,12 @@ function buildResultObject({
   hasMalformation,
   hasCrLineEndings,
   hasFoldedClusters = false,
-  hasLongUnbrokenRun = false,
   windowStart = 0,
   windowEnd = nativeLength,
+  totalLineCount = lineInfos.length,
+  characterCount = 0,
+  specialScalars = Object.freeze([]),
+  specialScalarsTruncated = false,
 }) {
   const dispLen = displayText.length;
   const displayToNative = new Int32Array(dispLen + 1);
@@ -832,21 +959,28 @@ function buildResultObject({
   };
 
   const isWindowed = windowStart > 0 || windowEnd < nativeLength;
+  const firstLineNumber = lineInfos[0]?.lineNumber ?? 1;
+  const lastLineNumber = lineInfos[lineInfos.length - 1]?.lineNumber ?? firstLineNumber;
   return Object.freeze({
     kind,
     encoding,
     unitKind,
     nativeLength,
+    characterCount,
+    totalLineCount,
+    firstLineNumber,
+    lastLineNumber,
     windowStart,
     windowEnd,
     isWindowed,
     displayText,
-    isTextareaLossless: !hasMalformation && !hasFoldedClusters && !isWindowed && !hasLongUnbrokenRun,
+    isTextareaLossless: !hasMalformation && !hasFoldedClusters,
     hasMalformation,
     hasFoldedClusters,
-    hasLongUnbrokenRun,
     hasCrLineEndings,
     foldedClusters: Object.freeze(foldedClusters),
+    specialScalars,
+    specialScalarsTruncated,
     displaySegments: Object.freeze(displaySegments.map((seg) => Object.freeze(seg))),
     lines: Object.freeze(lineInfos),
     nativeToDisplayOffset(nativeOffset) {
@@ -895,9 +1029,12 @@ export function buildSourceMap(specimen, options = {}) {
       hasMalformation: false,
       hasCrLineEndings: false,
       hasFoldedClusters: false,
-      hasLongUnbrokenRun: false,
       windowStart: 0,
       windowEnd: 0,
+      totalLineCount: 1,
+      characterCount: 0,
+      specialScalars: Object.freeze([]),
+      specialScalarsTruncated: false,
     });
   }
 

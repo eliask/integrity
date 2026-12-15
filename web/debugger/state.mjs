@@ -422,36 +422,61 @@ function buildMarkerDetails({
   if (cappedOverlapping.length > 0) {
     scalarInfos = cappedOverlapping.map((it) => describeScalarForDisplay(it, sourceMap));
   } else {
-    const sampleEnd = Math.min(nativeEnd, nativeStart + 64);
-    const hexEnd = Math.min(nativeEnd, nativeStart + 16);
-    const rawSlice = sourceMap.decodeNativeSlice(nativeStart, sampleEnd);
-    const firstCp = rawSlice.codePointAt(0);
-    const special = typeof firstCp === "number" ? SPECIAL_SCALARS[firstCp] ?? null : null;
-    const unitInfo = sourceMap.formatNativeSliceUnits(nativeStart, hexEnd, firstCp);
-    scalarInfos = [
-      {
-        isInvalidUnit: false,
-        unitKind: unitInfo.unitKind,
-        codePoint: firstCp,
-        codePointHex: typeof firstCp === "number" ? formatCodePointHex(firstCp) : "",
-        utf8Hex: unitInfo.utf8Hex,
-        utf16Hex:
-          typeof firstCp === "number" &&
-          (firstCp > 0xffff || sourceMap.encoding?.startsWith("utf-16"))
-            ? unitInfo.utf16Hex
-            : null,
-        showUtf16:
-          typeof firstCp === "number" &&
-          (firstCp > 0xffff || sourceMap.encoding?.startsWith("utf-16")),
-        nativeStart,
-        nativeEnd,
-        isInvisible: Boolean(special),
-        glyphOrToken: special?.token ?? rawSlice,
-        plainName: special?.shortName ?? "Marked character",
-        gloss: special?.gloss ?? null,
-        unicodeName: null,
-      },
-    ];
+    const badSeg = sourceMap.displaySegments?.find(
+      (seg) => seg.kind === "bad-unit" && seg.nativeStart < nativeEnd && seg.nativeEnd > nativeStart,
+    );
+    if (badSeg) {
+      const unitKind = badSeg.unitKind === "utf16-unit" ? "utf16-unit" : "byte";
+      scalarInfos = [
+        {
+          isInvalidUnit: true,
+          unitKind,
+          codePoint: null,
+          codePointHex: unitKind === "utf16-unit" ? `UTF-16 ${badSeg.rawHex}` : `Byte ${badSeg.rawHex}`,
+          utf8Hex: badSeg.rawHex,
+          utf16Hex: unitKind === "utf16-unit" ? badSeg.rawHex : null,
+          showUtf16: unitKind === "utf16-unit",
+          nativeStart: badSeg.nativeStart,
+          nativeEnd: badSeg.nativeEnd,
+          isInvisible: false,
+          glyphOrToken: badSeg.token,
+          plainName: formatMalformedLabel(unitKind, sourceMap.encoding),
+          gloss: null,
+          unicodeName: null,
+        },
+      ];
+    } else {
+      const sampleEnd = Math.min(nativeEnd, nativeStart + 64);
+      const hexEnd = Math.min(nativeEnd, nativeStart + 16);
+      const rawSlice = sourceMap.decodeNativeSlice(nativeStart, sampleEnd);
+      const firstCp = rawSlice.codePointAt(0);
+      const special = typeof firstCp === "number" ? SPECIAL_SCALARS[firstCp] ?? null : null;
+      const unitInfo = sourceMap.formatNativeSliceUnits(nativeStart, hexEnd, firstCp);
+      scalarInfos = [
+        {
+          isInvalidUnit: false,
+          unitKind: unitInfo.unitKind,
+          codePoint: firstCp,
+          codePointHex: typeof firstCp === "number" ? formatCodePointHex(firstCp) : "",
+          utf8Hex: unitInfo.utf8Hex,
+          utf16Hex:
+            typeof firstCp === "number" &&
+            (firstCp > 0xffff || sourceMap.encoding?.startsWith("utf-16"))
+              ? unitInfo.utf16Hex
+              : null,
+          showUtf16:
+            typeof firstCp === "number" &&
+            (firstCp > 0xffff || sourceMap.encoding?.startsWith("utf-16")),
+          nativeStart,
+          nativeEnd,
+          isInvisible: Boolean(special),
+          glyphOrToken: special?.token ?? rawSlice,
+          plainName: special?.shortName ?? "Marked character",
+          gloss: special?.gloss ?? null,
+          unicodeName: null,
+        },
+      ];
+    }
   }
 
   const prevItem = firstIdx > 0 ? anatomyItems[firstIdx - 1] : null;
@@ -488,8 +513,10 @@ function deriveReportCompleteness(state) {
   const vm = state.evaluationVm;
   const report = vm?.frame?.metadata?.report ?? null;
   const obsIncomplete = Boolean(
-    report &&
-      (report.observations_state?.kind !== "complete" || (report.omitted_observations ?? 0) > 0),
+    (report &&
+      (report.observations_state?.kind === "incomplete" ||
+        (report.omitted_observations ?? 0) > 0)) ||
+      state.sourceMap?.specialScalarsTruncated,
   );
   const findingsIncomplete = Boolean(
     report &&
@@ -497,25 +524,18 @@ function deriveReportCompleteness(state) {
   );
   const refusalClass = vm?.verdictKind === "refuse" ? (vm.refusalSummary?.class ?? null) : null;
   const isInvalidEncoding = refusalClass === "invalid-encoding";
-  const anatomyItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
-  const anatomyHasUnexamined = anatomyItems.some((it) => it.token?.kind === "unexamined");
   const isIncompleteEval =
     state.phase === "error" ||
     (state.phase === "ready" &&
       (!vm || (vm.verdictKind !== "pass" && vm.verdictKind !== "refuse")));
-  const anatomyTruncated = Boolean(
-    !isInvalidEncoding &&
-      (anatomyHasUnexamined ||
-        (state.anatomyFrame?.anatomy?.status === "partial" && !state.sourceMap?.hasMalformation)),
-  );
+  const anatomyTruncated = false;
   const isCompletePass =
     state.phase === "ready" &&
     vm?.verdictKind === "pass" &&
     !obsIncomplete &&
-    !findingsIncomplete &&
-    !anatomyTruncated;
+    !findingsIncomplete;
   const hasTruncatedScan =
-    isIncompleteEval || isInvalidEncoding || obsIncomplete || findingsIncomplete || anatomyTruncated;
+    isIncompleteEval || isInvalidEncoding || obsIncomplete || findingsIncomplete;
 
   return {
     vm,
@@ -533,7 +553,7 @@ function deriveReportCompleteness(state) {
 function buildMarkers({ state, repairs, sourceMap }) {
   const anatomyItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
   const clusters = extractGraphemeClusters(state.anatomyFrame);
-  const { vm, findingsIncomplete } = deriveReportCompleteness(state);
+  const { vm, findingsIncomplete, isInvalidEncoding } = deriveReportCompleteness(state);
   const spanMap = new Map();
   const keyFor = (s, e) => `${s}:${e}`;
 
@@ -541,7 +561,19 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const ref = vm?.verdictKind === "refuse" ? vm.refusalSummary : null;
   const refTargetKind =
     ref?.class === "invalid-encoding" ? "invalid-encoding" : (ref?.target?.kind ?? null);
-  const refSpan = ref?.attribution?.source ?? null;
+  let refSpan = ref?.attribution?.source ?? null;
+  if (
+    !refSpan &&
+    ref?.attribution?.kind === "disjoint" &&
+    Array.isArray(ref.attribution.sources) &&
+    ref.attribution.sources.length >= 2
+  ) {
+    const sorted = [...ref.attribution.sources].sort((a, b) => a.start - b.start);
+    refSpan =
+      sorted[0].end < sorted[1].start
+        ? { start: sorted[0].end, end: sorted[1].start }
+        : { start: sorted[0].start, end: sorted[0].end };
+  }
   const decidingRuleId = refTargetKind === "rule" ? ref.target.id : null;
 
   if (refSpan) {
@@ -653,7 +685,16 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const findClusterForOffset = (offset) =>
     clusters.find((c) => offset >= c.start && offset < c.end) ?? null;
 
-  const observations = vm?.frame?.metadata?.report?.observations ?? [];
+  const reportObservations = vm?.frame?.metadata?.report?.observations ?? [];
+  const observations =
+    reportObservations.length > 0
+      ? reportObservations
+      : vm && (vm.verdictKind === "pass" || vm.verdictKind === "refuse") && !isInvalidEncoding
+        ? (sourceMap.specialScalars ?? []).map((s) => ({
+            scalar: s.scalar,
+            attribution: { source: { start: s.start, end: s.end } },
+          }))
+        : [];
   for (const obs of observations) {
     const cp = obs.scalar;
     if (typeof cp !== "number" || !SPECIAL_SCALARS[cp]) continue;
@@ -731,6 +772,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     );
     if (overlap) {
       overlap.isFoldedCluster = true;
+      overlap.foldedCluster = fold;
       overlap.foldedSummary = fold.summaryLabel;
       overlap.customLabel = fold.summaryLabel;
       overlap.customToken = fold.token;
@@ -748,6 +790,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       repairRuleId: null,
       finalSurvival: null,
       isFoldedCluster: true,
+      foldedCluster: fold,
       foldedSummary: fold.summaryLabel,
       customLabel: fold.summaryLabel,
       customToken: fold.token,
@@ -937,10 +980,10 @@ function buildMarkers({ state, repairs, sourceMap }) {
     } else if (seed.isLaterBadUnit) {
       if (firstBadSeed && firstBadSeg) {
         const unitName = sourceMap.kind === "utf16-units" ? "UTF-16 unit" : "byte";
-        policyEffectSentence = `Also invalid. The policy stopped checking at the first invalid sequence (${firstBadSeg.token} at ${unitName} ${firstBadSeed.nativeStart}); this one was found by the display scan.`;
+        policyEffectSentence = `Also invalid. The check stops at the first invalid sequence (${firstBadSeg.token}, ${unitName} ${firstBadSeed.nativeStart}); the page still marks later ones.`;
       } else {
         policyEffectSentence =
-          "Also invalid. The policy stopped checking at the first invalid sequence earlier in this text; this one was found by the display scan.";
+          "Also invalid. The check stops at the first invalid sequence earlier in this text; the page still marks later ones.";
       }
     } else if (graphemeSummary) {
       policyEffectSentence = graphemeSummary;
@@ -998,6 +1041,16 @@ function buildMarkers({ state, repairs, sourceMap }) {
         seed.nativeStart >= (sourceMap.windowStart ?? 0) &&
         seed.nativeEnd <= (sourceMap.windowEnd ?? sourceMap.nativeLength),
       isFoldedCluster: Boolean(seed.isFoldedCluster),
+      foldedCluster: seed.foldedCluster ?? null,
+      foldedMarkName:
+        seed.isFoldedCluster
+          ? (details.constituents.find(
+              (c) =>
+                typeof c.codePoint === "number" &&
+                c.codePoint >= 0x0300 &&
+                c.unicodeName,
+            )?.unicodeName ?? null)
+          : null,
       foldedSummary: seed.foldedSummary ?? null,
       displayStart: sourceMap.nativeToDisplayOffset(seed.nativeStart),
       displayEnd: sourceMap.nativeToDisplayOffset(seed.nativeEnd),
@@ -1026,14 +1079,22 @@ function buildMarkers({ state, repairs, sourceMap }) {
       neighbors: finalNeighbors,
       contextSentence: finalContextSentence,
       policyEffectSentence,
-      beforeContext: sourceMap.decodeNativeSlice(
-        Math.max(sourceMap.windowStart ?? 0, seed.nativeStart - 128),
-        seed.nativeStart,
-      ),
-      afterContext: sourceMap.decodeNativeSlice(
-        seed.nativeEnd,
-        Math.min(sourceMap.windowEnd ?? sourceMap.nativeLength, seed.nativeEnd + 128),
-      ),
+      beforeContext: (() => {
+        const raw = sourceMap.decodeNativeSlice(
+          Math.max(sourceMap.windowStart ?? 0, seed.nativeStart - 48),
+          seed.nativeStart,
+        );
+        const chars = [...raw];
+        return chars.length > 32 ? `…${chars.slice(-32).join("")}` : raw;
+      })(),
+      afterContext: (() => {
+        const raw = sourceMap.decodeNativeSlice(
+          seed.nativeEnd,
+          Math.min(sourceMap.windowEnd ?? sourceMap.nativeLength, seed.nativeEnd + 48),
+        );
+        const chars = [...raw];
+        return chars.length > 32 ? `${chars.slice(0, 32).join("")}…` : raw;
+      })(),
     });
   });
 
@@ -1081,6 +1142,12 @@ function formatAlternativeSentence(probe, catalogueRules = null) {
       if (probe.repairCount === 0) {
         return "Switching Allowed characters to Any writing system would accept this text unchanged.";
       }
+      const repairNames = (probe.repairRuleIds ?? []).map(
+        (rid) => presentRule(rid, catalogueRules).name,
+      );
+      if (repairNames.length > 0) {
+        return `Switching Allowed characters to Any writing system would accept this text after ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"} by ${formatListPlain(repairNames)}.`;
+      }
       return `Switching Allowed characters to Any writing system would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
     }
     return null;
@@ -1100,6 +1167,12 @@ function formatAlternativeSentence(probe, catalogueRules = null) {
   if (probe.verdictKind === "pass") {
     if (probe.repairCount === 0) {
       return `Turning off ${decidingTitle} would accept this text unchanged.`;
+    }
+    const repairNames = (probe.repairRuleIds ?? []).map(
+      (rid) => presentRule(rid, catalogueRules).name,
+    );
+    if (repairNames.length > 0) {
+      return `Turning off ${decidingTitle} would accept this text after ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"} by ${formatListPlain(repairNames)}.`;
     }
     return `Turning off ${decidingTitle} would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
   }
@@ -1187,7 +1260,7 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       kind: "incomplete",
       heading: "Could not finish",
       summary:
-        "The inspection stopped before reaching a final answer because this input required more checking than this browser run allows.",
+        "The inspection stopped before reaching a final answer because this input required more checking than the page's checking limit allows.",
       orderNote: null,
       refusalLocation: null,
       overlapSentence: null,
@@ -1226,6 +1299,9 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     const selectedPackNames = (state.repertoire?.packs ?? []).map(
       (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
     );
+    const matchTitles = refMarker?.matchingRuleTitles ?? [];
+    const prevNeighbor = refMarker?.neighbors?.find((n) => n.role === "before") ?? null;
+    const nextNeighbor = refMarker?.neighbors?.find((n) => n.role === "after") ?? null;
 
     const refExplain = presentRefusalExplanation({
       ruleId,
@@ -1244,17 +1320,20 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       markerLabel: refMarker?.label ?? null,
       markerToken: refMarker?.token ?? null,
       selectedPackNames,
+      cause: vm.refusalSummary?.cause ?? null,
+      foldedCluster: refMarker?.foldedCluster ?? null,
+      foldedMarkName: refMarker?.foldedMarkName ?? null,
+      prevNeighbor,
+      nextNeighbor,
+      matchingRuleCount: matchTitles.length,
     });
 
-    const matchTitles = refMarker?.matchingRuleTitles ?? [];
     let overlapSentence = null;
     if (refTargetKind !== "invalid-encoding") {
       if (matchTitles.length === 2) {
         overlapSentence = `Two rules reject this character: ${matchTitles[0]} and ${matchTitles[1]}.`;
       } else if (matchTitles.length > 2) {
         overlapSentence = `${matchTitles.length} rules reject this character: ${formatListPlain(matchTitles)}.`;
-      } else if (matchTitles.length === 1 && !refExplain.namesDecidingRule) {
-        overlapSentence = `Rejected by ${matchTitles[0]}.`;
       }
     }
 
@@ -1298,9 +1377,9 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
   }
 
   const repairCount = repairs.length;
-  const acceptedText = state.acceptedText ?? sourceMap.displayText;
+  const acceptedText = state.acceptedText ?? sourceMap.decodeNativeSlice(0, sourceMap.nativeLength);
   const rawNativeDisplay = sourceMap.decodeNativeSlice(0, sourceMap.nativeLength);
-  const changed = acceptedText !== rawNativeDisplay || acceptedText !== sourceMap.displayText;
+  const changed = repairCount > 0 || acceptedText !== rawNativeDisplay;
 
   let summary;
   if (repairCount === 0 && !changed) {
@@ -1502,8 +1581,11 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   }
 
   const observedRelevantRules = new Set();
-  if (vm?.verdictKind === "refuse") {
-    for (const obs of vm?.frame?.metadata?.report?.observations ?? []) {
+  if (vm?.verdictKind === "refuse" && !isInvalidEncoding) {
+    const reportObs = vm?.frame?.metadata?.report?.observations ?? [];
+    const obsSource =
+      reportObs.length > 0 ? reportObs : (sourceMap?.specialScalars ?? []);
+    for (const obs of obsSource) {
       const ruleId =
         typeof obs.scalar === "number" ? REPAIR_RULE_BY_SCALAR[obs.scalar] : null;
       if (!ruleId) continue;
@@ -1679,70 +1761,80 @@ function buildSourceBadge(state, sourceMap) {
     return "Pasted text";
   }
   if (src.kind === "typed") {
-    return sourceMap.hasCrLineEndings ? "Custom text · CR/CRLF preserved" : "Custom text";
+    return sourceMap.hasCrLineEndings ? "CR/CRLF preserved" : null;
   }
   return null;
 }
 
-function buildScopeBar(state, sourceMap, { isIncompleteEval, isInvalidEncoding, anatomyTruncated, vm }) {
-  const show = Boolean(
-    sourceMap.isWindowed ||
-      sourceMap.hasMalformation ||
-      sourceMap.hasFoldedClusters ||
-      sourceMap.hasLongUnbrokenRun ||
-      isIncompleteEval ||
-      anatomyTruncated,
-  );
-  if (!show) return null;
-
-  const isUtf16 = sourceMap.kind === "utf16-units";
-  const singular = isUtf16 ? "UTF-16 unit" : "byte";
-  const plural = isUtf16 ? "UTF-16 units" : "bytes";
-  const unitName = (n) => (n === 1 ? singular : plural);
-  const nLen = sourceMap.nativeLength;
-  const acceptedText = `${nLen.toLocaleString("en-US")} ${unitName(nLen)}`;
-
-  let evaluatedText;
-  if (state.phase === "loading" || state.phase === "checking") {
-    evaluatedText = "Checking full input…";
-  } else if (state.policyDraftError) {
-    evaluatedText = "Not checked (policy incomplete)";
-  } else if (isIncompleteEval) {
-    evaluatedText = "Stopped early before finishing";
-  } else if (isInvalidEncoding) {
-    const off = vm?.refusalSummary?.attribution?.source?.start;
-    evaluatedText =
-      typeof off === "number"
-        ? `Stopped at first invalid sequence (${singular} ${off.toLocaleString("en-US")})`
-        : "Stopped at first invalid sequence";
-  } else {
-    evaluatedText = `Full input (${acceptedText})`;
+function buildScopeBar(
+  state,
+  sourceMap,
+  { isIncompleteEval, isInvalidEncoding, obsIncomplete, findingsIncomplete, anatomyTruncated, vm },
+) {
+  if (state.phase === "loading" || state.phase === "checking" || state.policyDraftError) {
+    return null;
   }
 
-  const winStart = sourceMap.windowStart ?? 0;
-  const winEnd = sourceMap.windowEnd ?? nLen;
-  let displayedText;
-  if (sourceMap.isWindowed) {
-    displayedText = `${plural} ${winStart.toLocaleString("en-US")}–${winEnd.toLocaleString("en-US")} of ${nLen.toLocaleString("en-US")}`;
+  const isWindowed = Boolean(sourceMap.isWindowed);
+  const partialReport = Boolean(obsIncomplete || findingsIncomplete || anatomyTruncated);
+  if (
+    !isWindowed &&
+    !sourceMap.hasMalformation &&
+    !sourceMap.hasFoldedClusters &&
+    !isIncompleteEval &&
+    !partialReport
+  ) {
+    return null;
+  }
+
+  const winPrefix = isWindowed
+    ? `Showing lines ${(sourceMap.firstLineNumber ?? 1).toLocaleString("en-US")}–${(sourceMap.lastLineNumber ?? sourceMap.lines.length).toLocaleString("en-US")} of ${(sourceMap.totalLineCount ?? sourceMap.lines.length).toLocaleString("en-US")}`
+    : null;
+
+  let text;
+  if (isInvalidEncoding) {
+    const unitName =
+      sourceMap.kind === "utf16-units" ? "UTF-16 unit" : "byte";
+    const pluralUnit =
+      sourceMap.kind === "utf16-units" ? "UTF-16 units" : "bytes";
+    const srcSpan = vm?.refusalSummary?.attribution?.source;
+    const off = srcSpan?.start;
+    const endOff = srcSpan?.end ?? (typeof off === "number" ? off + 1 : 0);
+    const hasTrailing = typeof off === "number" && endOff < sourceMap.nativeLength;
+    const checkPart =
+      typeof off === "number"
+        ? `Checked up to the first invalid sequence (${unitName} ${off.toLocaleString("en-US")})${hasTrailing ? `; the later ${pluralUnit} are shown but not checked` : ""}.`
+        : `Checked up to the first invalid sequence; later ${pluralUnit} are shown but not checked.`;
+    text = winPrefix ? `${winPrefix}. ${checkPart}` : checkPart;
+  } else if (isIncompleteEval) {
+    text = winPrefix
+      ? `${winPrefix}; checking stopped early before finishing, so later characters were not checked.`
+      : "Checking stopped early before finishing; later characters were not checked.";
+  } else if (vm?.verdictKind === "refuse" && partialReport) {
+    text = winPrefix
+      ? `${winPrefix}; checking stopped at this refusal, so later characters were not checked.`
+      : "Checking stopped at this refusal; later characters were not checked.";
+  } else if (partialReport) {
+    text = winPrefix
+      ? `${winPrefix}; checking finished, though character reporting stopped early at the report limit.`
+      : "All of it was checked, though character reporting stopped early at the report limit.";
+  } else if (isWindowed) {
+    text = `${winPrefix}; all of it is checked.`;
   } else if (sourceMap.hasFoldedClusters) {
-    displayedText = `All ${acceptedText} (long sequences folded)`;
-  } else if (sourceMap.hasMalformation) {
-    displayedText = `All ${acceptedText} (bad sequences badged)`;
+    text = "Repeated mark or jamo sequences are folded for display; all of it is checked.";
   } else {
-    displayedText = `All ${acceptedText}`;
+    return null;
   }
 
   return Object.freeze({
-    acceptedText,
-    evaluatedText,
-    displayedText,
-    isWindowed: Boolean(sourceMap.isWindowed),
-    windowStart: winStart,
-    windowEnd: winEnd,
-    canPrevWindow: winStart > 0,
-    prevWindowStart: Math.max(0, winStart - DISPLAY_WINDOW_MAX_UNITS),
-    canNextWindow: winEnd < nLen,
-    nextWindowStart: winEnd,
+    text,
+    isWindowed,
+    windowStart: sourceMap.windowStart ?? 0,
+    windowEnd: sourceMap.windowEnd ?? sourceMap.nativeLength,
+    canPrevWindow: (sourceMap.windowStart ?? 0) > 0,
+    prevWindowStart: Math.max(0, (sourceMap.windowStart ?? 0) - DISPLAY_WINDOW_MAX_UNITS),
+    canNextWindow: (sourceMap.windowEnd ?? sourceMap.nativeLength) < sourceMap.nativeLength,
+    nextWindowStart: sourceMap.windowEnd ?? sourceMap.nativeLength,
   });
 }
 
@@ -1878,6 +1970,8 @@ export function deriveFirstScreenViewModel(state) {
     scopeBar: buildScopeBar(state, sourceMap, {
       isIncompleteEval,
       isInvalidEncoding,
+      obsIncomplete,
+      findingsIncomplete,
       anatomyTruncated,
       vm: evalVm,
     }),

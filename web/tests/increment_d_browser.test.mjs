@@ -333,8 +333,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     })`);
     assert.equal(labelCheck.pressed, "true");
     assert.match(labelCheck.alt, /Repeated interior spaces/);
-    assert.match(labelCheck.decText, /Line breaks are not allowed in this field\./);
-    assert.match(labelCheck.decText, /Rejected by Line breaks\./);
+    assert.match(labelCheck.decText, /Line breaks are not allowed in this field \(refused by Line breaks\)\./);
     await checkInvariants("Single-line label 1280x800");
     await capture("increment-d-label-1280x800");
 

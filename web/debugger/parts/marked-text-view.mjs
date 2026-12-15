@@ -129,6 +129,7 @@ export function createMarkedTextView(container, callbacks = {}) {
   // DOM nodes (created once; editable <textarea> never recreated)
   let selExample = null;
   let customOpt = null;
+  let fileOpt = null;
   let fileInput = null;
   let openFileBtn = null;
   let sourceBadge = null;
@@ -150,16 +151,23 @@ export function createMarkedTextView(container, callbacks = {}) {
     });
     customOpt = el("option", {
       value: "__custom__",
-      disabled: true,
-      hidden: true,
       textContent: "Custom text",
     });
+    fileOpt = el("option", {
+      value: "__file__",
+      disabled: true,
+      hidden: true,
+      textContent: "File",
+    });
     selExample.appendChild(customOpt);
+    selExample.appendChild(fileOpt);
     for (const ex of examples) {
       selExample.appendChild(el("option", { value: ex.id, textContent: ex.title }));
     }
     selExample.addEventListener("change", () => {
-      if (selExample.value && selExample.value !== "__custom__") {
+      if (selExample.value === "__custom__") {
+        callbacks.onSelectCustom?.();
+      } else if (selExample.value && selExample.value !== "__file__") {
         callbacks.onSelectExample?.(selExample.value);
       }
     });
@@ -912,53 +920,12 @@ export function createMarkedTextView(container, callbacks = {}) {
       return;
     }
     scopeBar.hidden = false;
-    const summaryChildren = [
-      el(
-        "span",
-        { className: "itd-scope-item" },
-        el("strong", { textContent: "Accepted: " }),
-        sb.acceptedText,
-      ),
-      el(
-        "span",
-        { className: "itd-scope-item" },
-        el("strong", { textContent: "Evaluated: " }),
-        sb.evaluatedText,
-      ),
-      el(
-        "span",
-        { className: "itd-scope-item" },
-        el("strong", { textContent: "Displayed: " }),
-        sb.displayedText,
-      ),
-    ];
-    const barChildren = [el("div", { className: "itd-scope-summary" }, ...summaryChildren)];
-    if (sb.isWindowed) {
-      barChildren.push(
-        el(
-          "div",
-          { className: "itd-scope-nav" },
-          el("button", {
-            type: "button",
-            className: "itd-btn-compact",
-            "data-role": "window-prev",
-            disabled: !sb.canPrevWindow,
-            textContent: "Previous window",
-            onClick: () => callbacks.onWindowChange?.(sb.prevWindowStart),
-          }),
-          el("button", {
-            type: "button",
-            className: "itd-btn-compact",
-            "data-role": "window-next",
-            disabled: !sb.canNextWindow,
-            textContent: "Next window",
-            onClick: () => callbacks.onWindowChange?.(sb.nextWindowStart),
-          }),
-        ),
-      );
-    }
-    scopeBar.replaceChildren(...barChildren);
+    scopeBar.replaceChildren(
+      el("span", { className: "itd-scope-sentence", textContent: sb.text }),
+    );
   }
+
+  let prevMalformedScrollTop = 0;
 
   function renderMalformedStage(vm) {
     const nodes = [];
@@ -1020,41 +987,30 @@ export function createMarkedTextView(container, callbacks = {}) {
       }
     }
     malformedNodeRanges = nodeRanges;
+    prevMalformedScrollTop = 0;
 
-    const noteText = vm.sourceMap.hasMalformation
-      ? "Invalid bytes or unpaired surrogates are shown as inline hex badges."
-      : vm.sourceMap.hasFoldedClusters
-        ? "Repeated mark or jamo sequences are folded to keep display responsive; the full exact text is still evaluated."
-        : "Showing a bounded window of the text to keep display responsive; the full exact text is still evaluated.";
-
-    const actions = editable
-      ? el(
-          "div",
-          { className: "itd-malformed-actions" },
-          el("span", {
-            className: "itd-malformed-note",
-            textContent: noteText,
-          }),
-          el("button", {
-            type: "button",
-            className: "itd-btn-secondary",
-            "data-role": "clear-malformed",
-            textContent: "Clear to type",
-            onClick: () => {
-              if (textInput) {
-                textInput.value = "";
-              }
-              callbacks.onInputText?.("", { fromClear: true });
-              requestAnimationFrame(() => textInput?.focus());
-            },
-          }),
-        )
-      : null;
-
-    malformedStage.replaceChildren(
-      el("div", { className: "itd-bad-text-runs", "data-role": "malformed-text" }, ...nodes),
-      actions,
+    const runsEl = el(
+      "div",
+      { className: "itd-bad-text-runs", "data-role": "malformed-text", tabindex: "0" },
+      ...nodes,
     );
+    if (vm.scopeBar?.isWindowed) {
+      runsEl.addEventListener("scroll", () => {
+        const sb = latestVm?.scopeBar;
+        if (!sb?.isWindowed) return;
+        const st = runsEl.scrollTop;
+        const goingDown = st > prevMalformedScrollTop;
+        const goingUp = st < prevMalformedScrollTop;
+        prevMalformedScrollTop = st;
+        if (goingDown && st + runsEl.clientHeight >= runsEl.scrollHeight - 24 && sb.canNextWindow) {
+          callbacks.onWindowChange?.(Math.max(0, sb.nextWindowStart - 512));
+        } else if (goingUp && st <= 16 && sb.canPrevWindow) {
+          callbacks.onWindowChange?.(sb.prevWindowStart);
+        }
+      });
+    }
+
+    malformedStage.replaceChildren(runsEl);
   }
 
   return {
@@ -1067,14 +1023,14 @@ export function createMarkedTextView(container, callbacks = {}) {
 
       if (selExample) {
         if (vm.exampleId) {
+          fileOpt.hidden = true;
           selExample.value = vm.exampleId;
+        } else if (vm.inputSource?.kind === "file") {
+          fileOpt.hidden = false;
+          fileOpt.textContent = `File: ${vm.inputSource.filename || "uploaded"}`;
+          selExample.value = "__file__";
         } else {
-          customOpt.textContent =
-            vm.inputSource?.kind === "file"
-              ? `File: ${vm.inputSource.filename || "uploaded"}`
-              : vm.inputSource?.kind === "pasted"
-                ? "Pasted text"
-                : "Custom text";
+          fileOpt.hidden = true;
           selExample.value = "__custom__";
         }
       }

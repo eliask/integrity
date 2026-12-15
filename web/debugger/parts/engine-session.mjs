@@ -101,7 +101,7 @@ export const INCREMENT_B_EXAMPLES = CURATED_EXAMPLES;
 const REPORT_OPTIONS_DEFAULT = Object.freeze({
   counts: true,
   findings: 64,
-  observations: 256,
+  observations: 0,
   refused_candidate: true,
   edit_map: true,
 });
@@ -335,7 +335,10 @@ export function createDebuggerSession(options = {}) {
           }
 
           const winStart = state.sourceMap?.windowStart ?? 0;
-          const winEnd = state.sourceMap?.windowEnd ?? targetSpecimen.length;
+          const rawWinEnd = state.sourceMap?.windowEnd ?? targetSpecimen.length;
+          const winEnd = state.sourceMap?.needsReadOnlyStage
+            ? rawWinEnd
+            : Math.min(rawWinEnd, winStart + 16384);
           const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, {
             start: winStart,
             end: winEnd,
@@ -554,7 +557,14 @@ export function createDebuggerSession(options = {}) {
         return;
       }
 
-      const repairCount = vm.frame?.ledgers?.[0]?.items?.length ?? 0;
+      const ledgerItems = vm.frame?.ledgers?.[0]?.items ?? [];
+      const repairCount = ledgerItems.length;
+      const repairRuleIds = [];
+      for (const item of ledgerItems) {
+        if (item.rule && !repairRuleIds.includes(item.rule)) {
+          repairRuleIds.push(item.rule);
+        }
+      }
       const nextTarget = vm.refusalSummary?.target ?? null;
       const nextRefusalRuleId =
         vm.verdictKind === "refuse" && nextTarget?.kind === "rule"
@@ -572,6 +582,7 @@ export function createDebuggerSession(options = {}) {
           nextRefusalRuleId,
           nextRefusalTargetKind,
           repairCount,
+          repairRuleIds: Object.freeze(repairRuleIds),
           incomplete: false,
         }),
       });
@@ -1001,7 +1012,10 @@ export function createDebuggerSession(options = {}) {
         ...(selectMarkerId ? { selectedMarkerId: selectMarkerId } : {}),
       });
       const nextStart = state.sourceMap?.windowStart ?? 0;
-      const nextEnd = state.sourceMap?.windowEnd ?? targetSpecimen.length;
+      const rawNextEnd = state.sourceMap?.windowEnd ?? targetSpecimen.length;
+      const nextEnd = state.sourceMap?.needsReadOnlyStage
+        ? rawNextEnd
+        : Math.min(rawNextEnd, nextStart + 16384);
       const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, {
         start: nextStart,
         end: nextEnd,

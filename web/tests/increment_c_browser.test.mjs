@@ -906,7 +906,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     // Clicking the [C3] pill shows consistent label + layered detail
     await cdp.evaluate("document.querySelectorAll('[data-role=\"marked-list\"] .itd-marked-item-btn')[1].click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('this one was found by the display scan')",
+      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('the page still marks later ones')",
       "Secondary [C3] malformed byte detail opens",
     );
     const c3Detail = await cdp.evaluate(
@@ -915,7 +915,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     assert.match(c3Detail, /Invalid UTF-8 byte sequence/);
     assert.match(
       c3Detail,
-      /Also invalid\. The policy stopped checking at the first invalid sequence \(FF at byte 1\); this one was found by the display scan\./,
+      /Also invalid\. The check stops at the first invalid sequence \(FF, byte 1\); the page still marks later ones\./,
     );
     // Capture clean malformed view (with detail closed, matching first look)
     await cdp.evaluate("document.querySelector('[data-role=\"detail-close\"]').click()");
@@ -925,11 +925,15 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     );
     await capture("increment-c-malformed-file-1280x800");
 
-    // "Clear to type" recovers editable textarea
-    await cdp.evaluate("document.querySelector('[data-role=\"clear-malformed\"]').click()");
+    // Selecting "Custom text" in example selector recovers editable textarea
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('[data-role="example-select"]');
+      sel.value = "__custom__";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
     await cdp.waitFor(
       "() => document.querySelector('[data-role=\"malformed-stage\"]').hidden === true && document.querySelector('textarea[data-role=\"text-input\"]').hidden === false && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
-      "Clear to type recovery",
+      "Custom text recovery",
     );
 
     // Oversize > 1 MiB file rejected cleanly before read

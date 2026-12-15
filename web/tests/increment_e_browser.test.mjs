@@ -263,17 +263,34 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
             clipped.push({ text: el.textContent.trim().slice(0, 30), left: r.left, right: r.right });
           }
         }
+        const widest = [];
+        if (docEl.scrollWidth > window.innerWidth + 1) {
+          for (const el of document.querySelectorAll('*')) {
+            const r = el.getBoundingClientRect();
+            if (r.width > window.innerWidth + 1 || el.scrollWidth > window.innerWidth + 1) {
+              widest.push({
+                tag: el.tagName,
+                cls: el.className,
+                role: el.getAttribute('data-role') || el.getAttribute('data-part') || '',
+                w: Math.round(r.width),
+                sw: el.scrollWidth,
+                txt: (el.textContent || '').slice(0, 60),
+              });
+            }
+          }
+        }
         return {
           scrollWidth: docEl.scrollWidth,
           innerWidth: window.innerWidth,
           clipped,
+          widest: widest.slice(0, 8),
           uiCopyText: text,
         };
       })()`);
       assert.equal(
         m.scrollWidth <= m.innerWidth + 1,
         true,
-        `${label}: horizontal overflow ${m.scrollWidth} > ${m.innerWidth}`,
+        `${label}: horizontal overflow ${m.scrollWidth} > ${m.innerWidth} widest=${JSON.stringify(m.widest)}`,
       );
       assert.deepEqual(m.clipped, [], `${label}: clipped controls ${JSON.stringify(m.clipped)}`);
       for (const pat of BANNED_UI_PATTERNS) {
@@ -329,26 +346,42 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
         tokens,
         badges,
         taHidden: ta.hidden,
-        taVal: ta.value,
+        taLen: ta.value.length,
         decText: document.querySelector('[data-part="decision"]').textContent,
         scopeText: document.querySelector('[data-role="scope-bar"]')?.textContent ?? '',
         markedBtns: Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent),
+        hasWindowButtons: Boolean(
+          document.querySelector('[data-role="window-prev"], [data-role="window-next"]'),
+        ),
+        hasClearBtn: Boolean(document.querySelector('[data-role="clear-malformed"]')),
       };
     })()`);
     assert.deepEqual(malInfo.tokens, ["a", "[FF]", "b", "[C3]", "("]);
     assert.deepEqual(malInfo.badges, ["[FF]", "[C3]"]);
     assert.equal(malInfo.text, "a[FF]b[C3](");
     assert.equal(malInfo.taHidden, true);
-    assert.equal(malInfo.taVal, "");
+    assert.equal(malInfo.taLen, 0);
+    assert.equal(malInfo.hasWindowButtons, false);
+    assert.equal(malInfo.hasClearBtn, false);
     assert.match(malInfo.decText, /Invalid UTF-8 byte sequence at byte offset 1\./);
-    assert.match(malInfo.scopeText, /Accepted:\s*5 bytes/);
-    assert.match(malInfo.scopeText, /Evaluated:\s*Stopped at first invalid sequence \(byte 1\)/);
+    assert.equal(
+      malInfo.scopeText.trim(),
+      "Checked up to the first invalid sequence (byte 1); the later bytes are shown but not checked.",
+    );
 
-    // Click second bad byte badge [C3] directly -> explains layered scan clearly
+    // Click second bad byte badge [C3] directly -> clean label (no duplicate "Byte C3"), clean context, clear layered sentence
     await cdp.evaluate("document.querySelectorAll('[data-role=\"byte-badge\"]')[1].click()");
     await cdp.waitFor(
-      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && document.querySelector('[data-part=\"character-detail\"]')?.textContent?.includes('FF at byte 1')",
+      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && document.querySelector('[data-part=\"character-detail\"]')?.textContent?.includes('the page still marks later ones')",
       "Click second [C3] badge opens character detail with layered sentence",
+    );
+    const c3Check = await cdp.evaluate("document.querySelector('[data-part=\"character-detail\"]').textContent");
+    assert.equal((c3Check.match(/Byte C3/g) ?? []).length, 1, `Duplicate Byte C3 in: ${c3Check}`);
+    assert.match(c3Check, /Between b and \(./);
+    assert.doesNotMatch(c3Check, /of "/);
+    assert.match(
+      c3Check,
+      /The check stops at the first invalid sequence \(FF, byte 1\); the page still marks later ones\./,
     );
     await checkInvariants("Malformed 1280x800");
     await capture("increment-e-malformed-1280x800");
@@ -375,33 +408,44 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     }
     await uploadBytes(floodUtf8, "flood-10k.txt");
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"folded-cluster\"]')?.textContent?.includes('a + 10,000 × U+0301') && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
-      "10,000 combining marks folded cluster",
+      "() => document.querySelector('[data-role=\"folded-cluster\"]')?.textContent?.includes('a + 10,000 × U+0301') && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused') && Boolean(document.querySelector('.itd-result-alternative')?.textContent?.trim())",
+      "10,000 combining marks folded cluster and alternative probe",
     );
     const floodCheck = await cdp.evaluate(`(() => {
       const ta = document.querySelector('textarea[data-role="text-input"]');
       const stageNodes = document.querySelector('.itd-part.itd-marked-text').querySelectorAll('*').length;
       const badge = document.querySelector('[data-role="folded-cluster"]').textContent;
       const scope = document.querySelector('[data-role="scope-bar"]').textContent;
+      const decText = document.querySelector('[data-part="decision"]').textContent;
+      const altText = document.querySelector('.itd-result-alternative')?.textContent ?? '';
       return {
         taHidden: ta.hidden,
         taLen: ta.value.length,
         stageNodes,
         badge,
         scope,
+        decText,
+        altText,
       };
     })()`);
     assert.equal(floodCheck.taHidden, true);
     assert.equal(floodCheck.taLen, 0, "Pathological text must never enter textarea");
     assert.ok(floodCheck.stageNodes <= 120, `Expected <= 120 DOM nodes, got ${floodCheck.stageNodes}`);
     assert.equal(floodCheck.badge, "a + 10,000 × U+0301");
-    assert.match(floodCheck.scope, /Accepted:\s*20,001 bytes/);
-    assert.match(floodCheck.scope, /Full input \(20,001 bytes\)/);
-    assert.match(floodCheck.scope, /All 20,001 bytes \(long sequences folded\)/);
+    assert.equal(
+      floodCheck.scope.trim(),
+      "Repeated mark or jamo sequences are folded for display; all of it is checked.",
+    );
+    assert.match(
+      floodCheck.decText,
+      /a carries 10,000 combining acute accents \(U\+0301\) in a row; Excessive combining marks refuses the seventh and later\./,
+    );
+    assert.doesNotMatch(floodCheck.decText, /Rejected by Excessive combining marks\./);
+    assert.match(floodCheck.altText, /Combining accent normalization/);
     await cdp.evaluate("document.querySelector('[data-role=\"folded-cluster\"]').click()");
     await cdp.waitFor(
-      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden",
-      "Folded cluster selection shows compact Character Detail",
+      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && document.querySelector('[data-role=\"active-line-reveal\"]')?.textContent?.includes('10,000 × U+0301')",
+      "Folded cluster selection shows compact Character Detail & folded Logical order",
     );
     await checkInvariants("Folded 10k marks 1280x800");
     await capture("increment-e-folded-10k-1280x800");
@@ -420,69 +464,179 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     }
     await uploadBytes(jamoBytes, "jamo-4096.txt");
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"folded-cluster\"]')?.textContent?.includes('4,096 Hangul jamo')",
-      "4096 Hangul jamo folded cluster",
+      "() => document.querySelector('[data-role=\"folded-cluster\"]')?.textContent?.includes('4,096 Hangul jamo') && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted unchanged')",
+      "4096 Hangul jamo folded cluster settled",
     );
     await checkInvariants("Folded 4096 Hangul jamo 1280x800");
 
-    // --- 5. Large 120 KB valid prose file with hidden U+0003 near byte 80,000 -> windowing + Jump to refusal ---
-    const largeLine = "Clean line of normal documentation text.\n";
-    const lineBytes = Array.from(new TextEncoder().encode(largeLine));
-    const largeBytes = [];
-    while (largeBytes.length < 79990) {
-      largeBytes.push(...lineBytes);
-    }
-    largeBytes.push(...Array.from(new TextEncoder().encode("Secret \x03 control here.\n")));
-    while (largeBytes.length < 120000) {
-      largeBytes.push(...lineBytes);
-    }
-    await uploadBytes(largeBytes, "large-120kb.txt");
+    // --- 5a. Editable large valid inputs (50 KB prose, 3,000-char URL, 50 KB long line, 220 marked items) + Chromium layout/marker benchmarks ---
+    // Recover editable mode via "Custom text" selector option (no "Clear to type" button)
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('[data-role="example-select"]');
+      sel.value = "__custom__";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"window-next\"]') !== null && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
-      "120 KB windowed file evaluated in full and displays bounded window",
+      "() => document.querySelector('[data-role=\"malformed-stage\"]')?.hidden === true && !document.querySelector('textarea[data-role=\"text-input\"]')?.hidden",
+      "Custom text option restores editable textarea from read-only stage",
+    );
+
+    const measureEditablePaste = async (payload, label, expectMarkedMin = 0) => {
+      const t = await cdp.evaluate(`(async () => {
+        const ta = document.querySelector('textarea[data-role="text-input"]');
+        ta.focus();
+        const t0 = performance.now();
+        ta.setRangeText(${JSON.stringify(payload)}, 0, ta.value.length, 'start');
+        ta.scrollTop = 0;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+        while (!document.querySelector('[data-part="decision"]')?.textContent || document.querySelector('[data-part="decision"]').textContent.includes('Checking')) {
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const tDone = performance.now();
+        return {
+          totalMs: Math.round((tDone - t0) * 10) / 10,
+          taHidden: ta.hidden,
+          taLen: ta.value.length,
+          malHidden: document.querySelector('[data-role="malformed-stage"]')?.hidden ?? true,
+          scopeHidden: document.querySelector('[data-role="scope-bar"]')?.hidden ?? true,
+          scopeText: document.querySelector('[data-role="scope-bar"]')?.textContent ?? '',
+          markerPins: document.querySelectorAll('button.itd-text-marker').length,
+          decisionText: document.querySelector('[data-part="decision"]')?.textContent ?? '',
+          markedListText: document.querySelector('[data-role="marked-list"]')?.textContent ?? '',
+        };
+      })()`);
+      assert.equal(t.taHidden, false, `${label}: valid text must remain editable in textarea`);
+      assert.equal(t.malHidden, true, `${label}: read-only stage must stay hidden`);
+      assert.equal(t.taLen, payload.length, `${label}: textarea length mismatch`);
+      if (expectMarkedMin > 0) {
+        assert.ok(t.markerPins >= expectMarkedMin, `${label}: expected >= ${expectMarkedMin} visible pins, got ${t.markerPins}`);
+      }
+      console.log(`BENCH ${label}: ${t.totalMs} ms (${payload.length} chars, ${t.markerPins} visible overlay markers, scope=${JSON.stringify(t.scopeText)})`);
+      return t;
+    };
+
+    const chunk50 = "Documentation paragraph with plain English prose and café.\n";
+    let prose50kb = "Opening line with a zero-width\u200Bspace for inspection.\n" + chunk50.repeat(860);
+    prose50kb += "Tail line of normal prose.\n";
+    const proseBench = await measureEditablePaste(prose50kb, "50kb-valid-prose", 1);
+    assert.equal(proseBench.scopeHidden, true, `Fully checked & displayed valid 50 KB prose hides scope bar (got: ${proseBench.scopeText})`);
+    // Verify live editing works inside the 50 KB valid document
+    await cdp.evaluate(`(() => {
+      const ta = document.querySelector('textarea[data-role="text-input"]');
+      ta.focus();
+      ta.setRangeText(' Edited.', ta.value.length, ta.value.length, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('textarea[data-role=\"text-input\"]').value.endsWith('Edited.') && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Accepted with 1 repair')",
+      "Live typing and re-evaluation settle inside 50 KB editable textarea",
+    );
+    await checkInvariants("Editable 50 KB prose 1280x800");
+    await capture("increment-e-50kb-editable-1280x800");
+    await setViewport(1900, 1850);
+    await checkInvariants("Editable 50 KB prose 1900x1850");
+    await capture("increment-e-50kb-editable-1900x1850");
+    await setViewport(390, 844);
+    await checkInvariants("Editable 50 KB prose 390x844");
+    await capture("increment-e-50kb-editable-390x844");
+    await setViewport(1280, 800);
+
+    const url3k = `See https://example.com/${"a".repeat(2980)}?x=1 and note\u200Bbook.`;
+    const urlBench = await measureEditablePaste(url3k, "3k-unbroken-url", 0);
+    assert.equal(urlBench.scopeHidden, true);
+    assert.match(urlBench.decisionText, /Accepted with 1 repair/);
+    await checkInvariants("Editable 3,000-char URL 1280x800");
+    await capture("increment-e-3k-url-editable-1280x800");
+    await setViewport(1900, 1850);
+    await checkInvariants("Editable 3,000-char URL 1900x1850");
+    await capture("increment-e-3k-url-editable-1900x1850");
+    await setViewport(390, 844);
+    await checkInvariants("Editable 3,000-char URL 390x844");
+    await capture("increment-e-3k-url-editable-390x844");
+    await setViewport(1280, 800);
+
+    const longLine50kb = `lead\u200B${"x".repeat(50000)}tail`;
+    await measureEditablePaste(longLine50kb, "50kb-single-unbroken-line", 1);
+
+    const manyMarked = Array.from({ length: 220 }, (_, i) => `item${i}\u200Bword`).join(" ");
+    const manyBench = await measureEditablePaste(manyMarked, "220-marked-zwsp", 1);
+    assert.match(manyBench.decisionText, /Accepted with 220 repairs/);
+    assert.match(manyBench.markedListText, /64 marked:.*×64/);
+
+    // --- 5b. Large ~120 KB malformed file -> line-aligned windowing, Jump to refusal, scroll windowing, zero Prev/Next buttons ---
+    const largeBytes = [];
+    const enc = new TextEncoder();
+    for (let ln = 1; largeBytes.length < 79990; ln += 1) {
+      largeBytes.push(...Array.from(enc.encode(`Clean line ${String(ln).padStart(4, "0")} of normal documentation text.\n`)));
+    }
+    largeBytes.push(...Array.from(enc.encode("Invalid byte ")), 0xff, ...Array.from(enc.encode(" inside large file.\n")));
+    for (let ln = 2000; largeBytes.length < 120000; ln += 1) {
+      largeBytes.push(...Array.from(enc.encode(`Trailing line ${ln} of normal documentation text.\n`)));
+    }
+    await uploadBytes(largeBytes, "large-120kb-malformed.bin");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"jump-refusal\"]') !== null && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Refused')",
+      "120 KB malformed file displays bounded window with Jump to refusal",
     );
     const largeInit = await cdp.evaluate(`({
       scope: document.querySelector('[data-role="scope-bar"]').textContent,
       jumpLabel: document.querySelector('[data-role="jump-refusal"]')?.textContent ?? '',
+      hasWindowButtons: Boolean(
+        document.querySelector('[data-role="window-prev"], [data-role="window-next"]'),
+      ),
+      firstLineText: document.querySelector('[data-role="malformed-text"]')?.textContent?.slice(0, 40) ?? '',
     })`);
-    assert.match(largeInit.scope, /Full input \(/);
-    assert.match(largeInit.scope, /bytes 0–/);
+    assert.equal(largeInit.hasWindowButtons, false);
+    assert.match(largeInit.scope, /^Showing lines 1–/);
+    assert.match(largeInit.scope, /Checked up to the first invalid sequence/);
     assert.equal(largeInit.jumpLabel, "Jump to refusal");
+    assert.ok(largeInit.firstLineText.startsWith("Clean line 0001 "), `Unexpected window start: ${largeInit.firstLineText}`);
 
-    // Click Jump to refusal -> shifts display window to ~byte 80,000 and selects U+0003!
+    // Click Jump to refusal -> shifts line-aligned display window to ~byte 80,000 and selects [FF]
     await cdp.evaluate("document.querySelector('[data-role=\"jump-refusal\"]').click()");
     await cdp.waitFor(
-      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && !document.querySelector('[data-role=\"window-prev\"]')?.disabled",
-      "Jump to refusal shifts window to late U+0003 and opens detail",
+      "() => !document.querySelector('[data-part=\"character-detail\"]')?.hidden && !document.querySelector('[data-role=\"scope-bar\"]')?.textContent?.startsWith('Showing lines 1–') && document.querySelectorAll('.itd-neighbor-cell').length === 3",
+      "Jump to refusal shifts line-aligned window to late [FF] and opens detail with neighbors",
     );
     const largeJumped = await cdp.evaluate(`({
       scope: document.querySelector('[data-role="scope-bar"]').textContent,
       detailText: document.querySelector('[data-part="character-detail"]').textContent,
+      firstLineText: document.querySelector('[data-role="malformed-text"]')?.textContent?.slice(0, 32) ?? '',
     })`);
-    assert.doesNotMatch(largeJumped.scope, /bytes 0–/);
-    assert.match(largeJumped.detailText, /U\+0003/);
-    await checkInvariants("Large windowed file jumped 1280x800");
+    assert.doesNotMatch(largeJumped.scope, /^Showing lines 1–/);
+    assert.match(largeJumped.detailText, /Invalid UTF-8 byte sequence/);
+    assert.match(largeJumped.firstLineText, /^Clean line \d{4} /, `Jumped window must align to line start, got: ${largeJumped.firstLineText}`);
+    await checkInvariants("Large windowed malformed file jumped 1280x800");
     await capture("increment-e-windowed-1280x800");
     await setViewport(1900, 1850);
-    await checkInvariants("Large windowed file jumped 1900x1850");
+    await checkInvariants("Large windowed malformed file jumped 1900x1850");
     await capture("increment-e-windowed-1900x1850");
     await setViewport(390, 844);
-    await checkInvariants("Large windowed file jumped 390x844");
+    await checkInvariants("Large windowed malformed file jumped 390x844");
     await capture("increment-e-windowed-390x844");
     await setViewport(1280, 800);
 
-    // Next/Previous window navigation works cleanly
-    await cdp.evaluate("document.querySelector('[data-role=\"window-prev\"]').click()");
+    // Scrolling to bottom of read-only viewport automatically shifts the display window forward
+    await cdp.evaluate(`(() => {
+      const scroller = document.querySelector('[data-role="malformed-text"]');
+      scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+      scroller.dispatchEvent(new Event('scroll'));
+    })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"scope-bar\"]')?.textContent?.includes('bytes ')",
-      "Previous window click updates displayed range",
+      "() => document.querySelector('[data-role=\"scope-bar\"]')?.textContent !== " + JSON.stringify(largeJumped.scope),
+      "Scroll follow updates display window cleanly",
     );
 
-    // --- 6. Transition large -> small & Repair Conflict (`e\u200B\u0301`) ---
-    await cdp.evaluate("document.querySelector('[data-role=\"clear-malformed\"]').click()");
+    // --- 6. Recover editable mode via "Custom text", Repair Conflict (`e\u200B\u0301`), & NO "Custom text" badge ---
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('[data-role="example-select"]');
+      sel.value = "__custom__";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
     await cdp.waitFor(
-      "() => !document.querySelector('textarea[data-role=\"text-input\"]').hidden && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
-      "Large windowed file -> Clear to empty",
+      "() => document.querySelector('[data-role=\"malformed-stage\"]')?.hidden === true && !document.querySelector('textarea[data-role=\"text-input\"]').hidden && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "Custom text dropdown transition from large malformed file -> empty",
     );
 
     // Check explicit transition: empty -> repair conflict `e\u200B\u0301`
@@ -493,11 +647,19 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('conflicting policy repairs')",
-      "Repair conflict explanation",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('The policy refuses instead of guessing.')",
+      "Data-driven repair conflict explanation",
     );
-    const rcText = await cdp.evaluate("document.querySelector('[data-part=\"decision\"]').textContent");
-    assert.match(rcText, /accent attaches to/i);
+    const rcCheck = await cdp.evaluate(`({
+      text: document.querySelector('[data-part="decision"]').textContent,
+      badgeHidden: document.querySelector('[data-role="source-badge"]')?.hidden ?? true,
+      badgeText: document.querySelector('[data-role="source-badge"]')?.textContent ?? '',
+    })`);
+    assert.equal(rcCheck.badgeHidden, true, `Unexpected typed source badge: ${rcCheck.badgeText}`);
+    assert.match(
+      rcCheck.text,
+      /Removing the zero-width space \(U\+200B\) would attach the combining acute accent \(U\+0301\) to e, giving é \(U\+00E9\), a different character from what was written\. The policy refuses instead of guessing\./,
+    );
     await checkInvariants("Repair conflict 1280x800");
     await capture("increment-e-repair-conflict-1280x800");
 
@@ -609,25 +771,34 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       "Refusal -> Pass -> Empty leaves zero stale refusal/marker state",
     );
 
-    // --- 10. Real WASM Incomplete verdict ("Could not finish") via tiny coreBudgetOverride in embed mode ---
+    // --- 10. Real WASM Incomplete verdict ("Could not finish") inside full page header/footer layout ---
     const incPageHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Incomplete budget test</title>
   <link rel="stylesheet" href="${originPrefix}text-policy/styles.css">
 </head>
-<body>
-  <main style="max-width: 60rem; margin: 1rem auto;">
-    <div id="mount-root">
-      <div data-slot="marked-text"></div>
-      <div data-slot="character-detail"></div>
-      <div data-slot="decision"></div>
-      <div data-slot="policy-head"></div>
-      <div data-slot="policy-rules"></div>
-      <div data-slot="footer"></div>
-    </div>
-  </main>
+<body class="itd-page">
+  <div id="mount-root" class="itd-page-shell">
+    <header class="itd-page-header">
+      <div class="itd-header-inner">
+        <a class="itd-back-link" href="../">Integrity</a>
+        <h1 class="itd-page-title">Text policy debugger</h1>
+      </div>
+    </header>
+    <main class="itd-layout">
+      <div class="itd-slot-policy-head" data-slot="policy-head"></div>
+      <div class="itd-main-surface" aria-label="Inspected text and result">
+        <div data-slot="marked-text"></div>
+        <div data-slot="character-detail"></div>
+        <div data-slot="decision"></div>
+      </div>
+      <div class="itd-slot-policy-rules" data-slot="policy-rules"></div>
+    </main>
+    <footer class="itd-page-footer" data-slot="footer"></footer>
+  </div>
   <script type="module">
     window.__INTEGRITY_DISABLE_AUTOBOOT__ = true;
     import { mountDebuggerPage, getSharedEngineClient } from "${originPrefix}text-policy/app.mjs";
@@ -667,13 +838,24 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       scopeText: document.querySelector('[data-role="scope-bar"]')?.textContent ?? '',
     })`);
     assert.match(incCheck.decText, /Could not finish/);
-    assert.match(incCheck.decText, /required more checking than this browser run allows/i);
+    assert.match(incCheck.decText, /than the page's checking limit allows/i);
     assert.doesNotMatch(incCheck.markedText, /No marked characters/i);
+    assert.doesNotMatch(incCheck.markedText, /UTF-16 units/);
     assert.match(incCheck.markedText, /Could not finish scanning all characters/);
     assert.match(incCheck.rulesEmptyText, /Checking ran out of allowed steps/);
-    assert.match(incCheck.scopeText, /Stopped early before finishing/);
+    assert.equal(
+      incCheck.scopeText.trim(),
+      "Checking stopped early before finishing; later characters were not checked.",
+    );
     await checkInvariants("Incomplete Could not finish 1280x800");
     await capture("increment-e-incomplete-1280x800");
+    await setViewport(1900, 1850);
+    await checkInvariants("Incomplete Could not finish 1900x1850");
+    await capture("increment-e-incomplete-1900x1850");
+    await setViewport(390, 844);
+    await checkInvariants("Incomplete Could not finish 390x844");
+    await capture("increment-e-incomplete-390x844");
+    await setViewport(1280, 800);
 
     for (const ev of cdp.events) {
       if (ev.method === "Runtime.exceptionThrown") {

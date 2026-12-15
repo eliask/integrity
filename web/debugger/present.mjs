@@ -564,22 +564,27 @@ export function buildCompactContextLine(sourceMap, nativeStart, nativeEnd, prevI
     ? sourceMap.decodeNativeSlice(nextItem.span.start, nextItem.span.end)
     : null;
 
+  const hideSnippetContext =
+    sourceMap.hasMalformation ||
+    sourceMap.hasFoldedClusters ||
+    Boolean(wordSnap && (wordSnap.includes("[") || wordSnap.includes("]")));
+
   if (prevSlice && nextSlice) {
     const pairLabel = formatNeighborPair(prevSlice, nextSlice);
-    if (wordSnap) return `Between ${pairLabel} of "${wordSnap}".`;
-    if (lineSnippet) return `Between ${pairLabel} in "${lineSnippet}".`;
+    if (!hideSnippetContext && wordSnap) return `Between ${pairLabel} of "${wordSnap}".`;
+    if (!hideSnippetContext && lineSnippet) return `Between ${pairLabel} in "${lineSnippet}".`;
     return `Between ${pairLabel}.`;
   }
   if (!prevSlice && nextSlice) {
     const nextLbl = formatNeighborDisplayLabel(nextSlice);
-    if (wordSnap) return `At the start of line before ${nextLbl} ("${wordSnap}").`;
-    if (lineSnippet) return `At the start of line before ${nextLbl} in "${lineSnippet}".`;
+    if (!hideSnippetContext && wordSnap) return `At the start of line before ${nextLbl} ("${wordSnap}").`;
+    if (!hideSnippetContext && lineSnippet) return `At the start of line before ${nextLbl} in "${lineSnippet}".`;
     return `At the start before ${nextLbl}.`;
   }
   if (prevSlice && !nextSlice) {
     const prevLbl = formatNeighborDisplayLabel(prevSlice);
-    if (wordSnap) return `After ${prevLbl} ("${wordSnap}").`;
-    if (lineSnippet) return `After ${prevLbl} in "${lineSnippet}".`;
+    if (!hideSnippetContext && wordSnap) return `After ${prevLbl} ("${wordSnap}").`;
+    if (!hideSnippetContext && lineSnippet) return `After ${prevLbl} in "${lineSnippet}".`;
     return `After ${prevLbl}.`;
   }
   return "Standalone character in the text.";
@@ -708,6 +713,12 @@ export function presentRefusalExplanation({
   markerLabel = null,
   markerToken = null,
   selectedPackNames = null,
+  cause = null,
+  foldedCluster = null,
+  foldedMarkName = null,
+  prevNeighbor = null,
+  nextNeighbor = null,
+  matchingRuleCount = 0,
 }) {
   if (refusalClass === "invalid-encoding" || refusalTargetKind === "invalid-encoding") {
     const offset = typeof nativeStart === "number" ? nativeStart : 0;
@@ -715,12 +726,14 @@ export function presentRefusalExplanation({
       return {
         headline: `Unpaired UTF-16 surrogate at UTF-16 unit ${offset}.`,
         orderNote: null,
+        namesDecidingRule: true,
       };
     }
     const encLabel = sourceMap.encoding === "utf-8" ? "UTF-8" : sourceMap.encoding.toUpperCase();
     return {
       headline: `Invalid ${encLabel} byte sequence at byte offset ${offset}.`,
       orderNote: null,
+      namesDecidingRule: true,
     };
   }
 
@@ -728,19 +741,54 @@ export function presentRefusalExplanation({
     return {
       headline: "This text exceeds the maximum length allowed by this field.",
       orderNote: null,
+      namesDecidingRule: true,
     };
   }
   if (refusalClass === "min-limit-not-met" || refusalTargetKind === "min-limit") {
     return {
       headline: "This text is shorter than the minimum length required by this field.",
       orderNote: null,
+      namesDecidingRule: true,
     };
   }
   if (refusalClass === "repair-conflict") {
+    const prevChar =
+      typeof prevNeighbor?.codePoint === "number"
+        ? String.fromCodePoint(prevNeighbor.codePoint)
+        : null;
+    const nextChar =
+      typeof nextNeighbor?.codePoint === "number"
+        ? String.fromCodePoint(nextNeighbor.codePoint)
+        : null;
+    const targetDesc =
+      markerLabel && typeof codePoint === "number"
+        ? `${markerLabel.toLowerCase()} (${formatCodePointHex(codePoint)})`
+        : markerLabel
+          ? markerLabel.toLowerCase()
+          : "this character";
+    if (prevChar && nextChar && (!cause || /grapheme/i.test(cause))) {
+      const combined = (prevChar + nextChar).normalize("NFC");
+      if ([...combined].length === 1 && combined !== prevChar) {
+        const nextCpHex = formatCodePointHex(nextNeighbor.codePoint);
+        const nextDesc =
+          nextNeighbor.unicodeName?.toLowerCase() ??
+          nextNeighbor.plainName?.toLowerCase() ??
+          "combining mark";
+        const combinedCpHex = formatCodePointHex(combined.codePointAt(0));
+        const prevText = prevNeighbor.codePoint === 0x20 ? "space" : prevChar;
+        return {
+          headline: `Removing the ${targetDesc} would attach the ${nextDesc} (${nextCpHex}) to ${prevText}, giving ${combined} (${combinedCpHex}), a different character from what was written. The policy refuses instead of guessing.`,
+          orderNote: null,
+          namesDecidingRule: true,
+        };
+      }
+    }
+    const rule = ruleId ? presentRule(ruleId, catalogueRules) : null;
+    const rulePrefix = rule ? `Applying ${rule.name} to ${targetDesc}` : `Repairing ${targetDesc}`;
     return {
-      headline:
-        "This text triggers conflicting policy repairs: applying one repair (such as removing an invisible character between a letter and a combining accent) can change which character the accent attaches to, so the policy refuses the text instead of guessing.",
+      headline: `${rulePrefix} would change neighboring characters in a way that conflicts with another rule. The policy refuses instead of guessing.`,
       orderNote: null,
+      namesDecidingRule: true,
     };
   }
   if (refusalTargetKind === "repertoire") {
@@ -779,21 +827,53 @@ export function presentRefusalExplanation({
       namesDecidingRule: true,
     };
   }
+  if (ruleId === "excessive-marks@1") {
+    const rule = presentRule(ruleId, catalogueRules);
+    if (foldedCluster && foldedCluster.foldKind === "combining") {
+      const countText = foldedCluster.markCount.toLocaleString("en-US");
+      const rawName = foldedMarkName ? `${foldedMarkName.toLowerCase()}s` : "combining marks";
+      const markDesc =
+        foldedCluster.uniformCodePoint !== null
+          ? `${rawName} (${formatCodePointHex(foldedCluster.uniformCodePoint)})`
+          : rawName;
+      if (foldedCluster.baseChar) {
+        return {
+          headline: `${foldedCluster.baseChar} carries ${countText} ${markDesc} in a row; ${rule.name} refuses the seventh and later.`,
+          orderNote: null,
+          namesDecidingRule: true,
+        };
+      }
+      return {
+        headline: `${countText} ${markDesc} appear in a row; ${rule.name} refuses the seventh and later.`,
+        orderNote: null,
+        namesDecidingRule: true,
+      };
+    }
+    return {
+      headline: `Too many combining marks appear in a row; ${rule.name} refuses the seventh and later.`,
+      orderNote: null,
+      namesDecidingRule: true,
+    };
+  }
   if (ruleId === "mixed-script-words@1") {
+    const rule = presentRule(ruleId, catalogueRules);
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     if (Array.isArray(mixedScripts) && mixedScripts.length >= 2) {
       const sample = rawSlice ? ` ("${rawSlice}")` : "";
       return {
-        headline: `A word mixes writing systems${loc}: ${formatListPlain(mixedScripts)}${sample}.`,
+        headline: `A word${sample} mixes writing systems${loc} (${formatListPlain(mixedScripts)}), which ${rule.name} refuses.`,
         orderNote: null,
+        namesDecidingRule: true,
       };
     }
     return {
-      headline: `A word mixes incompatible writing systems${loc}.`,
+      headline: `A word mixes incompatible writing systems${loc}, which ${rule.name} refuses.`,
       orderNote: null,
+      namesDecidingRule: true,
     };
   }
 
+  const rule = presentRule(ruleId, catalogueRules);
   if (codePoint === 0x202e) {
     const cleanAfter = afterLineText?.trim() ?? "";
     const reversedPreview = cleanAfter ? [...cleanAfter].reverse().join("") : "";
@@ -803,45 +883,65 @@ export function presentRefusalExplanation({
     } else if (cleanAfter) {
       orderNote = `Stored as "${cleanAfter}", but most viewers display it as "${reversedPreview}".`;
     }
+    const headline =
+      matchingRuleCount >= 2
+        ? "A direction override changes how the following text reads."
+        : `A direction override changes how the following text reads (refused by ${rule.name}).`;
     return {
-      headline: "A direction override changes how the following text reads.",
+      headline,
       orderNote,
+      namesDecidingRule: matchingRuleCount < 2,
     };
   }
   if (codePoint >= 0x202a && codePoint <= 0x2069 && SPECIAL_SCALARS[codePoint]) {
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     return {
-      headline: `${SPECIAL_SCALARS[codePoint].shortName}${loc} alters bidirectional ordering.`,
+      headline: `${SPECIAL_SCALARS[codePoint].shortName}${loc} alters bidirectional ordering and is refused by ${rule.name}.`,
       orderNote: null,
+      namesDecidingRule: true,
     };
   }
   if (codePoint === 0x0003) {
     const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     return {
-      headline: `A hidden control character (End of text, Ctrl+C)${loc} is rejected by this field.`,
+      headline: `A hidden control character (End of text, Ctrl+C)${loc} is refused by ${rule.name}.`,
       orderNote: null,
+      namesDecidingRule: true,
     };
   }
   if (codePoint !== undefined && SPECIAL_SCALARS[codePoint]) {
     const sp = SPECIAL_SCALARS[codePoint];
     return {
-      headline: `${sp.shortName} is rejected by this field.`,
+      headline: `${sp.shortName} is refused by ${rule.name}.`,
       orderNote: null,
+      namesDecidingRule: true,
     };
   }
   if (ruleId === "line-breaks@1") {
-    return { headline: "Line breaks are not allowed in this field.", orderNote: null };
+    return {
+      headline: `Line breaks are not allowed in this field (refused by ${rule.name}).`,
+      orderNote: null,
+      namesDecidingRule: true,
+    };
   }
   if (ruleId === "repeated-spaces@1") {
-    return { headline: "Repeated interior spaces are not allowed in this field.", orderNote: null };
+    return {
+      headline: `Repeated interior spaces are not allowed in this field (refused by ${rule.name}).`,
+      orderNote: null,
+      namesDecidingRule: true,
+    };
   }
   if (ruleId === "blank@1") {
-    return { headline: "Blank-only text is not allowed in this field.", orderNote: null };
+    return {
+      headline: `Blank-only text is not allowed in this field (refused by ${rule.name}).`,
+      orderNote: null,
+      namesDecidingRule: true,
+    };
   }
-  const rule = presentRule(ruleId, catalogueRules);
   return {
-    headline: `${rule.name} rejects this character.`,
+    headline: `${rule.name} refuses this character.`,
     orderNote: null,
+    namesDecidingRule: true,
   };
 }
 

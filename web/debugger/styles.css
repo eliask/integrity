@@ -156,6 +156,7 @@ body.itd-page {
   width: 100%;
   margin: 0 auto;
   padding: 0.6rem 1.25rem 1.1rem;
+  font-family: var(--itd-sans);
   font-size: 0.82rem;
   color: var(--itd-muted);
 }
@@ -539,33 +540,15 @@ body.itd-page {
 }
 
 .itd-marked-text .itd-scope-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem 0.85rem;
   padding: 0.42rem 1rem;
   border-bottom: 1px solid var(--itd-border);
   background: var(--itd-surface-subtle);
-  font-size: 0.81rem;
+  font-size: 0.82rem;
   color: var(--itd-muted);
 }
 
-.itd-marked-text .itd-scope-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem 0.9rem;
-}
-
-.itd-marked-text .itd-scope-item strong {
-  color: var(--itd-fg);
-  font-weight: 600;
-}
-
-.itd-marked-text .itd-scope-nav {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
+.itd-marked-text .itd-scope-sentence {
+  display: block;
 }
 
 .itd-marked-text .itd-malformed-actions {
@@ -896,6 +879,8 @@ body.itd-page {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .itd-decision .itd-result-header {
@@ -938,6 +923,10 @@ body.itd-page {
 .itd-decision .itd-result-alternative {
   margin: 0;
   font-size: 0.94rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .itd-decision .itd-result-note {
@@ -977,7 +966,12 @@ body.itd-page {
 .itd-decision .itd-diff-value {
   font-family: var(--itd-mono);
   font-size: 0.94rem;
+  min-width: 0;
+  max-width: 100%;
+  max-height: 12rem;
+  overflow-y: auto;
   overflow-wrap: anywhere;
+  word-break: break-word;
   white-space: pre-wrap;
   display: flex;
   flex-wrap: wrap;
