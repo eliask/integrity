@@ -978,16 +978,195 @@ def generate_names(data, out):
     )
 
 
+GENERAL_CATEGORIES = (
+    ("Lu", "Uppercase_Letter"),
+    ("Ll", "Lowercase_Letter"),
+    ("Lt", "Titlecase_Letter"),
+    ("Lm", "Modifier_Letter"),
+    ("Lo", "Other_Letter"),
+    ("Mn", "Nonspacing_Mark"),
+    ("Mc", "Spacing_Mark"),
+    ("Me", "Enclosing_Mark"),
+    ("Nd", "Decimal_Number"),
+    ("Nl", "Letter_Number"),
+    ("No", "Other_Number"),
+    ("Pc", "Connector_Punctuation"),
+    ("Pd", "Dash_Punctuation"),
+    ("Ps", "Open_Punctuation"),
+    ("Pe", "Close_Punctuation"),
+    ("Pi", "Initial_Punctuation"),
+    ("Pf", "Final_Punctuation"),
+    ("Po", "Other_Punctuation"),
+    ("Sm", "Math_Symbol"),
+    ("Sc", "Currency_Symbol"),
+    ("Sk", "Modifier_Symbol"),
+    ("So", "Other_Symbol"),
+    ("Zs", "Space_Separator"),
+    ("Zl", "Line_Separator"),
+    ("Zp", "Paragraph_Separator"),
+    ("Cc", "Control"),
+    ("Cf", "Format"),
+    ("Cs", "Surrogate"),
+    ("Co", "Private_Use"),
+    ("Cn", "Unassigned"),
+)
+
+
+def generate_anatomy(data, out):
+    gc_aliases = {
+        fields[1]: fields[2]
+        for fields in rows(data, "PropertyValueAliases.txt")
+        if fields[0] == "gc" and len(fields[1]) == 2 and fields[1] != "LC"
+    }
+    assert gc_aliases == dict(GENERAL_CATEGORIES), "General_Category aliases mismatch"
+    gc_to_id = {short: i for i, (short, _) in enumerate(GENERAL_CATEGORIES)}
+    assert len(gc_to_id) == 30
+
+    gc_arr = bytearray([gc_to_id["Cn"]] * LIMIT)
+    for start, end, _, category, _ in unicode_ranges(data):
+        cat_id = gc_to_id[category]
+        gc_arr[start:end + 1] = bytes([cat_id]) * (end + 1 - start)
+
+    sc_pairs = sorted(
+        (fields[1], fields[2])
+        for fields in rows(data, "PropertyValueAliases.txt")
+        if fields[0] == "sc"
+    )
+    assert len(sc_pairs) < (1 << 9)
+    for short, long_name in sc_pairs:
+        assert len(short) == 4 and short.isascii(), short
+        assert long_name.isascii(), long_name
+    sc_short_to_id = {short: i for i, (short, _) in enumerate(sc_pairs)}
+    sc_long_to_id = {long_name: i for i, (_, long_name) in enumerate(sc_pairs)}
+
+    sc_arr = array("H", [sc_short_to_id["Zzzz"]] * LIMIT)
+    for field, name in rows(data, "Scripts.txt"):
+        start, end = span(field)
+        sid = sc_long_to_id[name]
+        for cp in range(start, end + 1):
+            sc_arr[cp] = sid
+
+    scx_map = {}
+    for field, codes in rows(data, "ScriptExtensions.txt"):
+        start, end = span(field)
+        tuple_ids = tuple(sc_short_to_id[code] for code in codes.split())
+        assert tuple_ids == tuple(sorted(tuple_ids)) and len(tuple_ids) >= 1
+        for cp in range(start, end + 1):
+            scx_map[cp] = tuple_ids
+
+    ext_pool = list(range(len(sc_pairs)))
+    ext_span = {(i,): (i, 1) for i in range(len(sc_pairs))}
+    for tuple_ids in sorted(set(scx_map.values())):
+        if tuple_ids not in ext_span:
+            offset = len(ext_pool)
+            ext_pool.extend(tuple_ids)
+            ext_span[tuple_ids] = (offset, len(tuple_ids))
+    assert len(ext_pool) < (1 << 12)
+    assert max(length for _, length in ext_span.values()) < (1 << 6)
+
+    packed = array("I")
+    for cp in range(LIMIT):
+        gc_val = gc_arr[cp]
+        sc_val = sc_arr[cp]
+        scx_off, scx_len = ext_span[scx_map.get(cp, (sc_val,))]
+        packed.append(gc_val | (sc_val << 5) | (scx_off << 14) | (scx_len << 26))
+
+    leaf_map = {}
+    row_ids = array("H", (leaf_map.setdefault(v, len(leaf_map)) for v in packed))
+    leaf_values = list(leaf_map)
+    assert len(leaf_values) <= 65536
+
+    page_size = 16
+    group_size = 32
+    page_map = {}
+    leaf_pages = array("H")
+    page_ids = array("H")
+    for i in range(0, LIMIT, page_size):
+        slice_rows = row_ids[i:i + page_size]
+        block = slice_rows.tobytes()
+        page_id = page_map.get(block)
+        if page_id is None:
+            page_id = len(page_map)
+            page_map[block] = page_id
+            leaf_pages.extend(slice_rows)
+        page_ids.append(page_id)
+    assert len(page_map) <= 65536
+
+    group_map = {}
+    mid_groups = array("H")
+    top = bytearray()
+    for i in range(0, len(page_ids), group_size):
+        slice_ids = page_ids[i:i + group_size]
+        block = slice_ids.tobytes()
+        group_id = group_map.get(block)
+        if group_id is None:
+            group_id = len(group_map)
+            group_map[block] = group_id
+            mid_groups.extend(slice_ids)
+        top.append(group_id)
+    assert len(group_map) <= 256
+
+    for cp in range(LIMIT):
+        g = top[cp >> 9]
+        p = mid_groups[(g << 5) | ((cp >> 4) & 31)]
+        r = leaf_pages[(p << 4) | (cp & 15)]
+        val = leaf_values[r]
+        assert val == packed[cp]
+        assert (val & 0x1F) == gc_arr[cp]
+        assert ((val >> 5) & 0x1FF) == sc_arr[cp]
+        off = (val >> 14) & 0xFFF
+        ln = (val >> 26) & 0x3F
+        assert tuple(ext_pool[off:off + ln]) == scx_map.get(cp, (sc_arr[cp],))
+
+    short_blob = "".join(short for short, _ in sc_pairs).encode("ascii")
+    long_blob = "".join(long_name for _, long_name in sc_pairs).encode("ascii")
+    long_offsets = [0]
+    for _, long_name in sc_pairs:
+        long_offsets.append(long_offsets[-1] + len(long_name))
+    assert long_offsets[-1] <= 0xFFFF
+
+    out.write("// Generated by bounded-unicode/tools/generate_properties.py.\n")
+    out.write("use crate::anatomy::RawScript;\n\n")
+    out.write(f"pub(super) const RAW_SCRIPT_COUNT: u16 = {len(sc_pairs)};\n")
+    out.write(f"pub(super) const RAW_SCRIPT_COMMON_ID: u16 = {sc_short_to_id['Zyyy']};\n")
+    out.write(f"pub(super) const RAW_SCRIPT_INHERITED_ID: u16 = {sc_short_to_id['Zinh']};\n")
+    out.write(f"pub(super) const RAW_SCRIPT_UNKNOWN_ID: u16 = {sc_short_to_id['Zzzz']};\n")
+    out.write(
+        "\n#[rustfmt::skip]\n"
+        f"pub(super) static RAW_SCRIPT_CODES: &[u8] = {_rust_byte_string_wrapped(short_blob)};\n"
+    )
+    out.write(
+        "\n#[rustfmt::skip]\n"
+        f"pub(super) static RAW_SCRIPT_NAMES_BYTES: &[u8] = {_rust_byte_string_wrapped(long_blob)};\n"
+    )
+    chunked_table(out, "RAW_SCRIPT_NAMES_OFFSETS", "u16", (f"{v}" for v in long_offsets), 16)
+    chunked_table(
+        out,
+        "ANATOMY_SCRIPT_EXTENSIONS",
+        "RawScript",
+        (f"RawScript::from_id({v})" for v in ext_pool),
+        8,
+    )
+    chunked_table(out, "ANATOMY_TOP", "u8", (f"{v}" for v in top), 16)
+    chunked_table(out, "ANATOMY_MID", "u16", (f"{v}" for v in mid_groups), 12)
+    chunked_table(out, "ANATOMY_PAGES", "u16", (f"{v}" for v in leaf_pages), 12)
+    chunked_table(out, "ANATOMY_LEAF", "u32", (f"0x{v:08X}" for v in leaf_values), 8)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) not in (3, 4, 5):
         raise SystemExit(
-            "usage: generate_properties.py <ucd-dir> <generated_properties.rs> [generated_scalar_names.rs]"
+            "usage: generate_properties.py <ucd-dir> <generated_properties.rs> [generated_scalar_names.rs [generated_anatomy.rs]]"
         )
     data = Path(sys.argv[1])
     properties = Path(sys.argv[2])
     with properties.open("w", encoding="utf-8", newline="\n") as out:
         generate(data, out)
-    if len(sys.argv) == 4:
+    if len(sys.argv) >= 4:
         names_path = Path(sys.argv[3])
         with names_path.open("w", encoding="utf-8", newline="\n") as out:
             generate_names(data, out)
+    if len(sys.argv) == 5:
+        anatomy_path = Path(sys.argv[4])
+        with anatomy_path.open("w", encoding="utf-8", newline="\n") as out:
+            generate_anatomy(data, out)

@@ -7,7 +7,10 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
+pub mod anatomy;
 pub mod emoji;
+#[cfg(all(feature = "edition-u18", feature = "anatomy"))]
+mod generated_anatomy;
 #[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
 mod generated_properties;
 #[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
@@ -16,6 +19,10 @@ pub mod grapheme;
 pub mod names;
 pub mod normalization;
 
+pub use anatomy::{
+    DecodeFailure, DecodeFailureReason, DecodePrefixOutcome, DecodedScalar, GeneralCategory,
+    RawScript, RawSource, observe_verified_prefix,
+};
 pub use emoji::EmojiCursor;
 pub use names::ScalarName;
 pub use normalization::{NormalizationChange, NormalizationError, NormalizationScratch};
@@ -333,6 +340,9 @@ pub(crate) struct EditionBackend {
     pub has_scalar_names: bool,
     #[cfg(feature = "scalar-names")]
     pub compressed_names: Option<&'static names::CompressedNames>,
+    pub has_anatomy: bool,
+    #[cfg(feature = "anatomy")]
+    pub anatomy: Option<&'static anatomy::AnatomyTables>,
 }
 
 impl EditionBackend {
@@ -383,6 +393,9 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     has_scalar_names: cfg!(feature = "scalar-names"),
     #[cfg(feature = "scalar-names")]
     compressed_names: Some(&names::U18_COMPRESSED_NAMES),
+    has_anatomy: cfg!(feature = "anatomy"),
+    #[cfg(feature = "anatomy")]
+    anatomy: Some(&anatomy::U18_ANATOMY_TABLES),
 };
 
 /// Kind of sanctioned two-scalar Unicode variation sequence.
@@ -772,6 +785,94 @@ impl Edition {
     pub fn classify_scalar_name(&self, scalar: char) -> ScalarName {
         names::classify_scalar_name_in(self.backend, scalar)
     }
+
+    /// Whether full UCD `General_Category`, raw `Script`, and raw `Script_Extensions` anatomy
+    /// tables are compiled in for this edition.
+    pub const fn has_anatomy(&self) -> bool {
+        self.backend.has_anatomy
+    }
+
+    /// Full two-letter UCD `General_Category` of `scalar` under this edition, or `None` when the
+    /// `anatomy` feature is disabled.
+    pub fn general_category(&self, scalar: char) -> Option<GeneralCategory> {
+        #[cfg(feature = "anatomy")]
+        {
+            self.backend.anatomy?.general_category(scalar)
+        }
+        #[cfg(not(feature = "anatomy"))]
+        {
+            let _ = scalar;
+            None
+        }
+    }
+
+    /// Raw UCD `Script` of `scalar` (including `Zyyy`, `Zinh`, and `Zzzz`) under this edition, or
+    /// `None` when the `anatomy` feature is disabled.
+    pub fn raw_script(&self, scalar: char) -> Option<RawScript> {
+        #[cfg(feature = "anatomy")]
+        {
+            self.backend.anatomy?.raw_script(scalar)
+        }
+        #[cfg(not(feature = "anatomy"))]
+        {
+            let _ = scalar;
+            None
+        }
+    }
+
+    /// Raw UCD `Script_Extensions` slice of `scalar` (returning `[raw_script]` when absent from
+    /// `ScriptExtensions.txt` per UAX #24) under this edition, or `None` when `anatomy` is disabled.
+    pub fn script_extensions(&self, scalar: char) -> Option<&'static [RawScript]> {
+        #[cfg(feature = "anatomy")]
+        {
+            self.backend.anatomy?.script_extensions(scalar)
+        }
+        #[cfg(not(feature = "anatomy"))]
+        {
+            let _ = scalar;
+            None
+        }
+    }
+
+    /// Look up a raw UCD `Script` by its four-letter ISO-15924 code (for example `"Latn"`,
+    /// `"Zyyy"`, `"Zinh"`, `"Zzzz"`), or `None` if unknown or when `anatomy` is disabled.
+    pub fn raw_script_from_code(&self, code: &str) -> Option<RawScript> {
+        #[cfg(feature = "anatomy")]
+        {
+            self.backend.anatomy?.raw_script_from_code(code)
+        }
+        #[cfg(not(feature = "anatomy"))]
+        {
+            let _ = code;
+            None
+        }
+    }
+
+    /// Short four-letter ISO-15924 code of `script` under this edition, or `None` when unavailable.
+    pub fn raw_script_code(&self, script: RawScript) -> Option<&'static str> {
+        #[cfg(feature = "anatomy")]
+        {
+            self.backend.anatomy?.raw_script_code(script)
+        }
+        #[cfg(not(feature = "anatomy"))]
+        {
+            let _ = script;
+            None
+        }
+    }
+
+    /// Long UCD alias of `script` (for example `"Latin"`) under this edition, or `None` when unavailable.
+    pub fn raw_script_name(&self, script: RawScript) -> Option<&'static str> {
+        #[cfg(feature = "anatomy")]
+        {
+            self.backend.anatomy?.raw_script_name(script)
+        }
+        #[cfg(not(feature = "anatomy"))]
+        {
+            let _ = script;
+            None
+        }
+    }
 }
 
 /// Dyn-compatible work meter: decides whether Unicode processing continues.
@@ -1095,6 +1196,9 @@ mod tests {
         has_scalar_names: false,
         #[cfg(feature = "scalar-names")]
         compressed_names: None,
+        has_anatomy: false,
+        #[cfg(feature = "anatomy")]
+        anatomy: None,
     };
 
     const TEST_EDITION: Edition = Edition {

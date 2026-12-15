@@ -141,7 +141,8 @@ fn generate_unicode_tables(root: &Path, input: &Path, working: &Path) -> io::Res
         .arg(root.join("tools/generate_properties.py"))
         .arg(input)
         .arg(working.join("generated_properties.rs"))
-        .arg(working.join("generated_scalar_names.rs")))?;
+        .arg(working.join("generated_scalar_names.rs"))
+        .arg(working.join("generated_anatomy.rs")))?;
     let normalization_generator =
         working.join(format!("normalization{}", std::env::consts::EXE_SUFFIX));
     compile_generator(
@@ -201,6 +202,10 @@ fn pinned_unicode_18_inputs_reproduce_unicode_tables() -> io::Result<()> {
     same_bytes(
         &root.join("src/generated_scalar_names.rs"),
         &temp.path().join("generated_scalar_names.rs"),
+    )?;
+    same_bytes(
+        &root.join("src/generated_anatomy.rs"),
+        &temp.path().join("generated_anatomy.rs"),
     )?;
     for name in ["combining_class.rs", "decomposition.rs", "composition.rs"] {
         same_bytes(
