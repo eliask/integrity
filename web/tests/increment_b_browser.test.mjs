@@ -466,6 +466,8 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       markerClass: document.querySelector('.text-marker')?.className ?? '',
     })`);
     assert.match(f01State.result, /Two rules reject this character: Direction controls and Invisible characters\./);
+    assert.match(f01State.result, /Stored as "txt\.exe", but most viewers display it as "exe\.txt"\./);
+    assert.doesNotMatch(f01State.result, /override enabled/i);
     assert.match(f01State.result, /Turning off Direction controls alone still results in refusal by Invisible characters\./);
     assert.equal(f01State.hasStored, false);
     assert.equal(f01State.hasCopy, false);
@@ -572,6 +574,9 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
           markedTop: document.getElementById('marked-list').getBoundingClientRect().top,
           stageTop: document.getElementById('text-stage').getBoundingClientRect().top,
           revealText: document.getElementById('active-line-reveal').textContent,
+          resultText: document.getElementById('region-result').textContent,
+          jumpText: document.getElementById('btn-jump-refusal')?.textContent ?? '',
+          rulesText: document.getElementById('region-policy-rules').textContent,
         };
       })()`);
 
@@ -586,6 +591,12 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       assert.match(denseGeom.markedText, /Word joiner/);
       assert.match(denseGeom.markedText, /Right-to-left override/);
       assert.match(denseGeom.revealText, /Line 4 \(logical order\)/);
+      assert.match(denseGeom.resultText, /On line 4, "Page 4 file: \[RLO\]txt\.exe" displays as "…exe\.txt"\./);
+      assert.equal(denseGeom.jumpText.trim(), "Jump to line 4");
+      assert.match(denseGeom.rulesText, /Direction controls/);
+      assert.match(denseGeom.rulesText, /Invisible characters/);
+      assert.match(denseGeom.rulesText, /Hidden paste characters/);
+      assert.match(denseGeom.rulesText, /Look-alike spaces/);
       await capture(`increment-b-dense-${w}x${h}`);
     }
 
@@ -608,6 +619,8 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     })`);
     assert.match(viewportCheck1280.revealText, /ZWSP.*SHY|SHY/);
     assert.match(viewportCheck1280.detailText, /U\+00AD/);
+    assert.match(viewportCheck1280.detailText, /On a refused text, repairs to other characters aren't reported here\./);
+    assert.doesNotMatch(viewportCheck1280.detailText, /not reached or unchanged/i);
     assert.ok(
       viewportCheck1280.resultBottom <= viewportCheck1280.winHeight,
       `Result pushed below 1280x800 viewport: resultBottom=${viewportCheck1280.resultBottom}, winHeight=${viewportCheck1280.winHeight}`,
@@ -632,7 +645,14 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       "ZWSP group 2 of 3 moves active reveal to Line 3",
     );
 
-    // Capture dense detail on 390x844 & 1900x1850
+    // Jump back to line 4 refusal via #btn-jump-refusal -> active reveal returns to Line 4 & detail opens U+202E
+    await cdp.evaluate("document.getElementById('btn-jump-refusal').click()");
+    await cdp.waitFor(
+      "() => document.getElementById('active-line-reveal').textContent.includes('Line 4 (logical order)') && document.getElementById('character-detail').textContent.includes('U+202E') && document.getElementById('character-detail').textContent.includes('E2 80 AE')",
+      "jump to line 4 selects RLO on line 4",
+    );
+
+    // Capture dense detail on 1900x1850 & 390x844
     await setViewport(1900, 1850);
     await checkInvariantsAtViewport("Dense detail 1900x1850");
     await capture("increment-b-dense-detail-1900x1850");
@@ -640,6 +660,33 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await setViewport(390, 844);
     await checkInvariantsAtViewport("Dense detail 390x844");
     await capture("increment-b-dense-detail-390x844");
+
+    // Live toggle off Direction controls & Invisible characters on dense-pasted-excerpt -> Accepted with repairs
+    await setViewport(1280, 800);
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
+      sel.value = 'off';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.getElementById('region-result').textContent.includes('Invisible characters') && document.querySelector('select[data-rule-id=\"invisibles@1\"]') !== null",
+      "dense excerpt bidi off before toggling invisibles",
+    );
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
+      sel.value = 'off';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.getElementById('region-result').textContent.includes('Accepted with')",
+      "dense excerpt accepted with repairs when bidi + invisibles off",
+    );
+    await checkInvariantsAtViewport("Dense accepted repairs 1280x800");
+    await cdp.evaluate("document.getElementById('btn-reset-policy').click()");
+    await cdp.waitFor(
+      "() => document.getElementById('region-result').textContent.includes('Refused')",
+      "dense policy reset",
+    );
 
     // Verify zero console/page/network errors
     for (const ev of cdp.events) {

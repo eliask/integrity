@@ -20,6 +20,7 @@ import {
   presentFieldProfile,
   presentRefusalExplanation,
   presentRule,
+  REPAIR_RULE_BY_SCALAR,
   SPECIAL_SCALARS,
   splitUtf8Lines,
   utf8ByteOffsetToUtf16Index,
@@ -365,8 +366,10 @@ function buildMarkers({ state, repairs }) {
       policyEffectSentence = repairRuleTitle
         ? `Removed or modified by ${repairRuleTitle}.`
         : "Modified by this field policy.";
+    } else if (vm?.verdictKind === "refuse") {
+      policyEffectSentence = "On a refused text, repairs to other characters aren't reported here.";
     } else {
-      policyEffectSentence = "Marked in the text; not reached or unchanged under current rules.";
+      policyEffectSentence = "Left unchanged under current rules.";
     }
 
     return Object.freeze({
@@ -444,13 +447,30 @@ function formatAlternativeSentence(probe) {
   return null;
 }
 
-function buildDecisionSummary({ state, repairs, markers }) {
+function formatLineLogicalPreview(bytes, lineByteStart, lineByteEnd) {
+  const raw = decodeUtf8Slice(bytes, lineByteStart, lineByteEnd);
+  let out = "";
+  for (const ch of raw) {
+    const cp = ch.codePointAt(0);
+    if (cp === 0x00a0) {
+      out += " ";
+    } else if (typeof cp === "number" && SPECIAL_SCALARS[cp]) {
+      out += `[${SPECIAL_SCALARS[cp].token}]`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function buildDecisionSummary({ state, repairs, markers, lines }) {
   if (state.phase === "loading" || state.phase === "checking") {
     return Object.freeze({
       kind: "checking",
       heading: "Checking text…",
       summary: "Evaluating against the active field policy.",
       orderNote: null,
+      refusalLocation: null,
       overlapSentence: null,
       incompleteNotice: null,
       alternativeSentence: null,
@@ -467,6 +487,7 @@ function buildDecisionSummary({ state, repairs, markers }) {
       heading: "Could not complete check",
       summary: state.errorMessage ?? "Inspection did not finish.",
       orderNote: null,
+      refusalLocation: null,
       overlapSentence: null,
       incompleteNotice: null,
       alternativeSentence: null,
@@ -491,6 +512,7 @@ function buildDecisionSummary({ state, repairs, markers }) {
       heading: "Could not finish",
       summary: "The inspection ran out of allowed checking steps before reaching a final answer.",
       orderNote: null,
+      refusalLocation: null,
       overlapSentence: null,
       incompleteNotice: null,
       alternativeSentence: null,
@@ -502,12 +524,24 @@ function buildDecisionSummary({ state, repairs, markers }) {
   }
 
   if (vm.verdictKind === "refuse") {
+    const bytes = state.specimen?.getBytesCopy?.() ?? new Uint8Array(0);
     const refMarker = markers.find((m) => m.kind === "refuse") ?? null;
+    const refLine = refMarker ? lines[refMarker.lineIndex] ?? null : null;
     const ruleId = vm.refusalSummary?.target?.kind === "rule" ? vm.refusalSummary.target.id : null;
+    const afterLineText =
+      refMarker && refLine
+        ? decodeUtf8Slice(bytes, refMarker.byteEnd, refLine.byteEnd)
+        : refMarker?.afterContext;
+    const lineLogicalPreview =
+      refLine ? formatLineLogicalPreview(bytes, refLine.byteStart, refLine.byteEnd) : null;
+
     const refExplain = presentRefusalExplanation({
       ruleId,
       codePoint: refMarker?.codePoint,
-      afterText: refMarker?.afterContext,
+      afterLineText,
+      lineLogicalPreview,
+      lineNumber: refLine?.lineNumber ?? 1,
+      totalLines: lines.length,
     });
 
     const matchTitles = refMarker?.matchingRuleTitles ?? [];
@@ -524,11 +558,20 @@ function buildDecisionSummary({ state, repairs, markers }) {
       ? "Other rules may also match this text because the full finding check did not finish."
       : null;
 
+    const refusalLocation = refMarker
+      ? Object.freeze({
+          markerId: refMarker.id,
+          lineIndex: refMarker.lineIndex,
+          label: lines.length > 1 ? `Jump to line ${refLine?.lineNumber ?? 1}` : "Jump to character",
+        })
+      : null;
+
     return Object.freeze({
       kind: "refuse",
       heading: "Refused",
       summary: refExplain.headline,
       orderNote: refExplain.orderNote,
+      refusalLocation,
       overlapSentence,
       incompleteNotice,
       alternativeSentence: formatAlternativeSentence(state.alternativeProbe),
@@ -567,6 +610,7 @@ function buildDecisionSummary({ state, repairs, markers }) {
     heading,
     summary,
     orderNote: null,
+    refusalLocation: null,
     overlapSentence: null,
     incompleteNotice: obsIncomplete
       ? "Observation markers stopped early because this input exceeded the observation limit."
@@ -599,6 +643,16 @@ function buildPolicyPanel({ state, repairs }) {
     repairCounts.set(r.ruleId, (repairCounts.get(r.ruleId) ?? 0) + 1);
   }
 
+  const observedRelevantRules = new Set();
+  if (vm?.verdictKind === "refuse") {
+    for (const obs of vm?.frame?.metadata?.report?.observations ?? []) {
+      const ruleId = typeof obs.scalar === "number" ? REPAIR_RULE_BY_SCALAR[obs.scalar] : null;
+      if (!ruleId) continue;
+      const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
+      if (effAct !== "off") observedRelevantRules.add(ruleId);
+    }
+  }
+
   const orderedRuleIds = [];
   const addId = (id) => {
     if (id && !orderedRuleIds.includes(id)) orderedRuleIds.push(id);
@@ -606,6 +660,7 @@ function buildPolicyPanel({ state, repairs }) {
   addId(decidingRuleId);
   for (const fid of findingRules) addId(fid);
   for (const rid of repairCounts.keys()) addId(rid);
+  for (const rrid of observedRelevantRules) addId(rrid);
   for (const oid of Object.keys(state.ruleOverrides ?? {})) addId(oid);
 
   const affectedRules = orderedRuleIds.map((ruleId) => {
@@ -626,6 +681,8 @@ function buildPolicyPanel({ state, repairs }) {
       const cnt = repairCounts.get(ruleId);
       effectLine =
         cnt === 1 ? "Applied 1 repair in this text." : `Applied ${cnt} repairs in this text.`;
+    } else if (observedRelevantRules.has(ruleId)) {
+      effectLine = "Acts on matching characters; on a refused text, repairs aren't reported here.";
     } else if (currentAction === "off") {
       effectLine = "Turned off right now.";
     } else {
@@ -726,7 +783,7 @@ export function deriveFirstScreenViewModel(state) {
     segments: buildLogicalLineSegments(bytes, curLine.byteStart, curLine.byteEnd, lineMarkers),
   });
 
-  const decision = buildDecisionSummary({ state, repairs, markers });
+  const decision = buildDecisionSummary({ state, repairs, markers, lines });
   const policyPanel = buildPolicyPanel({ state, repairs });
 
   const aboutParts = [];

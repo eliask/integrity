@@ -217,6 +217,19 @@ export const SPECIAL_SCALARS = Object.freeze({
   }),
 });
 
+/**
+ * Maps observed special code points to known repair rules in the policy
+ * catalogue so the rules panel can surface relevant repair rules even on
+ * refused inputs without claiming per-character repairs that weren't reported.
+ */
+export const REPAIR_RULE_BY_SCALAR = Object.freeze({
+  0x00a0: "space-variants@1",
+  0x00ad: "paste-debris@1",
+  0x200b: "paste-debris@1",
+  0x2060: "paste-debris@1",
+  0xfeff: "paste-debris@1",
+});
+
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
 
 export function formatCodePointHex(cp) {
@@ -449,34 +462,46 @@ function titleCaseUnicodeName(raw) {
   return lower.charAt(0).toUpperCase() + lower.slice(1);
 }
 
-export function presentRefusalExplanation({ ruleId, codePoint, afterText }) {
+export function presentRefusalExplanation({
+  ruleId,
+  codePoint,
+  afterLineText,
+  lineLogicalPreview,
+  lineNumber,
+  totalLines,
+}) {
   if (codePoint === 0x202e) {
-    const cleanAfter = afterText?.trim() ?? "";
+    const cleanAfter = afterLineText?.trim() ?? "";
     const reversedPreview = cleanAfter ? [...cleanAfter].reverse().join("") : "";
+    let orderNote = null;
+    if (totalLines > 1 && lineLogicalPreview && reversedPreview) {
+      orderNote = `On line ${lineNumber}, "${lineLogicalPreview}" displays as "…${reversedPreview}".`;
+    } else if (cleanAfter) {
+      orderNote = `Stored as "${cleanAfter}", but most viewers display it as "${reversedPreview}".`;
+    }
     return {
-      headline: "A direction override changes how the following text appears to read.",
-      orderNote:
-        cleanAfter
-          ? `Stored in memory as "${cleanAfter}", which a viewer with override enabled can display as "${reversedPreview}".`
-          : null,
+      headline: "A direction override changes how the following text reads.",
+      orderNote,
     };
   }
   if (codePoint >= 0x202a && codePoint <= 0x2069 && SPECIAL_SCALARS[codePoint]) {
+    const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     return {
-      headline: `${SPECIAL_SCALARS[codePoint].shortName} alters bidirectional ordering.`,
+      headline: `${SPECIAL_SCALARS[codePoint].shortName}${loc} alters bidirectional ordering.`,
       orderNote: null,
     };
   }
   if (codePoint === 0x0003) {
+    const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
     return {
-      headline: "A hidden control character (End of text, Ctrl+C) is rejected by this field.",
+      headline: `A hidden control character (End of text, Ctrl+C)${loc} is rejected by this field.`,
       orderNote: null,
     };
   }
   if (codePoint !== undefined && SPECIAL_SCALARS[codePoint]) {
     const sp = SPECIAL_SCALARS[codePoint];
     return {
-      headline: `${sp.shortName} is rejected under ${presentFieldProfile(ruleId ? undefined : "prose@1").name}.`,
+      headline: `${sp.shortName} is rejected by this field.`,
       orderNote: null,
     };
   }

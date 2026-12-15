@@ -1077,12 +1077,27 @@ export class DebuggerApp {
         : dec.kind === "refuse"
           ? "verdict-pill is-refuse"
           : "verdict-pill is-checking";
+    const headerItems = [el("span", { className: pillClass, textContent: dec.heading })];
+    if (dec.refusalLocation) {
+      headerItems.push(
+        el("button", {
+          type: "button",
+          id: "btn-jump-refusal",
+          className: "btn-compact",
+          textContent: dec.refusalLocation.label,
+          onClick: () =>
+            this.#dispatch({
+              type: "SELECT_MARKER",
+              markerId: dec.refusalLocation.markerId,
+              forceSelect: true,
+              lineIndex: dec.refusalLocation.lineIndex,
+            }),
+        }),
+      );
+    }
+
     const children = [
-      el(
-        "div",
-        { className: "result-header" },
-        el("span", { className: pillClass, textContent: dec.heading }),
-      ),
+      el("div", { className: "result-header" }, ...headerItems),
       el("p", { className: "result-summary", textContent: dec.summary }),
     ];
 
