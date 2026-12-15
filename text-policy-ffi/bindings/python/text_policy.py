@@ -498,7 +498,9 @@ def _read_sized_bytes(call: Any, context: str, initial_cap: int = 512) -> bytes:
         buf = (ctypes.c_uint8 * needed)()
         status = call(buf, needed, ctypes.byref(out_len))
     _check_status(status, context)
-    return bytes(buf[: out_len.value])
+    if out_len.value == 0:
+        return b""
+    return ctypes.string_at(buf, out_len.value)
 
 
 def _read_borrowed_bytes(call: Any, context: str) -> bytes:
@@ -709,7 +711,7 @@ class Policy:
             )
         if status == STATUS_POLICY_ERROR:
             shown = min(err_len.value, err_cap)
-            detail = bytes(err_buf[:shown]).decode("utf-8", errors="replace")
+            detail = ctypes.string_at(err_buf, shown).decode("utf-8", errors="replace") if shown > 0 else ""
             raise TextPolicyError(status, detail)
         _check_status(status, "tp_policy_compile")
         if not out_policy:
