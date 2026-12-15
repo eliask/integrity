@@ -27,9 +27,31 @@ const BLOCK: usize = 256;
 #[cfg(feature = "edition-u18")]
 const LATIN_FAMILY_MASK: u8 = 0b11_1001;
 
+#[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CleanFastPathKind {
+    Empty,
+    AsciiBlocked,
+    AsciiThenSingleton,
+    SingletonPaged,
+}
+
+impl CleanFastPathKind {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Empty => "empty-fast-path",
+            Self::AsciiBlocked => "ascii-blocked",
+            Self::AsciiThenSingleton => "ascii-then-singleton",
+            Self::SingletonPaged => "singleton-paged",
+        }
+    }
+}
+
 pub(crate) struct CleanCert {
     pub(crate) counts: Counts,
     pub(crate) output_bytes: u64,
+    #[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
+    pub(crate) kind: CleanFastPathKind,
 }
 
 #[cfg(feature = "edition-u18")]
@@ -83,28 +105,32 @@ pub(crate) fn try_clean_fast_path(
                 unicode_version: plan.edition.unicode_version(),
             },
             output_bytes: 0,
+            kind: CleanFastPathKind::Empty,
         }));
     }
 
     let is_label = field == FieldId::LABEL_V1;
     let ascii_admits_latin = packs.is_none_or(|p| p.contains(PackId::LATIN_V1));
-    let (scalars, utf16_units) = if ascii_admits_latin {
+    let ((scalars, utf16_units), kind) = if ascii_admits_latin {
         match scan_ascii_blocked(decoded.as_bytes(), is_label, work)? {
-            AsciiScan::CleanAscii => (decoded.len(), decoded.len()),
+            AsciiScan::CleanAscii => (
+                (decoded.len(), decoded.len()),
+                CleanFastPathKind::AsciiBlocked,
+            ),
             AsciiScan::DirectRunCore => return Ok(None),
             AsciiScan::Fallback(clean_end) => {
                 let Some(pair) = scan_singleton_from(decoded, clean_end, is_label, packs, work)?
                 else {
                     return Ok(None);
                 };
-                pair
+                (pair, CleanFastPathKind::AsciiThenSingleton)
             }
         }
     } else {
         let Some(pair) = scan_singleton_from(decoded, 0, is_label, packs, work)? else {
             return Ok(None);
         };
-        pair
+        (pair, CleanFastPathKind::SingletonPaged)
     };
 
     let scalars_u64 = u64::try_from(scalars).unwrap_or(u64::MAX);
@@ -144,6 +170,7 @@ pub(crate) fn try_clean_fast_path(
             unicode_version: plan.edition.unicode_version(),
         },
         output_bytes: total_bytes,
+        kind,
     }))
 }
 

@@ -8,7 +8,8 @@ use text_policy::{
 
 use crate::codec::{
     FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES,
-    MAX_SPECIMEN_UTF16_UNITS, write_known_str, write_schema, write_str,
+    MAX_SPECIMEN_UTF16_UNITS, MAX_TRACE_BYTES, MAX_TRACE_EVENTS, write_known_str, write_schema,
+    write_str,
 };
 
 #[derive(Clone, Debug)]
@@ -114,13 +115,14 @@ pub(crate) fn write_provider_identity(
     write_str(out, &provider.build_id)?;
     out.write_str("},\"algorithms\":[")?;
     let u_ver = edition.map(|e| e.unicode_version());
-    let algs: [(&str, Option<&str>); 7] = [
+    let algs: [(&str, Option<&str>); 8] = [
         ("core@1", Some("1")),
         ("policy-document@1", Some("1")),
         (ACCOUNTING_EDITION, Some("1")),
         ("strict-decode", Some("1")),
         ("uax29-grapheme", u_ver),
         ("uax15-nfc", u_ver),
+        ("canonical-construction", u_ver),
         ("ucd-anatomy", u_ver),
     ];
     for (idx, (alg_id, ver)) in algs.iter().enumerate() {
@@ -495,27 +497,49 @@ pub(crate) fn write_capabilities_json(
         },
         CapSpec {
             id: "stages",
-            available: false,
-            reason: Some("not-recorded-until-s4"),
+            available: has_edition,
+            reason: if has_edition {
+                None
+            } else {
+                Some("edition disabled in build")
+            },
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &[],
-            limits: &[],
+            algorithm_ids: &["core@1", ACCOUNTING_EDITION],
+            limits: &[
+                ("max_trace_events", MAX_TRACE_EVENTS),
+                ("max_frame_bytes", MAX_FRAME_BYTES),
+            ],
         },
         CapSpec {
             id: "diagnose",
-            available: false,
-            reason: Some("not-recorded-until-s4"),
+            available: has_edition,
+            reason: if has_edition {
+                None
+            } else {
+                Some("edition disabled in build")
+            },
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &[],
-            limits: &[],
+            algorithm_ids: &["core@1", ACCOUNTING_EDITION, "uax15-nfc"],
+            limits: &[
+                ("max_trace_events", MAX_TRACE_EVENTS),
+                ("max_retained_bytes", MAX_TRACE_BYTES),
+                ("max_frame_bytes", MAX_FRAME_BYTES),
+            ],
         },
         CapSpec {
             id: "normalization",
-            available: false,
-            reason: Some("not-recorded-until-s4"),
+            available: has_edition,
+            reason: if has_edition {
+                None
+            } else {
+                Some("edition disabled in build")
+            },
             input_kinds: &["decoded-text"],
-            algorithm_ids: &[],
-            limits: &[],
+            algorithm_ids: &["uax15-nfc", "canonical-construction"],
+            limits: &[
+                ("max_page_items", MAX_PAGE_ITEMS),
+                ("max_response_bytes", MAX_PAGE_BYTES),
+            ],
         },
         CapSpec {
             id: "name-aliases",

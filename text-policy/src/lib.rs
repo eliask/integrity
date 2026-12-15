@@ -18,6 +18,7 @@ mod location;
 mod policy;
 mod profile;
 mod scan;
+pub mod trace;
 
 pub use canonical::{
     CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, JcsInt, JcsObject, JcsValue,

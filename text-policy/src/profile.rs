@@ -2,10 +2,14 @@ use std::fmt;
 
 use bounded_unicode::Edition;
 
-use crate::evaluation::{Evaluation, evaluate_in_execution, evaluate_one_shot};
+use crate::evaluation::{
+    Evaluation, evaluate_in_execution_observed, evaluate_into_execution_observed,
+    evaluate_one_shot_observed,
+};
 use crate::execution::{AdmissionRequirements, Execution, ExecutionError, SourceHandle, Workspace};
 use crate::policy::check_rule_feature_for_edition;
 use crate::profile::repertoire::check_repertoire_features;
+use crate::trace::{EvaluationObserver, NoopObserver};
 use crate::{
     FieldId, IngressConfig, Input, Limits, ParseLimits, PolicyDocumentError, PolicyMatcher,
     ReportOptions, ResolvedPolicy, RuleAction, RuleId, UnknownId,
@@ -362,6 +366,37 @@ impl CompiledPlan {
             .flatten()
             .copied()
     }
+
+    pub(crate) const fn has_prelim_repairs(&self) -> bool {
+        self.prelim_repairs_len > 0
+    }
+
+    pub(crate) const fn has_candidate_matchers(&self) -> bool {
+        self.candidate_matchers_len > 0
+    }
+
+    pub(crate) const fn has_postcondition_matchers(&self) -> bool {
+        self.postcondition_matchers_len > 0
+    }
+
+    pub(crate) const fn has_output_matchers_after_nfc(&self) -> bool {
+        self.output_matchers_after_nfc_len > 0
+    }
+
+    pub(crate) fn has_any_limits(&self) -> bool {
+        self.max_limits.iter().any(Option::is_some) || self.min_limits.iter().any(Option::is_some)
+    }
+
+    pub(crate) fn supports_clean_fast_path(&self) -> bool {
+        #[cfg(feature = "edition-u18")]
+        {
+            self.clean_field_kind.is_some() && self.edition == Edition::U18_0_2026
+        }
+        #[cfg(not(feature = "edition-u18"))]
+        {
+            false
+        }
+    }
 }
 
 /// A reusable compiled publication profile with an optional field ID.
@@ -511,7 +546,33 @@ impl Profile {
         budget: crate::Budget,
         options: &ReportOptions,
     ) -> Evaluation<'a> {
-        evaluate_one_shot(self, input.into(), budget, options)
+        let mut noop = NoopObserver;
+        evaluate_one_shot_observed(self, input.into(), budget, options, &mut noop)
+    }
+
+    /// Infallibly evaluate `input` under this profile while recording observations into `observer`.
+    ///
+    /// Observers never affect admission verdicts, outputs, ledgers, or resource accounting.
+    pub fn evaluate_with_observer<'a, O: EvaluationObserver>(
+        &self,
+        input: impl Into<Input<'a>>,
+        budget: crate::Budget,
+        observer: &mut O,
+    ) -> Evaluation<'a> {
+        self.evaluate_with_options_and_observer(input, budget, &ReportOptions::default(), observer)
+    }
+
+    /// Infallibly evaluate `input` under this profile, explicit [`ReportOptions`], and `observer`.
+    ///
+    /// Observers never affect admission verdicts, outputs, ledgers, or resource accounting.
+    pub fn evaluate_with_options_and_observer<'a, O: EvaluationObserver>(
+        &self,
+        input: impl Into<Input<'a>>,
+        budget: crate::Budget,
+        options: &ReportOptions,
+        observer: &mut O,
+    ) -> Evaluation<'a> {
+        evaluate_one_shot_observed(self, input.into(), budget, options, observer)
     }
 
     /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and default
@@ -530,6 +591,27 @@ impl Profile {
         )
     }
 
+    /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`], explicit
+    /// [`AdmissionRequirements`], and `observer`.
+    pub fn evaluate_in_with_observer<'a, O: EvaluationObserver>(
+        &self,
+        source: SourceHandle<'a>,
+        execution: &mut Execution<'_>,
+        requirements: &AdmissionRequirements,
+        options: &ReportOptions,
+        observer: &mut O,
+    ) -> Result<Evaluation<'a>, ExecutionError> {
+        execution.validate_handle(&source)?;
+        Ok(evaluate_in_execution_observed(
+            self,
+            source,
+            execution,
+            requirements,
+            options,
+            observer,
+        ))
+    }
+
     /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and explicit
     /// [`AdmissionRequirements`].
     pub fn evaluate_in_with_requirements<'a>(
@@ -539,14 +621,8 @@ impl Profile {
         requirements: &AdmissionRequirements,
         options: &ReportOptions,
     ) -> Result<Evaluation<'a>, ExecutionError> {
-        execution.validate_handle(&source)?;
-        Ok(evaluate_in_execution(
-            self,
-            source,
-            execution,
-            requirements,
-            options,
-        ))
+        let mut noop = NoopObserver;
+        self.evaluate_in_with_observer(source, execution, requirements, options, &mut noop)
     }
 
     /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and caller-owned
@@ -567,6 +643,29 @@ impl Profile {
         )
     }
 
+    /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`], caller-owned
+    /// reusable [`Workspace`], explicit [`AdmissionRequirements`], and `observer`.
+    pub fn evaluate_into_with_observer<'ws, O: EvaluationObserver>(
+        &self,
+        source: SourceHandle<'_>,
+        execution: &mut Execution<'_>,
+        workspace: &'ws mut Workspace,
+        requirements: &AdmissionRequirements,
+        options: &ReportOptions,
+        observer: &mut O,
+    ) -> Result<Evaluation<'ws>, ExecutionError> {
+        execution.validate_handle(&source)?;
+        Ok(evaluate_into_execution_observed(
+            self,
+            source,
+            execution,
+            workspace,
+            requirements,
+            options,
+            observer,
+        ))
+    }
+
     /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and caller-owned
     /// reusable [`Workspace`] with explicit [`AdmissionRequirements`].
     pub fn evaluate_into_with_requirements<'ws>(
@@ -577,15 +676,15 @@ impl Profile {
         requirements: &AdmissionRequirements,
         options: &ReportOptions,
     ) -> Result<Evaluation<'ws>, ExecutionError> {
-        execution.validate_handle(&source)?;
-        Ok(crate::evaluation::evaluate_into_execution(
-            self,
+        let mut noop = NoopObserver;
+        self.evaluate_into_with_observer(
             source,
             execution,
             workspace,
             requirements,
             options,
-        ))
+            &mut noop,
+        )
     }
 }
 

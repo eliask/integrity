@@ -55,23 +55,23 @@ struct RetainedSpecimen {
 }
 
 #[derive(Clone)]
-struct RetainedEval {
-    run_id: String,
-    worker_epoch: String,
-    specimen_id: String,
-    specimen_rev: String,
-    snapshot_id: String,
-    orig_val_id: String,
-    orig_space_id: String,
-    orig_payload: SpecimenPayload,
-    orig_unit: &'static str,
-    orig_encoding: Option<&'static str>,
-    accepted_val_id: String,
-    accepted_space_id: String,
-    candidate_val_id: String,
-    edition_id: String,
-    eval: Evaluation<'static>,
-    replacements: Vec<(String, String)>, // (value_id, utf8_text)
+pub(crate) struct RetainedEval {
+    pub(crate) run_id: String,
+    pub(crate) worker_epoch: String,
+    pub(crate) specimen_id: String,
+    pub(crate) specimen_rev: String,
+    pub(crate) snapshot_id: String,
+    pub(crate) orig_val_id: String,
+    pub(crate) orig_space_id: String,
+    pub(crate) orig_payload: SpecimenPayload,
+    pub(crate) orig_unit: &'static str,
+    pub(crate) orig_encoding: Option<&'static str>,
+    pub(crate) accepted_val_id: String,
+    pub(crate) accepted_space_id: String,
+    pub(crate) candidate_val_id: String,
+    pub(crate) edition_id: String,
+    pub(crate) eval: Evaluation<'static>,
+    pub(crate) replacements: Vec<(String, String)>, // (value_id, utf8_text)
 }
 
 enum RetainedRun {
@@ -229,13 +229,12 @@ impl DemoEngine {
             RequestOp::ReenterAcceptedAsDecodedText { key, accepted_run } => {
                 self.op_reenter_accepted(req, key, accepted_run)
             }
-            RequestOp::Diagnose => Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::UnsupportedCapability,
-                "Diagnostic trace recording is not-recorded-until-s4",
-            )),
+            RequestOp::Diagnose {
+                key,
+                primary_run,
+                budget,
+                event_kinds,
+            } => self.op_diagnose(req, key, primary_run, budget, event_kinds),
         }
     }
 
@@ -848,6 +847,85 @@ impl DemoEngine {
         )
     }
 
+    fn op_diagnose(
+        &mut self,
+        req: &ParsedRequest,
+        key: &ParsedRunKey,
+        primary_ref: &RetainedRunRef,
+        budget: &ParsedDebugBudget,
+        event_kinds: &[String],
+    ) -> Result<EngineReply, RequestError> {
+        if key.analysis.worker_epoch != req.worker_epoch
+            || primary_ref.worker_epoch != req.worker_epoch
+        {
+            return Err(RequestError::new(
+                &req.request_id,
+                &req.worker_epoch,
+                req.op_name,
+                RpcErrorCode::StaleEpoch,
+                "diagnose worker_epoch does not match request worker_epoch",
+            ));
+        }
+
+        let primary_ev = match self.runs.get(&primary_ref.run) {
+            Some((_, RetainedRun::Evaluate(ev))) => {
+                if ev.worker_epoch != req.worker_epoch {
+                    return Err(RequestError::new(
+                        &req.request_id,
+                        &req.worker_epoch,
+                        req.op_name,
+                        RpcErrorCode::StaleEpoch,
+                        "primary_run belongs to another worker_epoch",
+                    ));
+                }
+                ev.as_ref().clone()
+            }
+            Some((_, RetainedRun::Anatomy(_))) => {
+                return Err(RequestError::new(
+                    &req.request_id,
+                    &req.worker_epoch,
+                    req.op_name,
+                    RpcErrorCode::InvalidValue,
+                    "primary_run is not an evaluation run",
+                ));
+            }
+            None => {
+                return Err(RequestError::new(
+                    &req.request_id,
+                    &req.worker_epoch,
+                    req.op_name,
+                    RpcErrorCode::ReleasedRun,
+                    format!("primary_run {} is not retained", primary_ref.run),
+                ));
+            }
+        };
+
+        // Keep primary_run fresh in LRU so inserting the diagnostic run never evicts it.
+        let fresh_seq = self.alloc_seq();
+        if let Some((seq, _)) = self.runs.get_mut(&primary_ref.run) {
+            *seq = fresh_seq;
+        }
+
+        let compiled = self.resolve_policy_for_run(req, &key.policy)?;
+        let seq_hint = self.alloc_seq();
+        let (reply, diag_retained) = crate::diagnose_bridge::run_diagnose_operation(
+            &self.provider,
+            req,
+            key,
+            primary_ref,
+            &primary_ev,
+            &compiled,
+            budget,
+            event_kinds,
+            seq_hint,
+        )?;
+        self.insert_run(
+            diag_retained.run_id.clone(),
+            RetainedRun::Evaluate(Box::new(diag_retained)),
+        );
+        Ok(reply)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn execute_evaluation(
         &mut self,
@@ -1329,9 +1407,9 @@ impl DemoEngine {
             // Metadata: structured report details (counts, findings, observations, limits)
             out.write_str(",\"metadata\":{\"report\":")?;
             write_report_metadata_json(ev, eval, out)?;
-            out.write_str(",\"stage_work_breakdown\":\"not-recorded-until-s4\"}")?;
+            out.write_str(",\"stage_work_breakdown\":\"use diagnose for stage trace\"}")?;
 
-            out.write_str(",\"normalization\":{\"reason\":\"not-recorded-until-s4\",\"status\":\"unsupported\"}")?;
+            out.write_str(",\"normalization\":{\"reason\":\"use diagnose for normalization lens\",\"status\":\"not-requested\"}")?;
             out.write_str(",\"providers\":[")?;
             write_provider_identity(&self.provider, out)?;
             out.write_str("],\"relations\":[],\"schema\":")?;
@@ -1372,7 +1450,7 @@ impl DemoEngine {
                 )?;
             }
 
-            out.write_str("],\"specimens\":[],\"stages\":{\"reason\":\"not-recorded-until-s4\",\"status\":\"unsupported\"}")?;
+            out.write_str("],\"specimens\":[],\"stages\":{\"reason\":\"use diagnose for stage trace\",\"status\":\"not-requested\"}")?;
 
             // Values
             out.write_str(",\"values\":[{\"available_ranges\":[")?;
@@ -2477,7 +2555,7 @@ impl DemoEngine {
 // Helpers
 // ============================================================================
 
-fn write_eval_core_evidence_record(
+pub(crate) fn write_eval_core_evidence_record(
     ev: &RetainedEval,
     edition_id: &str,
     provider_id: &str,
@@ -2505,7 +2583,7 @@ fn write_eval_core_evidence_record(
     out.write_str("]}")
 }
 
-fn write_ok_envelope_prefix(
+pub(crate) fn write_ok_envelope_prefix(
     req: &ParsedRequest,
     buffers: &[ParsedBufferRef],
     evidence_records_json: &str,
@@ -2533,7 +2611,7 @@ fn write_ok_envelope_prefix(
     out.write_str(",\"operation\":")
 }
 
-fn budget_from_core(cb: &ParsedCoreBudget) -> Budget {
+pub(crate) fn budget_from_core(cb: &ParsedCoreBudget) -> Budget {
     let mut b = Budget::new()
         .with_input_bytes(cb.input_bytes)
         .with_output_bytes(cb.output_bytes)
@@ -2549,12 +2627,12 @@ fn budget_from_core(cb: &ParsedCoreBudget) -> Budget {
 }
 
 #[derive(Clone, Copy)]
-struct ReportFlags {
-    counts: bool,
-    findings: bool,
-    observations: bool,
-    refused_candidate: bool,
-    edit_map: bool,
+pub(crate) struct ReportFlags {
+    pub(crate) counts: bool,
+    pub(crate) findings: bool,
+    pub(crate) observations: bool,
+    pub(crate) refused_candidate: bool,
+    pub(crate) edit_map: bool,
 }
 
 impl Default for ReportFlags {
@@ -2569,7 +2647,9 @@ impl Default for ReportFlags {
     }
 }
 
-fn parse_report_options_with_flags(val: &JcsValue) -> Result<(ReportOptions, ReportFlags), String> {
+pub(crate) fn parse_report_options_with_flags(
+    val: &JcsValue,
+) -> Result<(ReportOptions, ReportFlags), String> {
     if matches!(val, JcsValue::Null) {
         return Ok((ReportOptions::default(), ReportFlags::default()));
     }
@@ -2634,7 +2714,7 @@ fn affinity_str(a: Affinity) -> &'static str {
     }
 }
 
-fn refusal_class_str(c: RefusalClass) -> &'static str {
+pub(crate) fn refusal_class_str(c: RefusalClass) -> &'static str {
     match c {
         RefusalClass::Rule => "rule",
         RefusalClass::RepairConflict(_) => "repair-conflict",
@@ -2645,7 +2725,7 @@ fn refusal_class_str(c: RefusalClass) -> &'static str {
     }
 }
 
-fn exhaustion_str(e: Exhaustion) -> &'static str {
+pub(crate) fn exhaustion_str(e: Exhaustion) -> &'static str {
     match e {
         Exhaustion::InputBytes => "input-bytes",
         Exhaustion::OutputBytes => "output-bytes",
@@ -2667,7 +2747,10 @@ fn repair_impact_str(impact: RepairImpact) -> &'static str {
     }
 }
 
-fn write_deciding_target_json(target: &DecidingTarget, out: &mut FallibleString) -> fmt::Result {
+pub(crate) fn write_deciding_target_json(
+    target: &DecidingTarget,
+    out: &mut FallibleString,
+) -> fmt::Result {
     match target {
         DecidingTarget::Rule(id) => {
             out.write_str("{\"id\":")?;
@@ -2739,7 +2822,7 @@ fn write_source_backed_attribution_json(
     }
 }
 
-fn write_backward_attribution_json(
+pub(crate) fn write_backward_attribution_json(
     attr: &Attribution,
     orig_val_id: &str,
     orig_space_id: &str,
@@ -2769,7 +2852,7 @@ fn write_backward_attribution_json(
     }
 }
 
-fn build_ledger_page_json(
+pub(crate) fn build_ledger_page_json(
     ev: &RetainedEval,
     repl_map: &BTreeMap<String, String>,
     provider_id: &str,
@@ -2939,7 +3022,7 @@ fn serialize_repair_record(
     res.map(|()| out.into_string()).map_err(|_| ())
 }
 
-fn write_interpretation_json(
+pub(crate) fn write_interpretation_json(
     interp: ParsedInterpretation,
     out: &mut FallibleString,
 ) -> fmt::Result {
@@ -2954,7 +3037,10 @@ fn write_interpretation_json(
     }
 }
 
-fn write_core_budget_json(cb: &ParsedCoreBudget, out: &mut FallibleString) -> fmt::Result {
+pub(crate) fn write_core_budget_json(
+    cb: &ParsedCoreBudget,
+    out: &mut FallibleString,
+) -> fmt::Result {
     write!(
         out,
         "{{\"input_bytes\":\"{}\",\"optional_storage_bytes\":",
@@ -2976,7 +3062,7 @@ fn write_core_budget_json(cb: &ParsedCoreBudget, out: &mut FallibleString) -> fm
     )
 }
 
-fn write_space_json(
+pub(crate) fn write_space_json(
     out: &mut FallibleString,
     id: &str,
     value: &str,
@@ -2999,7 +3085,7 @@ fn write_space_json(
     out.write_char('}')
 }
 
-fn write_wasm_memory_available(ev_id: &str, out: &mut FallibleString) -> fmt::Result {
+pub(crate) fn write_wasm_memory_available(ev_id: &str, out: &mut FallibleString) -> fmt::Result {
     #[cfg(target_arch = "wasm32")]
     {
         let pages = u64::try_from(core::arch::wasm32::memory_size(0)).unwrap_or(0);
@@ -3037,7 +3123,7 @@ fn write_counts_opt(c: Option<&text_policy::Counts>, out: &mut FallibleString) -
     write!(out, ",\"utf16_units\":{}}}", c.utf16_units)
 }
 
-fn write_report_metadata_json(
+pub(crate) fn write_report_metadata_json(
     ev: &RetainedEval,
     eval: &Evaluation<'static>,
     out: &mut FallibleString,

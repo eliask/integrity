@@ -16,6 +16,7 @@ pub const MAX_FRAME_BYTES: usize = 8_388_608; // 8 MiB
 pub const MAX_BUFFERS_PER_ENVELOPE: usize = 64;
 pub const MAX_JSON_DEPTH: usize = 32;
 pub const MAX_TRACE_EVENTS: usize = 4_096;
+pub const MAX_TRACE_BYTES: usize = 1_048_576; // 1 MiB
 
 pub(crate) struct FallibleString {
     buf: String,
@@ -308,6 +309,7 @@ pub(crate) struct ParsedDebugBudget {
     pub(crate) work: u64,
     pub(crate) retained_bytes: u64,
     pub(crate) serialized_bytes: u64,
+    pub(crate) events: usize,
     pub(crate) page_items: usize,
 }
 
@@ -442,7 +444,12 @@ pub(crate) enum RequestOp {
         key: ParsedRunKey,
         accepted_run: RetainedRunRef,
     },
-    Diagnose,
+    Diagnose {
+        key: ParsedRunKey,
+        primary_run: RetainedRunRef,
+        budget: ParsedDebugBudget,
+        event_kinds: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1003,6 +1010,7 @@ fn parse_debug_budget(
         work,
         retained_bytes,
         serialized_bytes,
+        events,
         page_items,
     })
 }
@@ -1663,18 +1671,18 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
             let key_val = op_obj.get("key").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.key is required")
             })?;
-            let _key = parse_run_key(key_val, "operation.key", &ctx)?;
+            let key = parse_run_key(key_val, "operation.key", &ctx)?;
             let primary_val = op_obj.get("primary_run").ok_or_else(|| {
                 ctx.err(
                     RpcErrorCode::InvalidRequest,
                     "operation.primary_run is required",
                 )
             })?;
-            let _primary_run = parse_retained_run_ref(primary_val, "operation.primary_run", &ctx)?;
+            let primary_run = parse_retained_run_ref(primary_val, "operation.primary_run", &ctx)?;
             let budget_val = op_obj.get("budget").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.budget is required")
             })?;
-            let _budget = parse_debug_budget(budget_val, "operation.budget", &ctx)?;
+            let budget = parse_debug_budget(budget_val, "operation.budget", &ctx)?;
             let ek_arr = op_obj
                 .get("event_kinds")
                 .and_then(|v| v.as_array())
@@ -1684,6 +1692,10 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
                         "operation.event_kinds must be an array",
                     )
                 })?;
+            let mut event_kinds = Vec::new();
+            event_kinds.try_reserve_exact(ek_arr.len()).map_err(|_| {
+                ctx.err(RpcErrorCode::ResourceLimit, "event_kinds allocation failed")
+            })?;
             for (idx, item) in ek_arr.iter().enumerate() {
                 let Some(s) = item.as_str() else {
                     return Err(ctx.err(
@@ -1697,8 +1709,14 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
                         format!("operation.event_kinds[{idx}] must be non-empty"),
                     ));
                 }
+                event_kinds.push(s.to_owned());
             }
-            RequestOp::Diagnose
+            RequestOp::Diagnose {
+                key,
+                primary_run,
+                budget,
+                event_kinds,
+            }
         }
         _ => {
             return Err(ctx.err(

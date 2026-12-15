@@ -329,6 +329,18 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
     );
     assert_eq!(
         find_cap("stages").get("status").unwrap().as_str(),
+        Some("available")
+    );
+    assert_eq!(
+        find_cap("diagnose").get("status").unwrap().as_str(),
+        Some("available")
+    );
+    assert_eq!(
+        find_cap("normalization").get("status").unwrap().as_str(),
+        Some("available")
+    );
+    assert_eq!(
+        find_cap("name-aliases").get("status").unwrap().as_str(),
         Some("unavailable")
     );
 }
@@ -897,17 +909,17 @@ fn evaluate_project_pass_refuse_incomplete_and_report_options_isolation() {
         .as_object()
         .unwrap();
 
-    // Explicit S4 stage notice
+    // Explicit evaluate non-requested stages notice (diagnose records stages)
     assert_eq!(
         frame
             .get("stages")
             .unwrap()
             .as_object()
             .unwrap()
-            .get("reason")
+            .get("status")
             .unwrap()
             .as_str(),
-        Some("not-recorded-until-s4")
+        Some("not-requested")
     );
     let ev_res = frame.get("evaluations").unwrap().as_array().unwrap()[0]
         .as_object()
@@ -1882,16 +1894,17 @@ fn policy_cache_cap_diagnose_validation_and_optional_report_states() {
         Some("invalid-request")
     );
 
-    let valid_diag = envelope(
-        "diag-valid",
+    // Mismatched policy vs primary_run fails parity check cleanly while preserving primary_run
+    let mismatched_diag = envelope(
+        "diag-mismatched",
         "1",
         &format!(
             "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"run-diag\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"p-spec\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol0_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"run-pol-69\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[\"rule-match\"]}}"
         ),
     );
-    let valid_diag_res = parse_json(&engine.handle_json_only(&valid_diag));
+    let mismatched_diag_res = parse_json(&engine.handle_json_only(&mismatched_diag));
     assert_eq!(
-        valid_diag_res
+        mismatched_diag_res
             .as_object()
             .unwrap()
             .get("error")
@@ -1901,7 +1914,7 @@ fn policy_cache_cap_diagnose_validation_and_optional_report_states() {
             .get("code")
             .unwrap()
             .as_str(),
-        Some("unsupported-capability")
+        Some("invalid-request")
     );
 
     // 3. Zero optional budget with refused_candidate=true reports incomplete candidate and non-established ev-eval-opt
@@ -1966,4 +1979,345 @@ fn policy_cache_cap_diagnose_validation_and_optional_report_states() {
             Some("established")
         );
     }
+}
+
+#[test]
+fn diagnose_produces_authoritative_stages_work_breakdown_snapshots_and_normalization_lens() {
+    let mut engine = DemoEngine::new();
+    let ed = text_policy::Edition::latest().unwrap();
+    let prov = provider_stub_json(ed.id(), ed.digest());
+
+    let prose_doc = format!(
+        "{{\"schema\":1,\"edition\":\"{}\",\"field\":\"prose@1\",\"repertoire\":{{\"mode\":\"unrestricted\"}}}}",
+        ed.id()
+    );
+    let comp = compile_policy(&mut engine, &prose_doc);
+    let pol_ident = comp
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("result")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("policy")
+        .unwrap()
+        .to_canonical_string();
+    let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"100000\",\"optional_work\":\"100000\",\"optional_storage_bytes\":\"65536\"}";
+
+    // Test canonical normalization lens cases + stage trace + work breakdown
+    let cases = [
+        ("diag-e-acute", "e\u{0301}", false, false, true, false),
+        ("diag-precomposed", "é", true, false, true, false),
+        ("diag-cafe", "Cafe\u{0301}", false, false, true, false),
+        ("diag-0344", "\u{0344}", true, false, false, false),
+        (
+            "diag-hangul",
+            "\u{AC00}\u{1100}\u{1161}",
+            true,
+            false,
+            true,
+            false,
+        ),
+        (
+            "diag-blocked",
+            "e\u{030A}\u{0301}",
+            false,
+            false,
+            false,
+            true,
+        ),
+        (
+            "diag-ccc-reorder",
+            "e\u{0301}\u{0323}",
+            false,
+            true,
+            true,
+            false,
+        ),
+    ];
+
+    for (idx, (spec_id, text, expect_decomp, expect_order, expect_comp, expect_blocked)) in
+        cases.iter().enumerate()
+    {
+        let _ = register_bytes(&mut engine, spec_id, "1", "1", text.as_bytes());
+        let prim_run = format!("prim-{idx}");
+        let eval_req = envelope(
+            &format!("eval-{idx}"),
+            "1",
+            &format!(
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{prim_run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true,\"edit_map\":true}}}}}}"
+            ),
+        );
+        let eval_res = parse_json(&engine.handle_json_only(&eval_req));
+        assert_eq!(
+            eval_res
+                .as_object()
+                .unwrap()
+                .get("status")
+                .unwrap()
+                .as_str(),
+            Some("ok")
+        );
+
+        let diag_run = format!("diag-{idx}");
+        let diag_req = envelope(
+            &format!("diag-req-{idx}"),
+            "1",
+            &format!(
+                "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"{diag_run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true,\"edit_map\":true}}}},\"primary_run\":{{\"run\":\"{prim_run}\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"10000\",\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"events\":4096,\"page_items\":256}},\"event_kinds\":[]}}"
+            ),
+        );
+        let diag_res = parse_json(&engine.handle_json_only(&diag_req));
+        let diag_obj = diag_res.as_object().unwrap();
+        assert_eq!(diag_obj.get("status").unwrap().as_str(), Some("ok"));
+        let frame = diag_obj
+            .get("operation")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("frame")
+            .unwrap()
+            .as_object()
+            .unwrap();
+
+        // 1. Verified diagnostic binding
+        let bindings = frame
+            .get("diagnostic_bindings")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(
+            bindings[0]
+                .as_object()
+                .unwrap()
+                .get("status")
+                .unwrap()
+                .as_str(),
+            Some("verified-corresponding")
+        );
+
+        // 2. Stages available + work breakdown sum == mandatory_work_used
+        let stages = frame.get("stages").unwrap().as_object().unwrap();
+        assert_eq!(stages.get("status").unwrap().as_str(), Some("available"));
+        let stage_items = stages.get("value").unwrap().as_array().unwrap();
+        assert_eq!(stage_items.len(), 9);
+        let stage_work_sum: u64 = stage_items
+            .iter()
+            .map(|st| {
+                st.as_object()
+                    .unwrap()
+                    .get("exclusive_mandatory_work")
+                    .unwrap()
+                    .as_object()
+                    .unwrap()
+                    .get("value")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+            })
+            .sum();
+
+        let meta = frame.get("metadata").unwrap().as_object().unwrap();
+        let wb = meta.get("work_breakdown").unwrap().as_object().unwrap();
+        let mandatory_work: u64 = wb
+            .get("mandatory_work_used")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let unattr: u64 = wb
+            .get("unattributed_mandatory_work")
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(stage_work_sum + unattr, mandatory_work);
+        assert_eq!(unattr, 0);
+
+        // 3. Normalization lens
+        let norm = frame.get("normalization").unwrap().as_object().unwrap();
+        assert_eq!(norm.get("status").unwrap().as_str(), Some("available"));
+        let norm_items = norm
+            .get("value")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("items")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        for item in norm_items {
+            assert_eq!(
+                item.as_object().unwrap().get("method").unwrap().as_str(),
+                Some("canonical-construction")
+            );
+        }
+        let has_kind = |k: &str| {
+            norm_items
+                .iter()
+                .any(|it| it.as_object().unwrap().get("kind").unwrap().as_str() == Some(k))
+        };
+        assert_eq!(has_kind("decomposition"), *expect_decomp, "case {spec_id}");
+        assert_eq!(
+            has_kind("canonical-ordering"),
+            *expect_order,
+            "case {spec_id}"
+        );
+        assert_eq!(has_kind("composition"), *expect_comp, "case {spec_id}");
+        assert_eq!(
+            has_kind("blocked-composition"),
+            *expect_blocked,
+            "case {spec_id}"
+        );
+
+        let norm_lens = meta.get("normalization_lens").unwrap().as_object().unwrap();
+        assert_eq!(
+            norm_lens.get("kind").unwrap().as_str(),
+            Some("explanatory-canonical-construction")
+        );
+        assert_eq!(
+            norm_lens
+                .get("nfkc")
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .get("status")
+                .unwrap()
+                .as_str(),
+            Some("unavailable")
+        );
+    }
+
+    // 4. Forced trace-budget exhaustion (max_events: 1) returns partial trace and preserves primary run
+    let exh_req = envelope(
+        "diag-exhaust-1",
+        "1",
+        &format!(
+            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"diag-exh-1\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"diag-cafe\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"prim-2\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"10000\",\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"events\":1,\"page_items\":64}},\"event_kinds\":[]}}"
+        ),
+    );
+    let exh_res = parse_json(&engine.handle_json_only(&exh_req));
+    let exh_frame = exh_res
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("frame")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    let exh_stages = exh_frame.get("stages").unwrap().as_object().unwrap();
+    assert_eq!(exh_stages.get("status").unwrap().as_str(), Some("partial"));
+    assert_eq!(
+        exh_stages.get("value").unwrap().as_array().unwrap().len(),
+        1
+    );
+    let exh_trace = exh_frame
+        .get("metadata")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("trace")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    assert_eq!(exh_trace.get("truncated"), Some(&JcsValue::Bool(true)));
+
+    // Primary run prim-2 is still intact and readable via read-value!
+    let read_prim = envelope(
+        "read-prim-2",
+        "1",
+        "{\"op\":\"read-value\",\"run\":{\"run\":\"prim-2\",\"worker_epoch\":\"1\"},\"value\":\"val-prim-2-accepted\",\"range\":{\"value\":\"val-prim-2-accepted\",\"space\":\"space-prim-2-accepted\",\"start\":0,\"end\":5},\"query\":\"q-prim\",\"budget\":{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
+    );
+    let read_res = parse_json(&engine.handle_json_only(&read_prim));
+    assert_eq!(
+        read_res
+            .as_object()
+            .unwrap()
+            .get("status")
+            .unwrap()
+            .as_str(),
+        Some("ok")
+    );
+
+    // 5. Malformed diagnose requests fail closed
+    // 5a: unknown event_kind
+    let bad_ek = envelope(
+        "diag-bad-ek",
+        "1",
+        &format!(
+            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"diag-bad-ek\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"diag-cafe\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"prim-2\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[\"invented-kind\"]}}"
+        ),
+    );
+    let bad_ek_res = parse_json(&engine.handle_json_only(&bad_ek));
+    assert_eq!(
+        bad_ek_res
+            .as_object()
+            .unwrap()
+            .get("error")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("code")
+            .unwrap()
+            .as_str(),
+        Some("invalid-request")
+    );
+
+    // 5b: key.run == primary_run.run
+    let same_run = envelope(
+        "diag-same-run",
+        "1",
+        &format!(
+            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"prim-2\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"diag-cafe\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"prim-2\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[]}}"
+        ),
+    );
+    let same_run_res = parse_json(&engine.handle_json_only(&same_run));
+    assert_eq!(
+        same_run_res
+            .as_object()
+            .unwrap()
+            .get("error")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("code")
+            .unwrap()
+            .as_str(),
+        Some("invalid-request")
+    );
+
+    // 5c: released/unknown primary_run
+    let missing_run = envelope(
+        "diag-missing-run",
+        "1",
+        &format!(
+            "{{\"op\":\"diagnose\",\"key\":{{\"run\":\"diag-missing\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"diag-cafe\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}},\"primary_run\":{{\"run\":\"no-such-run\",\"worker_epoch\":\"1\"}},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":10,\"page_items\":64}},\"event_kinds\":[]}}"
+        ),
+    );
+    let missing_run_res = parse_json(&engine.handle_json_only(&missing_run));
+    assert_eq!(
+        missing_run_res
+            .as_object()
+            .unwrap()
+            .get("error")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("code")
+            .unwrap()
+            .as_str(),
+        Some("released-run")
+    );
 }
