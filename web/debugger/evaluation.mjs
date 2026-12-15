@@ -564,6 +564,35 @@ export class EvaluationController {
     });
   }
 
+  /**
+   * Adopts a settled evaluation frame from an operation like `reenter-accepted-as-decoded-text`
+   * within the bounded host snapshot limit so `getCurrentViewModel()` stays synchronized.
+   */
+  adoptSettledEvaluation(settled) {
+    const viewModel = deriveEvaluationViewModel({
+      settled,
+      expectedContext: this.#expectedContextSnapshot(),
+      policyIsStale: this.#policyIsStale,
+      workerEpoch: this.#client.workerEpoch,
+    });
+    if (viewModel.status === "evaluated" && !viewModel.stale) {
+      const serializedSize = new TextEncoder().encode(JSON.stringify(settled.response)).byteLength;
+      if (serializedSize <= this.#maxSnapshotBytes) {
+        this.#lastSnapshot = settled;
+        this.#lastSnapshotOverflowNotice = null;
+      } else {
+        this.#lastSnapshot = null;
+        this.#lastSnapshotOverflowNotice = Object.freeze({
+          exceeded: true,
+          actualBytes: serializedSize,
+          maxBytes: this.#maxSnapshotBytes,
+          reason: `Evaluation response (${serializedSize} bytes) exceeded host snapshot cap (${this.#maxSnapshotBytes} bytes); snapshot not retained.`,
+        });
+      }
+    }
+    return viewModel;
+  }
+
   #expectedContextSnapshot() {
     if (!this.#activeSpecimen) return null;
     return {

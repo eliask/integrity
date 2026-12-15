@@ -1,0 +1,399 @@
+"""Deterministic static site & offline archive assembler for the Integrity Debugger.
+
+Usage:
+  uv run --offline --no-project python -I scripts/build-debugger.py \\
+    [--out target/debugger-site] \\
+    [--wasm target/wasm32-unknown-unknown/release/text_policy_wasm_demo.wasm] \\
+    [--zip target/integrity-debugger-offline.zip] \\
+    [--serve [--port 0]]
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import hashlib
+import http.server
+import json
+import os
+import re
+import shutil
+import socketserver
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+PROTOCOL_VERSION = "0.1"
+FORMAT_VERSION = 1
+FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
+
+MIME_MAP = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".wasm": "application/wasm",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+}
+
+SERVE_PY_TEMPLATE = '''#!/usr/bin/env python3
+"""Offline loopback server for the assembled Integrity Debugger site."""
+
+import argparse
+import functools
+import http.server
+import socketserver
+from pathlib import Path
+
+MIME_MAP = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".wasm": "application/wasm",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+}
+
+
+class DebuggerHandler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **MIME_MAP}
+
+    def guess_type(self, path):
+        suffix = Path(str(path).split("?", 1)[0]).suffix.lower()
+        return MIME_MAP.get(suffix, super().guess_type(path))
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+
+class ReusableLoopbackServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Serve Integrity Debugger locally over 127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080, help="Port to bind (0 for ephemeral)")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parent
+    handler = functools.partial(DebuggerHandler, directory=str(root))
+    with ReusableLoopbackServer(("127.0.0.1", args.port), handler) as httpd:
+        port = httpd.server_address[1]
+        print(f"Serving Integrity Debugger at http://127.0.0.1:{port}/text-policy/", flush=True)
+        print(f"Landing page: http://127.0.0.1:{port}/", flush=True)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> tuple[int, str]:
+    h = hashlib.sha256()
+    total = 0
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            h.update(chunk)
+    return total, h.hexdigest()
+
+
+def read_edition_constants(repo_root: Path) -> tuple[str, str]:
+    gen_props = repo_root / "bounded-unicode" / "src" / "generated_properties.rs"
+    text = gen_props.read_text(encoding="utf-8")
+    m_id = re.search(r'pub const EDITION_ID:\s*&str\s*=\s*"([^"]+)";', text)
+    m_dig = re.search(r'pub const EDITION_DIGEST:\s*&str\s*=\s*"([0-9a-f]{64})";', text)
+    if not m_id or not m_dig:
+        raise RuntimeError(f"Could not extract EDITION_ID/EDITION_DIGEST from {gen_props}")
+    return m_id.group(1), m_dig.group(1)
+
+
+def read_git_state(repo_root: Path) -> tuple[str, bool]:
+    rev = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    status = subprocess.run(
+        ["git", "-C", str(repo_root), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return rev, bool(status)
+
+
+def collect_assets(site_dir: Path, exclude_rel: set[str] | None = None) -> dict[str, dict[str, object]]:
+    exclude = exclude_rel or set()
+    entries: dict[str, dict[str, object]] = {}
+    for file_path in sorted(p for p in site_dir.rglob("*") if p.is_file()):
+        rel = file_path.relative_to(site_dir).as_posix()
+        if rel in exclude:
+            continue
+        size, digest = sha256_file(file_path)
+        entries[rel] = {"bytes": size, "sha256": digest}
+    return entries
+
+
+def canonical_json_bytes(obj: object) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+
+
+def write_deterministic_json(path: Path, obj: object) -> None:
+    text = json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    path.write_text(text, encoding="utf-8")
+
+
+def copy_notices(repo_root: Path, notices_dir: Path) -> None:
+    notices_dir.mkdir(parents=True, exist_ok=True)
+    candidates: list[tuple[Path, str]] = [
+        (repo_root / "LICENSE", "LICENSE"),
+        (repo_root / "bounded-unicode" / "src" / "normalization" / "LICENSES.md", "normalization-LICENSES.md"),
+        (repo_root / "text-policy" / "src" / "profile" / "x" / "licenses" / "twitter-text.txt", "twitter-text.txt"),
+        (repo_root / "text-policy" / "src" / "profile" / "x" / "licenses" / "twemoji-parser.txt", "twemoji-parser.txt"),
+    ]
+    ucd_licenses = sorted((repo_root / "bounded-unicode" / "tools").glob("ucd-*/UNICODE-LICENSE.txt"))
+    for ucd_lic in ucd_licenses:
+        candidates.append((ucd_lic, "UNICODE-LICENSE.txt"))
+
+    for src, dst_name in candidates:
+        if src.is_file():
+            shutil.copyfile(src, notices_dir / dst_name)
+
+
+def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, object]:
+    if not wasm_path.is_file():
+        raise FileNotFoundError(f"WASM binary not found: {wasm_path}")
+
+    web_dir = repo_root / "web"
+    shared_src = web_dir / "shared"
+    debugger_src = web_dir / "debugger"
+    landing_src = web_dir / "index.html"
+
+    for required in (landing_src, shared_src, debugger_src):
+        if not required.exists():
+            raise FileNotFoundError(f"Required web source missing: {required}")
+
+    stage_dir = out_dir.parent / f".{out_dir.name}.staging.{os.getpid()}"
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        # 1. Landing page (/integrity/)
+        shutil.copyfile(landing_src, stage_dir / "index.html")
+
+        # 2. Shared ESM modules (/integrity/shared/*.mjs -> resolves ../shared/*.mjs cleanly)
+        shared_dst = stage_dir / "shared"
+        shared_dst.mkdir(parents=True, exist_ok=True)
+        for mjs in sorted(shared_src.glob("*.mjs")):
+            shutil.copyfile(mjs, shared_dst / mjs.name)
+
+        # 3. Debugger workbench (/integrity/text-policy/*)
+        tp_dst = stage_dir / "text-policy"
+        tp_dst.mkdir(parents=True, exist_ok=True)
+        for name in ("index.html", "styles.css"):
+            shutil.copyfile(debugger_src / name, tp_dst / name)
+        for mjs in sorted(debugger_src.glob("*.mjs")):
+            shutil.copyfile(mjs, tp_dst / mjs.name)
+
+        # 4. Packaged WASM binary
+        wasm_dst_dir = tp_dst / "wasm"
+        wasm_dst_dir.mkdir(parents=True, exist_ok=True)
+        wasm_dst = wasm_dst_dir / "text_policy_wasm_demo.wasm"
+        shutil.copyfile(wasm_path, wasm_dst)
+
+        # 5. License notices
+        copy_notices(repo_root, tp_dst / "notices")
+
+        # 6. Deterministic build metadata & manifest (zero wall-clock timestamps)
+        edition_id, edition_digest = read_edition_constants(repo_root)
+        git_revision, git_dirty = read_git_state(repo_root)
+        wasm_bytes, wasm_sha256 = sha256_file(wasm_dst)
+
+        core_assets = collect_assets(stage_dir)
+        build_id_payload = {
+            "core_assets": core_assets,
+            "edition_digest": edition_digest,
+            "edition_id": edition_id,
+            "format_version": FORMAT_VERSION,
+            "git_dirty": git_dirty,
+            "git_revision": git_revision,
+            "protocol_version": PROTOCOL_VERSION,
+            "wasm_sha256": wasm_sha256,
+        }
+        build_id = sha256_bytes(b"integrity-debugger:build:v1\0" + canonical_json_bytes(build_id_payload))
+
+        build_meta = {
+            "build_id": build_id,
+            "edition_digest": edition_digest,
+            "edition_id": edition_id,
+            "format_version": FORMAT_VERSION,
+            "git_dirty": git_dirty,
+            "git_revision": git_revision,
+            "protocol_version": PROTOCOL_VERSION,
+            "wasm_bytes": wasm_bytes,
+            "wasm_path": "./wasm/text_policy_wasm_demo.wasm",
+            "wasm_sha256": wasm_sha256,
+        }
+        write_deterministic_json(tp_dst / "build-meta.json", build_meta)
+
+        final_assets = collect_assets(stage_dir, exclude_rel={"manifest.json", "text-policy/manifest.json"})
+        manifest = {
+            "assets": final_assets,
+            "build_id": build_id,
+            "edition_digest": edition_digest,
+            "edition_id": edition_id,
+            "format_version": FORMAT_VERSION,
+            "git_dirty": git_dirty,
+            "git_revision": git_revision,
+            "protocol_version": PROTOCOL_VERSION,
+            "wasm": {
+                "bytes": wasm_bytes,
+                "path": "text-policy/wasm/text_policy_wasm_demo.wasm",
+                "sha256": wasm_sha256,
+            },
+        }
+        write_deterministic_json(stage_dir / "manifest.json", manifest)
+        write_deterministic_json(tp_dst / "manifest.json", manifest)
+
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+        out_dir.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(stage_dir), str(out_dir))
+        return manifest
+    finally:
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def write_deterministic_zip(site_dir: Path, zip_path: Path) -> None:
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_zip = zip_path.parent / f".{zip_path.name}.tmp.{os.getpid()}"
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            # Include offline loopback server at archive root
+            srv_info = zipfile.ZipInfo("serve.py", date_time=FIXED_ZIP_TIME)
+            srv_info.compress_type = zipfile.ZIP_DEFLATED
+            srv_info.external_attr = 0o100755 << 16
+            zf.writestr(srv_info, SERVE_PY_TEMPLATE.encode("utf-8"))
+
+            for file_path in sorted(p for p in site_dir.rglob("*") if p.is_file()):
+                rel = file_path.relative_to(site_dir).as_posix()
+                info = zipfile.ZipInfo(rel, date_time=FIXED_ZIP_TIME)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = 0o100644 << 16
+                zf.writestr(info, file_path.read_bytes())
+        tmp_zip.replace(zip_path)
+    finally:
+        if tmp_zip.exists():
+            tmp_zip.unlink(missing_ok=True)
+
+
+class DebuggerHttpHandler(http.server.SimpleHTTPRequestHandler):
+    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **MIME_MAP}
+
+    def guess_type(self, path: str) -> str:
+        suffix = Path(str(path).split("?", 1)[0]).suffix.lower()
+        return MIME_MAP.get(suffix, super().guess_type(path))
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        super().end_headers()
+
+
+class ReusableLoopbackServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def serve_site(site_dir: Path, port: int) -> None:
+    handler = functools.partial(DebuggerHttpHandler, directory=str(site_dir))
+    with ReusableLoopbackServer(("127.0.0.1", port), handler) as httpd:
+        bound_port = httpd.server_address[1]
+        print(f"Serving Integrity Debugger at http://127.0.0.1:{bound_port}/text-policy/", flush=True)
+        print(f"Landing page: http://127.0.0.1:{bound_port}/", flush=True)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description="Assemble deterministic Integrity Debugger static site")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=repo_root / "target" / "debugger-site",
+        help="Output site directory (default: target/debugger-site)",
+    )
+    parser.add_argument(
+        "--wasm",
+        type=Path,
+        default=repo_root / "target" / "wasm32-unknown-unknown" / "release" / "text_policy_wasm_demo.wasm",
+        help="Path to compiled text_policy_wasm_demo.wasm",
+    )
+    parser.add_argument(
+        "--zip",
+        type=Path,
+        default=None,
+        help="Optional output path for deterministic offline ZIP archive",
+    )
+    parser.add_argument(
+        "--serve",
+        action="store_true",
+        help="Start a 127.0.0.1 loopback HTTP server after assembling",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="Loopback HTTP port when --serve is set (default: 0 ephemeral)",
+    )
+
+    args = parser.parse_args(argv)
+    out_dir = args.out if args.out.is_absolute() else (repo_root / args.out)
+    wasm_path = args.wasm if args.wasm.is_absolute() else (repo_root / args.wasm)
+
+    manifest = assemble_site(repo_root, out_dir, wasm_path)
+    print(
+        f"Assembled {len(manifest['assets'])} assets -> {out_dir} "
+        f"(build_id={manifest['build_id'][:12]}, wasm={manifest['wasm']['bytes']} bytes)",
+        flush=True,
+    )
+
+    if args.zip is not None:
+        zip_path = args.zip if args.zip.is_absolute() else (repo_root / args.zip)
+        write_deterministic_zip(out_dir, zip_path)
+        z_size, z_sha = sha256_file(zip_path)
+        print(f"Wrote offline ZIP -> {zip_path} ({z_size} bytes, sha256={z_sha})", flush=True)
+
+    if args.serve:
+        serve_site(out_dir, args.port)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

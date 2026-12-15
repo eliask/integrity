@@ -388,6 +388,7 @@ export async function requestBoundedProjectionBrush({
   client,
   runRef,
   sourceSpan,
+  sourceValue = null,
   targetValue,
   direction = "forward",
   relations = [],
@@ -412,19 +413,20 @@ export async function requestBoundedProjectionBrush({
     });
   }
 
-  // Enforce accepted-only scope before RPC when targetValue metadata is present (T021)
-  if (targetValue && targetValue.role !== "accepted") {
+  // Enforce accepted-only scope before RPC when value metadata is present (T021)
+  const scopedValue = direction === "forward" ? targetValue : sourceValue;
+  if (scopedValue && scopedValue.role !== "accepted") {
     const hasExplicitMap = relations.some(
       (r) =>
-        r.targets.some((t) => t.value === targetValue.id) ||
-        r.sources.some((s) => s.value === targetValue.id),
+        r.targets.some((t) => t.value === scopedValue.id) ||
+        r.sources.some((s) => s.value === scopedValue.id),
     );
     if (!hasExplicitMap) {
       return Object.freeze({
         status: "unsupported",
         kind: "unavailable",
         provenDeleted: false,
-        reason: `Projection unsupported for "${targetValue.role}" without explicit relation map`,
+        reason: `Projection unsupported for "${scopedValue.role}" without explicit relation map`,
         verdictAffected: false,
       });
     }

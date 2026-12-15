@@ -150,6 +150,11 @@ function checkResponseBindings(response, expectedBindings, currentContext) {
       }
     }
   }
+  if (expectedBindings.runId !== undefined && actual.runIds?.size > 0) {
+    if (!actual.runIds.has(expectedBindings.runId)) {
+      return `run-id-mismatch: expected ${expectedBindings.runId}`;
+    }
+  }
   if (expectedBindings.policyOrRunId !== undefined) {
     const hasPolicy = actual.policyDigests?.size > 0;
     const hasRun = actual.runIds?.size > 0;
@@ -173,12 +178,24 @@ function checkResponseBindings(response, expectedBindings, currentContext) {
   // when host moved to a newer specimen revision or policy while request was in flight,
   // even if the text coincidentally matches!).
   if (currentContext) {
+    const revisionToCheck =
+      actual.op === "reenter-accepted-as-decoded-text" &&
+      expectedBindings.sourceSpecimenRevision !== undefined
+        ? expectedBindings.sourceSpecimenRevision
+        : expectedBindings.specimenRevision;
     if (
       currentContext.specimenRevision !== undefined &&
-      expectedBindings.specimenRevision !== undefined &&
-      expectedBindings.specimenRevision !== currentContext.specimenRevision
+      revisionToCheck !== undefined &&
+      revisionToCheck !== currentContext.specimenRevision
     ) {
-      return `superseded-specimen-revision: response for ${expectedBindings.specimenRevision}, current is ${currentContext.specimenRevision}`;
+      return `superseded-specimen-revision: response for ${revisionToCheck}, current is ${currentContext.specimenRevision}`;
+    }
+    if (
+      currentContext.runId !== undefined &&
+      expectedBindings.runId !== undefined &&
+      expectedBindings.runId !== currentContext.runId
+    ) {
+      return `superseded-run-id: response for ${expectedBindings.runId}, current is ${currentContext.runId}`;
     }
     if (
       currentContext.policyOrRunId !== undefined &&
@@ -346,10 +363,10 @@ export class DebuggerWorkerClient {
     } else if (operation.op === "inspect-range") {
       bindings.specimenId ??= operation.key.specimen.id;
       bindings.specimenRevision ??= operation.key.specimen.revision;
-      bindings.policyOrRunId ??= operation.key.run;
+      bindings.runId ??= operation.key.run;
       bindings.providerBuild ??= operation.key.provider.adapter.build_id;
     } else if (operation.op === "project" || operation.op === "read-value" || operation.op === "page" || operation.op === "release-run") {
-      bindings.policyOrRunId ??= operation.run.run;
+      bindings.runId ??= operation.run.run;
     } else if (operation.op === "release-specimen") {
       bindings.specimenId ??= operation.specimen.id;
       bindings.specimenRevision ??= operation.specimen.revision;
@@ -389,6 +406,7 @@ export class DebuggerWorkerClient {
       {
         ...options,
         buffers: [specimenRecord.payload.buffer],
+        binaryPayloads: [buffer],
         transfer: [buffer.buffer],
         bindings: {
           specimenId: specimen.id,
@@ -402,6 +420,7 @@ export class DebuggerWorkerClient {
   #enqueue(lane, operation, options = {}) {
     const bindings = this.#inferBindings(operation, options.bindings);
     const buffers = options.buffers ?? [];
+    const binaryPayloads = options.binaryPayloads ?? [];
     const transfer = options.transfer ?? [];
     const timeoutMs = options.timeoutMs ?? this.#watchdogTimeoutMs;
 
@@ -411,6 +430,7 @@ export class DebuggerWorkerClient {
         op: operation.op,
         operation,
         buffers,
+        binaryPayloads,
         transfer,
         bindings,
         timeoutMs,
@@ -514,8 +534,12 @@ export class DebuggerWorkerClient {
     }
 
     this.#active = active;
+    const messagePayload =
+      Array.isArray(task.binaryPayloads) && task.binaryPayloads.length > 0
+        ? { ...envelope, binaryPayloads: task.binaryPayloads }
+        : envelope;
     try {
-      worker.postMessage(envelope, task.transfer);
+      worker.postMessage(messagePayload, task.transfer);
     } catch (err) {
       this.#clearActiveTimer(active);
       this.#active = null;
@@ -546,11 +570,26 @@ export class DebuggerWorkerClient {
       return;
     }
 
+    let cleanPayload = rawPayload;
+    let outboundBuffers = [];
+    if (
+      rawPayload &&
+      typeof rawPayload === "object" &&
+      !Array.isArray(rawPayload) &&
+      "outboundBuffers" in rawPayload
+    ) {
+      const { outboundBuffers: extracted, ...rest } = rawPayload;
+      cleanPayload = rest;
+      if (Array.isArray(extracted)) {
+        outboundBuffers = extracted;
+      }
+    }
+
     let response;
     try {
-      response = decodeResponse(rawPayload, { limits: this.#limits });
+      response = decodeResponse(cleanPayload, { limits: this.#limits });
     } catch (err) {
-      this.#recordDrop(`invalid-response-envelope:${err instanceof ProtocolError ? err.code : err.message}`, rawPayload);
+      this.#recordDrop(`invalid-response-envelope:${err instanceof ProtocolError ? err.code : err.message}`, cleanPayload);
       return;
     }
 
@@ -603,6 +642,7 @@ export class DebuggerWorkerClient {
       workerEpoch: this.workerEpoch,
       requestId: active.requestId,
       response,
+      outboundBuffers: Object.freeze(outboundBuffers),
     });
 
     if (active.lane === "primary" && response.status === "ok") {

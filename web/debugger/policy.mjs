@@ -747,7 +747,7 @@ export class PolicyComposerController {
    * leaving `lastCompiledPolicy` untouched & marked stale if draft or compiler fails (T049),
    * and preserving `isStale: true` if the draft is edited while compilation is in flight.
    */
-  async compile({ client, parseLimits = { max_bytes: MAX_POLICY_DOCUMENT_BYTES, max_depth: PROTOCOL_LIMITS.maxJsonDepth } }) {
+  async compile({ client, parseLimits = { max_input_bytes: MAX_POLICY_DOCUMENT_BYTES, max_depth: PROTOCOL_LIMITS.maxJsonDepth } }) {
     const draftVersionAtStart = this.#draftVersion;
     let document;
     let compiledRepertoireSnapshot = null;
