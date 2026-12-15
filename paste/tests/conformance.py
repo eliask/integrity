@@ -27,6 +27,7 @@ Invariant failures are observations and are counted in the table and JSONL.
 """
 
 import argparse
+import gzip
 from array import array
 from collections import Counter
 from contextlib import contextmanager, nullcontext
@@ -1190,7 +1191,8 @@ def replay(path, verdict_totals):
     what was saved. A row saved before verdicts existed is compared by its status. Returns the
     number of changed rows."""
     counts, changed = Counter(), 0
-    with path.open(encoding="utf-8") as source:
+    # Published evidence keeps its rows gzipped.
+    with (gzip.open if path.suffix == ".gz" else open)(path, "rt", encoding="utf-8") as source:
         for line, text in enumerate(source, 1):
             row = json.loads(text)
             if row["status"] in ("invalid", "n/a"):

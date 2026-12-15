@@ -418,6 +418,55 @@ def stage_log(path, stage):
     return rows
 
 
+# edit-line samples by code points, in the order the table shows them.
+EDIT_LINE_SAMPLES = {
+    (0x61,): "a", (0x65E5,): "日", (0xE9,): "é", (0x65, 0x301): "e + U+0301",
+    (0x1F1EB, 0x1F1EE): "Flag", (0x1F468, 0x200D, 0x1F469, 0x200D, 0x1F467): "ZWJ family",
+    (0x26F9, 0x1F3FB, 0x200D, 0x2640, 0xFE0F): "ZWJ with skin tone", (0x2764, 0xFE0F): "VS16 heart",
+    (0x2764, 0xFE0E): "VS15 heart", (0x30, 0xFE00): "0 + U+FE00", (0x31, 0xFE0F, 0x20E3): "Keycap",
+    (0x1F44D, 0x1F3FB): "Skin tone", (0x200B,): "ZWSP", (0x1100, 0x1161): "Hangul jamo",
+    (0x915, 0x94D, 0x937, 0x93F): "Devanagari", "planted": "Planted width",
+}
+EDIT_LINE_ROUTES = {
+    "tmux:rel36": "tmux 3.6", "tmux:current": "tmux master", "zellij:0.45.1": "Zellij 0.45.1",
+    "zellij:U": "Zellij main", "zellij:F": "eliask/zellij", "screen": "Screen 5.0.3", "dvtm": "dvtm 0.15",
+    "herdr": "herdr", "tuios": "TUIOS",
+}
+EDIT_LINE_CELLS = {"conformant": "Pass", "violated": "Fail", "invalid": "Invalid"}
+
+
+def edit_line_tables():
+    """edit-line display verdicts per route and sample, one table per shell. The direct route has no
+    grid to read, so every one of its rows must be inconclusive and it gets no table row."""
+    cells = defaultdict(Counter)
+    for path in sorted((EVIDENCE / "conformance/2026-12-15-edit-line").glob("*.jsonl.gz")):
+        for row in json_rows(path):
+            observed = row["observed"]
+            sample = "planted" if observed.get("columns") else tuple(map(ord, observed["sample"]))
+            verdict = row["verdicts"]["display"] if row["status"] != "invalid" else "invalid"
+            if row["route"] == "direct":
+                if verdict != "inconclusive":
+                    raise ValueError(f"edit-line direct row is {verdict}, expected inconclusive")
+                continue
+            cells[row["shell"], row["route"], EDIT_LINE_SAMPLES[sample]][EDIT_LINE_CELLS[verdict]] += 1
+    tables = {}
+    for shell in ("bash", "zsh"):
+        rows = []
+        for route, label in EDIT_LINE_ROUTES.items():
+            row = [label]
+            for sample in EDIT_LINE_SAMPLES.values():
+                counts = cells.pop((shell, route, sample))
+                if sum(counts.values()) != 3:
+                    raise ValueError(f"edit-line {shell} {route} {sample}: {sum(counts.values())} attempts")
+                row.append(" ".join(f"{verdict} {n}/3" for verdict, n in sorted(counts.items()))
+                           if len(counts) > 1 else next(iter(counts)))
+            rows.append(row)
+        tables[f"edit-line-{shell}"] = markdown_table(["Route", *EDIT_LINE_SAMPLES.values()], rows)
+    if cells:
+        raise ValueError(f"edit-line rows outside the table: {sorted(cells)}")
+    return tables
+
+
 def tmux_stage_tables():
     """Probe and regress results per tmux build. Probes print PASS, FAIL or INVALID; regress scripts
     exit 0 to pass and 101 to skip."""
@@ -622,6 +671,7 @@ def main():
             "paste/reports/README.md": reports,
             "paste/evidence/2026-12-14-conformance.md": conformance_tables(),
             "paste/evidence/2026-12-15-tmux-stages.md": tmux_stage_tables(),
+            "paste/evidence/2026-12-15-edit-line.md": edit_line_tables(),
         }
         updates = {}
         for page, tables in pages.items():
