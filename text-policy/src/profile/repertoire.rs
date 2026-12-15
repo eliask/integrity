@@ -5,23 +5,33 @@ use std::ops::Range;
 use bounded_unicode::Edition;
 
 use crate::accounting::{MatchControl, WorkMeter};
+#[cfg(any(
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
+use crate::generated_properties::MARKED_MARKS;
 #[cfg(feature = "pack-cjk")]
-use crate::generated_properties::{CJK_LIMITED_LETTERS, CJK_LIMITED_MARKED};
+use crate::generated_properties::{
+    CJK_LIMITED_LETTERS_INDEX, CJK_LIMITED_LETTERS_PAGES, CJK_LIMITED_MARKED,
+};
 #[cfg(feature = "pack-cyrillic")]
 use crate::generated_properties::{CYRILLIC_LIMITED_LETTERS, CYRILLIC_LIMITED_MARKED};
 #[cfg(feature = "pack-greek")]
 use crate::generated_properties::{GREEK_LIMITED_LETTERS, GREEK_LIMITED_MARKED};
 #[cfg(feature = "pack-latin")]
 use crate::generated_properties::{LATIN_LETTERS, LATIN_MARKED};
-use crate::{BuildError, Exhaustion, FindingKind, UnknownId, range_value};
+#[cfg(any(
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic"
+))]
+use crate::range_value;
+use crate::{BuildError, Exhaustion, FindingKind, UnknownId};
 
 const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
 const IDEOGRAPHIC_SPACE: char = '\u{3000}';
-
-struct PackData {
-    letters: &'static [(u32, u32, bool)],
-    marked: &'static [&'static str],
-}
 
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 enum PackIdInner {
@@ -102,8 +112,8 @@ impl PackId {
         feature = "pack-cyrillic",
         feature = "pack-cjk"
     ))]
-    pub(crate) const fn marked_spellings(self) -> &'static [&'static str] {
-        self.as_pack().marked_spellings()
+    pub(crate) fn marked_spellings(self) -> Vec<String> {
+        self.as_pack().decode_marked_spellings()
     }
 }
 
@@ -147,68 +157,186 @@ enum Pack {
     CjkLimited,
 }
 
+#[cfg(feature = "pack-cjk")]
+fn cjk_letter_contains(scalar: char) -> bool {
+    let cp = u32::from(scalar);
+    let Some(&id) = CJK_LIMITED_LETTERS_INDEX.get((cp >> 9) as usize) else {
+        return false;
+    };
+    let Some(page) = CJK_LIMITED_LETTERS_PAGES.get(usize::from(id)) else {
+        return false;
+    };
+    let Some(&byte) = page.get(((cp >> 3) & 63) as usize) else {
+        return false;
+    };
+    (byte & (1u8 << (cp & 7))) != 0
+}
+
+#[cfg(any(
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
+fn mark_to_id(mark: char) -> Option<u8> {
+    let cp = u16::try_from(u32::from(mark)).ok()?;
+    let idx = MARKED_MARKS.binary_search(&cp).ok()?;
+    u8::try_from(idx + 1).ok()
+}
+
+#[cfg(not(any(
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+)))]
+fn mark_to_id(_mark: char) -> Option<u8> {
+    None
+}
+
 impl Pack {
+    fn contains_letter(self, scalar: char) -> bool {
+        match self {
+            Self::Latin => {
+                #[cfg(feature = "pack-latin")]
+                {
+                    range_value(LATIN_LETTERS, scalar)
+                }
+                #[cfg(not(feature = "pack-latin"))]
+                {
+                    let _ = scalar;
+                    false
+                }
+            }
+            Self::GreekLimited => {
+                #[cfg(feature = "pack-greek")]
+                {
+                    range_value(GREEK_LIMITED_LETTERS, scalar)
+                }
+                #[cfg(not(feature = "pack-greek"))]
+                {
+                    let _ = scalar;
+                    false
+                }
+            }
+            Self::CyrillicLimited => {
+                #[cfg(feature = "pack-cyrillic")]
+                {
+                    range_value(CYRILLIC_LIMITED_LETTERS, scalar)
+                }
+                #[cfg(not(feature = "pack-cyrillic"))]
+                {
+                    let _ = scalar;
+                    false
+                }
+            }
+            Self::CjkLimited => {
+                #[cfg(feature = "pack-cjk")]
+                {
+                    cjk_letter_contains(scalar)
+                }
+                #[cfg(not(feature = "pack-cjk"))]
+                {
+                    let _ = scalar;
+                    false
+                }
+            }
+        }
+    }
+
     fn contains(self, scalar: char) -> bool {
         shared(scalar)
             || (self == Self::CjkLimited && CJK_PUNCTUATION.contains(scalar))
-            || range_value(self.repertoire().letters, scalar)
+            || self.contains_letter(scalar)
     }
 
-    pub(super) const fn marked_spellings(self) -> &'static [&'static str] {
-        self.repertoire().marked
-    }
-
-    fn marked_prefix(self, prefix: &str) -> Option<&'static str> {
-        let spellings = self.marked_spellings();
-        spellings
-            .get(spellings.partition_point(|&spelling| spelling < prefix))
-            .copied()
-            .filter(|spelling| spelling.starts_with(prefix))
-    }
-
-    const fn repertoire(self) -> PackData {
+    const fn marked_keys(self) -> &'static [u32] {
         match self {
-            Self::Latin => PackData {
+            Self::Latin => {
                 #[cfg(feature = "pack-latin")]
-                letters: LATIN_LETTERS,
+                {
+                    LATIN_MARKED
+                }
                 #[cfg(not(feature = "pack-latin"))]
-                letters: &[],
-                #[cfg(feature = "pack-latin")]
-                marked: LATIN_MARKED,
-                #[cfg(not(feature = "pack-latin"))]
-                marked: &[],
-            },
-            Self::GreekLimited => PackData {
+                {
+                    &[]
+                }
+            }
+            Self::GreekLimited => {
                 #[cfg(feature = "pack-greek")]
-                letters: GREEK_LIMITED_LETTERS,
+                {
+                    GREEK_LIMITED_MARKED
+                }
                 #[cfg(not(feature = "pack-greek"))]
-                letters: &[],
-                #[cfg(feature = "pack-greek")]
-                marked: GREEK_LIMITED_MARKED,
-                #[cfg(not(feature = "pack-greek"))]
-                marked: &[],
-            },
-            Self::CyrillicLimited => PackData {
+                {
+                    &[]
+                }
+            }
+            Self::CyrillicLimited => {
                 #[cfg(feature = "pack-cyrillic")]
-                letters: CYRILLIC_LIMITED_LETTERS,
+                {
+                    CYRILLIC_LIMITED_MARKED
+                }
                 #[cfg(not(feature = "pack-cyrillic"))]
-                letters: &[],
-                #[cfg(feature = "pack-cyrillic")]
-                marked: CYRILLIC_LIMITED_MARKED,
-                #[cfg(not(feature = "pack-cyrillic"))]
-                marked: &[],
-            },
-            Self::CjkLimited => PackData {
+                {
+                    &[]
+                }
+            }
+            Self::CjkLimited => {
                 #[cfg(feature = "pack-cjk")]
-                letters: CJK_LIMITED_LETTERS,
+                {
+                    CJK_LIMITED_MARKED
+                }
                 #[cfg(not(feature = "pack-cjk"))]
-                letters: &[],
-                #[cfg(feature = "pack-cjk")]
-                marked: CJK_LIMITED_MARKED,
-                #[cfg(not(feature = "pack-cjk"))]
-                marked: &[],
-            },
+                {
+                    &[]
+                }
+            }
         }
+    }
+
+    fn marked_prefix_key(self, key: u32, pad: u32) -> (bool, bool) {
+        let spellings = self.marked_keys();
+        let idx = spellings.partition_point(|&entry| entry < key);
+        if let Some(&entry) = spellings.get(idx)
+            && (entry >> pad) == (key >> pad)
+        {
+            (true, entry == key)
+        } else {
+            (false, false)
+        }
+    }
+
+    #[cfg(all(
+        test,
+        feature = "edition-u18",
+        feature = "pack-latin",
+        feature = "pack-greek",
+        feature = "pack-cyrillic",
+        feature = "pack-cjk"
+    ))]
+    fn decode_marked_spellings(self) -> Vec<String> {
+        self.marked_keys()
+            .iter()
+            .map(|&key| {
+                let mut s = String::new();
+                if let Some(base) = char::from_u32(key >> 15) {
+                    s.push(base);
+                }
+                for shift in [10, 5, 0] {
+                    let id = ((key >> shift) & 0x1F) as usize;
+                    if id == 0 {
+                        break;
+                    }
+                    if let Some(&cp) = MARKED_MARKS.get(id - 1)
+                        && let Some(mark) = char::from_u32(u32::from(cp))
+                    {
+                        s.push(mark);
+                    }
+                }
+                s
+            })
+            .collect()
     }
 }
 
@@ -314,6 +442,16 @@ impl PackSet {
     pub const fn is_empty(&self) -> bool {
         self.mask == 0
     }
+
+    #[cfg(feature = "edition-u18")]
+    pub(crate) const fn mask(self) -> u8 {
+        self.mask
+    }
+
+    #[cfg(all(feature = "edition-u18", feature = "pack-latin"))]
+    pub(crate) const fn is_latin_only(self) -> bool {
+        self.mask == PackId::LATIN_V1.bit()
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -397,7 +535,7 @@ fn shared(scalar: char) -> bool {
 fn cjk_neighbor(scalar: char) -> bool {
     #[cfg(feature = "pack-cjk")]
     {
-        range_value(CJK_LIMITED_LETTERS, scalar) || CJK_PUNCTUATION.contains(scalar)
+        cjk_letter_contains(scalar) || CJK_PUNCTUATION.contains(scalar)
     }
     #[cfg(not(feature = "pack-cjk"))]
     {
@@ -418,7 +556,7 @@ fn admitted_hangul_pair(
         };
         Ok(edition
             .compose_hangul(first, second)?
-            .filter(|&ch| range_value(CJK_LIMITED_LETTERS, ch)))
+            .filter(|&ch| cjk_letter_contains(ch)))
     }
     #[cfg(not(feature = "pack-cjk"))]
     {
@@ -442,11 +580,41 @@ fn cjk_on_right(
                 .is_some()))
 }
 
+const fn is_contextual_trigger(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{200B}'
+            | '\u{200C}'
+            | '\u{200D}'
+            | '\u{00AD}'
+            | '\u{2060}'
+            | '\u{FEFF}'
+            | '\u{3000}'
+            | '\u{1680}'
+    )
+}
+
 pub(crate) fn matches(
     edition: Edition,
     packs: &PackSet,
     text: &str,
     work: &mut WorkMeter<'_>,
+    emit: impl FnMut(
+        Option<Range<usize>>,
+        FindingKind,
+        &mut WorkMeter<'_>,
+    ) -> Result<MatchControl, Exhaustion>,
+) -> Result<MatchControl, Exhaustion> {
+    let mut saw_trigger = false;
+    matches_with_triggers(edition, packs, text, work, &mut saw_trigger, emit)
+}
+
+pub(crate) fn matches_with_triggers(
+    edition: Edition,
+    packs: &PackSet,
+    text: &str,
+    work: &mut WorkMeter<'_>,
+    saw_trigger: &mut bool,
     mut emit: impl FnMut(
         Option<Range<usize>>,
         FindingKind,
@@ -458,6 +626,9 @@ pub(crate) fn matches(
     let mut chars = text.char_indices();
     let mut next = work.next_char_index(&mut chars)?;
     while let Some((start, scalar)) = next {
+        if is_contextual_trigger(scalar) {
+            *saw_trigger = true;
+        }
         let detached = edition.is_mark(scalar);
         let space = cjk && scalar == IDEOGRAPHIC_SPACE;
         let hangul_lead = cjk && edition.modern_hangul_lead(scalar);
@@ -533,26 +704,37 @@ pub(crate) fn matches(
             continue;
         }
 
+        let mut base_key =
+            (last_base == scalar && u32::from(scalar) < (1 << 14)).then(|| u32::from(scalar) << 15);
+        let mut mark_count = 0u32;
         let mut boundaries = edition.grapheme_boundaries();
         boundaries.starts_cluster(last_base);
         let mut accepted = !detached;
-        while let Some((at, mark)) =
+        while let Some((_, mark)) =
             next.filter(|&(_, ch)| edition.is_mark(ch) && !boundaries.starts_cluster(ch))
         {
             if !invalid {
-                let prefix = text
-                    .get(start..at + mark.len_utf8())
-                    .ok_or(Exhaustion::Internal)?;
+                mark_count += 1;
                 accepted = false;
                 current_cjk = false;
                 invalid = true;
-                for id in packs.iter() {
-                    let pack = id.as_pack();
-                    if let Some(spelling) = pack.marked_prefix(prefix) {
-                        invalid = false;
-                        if spelling == prefix {
-                            accepted = true;
-                            current_cjk |= id == PackId::CJK_LIMITED_V1;
+                let mark_id = if mark_count <= 3 {
+                    mark_to_id(mark)
+                } else {
+                    None
+                };
+                if let (Some(key), Some(id)) = (base_key.as_mut(), mark_id) {
+                    *key |= u32::from(id) << (15 - 5 * mark_count);
+                    let pad = (3 - mark_count) * 5;
+                    for id in packs.iter() {
+                        let pack = id.as_pack();
+                        let (can_extend, exact) = pack.marked_prefix_key(*key, pad);
+                        if can_extend {
+                            invalid = false;
+                            if exact {
+                                accepted = true;
+                                current_cjk |= id == PackId::CJK_LIMITED_V1;
+                            }
                         }
                     }
                 }

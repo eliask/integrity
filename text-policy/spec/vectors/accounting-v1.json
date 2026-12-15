@@ -34,7 +34,7 @@
             "input_bytes": 1024,
             "output_bytes": 1024,
             "working_storage_bytes": null,
-            "work": 155,
+            "work": 166,
             "optional_work": null,
             "optional_storage_bytes": null
           },
@@ -48,7 +48,7 @@
             "input_bytes": 1024,
             "output_bytes": 1024,
             "working_storage_bytes": null,
-            "work": 156,
+            "work": 167,
             "optional_work": null,
             "optional_storage_bytes": null
           },

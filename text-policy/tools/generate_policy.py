@@ -1,5 +1,6 @@
 """Generate text-policy's repertoire, styled exceptions and inspector names."""
 
+from collections import Counter
 from itertools import permutations
 from pathlib import Path
 import sys
@@ -8,8 +9,9 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bounded-unicode/tools"))
 from generate_properties import (
-    LIMIT, contiguous, edition_manifest, rows, rust_string_literal, scalar_masks,
-    scripts, span, table, unicode_ranges,
+    LIMIT, chunked_table, concrete_script_indices, contiguous, edition_manifest,
+    property_values, rows, rust_string_literal, scalar_masks, scripts, span, table,
+    unicode_ranges,
 )
 
 
@@ -87,9 +89,193 @@ def styled_table(out, unicode_data):
         f"(0x{start:X}, 0x{end:X}, Some(DecompositionTag::{tag}))"
         for start, end, tag in contiguous(styled)
     ))
+    return styled
 
 
-def repertoire_tables(data, out, unicode_data):
+def bitmap_pages_512(out, prefix, members, cfg):
+    max_cp = max(members)
+    pages = {}
+    index = []
+    for start in range(0, max_cp + 1, 512):
+        page_data = sum(((cp in members) << (cp - start)) for cp in range(start, start + 512))
+        bitmap = page_data.to_bytes(64, "little")
+        index.append(pages.setdefault(bitmap, len(pages)))
+    assert len(pages) <= 256
+    page_list = list(pages)
+    for cp in range(LIMIT):
+        i = cp >> 9
+        admitted = i < len(index) and bool(page_list[index[i]][(cp >> 3) & 63] & (1 << (cp & 7)))
+        assert admitted == (cp in members)
+    chunked_table(out, f"{prefix}_INDEX", "u8", (f"{v}" for v in index), 16, cfg=cfg)
+    out.write(f"\n#[cfg({cfg})]\n#[rustfmt::skip]\npub(super) static {prefix}_PAGES: &[[u8; 64]] = &[\n")
+    for bitmap in page_list:
+        out.write("    [\n")
+        for off in range(0, 64, 16):
+            chunk = ", ".join(f"0x{b:02X}" for b in bitmap[off:off + 16])
+            out.write(f"        {chunk},\n")
+        out.write("    ],\n")
+    out.write("];\n")
+
+
+def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, primary, extensions, letters, marks, canonical, combining):
+    indices = concrete_script_indices(aliases)
+    sb = {script: 1 << index for script, index in indices.items()}
+    letter_scripts = [None] * LIMIT
+    for start, end, _, category, _ in unicode_data:
+        if category.startswith("L"):
+            for cp in range(start, end + 1):
+                options = extensions.get(cp, frozenset((primary[cp],)))
+                letter_scripts[cp] = sum(sb.get(script, 0) for script in options)
+
+    gb = property_values([
+        (*span(field), prop) for field, prop, *_ in rows(data, "GraphemeBreakProperty.txt")
+    ], ("CR", "LF", "Control", "L", "V", "LV", "LVT", "T", "Extend", "ZWJ",
+        "SpacingMark", "Prepend", "Regional_Indicator"))
+    incb = property_values([
+        (*span(field), value)
+        for field, prop, *values in rows(data, "DerivedCoreProperties.txt")
+        if prop == "InCB" for value in values
+    ], ("Linker", "Extend", "Consonant"))
+    ep = property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "emoji-data.txt")
+        if key == "Extended_Pictographic"
+    ])
+    ny = property_values([
+        (*span(field), key)
+        for field, key, *_ in rows(data, "DerivedNormalizationProps.txt")
+        if key == "NFC_QC"
+    ])
+
+    extra = "‘’‚“”„«»‹›–—…¿¡€£°§·"
+    cjkpun = "、。「」『』【】・〜！？（），：；"
+    shared = {10, *range(32, 65), *range(91, 97), *range(123, 127), *map(ord, extra)}
+    exceptions = {
+        0xAD, 0x200B, 0x2060, 0xFEFF,
+        0xA0, *range(0x2000, 0x200B), 0x202F, 0x205F,
+        0x2010, 0x2011,
+        0x2800, 0x3164, 0x115F, 0x1160, 0xFFA0, 0x180E, 0x034F, 0x200C, 0x200D,
+        0x1680, 0x3000, 0x2028, 0x2029,
+    }
+    assert not exceptions & shared
+
+    def pattern(cp):
+        if cp in canonical:
+            return "".join(pattern(part) for part in canonical[cp])
+        return str(marks[cp])
+
+    def is_clean_singleton(cp):
+        if gb[cp] not in (0, 2, 6, 7) or ep[cp] or incb[cp]:
+            return False
+        if cp in combining or ny[cp]:
+            return False
+        if cp in exceptions or 0x1100 <= cp < 0x1113:
+            return False
+        if masks[cp] != ({32: 32, 10: 33}.get(cp, 0)):
+            return False
+        if styled[cp]:
+            return False
+        if marks[cp] or pattern(cp) not in {"0", "00", "000", "01", "011", "0111"}:
+            return False
+        return True
+
+    families = ("Latn", "Grek", "Cyrl", "Latn Hani Hira Kana", "Latn Hani Bopo", "Latn Hani Hang")
+    compatible = [sum(sb[s] for s in fam.split()) for fam in families]
+
+    def family_bits(cp):
+        ls = letter_scripts[cp]
+        return sum(1 << j for j, m in enumerate(compatible) if not ls or (ls & m))
+
+    sets = {}
+    for name in ("CJK_LIMITED", "CYRILLIC_LIMITED", "GREEK_LIMITED", "LATIN"):
+        allcp = {cp for cp, v in enumerate(letters[name]) if v} | shared
+        if name == "CJK_LIMITED":
+            allcp |= set(map(ord, cjkpun))
+        good = {cp for cp in allcp if is_clean_singleton(cp)}
+        assert good == allcp, name
+        sets[name] = good
+
+    assert len(sets["LATIN"]) == 1384 and all(family_bits(c) & 1 for c in sets["LATIN"])
+    union = set.union(*sets.values())
+    assert all(family_bits(c) for c in union)
+
+    # Verify exact 14-state word-script reduction inside the union.
+    masks_by_script = {letter_scripts[c]: family_bits(c) for c in union if letter_scripts[c]}
+    allbits = sum(sb.values())
+    initial = (allbits, 7, 63)
+    states = {initial}
+    queue = [initial]
+    for concrete, grps, witness in queue:
+        for s, w in masks_by_script.items():
+            nxt = (concrete & s, grps & (w >> 3), witness & w)
+            assert bool(nxt[0] or nxt[1]) == bool(nxt[2]), nxt
+            if nxt not in states:
+                states.add(nxt)
+                queue.append(nxt)
+    assert len(states) == 14, len(states)
+
+    # Emit 512-bit paged bitmap for LATIN clean singletons (~1 KB).
+    bitmap_pages_512(out, "LATIN_CLEAN", sets["LATIN"], cfg='all(feature = "edition-u18", feature = "pack-latin")')
+
+    # Emit 16x32 two-level paged table for all-4-packs clean singletons (~21.0 KB).
+    # Bits 0..4: pack mask (CJK=1, CYR=2, GRK=4, LAT=8), 4..10: family_bits, 10: is_letter.
+    rows_arr = [0] * (max(union) + 1)
+    for c in union:
+        packmask = sum(
+            1 << j
+            for j, name in enumerate(("CJK_LIMITED", "CYRILLIC_LIMITED", "GREEK_LIMITED", "LATIN"))
+            if c in sets[name]
+        )
+        assert 0 < packmask < 16 and 0 < family_bits(c) < 64
+        rows_arr[c] = packmask | (family_bits(c) << 4) | ((1 if letter_scripts[c] is not None else 0) << 10)
+    types = sorted(set(rows_arr))
+    assert len(types) <= 256
+    type_keys = {v: i for i, v in enumerate(types)}
+    encoded = bytes(type_keys[v] for v in rows_arr)
+
+    page_size, group_size = 16, 32
+    padded = encoded + bytes((-len(encoded)) % (page_size * group_size))
+    page_map, leaf_pages, page_ids = {}, bytearray(), []
+    for i in range(0, len(padded), page_size):
+        block = padded[i:i + page_size]
+        pid = page_map.get(block)
+        if pid is None:
+            pid = len(page_map)
+            page_map[block] = pid
+            leaf_pages.extend(block)
+        page_ids.append(pid)
+    group_map, mid_groups, top = {}, [], []
+    for i in range(0, len(page_ids), group_size):
+        grp = tuple(page_ids[i:i + group_size])
+        gid = group_map.get(grp)
+        if gid is None:
+            gid = len(group_map)
+            group_map[grp] = gid
+            mid_groups.extend(grp)
+        top.append(gid)
+    assert len(group_map) <= 256 and len(page_map) <= 65536
+
+    for cp in range(LIMIT):
+        expected = rows_arr[cp] if cp < len(rows_arr) else 0
+        t_idx = cp >> 9
+        actual = (
+            types[leaf_pages[(mid_groups[(top[t_idx] << 5) | ((cp >> 4) & 31)] << 4) | (cp & 15)]]
+            if t_idx < len(top) else 0
+        )
+        assert actual == expected
+        if cp in sets["LATIN"]:
+            assert (actual & 8) != 0
+        else:
+            assert (actual & 8) == 0
+
+    cfg_u18 = 'feature = "edition-u18"'
+    chunked_table(out, "SINGLETON_CLEAN_TOP", "u8", (f"{v}" for v in top), 16, cfg=cfg_u18)
+    chunked_table(out, "SINGLETON_CLEAN_MID", "u16", (f"{v}" for v in mid_groups), 12, cfg=cfg_u18)
+    chunked_table(out, "SINGLETON_CLEAN_PAGES", "u8", (f"{v}" for v in leaf_pages), 16, cfg=cfg_u18)
+    chunked_table(out, "SINGLETON_CLEAN_VALUES", "u16", (f"0x{v:04X}" for v in types), 8, cfg=cfg_u18)
+
+
+def repertoire_tables(data, out, unicode_data, masks, styled):
     aliases, primary, extensions = scripts(data)
     neutral = {"Zyyy", "Zinh"}
     allowed = bytearray(LIMIT)
@@ -218,6 +404,7 @@ def repertoire_tables(data, out, unicode_data):
         "CYRILLIC_LIMITED": 'feature = "pack-cyrillic"',
         "CJK_LIMITED": 'feature = "pack-cjk"',
     }
+    spellings_by_pack = {}
     for name, members in letters.items():
         composed = {}
         for cp in canonical:
@@ -241,13 +428,55 @@ def repertoire_tables(data, out, unicode_data):
                     if partial is not None:
                         spellings.add((partial, *order[end:]))
 
+        sorted_spellings = sorted(spellings)
+        assert all(2 <= len(w) <= 4 and w[0] < (1 << 14) for w in sorted_spellings), name
+        spellings_by_pack[name] = sorted_spellings
+
         cfg = pack_features[name]
-        table(out, f"{name}_LETTERS", "(u32, u32, bool)", (
-            f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(members)
-        ), cfg=cfg)
-        table(out, f"{name}_MARKED", "&str", (
-            '"' + "".join(f"\\u{{{cp:x}}}" for cp in spelling) + '"' for spelling in sorted(spellings)
-        ), cfg=cfg)
+        if name == "CJK_LIMITED":
+            cjk_set = {cp for cp, val in enumerate(members) if val}
+            bitmap_pages_512(out, "CJK_LIMITED_LETTERS", cjk_set, cfg=cfg)
+        else:
+            table(out, f"{name}_LETTERS", "(u32, u32, bool)", (
+                f"(0x{start:X}, 0x{end:X}, true)" for start, end, _ in contiguous(members)
+            ), cfg=cfg)
+
+    all_words = [w for words in spellings_by_pack.values() for w in words]
+    mark_alphabet = sorted({cp for w in all_words for cp in w[1:]})
+    mark_ids = {cp: i + 1 for i, cp in enumerate(mark_alphabet)}
+    assert len(mark_ids) <= 31 and max(mark_alphabet) <= 0xFFFF
+
+    def encode_marked(word):
+        return (word[0] << 15) | sum(mark_ids[m] << (10 - 5 * i) for i, m in enumerate(word[1:]))
+
+    marked_any_cfg = (
+        'any(feature = "pack-latin", feature = "pack-greek", '
+        'feature = "pack-cyrillic", feature = "pack-cjk")'
+    )
+    chunked_table(
+        out,
+        "MARKED_MARKS",
+        "u16",
+        (f"0x{cp:04X}" for cp in mark_alphabet),
+        8,
+        cfg=marked_any_cfg,
+    )
+    for name, sorted_spellings in spellings_by_pack.items():
+        keys = [encode_marked(w) for w in sorted_spellings]
+        assert keys == sorted(set(keys)), name
+        chunked_table(
+            out,
+            f"{name}_MARKED",
+            "u32",
+            (f"0x{k:08X}" for k in keys),
+            8,
+            cfg=pack_features[name],
+        )
+
+    clean_fast_path_tables(
+        data, out, unicode_data, masks, styled,
+        aliases, primary, extensions, letters, marks, canonical, combining,
+    )
 
 
 def generate(data, out, inspector_out):
@@ -272,8 +501,8 @@ def generate(data, out, inspector_out):
         if masks[cp] or cp in (0x2010, 0x2011)  # hyphen-variants@1 findings
     ), cfg='feature = "scalar-names"')
     inspector_names(inspector_out, unicode_data, names)
-    styled_table(out, unicode_data)
-    repertoire_tables(data, out, unicode_data)
+    styled = styled_table(out, unicode_data)
+    repertoire_tables(data, out, unicode_data, masks, styled)
 
 
 if __name__ == "__main__":

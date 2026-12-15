@@ -721,10 +721,11 @@ fn enumerate_marked_spellings(pack: usize) -> BTreeSet<String> {
 fn generated_spellings_agree_with_pinned_inputs() {
     for (i, pack) in PACKS.into_iter().enumerate() {
         let expected = enumerate_marked_spellings(i);
+        let spellings = pack.marked_spellings();
         assert_eq!(
-            pack.marked_spellings()
+            spellings
                 .iter()
-                .copied()
+                .map(String::as_str)
                 .collect::<BTreeSet<_>>(),
             expected.iter().map(String::as_str).collect::<BTreeSet<_>>(),
             "{pack:?}"

@@ -9,6 +9,7 @@ mod checks;
 mod emoji;
 mod evaluation;
 mod execution;
+mod fast_path;
 mod generated_properties;
 mod ids;
 mod ingress;

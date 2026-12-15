@@ -215,6 +215,9 @@ pub(crate) struct CompiledPlan {
     pub(crate) max_limits: [Option<u64>; 4],
     pub(crate) min_limits: [Option<u64>; 4],
     pub(crate) needs_output_counts: bool,
+    #[cfg(feature = "edition-u18")]
+    pub(crate) clean_field_kind: Option<FieldId>,
+    pub(crate) can_skip_output_after_nfc: bool,
 }
 
 impl CompiledPlan {
@@ -290,6 +293,22 @@ impl CompiledPlan {
             unit != Unit::Bytes
                 && (max_limits[i].is_some() || min_limits[i].is_some_and(|min| min > 0))
         });
+        #[cfg(feature = "edition-u18")]
+        let clean_field_kind = if resolved.rules()
+            == ResolvedPolicy::field_definition_rules(FieldId::PROSE_V1)
+        {
+            Some(FieldId::PROSE_V1)
+        } else if resolved.rules() == ResolvedPolicy::field_definition_rules(FieldId::LABEL_V1) {
+            Some(FieldId::LABEL_V1)
+        } else {
+            None
+        };
+        #[cfg(feature = "edition-u18")]
+        let can_skip_output_after_nfc = resolved.edition() == Edition::U18_0_2026
+            && !resolved.repertoire().is_unrestricted()
+            && clean_field_kind.is_some();
+        #[cfg(not(feature = "edition-u18"))]
+        let can_skip_output_after_nfc = false;
 
         Self {
             edition: resolved.edition(),
@@ -306,6 +325,9 @@ impl CompiledPlan {
             max_limits,
             min_limits,
             needs_output_counts,
+            #[cfg(feature = "edition-u18")]
+            clean_field_kind,
+            can_skip_output_after_nfc,
         }
     }
 

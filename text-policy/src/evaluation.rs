@@ -1600,6 +1600,7 @@ enum CoreOutcome {
         changed: bool,
         ledger: RepairLedger,
         output_counts: Option<Counts>,
+        fast_counts: Option<Counts>,
         output_bytes: u64,
     },
     Refuse {
@@ -1614,6 +1615,17 @@ pub(crate) fn evaluate_one_shot<'a>(
     input: Input<'a>,
     budget: Budget,
     options: &ReportOptions,
+) -> Evaluation<'a> {
+    evaluate_one_shot_with_modes(profile, input, budget, options, true, true)
+}
+
+fn evaluate_one_shot_with_modes<'a>(
+    profile: &Profile,
+    input: Input<'a>,
+    budget: Budget,
+    options: &ReportOptions,
+    allow_fast_path: bool,
+    allow_nfc_closure_skip: bool,
 ) -> Evaluation<'a> {
     let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
     let policy = policy_identity(profile);
@@ -1717,7 +1729,7 @@ pub(crate) fn evaluate_one_shot<'a>(
     let mut temporary_buf = TrackedString::new();
     let output_limit = budget.output_bytes();
 
-    let core_out = run_core(
+    let core_out = run_core_with_modes(
         profile,
         decoded.as_ref(),
         output_limit,
@@ -1726,6 +1738,8 @@ pub(crate) fn evaluate_one_shot<'a>(
         &mut output_buf,
         &mut temporary_buf,
         &mut acct,
+        allow_fast_path,
+        allow_nfc_closure_skip,
     );
 
     match core_out {
@@ -1733,6 +1747,7 @@ pub(crate) fn evaluate_one_shot<'a>(
             changed,
             ledger,
             output_counts,
+            fast_counts,
             output_bytes,
         } => {
             let (decoded_backup, output_text): (Option<Cow<'a, str>>, Cow<'a, str>) = if changed {
@@ -1773,6 +1788,7 @@ pub(crate) fn evaluate_one_shot<'a>(
                 consumed_signature,
                 &provenance.edit_map,
                 output_counts,
+                fast_counts,
                 output_bytes,
                 orig_info,
                 dec_info,
@@ -2213,6 +2229,7 @@ fn evaluate_shared<'src, 'out, B: SharedBuffers<'src, 'out>>(
             changed,
             ledger,
             output_counts,
+            fast_counts,
             output_bytes,
         } => {
             if changed && output_bytes > run_output_limit {
@@ -2329,6 +2346,7 @@ fn evaluate_shared<'src, 'out, B: SharedBuffers<'src, 'out>>(
                 consumed_signature,
                 committed_edit_map,
                 output_counts,
+                fast_counts,
                 output_bytes,
                 orig_info,
                 dec_info,
@@ -2436,9 +2454,59 @@ fn run_core(
     temporary_buf: &mut TrackedString,
     acct: &mut Accounting<'_>,
 ) -> CoreOutcome {
+    run_core_with_modes(
+        profile,
+        decoded,
+        output_limit,
+        decoded_already_charged,
+        provenance,
+        output_buf,
+        temporary_buf,
+        acct,
+        true,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_core_with_modes(
+    profile: &Profile,
+    decoded: &str,
+    output_limit: u64,
+    decoded_already_charged: bool,
+    provenance: &mut Provenance,
+    output_buf: &mut TrackedString,
+    temporary_buf: &mut TrackedString,
+    acct: &mut Accounting<'_>,
+    allow_fast_path: bool,
+    allow_nfc_closure_skip: bool,
+) -> CoreOutcome {
     let plan = profile.plan();
     let edition = plan.edition;
     let packs = profile.resolved_policy().repertoire().pack_set();
+    if allow_fast_path {
+        match crate::fast_path::try_clean_fast_path(
+            plan,
+            packs,
+            decoded,
+            output_limit,
+            decoded_already_charged,
+            &mut acct.work,
+        ) {
+            Ok(Some(cert)) => {
+                return CoreOutcome::Pass {
+                    changed: false,
+                    ledger: RepairLedger::default(),
+                    output_counts: plan.needs_output_counts.then_some(cert.counts),
+                    fast_counts: Some(cert.counts),
+                    output_bytes: cert.output_bytes,
+                };
+            }
+            Ok(None) => {}
+            Err(ex) => return CoreOutcome::Incomplete(ex),
+        }
+    }
+
     temporary_buf.inner.clear();
     let mut candidate = decoded;
     let mut changed = false;
@@ -2493,7 +2561,15 @@ fn run_core(
 
     // Candidate guard runs before authorized NFC.
     let cand_pass_idx = provenance.edit_map.passes().len();
-    match check_matchers(edition, plan.candidate_matchers(), packs, candidate, acct) {
+    let mut saw_contextual_trigger = false;
+    match check_matchers_with_triggers(
+        edition,
+        plan.candidate_matchers(),
+        packs,
+        candidate,
+        acct,
+        &mut saw_contextual_trigger,
+    ) {
         Ok(Some(m)) => {
             let attr = match attribute_pass_span(&provenance.edit_map, cand_pass_idx, &m.span, acct)
             {
@@ -2549,7 +2625,13 @@ fn run_core(
 
     // Output guard runs once in priority order over active output matchers.
     let output_pass_idx = provenance.edit_map.passes().len();
-    let out_match_res = if nfc_changed {
+    let skip_output_after_nfc = allow_nfc_closure_skip
+        && nfc_changed
+        && plan.can_skip_output_after_nfc
+        && !saw_contextual_trigger;
+    let out_match_res = if skip_output_after_nfc {
+        Ok(None)
+    } else if nfc_changed {
         check_matchers(
             edition,
             plan.output_matchers_after_nfc(),
@@ -2633,6 +2715,7 @@ fn run_core(
                 changed,
                 ledger,
                 output_counts: counts,
+                fast_counts: None,
                 output_bytes: cand_bytes,
             }
         }
@@ -2696,17 +2779,30 @@ fn check_matchers(
     candidate: &str,
     acct: &mut Accounting<'_>,
 ) -> Result<Option<DecidingMatch>, Exhaustion> {
+    let mut saw_trigger = false;
+    check_matchers_with_triggers(edition, matchers, packs, candidate, acct, &mut saw_trigger)
+}
+
+fn check_matchers_with_triggers(
+    edition: Edition,
+    matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
+    packs: Option<&crate::PackSet>,
+    candidate: &str,
+    acct: &mut Accounting<'_>,
+    saw_trigger: &mut bool,
+) -> Result<Option<DecidingMatch>, Exhaustion> {
     for entry in matchers {
         let mut pending_kind: Option<FindingKind> = None;
         let mut decided: Option<DecidingMatch> = None;
         let control = match entry.matcher {
             PolicyMatcher::Repertoire => {
                 let packs = packs.ok_or(Exhaustion::Internal)?;
-                crate::profile::repertoire::matches(
+                crate::profile::repertoire::matches_with_triggers(
                     edition,
                     packs,
                     candidate,
                     &mut acct.work,
+                    saw_trigger,
                     |span, kind, _| {
                         if let Some(span) = span {
                             decided = Some(DecidingMatch {
@@ -2773,6 +2869,7 @@ fn finish_pass_evaluation<'a>(
     consumed_signature: Option<Span>,
     edit_map: &EditMap,
     mandatory_output_counts: Option<Counts>,
+    fast_counts: Option<Counts>,
     output_bytes: u64,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
@@ -2787,7 +2884,15 @@ fn finish_pass_evaluation<'a>(
     let resolved = profile.resolved_policy();
     let decoded = decoded_override.unwrap_or(&output_text);
     let (input_counts, candidate_counts, output_counts, counts_state) = if options.counts {
-        compute_pass_counts(edition, decoded, &output_text, &ledger, resolved, opt_acct)
+        compute_pass_counts(
+            edition,
+            decoded,
+            &output_text,
+            &ledger,
+            fast_counts,
+            resolved,
+            opt_acct,
+        )
     } else {
         (None, None, None, SectionState::Omitted)
     };
@@ -3609,9 +3714,26 @@ fn compute_pass_counts(
     decoded: &str,
     output: &str,
     ledger: &RepairLedger,
+    fast_counts: Option<Counts>,
     resolved: &ResolvedPolicy,
     acct: &mut Accounting<'_>,
 ) -> (Option<Counts>, Option<Counts>, Option<Counts>, SectionState) {
+    if ledger.is_empty()
+        && let Some(counts) = fast_counts
+    {
+        if let Err(ex) = acct
+            .work
+            .charge_u64(u64::try_from(counts.scalars).unwrap_or(u64::MAX))
+        {
+            return (None, None, None, SectionState::Incomplete(ex));
+        }
+        return (
+            Some(counts),
+            Some(counts),
+            Some(counts),
+            SectionState::Complete,
+        );
+    }
     let input_counts = match measure_str(edition, decoded, &mut acct.work) {
         Ok(counts) => counts,
         Err(ex) => return (None, None, None, SectionState::Incomplete(ex)),
@@ -4050,4 +4172,648 @@ fn build_limit_reports(
         });
     }
     reports
+}
+
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
+mod slice_b_tests {
+    #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+    use crate::{CancelSignal, Limits, PackId, PackSet, PolicyBuilder, Repertoire};
+
+    fn assert_eval_parity(actual: &Evaluation<'_>, oracle: &Evaluation<'_>, ctx: &str) {
+        assert_eq!(actual.policy(), oracle.policy(), "{ctx}: policy");
+        assert_eq!(actual.outcome(), oracle.outcome(), "{ctx}: outcome");
+        let ar = actual.report();
+        let or = oracle.report();
+        assert_eq!(ar.counts_state(), or.counts_state(), "{ctx}: counts_state");
+        assert_eq!(ar.input_counts(), or.input_counts(), "{ctx}: input_counts");
+        assert_eq!(
+            ar.candidate_counts(),
+            or.candidate_counts(),
+            "{ctx}: candidate_counts"
+        );
+        assert_eq!(
+            ar.output_counts(),
+            or.output_counts(),
+            "{ctx}: output_counts"
+        );
+        assert_eq!(
+            ar.findings_state(),
+            or.findings_state(),
+            "{ctx}: findings_state"
+        );
+        assert_eq!(ar.findings(), or.findings(), "{ctx}: findings");
+        assert_eq!(
+            ar.omitted_findings(),
+            or.omitted_findings(),
+            "{ctx}: omitted_findings"
+        );
+        assert_eq!(
+            ar.observations_state(),
+            or.observations_state(),
+            "{ctx}: observations_state"
+        );
+        assert_eq!(ar.observations(), or.observations(), "{ctx}: observations");
+        assert_eq!(
+            ar.omitted_observations(),
+            or.omitted_observations(),
+            "{ctx}: omitted_observations"
+        );
+        assert_eq!(
+            ar.edit_map_state(),
+            or.edit_map_state(),
+            "{ctx}: edit_map_state"
+        );
+        assert_eq!(ar.edit_map(), or.edit_map(), "{ctx}: edit_map");
+        assert_eq!(ar.limits(), or.limits(), "{ctx}: limits");
+        assert_eq!(ar.sources(), or.sources(), "{ctx}: sources");
+        assert_eq!(
+            ar.usage().input_bytes(),
+            or.usage().input_bytes(),
+            "{ctx}: input_bytes"
+        );
+        assert_eq!(
+            ar.usage().output_bytes(),
+            or.usage().output_bytes(),
+            "{ctx}: output_bytes"
+        );
+        assert_eq!(
+            ar.usage().optional_work(),
+            or.usage().optional_work(),
+            "{ctx}: optional_work"
+        );
+    }
+
+    #[test]
+    fn differential_fast_path_matches_run_core_across_fields_packs_and_options() {
+        let repertoires = [
+            (
+                "latin",
+                Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
+            ),
+            (
+                "greek",
+                Repertoire::packs(PackSet::single(PackId::GREEK_LIMITED_V1)),
+            ),
+            (
+                "cyrillic",
+                Repertoire::packs(PackSet::single(PackId::CYRILLIC_LIMITED_V1)),
+            ),
+            (
+                "cjk",
+                Repertoire::packs(PackSet::single(PackId::CJK_LIMITED_V1)),
+            ),
+            ("euro", Repertoire::packs(PackSet::EUROPEAN_LIMITED)),
+            ("multi", Repertoire::packs(PackSet::MULTILINGUAL_LIMITED)),
+            ("unrestricted", Repertoire::unrestricted()),
+        ];
+
+        let mut samples: Vec<String> = vec![
+            String::new(),
+            "a".into(),
+            " ".into(),
+            "\n".into(),
+            "  ".into(),
+            " \n".into(),
+            "\n ".into(),
+            " a".into(),
+            "a ".into(),
+            "\r".into(),
+            "\r\n".into(),
+            "\t".into(),
+            "\x7F".into(),
+            "\0".into(),
+            "Plain ASCII field with no repairs.".into(),
+            "Plain ASCII\nline two\nline three.".into(),
+            "Plain  ASCII with  double spaces.".into(),
+            "Hyvää päivää! – Åbo. ‘test’ €100".into(),
+            "Hawai\u{02BB}i a\u{02BC}b".into(),
+            "𝾖".into(), // U+1DF96 Latin max clean
+            "Καλημέρα Helsinki".into(),
+            "Привет Helsinki".into(),
+            "東京カナ 서울東京 〇、。「」".into(),
+            "東京\u{3000}カナ".into(),
+            "\u{3000}x".into(),
+            "カナ서울".into(),
+            "p\u{0430}ypal".into(),
+            "cafe\u{0301}".into(),
+            "A\u{00A0}B".into(),
+            "A\u{2010}B".into(),
+            "A\u{200B}B".into(),
+            "\u{202E}abc".into(),
+            "abc\u{202E}".into(),
+            "\u{1100}\u{1161}".into(),
+            "\u{1680}".into(),
+            "𫟷𮕩".into(),
+            "123 + 456 = 579\n(0)".into(),
+            "123 + 456 = 579 (0)".into(),
+        ];
+        for len in [15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257, 258, 513] {
+            let base = "a".repeat(len);
+            samples.push(base.clone());
+            if len >= 2 {
+                let mut dbl_space = base.clone().into_bytes();
+                dbl_space[len - 2] = b' ';
+                dbl_space[len - 1] = b' ';
+                samples.push(String::from_utf8(dbl_space).unwrap());
+
+                let mut space_lf = base.clone().into_bytes();
+                space_lf[len - 2] = b' ';
+                space_lf[len - 1] = b'\n';
+                samples.push(String::from_utf8(space_lf).unwrap());
+
+                let mut trail_space = base.clone().into_bytes();
+                trail_space[len - 1] = b' ';
+                samples.push(String::from_utf8(trail_space).unwrap());
+            }
+        }
+        samples.push("a".repeat(257) + "ä");
+        samples.push("a".repeat(256) + "ä");
+        samples.push("a".repeat(256) + "  b");
+        samples.push("a".repeat(256) + " \nb");
+        samples.push("a".repeat(256) + "\u{202E}");
+        samples.push("a".repeat(513) + " 東京");
+
+        let option_sets = [
+            ReportOptions::new().counts(false).findings(0),
+            ReportOptions::new(),
+            ReportOptions::new()
+                .counts(true)
+                .findings(64)
+                .observations(64)
+                .refused_candidate(true)
+                .edit_map(true),
+            ReportOptions::new().counts(false).observations(2),
+        ];
+
+        let budget = Budget::for_max_input(65_536);
+
+        for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+            for (rep_name, rep) in &repertoires {
+                let profile = Profile::from_field(
+                    field,
+                    rep.clone(),
+                    Limits::empty(),
+                    IngressConfig::default(),
+                )
+                .unwrap();
+                for text in &samples {
+                    for opts in &option_sets {
+                        let actual = evaluate_one_shot_with_modes(
+                            &profile,
+                            Input::str(text),
+                            budget,
+                            opts,
+                            true,
+                            true,
+                        );
+                        let oracle = evaluate_one_shot_with_modes(
+                            &profile,
+                            Input::str(text),
+                            budget,
+                            opts,
+                            false,
+                            false,
+                        );
+                        assert_eval_parity(
+                            &actual,
+                            &oracle,
+                            &format!("{field}/{rep_name}/len={}", text.len()),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn differential_fast_path_limits_output_cap_and_cancel() {
+        let mut limits = Limits::empty();
+        limits.bytes.min = Some(2);
+        limits.bytes.max = Some(20);
+        limits.scalars.min = Some(2);
+        limits.scalars.max = Some(10);
+        limits.utf16.max = Some(12);
+        limits.graphemes.min = Some(2);
+        limits.graphemes.max = Some(10);
+
+        let budget = Budget::for_max_input(1024);
+        let opts = ReportOptions::new()
+            .counts(true)
+            .findings(16)
+            .observations(16)
+            .refused_candidate(true)
+            .edit_map(true);
+
+        for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+            for rep in [
+                Repertoire::packs(PackId::LATIN_V1.into()),
+                Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
+                Repertoire::unrestricted(),
+            ] {
+                let profile =
+                    Profile::from_field(field, rep, limits, IngressConfig::default()).unwrap();
+                for text in [
+                    "",
+                    "a",
+                    "ab",
+                    "abcdefghij",
+                    "abcdefghijk",
+                    "äöåäöåäöåä",
+                    "𝾖𝾖𝾖𝾖𝾖𝾖𝾖",
+                    "東京東京東京",
+                    "e\u{0301}e\u{0301}",
+                    "ab ",
+                ] {
+                    for out_cap in [0u64, 1, 2, 10, 1024] {
+                        let b = budget.with_output_bytes(out_cap);
+                        let actual = evaluate_one_shot_with_modes(
+                            &profile,
+                            Input::str(text),
+                            b,
+                            &opts,
+                            true,
+                            true,
+                        );
+                        let oracle = evaluate_one_shot_with_modes(
+                            &profile,
+                            Input::str(text),
+                            b,
+                            &opts,
+                            false,
+                            false,
+                        );
+                        assert_eval_parity(
+                            &actual,
+                            &oracle,
+                            &format!("{field}/out_cap={out_cap}/text={text:?}"),
+                        );
+                    }
+                }
+            }
+        }
+
+        // Verify CancelSignal halts cleanly on clean fast-path inputs via Execution.
+        struct TripAfter {
+            limit: usize,
+            polls: AtomicUsize,
+        }
+        impl CancelSignal for TripAfter {
+            fn is_cancelled(&self) -> bool {
+                self.polls.fetch_add(1, Ordering::Relaxed) >= self.limit
+            }
+        }
+
+        let prose = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
+        let long_ascii = "Plain ASCII line.\n".repeat(64);
+        let long_latin = "Hyvää päivää! – Åbo. ".repeat(32);
+        for text in [&long_ascii, &long_latin] {
+            for limit in [0, 1, 2, 4, 8] {
+                let signal = TripAfter {
+                    limit,
+                    polls: AtomicUsize::new(0),
+                };
+                let mut exec = Execution::with_cancel_signal(Budget::for_max_input(8192), &signal);
+                if let Ok(src) = exec.register_source(Input::str(text)) {
+                    let ev = prose
+                        .evaluate_in(src, &mut exec, &ReportOptions::new())
+                        .unwrap();
+                    if limit <= 6 {
+                        assert_eq!(ev.outcome(), &Outcome::Incomplete(Exhaustion::Cancelled));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fast_path_work_budgets_are_strictly_monotonic_from_zero() {
+        let prose_lat = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
+        let label_multi = Profile::field("label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+        let prose_open = Profile::from_field(
+            FieldId::PROSE_V1,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
+
+        let cases: &[(&Profile, &str)] = &[
+            (&prose_lat, ""),
+            (&prose_lat, "Plain ASCII field with no repairs."),
+            (&prose_lat, &"a".repeat(300)),
+            (&prose_lat, "Hyvää päivää!"),
+            (&prose_lat, "a\u{00A0}\u{200B}b\r"),
+            (&prose_lat, &("a".repeat(260) + "\u{202E}")),
+            (&label_multi, "Καλημέρα Helsinki 東京"),
+            (&label_multi, " leading"),
+            (&label_multi, "double  space"),
+            (&prose_open, "東京 Helsinki\n"),
+            (&prose_open, "سلام नमस्ते"),
+        ];
+
+        let opts = ReportOptions::new();
+        for (idx, &(profile, text)) in cases.iter().enumerate() {
+            for input in [
+                Input::str(text),
+                Input::utf8_bytes(text.as_bytes()),
+                Input::utf16_units(&text.encode_utf16().collect::<Vec<_>>()),
+            ] {
+                let full_ev =
+                    profile.evaluate_with_options(input, Budget::for_max_input(65_536), &opts);
+                let ceiling = full_ev.report().usage().work() + 16;
+                let mut decided: Option<Outcome<'_>> = None;
+                for w in 0..=ceiling {
+                    let b = Budget::for_max_input(65_536).with_work(w);
+                    let ev = profile.evaluate_with_options(input, b, &opts);
+                    match ev.outcome() {
+                        Outcome::Incomplete(Exhaustion::Work) => {
+                            assert!(
+                                decided.is_none(),
+                                "case {idx} regressed at work={w} after deciding {decided:?}"
+                            );
+                        }
+                        other => {
+                            assert_eq!(
+                                other,
+                                full_ev.outcome(),
+                                "case {idx} changed outcome at work={w}"
+                            );
+                            if let Some(prev) = &decided {
+                                assert_eq!(other, prev, "case {idx} changed outcome at work={w}");
+                            } else {
+                                decided = Some(other.clone());
+                            }
+                        }
+                    }
+                }
+                assert!(decided.is_some(), "case {idx} never decided by {ceiling}");
+            }
+        }
+    }
+
+    #[test]
+    fn differential_nfc_closure_skip_and_zwsp_witness() {
+        let budget = Budget::for_max_input(65_536);
+        let opts = ReportOptions::new()
+            .counts(true)
+            .findings(64)
+            .observations(64)
+            .refused_candidate(true)
+            .edit_map(true);
+
+        // 1. All 874 marked spellings across every pack + Hangul + contextual triggers.
+        for &pack in PackId::ALL {
+            for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+                let profile = Profile::from_field(
+                    field,
+                    Repertoire::packs(PackSet::single(pack)),
+                    Limits::empty(),
+                    IngressConfig::default(),
+                )
+                .unwrap();
+                for spelling in pack.marked_spellings() {
+                    for text in [
+                        spelling.clone(),
+                        format!("prefix {spelling} suffix"),
+                        format!("{spelling}\u{3000}〇"),
+                    ] {
+                        let actual = evaluate_one_shot_with_modes(
+                            &profile,
+                            Input::str(&text),
+                            budget,
+                            &opts,
+                            true,
+                            true,
+                        );
+                        let oracle = evaluate_one_shot_with_modes(
+                            &profile,
+                            Input::str(&text),
+                            budget,
+                            &opts,
+                            false,
+                            false,
+                        );
+                        assert_eval_parity(
+                            &actual,
+                            &oracle,
+                            &format!("{field}/{pack}/spelling={text:?}"),
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. Hangul L+V, L+V+T, LV+T and contextual triggers under CJK and MULTILINGUAL.
+        let multi = Profile::field("prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+        let multi_label = Profile::field("label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+        for profile in [&multi, &multi_label] {
+            for text in [
+                "\u{1100}\u{1161}",
+                "\u{1100}\u{1161}\u{11A8}",
+                "\u{AC00}\u{11A8}",
+                "e\u{0301} \u{1100}\u{1161}\u{3000}東京",
+                "\u{3000}\u{1100}\u{1161}e\u{0301}",
+                "e\u{0301}\u{200B}x",
+                "e\u{0301}\u{200C}x",
+                "e\u{0301}\u{200D}x",
+                "e\u{0301}\u{00AD}x",
+                "e\u{0301}\u{2060}x",
+                "e\u{0301}\u{FEFF}x",
+                "e\u{0301}\u{1680}x",
+                "a\u{0303}\u{200B}\u{0E01}",
+            ] {
+                let actual = evaluate_one_shot_with_modes(
+                    profile,
+                    Input::str(text),
+                    budget,
+                    &opts,
+                    true,
+                    true,
+                );
+                let oracle = evaluate_one_shot_with_modes(
+                    profile,
+                    Input::str(text),
+                    budget,
+                    &opts,
+                    false,
+                    false,
+                );
+                assert_eval_parity(&actual, &oracle, &format!("multi:{text:?}"));
+            }
+        }
+
+        // 3. Explicit U+0061 U+0303 U+200B U+0E01 witness on unrestricted custom policy:
+        //    Before NFC: U+0303 has Thai in Script_Extensions, so ZWSP is retained.
+        //    After NFC: U+00E3 (ã) lacks Thai, so invisibles@1 MUST refuse ZWSP!
+        let witness = "\u{0061}\u{0303}\u{200B}\u{0E01}";
+        let custom_unrestricted = PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(RuleId::PASTE_DEBRIS_V1)
+            .repair(RuleId::NON_NFC_V1)
+            .reject(RuleId::INVISIBLES_V1)
+            .compile()
+            .unwrap();
+        let ev_witness = custom_unrestricted.evaluate_with_options(witness, budget, &opts);
+        let Outcome::Refuse(refused) = ev_witness.outcome() else {
+            panic!(
+                "expected Refuse on ZWSP witness, got {:?}",
+                ev_witness.outcome()
+            );
+        };
+        assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
+        );
+        // Restricted prose@1 MUST also refuse the witness cleanly.
+        let ev_restricted = multi.evaluate_with_options(witness, budget, &opts);
+        assert!(matches!(ev_restricted.outcome(), Outcome::Refuse(_)));
+    }
+
+    #[test]
+    fn exhaustive_all_scalars_clean_tables_match_run_core() {
+        let prose_open = Profile::from_field(
+            FieldId::PROSE_V1,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
+        let label_open = Profile::from_field(
+            FieldId::LABEL_V1,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
+        let budget = Budget::for_max_input(1024);
+        let opts = ReportOptions::new().counts(false).findings(0);
+
+        let mut latin_count = 0usize;
+        let mut union_count = 0usize;
+        for scalar in (0..=0x10FFFF).filter_map(char::from_u32) {
+            let row = crate::fast_path::singleton_clean_row(scalar);
+            let is_latin = crate::fast_path::latin_clean_contains(scalar);
+            assert_eq!(is_latin, (row & 8) != 0, "latin mismatch for {scalar:?}");
+            if is_latin {
+                latin_count += 1;
+            }
+            if row != 0 {
+                union_count += 1;
+                let wrapped = format!(".{scalar}.");
+                let ev_p = evaluate_one_shot_with_modes(
+                    &prose_open,
+                    Input::str(&wrapped),
+                    budget,
+                    &opts,
+                    false,
+                    false,
+                );
+                let acc_p = ev_p.accepted().unwrap_or_else(|| {
+                    panic!(
+                        "prose@1 refused clean singleton {scalar:?}: {:?}",
+                        ev_p.outcome()
+                    )
+                });
+                assert_eq!(acc_p.as_str(), wrapped);
+                assert!(acc_p.ledger().is_empty());
+
+                if scalar != '\n' {
+                    let ev_l = evaluate_one_shot_with_modes(
+                        &label_open,
+                        Input::str(&wrapped),
+                        budget,
+                        &opts,
+                        false,
+                        false,
+                    );
+                    let acc_l = ev_l.accepted().unwrap_or_else(|| {
+                        panic!(
+                            "label@1 refused clean singleton {scalar:?}: {:?}",
+                            ev_l.outcome()
+                        )
+                    });
+                    assert_eq!(acc_l.as_str(), wrapped);
+                    assert!(acc_l.ledger().is_empty());
+                }
+            }
+        }
+        assert_eq!(latin_count, 1384);
+        assert_eq!(union_count, 36347);
+    }
+
+    #[test]
+    fn differential_fast_path_matches_across_execution_and_workspace_paths() {
+        let prose_lat = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
+        let label_multi = Profile::field("label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+        let prose_open = Profile::from_field(
+            FieldId::PROSE_V1,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
+        let budget = Budget::for_max_input(65_536);
+        let opts = ReportOptions::new()
+            .counts(true)
+            .findings(16)
+            .observations(16)
+            .refused_candidate(true)
+            .edit_map(true);
+
+        let mut ws = Workspace::new();
+        for profile in [&prose_lat, &label_multi, &prose_open] {
+            for text in [
+                "",
+                "Plain ASCII field with no repairs.",
+                "Hyvää päivää! – Åbo.",
+                "Καλημέρα Helsinki",
+                "東京カナ",
+                "cafe\u{0301}",
+                "a\u{00A0}b\r\n",
+                "\u{202E}bad",
+            ] {
+                let one = profile.evaluate_with_options(Input::str(text), budget, &opts);
+                let mut ex_in = Execution::new(budget);
+                let h_in = ex_in.register_source(Input::str(text)).unwrap();
+                let shared = profile.evaluate_in(h_in, &mut ex_in, &opts).unwrap();
+                assert_eq!(
+                    shared.accepted().map(|a| a.as_str()),
+                    one.accepted().map(|a| a.as_str())
+                );
+                assert_eq!(shared.ledger(), one.ledger());
+                assert_eq!(shared.report().input_counts(), one.report().input_counts());
+                assert_eq!(
+                    shared.report().output_counts(),
+                    one.report().output_counts()
+                );
+
+                let mut ex_into = Execution::new(budget);
+                let h_into = ex_into.register_source(Input::str(text)).unwrap();
+                ws.reset();
+                let into = profile
+                    .evaluate_into(h_into, &mut ex_into, &mut ws, &opts)
+                    .unwrap();
+                assert_eq!(
+                    into.accepted().map(|a| a.as_str()),
+                    one.accepted().map(|a| a.as_str())
+                );
+                assert_eq!(into.ledger(), one.ledger());
+                assert_eq!(into.report().input_counts(), one.report().input_counts());
+                assert_eq!(into.report().output_counts(), one.report().output_counts());
+            }
+        }
+    }
 }
