@@ -394,7 +394,7 @@ const sha256SumsLines = fs
     .trimEnd()
     .split("\n");
 const filesMap = {};
-assert.equal(sha256SumsLines.length, 25, "expected 25 files in SHA256SUMS");
+assert.equal(sha256SumsLines.length, 24, "expected 24 files in SHA256SUMS");
 
 for (const line of sha256SumsLines) {
     const m = /^([0-9a-f]{64})  ([^\s/]+)$/.exec(line);
@@ -479,10 +479,10 @@ const checks = [
 ];
 
 const PINNED_SHA256 = {
-    edition: "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
-    "prose@1": "9484364a56ae7edc0bf2d1672eb1493b2fb7640aa3963be9cceaf020959385d0",
-    "label@1": "fc5ce7817e6bea769b9fcddeebab55334e7b57b9f75173e8a5e19119321c5cef",
-    custom: "90efe81c0a699a31175475959e793d136ded53ec92a3061a8b42ac77845fc1a9",
+    edition: "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
+    "prose@1": "4b4c804777481acd27c747aa00b4a7d4af2b0abf491c2d716c9b7d742c8ae726",
+    "label@1": "aa37a523e2713c1c29586f93f06077c8a7775dae75de95c96d38f4ec1ef6cbc4",
+    custom: "fb8cf5d99ebf8183684b4c47ff4b661481c0e51ac684f35baec33ac24bcd75fe",
 };
 
 let allMatched = true;
@@ -663,5 +663,5 @@ for (const badStr of ["\uD800", "\uDC00", "ok\uD800", "\uD83Dabc", "\uDC00\uD800
     assert.throws(() => escapeJcsString(badStr), /InvalidString/);
 }
 
-console.log("DISK_SHA256SUMS: 25/25 files verified on disk");
+console.log("DISK_SHA256SUMS: 24/24 files verified on disk");
 console.log("JCS_ADVERSARIAL: UTF-16 key sort, all 32 C0 escapes, unescaped '/' & non-NFC, 2^53-1 bounds, and lone-surrogate rejections passed");

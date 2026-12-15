@@ -29,7 +29,7 @@ const WASM_URL = new URL("target/wasm32-unknown-unknown/release/text_policy_ffi.
 const VECTORS_URL = new URL("text-policy/spec/vectors/semantic-core-1.json", REPO_ROOT);
 
 const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
-const EDITION_DIGEST = "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7";
+const EDITION_DIGEST = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
 
 const PROSE_UNRESTRICTED = {
   schema: 1,

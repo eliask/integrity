@@ -31,7 +31,7 @@ The writing-system tables use `Scripts.txt` for primary scripts and `ScriptExten
 
 The limited packs use `IdentifierStatus.txt` for the default letter rule. The generator reports each character added or removed relative to that rule, with counts per pack. The baseline uses `L*` letters marked `Allowed` and applies the decomposition exclusions. The report covers the Han letter number rule, the Unihan selector and the reviewed orthography additions. The file identifies itself as UTS #39 18.0.0. It came from Unicode Security's `latest/` directory on 2026-12-12 because the versioned 18.0.0 path returned HTTP 404. [Pack policy](../docs/policies.md#writing-system-packs) · [Unicode Security download](https://www.unicode.org/Public/security/latest/) · [IdentifierStatus.txt](../../bounded-unicode/tools/ucd-18.0.0/IdentifierStatus.txt)
 
-The Han repertoire supplements `Allowed` unified ideographs with unified ideographs listed in `kUnihanCore2020` from `Unihan_DictionaryLikeData.txt` or `kJIS0213` from `Unihan_OtherMappings.txt`. Both files were extracted from Unicode 18.0.0 `Unihan.zip`, whose SHA-256 is `4c93ea9c1f636451729a840978f1667a53886af37ba854fdcce109721c63d43e`. The input manifest pins both files. `PropList.txt` identifies unified ideographs. [Unicode 18.0.0 Unihan.zip](https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip) · [Unihan_DictionaryLikeData.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_DictionaryLikeData.txt) · [Unihan_OtherMappings.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_OtherMappings.txt) · [PropList.txt](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Input manifest](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
+The Han repertoire supplements `Allowed` unified ideographs with unified ideographs listed in `kUnihanCore2020` or `kJIS0213` in the compact extract `Unihan_Selected.txt`. The extract was produced deterministically by `extract_unihan.py` from `Unihan_DictionaryLikeData.txt` (SHA-256 `cce221e3d4719c9fa7f0068d2a86bd0d8f3bf5725a21a77d00fc4f784d5520ed`) and `Unihan_OtherMappings.txt` (SHA-256 `fc7bbb8f923fa1e922a4d421aa15387d1c68250cc5e7619bdf81f575ab38472b`), both from Unicode 18.0.0 `Unihan.zip` whose SHA-256 is `4c93ea9c1f636451729a840978f1667a53886af37ba854fdcce109721c63d43e`. The input manifest pins `Unihan_Selected.txt`. `PropList.txt` identifies unified ideographs. [Unicode 18.0.0 Unihan.zip](https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip) · [Unihan extractor](../../bounded-unicode/tools/extract_unihan.py) · [Unihan_Selected.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_Selected.txt) · [PropList.txt](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Input manifest](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 
 From the repository root, set `ucd` from `UNICODE_VERSION` and verify the inputs. Keep the same shell for the commands below.
 
@@ -86,9 +86,9 @@ mkdir -p target
   scratch=$(mktemp -d target/unicode-tables.XXXXXXXX)
   trap 'rm -rf -- "$scratch"' EXIT
   uv run --offline --no-project python -I bounded-unicode/tools/generate_properties.py \
-    "$ucd" bounded-unicode/src/generated_properties.rs
+    "$ucd" bounded-unicode/src/generated_properties.rs bounded-unicode/src/generated_scalar_names.rs
   uv run --offline --no-project python -I text-policy/tools/generate_policy.py \
-    "$ucd" text-policy/src/generated_properties.rs text-policy/src/bin/inspector/generated_names.rs
+    "$ucd" text-policy/src/generated_properties.rs
   rustc --edition 2024 -O -D warnings bounded-unicode/src/normalization/generate.rs -o "$scratch/generate-normalization"
   "$scratch/generate-normalization" "$ucd" bounded-unicode/src/normalization
   ./scripts/gate.sh

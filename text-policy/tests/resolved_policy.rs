@@ -37,7 +37,7 @@ fn derived_builders_match_spec_vectors() {
     assert_eq!(base.field_id(), Some(FieldId::PROSE_V1));
     assert_eq!(
         base.edition_digest(),
-        "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7"
+        "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded"
     );
     assert_eq!(
         base.rules(),
@@ -625,7 +625,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         IngressConfig::strict_text(),
     )
     .unwrap();
-    let expected_prose_digest = "9484364a56ae7edc0bf2d1672eb1493b2fb7640aa3963be9cceaf020959385d0";
+    let expected_prose_digest = "4b4c804777481acd27c747aa00b4a7d4af2b0abf491c2d716c9b7d742c8ae726";
 
     for profile in [&prose_from_spec, &prose_from_doc, &prose_from_field] {
         assert_eq!(profile.edition(), Edition::U18_0_2026);
@@ -684,7 +684,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         IngressConfig::default(),
     )
     .unwrap();
-    let expected_label_digest = "fc5ce7817e6bea769b9fcddeebab55334e7b57b9f75173e8a5e19119321c5cef";
+    let expected_label_digest = "aa37a523e2713c1c29586f93f06077c8a7775dae75de95c96d38f4ec1ef6cbc4";
 
     assert_eq!(
         label_from_doc.policy_digest_hex().as_deref(),
@@ -713,7 +713,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {"mode": "strict", "bom": "text"},
         "repertoire": {"mode": "unrestricted"},
@@ -724,7 +724,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         ],
         "limits": {"bytes": {"max": 96}, "graphemes": {"min": 1}}
     }"#;
-    let expected_custom_digest = "90efe81c0a699a31175475959e793d136ded53ec92a3061a8b42ac77845fc1a9";
+    let expected_custom_digest = "fb8cf5d99ebf8183684b4c47ff4b661481c0e51ac684f35baec33ac24bcd75fe";
     let custom_from_doc = Profile::from_policy_doc(custom_json.as_bytes()).unwrap();
     let custom_from_builder = Profile::from_resolved_policy(
         PolicyBuilder::new()
@@ -1246,7 +1246,7 @@ fn unsupported_emoji_repair_and_non_core_documents_are_rejected() {
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {"mode": "strict", "bom": "text"},
         "repertoire": {"mode": "unrestricted"},
@@ -1265,7 +1265,7 @@ fn unsupported_emoji_repair_and_non_core_documents_are_rejected() {
         "schema": 1,
         "semantics": "bluesky@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {"mode": "strict", "bom": "text"},
         "repertoire": {"mode": "unrestricted"},

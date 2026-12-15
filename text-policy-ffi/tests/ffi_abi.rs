@@ -7,7 +7,7 @@ use text_policy_ffi::*;
 
 const PROSE_UNRESTRICTED_JSON: &[u8] = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","ingress":{"mode":"strict","bom":"strip-encoded-signature"},"repertoire":{"mode":"unrestricted"}}"#;
 const LABEL_UNRESTRICTED_JSON: &[u8] = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"}}"#;
-const EMPTY_UNRESTRICTED_JSON: &[u8] = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[]}"#;
+const EMPTY_UNRESTRICTED_JSON: &[u8] = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[]}"#;
 
 fn compile_policy(doc: &[u8]) -> Result<*mut TpPolicy, String> {
     let mut policy: *mut TpPolicy = ptr::null_mut();
@@ -161,7 +161,7 @@ fn editions_json_and_buffer_too_small_sizing() {
     let parsed = JcsValue::parse_str(&json);
     assert!(parsed.is_ok(), "invalid editions json: {json}");
     assert!(json.contains("u18.0.0-e18.0-cldr49-r1"));
-    assert!(json.contains("8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7"));
+    assert!(json.contains("6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded"));
 
     // Invalid argument checks.
     let mut len = 0usize;
@@ -731,7 +731,7 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
 #[test]
 fn refusal_classes_and_wasm_allocator() {
     // Test limit refusals and repair conflict refusals.
-    let limit_policy_doc = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"line-end-whitespace@1","action":"repair","stages":["repair-input","output-postcondition"]}],"limits":{"bytes":{"min":2,"max":4}}}"#;
+    let limit_policy_doc = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"line-end-whitespace@1","action":"repair","stages":["repair-input","output-postcondition"]}],"limits":{"bytes":{"min":2,"max":4}}}"#;
     let policy = match compile_policy(limit_policy_doc) {
         Ok(p) => p,
         Err(e) => {

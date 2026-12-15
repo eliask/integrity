@@ -2,6 +2,7 @@
 
 //! Metered Unicode normalization, grapheme segmentation and property lookups.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -9,10 +10,14 @@ use std::hash::{Hash, Hasher};
 pub mod emoji;
 #[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
 mod generated_properties;
+#[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
+mod generated_scalar_names;
 pub mod grapheme;
+pub mod names;
 pub mod normalization;
 
 pub use emoji::EmojiCursor;
+pub use names::ScalarName;
 pub use normalization::{NormalizationChange, NormalizationError, NormalizationScratch};
 
 /// Opaque general category and binary property flags for a Unicode scalar value.
@@ -323,6 +328,11 @@ pub(crate) struct EditionBackend {
     pub emoji_ranks: &'static [u16],
     #[cfg(feature = "emoji")]
     pub text_presentation: &'static [u32],
+    pub scalar_name_prefixes: &'static [(u32, u32, &'static str)],
+    pub has_hangul_names: bool,
+    pub has_scalar_names: bool,
+    #[cfg(feature = "scalar-names")]
+    pub compressed_names: Option<&'static names::CompressedNames>,
 }
 
 impl EditionBackend {
@@ -368,6 +378,11 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     emoji_ranks: generated_properties::EMOJI_RANKS,
     #[cfg(feature = "emoji")]
     text_presentation: generated_properties::TEXT_PRESENTATION,
+    scalar_name_prefixes: generated_scalar_names::SCALAR_NAME_PREFIXES,
+    has_hangul_names: true,
+    has_scalar_names: cfg!(feature = "scalar-names"),
+    #[cfg(feature = "scalar-names")]
+    compressed_names: Some(&names::U18_COMPRESSED_NAMES),
 };
 
 /// Kind of sanctioned two-scalar Unicode variation sequence.
@@ -730,6 +745,33 @@ impl Edition {
         }
         None
     }
+
+    /// Whether full non-algorithmic Unicode character name tables are compiled in for this edition.
+    pub const fn has_scalar_names(&self) -> bool {
+        self.backend.has_scalar_names
+    }
+
+    /// Return the Unicode name (or Unicode 1.0 control name) of `scalar` under this edition, if any.
+    ///
+    /// Algorithmic names (Hangul syllables, CJK Unified Ideographs, Tangut, Jurchen, and Small Seal)
+    /// are always available when present on the edition; the remaining ~41k scalar names require the
+    /// `scalar-names` feature.
+    pub fn scalar_name(&self, scalar: char) -> Option<Cow<'static, str>> {
+        names::scalar_name_in(self.backend, scalar)
+    }
+
+    /// Return the Unicode name of `scalar` or its fallback category label (`"CONTROL"`,
+    /// `"PRIVATE USE"`, `"NONCHARACTER"`, or `"UNASSIGNED"`), or `None` for assigned scalars
+    /// whose formal name is unavailable (for example when `scalar-names` is disabled).
+    pub fn scalar_display_name(&self, scalar: char) -> Option<Cow<'static, str>> {
+        names::scalar_display_name_in(self.backend, scalar)
+    }
+
+    /// Classify `scalar` as a formal Unicode name, control character (with optional Unicode 1.0
+    /// name), private-use scalar, noncharacter, unassigned scalar, or unavailable assigned name.
+    pub fn classify_scalar_name(&self, scalar: char) -> ScalarName {
+        names::classify_scalar_name_in(self.backend, scalar)
+    }
 }
 
 /// Dyn-compatible work meter: decides whether Unicode processing continues.
@@ -1048,6 +1090,11 @@ mod tests {
         emoji_ranks: TEST_EMOJI_RANKS,
         #[cfg(feature = "emoji")]
         text_presentation: TEST_TEXT_PRESENTATION,
+        scalar_name_prefixes: &[],
+        has_hangul_names: false,
+        has_scalar_names: false,
+        #[cfg(feature = "scalar-names")]
+        compressed_names: None,
     };
 
     const TEST_EDITION: Edition = Edition {
@@ -1067,7 +1114,7 @@ mod tests {
         assert_eq!(edition.id(), "u18.0.0-e18.0-cldr49-r1");
         assert_eq!(
             edition.digest(),
-            "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7"
+            "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded"
         );
         assert_eq!(edition.unicode_version(), "18.0.0");
         assert_eq!(edition.emoji_version(), "18.0");

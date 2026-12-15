@@ -705,7 +705,7 @@ fn cjk_compact_expansion_and_non_canonical_request_normalization() {
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": { "mode": "strict", "bom": "text" },
         "repertoire": { "mode": "unrestricted", "additions": [], "exclusions": [] },
@@ -881,13 +881,13 @@ fn opaque_ids_with_huge_numeric_suffixes_return_unknown_id_not_overflow() {
         PolicyDocumentError::UnknownId
     );
 
-    let huge_rule = r#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"bidi-controls@99999999999999999999999999999999999999","action":"reject","stages":["candidate-rejection","output-rejection"]}]}"#;
+    let huge_rule = r#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"bidi-controls@99999999999999999999999999999999999999","action":"reject","stages":["candidate-rejection","output-rejection"]}]}"#;
     assert_eq!(
         ResolvedPolicy::from_json_str(huge_rule).unwrap_err(),
         PolicyDocumentError::UnknownId
     );
 
-    let legacy_repertoire_rule = r#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"repertoire@1","action":"reject","stages":["candidate-rejection","output-rejection"]}]}"#;
+    let legacy_repertoire_rule = r#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"repertoire@1","action":"reject","stages":["candidate-rejection","output-rejection"]}]}"#;
     assert_eq!(
         ResolvedPolicy::from_json_str(legacy_repertoire_rule).unwrap_err(),
         PolicyDocumentError::UnknownId
@@ -1004,7 +1004,7 @@ fn strict_json_integer_abnf_and_type_boundaries() {
     }
 
     // Empty rules array for unnamed expanded policy is valid.
-    let empty_rules_unnamed = r#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[]}"#;
+    let empty_rules_unnamed = r#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[]}"#;
     let empty_resolved = ResolvedPolicy::from_json_str(empty_rules_unnamed).unwrap();
     assert!(empty_resolved.rules().is_empty());
     assert_eq!(

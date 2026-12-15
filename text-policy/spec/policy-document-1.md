@@ -137,7 +137,7 @@ Each supported edition has one immutable manifest. Version 1 has exactly the mem
 
 Hash the manifest's canonical UTF-8 bytes after the ASCII domain `text-policy-edition-manifest-v1` and one NUL byte (`00`). The domain is outside the JSON. Encode the digest as 64 lowercase hex characters. A Unicode data, algorithm revision or tailoring change requires a new edition. Generated tables, representation details, budgets and policy catalogue entries are outside this manifest.
 
-The `u18.0.0-e18.0-cldr49-r1` manifest uses all 25 entries of the pinned `SHA256SUMS`, including the bundled upstream test corpora and Unicode notice. It uses each listed file's raw-byte hash. The whitespace, ordering and hash of the `SHA256SUMS` container are outside the digest preimage. [Pinned input list](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
+The `u18.0.0-e18.0-cldr49-r1` manifest uses all 24 entries of the pinned `SHA256SUMS`, including the bundled upstream test corpora and Unicode notice. It uses each listed file's raw-byte hash. The whitespace, ordering and hash of the `SHA256SUMS` container are outside the digest preimage. [Pinned input list](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 
 | Algorithm key | Standard and revision | Profile of the standard and tailorings |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ The `u18.0.0-e18.0-cldr49-r1` manifest uses all 25 entries of the pinned `SHA256
 
 `cldr-annex-c@1` selects CLDR `subdivision.xml` subdivision IDs and `region.xml` three-digit region IDs whose `idStatus` is `regular`, `deprecated` or `macroregion`. Expand compact XML range tokens by enumerating their inclusive final-character range with the preceding prefix fixed. Form each sequence from U+1F3F4, each ID ASCII character plus U+E0000, and U+E007F. These supplement the RGI data as a separate membership fact. [UTS #51 Annex C](https://www.unicode.org/reports/tr51/tr51-31.html#valid-emoji-tag-sequences) · [`annex_c` and `emoji_tables`](../../bounded-unicode/tools/generate_properties.py)
 
-The edition digest is `8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7`. The complete manifest and its exact canonical string are in the edition vector. [Independent vectors](vectors/vectors.json)
+The edition digest is `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. The complete manifest and its exact canonical string are in the edition vector. [Independent vectors](vectors/vectors.json)
 
 ## Policy digest
 
@@ -183,7 +183,7 @@ Expanded document
 ```json
 {
   "edition": "u18.0.0-e18.0-cldr49-r1",
-  "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+  "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
   "field": "prose@1",
   "ingress": {"bom":"text","mode":"strict"},
   "repertoire": {"mode":"packs","packs":["latin@1"]},
@@ -211,7 +211,7 @@ Expanded document
 }
 ```
 
-Policy digest `9484364a56ae7edc0bf2d1672eb1493b2fb7640aa3963be9cceaf020959385d0`.
+Policy digest `4b4c804777481acd27c747aa00b4a7d4af2b0abf491c2d716c9b7d742c8ae726`.
 
 ### `label@1`
 
@@ -220,7 +220,7 @@ Compact request
 ```json
 {
   "edition": "u18.0.0-e18.0-cldr49-r1",
-  "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+  "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
   "field": "label@1",
   "limits": {
     "graphemes": {
@@ -243,7 +243,7 @@ Expanded document
 ```json
 {
   "edition": "u18.0.0-e18.0-cldr49-r1",
-  "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+  "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
   "field": "label@1",
   "ingress": {"bom":"text","mode":"strict"},
   "limits": {"graphemes":{"max":80}},
@@ -275,7 +275,7 @@ Expanded document
 }
 ```
 
-Policy digest `fc5ce7817e6bea769b9fcddeebab55334e7b57b9f75173e8a5e19119321c5cef`.
+Policy digest `aa37a523e2713c1c29586f93f06077c8a7775dae75de95c96d38f4ec1ef6cbc4`.
 
 ### Custom builder
 
@@ -297,7 +297,7 @@ Expanded document
 ```json
 {
   "edition": "u18.0.0-e18.0-cldr49-r1",
-  "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+  "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
   "field": null,
   "ingress": {"bom":"text","mode":"strict"},
   "limits": {"bytes":{"max":96},"graphemes":{"min":1}},
@@ -312,7 +312,7 @@ Expanded document
 }
 ```
 
-Policy digest `90efe81c0a699a31175475959e793d136ded53ec92a3061a8b42ac77845fc1a9`.
+Policy digest `fb8cf5d99ebf8183684b4c47ff4b661481c0e51ac684f35baec33ac24bcd75fe`.
 
 ### Derived builder vectors
 

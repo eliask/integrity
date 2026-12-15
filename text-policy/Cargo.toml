@@ -24,7 +24,7 @@ default = [
     "pack-cjk",
 ]
 edition-u18 = ["bounded-unicode/edition-u18"]
-scalar-names = []
+scalar-names = ["bounded-unicode/scalar-names"]
 emoji-data = ["bounded-unicode/emoji"]
 pack-latin = []
 pack-greek = []

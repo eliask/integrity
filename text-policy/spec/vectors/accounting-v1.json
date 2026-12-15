@@ -4,7 +4,7 @@
   "accounting_edition": "text-policy-accounting-v1",
   "semantics": "core@1",
   "edition": "u18.0.0-e18.0-cldr49-r1",
-  "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+  "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
   "vectors": [
     {
       "id": "work-exhaust-pass-boundary",
@@ -67,7 +67,7 @@
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {
           "mode": "strict",
@@ -186,7 +186,7 @@
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {
           "mode": "strict",
@@ -325,7 +325,7 @@
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {
           "mode": "strict",
@@ -397,7 +397,7 @@
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {
           "mode": "strict",
@@ -471,7 +471,7 @@
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {
           "mode": "strict",
@@ -511,7 +511,7 @@
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {
           "mode": "strict",
@@ -587,7 +587,7 @@
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {
           "mode": "strict",
@@ -627,7 +627,7 @@
         "schema": 1,
         "semantics": "core@1",
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
         "field": null,
         "ingress": {
           "mode": "strict",

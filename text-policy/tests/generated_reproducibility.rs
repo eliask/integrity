@@ -103,8 +103,7 @@ fn generate_policy_tables(root: &Path, input: &Path, working: &Path) -> io::Resu
         .args(["run", "--offline", "--no-project", "python", "-I"])
         .arg(root.join("tools/generate_policy.py"))
         .arg(input)
-        .arg(working.join("generated_properties.rs"))
-        .arg(working.join("generated_names.rs")))?;
+        .arg(working.join("generated_properties.rs")))?;
     let audit = String::from_utf8_lossy(&properties.stdout);
     assert_eq!(
         audit
@@ -141,7 +140,8 @@ fn generate_unicode_tables(root: &Path, input: &Path, working: &Path) -> io::Res
         .args(["run", "--offline", "--no-project", "python", "-I"])
         .arg(root.join("tools/generate_properties.py"))
         .arg(input)
-        .arg(working.join("generated_properties.rs")))?;
+        .arg(working.join("generated_properties.rs"))
+        .arg(working.join("generated_scalar_names.rs")))?;
     let normalization_generator =
         working.join(format!("normalization{}", std::env::consts::EXE_SUFFIX));
     compile_generator(
@@ -186,10 +186,6 @@ fn pinned_unicode_18_inputs_reproduce_policy_tables() -> io::Result<()> {
         &root.join("src/generated_properties.rs"),
         &temp.path().join("generated_properties.rs"),
     )?;
-    same_bytes(
-        &root.join("src/bin/inspector/generated_names.rs"),
-        &temp.path().join("generated_names.rs"),
-    )?;
     temp.remove()
 }
 
@@ -201,6 +197,10 @@ fn pinned_unicode_18_inputs_reproduce_unicode_tables() -> io::Result<()> {
     same_bytes(
         &root.join("src/generated_properties.rs"),
         &temp.path().join("generated_properties.rs"),
+    )?;
+    same_bytes(
+        &root.join("src/generated_scalar_names.rs"),
+        &temp.path().join("generated_scalar_names.rs"),
     )?;
     for name in ["combining_class.rs", "decomposition.rs", "composition.rs"] {
         same_bytes(

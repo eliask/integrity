@@ -337,4 +337,4 @@ The accepted-domain restriction matters. For example `"\u{212A}"` and `"K"` are 
 
 The table pairs were checked with the current inspector and `latin@1`, using `--write` to compare accepted output bytes. The last label row returned a `repeated-spaces@1` refusal for the first input.
 
-The schema vectors pin `prose@1` plus `latin@1` to edition digest `8b6d8c1471955b8c0d0138b8fff0c732dbc92035ad9e64a31549d317ae857fe7` and policy digest `9484364a56ae7edc0bf2d1672eb1493b2fb7640aa3963be9cceaf020959385d0`, alongside vectors for `label@1` and custom/derived policies. [Independent vectors](vectors/vectors.json)
+The schema vectors pin `prose@1` plus `latin@1` to edition digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` and policy digest `4b4c804777481acd27c747aa00b4a7d4af2b0abf491c2d716c9b7d742c8ae726`, alongside vectors for `label@1` and custom/derived policies. [Independent vectors](vectors/vectors.json)

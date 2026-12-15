@@ -13,6 +13,7 @@ license = "MIT AND Unicode-3.0"
 default = ["edition-u18", "emoji"]
 edition-u18 = []
 emoji = []
+scalar-names = []
 
 [lints]
 workspace = true

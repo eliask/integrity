@@ -35,11 +35,11 @@ static HAN_IDEOGRAPHS: LazyLock<BTreeSet<u32>> = LazyLock::new(|| {
         let code = columns.next()?;
         (columns.next()? == property).then(|| u32::from_str_radix(code, 16).unwrap())
     };
-    ucd!("Unihan_DictionaryLikeData.txt")
+    ucd!("Unihan_Selected.txt")
         .lines()
         .filter_map(|line| field(line, "kUnihanCore2020"))
         .chain(
-            ucd!("Unihan_OtherMappings.txt")
+            ucd!("Unihan_Selected.txt")
                 .lines()
                 .filter_map(|line| field(line, "kJIS0213")),
         )
