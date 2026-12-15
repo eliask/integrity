@@ -9,7 +9,6 @@ import { createSpecimen, parseRawHex } from "../shared/specimen.mjs";
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
-import { WorkbenchApp } from "../debugger/app.mjs";
 import { PolicyComposerController } from "../debugger/policy.mjs";
 import { EvaluationController } from "../debugger/evaluation.mjs";
 import { AUTO_CORE_BUDGET } from "../debugger/budget.mjs";
@@ -564,94 +563,6 @@ test("S4 buildNormalizationLensViewModel exposes explanatory-canonical-construct
   } finally {
     client.dispose();
     bridge.dispose();
-  }
-});
-
-test("S4 WorkbenchApp DOM stub + real WASM populates dock-panel-trace and dock-panel-norm on F13, supports step click selection, and clears stale trace on specimen switch", async () => {
-  const html = fs.readFileSync(path.join(REPO_ROOT, "web/debugger/index.html"), "utf8");
-  const { byId, fakeDoc } = createWorkbenchDomStub(html);
-
-  const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
-    buildId: TEST_BUILD_ID,
-    artifactSha256: WASM_SHA256,
-  });
-  const { factory: liveWorkerFactory } = createRealWasmPortFactory(bridge);
-
-  const prevDoc = globalThis.document;
-  globalThis.__INTEGRITY_DISABLE_AUTOBOOT__ = true;
-  globalThis.document = fakeDoc;
-  let app = null;
-
-  try {
-    app = new WorkbenchApp({
-      workerFactory: liveWorkerFactory,
-      buildMeta: { build_id: TEST_BUILD_ID, wasm_sha256: WASM_SHA256 },
-    });
-    await app.init();
-
-    const f13Preset = app.presets.find((p) => p.id === "F13");
-    assert.ok(f13Preset);
-    await app.setActiveSpecimen(f13Preset.create(), { autoTrigger: true });
-    assert.equal(app.latestEvaluationVm.verdictKind, "pass");
-    assert.equal(byId.get("global-alert-bar").hidden, true);
-
-    // Switch to Trace & Work tab and run authoritative trace
-    await byId.get("dock-tab-trace").dispatch("click");
-    assert.equal(byId.get("dock-panel-trace").hidden, false);
-
-    const diagRes = await app.runAuthoritativeTrace({ eventsCap: 256 });
-    assert.equal(diagRes.executed, true);
-    assert.equal(byId.get("global-alert-bar").hidden, true);
-
-    const traceText = byId.get("dock-panel-trace").textContent;
-    assert.match(traceText, /verified-corresponding/);
-    assert.match(traceText, /Work invariant VERIFIED/);
-    assert.match(traceText, /optional-reports exclusive_mandatory_work: 0/);
-
-    // Switch to NFD / NFC Lens tab and inspect populated tracks & clickable steps
-    await byId.get("dock-tab-norm").dispatch("click");
-    assert.equal(byId.get("dock-panel-norm").hidden, false);
-
-    const normText = byId.get("dock-panel-norm").textContent;
-    assert.match(normText, /explanatory-canonical-construction/);
-    assert.match(normText, /canonical-construction/);
-    assert.match(normText, /nfkc: unavailable/);
-    assert.match(normText, /Original/);
-    assert.match(normText, /Step 1: Canonical Decomposition/);
-    assert.match(normText, /Step 2: Canonical Ordering \(NFD\)/);
-    assert.match(normText, /Step 3: Canonical Composition \(NFC\)/);
-    assert.match(normText, /Composition/);
-
-    // Trigger click on the step selection button inside dock-panel-norm
-    function findButtons(node, acc = []) {
-      if (!node || typeof node !== "object") return acc;
-      if (node.tagName === "BUTTON") acc.push(node);
-      for (const c of node.children ?? []) findButtons(c, acc);
-      return acc;
-    }
-    const normButtons = findButtons(byId.get("dock-panel-norm"));
-    const selectStepBtn = normButtons.find((b) => b.textContent.startsWith("Select ["));
-    assert.ok(selectStepBtn, "Expected clickable Select [start, end) button in dock-panel-norm");
-    await selectStepBtn.dispatch("click");
-    const activeSel = app.selectionController.activeSelection;
-    assert.ok(activeSel, "Expected clicking norm step to pin source selection");
-    assert.deepEqual(
-      { start: activeSel.ranges[0].start, end: activeSel.ranges[0].end },
-      { start: 0, end: 3 },
-    );
-
-    // Switching specimens must clear previous trace honestly (no stale trace masquerading!)
-    const f21Preset = app.presets.find((p) => p.id === "F21");
-    await app.setActiveSpecimen(f21Preset.create(), { autoTrigger: true });
-    assert.equal(app.latestTraceVm, null);
-    assert.equal(app.latestNormVm, null);
-    assert.doesNotMatch(byId.get("dock-panel-trace").textContent, /verified-corresponding/);
-    assert.match(byId.get("dock-panel-norm").textContent, /Run Authoritative Trace/);
-  } finally {
-    if (app) app.client.dispose();
-    bridge.dispose();
-    globalThis.document = prevDoc;
-    delete globalThis.__INTEGRITY_DISABLE_AUTOBOOT__;
   }
 });
 

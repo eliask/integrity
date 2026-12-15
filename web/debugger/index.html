@@ -3,275 +3,51 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Integrity Debugger — text-policy Workbench</title>
+  <title>Text policy debugger — Integrity</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <div class="workbench-shell">
-    <header class="workbench-header">
-      <div class="brand-row">
+  <div class="page-shell">
+    <header class="page-header">
+      <div class="header-inner">
         <a class="back-link" href="../">Integrity</a>
-        <h1 class="brand-title">text-policy Debugger</h1>
-        <button type="button" id="btn-build-info" class="pill-btn" aria-haspopup="dialog">
-          Engine: loading…
-        </button>
-        <span id="worker-status-badge" class="status-pill" aria-live="polite">Worker: initializing</span>
+        <h1 class="page-title">Text policy debugger</h1>
       </div>
-
-      <div class="toolbar" role="toolbar" aria-label="Specimen and evaluation controls">
-        <label class="ctrl-group">
-          <span class="ctrl-label">Preset</span>
-          <select id="sel-preset" aria-label="Load preset specimen"></select>
-        </label>
-
-        <label class="ctrl-group file-upload-label">
-          <span class="ctrl-label">File (&le;1 MiB)</span>
-          <input type="file" id="inp-file" aria-label="Upload specimen file (max 1 MiB)">
-        </label>
-
-        <label class="ctrl-group">
-          <span class="ctrl-label">Storage</span>
-          <select id="sel-kind" aria-label="Specimen storage representation">
-            <option value="bytes">bytes</option>
-            <option value="utf16-units">utf16-units</option>
-          </select>
-        </label>
-
-        <label class="ctrl-group">
-          <span class="ctrl-label">Interpretation</span>
-          <select id="sel-encoding" aria-label="Declared interpretation encoding">
-            <option value="utf-8">raw-bytes: utf-8</option>
-            <option value="utf-16le">raw-bytes: utf-16le</option>
-            <option value="utf-16be">raw-bytes: utf-16be</option>
-            <option value="native-utf16">native-utf16</option>
-            <option value="decoded-text">decoded-text</option>
-          </select>
-        </label>
-
-        <label class="ctrl-group">
-          <span class="ctrl-label">View</span>
-          <select id="sel-view" aria-label="Source display view">
-            <option value="continuous">continuous</option>
-            <option value="logical-escaped">logical-escaped</option>
-            <option value="raw-hex">raw-hex</option>
-            <option value="raw-u16">raw-u16</option>
-          </select>
-        </label>
-
-        <button type="button" id="btn-convert" class="btn">Convert…</button>
-
-        <button type="button" id="btn-policy-drawer" class="btn btn-policy" aria-haspopup="dialog">
-          Policy: <span id="policy-summary-label">loading…</span>
-        </button>
-
-        <div class="action-group">
-          <label class="auto-eval-toggle" title="Auto-run evaluation when specimen storage is <= 64 KiB">
-            <input type="checkbox" id="chk-auto-eval" checked>
-            <span>Auto (&le;64 KiB)</span>
-          </label>
-          <button type="button" id="btn-run" class="btn btn-primary">Run</button>
-          <button type="button" id="btn-stop" class="btn btn-danger">Stop</button>
-          <button type="button" id="btn-case-modal" class="btn" aria-haspopup="dialog">Share / Case…</button>
-        </div>
-      </div>
-
-      <div id="global-alert-bar" class="alert-bar" hidden role="status" aria-live="polite"></div>
     </header>
 
-    <main class="workspace" aria-label="Two-pane text debugger">
-      <section class="pane pane-source" aria-labelledby="source-pane-heading">
-        <div class="pane-header">
-          <div class="pane-title-row">
-            <h2 id="source-pane-heading">Source</h2>
-            <span id="source-meta-line" class="mono-meta"></span>
-          </div>
-          <div class="pane-subcontrols">
-            <span id="preflight-badge" class="status-pill">Preflight: pending</span>
-            <label class="ctrl-inline">
-              <span>Dir</span>
-              <select id="sel-dir" aria-label="Preview base direction">
-                <option value="auto">auto</option>
-                <option value="ltr">ltr</option>
-                <option value="rtl">rtl</option>
-              </select>
-            </label>
-            <button type="button" id="btn-toggle-edit" class="btn btn-sm">Edit input</button>
-            <button type="button" id="btn-export-source" class="btn btn-sm">Download raw</button>
-          </div>
-        </div>
-
-        <div id="source-preflight-banner" class="notice-banner" hidden></div>
-
-        <div id="source-surface-host" class="surface-host">
-          <div id="source-preview" class="preview-surface" tabindex="0" aria-label="Continuous source preview"></div>
-          <div id="source-paged" class="paged-surface" hidden>
-            <div class="paged-controls">
-              <button type="button" id="btn-page-prev" class="btn btn-sm">&larr; Prev window</button>
-              <span id="paged-window-info" class="mono-meta"></span>
-              <button type="button" id="btn-page-next" class="btn btn-sm">Next window &rarr;</button>
-            </div>
-            <div id="paged-items-grid" class="paged-items-grid" role="list" aria-label="Bounded source units"></div>
-          </div>
-        </div>
-
-        <div id="source-editor-panel" class="editor-panel" hidden>
-          <div class="editor-mode-row">
-            <span id="editor-eligibility-note" class="mono-meta"></span>
-          </div>
-          <div id="native-editor-box" class="editor-box" hidden>
-            <label for="txt-native-editor" class="ctrl-label">Native UTF-16 text editor (eligible inputs only)</label>
-            <textarea id="txt-native-editor" rows="5" spellcheck="false"></textarea>
-            <div class="editor-actions">
-              <button type="button" id="btn-apply-native" class="btn btn-sm btn-primary">Commit text revision</button>
-            </div>
-          </div>
-          <div id="raw-range-editor-box" class="editor-box">
-            <div class="raw-edit-fields">
-              <label>
-                <span>Replace range [start, end)</span>
-                <input type="text" id="inp-edit-range" placeholder="0..0" value="0..0">
-              </label>
-              <label class="grow">
-                <span id="lbl-raw-edit-grammar">Replacement hex pairs (or u16 tokens)</span>
-                <input type="text" id="inp-edit-replacement" placeholder="e.g. 61 62 or 0041 0042">
-              </label>
-              <button type="button" id="btn-apply-raw-edit" class="btn btn-sm btn-primary">Apply range edit</button>
-            </div>
-            <div id="raw-bulk-replace-row" class="raw-edit-fields">
-              <label class="grow">
-                <span>Or replace entire specimen via UTF-8 text / hex / u16</span>
-                <input type="text" id="inp-bulk-source" placeholder="Paste UTF-8 text or switch mode below">
-              </label>
-              <select id="sel-bulk-mode" aria-label="Bulk input interpretation">
-                <option value="utf8-text">As UTF-8 bytes</option>
-                <option value="utf16-text">As UTF-16 units</option>
-                <option value="hex">As strict hex bytes</option>
-                <option value="u16">As strict 4-digit u16</option>
-              </select>
-              <button type="button" id="btn-apply-bulk" class="btn btn-sm">Load</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="selection-bar" aria-label="Range entry and keyboard navigation">
-          <form id="form-range" class="range-form">
-            <label class="range-input-label">
-              <span>Range</span>
-              <input type="text" id="inp-range" placeholder="[0, 1) or 0..4" aria-label="Half-open coordinate range">
-            </label>
-            <button type="submit" class="btn btn-sm">Select</button>
-          </form>
-          <label class="ctrl-inline">
-            <span>Track</span>
-            <select id="sel-track" aria-label="Selection stepping track">
-              <option value="source-unit">source-unit</option>
-              <option value="scalar">scalar</option>
-              <option value="grapheme">grapheme</option>
-              <option value="finding">finding</option>
-              <option value="repair">repair</option>
-            </select>
-          </label>
-          <div class="step-btns">
-            <button type="button" id="btn-step-prev" class="btn btn-sm" title="Previous stop (ArrowLeft)">&larr; Step</button>
-            <button type="button" id="btn-step-next" class="btn btn-sm" title="Next stop (ArrowRight)">Step &rarr;</button>
-            <button type="button" id="btn-clear-sel" class="btn btn-sm" title="Clear selection (Escape)">Clear</button>
-          </div>
-          <span id="selection-status-line" class="mono-meta" aria-live="polite">No selection</span>
-        </div>
+    <main class="debugger-layout" aria-label="Text policy inspection">
+      <section id="region-policy-head" class="policy-head card" aria-labelledby="policy-head-title">
+        <p class="eyebrow" id="policy-head-title">Field policy</p>
+        <div id="policy-head-body"></div>
       </section>
 
-      <section class="pane pane-result" aria-labelledby="result-pane-heading">
-        <div class="pane-header">
-          <div class="pane-title-row">
-            <h2 id="result-pane-heading">Outcome &amp; Candidate</h2>
-            <span id="verdict-badge" class="verdict-badge verdict-idle" aria-live="polite">Not evaluated</span>
+      <section id="region-main" class="main-surface" aria-label="Inspected text and result">
+        <div class="text-card card">
+          <div class="text-card-header">
+            <span id="example-label" class="example-label">Example</span>
           </div>
-          <div class="pane-subcontrols">
-            <button type="button" id="btn-reenter-decoded" class="btn btn-sm" disabled>
-              Re-enter accepted as decoded-text
-            </button>
+          <div id="text-stage" class="text-stage">
+            <div class="text-stage-line">
+              <span id="source-text" class="source-text"></span>
+            </div>
+            <div id="marker-overlay" class="marker-overlay" aria-label="Marked character pointers"></div>
           </div>
+          <div id="marked-list" class="marked-list" aria-label="Marked characters in text"></div>
         </div>
 
-        <div id="result-stale-banner" class="notice-banner notice-warn" hidden></div>
-        <div id="result-deciding-card" class="deciding-card" hidden></div>
+        <section id="character-detail" class="character-detail card" hidden aria-label="Selected character details"></section>
 
-        <div class="result-surface-wrap">
-          <div id="result-candidate-banner" class="candidate-banner" hidden></div>
-          <div id="result-preview" class="preview-surface" tabindex="0" aria-label="Accepted or refused candidate preview"></div>
-          <div id="result-paged-info" class="mono-meta" hidden></div>
-        </div>
+        <section id="region-result" class="result-card card" aria-live="polite" aria-label="Policy decision"></section>
+      </section>
 
-        <div class="result-tabs" role="tablist" aria-label="Evaluation evidence">
-          <button type="button" role="tab" id="tab-ledger" class="tab-btn active" aria-selected="true">Repair Ledger</button>
-          <button type="button" role="tab" id="tab-report" class="tab-btn" aria-selected="false">Findings &amp; Limits</button>
-        </div>
-
-        <div id="panel-ledger" class="result-subpanel" role="tabpanel" aria-labelledby="tab-ledger"></div>
-        <div id="panel-report" class="result-subpanel" role="tabpanel" aria-labelledby="tab-report" hidden></div>
+      <section id="region-policy-rules" class="policy-rules card" aria-labelledby="policy-rules-title">
+        <p class="eyebrow" id="policy-rules-title">Affects this text</p>
+        <div id="policy-rules-body"></div>
       </section>
     </main>
 
-    <section class="dock" id="inspector-dock" aria-label="Selection and Anatomy Dock">
-      <div class="dock-header">
-        <div class="dock-tabs" role="tablist" aria-label="Inspector dock sections">
-          <button type="button" role="tab" id="dock-tab-anatomy" class="dock-tab active" aria-selected="true">Selection &amp; Anatomy</button>
-          <button type="button" role="tab" id="dock-tab-browser" class="dock-tab" aria-selected="false">Browser Observation</button>
-          <button type="button" role="tab" id="dock-tab-caps" class="dock-tab" aria-selected="false">Capabilities</button>
-          <button type="button" role="tab" id="dock-tab-budget" class="dock-tab" aria-selected="false">Budget &amp; Usage</button>
-          <button type="button" role="tab" id="dock-tab-trace" class="dock-tab" aria-selected="false">Trace &amp; Work</button>
-          <button type="button" role="tab" id="dock-tab-norm" class="dock-tab" aria-selected="false">NFD / NFC Lens</button>
-          <button type="button" role="tab" id="dock-tab-compare" class="dock-tab" aria-selected="false">Compare &amp; Probes</button>
-        </div>
-        <div class="dock-controls">
-          <span id="dock-summary-meta" class="mono-meta"></span>
-          <button type="button" id="btn-dock-toggle" class="btn btn-sm">Collapse</button>
-        </div>
-      </div>
-
-      <div id="dock-body" class="dock-body">
-        <div id="dock-panel-anatomy" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-anatomy"></div>
-        <div id="dock-panel-browser" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-browser" hidden></div>
-        <div id="dock-panel-caps" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-caps" hidden></div>
-        <div id="dock-panel-budget" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-budget" hidden></div>
-        <div id="dock-panel-trace" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-trace" hidden></div>
-        <div id="dock-panel-norm" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-norm" hidden></div>
-        <div id="dock-panel-compare" class="dock-panel" role="tabpanel" aria-labelledby="dock-tab-compare" hidden></div>
-      </div>
-    </section>
+    <footer id="region-footer" class="page-footer"></footer>
   </div>
-
-  <dialog id="policy-dialog" class="modal-dialog modal-wide" aria-labelledby="policy-dialog-title">
-    <div class="modal-header">
-      <h2 id="policy-dialog-title">Policy Composer (Catalogue-driven)</h2>
-      <button type="button" class="btn btn-sm" data-close-dialog="policy-dialog">Close</button>
-    </div>
-    <div id="policy-dialog-body" class="modal-body"></div>
-  </dialog>
-
-  <dialog id="convert-dialog" class="modal-dialog" aria-labelledby="convert-dialog-title">
-    <div class="modal-header">
-      <h2 id="convert-dialog-title">Explicit Text / Representation Conversion</h2>
-      <button type="button" class="btn btn-sm" data-close-dialog="convert-dialog">Close</button>
-    </div>
-    <div id="convert-dialog-body" class="modal-body"></div>
-  </dialog>
-
-  <dialog id="case-dialog" class="modal-dialog modal-wide" aria-labelledby="case-dialog-title">
-    <div class="modal-header">
-      <h2 id="case-dialog-title">Share Link &amp; Portable Case File (v0.1)</h2>
-      <button type="button" class="btn btn-sm" data-close-dialog="case-dialog">Close</button>
-    </div>
-    <div id="case-dialog-body" class="modal-body"></div>
-  </dialog>
-
-  <dialog id="build-dialog" class="modal-dialog" aria-labelledby="build-dialog-title">
-    <div class="modal-header">
-      <h2 id="build-dialog-title">Provider &amp; Build Verification Identity</h2>
-      <button type="button" class="btn btn-sm" data-close-dialog="build-dialog">Close</button>
-    </div>
-    <div id="build-dialog-body" class="modal-body"></div>
-  </dialog>
 
   <script type="module" src="./app.mjs"></script>
 </body>

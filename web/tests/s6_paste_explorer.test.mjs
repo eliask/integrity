@@ -515,7 +515,7 @@ test("S6 HTTP server serves /, /paste/, /paste/data/summary.json, and /text-poli
       ["/paste/app.mjs", /javascript/, "PasteExplorerApp"],
       ["/paste/data/summary.json", /application\/json/, "paste-evidence-summary@1"],
       ["/shared/specimen.mjs", /javascript/, "createSpecimen"],
-      ["/text-policy/", /text\/html/, "text-policy Debugger"],
+      ["/text-policy/", /text\/html/, "Text policy debugger"],
     ];
     for (const [reqPath, mimeRe, expectedBody] of checks) {
       const resp = await fetch(`${origin}${reqPath}`, { headers: { connection: "close" } });

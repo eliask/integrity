@@ -9,7 +9,6 @@ import { createSpecimen, parseRawHex } from "../shared/specimen.mjs";
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
-import { WorkbenchApp } from "../debugger/app.mjs";
 import { PolicyComposerController } from "../debugger/policy.mjs";
 import { EvaluationController } from "../debugger/evaluation.mjs";
 import { AUTO_CORE_BUDGET } from "../debugger/budget.mjs";
@@ -739,98 +738,6 @@ test("S5 Bounded Counterfactual Search finds non-nfc@1 -> repair/off, caps <= 8 
   } finally {
     client.dispose();
     bridge.dispose();
-  }
-});
-
-test("S5 WorkbenchApp DOM stub + real WASM drives Compare & Probes tab and clears comparative results on specimen switch", async () => {
-  const html = fs.readFileSync(path.join(REPO_ROOT, "web/debugger/index.html"), "utf8");
-  const { byId, fakeDoc } = createWorkbenchDomStub(html);
-
-  const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
-    buildId: TEST_BUILD_ID,
-    artifactSha256: WASM_SHA256,
-  });
-  const { factory: liveWorkerFactory } = createRealWasmPortFactory(bridge);
-
-  const prevDoc = globalThis.document;
-  globalThis.__INTEGRITY_DISABLE_AUTOBOOT__ = true;
-  globalThis.document = fakeDoc;
-  let app = null;
-
-  try {
-    app = new WorkbenchApp({
-      workerFactory: liveWorkerFactory,
-      buildMeta: { build_id: TEST_BUILD_ID, wasm_sha256: WASM_SHA256 },
-    });
-    await app.init();
-
-    const f13Preset = app.presets.find((p) => p.id === "F13");
-    await app.setActiveSpecimen(f13Preset.create(), { autoTrigger: true });
-    assert.equal(app.latestEvaluationVm.verdictKind, "pass");
-
-    // Switch to Compare & Probes dock tab
-    await byId.get("dock-tab-compare").dispatch("click");
-    assert.equal(byId.get("dock-panel-compare").hidden, false);
-
-    // Zero auto-flooding on specimen load
-    assert.equal(app.latestPolicyCompare, null);
-    assert.equal(app.latestInputCompare, null);
-    assert.equal(app.latestBudgetScrub, null);
-    assert.equal(app.latestIdempotence, null);
-    assert.equal(app.latestCounterfactual, null);
-
-    // Click Policy A vs B
-    const btnPol = findNodes(byId.get("dock-panel-compare"), (n) => n.id === "cmp-btn-policy")[0];
-    assert.ok(btnPol);
-    await btnPol.dispatch("click");
-    assert.equal(app.latestPolicyCompare?.executed, true);
-    assert.match(byId.get("dock-panel-compare").textContent, /acceptedOutputsEqual=equal/);
-
-    // Click Input A vs B (against F13 preset -> accepted-identical)
-    const btnInp = findNodes(byId.get("dock-panel-compare"), (n) => n.id === "cmp-btn-inputs")[0];
-    assert.ok(btnInp);
-    await btnInp.dispatch("click");
-    assert.equal(app.latestInputCompare?.executed, true);
-    assert.match(byId.get("dock-panel-compare").textContent, /accepted-identical/);
-
-    // Click Scrub Work Budget
-    const btnScrub = findNodes(byId.get("dock-panel-compare"), (n) => n.id === "cmp-btn-scrub")[0];
-    assert.ok(btnScrub);
-    await btnScrub.dispatch("click");
-    assert.equal(app.latestBudgetScrub?.executed, true);
-    assert.match(byId.get("dock-panel-compare").textContent, /monotonic=true/);
-
-    // Click Idempotence Probe
-    const btnIdemp = findNodes(byId.get("dock-panel-compare"), (n) => n.id === "cmp-btn-idemp")[0];
-    assert.ok(btnIdemp);
-    await btnIdemp.dispatch("click");
-    assert.equal(app.latestIdempotence?.status, "idempotent-verified");
-    assert.match(byId.get("dock-panel-compare").textContent, /idempotent-verified/);
-
-    // Switch to F21 (Refuse) -> comparative results MUST clear cleanly
-    const f21Preset = app.presets.find((p) => p.id === "F21");
-    await app.setActiveSpecimen(f21Preset.create(), { autoTrigger: true });
-    assert.equal(app.latestEvaluationVm.verdictKind, "refuse");
-    assert.equal(app.latestPolicyCompare, null);
-    assert.equal(app.latestInputCompare, null);
-    assert.equal(app.latestBudgetScrub, null);
-    assert.equal(app.latestIdempotence, null);
-    assert.equal(app.latestCounterfactual, null);
-    assert.doesNotMatch(byId.get("dock-panel-compare").textContent, /idempotent-verified/);
-
-    // Click Bounded Counterfactual Search on F21
-    const btnCf = findNodes(byId.get("dock-panel-compare"), (n) => n.id === "cmp-btn-counterfactual")[0];
-    assert.ok(btnCf);
-    assert.equal(btnCf.disabled, false);
-    await btnCf.dispatch("click");
-    assert.equal(app.latestCounterfactual?.executed, true);
-    assert.ok(app.latestCounterfactual.evaluatedCount <= 8);
-    assert.match(byId.get("dock-panel-compare").textContent, /field: null/);
-  } finally {
-    if (app) app.client.dispose();
-    bridge.dispose();
-    globalThis.document = prevDoc;
-    delete globalThis.__INTEGRITY_DISABLE_AUTOBOOT__;
   }
 });
 
