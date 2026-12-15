@@ -1305,8 +1305,11 @@ export class WorkbenchApp {
       if (surfacePlan.safeForRawRender) {
         this.dom.preflightBadge.textContent = "Preflight: continuous safe";
         this.dom.sourcePreflightBanner.hidden = true;
+        this.dom.sourcePreflightBanner.textContent = "";
         this.dom.sourcePreview.hidden = false;
         this.dom.sourcePaged.hidden = true;
+        this.dom.pagedWindowInfo.textContent = "";
+        this.dom.pagedItemsGrid.replaceChildren();
         this.dom.sourcePreview.classList.remove("is-mono");
         const mounted = mountPreviewSurface(this.dom.sourcePreview, surfacePlan);
         this.sourceTextNode = mounted.textNode;
@@ -1329,11 +1332,13 @@ export class WorkbenchApp {
     const adm = evaluateWindowAdmission(this.specimen, { interpretation: this.interpretation });
     this.dom.preflightBadge.textContent = adm.allowRawPaint ? `View: ${this.view}` : `Preflight: ${adm.mode}`;
     this.dom.sourcePreflightBanner.hidden = true;
+    this.dom.sourcePreflightBanner.textContent = "";
     this.#renderBoundedPagedSource(this.view === "logical-escaped");
   }
 
   #renderBoundedPagedSource(logicalMode) {
     this.dom.sourcePreview.hidden = true;
+    this.dom.sourcePreview.textContent = "";
     this.dom.sourcePaged.hidden = false;
 
     const win = sliceLogicalWindow(this.specimen, {
@@ -1887,8 +1892,11 @@ export class WorkbenchApp {
     this.dom.verdictBadge.textContent = vm.compactVerdict;
 
     this.dom.resultDecidingCard.hidden = true;
+    this.dom.resultDecidingCard.replaceChildren();
     this.dom.resultCandidateBanner.hidden = true;
+    this.dom.resultCandidateBanner.textContent = "";
     this.dom.resultPagedInfo.hidden = true;
+    this.dom.resultPagedInfo.textContent = "";
     this.latestResultBytes = null;
     this.latestResultBytesComplete = false;
     this.latestResultTextNode = null;
