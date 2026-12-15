@@ -2321,3 +2321,186 @@ fn diagnose_produces_authoritative_stages_work_breakdown_snapshots_and_normaliza
         Some("released-run")
     );
 }
+
+#[test]
+fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_project_refreshes_lru() {
+    let mut engine = DemoEngine::new();
+    let cats =
+        parse_json(&engine.handle_json_only(&envelope("cats", "1", "{\"op\":\"capabilities\"}")));
+    let ed = cats
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("capabilities")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("provider")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("edition")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    let prov = provider_stub_json(
+        ed.get("id").unwrap().as_str().unwrap(),
+        ed.get("digest").unwrap().as_str().unwrap(),
+    );
+
+    register_bytes(&mut engine, "spec-lru", "1", "1", b"Cafe\xcc\x81");
+    let comp = compile_policy(
+        &mut engine,
+        r#"{"schema":"policy-document@1","field":"prose@1","repertoire":{"mode":"unrestricted"}}"#,
+    );
+    let pol_ident = comp
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("result")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("policy")
+        .unwrap()
+        .to_canonical_string();
+    let cb = default_core_budget_json(4096);
+
+    let eval_req = |run_id: &str| {
+        envelope(
+            run_id,
+            "1",
+            &format!(
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"refused_candidate\":true,\"edit_map\":true,\"findings\":16,\"observations\":16}}}}}}"
+            ),
+        )
+    };
+
+    // Primary evaluate run-1-1
+    let r1 = parse_json(&engine.handle_json_only(&eval_req("run-1-1")));
+    assert_eq!(
+        r1.as_object().unwrap().get("status").unwrap().as_str(),
+        Some("ok")
+    );
+    let frame1 = r1
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .get("frame")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    let acc_val = frame1
+        .get("values")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v.as_object().unwrap().get("role").unwrap().as_str() == Some("accepted"))
+        .unwrap()
+        .as_object()
+        .unwrap();
+    let acc_val_id = acc_val.get("id").unwrap().as_str().unwrap();
+    let acc_space_id = acc_val.get("primary_space").unwrap().as_str().unwrap();
+
+    // Flood 40 inspect-range runs (> MAX_RETAINED_RUNS=32): must NEVER evict run-1-1
+    for i in 1..=40 {
+        let req = envelope(
+            &format!("anat-req-{i}"),
+            "1",
+            &format!(
+                "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"anat-1-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"query\":\"q-{i}\",\"lenses\":[\"scalars\",\"graphemes\"],\"budget\":{{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
+            ),
+        );
+        let anat_res = parse_json(&engine.handle_json_only(&req));
+        assert_eq!(
+            anat_res
+                .as_object()
+                .unwrap()
+                .get("status")
+                .unwrap()
+                .as_str(),
+            Some("ok")
+        );
+    }
+
+    let proj_req = |qid: &str, run_id: &str| {
+        envelope(
+            qid,
+            "1",
+            &format!(
+                "{{\"op\":\"project\",\"run\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\"}},\"range\":{{\"value\":\"val-run-1-1-accepted\",\"space\":\"space-run-1-1-accepted\",\"start\":3,\"end\":5}},\"target\":\"val-run-1-1-orig\",\"direction\":\"backward\",\"budget\":{{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
+            ),
+        )
+    };
+    let _ = (acc_val_id, acc_space_id);
+
+    let p_after_anat = parse_json(&engine.handle_json_only(&proj_req("proj-anat", "run-1-1")));
+    assert_eq!(
+        p_after_anat
+            .as_object()
+            .unwrap()
+            .get("status")
+            .unwrap()
+            .as_str(),
+        Some("ok")
+    );
+
+    // Fill remaining 31 evaluation slots (run-1-2..=run-1-32), refresh run-1-1 via project, then add run-1-33
+    for i in 2..=32 {
+        let r = parse_json(&engine.handle_json_only(&eval_req(&format!("run-1-{i}"))));
+        assert_eq!(
+            r.as_object().unwrap().get("status").unwrap().as_str(),
+            Some("ok")
+        );
+    }
+    let p_refresh = parse_json(&engine.handle_json_only(&proj_req("proj-refresh", "run-1-1")));
+    assert_eq!(
+        p_refresh
+            .as_object()
+            .unwrap()
+            .get("status")
+            .unwrap()
+            .as_str(),
+        Some("ok")
+    );
+    let r33 = parse_json(&engine.handle_json_only(&eval_req("run-1-33")));
+    assert_eq!(
+        r33.as_object().unwrap().get("status").unwrap().as_str(),
+        Some("ok")
+    );
+
+    // run-1-1 stayed alive (LRU refreshed), while untouched run-1-2 was evicted
+    let p_kept = parse_json(&engine.handle_json_only(&proj_req("proj-kept", "run-1-1")));
+    assert_eq!(
+        p_kept.as_object().unwrap().get("status").unwrap().as_str(),
+        Some("ok")
+    );
+    let r2_evicted = parse_json(&engine.handle_json_only(&envelope(
+        "proj-r2",
+        "1",
+        "{\"op\":\"project\",\"run\":{\"run\":\"run-1-2\",\"worker_epoch\":\"1\"},\"range\":{\"value\":\"val-run-1-2-accepted\",\"space\":\"space-run-1-2-accepted\",\"start\":0,\"end\":1},\"target\":\"val-run-1-2-orig\",\"direction\":\"backward\",\"budget\":{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}",
+    )));
+    assert_eq!(
+        r2_evicted
+            .as_object()
+            .unwrap()
+            .get("error")
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .get("code")
+            .unwrap()
+            .as_str(),
+        Some("released-run")
+    );
+}

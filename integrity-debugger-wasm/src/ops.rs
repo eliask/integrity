@@ -291,16 +291,30 @@ impl DemoEngine {
     }
 
     fn insert_run(&mut self, run_id: String, run: RetainedRun) {
-        while self.runs.len() >= MAX_RETAINED_RUNS {
-            let oldest = self
-                .runs
-                .iter()
-                .min_by_key(|(_, (seq, _))| *seq)
-                .map(|(k, _)| k.clone());
-            let Some(k) = oldest else {
-                break;
-            };
-            self.runs.remove(&k);
+        let is_anatomy = matches!(run, RetainedRun::Anatomy(_));
+        if !self.runs.contains_key(&run_id) {
+            loop {
+                let count = self
+                    .runs
+                    .values()
+                    .filter(|(_, entry)| matches!(entry, RetainedRun::Anatomy(_)) == is_anatomy)
+                    .count();
+                if count < MAX_RETAINED_RUNS {
+                    break;
+                }
+                let oldest = self
+                    .runs
+                    .iter()
+                    .filter(|(_, (_, entry))| {
+                        matches!(entry, RetainedRun::Anatomy(_)) == is_anatomy
+                    })
+                    .min_by_key(|(_, (seq, _))| *seq)
+                    .map(|(k, _)| k.clone());
+                let Some(k) = oldest else {
+                    break;
+                };
+                self.runs.remove(&k);
+            }
         }
         let seq = self.alloc_seq();
         self.runs.insert(run_id, (seq, run));
@@ -1700,7 +1714,7 @@ impl DemoEngine {
     }
 
     fn op_project(
-        &self,
+        &mut self,
         req: &ParsedRequest,
         run_ref: &RetainedRunRef,
         range: &ParsedSpan,
@@ -1718,6 +1732,19 @@ impl DemoEngine {
             ));
         }
 
+        let next_seq = self.alloc_seq();
+        if let Some((seq, entry)) = self.runs.get_mut(&run_ref.run) {
+            if entry.worker_epoch() != req.worker_epoch {
+                return Err(RequestError::new(
+                    &req.request_id,
+                    &req.worker_epoch,
+                    req.op_name,
+                    RpcErrorCode::StaleEpoch,
+                    "retained run belongs to a different worker_epoch",
+                ));
+            }
+            *seq = next_seq;
+        }
         let Some((_, entry)) = self.runs.get(&run_ref.run) else {
             return Err(RequestError::new(
                 &req.request_id,
@@ -1727,15 +1754,6 @@ impl DemoEngine {
                 format!("run {} is not retained or was released", run_ref.run),
             ));
         };
-        if entry.worker_epoch() != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "retained run belongs to a different worker_epoch",
-            ));
-        }
 
         let RetainedRun::Evaluate(ev) = entry else {
             return Err(RequestError::new(
@@ -1899,7 +1917,7 @@ impl DemoEngine {
     }
 
     fn op_read_value(
-        &self,
+        &mut self,
         req: &ParsedRequest,
         run_ref: &RetainedRunRef,
         value_id: &str,
@@ -1917,6 +1935,19 @@ impl DemoEngine {
             ));
         }
 
+        let next_seq = self.alloc_seq();
+        if let Some((seq, entry)) = self.runs.get_mut(&run_ref.run) {
+            if entry.worker_epoch() != req.worker_epoch {
+                return Err(RequestError::new(
+                    &req.request_id,
+                    &req.worker_epoch,
+                    req.op_name,
+                    RpcErrorCode::StaleEpoch,
+                    "retained run belongs to another worker_epoch",
+                ));
+            }
+            *seq = next_seq;
+        }
         let Some((_, entry)) = self.runs.get(&run_ref.run) else {
             return Err(RequestError::new(
                 &req.request_id,
@@ -1926,15 +1957,6 @@ impl DemoEngine {
                 format!("run {} is not retained", run_ref.run),
             ));
         };
-        if entry.worker_epoch() != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "retained run belongs to another worker_epoch",
-            ));
-        }
 
         let RetainedRun::Evaluate(ev) = entry else {
             return Err(RequestError::new(
@@ -2252,7 +2274,7 @@ impl DemoEngine {
     }
 
     fn op_page(
-        &self,
+        &mut self,
         req: &ParsedRequest,
         run_ref: &RetainedRunRef,
         reference: &ParsedPageRef,
@@ -2277,6 +2299,19 @@ impl DemoEngine {
             ));
         }
 
+        let next_seq = self.alloc_seq();
+        if let Some((seq, entry)) = self.runs.get_mut(&run_ref.run) {
+            if entry.worker_epoch() != req.worker_epoch {
+                return Err(RequestError::new(
+                    &req.request_id,
+                    &req.worker_epoch,
+                    req.op_name,
+                    RpcErrorCode::StaleEpoch,
+                    "retained run belongs to another worker_epoch",
+                ));
+            }
+            *seq = next_seq;
+        }
         let Some((_, entry)) = self.runs.get(&run_ref.run) else {
             return Err(RequestError::new(
                 &req.request_id,
@@ -2286,15 +2321,6 @@ impl DemoEngine {
                 format!("run {} is not retained", run_ref.run),
             ));
         };
-        if entry.worker_epoch() != req.worker_epoch {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::StaleEpoch,
-                "retained run belongs to another worker_epoch",
-            ));
-        }
 
         match (entry, reference.kind) {
             (RetainedRun::Anatomy(anat), PageKind::Anatomy) => {
