@@ -55,6 +55,12 @@ export const CURATED_EXAMPLES = Object.freeze([
     bytes: utf8Encoder.encode("caf\u00E9 vs cafe\u0301"),
   }),
   Object.freeze({
+    id: "mixed-script-spoof",
+    title: "Latin word containing a Cyrillic letter",
+    text: "p\u0430ypal",
+    bytes: utf8Encoder.encode("p\u0430ypal"),
+  }),
+  Object.freeze({
     id: "dense-pasted-excerpt",
     title: "Pasted excerpt with several hidden characters",
     text: [
@@ -195,12 +201,26 @@ export function createDebuggerSession(options = {}) {
       client.registerSpecimen(s, { lane: "secondary", ignoreCurrentContext: true }),
   });
 
+  const compileRepertoireForState = (rep) =>
+    rep?.mode === "pack-union" && Array.isArray(rep.packs) && rep.packs.length > 0
+      ? { mode: "pack-union", packs: [...rep.packs] }
+      : { mode: "unrestricted" };
+
   const compileCurrentPolicy = async () => {
     if (!policyComposer) {
       throw new Error("Policy composer not ready");
     }
+    if (
+      state.repertoire?.mode === "pack-union" &&
+      (!Array.isArray(state.repertoire.packs) || state.repertoire.packs.length === 0)
+    ) {
+      throw new Error(
+        state.policyDraftError ??
+          "Choose at least one writing-system pack, or switch to Any writing system.",
+      );
+    }
     policyComposer.selectNamedFieldPreset(state.baseFieldId, {
-      repertoire: { mode: "unrestricted" },
+      repertoire: compileRepertoireForState(state.repertoire),
       rules: {},
       limits: {},
     });
@@ -234,6 +254,7 @@ export function createDebuggerSession(options = {}) {
         const targetSeq = state.evalSeq;
         const targetSpecimen = state.specimen;
         if (!targetSpecimen || !capabilities) continue;
+        if (state.policyDraftError) continue;
 
         try {
           const policy = await compileCurrentPolicy();
@@ -307,13 +328,17 @@ export function createDebuggerSession(options = {}) {
             acceptedText,
           });
 
+          const decidingTargetKind = evaluationVm.refusalSummary?.target?.kind ?? null;
+          const decidingRuleId =
+            decidingTargetKind === "rule" ? evaluationVm.refusalSummary.target.id : null;
           if (
             evaluationVm.verdictKind === "refuse" &&
-            evaluationVm.refusalSummary?.target?.kind === "rule"
+            (decidingRuleId || decidingTargetKind === "repertoire")
           ) {
             void runAlternativeRuleProbe(
               targetSpecimen,
-              evaluationVm.refusalSummary.target.id,
+              decidingRuleId,
+              decidingTargetKind,
               targetSeq,
             );
           }
@@ -418,17 +443,29 @@ export function createDebuggerSession(options = {}) {
     return null;
   };
 
-  const runAlternativeRuleProbe = async (specimen, decidingRuleId, evalSeq) => {
+  const runAlternativeRuleProbe = async (
+    specimen,
+    decidingRuleId,
+    decidingTargetKind,
+    evalSeq,
+  ) => {
     try {
       const altComposer = new PolicyComposerController(capabilities.catalogue);
+      const altRep =
+        decidingTargetKind === "repertoire"
+          ? { mode: "unrestricted" }
+          : compileRepertoireForState(state.repertoire);
       altComposer.selectNamedFieldPreset(state.baseFieldId, {
-        repertoire: { mode: "unrestricted" },
+        repertoire: altRep,
         rules: {},
         limits: {},
       });
       const overrides = state.ruleOverrides;
       for (const [rid, defAct] of Object.entries(state.baseRules)) {
-        const effectiveAct = rid === decidingRuleId ? "off" : (overrides[rid] ?? defAct);
+        const effectiveAct =
+          decidingTargetKind === "rule" && rid === decidingRuleId
+            ? "off"
+            : (overrides[rid] ?? defAct);
         altComposer.setRuleAction(rid, effectiveAct);
       }
 
@@ -482,23 +519,32 @@ export function createDebuggerSession(options = {}) {
         dispatch({
           type: "ALT_PROBE_SETTLED",
           evalSeq,
-          probe: Object.freeze({ decidingRuleId, incomplete: true }),
+          probe: Object.freeze({
+            decidingRuleId,
+            decidingTargetKind,
+            incomplete: true,
+          }),
         });
         return;
       }
 
       const repairCount = vm.frame?.ledgers?.[0]?.items?.length ?? 0;
+      const nextTarget = vm.refusalSummary?.target ?? null;
       const nextRefusalRuleId =
-        vm.verdictKind === "refuse" && vm.refusalSummary?.target?.kind === "rule"
-          ? vm.refusalSummary.target.id
+        vm.verdictKind === "refuse" && nextTarget?.kind === "rule"
+          ? nextTarget.id
           : null;
+      const nextRefusalTargetKind =
+        vm.verdictKind === "refuse" ? (nextTarget?.kind ?? null) : null;
       dispatch({
         type: "ALT_PROBE_SETTLED",
         evalSeq,
         probe: Object.freeze({
           decidingRuleId,
+          decidingTargetKind,
           verdictKind: vm.verdictKind,
           nextRefusalRuleId,
+          nextRefusalTargetKind,
           repairCount,
           incomplete: false,
         }),
@@ -508,7 +554,11 @@ export function createDebuggerSession(options = {}) {
       dispatch({
         type: "ALT_PROBE_SETTLED",
         evalSeq,
-        probe: Object.freeze({ decidingRuleId, incomplete: true }),
+        probe: Object.freeze({
+          decidingRuleId,
+          decidingTargetKind,
+          incomplete: true,
+        }),
       });
     }
   };
@@ -597,8 +647,46 @@ export function createDebuggerSession(options = {}) {
         baseRules[row.id] = row.currentAction;
       }
       const catalogueRules = {};
+      const catalogueRuleOrder = [];
       for (const rule of capabilities.catalogue.rules) {
-        catalogueRules[rule.id] = { supportsRepair: Boolean(rule.supports_repair) };
+        catalogueRuleOrder.push(rule.id);
+        catalogueRules[rule.id] = {
+          id: rule.id,
+          title: rule.title ?? null,
+          description: rule.description ?? "",
+          docTarget: rule.doc_target ?? null,
+          actionLabels: rule.action_labels ?? null,
+          examples: Array.isArray(rule.examples) ? rule.examples : [],
+          supportsRepair: Boolean(rule.supports_repair),
+          matcherPriority: rule.matcher_priority ?? 0,
+        };
+      }
+      const catalogueFields = {};
+      const catalogueFieldOrder = [];
+      for (const field of capabilities.catalogue.fields) {
+        catalogueFieldOrder.push(field.id);
+        catalogueFields[field.id] = {
+          id: field.id,
+          title: field.title ?? null,
+          summary: field.summary ?? "",
+          description: field.description ?? "",
+          docTarget: field.doc_target ?? null,
+          examples: Array.isArray(field.examples) ? field.examples : [],
+        };
+      }
+      const cataloguePacks = {};
+      const cataloguePackOrder = [];
+      for (const pack of capabilities.catalogue.packs) {
+        cataloguePackOrder.push(pack.id);
+        cataloguePacks[pack.id] = {
+          id: pack.id,
+          title: pack.title ?? null,
+          shortLabel: pack.short_label ?? null,
+          summary: pack.summary ?? "",
+          description: pack.description ?? "",
+          docTarget: pack.doc_target ?? null,
+          examples: Array.isArray(pack.examples) ? pack.examples : [],
+        };
       }
 
       dispatch({
@@ -607,6 +695,11 @@ export function createDebuggerSession(options = {}) {
         baseFieldId,
         baseRules,
         catalogueRules,
+        catalogueRuleOrder,
+        catalogueFields,
+        catalogueFieldOrder,
+        cataloguePacks,
+        cataloguePackOrder,
       });
 
       if (typeof options.initialText === "string") {
@@ -751,6 +844,105 @@ export function createDebuggerSession(options = {}) {
       }
     },
 
+    async selectFieldProfile(nextFieldId) {
+      if (!capabilities || !policyComposer) return latestVm;
+      if (!capabilities.catalogue.fields.some((f) => f.id === nextFieldId)) {
+        return latestVm;
+      }
+      const nextComposer = new PolicyComposerController(capabilities.catalogue);
+      nextComposer.selectNamedFieldPreset(nextFieldId, {
+        repertoire: compileRepertoireForState(state.repertoire),
+        rules: {},
+        limits: {},
+      });
+      const isoClient = makeIsolatedClient();
+      const baseCompiled = await enqueueWorkerTask(client, () =>
+        nextComposer.compile({ client: isoClient }),
+      );
+      if (disposed || !baseCompiled?.compiled) {
+        return latestVm;
+      }
+      const nextBaseRules = {};
+      for (const row of nextComposer.getRuleRows()) {
+        nextBaseRules[row.id] = row.currentAction;
+      }
+      const evalSeq = state.evalSeq + 1;
+      dispatch({
+        type: "FIELD_PROFILE_CHANGED",
+        evalSeq,
+        baseFieldId: nextFieldId,
+        baseRules: nextBaseRules,
+      });
+      if (state.policyDraftError) {
+        return latestVm;
+      }
+      scheduleRun();
+      return waitForSettled(evalSeq);
+    },
+
+    async setRepertoireMode(mode) {
+      const packs = capabilities?.catalogue?.packs ?? [];
+      if (mode === "unrestricted") {
+        const evalSeq = state.evalSeq + 1;
+        dispatch({
+          type: "REPERTOIRE_CHANGED",
+          evalSeq,
+          repertoire: { mode: "unrestricted", packs: [] },
+        });
+        scheduleRun();
+        return waitForSettled(evalSeq);
+      }
+      const existing = state.repertoire?.packs ?? [];
+      const defaultPack =
+        packs.find((p) => p.id === "latin@1")?.id ?? packs[0]?.id ?? null;
+      const nextPacks =
+        existing.length > 0 ? existing : defaultPack ? [defaultPack] : [];
+      if (nextPacks.length === 0) {
+        dispatch({
+          type: "POLICY_DRAFT_INVALID",
+          repertoire: { mode: "pack-union", packs: [] },
+          message:
+            "Choose at least one writing-system pack, or switch to Any writing system.",
+        });
+        return latestVm;
+      }
+      const evalSeq = state.evalSeq + 1;
+      dispatch({
+        type: "REPERTOIRE_CHANGED",
+        evalSeq,
+        repertoire: { mode: "pack-union", packs: nextPacks },
+      });
+      scheduleRun();
+      return waitForSettled(evalSeq);
+    },
+
+    async togglePack(packId, checked) {
+      const current = Array.isArray(state.repertoire?.packs)
+        ? state.repertoire.packs
+        : [];
+      const nextSet = new Set(current);
+      if (checked) nextSet.add(packId);
+      else nextSet.delete(packId);
+      const nextPacks = [...nextSet];
+      if (nextPacks.length === 0) {
+        dispatch({
+          type: "POLICY_DRAFT_INVALID",
+          repertoire: { mode: "pack-union", packs: [] },
+          message:
+            "Choose at least one writing-system pack, or switch to Any writing system.",
+        });
+        return latestVm;
+      }
+      const evalSeq = state.evalSeq + 1;
+      dispatch({
+        type: "REPERTOIRE_CHANGED",
+        evalSeq,
+        repertoire: { mode: "pack-union", packs: nextPacks },
+      });
+      scheduleRun();
+      return waitForSettled(evalSeq);
+    },
+
     async setRuleAction(ruleId, nextAction) {
       const evalSeq = state.evalSeq + 1;
       dispatch({
@@ -759,6 +951,9 @@ export function createDebuggerSession(options = {}) {
         ruleId,
         nextAction,
       });
+      if (state.policyDraftError) {
+        return latestVm;
+      }
       scheduleRun();
       return waitForSettled(evalSeq);
     },

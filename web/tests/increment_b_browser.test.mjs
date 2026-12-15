@@ -278,7 +278,7 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
 
   assert.equal(
     formatPolicyDifference("prose@1", { "bidi-controls@1": "off" }),
-    "Multiline prose, with Direction controls off",
+    "Multiline prose, plus Direction controls off",
   );
   assert.doesNotMatch(
     formatPolicyDifference("prose@1", { "bidi-controls@1": "off" }),
@@ -419,7 +419,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       detailHidden: document.querySelector('[data-part="character-detail"]').hidden,
       result: document.querySelector('[data-part="decision"]').textContent,
       policyHead: document.querySelector('[data-part="policy-head"]').textContent,
-      policyRules: Array.from(document.querySelectorAll('.itd-rule-row')).map((r) => ({
+      policyRules: Array.from(document.querySelectorAll('[data-role="policy-rules-body"] .itd-rule-row')).map((r) => ({
         title: r.querySelector('.itd-rule-title')?.textContent,
         action: r.querySelector('.itd-rule-action-select')?.value,
         effect: r.querySelector('.itd-rule-effect')?.textContent,
@@ -435,7 +435,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       await cdp.send("Page.navigate", { url: `${originPrefix}text-policy/` });
       await setViewport(1280, 800);
       await cdp.waitFor(
-        "() => document.querySelectorAll('[data-role=\"example-select\"] option:not([disabled])').length === 5 && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')",
+        "() => document.querySelectorAll('[data-role=\"example-select\"] option:not([disabled])').length >= 5 && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')",
         `fresh boot before ${id}`,
       );
       if (id !== EXAMPLE_IDS[0]) {
@@ -501,7 +501,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       "F01 live refusal shift to Invisible characters",
     );
     const f01BidiOff = await captureNormalizedDom();
-    assert.match(f01BidiOff.policyHead, /Multiline prose, with Direction controls off/);
+    assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction controls off/);
     assert.deepEqual(
       f01BidiOff.policyRules.map((r) => `${r.title}:${r.action}`),
       ["Invisible characters:reject", "Direction controls:off"],
@@ -516,7 +516,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     );
     const zwspAfterF01 = await captureNormalizedDom();
     assert.doesNotMatch(zwspAfterF01.result, /Refused|Direction controls|Invisible characters/);
-    assert.match(zwspAfterF01.policyHead, /Multiline prose, with Direction controls off/);
+    assert.match(zwspAfterF01.policyHead, /Multiline prose, plus Direction controls off/);
 
     // Reset policy cleanly
     await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");

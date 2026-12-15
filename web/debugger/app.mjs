@@ -115,6 +115,15 @@ export function mountDebuggerPage(rootEl, options = {}) {
       rulesContainer: slot("policy-rules"),
     },
     {
+      onFieldChange: (fieldId) => {
+        void session.selectFieldProfile(fieldId);
+      },
+      onRepertoireModeChange: (mode) => {
+        void session.setRepertoireMode(mode);
+      },
+      onTogglePack: (packId, checked) => {
+        void session.togglePack(packId, checked);
+      },
       onRuleActionChange: (ruleId, nextAction) => {
         void session.setRuleAction(ruleId, nextAction);
       },

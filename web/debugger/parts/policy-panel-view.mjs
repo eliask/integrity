@@ -64,7 +64,122 @@ export function createPolicyPanelView(target, callbacks = {}) {
     el("p", { className: "itd-eyebrow", textContent: "Affects this text" }),
   );
   const rulesBody = el("div", { "data-role": "policy-rules-body" });
-  rulesRoot.appendChild(rulesBody);
+  const otherRulesDetails = el(
+    "details",
+    { className: "itd-other-rules", "data-role": "other-rules", hidden: true },
+    el("summary", { className: "itd-other-rules-summary", textContent: "Other rules" }),
+    el("div", { className: "itd-other-rules-body", "data-role": "other-rules-body" }),
+  );
+  const otherRulesSummaryEl = otherRulesDetails.querySelector("summary");
+  const otherRulesBodyEl = otherRulesDetails.querySelector('[data-role="other-rules-body"]');
+  otherRulesBodyEl.hidden = true;
+  otherRulesDetails.addEventListener("toggle", () => {
+    otherRulesBodyEl.hidden = !otherRulesDetails.open;
+  });
+  rulesRoot.append(rulesBody, otherRulesDetails);
+
+  const openDisclosures = new Set();
+
+  function renderExamplesDisclosure(disclosureKey, summaryLabel, docTarget, examples) {
+    if (!docTarget && (!examples || examples.length === 0)) return null;
+    const details = el("details", {
+      className: "itd-doc-disclosure",
+      "data-disclosure-key": disclosureKey,
+    });
+    if (openDisclosures.has(disclosureKey)) {
+      details.open = true;
+    }
+    details.addEventListener("toggle", () => {
+      if (details.open) openDisclosures.add(disclosureKey);
+      else openDisclosures.delete(disclosureKey);
+    });
+    details.appendChild(
+      el("summary", { className: "itd-doc-summary", textContent: summaryLabel }),
+    );
+    const body = el("div", { className: "itd-doc-body" });
+    if (examples && examples.length > 0) {
+      const list = el("ul", { className: "itd-doc-examples" });
+      for (const ex of examples) {
+        const badgeClass =
+          ex.verdict === "pass" ? "itd-ex-outcome is-pass" : "itd-ex-outcome is-refuse";
+        const verdictWord = ex.verdict === "pass" ? "Admits" : "Refuses";
+        const itemChildren = [
+          el("div", { className: "itd-ex-head" },
+            el("span", { className: badgeClass, textContent: verdictWord }),
+            el("span", { className: "itd-ex-label", textContent: ex.label }),
+          ),
+          el("div", { className: "itd-ex-sample" },
+            el("code", { className: "itd-ex-code", textContent: ex.snippet }),
+            ...(ex.verdict === "pass" && ex.acceptedSnippet && ex.acceptedSnippet !== ex.snippet
+              ? [
+                  el("span", { className: "itd-ex-arrow", textContent: " → " }),
+                  el("code", { className: "itd-ex-code", textContent: ex.acceptedSnippet }),
+                ]
+              : []),
+          ),
+        ];
+        if (ex.note) {
+          itemChildren.push(el("p", { className: "itd-ex-note", textContent: ex.note }));
+        }
+        list.appendChild(el("li", { className: "itd-doc-example-item" }, ...itemChildren));
+      }
+      body.appendChild(list);
+    }
+    if (docTarget) {
+      body.appendChild(
+        el(
+          "p",
+          { className: "itd-doc-ref-line" },
+          "Reference: ",
+          el("code", { className: "itd-doc-ref", textContent: docTarget }),
+        ),
+      );
+    }
+    details.appendChild(body);
+    return details;
+  }
+
+  function renderRuleRow(rule) {
+    const select = el(
+      "select",
+      {
+        className: "itd-rule-action-select",
+        "aria-label": `Action for ${rule.title}`,
+        "data-rule-id": rule.id,
+        onChange: (ev) => {
+          callbacks.onRuleActionChange?.(rule.id, ev.target.value);
+        },
+      },
+      ...rule.allowedActions.map((opt) =>
+        el("option", { value: opt.value, textContent: opt.label }),
+      ),
+    );
+    select.value = rule.currentAction;
+
+    const children = [
+      el(
+        "div",
+        { className: "itd-rule-row-head" },
+        el("h2", { className: "itd-rule-title", textContent: rule.title }),
+        select,
+      ),
+    ];
+    if (rule.description) {
+      children.push(el("p", { className: "itd-rule-desc", textContent: rule.description }));
+    }
+    children.push(el("p", { className: "itd-rule-effect", textContent: rule.effectLine }));
+    const disclosure = renderExamplesDisclosure(
+      `rule:${rule.id}`,
+      "Examples & docs",
+      rule.docTarget,
+      rule.examples,
+    );
+    if (disclosure) {
+      children.push(disclosure);
+    }
+
+    return el("article", { className: "itd-rule-row", "data-rule-row": rule.id }, ...children);
+  }
 
   if (singleContainer) {
     const stack = el("div", { className: "itd-policy-stack" }, headRoot, rulesRoot);
@@ -83,13 +198,170 @@ export function createPolicyPanelView(target, callbacks = {}) {
       if (!panel) {
         headBody.replaceChildren();
         rulesBody.replaceChildren();
+        otherRulesDetails.hidden = true;
         return;
       }
 
-      const headChildren = [
-        el("p", { className: "itd-field-name", textContent: panel.fieldName }),
+      // 1. Named field profiles selector (`prose@1` / `label@1`)
+      const activeField =
+        panel.fields?.find((f) => f.selected) ??
+        ({
+          id: panel.fieldId,
+          title: panel.fieldName,
+          summary: panel.fieldSummary,
+          docTarget: panel.fieldDocTarget,
+          examples: [],
+        });
+
+      const fieldButtons = (panel.fields ?? []).map((f) =>
+        el("button", {
+          type: "button",
+          className: `itd-seg-btn${f.selected ? " is-selected" : ""}`,
+          "data-role": "field-btn",
+          "data-field-id": f.id,
+          "aria-pressed": String(f.selected),
+          textContent: f.title,
+          onClick: () => {
+            if (!f.selected) {
+              callbacks.onFieldChange?.(f.id);
+            }
+          },
+        }),
+      );
+
+      const headChildren = [];
+      if (fieldButtons.length > 0) {
+        headChildren.push(
+          el(
+            "div",
+            {
+              className: "itd-segmented",
+              "data-role": "field-selector",
+              role: "group",
+              "aria-label": "Field profile",
+            },
+            ...fieldButtons,
+          ),
+        );
+      } else {
+        headChildren.push(el("p", { className: "itd-field-name", textContent: panel.fieldName }));
+      }
+      headChildren.push(
         el("p", { className: "itd-field-summary", textContent: panel.fieldSummary }),
-      ];
+      );
+      const fieldDisclosure = renderExamplesDisclosure(
+        `field:${activeField.id}`,
+        "Profile assumptions & examples",
+        activeField.docTarget,
+        activeField.examples,
+      );
+      if (fieldDisclosure) {
+        headChildren.push(fieldDisclosure);
+      }
+
+      // 2. Allowed characters (writing-system packs, shown only when selected)
+      const rep = panel.repertoire ?? { mode: "unrestricted", packs: [] };
+      const isPackMode = rep.mode === "pack-union";
+      const repSection = el(
+        "div",
+        { className: "itd-repertoire-box", "data-role": "repertoire-control" },
+        el("p", { className: "itd-sub-eyebrow", textContent: "Allowed characters" }),
+        el(
+          "div",
+          {
+            className: "itd-segmented",
+            role: "group",
+            "aria-label": "Allowed characters mode",
+          },
+          el("button", {
+            type: "button",
+            className: `itd-seg-btn${!isPackMode ? " is-selected" : ""}`,
+            "data-role": "repertoire-mode-btn",
+            "data-mode": "unrestricted",
+            "aria-pressed": String(!isPackMode),
+            textContent: "Any writing system",
+            onClick: () => {
+              if (isPackMode) callbacks.onRepertoireModeChange?.("unrestricted");
+            },
+          }),
+          el("button", {
+            type: "button",
+            className: `itd-seg-btn${isPackMode ? " is-selected" : ""}`,
+            "data-role": "repertoire-mode-btn",
+            "data-mode": "pack-union",
+            "aria-pressed": String(isPackMode),
+            textContent: "Selected packs",
+            onClick: () => {
+              if (!isPackMode) callbacks.onRepertoireModeChange?.("pack-union");
+            },
+          }),
+        ),
+      );
+
+      const packList = el("div", {
+        className: "itd-pack-list",
+        "data-role": "pack-list",
+        hidden: !isPackMode,
+      });
+      if (isPackMode) {
+        packList.appendChild(
+          el("p", {
+            className: "itd-pack-note",
+            textContent: "Packs restrict letters, spellings, punctuation, and symbols:",
+          }),
+        );
+        for (const p of rep.packs ?? []) {
+          const cb = el("input", {
+            type: "checkbox",
+            className: "itd-pack-checkbox",
+            "data-role": "pack-checkbox",
+            "data-pack-id": p.id,
+          });
+          cb.checked = Boolean(p.checked);
+          cb.addEventListener("change", () => {
+            callbacks.onTogglePack?.(p.id, cb.checked);
+          });
+          packList.appendChild(
+            el(
+              "label",
+              { className: "itd-pack-item" },
+              cb,
+              el(
+                "span",
+                { className: "itd-pack-text" },
+                el("span", { className: "itd-pack-label", textContent: p.shortLabel }),
+                el("span", { className: "itd-pack-summary", textContent: p.summary }),
+              ),
+            ),
+          );
+        }
+        const packExamples = (rep.packs ?? []).flatMap((p) =>
+          p.checked ? (p.examples ?? []) : [],
+        );
+        const packDisclosure = renderExamplesDisclosure(
+          "packs:details",
+          "Pack examples & docs",
+          rep.docTarget,
+          packExamples.slice(0, 4),
+        );
+        if (packDisclosure) {
+          packList.appendChild(packDisclosure);
+        }
+      }
+      repSection.appendChild(packList);
+
+      if (rep.errorMessage) {
+        repSection.appendChild(
+          el("p", {
+            className: "itd-repertoire-error",
+            "data-role": "repertoire-error",
+            role: "alert",
+            textContent: rep.errorMessage,
+          }),
+        );
+      }
+      headChildren.push(repSection);
+
       if (panel.canReset && panel.diffSummary) {
         headChildren.push(
           el(
@@ -110,9 +382,47 @@ export function createPolicyPanelView(target, callbacks = {}) {
           ),
         );
       }
+
+      if (panel.effectiveConfigNotes?.length > 0) {
+        headChildren.push(
+          el(
+            "div",
+            { className: "itd-effective-notes", "data-role": "effective-config-notes" },
+            ...panel.effectiveConfigNotes.map((line) =>
+              el("p", { className: "itd-rule-desc", textContent: line }),
+            ),
+          ),
+        );
+      }
+
       headBody.replaceChildren(...headChildren);
 
-      if (panel.affectedRules.length === 0) {
+      // 3. "Affects this text" rules + repertoire refusal explanation
+      const listChildren = [];
+      if (panel.repertoireRefused) {
+        listChildren.push(
+          el(
+            "article",
+            { className: "itd-rule-row", "data-role": "repertoire-affected-row" },
+            el(
+              "div",
+              { className: "itd-rule-row-head" },
+              el("h2", { className: "itd-rule-title", textContent: "Allowed characters" }),
+            ),
+            el("p", {
+              className: "itd-rule-desc",
+              textContent:
+                "Selected writing-system packs allow only their listed letters, canonical spellings, and shared punctuation or symbols.",
+            }),
+            el("p", {
+              className: "itd-rule-effect",
+              textContent: "Refuses this text outside the selected packs.",
+            }),
+          ),
+        );
+      }
+
+      if (panel.affectedRules.length === 0 && !panel.repertoireRefused) {
         rulesBody.replaceChildren(
           el("p", {
             className: "itd-rule-desc",
@@ -124,54 +434,37 @@ export function createPolicyPanelView(target, callbacks = {}) {
                 : "Inspection did not complete, so whether rules matched is not known."),
           }),
         );
-        return;
+      } else {
+        const rows = panel.affectedRules.map(renderRuleRow);
+        listChildren.push(el("div", { className: "itd-policy-rules-list" }, ...rows));
+        if (panel.incompleteNotice) {
+          listChildren.push(
+            el("p", {
+              className: "itd-rule-desc",
+              "data-role": "policy-incomplete-note",
+              textContent: panel.incompleteNotice,
+            }),
+          );
+        }
+        rulesBody.replaceChildren(...listChildren);
       }
 
-      const rows = panel.affectedRules.map((rule) => {
-        const select = el(
-          "select",
-          {
-            className: "itd-rule-action-select",
-            "aria-label": `Action for ${rule.title}`,
-            "data-rule-id": rule.id,
-            onChange: (ev) => {
-              callbacks.onRuleActionChange?.(rule.id, ev.target.value);
-            },
-          },
-          ...rule.allowedActions.map((opt) =>
-            el("option", { value: opt.value, textContent: opt.label }),
-          ),
+      // 4. "Other rules" (persistent <details> so live toggles preserve open state)
+      const otherList = panel.otherRules ?? [];
+      if (otherList.length > 0 && vm.phase !== "loading") {
+        otherRulesDetails.hidden = false;
+        otherRulesSummaryEl.textContent = `Other rules (${otherList.length})`;
+        otherRulesBodyEl.replaceChildren(
+          el("div", { className: "itd-policy-rules-list" }, ...otherList.map(renderRuleRow)),
         );
-        select.value = rule.currentAction;
-
-        return el(
-          "article",
-          { className: "itd-rule-row", "data-rule-row": rule.id },
-          el(
-            "div",
-            { className: "itd-rule-row-head" },
-            el("h2", { className: "itd-rule-title", textContent: rule.title }),
-            select,
-          ),
-          el("p", { className: "itd-rule-desc", textContent: rule.description }),
-          el("p", { className: "itd-rule-effect", textContent: rule.effectLine }),
-        );
-      });
-
-      const listChildren = [el("div", { className: "itd-policy-rules-list" }, ...rows)];
-      if (panel.incompleteNotice) {
-        listChildren.push(
-          el("p", {
-            className: "itd-rule-desc",
-            "data-role": "policy-incomplete-note",
-            textContent: panel.incompleteNotice,
-          }),
-        );
+      } else {
+        otherRulesDetails.hidden = true;
+        otherRulesBodyEl.replaceChildren();
       }
-      rulesBody.replaceChildren(...listChildren);
     },
 
     destroy() {
+      openDisclosures.clear();
       headRoot.replaceChildren();
       rulesRoot.replaceChildren();
     },

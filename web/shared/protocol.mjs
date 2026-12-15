@@ -552,16 +552,29 @@ export function validateCatalogue(catalogue) {
     assertPlainObject(f, "catalogue.field");
     assertNonEmptyString(f.id, "catalogue.field.id");
     assertString(f.description, "catalogue.field.description");
+    if (f.title !== undefined) assertString(f.title, "catalogue.field.title");
+    if (f.summary !== undefined) assertString(f.summary, "catalogue.field.summary");
+    if (f.doc_target !== undefined) assertString(f.doc_target, "catalogue.field.doc_target");
+    if (f.examples !== undefined) validateJson(f.examples);
   }
   for (const p of catalogue.packs) {
     assertPlainObject(p, "catalogue.pack");
     assertNonEmptyString(p.id, "catalogue.pack.id");
     assertString(p.description, "catalogue.pack.description");
+    if (p.title !== undefined) assertString(p.title, "catalogue.pack.title");
+    if (p.short_label !== undefined) assertString(p.short_label, "catalogue.pack.short_label");
+    if (p.summary !== undefined) assertString(p.summary, "catalogue.pack.summary");
+    if (p.doc_target !== undefined) assertString(p.doc_target, "catalogue.pack.doc_target");
+    if (p.examples !== undefined) validateJson(p.examples);
   }
   for (const r of catalogue.rules) {
     assertPlainObject(r, "catalogue.rule");
     assertNonEmptyString(r.id, "catalogue.rule.id");
     assertString(r.description, "catalogue.rule.description");
+    if (r.title !== undefined) assertString(r.title, "catalogue.rule.title");
+    if (r.doc_target !== undefined) assertString(r.doc_target, "catalogue.rule.doc_target");
+    if (r.action_labels !== undefined) validateJson(r.action_labels);
+    if (r.examples !== undefined) validateJson(r.examples);
     if (typeof r.supports_repair !== "boolean") {
       throw new ProtocolError("invalid-catalogue", "catalogue.rule.supports_repair must be boolean");
     }

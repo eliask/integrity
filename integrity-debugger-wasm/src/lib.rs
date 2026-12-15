@@ -4,6 +4,7 @@
 mod anatomy_bridge;
 mod catalogue;
 mod codec;
+pub mod generated_catalogue;
 mod ops;
 mod policy_bridge;
 #[allow(unsafe_code)]

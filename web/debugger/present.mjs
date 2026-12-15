@@ -10,7 +10,7 @@ import { formatBytesUpperHex, formatUnitsUpperHex } from "./source-map.mjs";
 
 export { formatBytesUpperHex, formatUnitsUpperHex };
 
-export const FIELD_PRESENTATION = Object.freeze({
+const FIELD_TITLES_FALLBACK = Object.freeze({
   "prose@1": Object.freeze({
     name: "Multiline prose",
     summary: "For comments, posts, and descriptions. Line breaks and spacing matter.",
@@ -21,108 +21,99 @@ export const FIELD_PRESENTATION = Object.freeze({
   }),
 });
 
-export const RULE_PRESENTATION = Object.freeze({
+const RULE_TITLES_FALLBACK = Object.freeze({
   "paste-debris@1": Object.freeze({
     name: "Hidden paste characters",
-    description:
-      "Soft hyphens, word joiners, byte-order marks, and zero-width spaces outside Southeast Asian word-break context.",
-    actions: Object.freeze({
-      repair: "Remove",
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ repair: "Remove", reject: "Refuse", off: "Off" }),
   }),
   "bidi-controls@1": Object.freeze({
     name: "Direction controls",
-    description:
-      "Invisible text-direction marks that can reverse how filenames or text appear to read.",
-    actions: Object.freeze({
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
   }),
   "invisibles@1": Object.freeze({
     name: "Invisible characters",
-    description:
-      "Invisible formatting characters that can hide text or split words across boundaries.",
-    actions: Object.freeze({
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
   }),
   "controls-except-lf@1": Object.freeze({
     name: "Control characters",
-    description:
-      "Non-printing terminal and ASCII control characters such as Ctrl+C or Escape, except ordinary line breaks.",
-    actions: Object.freeze({
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
   }),
   "controls-except-tab-lf@1": Object.freeze({
-    name: "Control characters (except tab)",
-    description:
-      "Non-printing ASCII control characters other than tab and line feed.",
-    actions: Object.freeze({
-      reject: "Refuse",
-      off: "Off",
-    }),
+    name: "Control characters (except tab and LF)",
+    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
   }),
   "controls@1": Object.freeze({
     name: "All control characters",
-    description: "All ASCII control characters, including tabs and line breaks.",
-    actions: Object.freeze({
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
   }),
   "space-variants@1": Object.freeze({
     name: "Look-alike spaces",
-    description: "No-break and typographical spaces that look like an ordinary space.",
-    actions: Object.freeze({
-      repair: "Replace with space",
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ repair: "Replace with space", reject: "Refuse", off: "Off" }),
   }),
   "hyphen-variants@1": Object.freeze({
     name: "Look-alike hyphens",
-    description: "Non-breaking or typographical hyphens converted to an ordinary hyphen.",
-    actions: Object.freeze({
-      repair: "Replace with hyphen",
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ repair: "Replace with hyphen", reject: "Refuse", off: "Off" }),
   }),
   "non-nfc@1": Object.freeze({
     name: "Combining accent normalization",
-    description:
-      "Accented letters written with separate combining marks instead of one precomposed character.",
-    actions: Object.freeze({
-      repair: "Normalize",
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ repair: "Normalize", reject: "Refuse", off: "Off" }),
   }),
   "cr@1": Object.freeze({
     name: "Windows line endings",
-    description: "Carriage returns (CR and CRLF) standardized to line feed (LF).",
-    actions: Object.freeze({
-      repair: "Normalize to LF",
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ repair: "Normalize to LF", reject: "Refuse", off: "Off" }),
   }),
   "line-end-whitespace@1": Object.freeze({
     name: "Trailing spaces at line ends",
-    description: "Invisible spaces or tabs left at the end of a line.",
-    actions: Object.freeze({
-      repair: "Trim",
-      reject: "Refuse",
-      off: "Off",
-    }),
+    actions: Object.freeze({ repair: "Trim", reject: "Refuse", off: "Off" }),
   }),
 });
+
+const SCRIPT_NAMES = Object.freeze({
+  Latn: "Latin",
+  Cyrl: "Cyrillic",
+  Grek: "Greek",
+  Hani: "Han",
+  Hira: "Hiragana",
+  Kana: "Katakana",
+  Hang: "Hangul",
+  Arab: "Arabic",
+  Hebr: "Hebrew",
+  Deva: "Devanagari",
+  Thai: "Thai",
+  Khmr: "Khmer",
+  Laoo: "Lao",
+  Mymr: "Myanmar",
+  Zyyy: "Common",
+  Zinh: "Inherited",
+});
+
+const CATEGORY_NAMES = Object.freeze({
+  Cc: "Control (Cc)",
+  Cf: "Format (Cf)",
+  Co: "Private use (Co)",
+  Cn: "Unassigned (Cn)",
+  Mn: "Nonspacing mark (Mn)",
+  Mc: "Spacing mark (Mc)",
+  Me: "Enclosing mark (Me)",
+  Zs: "Space separator (Zs)",
+  Zl: "Line separator (Zl)",
+  Zp: "Paragraph separator (Zp)",
+  Ll: "Lowercase letter (Ll)",
+  Lu: "Uppercase letter (Lu)",
+  Lo: "Other letter (Lo)",
+  Nd: "Decimal number (Nd)",
+  So: "Other symbol (So)",
+});
+
+export function formatScriptLabel(code) {
+  if (!code || typeof code !== "string") return null;
+  return SCRIPT_NAMES[code] ?? code;
+}
+
+export function formatCategoryLabel(code) {
+  if (!code || typeof code !== "string") return null;
+  return CATEGORY_NAMES[code] ?? code;
+}
 
 export const SPECIAL_SCALARS = Object.freeze({
   0x0000: Object.freeze({
@@ -247,39 +238,117 @@ export function formatCodePointHex(cp) {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
-export function presentFieldProfile(fieldId) {
-  if (fieldId && FIELD_PRESENTATION[fieldId]) {
-    return FIELD_PRESENTATION[fieldId];
+export function presentFieldProfile(fieldId, catalogueFields = null) {
+  const entry = catalogueFields?.[fieldId] ?? null;
+  const fallback = FIELD_TITLES_FALLBACK[fieldId] ?? null;
+  if (entry) {
+    return Object.freeze({
+      id: fieldId,
+      name: entry.title ?? fallback?.name ?? String(fieldId),
+      summary: entry.summary ?? fallback?.summary ?? "",
+      description: entry.description ?? entry.summary ?? "",
+      docTarget: entry.doc_target ?? entry.docTarget ?? null,
+      examples: Array.isArray(entry.examples) ? entry.examples : [],
+    });
+  }
+  if (fallback) {
+    return Object.freeze({
+      id: fieldId,
+      name: fallback.name,
+      summary: fallback.summary,
+      description: fallback.summary,
+      docTarget: "text-policy/docs/policies.md#field-profiles",
+      examples: [],
+    });
   }
   const base = String(fieldId ?? "custom").replace(/@\d+$/, "");
   return Object.freeze({
+    id: fieldId,
     name: base === "custom" ? "Custom field" : base,
     summary: "Evaluated with the selected field policy rules.",
+    description: "Evaluated with the selected field policy rules.",
+    docTarget: null,
+    examples: [],
   });
 }
 
-export function presentRule(ruleId) {
-  if (ruleId && RULE_PRESENTATION[ruleId]) {
-    return RULE_PRESENTATION[ruleId];
+export function presentPack(packId, cataloguePacks = null) {
+  const entry = cataloguePacks?.[packId] ?? null;
+  if (entry) {
+    return Object.freeze({
+      id: packId,
+      title: entry.title ?? entry.shortLabel ?? entry.short_label ?? String(packId),
+      shortLabel: entry.shortLabel ?? entry.short_label ?? entry.title ?? String(packId).replace(/@\d+$/, ""),
+      summary: entry.summary ?? entry.description ?? "",
+      description: entry.description ?? entry.summary ?? "",
+      docTarget: entry.doc_target ?? entry.docTarget ?? null,
+      examples: Array.isArray(entry.examples) ? entry.examples : [],
+    });
   }
-  const words = String(ruleId ?? "rule")
-    .replace(/@\d+$/, "")
-    .split("-")
-    .filter(Boolean)
-    .map((w, idx) => (idx === 0 ? w[0].toUpperCase() + w.slice(1) : w));
+  const base = String(packId ?? "pack").replace(/@\d+$/, "");
   return Object.freeze({
-    name: words.join(" ") || "Policy rule",
-    description: "Evaluated by the active field policy.",
+    id: packId,
+    title: base,
+    shortLabel: base,
+    summary: "Writing-system repertoire pack.",
+    description: "Writing-system repertoire pack.",
+    docTarget: "text-policy/docs/policies.md#writing-system-packs",
+    examples: [],
+  });
+}
+
+export function presentRule(ruleId, catalogueRules = null) {
+  const entry = catalogueRules?.[ruleId] ?? null;
+  const fallback = RULE_TITLES_FALLBACK[ruleId] ?? null;
+  if (entry && (entry.title || entry.description)) {
+    return Object.freeze({
+      id: ruleId,
+      name: entry.title ?? fallback?.name ?? titleFromId(ruleId),
+      description: entry.description ?? "",
+      actions: entry.action_labels ?? entry.actionLabels ?? fallback?.actions ?? Object.freeze({
+        repair: "Repair",
+        reject: "Refuse",
+        off: "Off",
+      }),
+      docTarget: entry.doc_target ?? entry.docTarget ?? null,
+      examples: Array.isArray(entry.examples) ? entry.examples : [],
+    });
+  }
+  if (fallback) {
+    return Object.freeze({
+      id: ruleId,
+      name: fallback.name,
+      description: "",
+      actions: fallback.actions,
+      docTarget: null,
+      examples: [],
+    });
+  }
+  return Object.freeze({
+    id: ruleId,
+    name: titleFromId(ruleId),
+    description: "",
     actions: Object.freeze({
       repair: "Repair",
       reject: "Refuse",
       off: "Off",
     }),
+    docTarget: null,
+    examples: [],
   });
 }
 
-export function formatActionLabel(ruleId, action) {
-  const rule = presentRule(ruleId);
+function titleFromId(ruleId) {
+  const words = String(ruleId ?? "rule")
+    .replace(/@\d+$/, "")
+    .split("-")
+    .filter(Boolean)
+    .map((w, idx) => (idx === 0 ? w[0].toUpperCase() + w.slice(1) : w));
+  return words.join(" ") || "Policy rule";
+}
+
+export function formatActionLabel(ruleId, action, catalogueRules = null) {
+  const rule = presentRule(ruleId, catalogueRules);
   if (rule.actions && rule.actions[action]) {
     return rule.actions[action];
   }
@@ -296,16 +365,52 @@ export function formatListPlain(items) {
   return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 }
 
-export function formatPolicyDifference(baseFieldId, ruleOverrides) {
+export function formatPolicyDifference(
+  baseFieldId,
+  ruleOverrides,
+  repertoire = null,
+  catalogue = null,
+) {
   const keys = Object.keys(ruleOverrides ?? {});
-  if (keys.length === 0) return null;
-  const fieldName = presentFieldProfile(baseFieldId).name;
-  const parts = keys.map((ruleId) => {
-    const rule = presentRule(ruleId);
-    const act = formatActionLabel(ruleId, ruleOverrides[ruleId]).toLowerCase();
-    return `${rule.name} ${act}`;
-  });
-  return `${fieldName}, with ${formatListPlain(parts)}`;
+  const isRestrictedPacks = repertoire?.mode === "pack-union";
+  if (keys.length === 0 && !isRestrictedPacks) return null;
+
+  const fieldName = presentFieldProfile(baseFieldId, catalogue?.fields).name;
+  const parts = [];
+  if (isRestrictedPacks) {
+    const packIds = Array.isArray(repertoire.packs) ? repertoire.packs : [];
+    const packLabels = packIds.map((pid) => presentPack(pid, catalogue?.packs).shortLabel);
+    parts.push(
+      packLabels.length > 0
+        ? `Allowed characters: ${formatListPlain(packLabels)}`
+        : "Allowed characters: none selected",
+    );
+  }
+  for (const ruleId of keys) {
+    const rule = presentRule(ruleId, catalogue?.rules);
+    const act = formatActionLabel(ruleId, ruleOverrides[ruleId], catalogue?.rules).toLowerCase();
+    parts.push(`${rule.name} ${act}`);
+  }
+  return `${fieldName}, plus ${formatListPlain(parts)}`;
+}
+
+export function formatExampleSnippet(raw) {
+  const str = String(raw ?? "");
+  if (str.length === 0) return "(empty)";
+  if (/^[ ]+$/.test(str)) return `"${str}" (${str.length} space${str.length === 1 ? "" : "s"})`;
+  let out = "";
+  for (const ch of str) {
+    const cp = ch.codePointAt(0);
+    if (cp === 0x0d) out += "\\r";
+    else if (cp === 0x0a) out += "\\n";
+    else if (cp === 0x09) out += "\\t";
+    else if (cp === 0xfe0e) out += "[VS15]";
+    else if (cp === 0xfe0f) out += "[VS16]";
+    else if (SPECIAL_SCALARS[cp]) out += `[${SPECIAL_SCALARS[cp].token}]`;
+    else if (cp < 0x20 || (cp >= 0x7f && cp <= 0x9f)) out += `[${formatCodePointHex(cp)}]`;
+    else out += ch;
+  }
+  return out;
 }
 
 export function formatUnicodeVersion(editionId) {
@@ -528,6 +633,10 @@ export function describeScalarForDisplay(item, sourceMap) {
     (typeof cp === "number" && (cp > 0xffff || (cp >= 0xd800 && cp <= 0xdfff))) ||
     sourceMap.encoding === "utf-16le" ||
     sourceMap.encoding === "utf-16be";
+  const scProp = item.properties?.find((p) => p.id === "script")?.value;
+  const scriptCode = scProp?.status === "available" ? scProp.value : null;
+  const gcProp = item.properties?.find((p) => p.id === "general_category")?.value;
+  const categoryCode = gcProp?.status === "available" ? gcProp.value : null;
 
   return Object.freeze({
     isInvalidUnit: false,
@@ -537,6 +646,10 @@ export function describeScalarForDisplay(item, sourceMap) {
     utf8Hex: unitInfo.utf8Hex,
     utf16Hex: showUtf16 ? unitInfo.utf16Hex : null,
     showUtf16,
+    scriptCode,
+    scriptLabel: formatScriptLabel(scriptCode),
+    categoryCode,
+    categoryLabel: formatCategoryLabel(categoryCode),
     nativeStart: start,
     nativeEnd: end,
     isInvisible,
@@ -559,6 +672,9 @@ export function presentRefusalExplanation({
   lineLogicalPreview,
   lineNumber,
   totalLines,
+  catalogueRules = null,
+  mixedScripts = null,
+  rawSlice = null,
 }) {
   if (refusalClass === "invalid-encoding" || refusalTargetKind === "invalid-encoding") {
     const offset = typeof nativeStart === "number" ? nativeStart : 0;
@@ -595,7 +711,22 @@ export function presentRefusalExplanation({
   }
   if (refusalTargetKind === "repertoire") {
     return {
-      headline: "This character is outside the characters allowed by this field policy.",
+      headline:
+        "This character or spelling is outside the selected Allowed characters packs (which restrict letters, spellings, punctuation, and symbols).",
+      orderNote: null,
+    };
+  }
+  if (ruleId === "mixed-script-words@1") {
+    const loc = totalLines > 1 && lineNumber ? ` on line ${lineNumber}` : "";
+    if (Array.isArray(mixedScripts) && mixedScripts.length >= 2) {
+      const sample = rawSlice ? ` ("${rawSlice}")` : "";
+      return {
+        headline: `A word mixes writing systems${loc}: ${formatListPlain(mixedScripts)}${sample}.`,
+        orderNote: null,
+      };
+    }
+    return {
+      headline: `A word mixes incompatible writing systems${loc}.`,
       orderNote: null,
     };
   }
@@ -635,7 +766,16 @@ export function presentRefusalExplanation({
       orderNote: null,
     };
   }
-  const rule = presentRule(ruleId);
+  if (ruleId === "line-breaks@1") {
+    return { headline: "Line breaks are not allowed in this field.", orderNote: null };
+  }
+  if (ruleId === "repeated-spaces@1") {
+    return { headline: "Repeated interior spaces are not allowed in this field.", orderNote: null };
+  }
+  if (ruleId === "blank@1") {
+    return { headline: "Blank-only text is not allowed in this field.", orderNote: null };
+  }
+  const rule = presentRule(ruleId, catalogueRules);
   return {
     headline: `${rule.name} rejects this character.`,
     orderNote: null,

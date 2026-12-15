@@ -120,6 +120,19 @@ export function createCharacterDetailView(container, callbacks = {}) {
               el("div", { className: "itd-neighbor-bytes", textContent: `UTF-16 ${n.utf16Hex}` }),
             );
           }
+          if (sel.showScript && n.scriptLabel) {
+            metaLines.push(
+              el("div", { className: "itd-neighbor-prop", textContent: `Script: ${n.scriptLabel}` }),
+            );
+          }
+          if (sel.showCategory && n.categoryLabel) {
+            metaLines.push(
+              el("div", {
+                className: "itd-neighbor-prop",
+                textContent: `Category: ${n.categoryLabel}`,
+              }),
+            );
+          }
         }
         return el(
           "div",

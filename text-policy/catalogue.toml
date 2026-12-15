@@ -1,0 +1,1004 @@
+# Single-source keyed policy catalogue for documentation tables, the Rust/WASM
+# engine metadata catalogue, executable engine examples, and debugger UI text.
+#
+# Regenerate Markdown tables in `text-policy/docs/policies.md` and
+# `integrity-debugger-wasm/src/generated_catalogue.rs` with:
+#   uv run --offline --no-project python -I scripts/check-policy-catalogue.py --write
+
+[repertoire_doc]
+id = "repertoire@1"
+title = "Allowed characters"
+description = "Scalars and combining sequences outside the selected pack union"
+docs_field_action = "Refuses"
+docs_field_summary = "Characters outside the packs you chose, such as symbols, emoji and other writing systems."
+docs_repair = ""
+docs_data = "[Writing-system packs](#writing-system-packs)"
+doc_target = "text-policy/docs/policies.md#writing-system-packs"
+
+# ---------------------------------------------------------------------------
+# Field profiles (FieldId::ALL)
+# ---------------------------------------------------------------------------
+
+[[fields]]
+id = "prose@1"
+title = "Multiline prose"
+summary = "For comments, posts, and descriptions. Line breaks and spacing matter."
+description = "Assumes each line feed (LF) produces a line break and spacing within lines and at the start is visible."
+doc_target = "text-policy/docs/policies.md#field-profiles"
+
+[[fields.examples]]
+id = "prose-multiline-pass"
+label = "Positive: multiline paragraph with normalized line ending"
+kind = "positive"
+text = "First line.\r\n  Indented  second line."
+expect_verdict = "pass"
+expect_accepted = "First line.\n  Indented  second line."
+note = "Preserves line breaks and interior spacing while repairing CRLF to LF."
+
+[[fields.examples]]
+id = "prose-control-refuse"
+label = "Negative: hidden Ctrl+C control rejected"
+kind = "negative"
+text = "Report \u0003 final"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "controls-except-lf@1"
+expect_span = [7, 8]
+note = "Refuses non-LF ASCII control characters."
+
+[[fields]]
+id = "label@1"
+title = "Single-line label"
+summary = "For titles, tags, and display names. One line with trimmed edges."
+description = "Assumes compact single-line rendering that trims outer whitespace and allows only single ASCII spaces between words."
+doc_target = "text-policy/docs/policies.md#field-profiles"
+
+[[fields.examples]]
+id = "label-trimmed-pass"
+label = "Positive: outer spaces trimmed around label"
+kind = "positive"
+text = "  Project alpha  "
+expect_verdict = "pass"
+expect_accepted = "Project alpha"
+note = "Trims leading and trailing whitespace while admitting single interior space."
+
+[[fields.examples]]
+id = "label-linebreak-refuse"
+label = "Negative: line break rejected in single-line label"
+kind = "negative"
+text = "Line 1\nLine 2"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "line-breaks@1"
+expect_span = [6, 7]
+note = "Refuses line breaks inside one-line labels."
+
+[[fields.examples]]
+id = "label-repeated-spaces-refuse"
+label = "Negative: consecutive interior spaces rejected"
+kind = "negative"
+text = "One  two"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "repeated-spaces@1"
+expect_span = [3, 5]
+note = "Refuses double interior spaces that collapse visually."
+
+# ---------------------------------------------------------------------------
+# Writing-system packs (PackId::ALL)
+# ---------------------------------------------------------------------------
+
+[[packs]]
+id = "latin@1"
+title = "Latin writing system"
+short_label = "Latin"
+summary = "Latin-script letters with precomposed spellings, ASCII digits, and shared punctuation."
+description = "Admits precomposed-canonical Latin letters plus shared ASCII digits, symbols, and curly quotes; excludes non-Latin letters, emoji, and multi-scalar Latin letters such as Yoruba e\\u0323\\u0301."
+doc_target = "text-policy/docs/policies.md#writing-system-packs"
+
+[[packs.examples]]
+id = "latin-okina-pass"
+label = "Positive: precomposed Latin and Hawaiian okina"
+kind = "positive"
+text = "Hawai\u02BBi and caf\u00E9"
+expect_verdict = "pass"
+expect_accepted = "Hawai\u02BBi and caf\u00E9"
+note = "Includes Latin letters, Hawaiian U+02BB, and shared punctuation."
+
+[[packs.examples]]
+id = "latin-greek-qmark-refuse"
+label = "Negative: Greek question mark outside Latin pack"
+kind = "negative"
+text = "a\u037E"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "repertoire@1"
+expect_span = [1, 3]
+note = "Rejects U+037E lookalike semicolon because packs check exact scalar membership."
+
+[[packs]]
+id = "greek-limited@1"
+title = "Greek writing system (limited)"
+short_label = "Greek (limited)"
+summary = "Modern Greek letters and marks allowed under UTS #39 general security profile, plus shared punctuation."
+description = "Admits modern Greek letters (including NFD sequences yielding allowed precomposed Greek) and shared punctuation; excludes obsolete polytonic Greek letters such as U+1F00."
+doc_target = "text-policy/docs/policies.md#writing-system-packs"
+
+[[packs.examples]]
+id = "greek-modern-pass"
+label = "Positive: modern Greek word"
+kind = "positive"
+text = "\u0395\u03BB\u03BB\u03AC\u03B4\u03B1"
+expect_verdict = "pass"
+expect_accepted = "\u0395\u03BB\u03BB\u03AC\u03B4\u03B1"
+note = "Admits modern monotonic Greek spelling."
+
+[[packs.examples]]
+id = "greek-polytonic-refuse"
+label = "Negative: archaic/polytonic letter excluded"
+kind = "negative"
+text = "\u1F00"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "repertoire@1"
+expect_span = [0, 3]
+note = "Excludes Restricted polytonic Greek forms under limited pack."
+
+[[packs]]
+id = "cyrillic-limited@1"
+title = "Cyrillic writing system (limited)"
+short_label = "Cyrillic (limited)"
+summary = "Modern Cyrillic letters including Bulgarian and Macedonian grave accents, plus shared punctuation."
+description = "Admits allowed Cyrillic letters plus Bulgarian/Macedonian grave-accented letters and shared ASCII digits/punctuation; excludes non-Cyrillic letters and Restricted archaic forms."
+doc_target = "text-policy/docs/policies.md#writing-system-packs"
+
+[[packs.examples]]
+id = "cyrillic-bulgarian-pass"
+label = "Positive: Bulgarian grave-accented Cyrillic"
+kind = "positive"
+text = "\u0438\u0300"
+expect_verdict = "pass"
+expect_accepted = "\u0438\u0300"
+note = "Admits Bulgarian letter with grave accent."
+
+[[packs.examples]]
+id = "cyrillic-latin-é-refuse"
+label = "Negative: accented Latin letter outside Cyrillic pack"
+kind = "negative"
+text = "\u00E9"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "repertoire@1"
+expect_span = [0, 2]
+note = "Rejects Latin e-acute when only Cyrillic is selected."
+
+[[packs]]
+id = "cjk-limited@1"
+title = "CJK writing systems (limited)"
+short_label = "CJK (limited)"
+summary = "Han, Hiragana, Katakana, Hangul letters, U+3007, and listed CJK punctuation/ideographic space."
+description = "Admits common Han ideographs (Allowed, Unihan Core 2020, JIS X 0213), kana, Hangul syllables/jamo, U+3007, and listed CJK punctuation; excludes unlisted rare variants such as U+20BB7."
+doc_target = "text-policy/docs/policies.md#writing-system-packs"
+
+[[packs.examples]]
+id = "cjk-listed-pass"
+label = "Positive: Han iteration mark, JIS X 0213 variant, and U+3007"
+kind = "positive"
+text = "\u4F50\u3005\u6728\u3001\u5C71\uFA11 \u4E8C\u3007\u4E8C\u516D"
+expect_verdict = "pass"
+expect_accepted = "\u4F50\u3005\u6728\u3001\u5C71\uFA11 \u4E8C\u3007\u4E8C\u516D"
+note = "Admits standard CJK punctuation and listed Japanese/Chinese ideographs."
+
+[[packs.examples]]
+id = "cjk-unlisted-variant-refuse"
+label = "Negative: rare Han family-register variant excluded"
+kind = "negative"
+text = "\U00020BB7\u7530"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "repertoire@1"
+expect_span = [0, 4]
+note = "Excludes U+20BB7 outside the three Han source lists."
+
+# ---------------------------------------------------------------------------
+# Rules (all 24 RuleId::ALL in core@1 matcher priority order)
+# ---------------------------------------------------------------------------
+
+[[rules]]
+id = "tag-payloads@1"
+title = "Tag payload sequences"
+description = "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences and BCP-47 language tag markers"
+docs_field_action = "Refuses"
+docs_field_summary = "Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass."
+docs_repair = ""
+docs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"
+doc_target = "text-policy/docs/policies.md#hidden-tag-payloads"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "tag-scotland-flag-pass"
+label = "Positive: valid Scotland flag tag sequence"
+kind = "positive"
+text = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
+expect_verdict = "pass"
+expect_accepted = "\U0001F3F4\U000E0067\U000E0062\U000E0073\U000E0063\U000E0074\U000E007F"
+note = "Admits valid subdivision flag sequences."
+
+[[rules.examples]]
+id = "tag-bare-payload-refuse"
+label = "Negative: hidden ASCII tag payload"
+kind = "negative"
+text = "a\U000E0068\U000E0069"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "tag-payloads@1"
+expect_span = [1, 9]
+note = "Refuses unexplained tag scalars at their exact span."
+
+[[rules]]
+id = "emoji@1"
+title = "Emoji"
+description = "Emoji sequences and emoji presentation scalars outside registered text-presentation pairs"
+docs_field_action = ""
+docs_field_summary = ""
+docs_repair = ""
+docs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"
+doc_target = "text-policy/docs/policies.md#emoji-matching"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "emoji-copyright-pass"
+label = "Positive: bare text symbol copyright"
+kind = "positive"
+text = "Copyright \u00A9 2026"
+expect_verdict = "pass"
+expect_accepted = "Copyright \u00A9 2026"
+note = "Bare text symbols without emoji presentation pass."
+
+[[rules.examples]]
+id = "emoji-text-vs15-pass"
+label = "Boundary: explicit text-presentation variation pair passes"
+kind = "positive"
+text = "\u2764\uFE0E"
+expect_verdict = "pass"
+expect_accepted = "\u2764\uFE0E"
+note = "Registered U+FE0E text presentation skips emoji matching."
+
+[[rules.examples]]
+id = "emoji-grinning-refuse"
+label = "Negative: emoji character"
+kind = "negative"
+text = "hi \U0001F600"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "emoji@1"
+expect_span = [3, 7]
+note = "Rejects RGI emoji."
+
+[[rules]]
+id = "bidi-controls@1"
+title = "Direction controls"
+description = "Unicode bidirectional formatting controls (Bidi_Control) that reorder displayed text"
+docs_field_action = "Refuses"
+docs_field_summary = "Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#bidirectional-controls"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "bidi-arabic-pass"
+label = "Positive: natural right-to-left Arabic letters"
+kind = "positive"
+text = "\u0645\u0631\u062D\u0628\u0627"
+expect_verdict = "pass"
+expect_accepted = "\u0645\u0631\u062D\u0628\u0627"
+note = "Natural RTL script letters pass without Bidi_Control formatting marks."
+
+[[rules.examples]]
+id = "bidi-rlo-refuse"
+label = "Negative: right-to-left override in filename"
+kind = "negative"
+text = "\u202Etxt.exe"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "bidi-controls@1"
+expect_span = [0, 3]
+note = "Refuses U+202E override."
+
+[[rules]]
+id = "invisibles@1"
+title = "Invisible characters"
+description = "Format (Cf) and Default_Ignorable_Code_Point characters outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts"
+docs_field_action = "Refuses"
+docs_field_summary = "Zero-width characters that hide data or split a word so a filter misses it, while keeping allowed emoji, variation, Virama/RFC-5892 joiner, and Southeast Asian U+200B word-break contexts."
+docs_repair = ""
+docs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"
+doc_target = "text-policy/docs/policies.md#invisibles-and-format-characters"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "invisibles-persian-zwnj-pass"
+label = "Positive: RFC 5892 ZWNJ between dual-joining Persian letters"
+kind = "positive"
+text = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"
+expect_verdict = "pass"
+expect_accepted = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"
+note = "Justified joining-control ZWNJ passes."
+
+[[rules.examples]]
+id = "invisibles-zwsp-latin-refuse"
+label = "Negative: zero-width space inside Latin word"
+kind = "negative"
+text = "note\u200Bbook"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "invisibles@1"
+expect_span = [4, 7]
+note = "Unjustified U+200B outside SEA word-break context is refused."
+
+[[rules]]
+id = "controls@1"
+title = "All control characters"
+description = "All Unicode control scalars (General_Category=Cc), including tab, LF, and CR"
+docs_field_action = ""
+docs_field_summary = ""
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#control-characters"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "controls-plain-pass"
+label = "Positive: printable text without controls"
+kind = "positive"
+text = "plain text"
+expect_verdict = "pass"
+expect_accepted = "plain text"
+note = "Admits ordinary printable scalars."
+
+[[rules.examples]]
+id = "controls-lf-refuse"
+label = "Negative: line feed refused under strict control rule"
+kind = "negative"
+text = "a\nb"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "controls@1"
+expect_span = [1, 2]
+note = "Refuses even LF when strict all-controls rule is selected."
+
+[[rules]]
+id = "controls-except-tab-lf@1"
+title = "Control characters (except tab and LF)"
+description = "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF"
+docs_field_action = ""
+docs_field_summary = ""
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#control-characters"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "controls-tab-lf-pass"
+label = "Positive: tab, LF, and CRLF pass"
+kind = "positive"
+text = "a\tb\nc\r\nd"
+expect_verdict = "pass"
+expect_accepted = "a\tb\nc\r\nd"
+note = "Allows tabs, LF, and CR directly before LF."
+
+[[rules.examples]]
+id = "controls-lone-cr-refuse"
+label = "Negative: lone CR refused"
+kind = "negative"
+text = "a\rb"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "controls-except-tab-lf@1"
+expect_span = [1, 2]
+note = "Refuses standalone CR unless Windows line-ending normalization is enabled."
+
+[[rules]]
+id = "controls-except-lf@1"
+title = "Control characters"
+description = "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C"
+docs_field_action = "Refuses"
+docs_field_summary = "All Unicode control characters other than LF, including TAB."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#control-characters"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "controls-except-lf-pass"
+label = "Positive: multiline text with LF"
+kind = "positive"
+text = "line 1\nline 2"
+expect_verdict = "pass"
+expect_accepted = "line 1\nline 2"
+note = "Allows ordinary line feeds."
+
+[[rules.examples]]
+id = "controls-except-lf-etx-refuse"
+label = "Negative: Ctrl+C (U+0003) refused"
+kind = "negative"
+text = "a\u0003b"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "controls-except-lf@1"
+expect_span = [1, 2]
+note = "Refuses terminal control characters such as U+0003 and U+001B."
+
+[[rules]]
+id = "styled-alphanumerics@1"
+title = "Styled letters and digits"
+description = "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>"
+docs_field_action = "Refuses"
+docs_field_summary = "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#styled-alphanumerics"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "styled-tm-pass"
+label = "Positive: trademark and ordinals allowed"
+kind = "positive"
+text = "Acme\u2122 1\u00AA"
+expect_verdict = "pass"
+expect_accepted = "Acme\u2122 1\u00AA"
+note = "Allows trade mark sign U+2122 and ordinal U+00AA."
+
+[[rules.examples]]
+id = "styled-math-bold-refuse"
+label = "Negative: mathematical bold letter"
+kind = "negative"
+text = "\U0001D400bc"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "styled-alphanumerics@1"
+expect_span = [0, 4]
+note = "Refuses styled math bold U+1D400."
+
+[[rules]]
+id = "private-use@1"
+title = "Private-use characters"
+description = "Unicode Private_Use scalars (General_Category=Co)"
+docs_field_action = "Refuses"
+docs_field_summary = "Characters whose look depends on a particular font or app, so readers elsewhere see something else."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#private-use-and-unassigned-scalars"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "pua-none-pass"
+label = "Positive: assigned public characters"
+kind = "positive"
+text = "status ok"
+expect_verdict = "pass"
+expect_accepted = "status ok"
+note = "Admits standard assigned scalars."
+
+[[rules.examples]]
+id = "pua-uE000-refuse"
+label = "Negative: Private Use scalar U+E000"
+kind = "negative"
+text = "x\uE000y"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "private-use@1"
+expect_span = [1, 4]
+note = "Refuses font-dependent Co private-use code points."
+
+[[rules]]
+id = "unassigned@1"
+title = "Unassigned and noncharacter codes"
+description = "Unassigned scalars (General_Category=Cn), including Unicode noncharacters"
+docs_field_action = "Refuses"
+docs_field_summary = "Character codes Unicode has not assigned or has reserved, which have no defined meaning as text."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#private-use-and-unassigned-scalars"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "unassigned-plain-pass"
+label = "Positive: assigned Unicode scalars"
+kind = "positive"
+text = "assigned"
+expect_verdict = "pass"
+expect_accepted = "assigned"
+note = "Admits characters assigned in Unicode 18.0.0."
+
+[[rules.examples]]
+id = "unassigned-nonchar-refuse"
+label = "Negative: reserved noncharacter U+FDD0"
+kind = "negative"
+text = "x\uFDD0y"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "unassigned@1"
+expect_span = [1, 4]
+note = "Refuses noncharacters and unassigned Cn scalars."
+
+[[rules]]
+id = "non-nfc@1"
+title = "Combining accent normalization"
+description = "Text segments that differ from their Unicode Normalization Form C (NFC) spelling"
+docs_field_action = "Repairs"
+docs_field_summary = "Two spellings of one accented letter, such as NFC and NFD cafe, which compare as different text."
+docs_repair = "Normalize to NFC"
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#normalization-and-lines"
+action_labels = { off = "Off", reject = "Refuse", repair = "Normalize" }
+
+[[rules.examples]]
+id = "non-nfc-repaired-pass"
+label = "Positive (repair): decomposed e + accent combined to precomposed é"
+kind = "positive"
+action = "repair"
+text = "cafe\u0301"
+expect_verdict = "pass"
+expect_accepted = "caf\u00E9"
+note = "Combines decomposed base + mark into canonical NFC form."
+
+[[rules.examples]]
+id = "non-nfc-rejected-refuse"
+label = "Negative (when refusing): decomposed accent rejected"
+kind = "negative"
+action = "reject"
+text = "cafe\u0301"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "non-nfc@1"
+expect_span = [3, 6]
+note = "When configured to Refuse, flags non-NFC segment starting at base scalar."
+
+[[rules]]
+id = "cr@1"
+title = "Windows line endings"
+description = "Carriage return (U+000D) alone or paired with line feed as CRLF (repaired to one LF)"
+docs_field_action = "Repairs"
+docs_field_summary = "Windows (\\r\\n) and old Mac (\\r) line endings, which give the same text another byte form. They become \\n."
+docs_repair = "Replace with one LF"
+docs_data = "Fixed scalar set"
+doc_target = "text-policy/docs/policies.md#normalization-and-lines"
+action_labels = { off = "Off", reject = "Refuse", repair = "Normalize to LF" }
+
+[[rules.examples]]
+id = "cr-repair-pass"
+label = "Positive (repair): CRLF converted to single LF"
+kind = "positive"
+action = "repair"
+text = "a\r\nb"
+expect_verdict = "pass"
+expect_accepted = "a\nb"
+note = "Standardizes CRLF and standalone CR to LF."
+
+[[rules.examples]]
+id = "cr-reject-refuse"
+label = "Negative (when refusing): CRLF refused"
+kind = "negative"
+action = "reject"
+text = "a\r\nb"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "cr@1"
+expect_span = [1, 3]
+note = "When set to Refuse, flags the CRLF sequence."
+
+[[rules]]
+id = "line-breaks@1"
+title = "Line breaks"
+description = "Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS)"
+docs_field_action = "Refuses, labels only"
+docs_field_summary = "Line breaks inside a one-line label."
+docs_repair = ""
+docs_data = "Fixed scalar set"
+doc_target = "text-policy/docs/policies.md#normalization-and-lines"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "line-breaks-single-pass"
+label = "Positive: single-line label without line breaks"
+kind = "positive"
+text = "single line"
+expect_verdict = "pass"
+expect_accepted = "single line"
+note = "Admits single-line text."
+
+[[rules.examples]]
+id = "line-breaks-lf-refuse"
+label = "Negative: embedded LF refused"
+kind = "negative"
+text = "a\nb"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "line-breaks@1"
+expect_span = [1, 2]
+note = "Refuses newline in one-line fields."
+
+[[rules]]
+id = "paste-debris@1"
+title = "Hidden paste characters"
+description = "Soft hyphens (U+00AD), word joiners (U+2060), byte-order marks (U+FEFF), and zero-width spaces (U+200B) outside Southeast Asian word-break context"
+docs_field_action = "Repairs"
+docs_field_summary = "Soft hyphens, word joiners, byte-order marks, and zero-width spaces outside Southeast Asian (Thai, Khmr, Laoo, Mymr) letter/mark-to-letter context (skipping U+00AD, U+2060, and U+FEFF on both sides, without skipping U+200B itself). They are deleted."
+docs_repair = "Delete each match"
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
+action_labels = { off = "Off", reject = "Refuse", repair = "Remove" }
+
+[[rules.examples]]
+id = "paste-debris-thai-preserve-pass"
+label = "Positive (boundary): Thai word-break U+200B kept while SHY removed"
+kind = "positive"
+action = "repair"
+text = "\u0E01\u00AD\u200B\u0E02"
+expect_verdict = "pass"
+expect_accepted = "\u0E01\u200B\u0E02"
+note = "Skips unconditionally deleted SHY when checking Thai word-break context."
+
+[[rules.examples]]
+id = "paste-debris-zwsp-repair-pass"
+label = "Positive (repair): Latin ZWSP deleted"
+kind = "positive"
+action = "repair"
+text = "note\u200Bbook"
+expect_verdict = "pass"
+expect_accepted = "notebook"
+note = "Deletes hidden zero-width space inside Latin word."
+
+[[rules.examples]]
+id = "paste-debris-zwsp-reject-refuse"
+label = "Negative (when refusing): soft hyphen refused"
+kind = "negative"
+action = "reject"
+text = "hand\u00ADbook"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "paste-debris@1"
+expect_span = [4, 6]
+note = "Flags soft hyphen when set to Refuse."
+
+[[rules]]
+id = "space-variants@1"
+title = "Look-alike spaces"
+description = "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F)"
+docs_field_action = "Repairs"
+docs_field_summary = "Look-alike spaces such as the no-break space, which give the same visible text another spelling. They become ordinary spaces."
+docs_repair = "Replace each with U+0020 SPACE"
+docs_data = "Fixed scalar set"
+doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
+action_labels = { off = "Off", reject = "Refuse", repair = "Replace with space" }
+
+[[rules.examples]]
+id = "space-variants-repair-pass"
+label = "Positive (repair): no-break space becomes ordinary space"
+kind = "positive"
+action = "repair"
+text = "10\u00A0000"
+expect_verdict = "pass"
+expect_accepted = "10 000"
+note = "Standardizes NBSP to ASCII U+0020."
+
+[[rules.examples]]
+id = "space-variants-reject-refuse"
+label = "Negative (when refusing): no-break space refused"
+kind = "negative"
+action = "reject"
+text = "a\u00A0b"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "space-variants@1"
+expect_span = [1, 3]
+note = "Flags non-ASCII space variant at its byte span."
+
+[[rules]]
+id = "hyphen-variants@1"
+title = "Look-alike hyphens"
+description = "Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN"
+docs_field_action = "Repairs"
+docs_field_summary = "Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers. They become -."
+docs_repair = "Replace each with - (U+002D)"
+docs_data = "Fixed scalar set"
+doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
+action_labels = { off = "Off", reject = "Refuse", repair = "Replace with hyphen" }
+
+[[rules.examples]]
+id = "hyphen-variants-repair-pass"
+label = "Positive (repair): non-breaking hyphen becomes ASCII hyphen"
+kind = "positive"
+action = "repair"
+text = "555\u20110199"
+expect_verdict = "pass"
+expect_accepted = "555-0199"
+note = "Standardizes U+2011 in copied phone numbers."
+
+[[rules.examples]]
+id = "hyphen-variants-reject-refuse"
+label = "Negative (when refusing): Unicode hyphen refused"
+kind = "negative"
+action = "reject"
+text = "re\u2010run"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "hyphen-variants@1"
+expect_span = [2, 5]
+note = "Flags U+2010 when set to Refuse."
+
+[[rules]]
+id = "nonstandard-separators@1"
+title = "Nonstandard separators"
+description = "U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007"
+docs_field_action = "Refuses"
+docs_field_summary = "Line/paragraph separators U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside contiguous runs adjacent to CJK script, listed punctuation, or U+3007 context."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#hidden-channels-in-whitespace"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "nonstandard-cjk-indent-pass"
+label = "Positive (boundary): Japanese U+3000 indent beside Han character"
+kind = "positive"
+text = "\u3000\u3000\u65E5\u672C"
+expect_verdict = "pass"
+expect_accepted = "\u3000\u3000\u65E5\u672C"
+note = "Preserves Japanese paragraph double-indents next to CJK script."
+
+[[rules.examples]]
+id = "nonstandard-latin-ideographic-refuse"
+label = "Negative: U+3000 between Latin words"
+kind = "negative"
+text = "a\u3000b"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "nonstandard-separators@1"
+expect_span = [1, 4]
+note = "Refuses ideographic space lacking adjacent CJK context."
+
+[[rules]]
+id = "line-end-whitespace@1"
+title = "Trailing spaces at line ends"
+description = "Horizontal whitespace runs immediately before a hard line break or at field end"
+docs_field_action = "Repairs, prose only"
+docs_field_summary = "Spaces or tabs at line ends, which the display hides and which can carry hidden data. They are trimmed."
+docs_repair = "Delete each run"
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
+action_labels = { off = "Off", reject = "Refuse", repair = "Trim" }
+
+[[rules.examples]]
+id = "line-end-ws-repair-pass"
+label = "Positive (repair): trailing spaces trimmed before newline and end"
+kind = "positive"
+action = "repair"
+text = "  keep  \nend  "
+expect_verdict = "pass"
+expect_accepted = "  keep\nend"
+note = "Trims trailing whitespace while keeping leading indent."
+
+[[rules.examples]]
+id = "line-end-ws-reject-refuse"
+label = "Negative (when refusing): trailing space before LF refused"
+kind = "negative"
+action = "reject"
+text = "abc  \ndef"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "line-end-whitespace@1"
+expect_span = [3, 5]
+note = "Preserve Markdown double-space breaks by switching this rule to Off or Refuse."
+
+[[rules]]
+id = "outer-whitespace@1"
+title = "Outer leading and trailing spaces"
+description = "Leading and trailing White_Space runs at the edges of a field"
+docs_field_action = "Repairs, labels only"
+docs_field_summary = "Spaces and line breaks around a label, which the display discards and which can carry hidden data. They are trimmed."
+docs_repair = "Trim each edge run"
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
+action_labels = { off = "Off", reject = "Refuse", repair = "Trim edges" }
+
+[[rules.examples]]
+id = "outer-ws-repair-pass"
+label = "Positive (repair): leading and trailing spaces trimmed"
+kind = "positive"
+action = "repair"
+text = "  tag  "
+expect_verdict = "pass"
+expect_accepted = "tag"
+note = "Trims discarded outer whitespace on single-line labels."
+
+[[rules.examples]]
+id = "outer-ws-reject-refuse"
+label = "Negative (when refusing): leading space refused"
+kind = "negative"
+action = "reject"
+text = "  tag"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "outer-whitespace@1"
+expect_span = [0, 2]
+note = "Flags outer whitespace run when set to Refuse."
+
+[[rules]]
+id = "repeated-spaces@1"
+title = "Repeated interior spaces"
+description = "Runs of two or more consecutive horizontal whitespace characters"
+docs_field_action = "Refuses, labels only"
+docs_field_summary = "Runs of horizontal whitespace inside a label, which display as one space and can carry hidden data."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "repeated-spaces-single-pass"
+label = "Positive: single spaces between words"
+kind = "positive"
+text = "a b c"
+expect_verdict = "pass"
+expect_accepted = "a b c"
+note = "Admits single spaces between tokens."
+
+[[rules.examples]]
+id = "repeated-spaces-mixed-refuse"
+label = "Negative: mixed ASCII and ideographic space run"
+kind = "negative"
+text = "a \u3000b"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "repeated-spaces@1"
+expect_span = [1, 5]
+note = "Catches multi-character horizontal whitespace runs across ASCII and non-ASCII spaces."
+
+[[rules]]
+id = "detached-marks@1"
+title = "Detached combining marks"
+description = "Combining marks (Mn, Mc, Me) and UAX #29 extenders without an allowed base or complete emoji/variation sequence"
+docs_field_action = "Refuses"
+docs_field_summary = "Combining or spacing marks and other grapheme extenders not attached to a letter/number/symbol base or complete keycap/emoji/variation structure."
+docs_repair = ""
+docs_data = "Unicode 18.0.0, Emoji 18.0"
+doc_target = "text-policy/docs/policies.md#first-principles-rules"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "detached-marks-attached-pass"
+label = "Positive: combining accent attached to letter e"
+kind = "positive"
+text = "e\u0301"
+expect_verdict = "pass"
+expect_accepted = "e\u0301"
+note = "Mark attached to base letter passes."
+
+[[rules.examples]]
+id = "detached-marks-space-base-refuse"
+label = "Negative: combining accent after ordinary space"
+kind = "negative"
+text = " \u0301"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "detached-marks@1"
+expect_span = [1, 3]
+note = "Marks cannot attach to whitespace."
+
+[[rules]]
+id = "excessive-marks@1"
+title = "Excessive combining marks"
+description = "Seventh and subsequent consecutive combining marks (Mn, Mc, Me) in NFD within a single mark run"
+docs_field_action = "Refuses"
+docs_field_summary = "Runs of seven or more consecutive marks (Mn, Mc, Me) in NFD."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#first-principles-rules"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "excessive-marks-six-pass"
+label = "Positive (boundary): six consecutive marks pass"
+kind = "positive"
+text = "a\u0301\u0301\u0301\u0301\u0301\u0301"
+expect_verdict = "pass"
+expect_accepted = "a\u0301\u0301\u0301\u0301\u0301\u0301"
+note = "Up to 6 NFD marks pass."
+
+[[rules.examples]]
+id = "excessive-marks-seven-refuse"
+label = "Negative (boundary): seventh consecutive mark refused"
+kind = "negative"
+text = "a\u0301\u0301\u0301\u0301\u0301\u0301\u0301"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "excessive-marks@1"
+expect_span = [1, 15]
+note = "Flags the consecutive combining-mark run [1, 15) when seven or more marks appear."
+
+[[rules]]
+id = "blank@1"
+title = "Blank-only text"
+description = "Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match"
+docs_field_action = "Refuses (labels only)"
+docs_field_summary = "Nonempty candidates made solely of White_Space and the 12 blank scalars. Empty strings do not match; use min_limit for required fields."
+docs_repair = ""
+docs_data = "Unicode 18.0.0, fixed list"
+doc_target = "text-policy/docs/policies.md#first-principles-rules"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "blank-empty-pass"
+label = "Positive (boundary): empty string passes without matching"
+kind = "positive"
+text = ""
+expect_verdict = "pass"
+expect_accepted = ""
+note = "Empty text never matches blank-only rejection; set a minimum length limit for required fields."
+
+[[rules.examples]]
+id = "blank-spaces-refuse"
+label = "Negative (boundary): nonempty whitespace-only text refused"
+kind = "negative"
+text = "   "
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "blank@1"
+expect_span = [0, 3]
+note = "Refuses nonempty blank strings across their full span."
+
+[[rules.examples]]
+id = "blank-trimmed-empty-pass"
+label = "Positive (boundary): whitespace trimmed to empty passes"
+kind = "positive"
+extra_repairs = ["outer-whitespace@1"]
+text = "   "
+expect_verdict = "pass"
+expect_accepted = ""
+note = "Repairs run first: trimming edge spaces to empty avoids triggering blank-only rejection unless a minimum length is set."
+
+[[rules.examples]]
+id = "blank-required-min-limit-refuse"
+label = "Negative (boundary): trimmed empty fails required field minimum length"
+kind = "negative"
+extra_repairs = ["outer-whitespace@1"]
+min_bytes = 1
+text = "   "
+expect_verdict = "refuse"
+expect_refusal = "min-limit-not-met"
+expect_span = [0, 3]
+note = "Combine outer whitespace trimming with a minimum length limit to reject whitespace-only input in required fields."
+
+[[rules]]
+id = "mixed-script-words@1"
+title = "Mixed-script words"
+description = "Maximal letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes"
+docs_field_action = "Refuses"
+docs_field_summary = "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a."
+docs_repair = ""
+docs_data = "Unicode 18.0.0"
+doc_target = "text-policy/docs/policies.md#mixed-script-words"
+action_labels = { off = "Off", reject = "Refuse" }
+
+[[rules.examples]]
+id = "mixed-script-kpop-pass"
+label = "Positive (boundary): UTS #39 Highly Restrictive T-shirt / K-pop mixes pass"
+kind = "positive"
+text = "T\u30B7\u30E3\u30C4 iPhone\u7528 K\uD31D"
+expect_verdict = "pass"
+expect_accepted = "T\u30B7\u30E3\u30C4 iPhone\u7528 K\uD31D"
+note = "Admits Latin+Kana/Han and Latin+Hangul brand/loanword combinations."
+
+[[rules.examples]]
+id = "mixed-script-spoof-refuse"
+label = "Negative: Latin word containing Cyrillic small letter a"
+kind = "negative"
+text = "p\u0430ypal"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "mixed-script-words@1"
+expect_span = [0, 7]
+note = "Refuses whole word at its span [0, 7) when Cyrillic and Latin mix in one word."

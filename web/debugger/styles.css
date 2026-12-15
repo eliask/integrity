@@ -801,6 +801,13 @@ body.itd-page {
   overflow-wrap: anywhere;
 }
 
+.itd-character-detail .itd-neighbor-prop {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--itd-fg);
+  margin-top: 0.12rem;
+}
+
 .itd-character-detail .itd-detail-meta-line {
   margin: 0;
   font-size: 0.86rem;
@@ -953,12 +960,14 @@ body.itd-page {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  min-width: 0;
 }
 
 .itd-policy-rules .itd-rule-row {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
+  min-width: 0;
 }
 
 .itd-policy-rules .itd-rule-row + .itd-rule-row {
@@ -972,16 +981,20 @@ body.itd-page {
   justify-content: space-between;
   align-items: center;
   gap: 0.45rem;
+  min-width: 0;
 }
 
 .itd-policy-rules .itd-rule-title {
   margin: 0;
   font-size: 0.96rem;
   font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .itd-policy-rules select.itd-rule-action-select {
   min-height: 1.95rem;
+  max-width: 100%;
   padding: 0.16rem 0.45rem;
   border: 1px solid var(--itd-border);
   border-radius: 0.38rem;
@@ -1003,4 +1016,223 @@ body.itd-page {
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--itd-fg);
+}
+
+.itd-policy-head .itd-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.35rem;
+}
+
+.itd-policy-head .itd-seg-btn {
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 0.28rem 0.62rem;
+  border-radius: 0.38rem;
+  border: 1px solid var(--itd-border);
+  background: var(--itd-surface-subtle);
+  color: var(--itd-fg);
+  cursor: pointer;
+}
+
+.itd-policy-head .itd-seg-btn.is-selected {
+  background: var(--itd-accent-soft);
+  border-color: var(--itd-accent);
+  color: var(--itd-accent);
+}
+
+.itd-policy-head .itd-repertoire-box {
+  margin-top: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--itd-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.itd-policy-head .itd-sub-eyebrow {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--itd-muted);
+}
+
+.itd-policy-head .itd-pack-list[hidden] {
+  display: none !important;
+}
+
+.itd-policy-head .itd-pack-list {
+  margin-top: 0.3rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.itd-policy-head .itd-pack-note {
+  margin: 0;
+  font-size: 0.81rem;
+  color: var(--itd-muted);
+}
+
+.itd-policy-head .itd-pack-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.itd-policy-head .itd-pack-checkbox {
+  margin-top: 0.16rem;
+  accent-color: var(--itd-accent);
+}
+
+.itd-policy-head .itd-pack-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.itd-policy-head .itd-pack-label {
+  font-weight: 600;
+  color: var(--itd-fg);
+}
+
+.itd-policy-head .itd-pack-summary {
+  font-size: 0.79rem;
+  color: var(--itd-muted);
+}
+
+.itd-policy-head .itd-repertoire-error {
+  margin: 0.3rem 0 0;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--itd-refuse-border);
+  background: var(--itd-refuse-bg);
+  color: var(--itd-refuse-fg);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.itd-policy-head .itd-effective-notes {
+  margin-top: 0.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.itd-policy-rules .itd-other-rules[hidden] {
+  display: none !important;
+}
+
+.itd-policy-rules .itd-other-rules {
+  margin-top: 0.75rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed var(--itd-border);
+}
+
+.itd-policy-rules .itd-other-rules-summary {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--itd-muted);
+  cursor: pointer;
+}
+
+.itd-policy-rules .itd-other-rules-body {
+  margin-top: 0.65rem;
+}
+
+.itd-part .itd-doc-disclosure {
+  margin-top: 0.25rem;
+}
+
+.itd-part .itd-doc-summary {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--itd-accent);
+  cursor: pointer;
+}
+
+.itd-part .itd-doc-body {
+  margin-top: 0.35rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 0.38rem;
+  border: 1px solid var(--itd-border);
+  background: var(--itd-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.itd-part .itd-doc-examples {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.itd-part .itd-doc-example-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+  font-size: 0.8rem;
+}
+
+.itd-part .itd-ex-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.itd-part .itd-ex-outcome {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.05rem 0.36rem;
+  border-radius: 999px;
+}
+
+.itd-part .itd-ex-outcome.is-pass {
+  background: var(--itd-pass-bg);
+  color: var(--itd-pass-fg);
+}
+
+.itd-part .itd-ex-outcome.is-refuse {
+  background: var(--itd-refuse-bg);
+  color: var(--itd-refuse-fg);
+}
+
+.itd-part .itd-ex-label {
+  font-weight: 600;
+  color: var(--itd-fg);
+}
+
+.itd-part .itd-ex-sample {
+  font-family: var(--itd-mono);
+  font-size: 0.78rem;
+  color: var(--itd-fg);
+  overflow-wrap: anywhere;
+}
+
+.itd-part .itd-ex-note {
+  margin: 0;
+  font-size: 0.77rem;
+  color: var(--itd-muted);
+}
+
+.itd-part .itd-doc-ref-line {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--itd-muted);
+  overflow-wrap: anywhere;
+}
+
+.itd-part .itd-doc-ref {
+  font-family: var(--itd-mono);
 }

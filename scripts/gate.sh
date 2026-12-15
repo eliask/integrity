@@ -246,6 +246,7 @@ if $full; then
 fi
 
 echo "== Markdown checks =="
+"${run_python[@]}" scripts/check-policy-catalogue.py
 "${run_python[@]}" scripts/check-paste-tables.py
 "${run_python[@]}" scripts/check-md-links.py
 for test_script in scripts/test-*.py; do

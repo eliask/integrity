@@ -1,0 +1,555 @@
+"""Verify the single-source policy catalogue and regenerate docs tables + Rust catalogue data."""
+
+import argparse
+import re
+import sys
+import tomllib
+import unicodedata
+from difflib import unified_diff
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOGUE_TOML = ROOT / "text-policy/catalogue.toml"
+POLICIES_MD = ROOT / "text-policy/docs/policies.md"
+RUST_IDS = ROOT / "text-policy/src/ids.rs"
+RUST_PACKS = ROOT / "text-policy/src/profile/repertoire.rs"
+GENERATED_RS = ROOT / "integrity-debugger-wasm/src/generated_catalogue.rs"
+COMMAND = "uv run --offline --no-project python -I scripts/check-policy-catalogue.py"
+
+TABLE_MARKER = re.compile(
+    r"(<!-- BEGIN TABLE: ([a-z-]+) -->\n).*?(\n<!-- END TABLE: \2 -->)",
+    re.S,
+)
+FENCE = re.compile(r"^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})(.*)")
+HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+BANNED_UI_RE = re.compile(
+    r"\b(?:worker|epoch|snapshot|LRU|preflight)\b|\brun-\d+|@\d+\b|\(absent\)",
+    re.I,
+)
+
+# Order matching the introductory "Field profiles" summary table in policies.md.
+FIELD_TABLE_ORDER = [
+    "cr@1",
+    "paste-debris@1",
+    "space-variants@1",
+    "hyphen-variants@1",
+    "non-nfc@1",
+    "repertoire@1",
+    "mixed-script-words@1",
+    "bidi-controls@1",
+    "invisibles@1",
+    "controls-except-lf@1",
+    "tag-payloads@1",
+    "private-use@1",
+    "unassigned@1",
+    "styled-alphanumerics@1",
+    "nonstandard-separators@1",
+    "detached-marks@1",
+    "excessive-marks@1",
+    "blank@1",
+    "line-end-whitespace@1",
+    "outer-whitespace@1",
+    "line-breaks@1",
+    "repeated-spaces@1",
+]
+
+
+def slug(text):
+    text = re.sub(r"`", "", text)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    out = []
+    for ch in text.strip().lower():
+        cat = unicodedata.category(ch)
+        if ch in "-_" or cat[0] in "LN" or cat == "Mn":
+            out.append(ch)
+        elif ch == " ":
+            out.append("-")
+    return "".join(out)
+
+
+def md_anchors(path: Path) -> set[str]:
+    seen = {}
+    found = set()
+    fence = ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m_fence = FENCE.match(line)
+        if fence:
+            if m_fence and m_fence[1].startswith(fence) and not m_fence[2].strip():
+                fence = ""
+            continue
+        if m_fence:
+            fence = m_fence[1]
+            continue
+        m_head = HEADING.match(line)
+        if not m_head:
+            continue
+        base = slug(m_head.group(2))
+        cnt = seen.get(base, 0)
+        found.add(base if cnt == 0 else f"{base}-{cnt}")
+        seen[base] = cnt + 1
+    return found
+
+
+def parse_rust_fields(ids_src: str) -> list[str]:
+    if "impl FieldId {" not in ids_src:
+        raise ValueError("missing FieldId impl in ids.rs")
+    block = ids_src.split("pub const ALL: &'static [Self] = &[", 2)[2].split("];", 1)[0]
+    consts = re.findall(r"Self::(\w+)", block)
+    matches = dict(
+        re.findall(r'FieldIdInner::(\w+)\s*=>\s*"([^"\n]+)"', ids_src)
+    )
+    const_map = dict(
+        re.findall(r"pub const (\w+): Self = Self\(FieldIdInner::(\w+)\);", ids_src)
+    )
+    return [matches[const_map[c]] for c in consts]
+
+
+def parse_rust_packs(packs_src: str) -> list[str]:
+    block = packs_src.split("pub const ALL: &'static [Self] = &[", 1)[1].split("];", 1)[0]
+    consts = re.findall(r"Self::(\w+)", block)
+    matches = dict(
+        re.findall(r'PackIdInner::(\w+)\s*=>\s*"([^"\n]+)"', packs_src)
+    )
+    const_map = dict(
+        re.findall(r"pub const (\w+): Self = Self\(PackIdInner::(\w+)\);", packs_src)
+    )
+    return [matches[const_map[c]] for c in consts]
+
+
+def parse_rust_rules(ids_src: str) -> dict[str, dict]:
+    block = ids_src.split("pub const ALL: &'static [Self] = &[", 1)[1].split("];", 1)[0]
+    consts = re.findall(r"Self::(\w+)", block)
+    const_map = dict(
+        re.findall(r"pub const (\w+): Self = Self\(RuleIdInner::(\w+)\);", ids_src)
+    )
+    desc_re = re.compile(
+        r'RuleIdInner::(\w+)\s*=>\s*&RuleDescriptor\s*\{\s*'
+        r'id:\s*"([^"\n]+)",\s*'
+        r'matcher_priority:\s*(\d+),\s*'
+        r'repair_priority:\s*(Some\((\d+)\)|None),',
+        re.S,
+    )
+    by_inner = {}
+    for m in desc_re.finditer(ids_src):
+        inner, rule_id, mp, rp_raw, rp_num = m.groups()
+        by_inner[inner] = {
+            "id": rule_id,
+            "matcher_priority": int(mp),
+            "repair_priority": int(rp_num) if rp_num is not None else None,
+            "supports_repair": rp_raw.startswith("Some("),
+        }
+    ordered = {}
+    for c in consts:
+        meta = by_inner[const_map[c]]
+        ordered[meta["id"]] = meta
+    return ordered
+
+
+def check_plain_ui_text(val: str, ctx: str, *, allow_empty: bool = False) -> str:
+    if not isinstance(val, str):
+        raise ValueError(f"{ctx}: expected string")
+    if not allow_empty and not val.strip():
+        raise ValueError(f"{ctx}: must be nonempty")
+    if any(ch in "|\u2028\u2029" or unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in val):
+        raise ValueError(f"{ctx}: contains raw control or pipe character: {val!r}")
+    if m := BANNED_UI_RE.search(val):
+        raise ValueError(f"{ctx}: contains disallowed implementation token {m[0]!r}: {val!r}")
+    return val
+
+
+def check_doc_target(target: str, ctx: str, root: Path) -> None:
+    if not isinstance(target, str) or "#" not in target:
+        raise ValueError(f"{ctx}: doc_target must be 'path#anchor' (got {target!r})")
+    rel_path, _, anchor = target.partition("#")
+    doc_path = (root / rel_path).resolve()
+    if not doc_path.is_file():
+        raise ValueError(f"{ctx}: doc_target file does not exist: {rel_path}")
+    if anchor not in md_anchors(doc_path):
+        raise ValueError(f"{ctx}: doc_target heading anchor #{anchor} missing in {rel_path}")
+
+
+def validate_examples(examples, ctx: str, *, expected_rule_or_rep: str | None = None) -> None:
+    if not isinstance(examples, list) or not examples:
+        raise ValueError(f"{ctx}: examples must be a nonempty list")
+    kinds = {ex.get("kind") for ex in examples}
+    if not {"positive", "negative"}.issubset(kinds):
+        raise ValueError(f"{ctx}: must provide at least one positive and one negative example")
+    seen_ids = set()
+    for ex in examples:
+        ex_id = ex.get("id", "")
+        if not ex_id or ex_id in seen_ids:
+            raise ValueError(f"{ctx}: duplicate or empty example id {ex_id!r}")
+        seen_ids.add(ex_id)
+        check_plain_ui_text(ex.get("label", ""), f"{ctx}.{ex_id}.label")
+        check_plain_ui_text(ex.get("note", ""), f"{ctx}.{ex_id}.note")
+        text_val = ex.get("text")
+        if not isinstance(text_val, str):
+            raise ValueError(f"{ctx}.{ex_id}.text must be a string")
+        verdict = ex.get("expect_verdict")
+        if verdict not in {"pass", "refuse"}:
+            raise ValueError(f"{ctx}.{ex_id}: invalid expect_verdict {verdict!r}")
+        if verdict == "pass" and not isinstance(ex.get("expect_accepted"), str):
+            raise ValueError(f"{ctx}.{ex_id}: pass example requires expect_accepted")
+        if verdict == "refuse":
+            if ex.get("expect_refusal") not in {"rule", "min-limit-not-met", "max-limit-exceeded"}:
+                raise ValueError(f"{ctx}.{ex_id}: refuse example requires valid expect_refusal")
+            span = ex.get("expect_span")
+            if not (isinstance(span, list) and len(span) == 2 and all(isinstance(x, int) and x >= 0 for x in span) and span[0] <= span[1]):
+                raise ValueError(f"{ctx}.{ex_id}: refuse example requires valid [start, end] expect_span")
+            if ex.get("expect_refusal") == "rule":
+                rule_id = ex.get("expect_rule")
+                if not isinstance(rule_id, str) or not rule_id:
+                    raise ValueError(f"{ctx}.{ex_id}: rule refusal requires expect_rule")
+                if expected_rule_or_rep and expected_rule_or_rep == "repertoire@1":
+                    if rule_id != "repertoire@1":
+                        raise ValueError(f"{ctx}.{ex_id}: pack negative example should test repertoire@1")
+
+
+def rust_str(val: str) -> str:
+    out = ['"']
+    for ch in val:
+        cp = ord(ch)
+        if ch == '"':
+            out.append('\\"')
+        elif ch == "\\":
+            out.append("\\\\")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif 0x20 <= cp <= 0x7E:
+            out.append(ch)
+        else:
+            out.append(f"\\u{{{cp:04X}}}")
+    out.append('"')
+    return "".join(out)
+
+
+def rust_opt_str(val) -> str:
+    return f"Some({rust_str(val)})" if val is not None else "None"
+
+
+def render_policies_tables(data: dict) -> tuple[str, str]:
+    repertoire_doc = data["repertoire_doc"]
+    rules_by_id = {r["id"]: r for r in data["rules"]}
+
+    field_rows = [
+        "| Rule | Action | What it stops |",
+        "| --- | --- | --- |",
+    ]
+    for rid in FIELD_TABLE_ORDER:
+        if rid == "repertoire@1":
+            entry = repertoire_doc
+        else:
+            entry = rules_by_id[rid]
+        if not entry.get("docs_field_action"):
+            continue
+        field_rows.append(
+            f"| `{rid}` | {entry['docs_field_action']} | {entry['docs_field_summary']} |"
+        )
+
+    fp_rows = [
+        "| Rule | Matches | Repair | Data |",
+        "| --- | --- | --- | --- |",
+    ]
+    for r in data["rules"]:
+        fp_rows.append(
+            f"| `{r['id']}` | {r['description']} | {r.get('docs_repair', '')} | {r['docs_data']} |"
+        )
+    fp_rows.append(
+        f"| `{repertoire_doc['id']}` | {repertoire_doc['description']} | {repertoire_doc.get('docs_repair', '')} | {repertoire_doc['docs_data']} |"
+    )
+
+    return "\n".join(field_rows), "\n".join(fp_rows)
+
+
+def render_rust_catalogue(data: dict, rust_rules: dict[str, dict]) -> str:
+    lines = [
+        "// GENERATED BY scripts/check-policy-catalogue.py FROM text-policy/catalogue.toml.",
+        "// DO NOT EDIT BY HAND.",
+        "",
+        "#[allow(dead_code)]",
+        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]",
+        "pub struct ExampleDoc {",
+        "    pub id: &'static str,",
+        "    pub label: &'static str,",
+        "    pub kind: &'static str,",
+        "    pub action: Option<&'static str>,",
+        "    pub extra_repairs: &'static [&'static str],",
+        "    pub min_bytes: Option<u64>,",
+        "    pub text: &'static str,",
+        "    pub expect_verdict: &'static str,",
+        "    pub expect_accepted: Option<&'static str>,",
+        "    pub expect_refusal: Option<&'static str>,",
+        "    pub expect_rule: Option<&'static str>,",
+        "    pub expect_span: Option<[usize; 2]>,",
+        "    pub note: &'static str,",
+        "}",
+        "",
+        "#[allow(dead_code)]",
+        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]",
+        "pub struct FieldDoc {",
+        "    pub id: &'static str,",
+        "    pub title: &'static str,",
+        "    pub summary: &'static str,",
+        "    pub description: &'static str,",
+        "    pub doc_target: &'static str,",
+        "    pub examples: &'static [ExampleDoc],",
+        "}",
+        "",
+        "#[allow(dead_code)]",
+        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]",
+        "pub struct PackDoc {",
+        "    pub id: &'static str,",
+        "    pub title: &'static str,",
+        "    pub short_label: &'static str,",
+        "    pub summary: &'static str,",
+        "    pub description: &'static str,",
+        "    pub doc_target: &'static str,",
+        "    pub examples: &'static [ExampleDoc],",
+        "}",
+        "",
+        "#[allow(dead_code)]",
+        "#[derive(Clone, Copy, Debug, Eq, PartialEq)]",
+        "pub struct RuleDoc {",
+        "    pub id: &'static str,",
+        "    pub title: &'static str,",
+        "    pub description: &'static str,",
+        "    pub doc_target: &'static str,",
+        "    pub off_label: &'static str,",
+        "    pub reject_label: &'static str,",
+        "    pub repair_label: Option<&'static str>,",
+        "    pub examples: &'static [ExampleDoc],",
+        "}",
+        "",
+    ]
+
+    def emit_examples(examples: list[dict]) -> list[str]:
+        out = ["&["]
+        for ex in examples:
+            extra_repairs = ", ".join(rust_str(r) for r in ex.get("extra_repairs", []))
+            min_bytes = f"Some({ex['min_bytes']})" if "min_bytes" in ex else "None"
+            span = (
+                f"Some([{ex['expect_span'][0]}, {ex['expect_span'][1]}])"
+                if "expect_span" in ex
+                else "None"
+            )
+            acc_single = f"                expect_accepted: {rust_opt_str(ex.get('expect_accepted'))},"
+            if ex.get("expect_accepted") is not None and len(acc_single) > 100:
+                acc_lines = [
+                    "                expect_accepted: Some(",
+                    f"                    {rust_str(ex['expect_accepted'])},",
+                    "                ),",
+                ]
+            else:
+                acc_lines = [acc_single]
+            out.extend([
+                "            ExampleDoc {",
+                f"                id: {rust_str(ex['id'])},",
+                f"                label: {rust_str(ex['label'])},",
+                f"                kind: {rust_str(ex['kind'])},",
+                f"                action: {rust_opt_str(ex.get('action'))},",
+                f"                extra_repairs: &[{extra_repairs}],",
+                f"                min_bytes: {min_bytes},",
+                f"                text: {rust_str(ex['text'])},",
+                f"                expect_verdict: {rust_str(ex['expect_verdict'])},",
+                *acc_lines,
+                f"                expect_refusal: {rust_opt_str(ex.get('expect_refusal'))},",
+                f"                expect_rule: {rust_opt_str(ex.get('expect_rule'))},",
+                f"                expect_span: {span},",
+                f"                note: {rust_str(ex['note'])},",
+                "            },",
+            ])
+        out.append("        ],")
+        return out
+
+    lines.append("pub static CATALOGUE_FIELD_DOCS: &[FieldDoc] = &[")
+    for f in data["fields"]:
+        ex_lines = emit_examples(f["examples"])
+        lines.extend([
+            "    FieldDoc {",
+            f"        id: {rust_str(f['id'])},",
+            f"        title: {rust_str(f['title'])},",
+            f"        summary: {rust_str(f['summary'])},",
+            f"        description: {rust_str(f['description'])},",
+            f"        doc_target: {rust_str(f['doc_target'])},",
+            f"        examples: {ex_lines[0]}",
+            *ex_lines[1:],
+            "    },",
+        ])
+    lines.extend(["];", ""])
+
+    lines.append("pub static CATALOGUE_PACK_DOCS: &[PackDoc] = &[")
+    for p in data["packs"]:
+        ex_lines = emit_examples(p["examples"])
+        lines.extend([
+            "    PackDoc {",
+            f"        id: {rust_str(p['id'])},",
+            f"        title: {rust_str(p['title'])},",
+            f"        short_label: {rust_str(p['short_label'])},",
+            f"        summary: {rust_str(p['summary'])},",
+            f"        description: {rust_str(p['description'])},",
+            f"        doc_target: {rust_str(p['doc_target'])},",
+            f"        examples: {ex_lines[0]}",
+            *ex_lines[1:],
+            "    },",
+        ])
+    lines.extend(["];", ""])
+
+    lines.append("pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[")
+    for r in data["rules"]:
+        labels = r["action_labels"]
+        repair_label = labels.get("repair") if rust_rules[r["id"]]["supports_repair"] else None
+        ex_lines = emit_examples(r["examples"])
+        lines.extend([
+            "    RuleDoc {",
+            f"        id: {rust_str(r['id'])},",
+            f"        title: {rust_str(r['title'])},",
+            f"        description: {rust_str(r['description'])},",
+            f"        doc_target: {rust_str(r['doc_target'])},",
+            f"        off_label: {rust_str(labels['off'])},",
+            f"        reject_label: {rust_str(labels['reject'])},",
+            f"        repair_label: {rust_opt_str(repair_label)},",
+            f"        examples: {ex_lines[0]}",
+            *ex_lines[1:],
+            "    },",
+        ])
+    lines.extend([
+        "];",
+        "",
+        "pub fn field_doc(id: &str) -> Option<&'static FieldDoc> {",
+        "    CATALOGUE_FIELD_DOCS.iter().find(|item| item.id == id)",
+        "}",
+        "",
+        "pub fn pack_doc(id: &str) -> Option<&'static PackDoc> {",
+        "    CATALOGUE_PACK_DOCS.iter().find(|item| item.id == id)",
+        "}",
+        "",
+        "pub fn rule_doc(id: &str) -> Option<&'static RuleDoc> {",
+        "    CATALOGUE_RULE_DOCS.iter().find(|item| item.id == id)",
+        "}",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def validate_and_render(root: Path = ROOT):
+    toml_path = root / "text-policy/catalogue.toml"
+    ids_src = (root / "text-policy/src/ids.rs").read_text(encoding="utf-8")
+    packs_src = (root / "text-policy/src/profile/repertoire.rs").read_text(encoding="utf-8")
+    policies_src = (root / "text-policy/docs/policies.md").read_text(encoding="utf-8")
+
+    with toml_path.open("rb") as f:
+        data = tomllib.load(f)
+
+    rust_fields = set(parse_rust_fields(ids_src))
+    rust_packs = set(parse_rust_packs(packs_src))
+    rust_rules = parse_rust_rules(ids_src)
+
+    fields_by_id = {f["id"]: f for f in data.get("fields", [])}
+    packs_by_id = {p["id"]: p for p in data.get("packs", [])}
+    rules_by_id = {r["id"]: r for r in data.get("rules", [])}
+
+    if set(fields_by_id) != rust_fields:
+        raise ValueError(f"fields mismatch: toml={sorted(fields_by_id)} vs rust={sorted(rust_fields)}")
+    if set(packs_by_id) != rust_packs:
+        raise ValueError(f"packs mismatch: toml={sorted(packs_by_id)} vs rust={sorted(rust_packs)}")
+    if set(rules_by_id) != set(rust_rules):
+        raise ValueError(f"rules mismatch: toml={sorted(rules_by_id)} vs rust={sorted(rust_rules)}")
+
+    for fid, f in fields_by_id.items():
+        check_plain_ui_text(f.get("title", ""), f"fields.{fid}.title")
+        check_plain_ui_text(f.get("summary", ""), f"fields.{fid}.summary")
+        check_plain_ui_text(f.get("description", ""), f"fields.{fid}.description")
+        check_doc_target(f.get("doc_target", ""), f"fields.{fid}", root)
+        validate_examples(f.get("examples"), f"fields.{fid}")
+
+    for pid, p in packs_by_id.items():
+        check_plain_ui_text(p.get("title", ""), f"packs.{pid}.title")
+        check_plain_ui_text(p.get("short_label", ""), f"packs.{pid}.short_label")
+        check_plain_ui_text(p.get("summary", ""), f"packs.{pid}.summary")
+        check_plain_ui_text(p.get("description", ""), f"packs.{pid}.description")
+        check_doc_target(p.get("doc_target", ""), f"packs.{pid}", root)
+        validate_examples(p.get("examples"), f"packs.{pid}", expected_rule_or_rep="repertoire@1")
+
+    for rid, r in rules_by_id.items():
+        meta = rust_rules[rid]
+        check_plain_ui_text(r.get("title", ""), f"rules.{rid}.title")
+        check_plain_ui_text(r.get("description", ""), f"rules.{rid}.description")
+        check_plain_ui_text(r.get("docs_data", ""), f"rules.{rid}.docs_data")
+        check_doc_target(r.get("doc_target", ""), f"rules.{rid}", root)
+        labels = r.get("action_labels", {})
+        check_plain_ui_text(labels.get("off", ""), f"rules.{rid}.action_labels.off")
+        check_plain_ui_text(labels.get("reject", ""), f"rules.{rid}.action_labels.reject")
+        has_repair_label = "repair" in labels and bool(labels["repair"])
+        if meta["supports_repair"] != has_repair_label:
+            raise ValueError(
+                f"rules.{rid}: repair action label mismatch vs ids.rs supports_repair={meta['supports_repair']}"
+            )
+        if has_repair_label:
+            check_plain_ui_text(labels["repair"], f"rules.{rid}.action_labels.repair")
+        has_docs_repair = bool(r.get("docs_repair", "").strip())
+        if meta["supports_repair"] != has_docs_repair:
+            raise ValueError(
+                f"rules.{rid}: docs_repair mismatch vs ids.rs supports_repair={meta['supports_repair']}"
+            )
+        validate_examples(r.get("examples"), f"rules.{rid}")
+
+    field_table, fp_table = render_policies_tables(data)
+    tables = {"field-rules": field_table, "first-principles-rules": fp_table}
+    found_markers = []
+
+    def replace_table(m):
+        name = m.group(2)
+        found_markers.append(name)
+        if name not in tables:
+            raise ValueError(f"unexpected generated table marker in policies.md: {name}")
+        return m.group(1) + tables[name] + m.group(3)
+
+    new_policies = TABLE_MARKER.sub(replace_table, policies_src)
+    if set(found_markers) != set(tables):
+        raise ValueError(f"policies.md table markers mismatch: found={found_markers}")
+
+    new_rust = render_rust_catalogue(data, rust_rules)
+    return (
+        (root / "text-policy/docs/policies.md", policies_src, new_policies),
+        (root / "integrity-debugger-wasm/src/generated_catalogue.rs",
+         (root / "integrity-debugger-wasm/src/generated_catalogue.rs").read_text(encoding="utf-8")
+         if (root / "integrity-debugger-wasm/src/generated_catalogue.rs").is_file()
+         else "",
+         new_rust),
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog=f"Regenerate with {COMMAND} --write.")
+    parser.add_argument("--write", action="store_true", help="regenerate Markdown tables and Rust module")
+    args = parser.parse_args()
+
+    outputs = validate_and_render(ROOT)
+    diffs = []
+    for path, current, expected in outputs:
+        if current == expected:
+            continue
+        if args.write:
+            path.write_text(expected, encoding="utf-8")
+        else:
+            diffs.extend(
+                unified_diff(
+                    current.splitlines(True),
+                    expected.splitlines(True),
+                    fromfile=str(path.relative_to(ROOT)),
+                    tofile=f"{path.relative_to(ROOT)} (generated)",
+                )
+            )
+
+    if diffs and not args.write:
+        sys.stdout.writelines(diffs)
+        sys.exit(f"Policy catalogue outputs differ. Run `{COMMAND} --write` to regenerate.")
+
+
+if __name__ == "__main__":
+    main()

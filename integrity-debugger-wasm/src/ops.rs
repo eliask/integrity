@@ -1167,7 +1167,9 @@ impl DemoEngine {
             write_report_metadata_json(ev, eval, out)?;
             out.write_str("}")?;
 
-            out.write_str(",\"normalization\":{\"reason\":\"not-requested\",\"status\":\"not-requested\"}")?;
+            out.write_str(
+                ",\"normalization\":{\"reason\":\"not-requested\",\"status\":\"not-requested\"}",
+            )?;
             out.write_str(",\"providers\":[")?;
             write_provider_identity(&self.provider, out)?;
             out.write_str("],\"relations\":[],\"schema\":")?;

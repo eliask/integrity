@@ -903,17 +903,20 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       badFileCheck.fullBody,
       /No rule matched|No marked characters|No characters were removed/i,
     );
-    // Clicking the [C3] pill shows consistent label + trailing detail
+    // Clicking the [C3] pill shows consistent label + layered detail
     await cdp.evaluate("document.querySelectorAll('[data-role=\"marked-list\"] .itd-marked-item-btn')[1].click()");
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('Also invalid; found after the first error')",
+      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('this one was found by the display scan')",
       "Secondary [C3] malformed byte detail opens",
     );
     const c3Detail = await cdp.evaluate(
       "document.querySelector('[data-part=\"character-detail\"]').textContent",
     );
     assert.match(c3Detail, /Invalid UTF-8 byte sequence/);
-    assert.match(c3Detail, /Also invalid; found after the first error/);
+    assert.match(
+      c3Detail,
+      /Also invalid\. The policy stopped checking at the first invalid sequence \(FF at byte 1\); this one was found by the display scan\./,
+    );
     // Capture clean malformed view (with detail closed, matching first look)
     await cdp.evaluate("document.querySelector('[data-role=\"detail-close\"]').click()");
     await cdp.waitFor(

@@ -12,11 +12,13 @@ import {
   describeScalarForDisplay,
   formatActionLabel,
   formatCodePointHex,
+  formatExampleSnippet,
   formatListPlain,
   formatMalformedLabel,
   formatPolicyDifference,
   formatUnicodeVersion,
   presentFieldProfile,
+  presentPack,
   presentRefusalExplanation,
   presentRule,
   REPAIR_RULE_BY_SCALAR,
@@ -55,7 +57,17 @@ export function createInitialState(initial = {}) {
     unicodeVersion: null,
     baseFieldId: initial.baseFieldId ?? "prose@1",
     baseRules: Object.freeze({}),
+    repertoire: Object.freeze({
+      mode: initial.repertoire?.mode === "pack-union" ? "pack-union" : "unrestricted",
+      packs: Object.freeze([...(initial.repertoire?.packs ?? [])]),
+    }),
+    policyDraftError: null,
+    catalogueFields: Object.freeze({}),
+    catalogueFieldOrder: Object.freeze([]),
+    cataloguePacks: Object.freeze({}),
+    cataloguePackOrder: Object.freeze([]),
     catalogueRules: Object.freeze({}),
+    catalogueRuleOrder: Object.freeze([]),
     ruleOverrides: Object.freeze({ ...(initial.ruleOverrides ?? {}) }),
     example: null,
     inputSource: Object.freeze({ kind: "loading" }),
@@ -127,7 +139,12 @@ export function reduce(state, action) {
         unicodeVersion: formatUnicodeVersion(action.editionId),
         baseFieldId: action.baseFieldId ?? state.baseFieldId,
         baseRules: Object.freeze({ ...(action.baseRules ?? {}) }),
+        catalogueFields: Object.freeze({ ...(action.catalogueFields ?? {}) }),
+        catalogueFieldOrder: Object.freeze([...(action.catalogueFieldOrder ?? Object.keys(action.catalogueFields ?? {}))]),
+        cataloguePacks: Object.freeze({ ...(action.cataloguePacks ?? {}) }),
+        cataloguePackOrder: Object.freeze([...(action.cataloguePackOrder ?? Object.keys(action.cataloguePacks ?? {}))]),
         catalogueRules: Object.freeze({ ...(action.catalogueRules ?? {}) }),
+        catalogueRuleOrder: Object.freeze([...(action.catalogueRuleOrder ?? Object.keys(action.catalogueRules ?? {}))]),
       });
 
     case "EVAL_STARTED":
@@ -200,14 +217,63 @@ export function reduce(state, action) {
       } else {
         nextOverrides[action.ruleId] = action.nextAction;
       }
+      if (state.policyDraftError) {
+        return Object.freeze({
+          ...state,
+          evalSeq: action.evalSeq,
+          ruleOverrides: Object.freeze(nextOverrides),
+        });
+      }
       return nextEvalState(state, action.evalSeq, {
         ruleOverrides: Object.freeze(nextOverrides),
         policy: action.policy ?? state.policy,
       });
     }
 
+    case "FIELD_PROFILE_CHANGED": {
+      const patch = {
+        baseFieldId: action.baseFieldId,
+        baseRules: Object.freeze({ ...(action.baseRules ?? {}) }),
+        ruleOverrides: Object.freeze({}),
+      };
+      if (state.policyDraftError) {
+        return Object.freeze({
+          ...state,
+          evalSeq: action.evalSeq,
+          ...patch,
+        });
+      }
+      return nextEvalState(state, action.evalSeq, patch);
+    }
+
+    case "REPERTOIRE_CHANGED":
+      return nextEvalState(state, action.evalSeq, {
+        policyDraftError: null,
+        repertoire: Object.freeze({
+          mode: action.repertoire?.mode === "pack-union" ? "pack-union" : "unrestricted",
+          packs: Object.freeze([...(action.repertoire?.packs ?? [])]),
+        }),
+      });
+
+    case "POLICY_DRAFT_INVALID":
+      return Object.freeze({
+        ...state,
+        phase: "ready",
+        repertoire: Object.freeze({
+          mode: action.repertoire?.mode === "pack-union" ? "pack-union" : "unrestricted",
+          packs: Object.freeze([...(action.repertoire?.packs ?? [])]),
+        }),
+        policyDraftError: action.message ?? "Policy selection is incomplete.",
+        evaluationVm: null,
+        acceptedText: null,
+        alternativeProbe: null,
+        errorMessage: null,
+      });
+
     case "POLICY_RESET":
       return nextEvalState(state, action.evalSeq, {
+        policyDraftError: null,
+        repertoire: Object.freeze({ mode: "unrestricted", packs: Object.freeze([]) }),
         ruleOverrides: Object.freeze({}),
         policy: action.policy ?? state.policy,
       });
@@ -494,7 +560,12 @@ function buildMarkers({ state, repairs, sourceMap }) {
       };
       spanMap.set(k, entry);
     }
-    if (f.matcher && !entry.matchingRuleIds.includes(f.matcher)) {
+    if (
+      f.matcher &&
+      f.matcher !== "repertoire" &&
+      f.matcher !== "repertoire@1" &&
+      !entry.matchingRuleIds.includes(f.matcher)
+    ) {
       entry.matchingRuleIds.push(f.matcher);
     }
   }
@@ -663,6 +734,14 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const ordered = [...spanMap.values()].sort(
     (a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd,
   );
+  const firstBadSeed = ordered.find(
+    (s) => s.kind === "refuse" && s.refusalTargetKind === "invalid-encoding",
+  );
+  const firstBadSeg = firstBadSeed
+    ? sourceMap.displaySegments.find(
+        (seg) => seg.kind === "bad-unit" && seg.nativeStart === firstBadSeed.nativeStart,
+      )
+    : null;
 
   const markers = ordered.map((seed) => {
     const details = buildMarkerDetails({
@@ -672,8 +751,12 @@ function buildMarkers({ state, repairs, sourceMap }) {
       anatomyItems,
     });
     const info = details.primaryInfo;
-    const matchingRuleTitles = seed.matchingRuleIds.map((rid) => presentRule(rid).name);
-    const repairRuleTitle = seed.repairRuleId ? presentRule(seed.repairRuleId).name : null;
+    const matchingRuleTitles = seed.matchingRuleIds.map(
+      (rid) => presentRule(rid, state.catalogueRules).name,
+    );
+    const repairRuleTitle = seed.repairRuleId
+      ? presentRule(seed.repairRuleId, state.catalogueRules).name
+      : null;
 
     let label = seed.customLabel ?? info.plainName;
     let token = seed.customToken ?? info.glyphOrToken;
@@ -682,6 +765,33 @@ function buildMarkers({ state, repairs, sourceMap }) {
       details.constituents.length > 1
         ? details.constituents.map((c) => c.codePointHex).filter(Boolean).join(" ")
         : info.codePointHex;
+
+    const mixedScripts = [];
+    for (const c of details.constituents) {
+      if (c.scriptLabel && c.scriptCode !== "Zyyy" && c.scriptCode !== "Zinh") {
+        if (!mixedScripts.includes(c.scriptLabel)) {
+          mixedScripts.push(c.scriptLabel);
+        }
+      }
+    }
+
+    const showScript =
+      seed.decidingRuleId === "mixed-script-words@1" ||
+      seed.matchingRuleIds.includes("mixed-script-words@1") ||
+      seed.refusalTargetKind === "repertoire";
+    const showCategory = Boolean(
+      seed.decidingRuleId === "private-use@1" ||
+        seed.decidingRuleId === "unassigned@1" ||
+        seed.decidingRuleId === "detached-marks@1" ||
+        seed.decidingRuleId === "excessive-marks@1" ||
+        seed.decidingRuleId === "nonstandard-separators@1" ||
+        seed.decidingRuleId?.startsWith("controls"),
+    );
+
+    if (seed.decidingRuleId === "mixed-script-words@1" && details.constituents.length > 1) {
+      label = "Mixed-script word";
+      token = rawSlice;
+    }
 
     let graphemeSummary = seed.extraSummary ?? null;
 
@@ -715,6 +825,8 @@ function buildMarkers({ state, repairs, sourceMap }) {
           sourceMap.kind === "utf16-units"
             ? `Rejected at UTF-16 unit ${seed.nativeStart}: not valid Unicode.`
             : `Rejected at byte offset ${seed.nativeStart}: not valid ${sourceMap.encoding.toUpperCase()}.`;
+      } else if (seed.refusalTargetKind === "repertoire") {
+        policyEffectSentence = "Excluded by the selected Allowed characters packs.";
       } else if (matchingRuleTitles.length >= 2) {
         policyEffectSentence = `Refused by ${formatListPlain(matchingRuleTitles)}.`;
       } else if (matchingRuleTitles.length === 1) {
@@ -733,8 +845,13 @@ function buildMarkers({ state, repairs, sourceMap }) {
           : "Modified by this field policy.";
       }
     } else if (seed.isLaterBadUnit) {
-      policyEffectSentence =
-        "Also invalid; found after the first error. Inspection stopped at the first invalid sequence earlier in this text.";
+      if (firstBadSeed && firstBadSeg) {
+        const unitName = sourceMap.kind === "utf16-units" ? "UTF-16 unit" : "byte";
+        policyEffectSentence = `Also invalid. The policy stopped checking at the first invalid sequence (${firstBadSeg.token} at ${unitName} ${firstBadSeed.nativeStart}); this one was found by the display scan.`;
+      } else {
+        policyEffectSentence =
+          "Also invalid. The policy stopped checking at the first invalid sequence earlier in this text; this one was found by the display scan.";
+      }
     } else if (graphemeSummary) {
       policyEffectSentence = graphemeSummary;
     } else if (vm?.verdictKind === "refuse") {
@@ -766,6 +883,10 @@ function buildMarkers({ state, repairs, sourceMap }) {
       utf8Hex: info.utf8Hex,
       utf16Hex: info.utf16Hex,
       showUtf16: Boolean(info.showUtf16),
+      showScript,
+      showCategory,
+      mixedScripts: Object.freeze(mixedScripts),
+      rawSlice,
       gloss: info.gloss,
       graphemeSummary,
       matchingRuleIds: Object.freeze(seed.matchingRuleIds),
@@ -809,15 +930,35 @@ function buildMarkedGroups(markers) {
   );
 }
 
-function formatAlternativeSentence(probe) {
+function formatAlternativeSentence(probe, catalogueRules = null) {
   if (!probe) return null;
-  const decidingTitle = presentRule(probe.decidingRuleId).name;
+  if (probe.decidingTargetKind === "repertoire") {
+    if (probe.incomplete) {
+      return "Could not finish checking what happens when Allowed characters is switched to Any writing system.";
+    }
+    if (probe.verdictKind === "refuse") {
+      if (probe.nextRefusalRuleId) {
+        const nextTitle = presentRule(probe.nextRefusalRuleId, catalogueRules).name;
+        return `Switching Allowed characters to Any writing system still results in refusal by ${nextTitle}.`;
+      }
+      return "Switching Allowed characters to Any writing system still results in refusal.";
+    }
+    if (probe.verdictKind === "pass") {
+      if (probe.repairCount === 0) {
+        return "Switching Allowed characters to Any writing system would accept this text unchanged.";
+      }
+      return `Switching Allowed characters to Any writing system would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
+    }
+    return null;
+  }
+
+  const decidingTitle = presentRule(probe.decidingRuleId, catalogueRules).name;
   if (probe.incomplete) {
     return `Could not finish checking what happens when ${decidingTitle} is turned off.`;
   }
   if (probe.verdictKind === "refuse") {
     if (probe.nextRefusalRuleId) {
-      const nextTitle = presentRule(probe.nextRefusalRuleId).name;
+      const nextTitle = presentRule(probe.nextRefusalRuleId, catalogueRules).name;
       return `Turning off ${decidingTitle} alone still results in refusal by ${nextTitle}.`;
     }
     return `Turning off ${decidingTitle} alone still results in refusal.`;
@@ -853,6 +994,23 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       kind: "checking",
       heading: "Checking text…",
       summary: "Evaluating against the active field policy.",
+      orderNote: null,
+      refusalLocation: null,
+      overlapSentence: null,
+      incompleteNotice: null,
+      alternativeSentence: null,
+      beforeSegments: Object.freeze([]),
+      afterText: null,
+      showStoredPreview: false,
+      canCopyAccepted: false,
+    });
+  }
+
+  if (state.policyDraftError) {
+    return Object.freeze({
+      kind: "error",
+      heading: "Policy incomplete",
+      summary: state.policyDraftError,
       orderNote: null,
       refusalLocation: null,
       overlapSentence: null,
@@ -908,7 +1066,14 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
   }
 
   if (vm.verdictKind === "refuse") {
-    const refMarker = markers.find((m) => m.kind === "refuse") ?? null;
+    const refMarker =
+      markers.find(
+        (m) =>
+          m.kind === "refuse" &&
+          (m.decidingRuleId !== null || m.refusalTargetKind !== null),
+      ) ??
+      markers.find((m) => m.kind === "refuse") ??
+      null;
     const refLine = refMarker ? sourceMap.lines[refMarker.lineIndex] ?? null : null;
     const refTargetKind = isInvalidEncoding
       ? "invalid-encoding"
@@ -932,6 +1097,9 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       lineLogicalPreview,
       lineNumber: refLine?.lineNumber ?? 1,
       totalLines: sourceMap.lines.length,
+      catalogueRules: state.catalogueRules,
+      mixedScripts: refMarker?.mixedScripts ?? null,
+      rawSlice: refMarker?.rawSlice ?? null,
     });
 
     const matchTitles = refMarker?.matchingRuleTitles ?? [];
@@ -973,7 +1141,7 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       refusalLocation,
       overlapSentence,
       incompleteNotice,
-      alternativeSentence: formatAlternativeSentence(state.alternativeProbe),
+      alternativeSentence: formatAlternativeSentence(state.alternativeProbe, state.catalogueRules),
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1041,14 +1209,122 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
   });
 }
 
-function buildPolicyPanel({ state, repairs, sourceMap }) {
-  const fieldId = state.policy?.field ?? state.baseFieldId ?? "prose@1";
-  const fieldPres = presentFieldProfile(state.baseFieldId ?? fieldId);
-  const diffSummary = formatPolicyDifference(
-    state.baseFieldId ?? "prose@1",
-    state.ruleOverrides,
+function buildRuleExamplesVm(examples) {
+  return Object.freeze(
+    (examples ?? []).map((ex) =>
+      Object.freeze({
+        id: ex.id,
+        kind: ex.kind ?? "positive",
+        label: ex.label ?? "",
+        snippet: formatExampleSnippet(ex.text ?? ""),
+        verdict: ex.expect_verdict ?? "pass",
+        acceptedSnippet:
+          ex.expect_accepted !== undefined ? formatExampleSnippet(ex.expect_accepted) : null,
+        note: ex.note ?? "",
+      }),
+    ),
   );
-  const canReset = Object.keys(state.ruleOverrides ?? {}).length > 0;
+}
+
+function formatEffectiveConfigNotes(state) {
+  const notes = [];
+  if (typeof state.policy?.canonical_document === "string") {
+    try {
+      const parsed = JSON.parse(state.policy.canonical_document);
+      const limits = parsed?.limits ?? {};
+      const limitParts = [];
+      for (const unit of ["bytes", "scalars", "utf16", "graphemes"]) {
+        const minV = limits[`min_${unit}`];
+        const maxV = limits[`max_${unit}`];
+        const unitLabel = unit === "utf16" ? "UTF-16 units" : unit;
+        if (typeof minV === "number") limitParts.push(`at least ${minV} ${unitLabel}`);
+        if (typeof maxV === "number") limitParts.push(`at most ${maxV} ${unitLabel}`);
+      }
+      if (limitParts.length > 0) {
+        notes.push(`Length limits: ${limitParts.join(", ")}.`);
+      }
+      if (parsed?.ingress?.bom === "strip-encoded-signature") {
+        notes.push("BOM handling: strips an encoded leading byte-order mark before evaluation.");
+      }
+    } catch {
+      // ignore opaque canonical doc
+    }
+  }
+  return Object.freeze(notes);
+}
+
+function buildPolicyPanel({ state, repairs, sourceMap }) {
+  const activeFieldId = state.baseFieldId ?? state.policy?.field ?? "prose@1";
+  const catalogueArg = {
+    fields: state.catalogueFields,
+    packs: state.cataloguePacks,
+    rules: state.catalogueRules,
+  };
+  const fieldPres = presentFieldProfile(activeFieldId, state.catalogueFields);
+
+  const rawFieldOrder =
+    state.catalogueFieldOrder.length > 0
+      ? state.catalogueFieldOrder
+      : ["prose@1", "label@1"];
+  const orderedFieldIds = [
+    ...["prose@1", "label@1"].filter((id) => rawFieldOrder.includes(id)),
+    ...rawFieldOrder.filter((id) => id !== "prose@1" && id !== "label@1"),
+  ];
+  const fields = Object.freeze(
+    orderedFieldIds.map((fid) => {
+      const f = presentFieldProfile(fid, state.catalogueFields);
+      return Object.freeze({
+        id: fid,
+        title: f.name,
+        summary: f.summary,
+        description: f.description,
+        docTarget: f.docTarget,
+        examples: buildRuleExamplesVm(f.examples),
+        selected: fid === activeFieldId,
+      });
+    }),
+  );
+
+  const rawPackOrder =
+    state.cataloguePackOrder.length > 0
+      ? state.cataloguePackOrder
+      : Object.keys(state.cataloguePacks);
+  const preferredPackOrder = [
+    "latin@1",
+    "greek-limited@1",
+    "cyrillic-limited@1",
+    "cjk-limited@1",
+  ];
+  const orderedPackIds = [
+    ...preferredPackOrder.filter((id) => rawPackOrder.includes(id)),
+    ...rawPackOrder.filter((id) => !preferredPackOrder.includes(id)),
+  ];
+  const selectedPacks = Array.isArray(state.repertoire?.packs) ? state.repertoire.packs : [];
+  const packs = Object.freeze(
+    orderedPackIds.map((pid) => {
+      const p = presentPack(pid, state.cataloguePacks);
+      return Object.freeze({
+        id: pid,
+        title: p.title,
+        shortLabel: p.shortLabel,
+        summary: p.summary,
+        description: p.description,
+        docTarget: p.docTarget,
+        examples: buildRuleExamplesVm(p.examples),
+        checked: selectedPacks.includes(pid),
+      });
+    }),
+  );
+
+  const diffSummary = formatPolicyDifference(
+    activeFieldId,
+    state.ruleOverrides,
+    state.repertoire,
+    catalogueArg,
+  );
+  const canReset =
+    Object.keys(state.ruleOverrides ?? {}).length > 0 ||
+    state.repertoire?.mode === "pack-union";
 
   const {
     vm,
@@ -1060,13 +1336,17 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     isCompletePass,
   } = deriveReportCompleteness(state);
 
+  const repertoireRefused =
+    vm?.verdictKind === "refuse" && vm.refusalSummary?.target?.kind === "repertoire";
   const decidingRuleId =
     vm?.verdictKind === "refuse" && vm.refusalSummary?.target?.kind === "rule"
       ? vm.refusalSummary.target.id
       : null;
   const findingRules = new Set();
   for (const f of vm?.frame?.metadata?.report?.findings ?? []) {
-    if (f.matcher) findingRules.add(f.matcher);
+    if (f.matcher && f.matcher !== "repertoire" && f.matcher !== "repertoire@1") {
+      findingRules.add(f.matcher);
+    }
   }
   const repairCounts = new Map();
   for (const r of repairs) {
@@ -1100,8 +1380,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   for (const rrid of observedRelevantRules) addId(rrid);
   for (const oid of Object.keys(state.ruleOverrides ?? {})) addId(oid);
 
-  const affectedRules = orderedRuleIds.map((ruleId) => {
-    const pres = presentRule(ruleId);
+  const buildRuleRowVm = (ruleId, isAffected) => {
+    const pres = presentRule(ruleId, state.catalogueRules);
     const cat = state.catalogueRules[ruleId];
     const currentAction =
       state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
@@ -1110,41 +1390,65 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       : ["reject", "off"];
 
     let effectLine;
-    if (ruleId === decidingRuleId) {
-      effectLine = "Refuses this text.";
-    } else if (findingRules.has(ruleId)) {
-      effectLine = "Also rejects this text.";
-    } else if (repairCounts.has(ruleId)) {
-      const cnt = repairCounts.get(ruleId);
-      effectLine =
-        cnt === 1 ? "Applied 1 repair in this text." : `Applied ${cnt} repairs in this text.`;
-    } else if (observedRelevantRules.has(ruleId)) {
-      effectLine = "Acts on matching characters; on a refused text, repairs aren't reported here.";
-    } else if (currentAction === "off") {
-      effectLine = "Turned off right now.";
+    if (isAffected) {
+      if (ruleId === decidingRuleId) {
+        effectLine = "Refuses this text.";
+      } else if (findingRules.has(ruleId)) {
+        effectLine = "Also rejects this text.";
+      } else if (repairCounts.has(ruleId)) {
+        const cnt = repairCounts.get(ruleId);
+        effectLine =
+          cnt === 1 ? "Applied 1 repair in this text." : `Applied ${cnt} repairs in this text.`;
+      } else if (observedRelevantRules.has(ruleId)) {
+        effectLine = "Acts on matching characters; on a refused text, repairs aren't reported here.";
+      } else if (currentAction === "off") {
+        effectLine = "Turned off right now.";
+      } else {
+        effectLine = "Changed from default.";
+      }
     } else {
-      effectLine = "Changed from default.";
+      effectLine =
+        currentAction === "off"
+          ? "Turned off in this profile."
+          : `Active in this profile (${formatActionLabel(ruleId, currentAction, state.catalogueRules).toLowerCase()}).`;
     }
 
     return Object.freeze({
       id: ruleId,
       title: pres.name,
       description: pres.description,
+      docTarget: pres.docTarget,
+      examples: buildRuleExamplesVm(pres.examples),
       currentAction,
       allowedActions: Object.freeze(
         allowedActions.map((act) =>
-          Object.freeze({ value: act, label: formatActionLabel(ruleId, act) }),
+          Object.freeze({
+            value: act,
+            label: formatActionLabel(ruleId, act, state.catalogueRules),
+          }),
         ),
       ),
       effectLine,
       isDeciding: ruleId === decidingRuleId,
       isModified: Boolean(state.ruleOverrides[ruleId]),
     });
-  });
+  };
+
+  const affectedRules = orderedRuleIds.map((ruleId) => buildRuleRowVm(ruleId, true));
+  const affectedSet = new Set(orderedRuleIds);
+  const allRuleIds =
+    state.catalogueRuleOrder.length > 0
+      ? state.catalogueRuleOrder
+      : Object.keys(state.catalogueRules);
+  const otherRules = allRuleIds
+    .filter((rid) => !affectedSet.has(rid))
+    .map((rid) => buildRuleRowVm(rid, false));
 
   let emptyReason = null;
-  if (affectedRules.length === 0) {
-    if (state.phase === "loading" || state.phase === "checking") {
+  if (affectedRules.length === 0 && !repertoireRefused) {
+    if (state.policyDraftError) {
+      emptyReason = state.policyDraftError;
+    } else if (state.phase === "loading" || state.phase === "checking") {
       emptyReason = "Checking active rules…";
     } else if (state.phase === "error") {
       emptyReason = "Inspection did not complete, so whether rules matched is not known.";
@@ -1180,11 +1484,25 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       : null;
 
   return Object.freeze({
+    fieldId: activeFieldId,
     fieldName: fieldPres.name,
     fieldSummary: fieldPres.summary,
+    fieldDescription: fieldPres.description,
+    fieldDocTarget: fieldPres.docTarget,
+    fields,
+    repertoire: Object.freeze({
+      mode: state.repertoire?.mode === "pack-union" ? "pack-union" : "unrestricted",
+      selectedPacks: Object.freeze([...selectedPacks]),
+      packs,
+      docTarget: packs[0]?.docTarget ?? "text-policy/docs/policies.md#writing-system-packs",
+      errorMessage: state.policyDraftError,
+    }),
+    repertoireRefused,
+    effectiveConfigNotes: formatEffectiveConfigNotes(state),
     diffSummary,
     canReset,
     affectedRules: Object.freeze(affectedRules),
+    otherRules: Object.freeze(otherRules),
     emptyReason,
     incompleteNotice,
   });
@@ -1298,7 +1616,9 @@ export function deriveFirstScreenViewModel(state) {
 
   let emptyMarkedLabel = null;
   if (markedGroups.length === 0) {
-    if (state.phase === "loading" || state.phase === "checking") {
+    if (state.policyDraftError) {
+      emptyMarkedLabel = "Characters not scanned while policy selection is incomplete";
+    } else if (state.phase === "loading" || state.phase === "checking") {
       emptyMarkedLabel = "Checking text…";
     } else if (state.phase === "error") {
       emptyMarkedLabel = "Inspection did not complete; characters were not scanned";

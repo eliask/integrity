@@ -10,6 +10,7 @@ use crate::codec::{
     FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES,
     MAX_SPECIMEN_UTF16_UNITS, MAX_TRACE_EVENTS, write_known_str, write_schema, write_str,
 };
+use crate::generated_catalogue::{ExampleDoc, field_doc, pack_doc, rule_doc};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProviderConfig {
@@ -34,67 +35,6 @@ impl ProviderConfig {
             build_id: sha256_hex(fingerprint.as_bytes()),
             artifact_sha256: None,
         }
-    }
-}
-
-fn field_description(field: FieldId) -> &'static str {
-    match field {
-        FieldId::PROSE_V1 => {
-            "Multilingual prose field profile (`prose@1`) with standard layout/NFC repairs and safety guards."
-        }
-        FieldId::LABEL_V1 => {
-            "Strict identifier/label field profile (`label@1`) forbidding blanks, line breaks, and repeated spaces."
-        }
-    }
-}
-
-fn pack_description(pack: PackId) -> &'static str {
-    match pack {
-        PackId::LATIN_V1 => "Latin writing-system repertoire pack (`latin@1`).",
-        PackId::GREEK_LIMITED_V1 => {
-            "Greek limited writing-system repertoire pack (`greek-limited@1`)."
-        }
-        PackId::CYRILLIC_LIMITED_V1 => {
-            "Cyrillic limited writing-system repertoire pack (`cyrillic-limited@1`)."
-        }
-        PackId::CJK_LIMITED_V1 => "CJK limited writing-system repertoire pack (`cjk-limited@1`).",
-    }
-}
-
-fn rule_description(rule: RuleId) -> &'static str {
-    match rule {
-        RuleId::TAG_PAYLOADS_V1 => "Reject tag payload scalars (U+E0020..=U+E007E).",
-        RuleId::EMOJI_V1 => "Reject emoji sequences and emoji presentation scalars.",
-        RuleId::BIDI_CONTROLS_V1 => "Reject Unicode Bidi_Control scalars.",
-        RuleId::INVISIBLES_V1 => "Reject default-ignorable and invisible formatting scalars.",
-        RuleId::CONTROLS_V1 => "Reject all Cc control characters.",
-        RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => "Reject Cc control characters other than TAB and LF.",
-        RuleId::CONTROLS_EXCEPT_LF_V1 => "Reject Cc control characters other than LF.",
-        RuleId::STYLED_ALPHANUMERICS_V1 => {
-            "Reject font/super/sub/circled/squared compatibility alphanumerics."
-        }
-        RuleId::PRIVATE_USE_V1 => "Reject Private_Use (Co) scalars.",
-        RuleId::UNASSIGNED_V1 => "Reject Unassigned (Cn) scalars and noncharacters.",
-        RuleId::NON_NFC_V1 => "Require or repair text to Unicode NFC.",
-        RuleId::CR_V1 => "Require or repair standalone CR / CRLF line endings to LF.",
-        RuleId::LINE_BREAKS_V1 => "Reject line breaks (LF, CR, NEL, LS, PS).",
-        RuleId::PASTE_DEBRIS_V1 => "Repair or reject paste-debris control/formatting sequences.",
-        RuleId::SPACE_VARIANTS_V1 => "Repair or reject non-ASCII space variants to ASCII space.",
-        RuleId::HYPHEN_VARIANTS_V1 => {
-            "Repair or reject dash/hyphen variants to ASCII hyphen-minus."
-        }
-        RuleId::NONSTANDARD_SEPARATORS_V1 => {
-            "Reject nonstandard Unicode line/paragraph/space separators."
-        }
-        RuleId::LINE_END_WHITESPACE_V1 => {
-            "Repair or reject trailing whitespace before line breaks."
-        }
-        RuleId::OUTER_WHITESPACE_V1 => "Repair or reject leading and trailing whitespace.",
-        RuleId::REPEATED_SPACES_V1 => "Reject consecutive ASCII spaces.",
-        RuleId::DETACHED_MARKS_V1 => "Reject combining marks lacking an allowed base scalar.",
-        RuleId::EXCESSIVE_MARKS_V1 => "Reject excessive combining-mark stacking per cluster.",
-        RuleId::BLANK_V1 => "Reject empty or whitespace-only text.",
-        RuleId::MIXED_SCRIPT_WORDS_V1 => "Reject suspicious mixed-script word boundaries.",
     }
 }
 
@@ -191,16 +131,50 @@ fn write_recipe_rules_from_field(
     out.write_char('}')
 }
 
+fn write_examples_json(examples: &[ExampleDoc], out: &mut FallibleString) -> fmt::Result {
+    out.write_char('[')?;
+    for (idx, ex) in examples.iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"expect_verdict\":")?;
+        write_str(out, ex.expect_verdict)?;
+        out.write_str(",\"id\":")?;
+        write_str(out, ex.id)?;
+        out.write_str(",\"kind\":")?;
+        write_str(out, ex.kind)?;
+        out.write_str(",\"label\":")?;
+        write_str(out, ex.label)?;
+        out.write_str(",\"note\":")?;
+        write_str(out, ex.note)?;
+        out.write_str(",\"text\":")?;
+        write_str(out, ex.text)?;
+        out.write_char('}')?;
+    }
+    out.write_char(']')
+}
+
 pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
     out.write_str("{\"fields\":[")?;
     for (idx, &field) in FieldId::ALL.iter().enumerate() {
         if idx > 0 {
             out.write_char(',')?;
         }
+        let Some(doc) = field_doc(field.as_str()) else {
+            return Err(fmt::Error);
+        };
         out.write_str("{\"description\":")?;
-        write_str(out, field_description(field))?;
+        write_str(out, doc.description)?;
+        out.write_str(",\"doc_target\":")?;
+        write_str(out, doc.doc_target)?;
+        out.write_str(",\"examples\":")?;
+        write_examples_json(doc.examples, out)?;
         out.write_str(",\"id\":")?;
         write_str(out, field.as_str())?;
+        out.write_str(",\"summary\":")?;
+        write_str(out, doc.summary)?;
+        out.write_str(",\"title\":")?;
+        write_str(out, doc.title)?;
         out.write_char('}')?;
     }
 
@@ -209,10 +183,23 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         if idx > 0 {
             out.write_char(',')?;
         }
+        let Some(doc) = pack_doc(pack.as_str()) else {
+            return Err(fmt::Error);
+        };
         out.write_str("{\"description\":")?;
-        write_str(out, pack_description(pack))?;
+        write_str(out, doc.description)?;
+        out.write_str(",\"doc_target\":")?;
+        write_str(out, doc.doc_target)?;
+        out.write_str(",\"examples\":")?;
+        write_examples_json(doc.examples, out)?;
         out.write_str(",\"id\":")?;
         write_str(out, pack.as_str())?;
+        out.write_str(",\"short_label\":")?;
+        write_str(out, doc.short_label)?;
+        out.write_str(",\"summary\":")?;
+        write_str(out, doc.summary)?;
+        out.write_str(",\"title\":")?;
+        write_str(out, doc.title)?;
         out.write_char('}')?;
     }
 
@@ -236,8 +223,23 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
             out.write_char(',')?;
         }
         let desc = rule.descriptor();
-        out.write_str("{\"description\":")?;
-        write_str(out, rule_description(rule))?;
+        let Some(doc) = rule_doc(desc.id()) else {
+            return Err(fmt::Error);
+        };
+        out.write_str("{\"action_labels\":{\"off\":")?;
+        write_str(out, doc.off_label)?;
+        out.write_str(",\"reject\":")?;
+        write_str(out, doc.reject_label)?;
+        if let Some(rep_lbl) = doc.repair_label {
+            out.write_str(",\"repair\":")?;
+            write_str(out, rep_lbl)?;
+        }
+        out.write_str("},\"description\":")?;
+        write_str(out, doc.description)?;
+        out.write_str(",\"doc_target\":")?;
+        write_str(out, doc.doc_target)?;
+        out.write_str(",\"examples\":")?;
+        write_examples_json(doc.examples, out)?;
         out.write_str(",\"id\":")?;
         write_str(out, desc.id())?;
         write!(out, ",\"matcher_priority\":{}", desc.matcher_priority())?;
@@ -245,6 +247,8 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         if let Some(rp) = desc.repair_priority() {
             write!(out, ",\"repair_priority\":{rp}")?;
         }
+        out.write_str(",\"title\":")?;
+        write_str(out, doc.title)?;
         write!(
             out,
             ",\"supports_repair\":{}}}",
