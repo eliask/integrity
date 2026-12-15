@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Flood of zero-width spaces</title>
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 42em; margin: 2em auto; padding: 0 1em; color: #15141a; }
+h1 { font-size: 1.2em; }
+.post { border: 1px solid #ccc; border-radius: 8px; padding: 0.8em 1em; }
+textarea, input { font: inherit; width: 100%; box-sizing: border-box; }
+</style>
+</head>
+<body data-select="#target">
+<h1>Flood of zero-width spaces</h1>
+<p id="target" style="max-height: 12em; overflow: hidden"></p>
+<script>document.getElementById("target").textContent = "ok\u200b".repeat(40000);</script>
+</body>
+</html>

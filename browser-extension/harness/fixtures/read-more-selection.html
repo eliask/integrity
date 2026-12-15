@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Copy handler swaps the selection</title>
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 42em; margin: 2em auto; padding: 0 1em; color: #15141a; }
+h1 { font-size: 1.2em; }
+.post { border: 1px solid #ccc; border-radius: 8px; padding: 0.8em 1em; }
+textarea, input { font: inherit; width: 100%; box-sizing: border-box; }
+</style>
+</head>
+<body data-select="#target">
+<h1>Copy handler swaps the selection</h1>
+<p id="target">The council will vote on the proposal at its next meeting.</p>
+<script>document.addEventListener("copy", () => {
+  const selection = document.getSelection();
+  const range = selection.getRangeAt(0);
+  const holder = document.createElement("div");
+  holder.style.position = "absolute";
+  holder.style.left = "-99999px";
+  holder.append(range.cloneContents(), document.createElement("br"), document.createElement("br"),
+    "Read more at: https://news.example/story/43");
+  document.body.append(holder);
+  selection.selectAllChildren(holder);
+  setTimeout(() => {
+    holder.remove();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }, 0);
+});</script>
+</body>
+</html>

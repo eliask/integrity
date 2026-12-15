@@ -1,0 +1,21 @@
+[
+  {"page": "plain-english.html", "clipboard": "selection", "loud": false, "headline": "Latin text"},
+  {"page": "french.html", "clipboard": "selection", "loud": false, "headline": "Latin text · Look-alike spaces (1) · U+202F", "note": "Firefox copies U+00A0 in page text as U+0020; U+202F survives"},
+  {"page": "latin-cyrillic.html", "clipboard": "selection", "loud": false, "headline": "Latin + Cyrillic (limited)"},
+  {"page": "mixed-script.html", "clipboard": "selection", "loud": true, "headline": "Mixed-script words: p[а]ypal · U+0430 Cyrillic (limited)"},
+  {"page": "rlo-filename.html", "clipboard": "selection", "loud": true, "headline": "Direction controls (1) · U+202E"},
+  {"page": "zero-width.html", "clipboard": "selection", "loud": true, "headline": "Invisible characters (3) · U+200B"},
+  {"page": "read-more.html", "clipboard": "differs", "loud": true, "headline": "Page supplied different text"},
+  {"page": "read-more-selection.html", "clipboard": "differs", "loud": true, "headline": "Page supplied different text"},
+  {"page": "collapsed-clip.html", "clipboard": "selection", "loud": false, "headline": "Latin text"},
+  {"page": "collapsed-hidden.html", "clipboard": "selection", "loud": false, "headline": "Latin text"},
+  {"page": "japanese.html", "clipboard": "selection", "loud": false, "headline": "CJK (limited) text"},
+  {"page": "thai.html", "clipboard": "selection", "loud": false},
+  {"page": "arabic.html", "clipboard": "selection", "loud": false},
+  {"page": "over-long.html", "clipboard": "selection", "loud": true, "headline": "Could not finish checking this text"},
+  {"page": "budget.html", "clipboard": "selection", "loud": true, "headline": "Could not finish checking this text"},
+  {"page": "textarea.html", "clipboard": "selection", "loud": true, "headline": "Invisible characters (2) · U+200B"},
+  {"page": "input.html", "clipboard": "selection", "loud": false, "headline": "Latin text"},
+  {"page": "password.html", "clipboard": "unchanged", "loud": false, "headline": null},
+  {"page": "iframe.html", "clipboard": "selection", "loud": true, "headline": "Mixed-script words: p[а]ypal · U+0430 Cyrillic (limited)"}
+]

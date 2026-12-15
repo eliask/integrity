@@ -233,8 +233,11 @@ if command -v rustup >/dev/null && rustup target list --installed | grep -qx 'wa
     cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
     if command -v node >/dev/null; then
         node --test text-policy-ffi/bindings/js/test.mjs
+        echo "== Browser extension package and engine tests =="
+        "${run_python[@]}" scripts/build-extension.py
+        node --test browser-extension/tests/*.test.mjs
     else
-        echo "Skipped JS/WASM tests because node is not installed."
+        echo "Skipped JS/WASM and browser extension tests because node is not installed."
     fi
 else
     echo "Skipped WASM build and JS/WASM tests because wasm32-unknown-unknown target is not installed."

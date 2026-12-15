@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Copied text check</title>
+<link rel="stylesheet" href="popup.css">
+<script type="module" src="popup.mjs"></script>
+</head>
+<body>
+<main>
+  <section id="copy" aria-live="polite"></section>
+  <section id="check">
+    <h2><label for="paste">Check other text</label></h2>
+    <textarea id="paste" rows="3" spellcheck="false" placeholder="Paste text here, for example from a PDF or another app"></textarea>
+    <div id="paste-result" aria-live="polite"></div>
+  </section>
+  <footer>
+    <label><input type="checkbox" id="notify"> Also show a notification for warnings</label>
+  </footer>
+</main>
+</body>
+</html>

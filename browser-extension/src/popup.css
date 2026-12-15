@@ -1,0 +1,59 @@
+:root {
+  --fg: #15141a;
+  --muted: #5b5b66;
+  --line: #d7d7db;
+  --loud-bg: #ffe8ec;
+  --loud-fg: #8f0030;
+  --quiet-bg: #f0f0f4;
+  --mark: #ffd567;
+  font: 13px/1.4 system-ui, sans-serif;
+  color: var(--fg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #fbfbfe;
+    --muted: #bfbfc9;
+    --line: #52525e;
+    --loud-bg: #5c0021;
+    --loud-fg: #ffdfe7;
+    --quiet-bg: #2b2a33;
+    --mark: #8a6d00;
+  }
+  body { background: #1c1b22; }
+}
+body { margin: 0; width: 400px; }
+main { padding: 12px; }
+h1, h2 { margin: 0; }
+h1 { font-size: 15px; font-weight: 600; padding: 8px 10px; border-radius: 6px; background: var(--quiet-bg); overflow-wrap: anywhere; }
+h1.loud { background: var(--loud-bg); color: var(--loud-fg); }
+h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 12px; }
+p { margin: 6px 0; }
+.muted { color: var(--muted); }
+ul { list-style: none; margin: 6px 0; padding: 0; }
+li { padding: 6px 0; border-top: 1px solid var(--line); }
+li:first-child { border-top: 0; }
+.item-title { font-weight: 600; }
+.item-title.loud { color: var(--loud-fg); }
+.explanation { color: var(--muted); }
+.excerpt {
+  display: block;
+  unicode-bidi: isolate;
+  direction: ltr;
+  font-family: ui-monospace, monospace;
+  background: var(--quiet-bg);
+  border-radius: 4px;
+  padding: 2px 6px;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 6em;
+  overflow: hidden;
+}
+.cp { font-family: ui-monospace, monospace; font-size: 11px; border: 1px solid currentColor; border-radius: 3px; padding: 0 2px; margin: 0 1px; }
+mark, .cp.mark { background: var(--mark); color: inherit; }
+.gap { color: var(--muted); }
+textarea { box-sizing: border-box; width: 100%; margin-top: 4px; font: 12px ui-monospace, monospace; resize: vertical; }
+#check { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+#paste-result:empty { display: none; }
+#paste-result { margin-top: 8px; }
+footer { margin-top: 12px; color: var(--muted); }
