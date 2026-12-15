@@ -10,6 +10,7 @@ import {
   buildChangedLineDiffPreview,
   buildCompactContextLine,
   buildLogicalLineSegments,
+  describeMultiScalarCluster,
   describeScalarForDisplay,
   formatActionLabel,
   formatCodePointHex,
@@ -588,6 +589,14 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const { vm, findingsIncomplete, isInvalidEncoding } = deriveReportCompleteness(state);
   const spanMap = new Map();
   const keyFor = (s, e) => `${s}:${e}`;
+  const foldedRanges = sourceMap.foldedClusters ?? [];
+  const overlapsFold = (s, e) =>
+    foldedRanges.some((fold) => fold.nativeStart < e && fold.nativeEnd > s);
+  const snapSpanToCluster = (start, end) => {
+    if (overlapsFold(start, end)) return { start, end };
+    const cl = clusters.find((c) => c.start <= start && end <= c.end);
+    return cl ? { start: cl.start, end: cl.end } : { start, end };
+  };
 
   // 1. Refusal & findings (highest priority)
   const ref = vm?.verdictKind === "refuse" ? vm.refusalSummary : null;
@@ -609,6 +618,9 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const decidingRuleId = refTargetKind === "rule" ? ref.target.id : null;
 
   if (refSpan) {
+    if (refTargetKind !== "invalid-encoding") {
+      refSpan = snapSpanToCluster(refSpan.start, refSpan.end);
+    }
     const k = keyFor(refSpan.start, refSpan.end);
     spanMap.set(k, {
       id: `m-ref-${refSpan.start}-${refSpan.end}`,
@@ -647,8 +659,9 @@ function buildMarkers({ state, repairs, sourceMap }) {
 
   const findings = vm?.frame?.metadata?.report?.findings ?? [];
   for (const f of findings) {
-    const src = f.attribution?.source ?? null;
-    if (!src) continue;
+    const rawSrc = f.attribution?.source ?? null;
+    if (!rawSrc) continue;
+    const src = snapSpanToCluster(rawSrc.start, rawSrc.end);
     const k = keyFor(src.start, src.end);
     let entry = spanMap.get(k);
     if (!entry) {
@@ -668,12 +681,9 @@ function buildMarkers({ state, repairs, sourceMap }) {
       };
       spanMap.set(k, entry);
     }
-    if (
-      f.matcher &&
-      f.matcher !== "repertoire" &&
-      f.matcher !== "repertoire@1" &&
-      !entry.matchingRuleIds.includes(f.matcher)
-    ) {
+    if (f.matcher === "repertoire" || f.matcher === "repertoire@1") {
+      entry.refusalTargetKind = entry.refusalTargetKind ?? "repertoire";
+    } else if (f.matcher && !entry.matchingRuleIds.includes(f.matcher)) {
       entry.matchingRuleIds.push(f.matcher);
     }
   }
@@ -1037,21 +1047,20 @@ function buildMarkers({ state, repairs, sourceMap }) {
       ]);
     }
 
-    const isMultiEmoji =
-      (seed.decidingRuleId === "emoji@1" || seed.matchingRuleIds.includes("emoji@1")) &&
-      details.constituents.length > 1;
-    if (isMultiEmoji && rawSlice) {
-      token = rawSlice;
-      const allRI = details.constituents.every(
-        (c) => typeof c.codePoint === "number" && c.codePoint >= 0x1f1e6 && c.codePoint <= 0x1f1ff,
-      );
-      const zwjCount = details.constituents.filter((c) => c.codePoint === 0x200d).length;
-      if (allRI) {
-        label = "Flag emoji";
-      } else if (zwjCount > 0) {
-        label = `Emoji sequence (${zwjCount} ${zwjCount === 1 ? "joiner" : "joiners"})`;
-      } else {
-        label = "Emoji sequence";
+    let clusterShortLabel = null;
+    const canDescribeCluster =
+      details.constituents.length > 1 &&
+      !seed.isFoldedCluster &&
+      seed.decidingRuleId !== "mixed-script-words@1" &&
+      seed.repairRuleId !== "non-nfc@1" &&
+      seed.repairRuleId !== "cr@1" &&
+      info.codePoint !== 0x000d;
+    if (canDescribeCluster) {
+      const clusterDesc = describeMultiScalarCluster(details.constituents, rawSlice);
+      if (clusterDesc) {
+        label = clusterDesc.label;
+        token = clusterDesc.token;
+        clusterShortLabel = clusterDesc.shortLabel;
       }
     }
 
@@ -1083,6 +1092,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       codePoint: info.codePoint,
       codePointHex,
       label,
+      clusterShortLabel,
       token,
       utf8Hex: info.utf8Hex,
       utf16Hex: info.utf16Hex,
@@ -1091,6 +1101,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       showCategory,
       mixedScripts: Object.freeze(mixedScripts),
       rawSlice,
+      constituents: details.constituents,
       gloss: info.gloss,
       graphemeSummary,
       matchingRuleIds: Object.freeze(seed.matchingRuleIds),
@@ -1340,6 +1351,7 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       rawSlice: refMarker?.rawSlice ?? null,
       markerLabel: refMarker?.label ?? null,
       markerToken: refMarker?.token ?? null,
+      clusterShortLabel: refMarker?.clusterShortLabel ?? null,
       selectedPackNames,
       cause: vm.refusalSummary?.cause ?? null,
       foldedCluster: refMarker?.foldedCluster ?? null,

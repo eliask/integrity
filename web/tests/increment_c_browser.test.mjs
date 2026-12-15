@@ -966,7 +966,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
 
     await dispatchRealPaste("\uD83D\uDC69\u200D\uD83D\uDC69\u200D\uD83D\uDC67\u200D\uD83D\uDC66 \uD83C\uDDEB\uD83C\uDDEE \u3053\u3093\u306B\u3061\u306F", true);
     await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"marked-list\"]').textContent.includes('Joined sequence (3 joiners)')",
+      "() => document.querySelector('[data-role=\"marked-list\"]').textContent.includes('Family emoji (woman, woman, girl, boy)')",
       "Family emoji collapses 3 ZWJs into 1 marker",
     );
     const emojiCheck = await cdp.evaluate(`({

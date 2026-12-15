@@ -696,6 +696,137 @@ export function describeScalarForDisplay(item, sourceMap) {
   });
 }
 
+export function describeMultiScalarCluster(constituents, rawSlice = "") {
+  if (!Array.isArray(constituents) || constituents.length < 2) return null;
+  const cps = constituents.map((c) => c.codePoint);
+
+  // Regional indicator flag pairs (e.g. 🇫🇮 -> "Flag emoji (FI)")
+  if (
+    constituents.length === 2 &&
+    cps.every((cp) => typeof cp === "number" && cp >= 0x1f1e6 && cp <= 0x1f1ff)
+  ) {
+    const code = cps.map((cp) => String.fromCharCode(cp - 0x1f1e6 + 65)).join("");
+    const label = `Flag emoji (${code})`;
+    return Object.freeze({
+      label,
+      shortLabel: label,
+      token: rawSlice || code,
+    });
+  }
+
+  // Keycap emoji sequence (e.g. 1️⃣)
+  if (cps.includes(0x20e3)) {
+    const base = constituents.find(
+      (c) => c.codePoint !== 0xfe0f && c.codePoint !== 0xfe0e && c.codePoint !== 0x20e3,
+    );
+    const label = base?.glyphOrToken ? `Keycap emoji (${base.glyphOrToken})` : "Keycap emoji";
+    return Object.freeze({
+      label,
+      shortLabel: "Keycap emoji",
+      token: rawSlice || base?.glyphOrToken || "Keycap",
+    });
+  }
+
+  // ZWJ sequences: distinguish family emoji, general emoji ZWJ sequences, and non-emoji joiners
+  const zwjCount = cps.filter((cp) => cp === 0x200d).length;
+  if (zwjCount > 0) {
+    const isModifierCp = (cp) =>
+      cp === 0x200d ||
+      cp === 0x200c ||
+      cp === 0xfe0e ||
+      cp === 0xfe0f ||
+      (typeof cp === "number" && cp >= 0x1f3fb && cp <= 0x1f3ff);
+    const members = constituents.filter((c) => !isModifierCp(c.codePoint));
+    const isFamilyMemberCp = (cp) =>
+      typeof cp === "number" &&
+      ((cp >= 0x1f466 && cp <= 0x1f46a) ||
+        cp === 0x1f474 ||
+        cp === 0x1f475 ||
+        cp === 0x1f476 ||
+        (cp >= 0x1f9d1 && cp <= 0x1f9d4));
+    const hasEmojiMember = members.some(
+      (c) =>
+        typeof c.codePoint === "number" &&
+        (c.codePoint >= 0x1f000 || c.codePoint === 0x2764 || c.codePoint === 0x26a7),
+    );
+    if (members.length >= 2 && members.every((c) => isFamilyMemberCp(c.codePoint))) {
+      const partNames = members
+        .map((c) => (c.unicodeName ?? c.plainName ?? "").toLowerCase())
+        .filter(Boolean);
+      const label =
+        partNames.length > 0 && partNames.length <= 6
+          ? `Family emoji (${partNames.join(", ")})`
+          : "Family emoji";
+      return Object.freeze({
+        label,
+        shortLabel: "Family emoji",
+        token: rawSlice || "Family",
+      });
+    }
+    if (hasEmojiMember || cps.includes(0xfe0f)) {
+      const partNames = members
+        .map((c) => (c.unicodeName ?? c.plainName ?? "").toLowerCase())
+        .filter(Boolean);
+      const label =
+        partNames.length >= 2 && partNames.length <= 4
+          ? `Emoji sequence (${partNames.join(", ")})`
+          : `Emoji sequence (${zwjCount} ${zwjCount === 1 ? "joiner" : "joiners"})`;
+      return Object.freeze({
+        label,
+        shortLabel: "Emoji sequence",
+        token: rawSlice || (zwjCount > 1 ? `ZWJ×${zwjCount}` : "ZWJ"),
+      });
+    }
+    const label =
+      zwjCount === 1 ? "Joined sequence (1 joiner)" : `Joined sequence (${zwjCount} joiners)`;
+    return Object.freeze({
+      label,
+      shortLabel: label,
+      token: zwjCount > 1 ? `ZWJ×${zwjCount}` : "ZWJ",
+    });
+  }
+
+  // Combining mark sequences (e.g. e + U+0323 + U+0301)
+  const marks = constituents.filter((c) => c.isCombiningMark);
+  if (marks.length > 0) {
+    const base = constituents.find((c) => !c.isCombiningMark && !c.isInvisible) ?? constituents[0];
+    const baseLabel =
+      base && !base.isCombiningMark && !base.isInvisible ? base.glyphOrToken : null;
+    const countLabel = `${marks.length} combining ${marks.length === 1 ? "mark" : "marks"}`;
+    const label = baseLabel ? `${baseLabel} with ${countLabel}` : `Combining sequence (${countLabel})`;
+    return Object.freeze({
+      label,
+      shortLabel: label,
+      token: rawSlice || "NFD",
+    });
+  }
+
+  // Variation selector or Fitzpatrick skin-tone emoji clusters
+  if (
+    cps.some(
+      (cp) =>
+        cp === 0xfe0e ||
+        cp === 0xfe0f ||
+        (typeof cp === "number" && cp >= 0x1f3fb && cp <= 0x1f3ff),
+    )
+  ) {
+    const base = constituents.find(
+      (c) =>
+        c.codePoint !== 0xfe0e &&
+        c.codePoint !== 0xfe0f &&
+        !(typeof c.codePoint === "number" && c.codePoint >= 0x1f3fb && c.codePoint <= 0x1f3ff),
+    );
+    const label = base?.plainName ?? "Variation selector sequence";
+    return Object.freeze({
+      label,
+      shortLabel: label,
+      token: rawSlice || base?.glyphOrToken || "VS",
+    });
+  }
+
+  return null;
+}
+
 export function presentRefusalExplanation({
   ruleId,
   refusalClass,
@@ -712,6 +843,7 @@ export function presentRefusalExplanation({
   rawSlice = null,
   markerLabel = null,
   markerToken = null,
+  clusterShortLabel = null,
   selectedPackNames = null,
   cause = null,
   foldedCluster = null,
@@ -798,7 +930,9 @@ export function presentRefusalExplanation({
         ? selectedPackNames.join(", ")
         : "selected packs";
     let charPart;
-    if (rawSlice && markerLabel && rawSlice !== markerLabel) {
+    if (clusterShortLabel && rawSlice) {
+      charPart = `${rawSlice} ${clusterShortLabel}`;
+    } else if (rawSlice && markerLabel && rawSlice !== markerLabel) {
       charPart = `${rawSlice} (${markerLabel})`;
     } else if (markerLabel) {
       charPart = markerLabel;
@@ -1110,14 +1244,54 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
         text: boundRevealRun(raw, i === 0 ? "tail" : "middle", i === 0 ? 36 : 48),
       });
     }
-    segments.push({
-      kind: "token",
-      markerId: m.id,
-      markerKind: m.kind,
-      token: m.token,
-      label: m.label,
-      codePointHex: m.codePointHex,
-    });
+    const explodeCluster =
+      Array.isArray(m.constituents) &&
+      m.constituents.length > 1 &&
+      !m.isFoldedCluster &&
+      m.token !== "CRLF" &&
+      m.decidingRuleId !== "mixed-script-words@1";
+    if (explodeCluster) {
+      for (const c of m.constituents) {
+        if (segments.length >= 64) break;
+        const isRi =
+          typeof c.codePoint === "number" && c.codePoint >= 0x1f1e6 && c.codePoint <= 0x1f1ff;
+        const isModOrHidden =
+          c.isInvisible ||
+          c.isCombiningMark ||
+          isRi ||
+          c.codePoint === 0xfe0e ||
+          c.codePoint === 0xfe0f ||
+          (typeof c.codePoint === "number" && c.codePoint >= 0x1f3fb && c.codePoint <= 0x1f3ff);
+        if (isModOrHidden) {
+          segments.push({
+            kind: "token",
+            markerId: m.id,
+            markerKind: m.kind,
+            token: c.isInvisible
+              ? c.glyphOrToken
+              : c.isCombiningMark || c.codePoint === 0xfe0e || c.codePoint === 0xfe0f
+                ? c.codePointHex
+                : c.glyphOrToken,
+            label: c.plainName,
+            codePointHex: c.codePointHex,
+          });
+        } else {
+          segments.push({
+            kind: "text",
+            text: c.glyphOrToken,
+          });
+        }
+      }
+    } else {
+      segments.push({
+        kind: "token",
+        markerId: m.id,
+        markerKind: m.kind,
+        token: m.token,
+        label: m.label,
+        codePointHex: m.codePointHex,
+      });
+    }
     cursor = Math.max(cursor, Math.min(m.nativeEnd, lineSliceEnd));
   }
   if (cursor < line.nativeEnd && segments.length < 64) {

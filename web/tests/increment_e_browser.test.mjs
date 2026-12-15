@@ -7,6 +7,17 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { createSpecimen } from "../shared/specimen.mjs";
+import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
+import { CURATED_EXAMPLES } from "../debugger/parts/engine-session.mjs";
+import { deriveBudgetPolicyForSpecimen } from "../debugger/budget.mjs";
+import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
+import { PolicyComposerController } from "../debugger/policy.mjs";
+import { buildSourceMap } from "../debugger/source-map.mjs";
+import { createInitialState, deriveFirstScreenViewModel } from "../debugger/state.mjs";
+import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
+import { createWasmWorkerHandler } from "../debugger/worker.mjs";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
@@ -700,10 +711,10 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     assert.equal(xssCheck.injectedB, 0);
     await checkInvariants("Containment XSS + Bidi 1280x800");
 
-    // --- 8. Example #7 (`emoji-in-text`): family single marker (3 joiners), flag, wording fixes ---
+    // --- 8. Example #7 (`emoji-in-text`): family single marker, flag, wording fixes ---
     await selectExample(
       "emoji-in-text",
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged') && document.querySelector('.itd-marked-list').textContent.includes('3 joiners')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged') && document.querySelector('.itd-marked-list').textContent.includes('Family emoji')",
     );
     const famCheck = await cdp.evaluate(`({
       btnCount: document.querySelectorAll('.itd-marked-item-btn').length,
@@ -712,9 +723,9 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     })`);
     assert.equal(famCheck.btnCount, 1);
     assert.equal(famCheck.pinCount, 1);
-    assert.match(famCheck.text, /Joined sequence \(3 joiners\)/);
+    assert.match(famCheck.text, /Family emoji \(woman, woman, girl, boy\)/);
 
-    // Switch Emoji -> Refuse: verify new non-redundant wording + diff colon + GitHub link at 3 viewports!
+    // Switch Emoji -> Refuse: verify 3 per-cluster marks, wording + diff colon + GitHub link at 3 viewports!
     await cdp.evaluate(`(() => {
       const det = document.querySelector('[data-role="other-rules"]');
       det.open = true;
@@ -729,9 +740,13 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     const emojiCheck = await cdp.evaluate(`({
       decText: document.querySelector('[data-part="decision"]').textContent,
       diffText: document.querySelector('[data-role="policy-diff-text"]').textContent,
+      btnTexts: Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent),
+      pinCount: document.querySelectorAll('button.itd-text-marker').length,
       docHref: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.getAttribute('href') ?? '',
       docText: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.textContent ?? '',
     })`);
+    assert.equal(emojiCheck.btnTexts.length, 3);
+    assert.equal(emojiCheck.pinCount, 3);
     assert.match(emojiCheck.decText, /😀 Grinning face is an emoji, and this field's Emoji rule refuses emoji\./);
     assert.doesNotMatch(emojiCheck.decText, /Rejected by Emoji\./);
     assert.equal(emojiCheck.diffText, "Multiline prose, plus Emoji: refuse");
@@ -749,6 +764,89 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     await checkInvariants("Emoji refused + doc link 390x844");
     await capture("increment-e-emoji-refused-390x844");
     await setViewport(1280, 800);
+
+    // --- 8b. Repertoire / pack refusals must also group marks per visible grapheme cluster ---
+    await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");
+    await cdp.waitFor(
+      "() => !document.querySelector('[data-role=\"reset-policy\"]') && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "Policy reset before Latin pack emoji check",
+    );
+    await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('selected packs (Latin)') && document.querySelectorAll('.itd-marked-item-btn').length === 3",
+      "Emoji example under Selected packs (Latin) groups into 3 cluster marks",
+    );
+    const latinEmojiCheck = await cdp.evaluate(`({
+      markedText: document.querySelector('[data-role="marked-list"]').textContent,
+      btnTexts: Array.from(document.querySelectorAll('.itd-marked-item-btn')).map((b) => b.textContent),
+      pinCount: document.querySelectorAll('button.itd-text-marker').length,
+      revealText: document.querySelector('[data-role="active-line-reveal"]').textContent,
+    })`);
+    assert.equal(latinEmojiCheck.btnTexts.length, 3);
+    assert.equal(latinEmojiCheck.pinCount, 3);
+    assert.match(latinEmojiCheck.markedText, /3 marked:/);
+    assert.doesNotMatch(latinEmojiCheck.markedText, /Zero-width joiner|Regional indicator|\bWoman\b/);
+    assert.ok(latinEmojiCheck.btnTexts.some((t) => /Grinning face/.test(t)));
+    assert.ok(latinEmojiCheck.btnTexts.some((t) => /Family emoji \(woman, woman, girl, boy\)/.test(t)));
+    assert.ok(latinEmojiCheck.btnTexts.some((t) => /Flag emoji \(FI\)/.test(t)));
+    assert.match(latinEmojiCheck.revealText, /ZWJ/);
+    // Click Family emoji mark -> opens detail with constituent scalars and pack explanation
+    await cdp.evaluate(`(() => {
+      const btn = Array.from(document.querySelectorAll('.itd-marked-item-btn')).find((b) => b.textContent.includes('Family emoji'));
+      btn.click();
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('Excluded by the selected Allowed characters packs.')",
+      "Family emoji detail under Latin pack opens",
+    );
+    await checkInvariants("Emoji under Latin pack 1280x800");
+    await capture("increment-e-emoji-latin-pack-1280x800");
+    await setViewport(1900, 1850);
+    await checkInvariants("Emoji under Latin pack 1900x1850");
+    await capture("increment-e-emoji-latin-pack-1900x1850");
+    await setViewport(390, 844);
+    await checkInvariants("Emoji under Latin pack 390x844");
+    await capture("increment-e-emoji-latin-pack-390x844");
+    await setViewport(1280, 800);
+
+    // Leading Family emoji under Latin pack -> decision names cluster nicely too
+    await cdp.evaluate(`(() => {
+      const ta = document.querySelector('textarea[data-role="text-input"]');
+      ta.focus();
+      ta.setRangeText('family \\uD83D\\uDC69\\u200D\\uD83D\\uDC69\\u200D\\uD83D\\uDC67\\u200D\\uD83D\\uDC66', 0, ta.value.length, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"Family emoji isn't in the selected packs (Latin).\")",
+      "Family emoji cluster headline under Latin pack",
+    );
+    const famHeadline = await cdp.evaluate(`({
+      decText: document.querySelector('[data-part="decision"]').textContent,
+      btnCount: document.querySelectorAll('.itd-marked-item-btn').length,
+      pinCount: document.querySelectorAll('button.itd-text-marker').length,
+    })`);
+    assert.equal(famHeadline.btnCount, 1);
+    assert.equal(famHeadline.pinCount, 1);
+
+    // Multi-mark combining cluster refused by Latin pack -> 1 mark and 1 diamond
+    await cdp.evaluate(`(() => {
+      const ta = document.querySelector('textarea[data-role="text-input"]');
+      ta.focus();
+      ta.setRangeText('e\\u0323\\u0301', 0, ta.value.length, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes(\"isn't in the selected packs (Latin).\")",
+      "Combining-mark cluster under Latin pack settles",
+    );
+    const combCheck = await cdp.evaluate(`({
+      btnCount: document.querySelectorAll('.itd-marked-item-btn').length,
+      pinCount: document.querySelectorAll('button.itd-text-marker').length,
+      markedText: document.querySelector('[data-role="marked-list"]').textContent,
+    })`);
+    assert.equal(combCheck.btnCount, 1);
+    assert.equal(combCheck.pinCount, 1);
+    assert.match(combCheck.markedText, /1 marked:/);
 
     // Reset policy, then test Japanese + Flag character detail & bytes correspondence
     await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");
@@ -889,5 +987,185 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     server.close();
     fs.rmSync(tmpSite, { recursive: true, force: true });
     fs.rmSync(tmpProfile, { recursive: true, force: true });
+  }
+});
+
+test("Per-cluster marks invariant: across every curated example and Allowed-characters setting, refusal marks match distinct clusters holding findings", async () => {
+  const buildDir = fs.mkdtempSync(path.join(os.tmpdir(), "itd-cluster-matrix-"));
+  try {
+    execFileSync(
+      "uv",
+      ["run", "--offline", "--no-project", "python", "-I", "scripts/build-debugger.py", "--out", buildDir],
+      { cwd: REPO_ROOT, stdio: "pipe" },
+    );
+    const wasmFile = fs
+      .readdirSync(path.join(buildDir, "text-policy/wasm"))
+      .find((f) => f.endsWith(".wasm"));
+    const wasmBytes = fs.readFileSync(path.join(buildDir, "text-policy/wasm", wasmFile));
+    const bridge = await WasmDemoBridge.instantiate(new Uint8Array(wasmBytes));
+    const handler = createWasmWorkerHandler({ bridge });
+    const client = new DebuggerWorkerClient({
+      workerFactory: () => ({
+        onmessage: null,
+        onerror: null,
+        postMessage(msg) {
+          const { response, buffers } = handler.handleWithBuffers(msg);
+          const reply = buffers.length > 0 ? { ...response, outboundBuffers: buffers } : response;
+          queueMicrotask(() => this.onmessage?.({ data: reply }));
+        },
+        terminate() {},
+      }),
+    });
+
+    const capRes = await client.runPrimary({ op: "capabilities" });
+    const capabilities = capRes.response.operation.capabilities;
+    const composer = new PolicyComposerController(capabilities.catalogue);
+    const repertoireSettings = [
+      { label: "unrestricted", rep: { mode: "unrestricted" } },
+      { label: "latin@1", rep: { mode: "pack-union", packs: ["latin@1"] } },
+      { label: "greek-limited@1", rep: { mode: "pack-union", packs: ["greek-limited@1"] } },
+      { label: "cyrillic-limited@1", rep: { mode: "pack-union", packs: ["cyrillic-limited@1"] } },
+      { label: "cjk-limited@1", rep: { mode: "pack-union", packs: ["cjk-limited@1"] } },
+    ];
+
+    for (const ex of CURATED_EXAMPLES) {
+      if (ex.kind === "bytes" || ex.text === null) continue;
+      const spec = createSpecimen({
+        kind: "bytes",
+        data: ex.bytes,
+        origin: "preset",
+        declaredEncoding: "utf-8",
+      });
+      await client.registerSpecimen(spec);
+      const sourceMap = buildSourceMap(spec);
+      const anatRes = await client.runSecondary({
+        op: "inspect-range",
+        key: {
+          run: `anat-${ex.id}`,
+          worker_epoch: client.workerEpoch,
+          specimen: { id: spec.id, revision: spec.revision },
+          interpretation: spec.defaultInterpretation,
+          provider: capabilities.provider,
+          analysis_options: {},
+        },
+        range: {
+          value: `val-${spec.id}-r${spec.revision}-orig`,
+          space: `space-${spec.id}-r${spec.revision}-orig`,
+          start: 0,
+          end: spec.length,
+        },
+        query: `q-${ex.id}`,
+        lenses: ["anatomy", "grapheme", "nfc"],
+        budget: {
+          work: "524288",
+          retained_bytes: "4194304",
+          serialized_bytes: "1048576",
+          events: 0,
+          page_items: 256,
+        },
+      });
+      const anatomyFrame = anatRes.response.operation.frame;
+      const clusters = (anatomyFrame?.relations ?? [])
+        .filter((r) => r.semantics === "grapheme-cluster")
+        .map((r) => r.sources?.[0])
+        .filter(Boolean);
+
+      for (const setting of repertoireSettings) {
+        composer.selectNamedFieldPreset("prose@1", {
+          repertoire: setting.rep,
+          rules: {},
+          limits: {},
+        });
+        const compiled = await composer.compile({ client });
+        const polBudget = deriveBudgetPolicyForSpecimen(spec).recommendedBudget;
+        const evalRes = await client.runPrimary({
+          op: "evaluate",
+          key: {
+            run: `eval-${ex.id}-${setting.label}`,
+            worker_epoch: client.workerEpoch,
+            specimen: { id: spec.id, revision: spec.revision },
+            interpretation: spec.defaultInterpretation,
+            provider: capabilities.provider,
+            analysis_options: {},
+            policy: compiled.policy,
+            core_budget: polBudget,
+            report_options: {
+              counts: true,
+              findings: 64,
+              observations: 256,
+              exclude_plain_whitespace: true,
+              refused_candidate: true,
+              edit_map: true,
+            },
+          },
+        });
+        const evaluationVm = deriveEvaluationViewModel({
+          settled: evalRes,
+          expectedContext: {
+            specimenId: spec.id,
+            specimenRevision: spec.revision,
+            interpretation: spec.defaultInterpretation,
+            policyDigest: compiled.policy.digest,
+            providerBuild: capabilities.provider.adapter.build_id,
+          },
+          policyIsStale: false,
+          workerEpoch: client.workerEpoch,
+        });
+        const base = createInitialState({
+          baseFieldId: "prose@1",
+          catalogue: capabilities.catalogue,
+          catalogueFields: Object.fromEntries(
+            (capabilities.catalogue?.fields ?? []).map((f) => [f.id, f]),
+          ),
+          cataloguePacks: Object.fromEntries(
+            (capabilities.catalogue?.packs ?? []).map((p) => [p.id, p]),
+          ),
+          catalogueRules: Object.fromEntries(
+            (capabilities.catalogue?.rules ?? []).map((r) => [r.id, r]),
+          ),
+        });
+        const state = {
+          ...base,
+          phase: "ready",
+          specimen: spec,
+          sourceMap,
+          policy: compiled.policy,
+          repertoire: setting.rep,
+          evaluationVm,
+          anatomyFrame,
+        };
+        const vm = deriveFirstScreenViewModel(state);
+
+        if (evaluationVm.verdictKind === "refuse") {
+          const findings = evaluationVm.frame?.metadata?.report?.findings ?? [];
+          const hasWordSpan = findings.some(
+            (f) => f.matcher === "mixed-script-words@1" || !clusters.some((c) => c.start <= f.attribution?.source?.start && f.attribution?.source?.end <= c.end),
+          );
+          if (!hasWordSpan) {
+            const refSpan = evaluationVm.refusalSummary?.attribution?.source;
+            const clusterKeys = new Set();
+            if (refSpan) {
+              const cl = clusters.find((c) => c.start <= refSpan.start && refSpan.end <= c.end);
+              clusterKeys.add(cl ? `${cl.start}:${cl.end}` : `${refSpan.start}:${refSpan.end}`);
+            }
+            for (const f of findings) {
+              const s = f.attribution?.source;
+              if (!s) continue;
+              const cl = clusters.find((c) => c.start <= s.start && s.end <= c.end);
+              clusterKeys.add(cl ? `${cl.start}:${cl.end}` : `${s.start}:${s.end}`);
+            }
+            const refuseMarks = vm.markers.filter((m) => m.kind === "refuse");
+            assert.equal(
+              refuseMarks.length,
+              clusterKeys.size,
+              `${ex.id} under ${setting.label}: expected ${clusterKeys.size} cluster refusal marks, got ${refuseMarks.length}`,
+            );
+          }
+        }
+      }
+    }
+    bridge.dispose();
+  } finally {
+    fs.rmSync(buildDir, { recursive: true, force: true });
   }
 });
