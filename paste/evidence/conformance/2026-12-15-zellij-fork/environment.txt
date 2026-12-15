@@ -1,0 +1,18 @@
+eliask/zellij 08276e29a (route zellij:F4), built with cargo build --release --locked -p zellij; suite from integrity 9417f54. The edit-line rows are omitted; that case has its own page.
+2026-12-15T16:51:09+00:00
+PASTE_ZELLIJ_F4 /work/bins/zellij-F4 f8b2a3f0cbe24b4e355bc131d38660e0efab55d0fd6baae0cfb2aa10d8f27989
+PASTE_ZELLIJ_PROBE_PLUGIN /work/plugins/probe-plugin.wasm bba216d96eb223febc855641ece0cbed93a533c53862c84a50b880ee452e21e9
+66c9213698ad98e233b774df9c1f89ee5a43fc1b9117e86fd77961ce1bde42bc  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+1bebb5bc6867a097039920a5165e4d60f625c71b09d132bf74b14ce741a7ecbd  paste/tests/cases/_web.py
+fb957aaa5216688696945a4d1b6054d724cda44248cd714afdc3aa1b52b3889d  paste/tests/cases/coverage.py
+935ba578cbca9e063939b0021f1ee00478216b07765b8864605b7681ec93085c  paste/tests/cases/delivery.py
+1a1a4abed9d1df2c8adc2981a508638e3de7af372469cc0516505423a8bdd0fa  paste/tests/cases/edit_line.py
+8239f81a91527feac7dc149a99d85ed88b1b0bd51d52897436160a34ec87d1f3  paste/tests/cases/multiplexer.py
+e2e3c73370e28eb303cc44abe59528ff2334b1661b211773621b419f10640504  paste/tests/cases/mux_more.py
+460a7f1f45c5164771e245a2044b7988dbab73ac60f7f5ffc77c9e2cd9bbacb0  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py

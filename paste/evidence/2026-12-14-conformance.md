@@ -9,10 +9,12 @@ No multiplexer passes every case.
   - invalid UTF-8, which ends the client;
   - which pane receives a paste;
   - paste-command exit codes.
-- **eliask/zellij**, the integrity fork, passes all of those. It still fails four cases:
+- **eliask/zellij**, the integrity fork, passes all of those. At `aa4bda7dd` it still failed four cases:
   - `framing`, which every route fails;
   - `recipient-focus` and `timing-recovery`, which tmux with the series passes;
   - `split-points`, below.
+
+  At `08276e29a`, measured on December 15, it also passes `timing-recovery`. It recognizes a start marker split after `ESC [`, so `split-points` fails only for a split right after `ESC`.
 - **tmux master** already contains nicm's text-path change, so it passes the signal and editing cases. A four-patch series on top of it fixes prompts, menus, dead panes, recipients, detach, remapped `intr` and `ISTRIP`. It trades one timing case for recovery from a stalled paste. Split pastes and the exit status of `paste-buffer` and `send-keys` remain.
 - **A paste split inside its start marker** fails on every multiplexer that recognizes pastes. When the host's input is split just after the paste start marker's first bytes and the rest arrives 50 ms later, tmux, Zellij, herdr and TUIOS deliver the paste as typed input. In tmux after 3.6, herdr and TUIOS, a kitty-encoded Ctrl+C inside it then reaches the pane as a real `^C`. [Why the first run missed this](#method)
 
@@ -186,55 +188,56 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 
 - **Before #6155** is upstream `bc9c25bec`, the commit before the merge.
 - **After #6155** is upstream `f5cd002b5`.
-- **eliask/zellij** is the integrity fork at [`aa4bda7dd`](https://github.com/eliask/zellij/tree/aa4bda7dd).
+- **eliask/zellij aa4bda7dd** is the integrity fork at [`aa4bda7dd`](https://github.com/eliask/zellij/tree/aa4bda7dd).
+- **eliask/zellij 08276e29a** is the fork at [`08276e29a`](https://github.com/eliask/zellij/tree/08276e29a), after four paste-timing fixes. It was measured on December 15 with the same VM and the suite at that date ([rows and environment](conformance/2026-12-15-zellij-fork/)).
 - **0.45.1** is the current release.
 
 <!-- BEGIN TABLE: zellij -->
 
-| Case | 0.45.1 | Before #6155 | After #6155 | eliask/zellij |
-| --- | --- | --- | --- | --- |
-| `canonical` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `flow` | [Fail][zellij-rows] | [Fail, 2 invalid][zellij-rows] | [Pass, 2 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
-| `transformations` | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
-| `keybindings` | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
-| `framing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
-| `framing-native` | [Fail, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `queue` | [Fail (39/40 pass)][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
-| `output` | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
-| `byte-classes` | [Fail (3/4 pass), 2 invalid][zellij-rows] | [Fail (3/5 pass), 1 invalid][zellij-rows] | [Fail (3/5 pass), 1 invalid][zellij-rows] | [Pass][zellij-rows] |
-| `split-points` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
-| `completion-missing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `completion-dead` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `completion-overflow` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] |
-| `completion-partial` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `completion-sync` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] |
-| `web-framing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `web-early` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `web-mixed-frame` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `web-fragmented` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `web-malformed` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `ui-submit` | [Invalid][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] | [Pass][zellij-rows] |
-| `ui-edit` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `ui-answer` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] |
-| `ui-menu` | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] |
-| `ui-cli-target` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `recipient-focus` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
-| `recipient-sync` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] |
-| `lifecycle-held` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `lifecycle-rerun` | [Invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
-| `mux-bindings` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `ui-popup` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `recipient-concurrent` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `lifecycle-detach` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `ordering` | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] |
-| `complexity` | [Pass, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `signals` | [Fail][zellij-rows] | [Fail, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
-| `termios` | [Fail, 2 invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] |
-| `decoding` | [Fail (19/58 pass), 2 invalid][zellij-rows] | [Fail (20/60 pass)][zellij-rows] | [Fail (20/60 pass)][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
-| `malformed` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
-| `timing-ambiguity` | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
-| `timing-recovery` | [Fail][zellij-rows] | [Fail, 1 invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
-| `timing-slow` | [Pass, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| Case | 0.45.1 | Before #6155 | After #6155 | eliask/zellij aa4bda7dd | eliask/zellij 08276e29a |
+| --- | --- | --- | --- | --- | --- |
+| `canonical` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `flow` | [Fail][zellij-rows] | [Fail, 2 invalid][zellij-rows] | [Pass, 2 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
+| `transformations` | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
+| `keybindings` | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
+| `framing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
+| `framing-native` | [Fail, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `queue` | [Fail (39/40 pass)][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
+| `output` | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `byte-classes` | [Fail (3/4 pass), 2 invalid][zellij-rows] | [Fail (3/5 pass), 1 invalid][zellij-rows] | [Fail (3/5 pass), 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `split-points` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
+| `completion-missing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `completion-dead` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `completion-overflow` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] |
+| `completion-partial` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `completion-sync` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] |
+| `web-framing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `web-early` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `web-mixed-frame` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `web-fragmented` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `web-malformed` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `ui-submit` | [Invalid][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `ui-edit` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `ui-answer` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] |
+| `ui-menu` | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] |
+| `ui-cli-target` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `recipient-focus` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
+| `recipient-sync` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] |
+| `lifecycle-held` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `lifecycle-rerun` | [Invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `mux-bindings` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `ui-popup` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `recipient-concurrent` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `lifecycle-detach` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `ordering` | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] |
+| `complexity` | [Pass, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `signals` | [Fail][zellij-rows] | [Fail, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
+| `termios` | [Fail, 2 invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] |
+| `decoding` | [Fail (19/58 pass), 2 invalid][zellij-rows] | [Fail (20/60 pass)][zellij-rows] | [Fail (20/60 pass)][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
+| `malformed` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `timing-ambiguity` | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `timing-recovery` | [Fail][zellij-rows] | [Fail, 1 invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
+| `timing-slow` | [Pass, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
 
 <!-- END TABLE: zellij -->
 
@@ -267,14 +270,15 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
   - `zellij action paste` exits 0 for a missing pane, a partial delivery, a paste behind a full input queue, and synchronized panes that did not all receive the paste.
   - Above 10 MiB of pending input, the [pty writer](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-server/src/pty_writer.rs#L85-L97) discards the whole queue, including input written before the paste.
 
-**Failing in every build, eliask/zellij included.**
+**Failing in every upstream build.** The fork's status is given for each case.
 
-- **`recipient-focus`.** The client holds a paste until its end marker, then sends it to the pane that has focus at that moment, not the one that had focus when the paste began.
-- **`timing-recovery`.** A paste whose end marker never arrives holds all later input.
+- **`recipient-focus`.** The client holds a paste until its end marker, then sends it to the pane that has focus at that moment, not the one that had focus when the paste began. Both fork builds fail it too.
+- **`timing-recovery`.** A paste whose end marker never arrives holds all later input. eliask/zellij `08276e29a` ends such a paste after 5 s without input. A late rest that brings the end marker is delivered as paste, not as typed input.
 - **`split-points`.** A paste split after its first one or two bytes is not recognized as a paste:
   - Split after `ESC`, the markers and text reach the pane as typed input, so the filter does not apply.
   - Split after `ESC [`, the pane also receives a focus-out and a focus-in report.
-  - In eliask/zellij, such a split paste with invalid UTF-8 leaves the client alive, but it stops passing on typed keys.
+  - In eliask/zellij `aa4bda7dd`, such a split paste with invalid UTF-8 left the client alive, but it stopped passing on typed keys.
+  - eliask/zellij `08276e29a` waits up to 500 ms for a start marker split after `ESC [`, and keeps typed keys flowing after invalid UTF-8. A split right after `ESC` still arrives as typed input, because a typed Escape must not be delayed.
 - **`framing`.** This is the protocol limit described below.
 
 **0.45.1.** It behaves like the commit before #6155 wherever the harness could drive it. The multiplexer cases are invalid on 0.45.1 because the harness's Zellij config binds rename-session mode, which 0.45.1 does not have, so it refuses to start.
@@ -468,5 +472,5 @@ PASTE_ZELLIJ_MINE=/path/to/zellij UV_NO_CACHE=1 uv run --offline --no-project py
 - `--replay FILE` recomputes the verdicts of saved rows with the current judges. It changes only the tmux `byte-classes` native rows in the main files, which `bytes-base` and `bytes-prs` replace.
 
 [route-rows]: conformance/2026-12-14/
-[zellij-rows]: conformance/2026-12-14/
+[zellij-rows]: conformance/
 [tmux-rows]: conformance/2026-12-14/

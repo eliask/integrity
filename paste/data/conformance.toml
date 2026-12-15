@@ -63,6 +63,7 @@ attempts = [
     "conformance/2026-12-14/zellij-B.jsonl.gz",
     "conformance/2026-12-14/zellij-U.jsonl.gz",
     "conformance/2026-12-14/zellij-F.jsonl.gz",
+    "conformance/2026-12-15-zellij-fork/zellij-F4.jsonl.gz",
 ]
 reruns = [
     "conformance/2026-12-14/split-zellij.jsonl.gz",
@@ -72,7 +73,8 @@ columns = [
     { route = "zellij:0.45.1", label = "0.45.1" },
     { route = "zellij:B", label = "Before #6155" },
     { route = "zellij:U", label = "After #6155" },
-    { route = "zellij:F", label = "eliask/zellij" },
+    { route = "zellij:F", label = "eliask/zellij aa4bda7dd" },
+    { route = "zellij:F4", label = "eliask/zellij 08276e29a" },
 ]
 
 [[matrix]]
