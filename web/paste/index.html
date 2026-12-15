@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Integrity — Paste &amp; Terminal Evidence Explorer</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="explorer-shell">
+    <header class="explorer-header">
+      <div class="brand-row">
+        <nav class="nav-links" aria-label="Integrity routes">
+          <a class="nav-link" href="../index.html">Integrity</a>
+          <span class="nav-sep" aria-hidden="true">/</span>
+          <a class="nav-link" href="../text-policy/">text-policy Workbench</a>
+          <span class="nav-sep" aria-hidden="true">/</span>
+          <span class="nav-current">Paste Evidence</span>
+        </nav>
+        <h1 class="brand-title">Paste &amp; Terminal Evidence Explorer</h1>
+        <span id="summary-status-badge" class="status-pill" aria-live="polite">Loading summary…</span>
+        <span id="provenance-meta-line" class="mono-meta"></span>
+      </div>
+
+      <p class="lead-note">
+        Read-only empirical conformance matrices, edit-line display trials, terminal/shell measurements,
+        and source checksums. Unmeasured or inconclusive scenarios are disclosed explicitly and never simulated.
+      </p>
+
+      <div id="global-alert-bar" class="alert-bar" hidden role="alert" aria-live="assertive"></div>
+
+      <div class="section-tabs" role="tablist" aria-label="Paste evidence sections">
+        <button type="button" role="tab" id="tab-conformance" class="tab-btn active" aria-selected="true" aria-controls="panel-conformance">
+          Conformance Matrices
+        </button>
+        <button type="button" role="tab" id="tab-editline" class="tab-btn" aria-selected="false" aria-controls="panel-editline">
+          Edit-Line Display
+        </button>
+        <button type="button" role="tab" id="tab-terminals" class="tab-btn" aria-selected="false" aria-controls="panel-terminals">
+          Terminals &amp; Shells
+        </button>
+        <button type="button" role="tab" id="tab-reports" class="tab-btn" aria-selected="false" aria-controls="panel-reports">
+          Report Tracker &amp; Provenance
+        </button>
+      </div>
+    </header>
+
+    <main class="explorer-main">
+      <section id="panel-conformance" class="tab-panel" role="tabpanel" aria-labelledby="tab-conformance">
+        <div class="toolbar" role="region" aria-label="Matrix filters">
+          <label class="ctrl-group">
+            <span class="ctrl-label">Matrix</span>
+            <select id="sel-matrix" aria-label="Select conformance matrix"></select>
+          </label>
+
+          <label class="ctrl-group ctrl-grow">
+            <span class="ctrl-label">Case / Requirement</span>
+            <input type="search" id="inp-case-search" placeholder="Filter by case ID or requirement…" aria-label="Filter cases by text">
+          </label>
+
+          <label class="ctrl-group">
+            <span class="ctrl-label">Route</span>
+            <select id="sel-route-filter" aria-label="Filter by route"></select>
+          </label>
+
+          <label class="ctrl-group">
+            <span class="ctrl-label">Status</span>
+            <select id="sel-status-filter" aria-label="Filter by cell status">
+              <option value="all">all statuses</option>
+              <option value="pass">pass</option>
+              <option value="fail">fail</option>
+              <option value="mixed">mixed</option>
+              <option value="refused">refused</option>
+              <option value="inconclusive">inconclusive</option>
+              <option value="unmeasured">unmeasured</option>
+              <option value="na">n/a</option>
+              <option value="invalid">invalid</option>
+            </select>
+          </label>
+
+          <button type="button" id="btn-reset-filters" class="btn btn-sm">Reset</button>
+        </div>
+
+        <div id="matrix-totals-bar" class="totals-bar" aria-live="polite"></div>
+
+        <div class="conformance-layout">
+          <div class="matrix-card">
+            <div id="matrix-table-host" class="table-scroll"></div>
+          </div>
+
+          <aside id="cell-disclosure-panel" class="disclosure-panel" aria-label="Selected cell and requirement disclosure">
+            <h2>Cell &amp; Requirement Disclosure</h2>
+            <p class="muted-note">Select any matrix cell or case row to inspect exact trial denominators, rerun provenance, and recorded scope.</p>
+          </aside>
+        </div>
+
+        <section class="probe-card" aria-label="Specimen byte-class relevance lookup">
+          <div class="probe-header">
+            <h2>Specimen Byte-Class Relevance Lookup (Evidence-Only)</h2>
+            <span class="mono-meta">Uses shared specimen parser; never simulates unmeasured routes.</span>
+          </div>
+          <div class="probe-controls">
+            <label class="ctrl-group ctrl-grow">
+              <span class="ctrl-label">Payload</span>
+              <input type="text" id="inp-specimen-probe" placeholder="e.g. 03 1c or 1b 5b 32 30 31 7e or UTF-8 text" aria-label="Specimen payload for evidence lookup">
+            </label>
+            <label class="ctrl-group">
+              <span class="ctrl-label">Input</span>
+              <select id="sel-probe-mode" aria-label="Specimen lookup input mode">
+                <option value="hex">Strict hex bytes</option>
+                <option value="utf8">UTF-8 text</option>
+              </select>
+            </label>
+            <button type="button" id="btn-probe-lookup" class="btn btn-primary btn-sm">Match recorded cases</button>
+          </div>
+          <div id="specimen-probe-output" class="probe-output" aria-live="polite"></div>
+        </section>
+      </section>
+
+      <section id="panel-editline" class="tab-panel" role="tabpanel" aria-labelledby="tab-editline" hidden>
+        <div id="editline-direct-note" class="notice-banner"></div>
+        <div class="toolbar" role="region" aria-label="Edit-line shell filter">
+          <label class="ctrl-group">
+            <span class="ctrl-label">Shell</span>
+            <select id="sel-editline-shell" aria-label="Filter edit-line tables by shell">
+              <option value="all">Bash 5.3.9 &amp; zsh 5.9</option>
+              <option value="bash">Bash 5.3.9 only</option>
+              <option value="zsh">zsh 5.9 only</option>
+            </select>
+          </label>
+        </div>
+        <div id="editline-tables-host" class="stacked-sections"></div>
+      </section>
+
+      <section id="panel-terminals" class="tab-panel" role="tabpanel" aria-labelledby="tab-terminals" hidden>
+        <div id="terminals-provenance-note" class="notice-banner"></div>
+        <div class="stacked-sections">
+          <section class="data-card">
+            <h2>GUI Terminal Defaults &amp; Filtering Settings</h2>
+            <div id="terminals-defaults-host" class="table-scroll"></div>
+          </section>
+          <section class="data-card">
+            <h2>Browser &amp; Terminal Comparisons</h2>
+            <div id="terminals-comparisons-host" class="table-scroll"></div>
+          </section>
+          <section class="data-card">
+            <h2>Terminal &amp; Multiplexer Trial Counts (ran / valid)</h2>
+            <div id="terminals-trials-host" class="table-scroll"></div>
+          </section>
+          <section class="data-card">
+            <h2>Shell Line Editors (Readline &amp; ZLE)</h2>
+            <div id="shells-editors-host" class="table-scroll"></div>
+          </section>
+          <section class="data-card">
+            <h2>Shell Signal Trials (ran / valid)</h2>
+            <div id="shells-signals-host" class="table-scroll"></div>
+          </section>
+          <section class="data-card">
+            <h2>Shell Guard &amp; Timing Trials (ran / valid)</h2>
+            <div id="shells-guards-host" class="table-scroll"></div>
+            <div id="shells-timing-host" class="table-scroll"></div>
+          </section>
+        </div>
+      </section>
+
+      <section id="panel-reports" class="tab-panel" role="tabpanel" aria-labelledby="tab-reports" hidden>
+        <div class="stacked-sections">
+          <section class="data-card">
+            <h2>Upstream Component Report Tracker</h2>
+            <div id="reports-tracker-host" class="table-scroll"></div>
+          </section>
+          <section class="data-card">
+            <h2>Source Provenance &amp; SHA-256 Digests</h2>
+            <div id="provenance-sources-host" class="table-scroll"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./app.mjs"></script>
+</body>
+</html>
