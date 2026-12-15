@@ -356,6 +356,9 @@ export class DebuggerWorkerClient {
       bindings.specimenId ??= operation.specimen.id;
       bindings.specimenRevision ??= operation.specimen.revision;
     } else if (operation.op === "evaluate" || operation.op === "diagnose" || operation.op === "reenter-accepted-as-decoded-text") {
+      if (operation.op === "evaluate" || operation.op === "diagnose") {
+        bindings.runId ??= operation.key.run;
+      }
       bindings.specimenId ??= operation.key.specimen.id;
       bindings.specimenRevision ??= operation.key.specimen.revision;
       bindings.policyOrRunId ??= operation.key.policy.digest;
@@ -401,7 +404,11 @@ export class DebuggerWorkerClient {
       options.bufferId,
       options.contentDigest,
     );
-    return this.runPrimary(
+    const enqueue =
+      options.lane === "secondary"
+        ? (op, opts) => this.runSecondary(op, opts)
+        : (op, opts) => this.runPrimary(op, opts);
+    return enqueue(
       { op: "register-specimen", specimen: specimenRecord },
       {
         ...options,
@@ -423,6 +430,7 @@ export class DebuggerWorkerClient {
     const binaryPayloads = options.binaryPayloads ?? [];
     const transfer = options.transfer ?? [];
     const timeoutMs = options.timeoutMs ?? this.#watchdogTimeoutMs;
+    const ignoreCurrentContext = lane === "secondary" && options.ignoreCurrentContext === true;
 
     return new Promise((resolve) => {
       const task = {
@@ -434,6 +442,7 @@ export class DebuggerWorkerClient {
         transfer,
         bindings,
         timeoutMs,
+        ignoreCurrentContext,
         resolve,
       };
 
@@ -614,7 +623,11 @@ export class DebuggerWorkerClient {
     }
 
     // 4. Verify specimenRevision, policyOrRunId, providerBuild against request & current context.
-    const bindingError = checkResponseBindings(response, active.bindings, this.#currentContext);
+    const bindingError = checkResponseBindings(
+      response,
+      active.bindings,
+      active.ignoreCurrentContext ? null : this.#currentContext,
+    );
     if (bindingError !== null) {
       this.#recordDrop(bindingError, response);
       // This active request itself was invalidated by a newer context; settle as superseded

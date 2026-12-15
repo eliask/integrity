@@ -69,6 +69,9 @@ import {
 } from "./budget.mjs";
 import { TraceController, buildTraceViewModel } from "./trace.mjs";
 import { buildNormalizationLensViewModel } from "./normalization.mjs";
+import { CompareController } from "./compare.mjs";
+import { probeIdempotence } from "./equivalence.mjs";
+import { searchBoundedCounterfactuals } from "./counterfactual.mjs";
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: false });
@@ -562,6 +565,8 @@ function el(tag, props = {}, ...children) {
     if (v === undefined || v === null) continue;
     if (k === "className") {
       node.className = v;
+    } else if (k === "id") {
+      node.id = String(v);
     } else if (k === "textContent") {
       node.textContent = v;
     } else if (k === "hidden") {
@@ -663,6 +668,7 @@ export class WorkbenchApp {
     });
     this.evalController = new EvaluationController(this.client);
     this.traceController = new TraceController(this.client);
+    this.compareController = new CompareController(this.client);
     this.pageController = new PagedPageController();
     this.policyComposer = null;
     this.capabilities = null;
@@ -701,8 +707,21 @@ export class WorkbenchApp {
     this.latestNormVm = null;
     this.latestTraceError = null;
     this.traceEventsCap = 256;
+    this.compareGeneration = 0n;
+    this.latestPolicyCompare = null;
+    this.latestInputCompare = null;
+    this.latestBudgetScrub = null;
+    this.latestIdempotence = null;
+    this.latestCounterfactual = null;
+    this.compareError = null;
+    this.compareStaleReason = null;
+    this.comparePolicyBChoice = "field:label@1";
+    this.compareInputBMode = "preset";
+    this.compareInputBPresetId = "F13";
+    this.compareInputBText = "";
     this.latestOutboundBuffers = new Map();
     this.latestResultBytes = null;
+    this.latestResultBytesComplete = false;
     this.latestResultSurfacePlan = null;
     this.latestResultTextNode = null;
     this.latestForwardProjection = null;
@@ -784,12 +803,14 @@ export class WorkbenchApp {
       dockTabBudget: get("dock-tab-budget"),
       dockTabTrace: get("dock-tab-trace"),
       dockTabNorm: get("dock-tab-norm"),
+      dockTabCompare: get("dock-tab-compare"),
       dockPanelAnatomy: get("dock-panel-anatomy"),
       dockPanelBrowser: get("dock-panel-browser"),
       dockPanelCaps: get("dock-panel-caps"),
       dockPanelBudget: get("dock-panel-budget"),
       dockPanelTrace: get("dock-panel-trace"),
       dockPanelNorm: get("dock-panel-norm"),
+      dockPanelCompare: get("dock-panel-compare"),
       policyDialog: get("policy-dialog"),
       policyDialogBody: get("policy-dialog-body"),
       convertDialog: get("convert-dialog"),
@@ -865,6 +886,7 @@ export class WorkbenchApp {
         this.interpretation = nextInterp;
         this.clearAlert();
         this.#markDiagnosticTraceStale("Interpretation changed; re-run evaluation and authoritative trace.");
+        this.#markComparativeResultsStale("Interpretation changed; re-run comparison or probe.");
         this.renderSourcePane();
         if (this.autoEvalEnabled && this.specimen.autoEvaluationEligible) {
           this.runEvaluation("auto");
@@ -872,6 +894,7 @@ export class WorkbenchApp {
           this.renderResultPane();
           this.renderTracePanel();
           this.renderNormalizationPanel();
+          this.renderComparePanel();
         }
       } catch (err) {
         this.showAlert(`Interpretation switch rejected: ${err.message}. Use Convert… to change storage representation.`);
@@ -1071,6 +1094,7 @@ export class WorkbenchApp {
     this.dom.dockTabBudget.addEventListener("click", () => this.#switchDockTab("budget"));
     this.dom.dockTabTrace.addEventListener("click", () => this.#switchDockTab("trace"));
     this.dom.dockTabNorm.addEventListener("click", () => this.#switchDockTab("norm"));
+    this.dom.dockTabCompare.addEventListener("click", () => this.#switchDockTab("compare"));
 
     this.dom.btnDockToggle.addEventListener("click", () => {
       const collapsed = this.dom.inspectorDock.classList.toggle("is-collapsed");
@@ -1141,13 +1165,20 @@ export class WorkbenchApp {
       await this.compileCurrentPolicy();
     }
     this.renderCapabilitiesPanel();
+    this.renderComparePanel();
   }
 
   async compileCurrentPolicy() {
     if (!this.policyComposer) return null;
+    const prevDigest = this.policyComposer.lastCompiledPolicy?.digest ?? null;
     const res = await this.policyComposer.compile({ client: this.client });
+    const nextDigest = this.policyComposer.lastCompiledPolicy?.digest ?? null;
+    if (res?.compiled && prevDigest !== null && nextDigest !== prevDigest) {
+      this.#markComparativeResultsStale("Active policy changed; re-run comparison or probe.");
+    }
     this.#updateWorkerBadge();
     this.#updatePolicySummaryLabel();
+    this.renderComparePanel();
     return res;
   }
 
@@ -1181,6 +1212,7 @@ export class WorkbenchApp {
     this.latestForwardProjection = null;
     this.latestBrowserObservation = null;
     this.#clearDiagnosticTrace();
+    this.#clearComparativeResults();
 
     if (!preserveId) {
       const presetOpt = this.presets.find((p) => `spec-${p.id}` === specimen.id);
@@ -1225,6 +1257,7 @@ export class WorkbenchApp {
     this.renderBudgetPanel();
     this.renderTracePanel();
     this.renderNormalizationPanel();
+    this.renderComparePanel();
 
     if (autoTrigger && this.autoEvalEnabled) {
       if (specimen.autoEvaluationEligible) {
@@ -1715,18 +1748,22 @@ export class WorkbenchApp {
     if (
       this.client.workerEpoch !== epochAtStart ||
       outcome.viewModel?.hostStatus?.kind === "host-cancelled" ||
-      outcome.viewModel?.hostStatus?.kind === "host-timeout"
+      outcome.viewModel?.hostStatus?.kind === "host-timeout" ||
+      outcome.viewModel?.hostStatus?.kind === "worker-failed"
     ) {
       this.latestEvaluationVm = this.evalController.getCurrentViewModel();
       const abortMsg =
         outcome.viewModel?.hostStatus?.kind === "host-timeout"
           ? "Evaluation aborted by worker watchdog timeout; retained snapshot preserved."
-          : "Evaluation cancelled by host Stop; retained snapshot preserved.";
+          : outcome.viewModel?.hostStatus?.kind === "worker-failed"
+            ? `Evaluation aborted by worker failure (${outcome.viewModel.hostStatus.reason ?? "unknown"}); retained snapshot preserved.`
+            : "Evaluation cancelled by host Stop; retained snapshot preserved.";
       this.#markDiagnosticTraceStale(abortMsg);
       await this.renderResultPane(abortMsg);
       this.renderTracePanel();
       this.renderNormalizationPanel();
       this.renderBudgetPanel();
+      this.renderComparePanel();
       return;
     }
     if (!outcome.executed) {
@@ -1736,6 +1773,7 @@ export class WorkbenchApp {
         this.latestEvaluationVm = outcome.viewModel;
         this.renderResultPane();
       }
+      this.renderComparePanel();
       return;
     }
 
@@ -1745,10 +1783,12 @@ export class WorkbenchApp {
     }
     this.latestEvaluationVm = outcome.viewModel;
     this.#markDiagnosticTraceStale("Primary evaluation re-run; diagnostic trace belongs to an earlier run.");
+    this.#markComparativeResultsStale("Primary evaluation re-run; comparative results may refer to an earlier run.");
     await this.renderResultPane();
     this.renderBudgetPanel();
     this.renderTracePanel();
     this.renderNormalizationPanel();
+    this.renderComparePanel();
   }
 
   handleStop() {
@@ -1756,10 +1796,12 @@ export class WorkbenchApp {
     this.#updateWorkerBadge();
     this.latestEvaluationVm = res.preservedSnapshot;
     this.#markDiagnosticTraceStale("Worker stopped and epoch advanced; retained trace is historical.");
+    this.#clearComparativeResults();
     this.showAlert(res.note);
     this.renderResultPane();
     this.renderTracePanel();
     this.renderNormalizationPanel();
+    this.renderComparePanel();
   }
 
   async reenterAcceptedAsDecodedText() {
@@ -1848,6 +1890,7 @@ export class WorkbenchApp {
     this.dom.resultCandidateBanner.hidden = true;
     this.dom.resultPagedInfo.hidden = true;
     this.latestResultBytes = null;
+    this.latestResultBytesComplete = false;
     this.latestResultTextNode = null;
 
     if (vm.verdictKind === "refuse" && vm.refusalSummary) {
@@ -1928,6 +1971,8 @@ export class WorkbenchApp {
       }
       if (bytes) {
         this.latestResultBytes = bytes;
+        const totalLen = targetVal.available_ranges?.[0]?.end ?? bytes.byteLength;
+        this.latestResultBytesComplete = bytes.byteLength === totalLen;
         const tempSpec = createSpecimen({
           id: "tmp-out-preview",
           kind: "bytes",
@@ -2811,6 +2856,7 @@ export class WorkbenchApp {
     const interpKindAtStart = this.interpretation.kind;
     const interpEncAtStart = this.interpretation.encoding ?? null;
     const policyDigestAtStart = this.policyComposer.lastCompiledPolicy?.digest ?? null;
+    const primaryRunIdAtStart = vm.bindings.runId;
     const epochAtStart = this.client.workerEpoch;
 
     const result = await this.traceController.runDiagnose({
@@ -2848,6 +2894,7 @@ export class WorkbenchApp {
       this.interpretation.kind !== interpKindAtStart ||
       (this.interpretation.encoding ?? null) !== interpEncAtStart ||
       (this.policyComposer.lastCompiledPolicy?.digest ?? null) !== policyDigestAtStart ||
+      (this.latestEvaluationVm?.bindings?.runId ?? null) !== primaryRunIdAtStart ||
       this.client.workerEpoch !== epochAtStart
     ) {
       return null;
@@ -3337,6 +3384,664 @@ export class WorkbenchApp {
     this.dom.dockPanelNorm.replaceChildren(...blocks);
   }
 
+  #clearComparativeResults() {
+    this.compareGeneration += 1n;
+    this.compareController.clear();
+    this.latestPolicyCompare = null;
+    this.latestInputCompare = null;
+    this.latestBudgetScrub = null;
+    this.latestIdempotence = null;
+    this.latestCounterfactual = null;
+    this.compareError = null;
+    this.compareStaleReason = null;
+  }
+
+  #markComparativeResultsStale(reason) {
+    this.compareGeneration += 1n;
+    this.compareController.markStale(reason);
+    this.compareStaleReason = reason;
+  }
+
+  #captureCompareContext() {
+    const evalVm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+    return {
+      gen: this.compareGeneration,
+      specId: this.specimen.id,
+      specRev: this.specimen.revision,
+      interpKind: this.interpretation.kind,
+      interpEnc: this.interpretation.encoding ?? null,
+      policyDigest: this.policyComposer?.lastCompiledPolicy?.digest ?? null,
+      primaryRunId: evalVm?.bindings?.runId ?? null,
+      epoch: this.client.workerEpoch,
+    };
+  }
+
+  #isCompareContextStale(ctx) {
+    const evalVm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+    return (
+      this.compareGeneration !== ctx.gen ||
+      this.specimen.id !== ctx.specId ||
+      this.specimen.revision !== ctx.specRev ||
+      this.interpretation.kind !== ctx.interpKind ||
+      (this.interpretation.encoding ?? null) !== ctx.interpEnc ||
+      (this.policyComposer?.lastCompiledPolicy?.digest ?? null) !== ctx.policyDigest ||
+      (evalVm?.bindings?.runId ?? null) !== ctx.primaryRunId ||
+      this.client.workerEpoch !== ctx.epoch
+    );
+  }
+
+  #parsePolicyBChoice(choice) {
+    if (typeof choice === "object" && choice !== null) return choice;
+    const raw = String(choice ?? this.comparePolicyBChoice);
+    if (raw.startsWith("field:")) {
+      return { kind: "field", fieldId: raw.slice("field:".length) };
+    }
+    if (raw.startsWith("recipe:")) {
+      return { kind: "recipe", recipeId: raw.slice("recipe:".length) };
+    }
+    return { kind: "document", document: raw };
+  }
+
+  async runPolicyCompare(policyBTarget = this.comparePolicyBChoice) {
+    if (!this.policyComposer?.lastCompiledPolicy || !this.capabilities) {
+      this.compareError = "Compile an active Policy A before running Policy A vs B.";
+      this.renderComparePanel();
+      return null;
+    }
+    const budgetCheck = validateBudgetEditorDraft(this.budgetDraft);
+    if (!budgetCheck.valid) {
+      this.compareError = `Invalid CoreBudget: ${budgetCheck.errors[0].message}`;
+      this.renderComparePanel();
+      return null;
+    }
+
+    const ctx = this.#captureCompareContext();
+    const res = await this.compareController.comparePolicies({
+      specimen: this.specimen,
+      interpretation: this.interpretation,
+      policyA: this.policyComposer.lastCompiledPolicy,
+      policyB: this.#parsePolicyBChoice(policyBTarget),
+      catalogue: this.capabilities.catalogue,
+      provider: this.capabilities.provider,
+      coreBudget: budgetCheck.budget,
+      guard: () => this.#isCompareContextStale(ctx),
+    });
+
+    if (res?.superseded || this.#isCompareContextStale(ctx)) {
+      return null;
+    }
+
+    this.#updateWorkerBadge();
+    if (!res.executed) {
+      this.compareError = res.compileError?.message ?? res.error?.message ?? "Policy comparison failed.";
+    } else {
+      this.compareError = null;
+      this.compareStaleReason = null;
+      this.latestPolicyCompare = res;
+    }
+    this.renderComparePanel();
+    return res;
+  }
+
+  async runInputCompare({
+    mode = this.compareInputBMode,
+    presetId = this.compareInputBPresetId,
+    customText = this.compareInputBText,
+  } = {}) {
+    if (!this.policyComposer?.lastCompiledPolicy || !this.capabilities) {
+      this.compareError = "Compile an active policy before comparing Input A vs B.";
+      this.renderComparePanel();
+      return null;
+    }
+    const budgetCheck = validateBudgetEditorDraft(this.budgetDraft);
+    if (!budgetCheck.valid) {
+      this.compareError = `Invalid CoreBudget: ${budgetCheck.errors[0].message}`;
+      this.renderComparePanel();
+      return null;
+    }
+
+    let specimenB;
+    let releaseSpecimenB = false;
+    if (mode === "custom-text") {
+      specimenB = createSpecimen({
+        id: `spec-cmp-b-${Date.now().toString(36)}`,
+        revision: "1",
+        kind: "bytes",
+        declaredEncoding: "utf-8",
+        origin: "raw-editor",
+        data: utf8Encoder.encode(String(customText ?? "")),
+      });
+      releaseSpecimenB = true;
+    } else {
+      const preset = this.presets.find((p) => p.id === presetId) ?? this.presets[0];
+      specimenB = preset.create();
+    }
+
+    const ctx = this.#captureCompareContext();
+    const res = await this.compareController.compareInputs({
+      specimenA: this.specimen,
+      specimenB,
+      interpretationA: this.interpretation,
+      interpretationB: specimenB.defaultInterpretation,
+      policy: this.policyComposer.lastCompiledPolicy,
+      provider: this.capabilities.provider,
+      coreBudget: budgetCheck.budget,
+      releaseSpecimenB,
+      guard: () => this.#isCompareContextStale(ctx),
+    });
+
+    if (res?.superseded || this.#isCompareContextStale(ctx)) {
+      return null;
+    }
+
+    this.#updateWorkerBadge();
+    if (!res.executed) {
+      this.compareError = res.error?.message ?? "Input comparison failed.";
+    } else {
+      this.compareError = null;
+      this.compareStaleReason = null;
+      this.latestInputCompare = res;
+    }
+    this.renderComparePanel();
+    return res;
+  }
+
+  async runBudgetScrub({ workValues = null } = {}) {
+    if (!this.policyComposer?.lastCompiledPolicy || !this.capabilities) {
+      this.compareError = "Compile an active policy before running Budget Scrubber.";
+      this.renderComparePanel();
+      return null;
+    }
+    const budgetCheck = validateBudgetEditorDraft(this.budgetDraft);
+    if (!budgetCheck.valid) {
+      this.compareError = `Invalid CoreBudget: ${budgetCheck.errors[0].message}`;
+      this.renderComparePanel();
+      return null;
+    }
+
+    const ctx = this.#captureCompareContext();
+    const res = await this.compareController.scrubWorkBudget({
+      specimen: this.specimen,
+      interpretation: this.interpretation,
+      policy: this.policyComposer.lastCompiledPolicy,
+      provider: this.capabilities.provider,
+      coreBudget: budgetCheck.budget,
+      workValues,
+      guard: () => this.#isCompareContextStale(ctx),
+    });
+
+    if (res?.superseded || this.#isCompareContextStale(ctx)) {
+      return null;
+    }
+
+    this.#updateWorkerBadge();
+    if (!res.executed) {
+      this.compareError = res.error?.message ?? "Budget scrub failed.";
+    } else {
+      this.compareError = null;
+      this.compareStaleReason = null;
+      this.latestBudgetScrub = res;
+    }
+    this.renderComparePanel();
+    return res;
+  }
+
+  async runIdempotenceProbe({ coreBudget = undefined } = {}) {
+    if (!this.policyComposer?.lastCompiledPolicy || !this.capabilities) {
+      this.compareError = "Compile an active policy before running Idempotence Probe.";
+      this.renderComparePanel();
+      return null;
+    }
+    const evalVm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+    const ctx = this.#captureCompareContext();
+    const outboundBuffers = [...this.latestOutboundBuffers.entries()].map(([id, bytes]) => ({ id, bytes }));
+
+    const res = await probeIdempotence({
+      client: this.client,
+      evaluation: evalVm,
+      acceptedBytes: this.latestResultBytesComplete ? this.latestResultBytes : null,
+      outboundBuffers,
+      policy: this.policyComposer.lastCompiledPolicy,
+      provider: this.capabilities.provider,
+      coreBudget,
+      guard: () => this.#isCompareContextStale(ctx),
+    });
+
+    if (res?.superseded || this.#isCompareContextStale(ctx)) {
+      return null;
+    }
+
+    this.#updateWorkerBadge();
+    this.compareError = null;
+    this.compareStaleReason = null;
+    this.latestIdempotence = res;
+    this.renderComparePanel();
+    return res;
+  }
+
+  async runCounterfactualSearch() {
+    if (!this.policyComposer?.lastCompiledPolicy || !this.capabilities?.catalogue) {
+      this.compareError = "Compile an active policy before running Counterfactual Search.";
+      this.renderComparePanel();
+      return null;
+    }
+    const budgetCheck = validateBudgetEditorDraft(this.budgetDraft);
+    if (!budgetCheck.valid) {
+      this.compareError = `Invalid CoreBudget: ${budgetCheck.errors[0].message}`;
+      this.renderComparePanel();
+      return null;
+    }
+
+    const evalVm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+    const ctx = this.#captureCompareContext();
+
+    const res = await searchBoundedCounterfactuals({
+      client: this.client,
+      specimen: this.specimen,
+      interpretation: this.interpretation,
+      evaluation: evalVm,
+      policy: this.policyComposer.lastCompiledPolicy,
+      catalogue: this.capabilities.catalogue,
+      provider: this.capabilities.provider,
+      coreBudget: budgetCheck.budget,
+      guard: () => this.#isCompareContextStale(ctx),
+    });
+
+    if (res?.superseded || this.#isCompareContextStale(ctx)) {
+      return null;
+    }
+
+    this.#updateWorkerBadge();
+    this.compareError = null;
+    this.compareStaleReason = null;
+    this.latestCounterfactual = res;
+    this.renderComparePanel();
+    return res;
+  }
+
+  renderComparePanel() {
+    if (!this.dom.dockPanelCompare) return;
+    const cat = this.capabilities?.catalogue ?? null;
+    const activePolicy = this.policyComposer?.lastCompiledPolicy ?? null;
+    const evalVm = this.latestEvaluationVm ?? this.evalController.getCurrentViewModel();
+    const hasActivePolicy = Boolean(activePolicy);
+    const hasFreshEval = Boolean(
+      evalVm &&
+      evalVm.status === "evaluated" &&
+      !evalVm.stale &&
+      !evalVm.epochRetired,
+    );
+
+    const blocks = [];
+    if (this.compareStaleReason) {
+      blocks.push(
+        el("div", {
+          className: "notice-banner",
+          textContent: `Stale comparative results: ${this.compareStaleReason}`,
+        }),
+      );
+    }
+    if (this.compareError) {
+      blocks.push(el("div", { className: "notice-banner", textContent: this.compareError }));
+    }
+
+    // 1. Policy A vs Policy B card
+    const policyOptions = [];
+    if (cat) {
+      for (const f of cat.fields) {
+        policyOptions.push(el("option", { value: `field:${f.id}`, textContent: `Field: ${f.id}` }));
+      }
+      for (const r of cat.recipes) {
+        policyOptions.push(el("option", { value: `recipe:${r.id}`, textContent: `Recipe (custom): ${r.id}` }));
+      }
+    } else {
+      policyOptions.push(el("option", { value: "field:label@1", textContent: "Field: label@1" }));
+    }
+    const selPolicyB = el(
+      "select",
+      {
+        id: "cmp-sel-policy-b",
+        "aria-label": "Policy B target",
+        onChange: () => {
+          this.comparePolicyBChoice = selPolicyB.value;
+        },
+      },
+      ...policyOptions,
+    );
+    if ([...policyOptions].some((o) => o.value === this.comparePolicyBChoice)) {
+      selPolicyB.value = this.comparePolicyBChoice;
+    }
+
+    const btnComparePolicy = el("button", {
+      type: "button",
+      id: "cmp-btn-policy",
+      className: "btn btn-sm btn-primary",
+      disabled: !hasActivePolicy,
+      textContent: "Compare Policy A vs B",
+      onClick: () => this.runPolicyCompare(selPolicyB.value),
+    });
+
+    const polBody = [];
+    if (this.latestPolicyCompare?.executed) {
+      const pc = this.latestPolicyCompare;
+      polBody.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: `A (${pc.left.policy?.field ?? "custom"}, ${pc.left.policy?.digest?.slice(0, 10)}): ${pc.left.compactVerdict} | B (${pc.right.policy?.field ?? "custom"}, ${pc.right.policy?.digest?.slice(0, 10)}): ${pc.right.compactVerdict}`,
+        }),
+        el("p", {
+          className: "mono-meta",
+          textContent: `acceptedOutputsEqual=${pc.deltas.acceptedOutputsEqual} | workDelta=${pc.deltas.mandatoryWorkDelta ?? "-"} | peakStorageDelta=${pc.deltas.peakWorkingStorageDelta ?? "-"} B`,
+        }),
+      );
+      if (pc.left.refusalTupleLabel || pc.right.refusalTupleLabel) {
+        polBody.push(
+          el("p", {
+            className: "mono-meta",
+            textContent: `Refusals — A: ${pc.left.refusalTupleLabel ?? "none"} | B: ${pc.right.refusalTupleLabel ?? "none"}`,
+          }),
+        );
+      }
+      if (pc.diff?.available) {
+        polBody.push(
+          el("pre", {
+            className: "diff-box",
+            textContent: pc.diff.equal
+              ? `Identical ${pc.diff.comparedRoles} (${pc.diff.leftByteLength} B)`
+              : `${pc.diff.comparedRoles} · firstDiffByte=${pc.diff.firstDiffByteOffset}${pc.diff.truncated ? ` · TRUNCATED (${pc.diff.truncationReason})` : ""}\n${pc.diff.text}`,
+          }),
+        );
+      } else if (pc.diff?.reason) {
+        polBody.push(el("p", { className: "mono-meta", textContent: pc.diff.reason }));
+      }
+    } else {
+      polBody.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: "Compare active Policy A against another field preset or catalogue recipe on the current specimen.",
+        }),
+      );
+    }
+
+    const policyCard = el(
+      "div",
+      { className: "dock-card" },
+      el("h3", { textContent: "Policy A vs Policy B" }),
+      el("div", { className: "compare-controls-row" }, selPolicyB, btnComparePolicy),
+      ...polBody,
+    );
+
+    // 2. Input A vs Input B card
+    const selInputMode = el(
+      "select",
+      {
+        id: "cmp-sel-input-mode",
+        "aria-label": "Input B mode",
+        onChange: () => {
+          this.compareInputBMode = selInputMode.value;
+          this.renderComparePanel();
+        },
+      },
+      el("option", { value: "preset", textContent: "Preset specimen" }),
+      el("option", { value: "custom-text", textContent: "Custom UTF-8 text" }),
+    );
+    selInputMode.value = this.compareInputBMode;
+
+    const selInputPreset = el(
+      "select",
+      {
+        id: "cmp-sel-input-preset",
+        "aria-label": "Input B preset",
+        hidden: this.compareInputBMode !== "preset",
+        onChange: () => {
+          this.compareInputBPresetId = selInputPreset.value;
+        },
+      },
+      ...this.presets.map((p) => el("option", { value: p.id, textContent: p.label })),
+    );
+    selInputPreset.value = this.compareInputBPresetId;
+
+    const inpInputText = el("input", {
+      type: "text",
+      id: "cmp-inp-input-text",
+      "aria-label": "Input B custom UTF-8 text",
+      placeholder: "Enter Input B UTF-8 text",
+      hidden: this.compareInputBMode !== "custom-text",
+      value: this.compareInputBText,
+      onInput: () => {
+        this.compareInputBText = inpInputText.value;
+      },
+    });
+
+    const btnCompareInputs = el("button", {
+      type: "button",
+      id: "cmp-btn-inputs",
+      className: "btn btn-sm btn-primary",
+      disabled: !hasActivePolicy,
+      textContent: "Compare Input A vs B",
+      onClick: () =>
+        this.runInputCompare({
+          mode: selInputMode.value,
+          presetId: selInputPreset.value,
+          customText: inpInputText.value,
+        }),
+    });
+
+    const inputBody = [];
+    if (this.latestInputCompare?.executed) {
+      const ic = this.latestInputCompare;
+      const badgeClass =
+        ic.matrixStatus === "accepted-identical"
+          ? "tag tag-ok"
+          : ic.matrixStatus === "incomparable-refused"
+            ? "tag tag-err"
+            : "tag tag-unavailable";
+      inputBody.push(
+        el(
+          "div",
+          {},
+          el("span", { className: badgeClass, textContent: ic.matrixStatus }),
+          el("span", { className: "mono-meta", textContent: ic.matrixSummary }),
+        ),
+        el("p", {
+          className: "mono-meta",
+          textContent: `raw=${ic.relations.same_raw_representation.answer} | accepted=${ic.relations.same_accepted_policy_output.answer} | named_field=${ic.relations.named_field_declared_equivalence.answer} | nfkc=${ic.relations.nfkc_compatibility_equivalence.status}`,
+        }),
+      );
+      if (ic.diff?.available && !ic.diff.equal) {
+        inputBody.push(
+          el("pre", {
+            className: "diff-box",
+            textContent: `firstDiffByte=${ic.diff.firstDiffByteOffset}${ic.diff.truncated ? " (truncated)" : ""}\n${ic.diff.text}`,
+          }),
+        );
+      }
+    } else {
+      inputBody.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: "Evaluates Input A and Input B under the active policy with a 4-valued matrix (never equates refused inputs).",
+        }),
+      );
+    }
+
+    const inputCard = el(
+      "div",
+      { className: "dock-card" },
+      el("h3", { textContent: "Input A vs Input B (4-valued Matrix)" }),
+      el("div", { className: "compare-controls-row" }, selInputMode, selInputPreset, inpInputText, btnCompareInputs),
+      ...inputBody,
+    );
+
+    // 3. Budget Scrubber card
+    const btnScrub = el("button", {
+      type: "button",
+      id: "cmp-btn-scrub",
+      className: "btn btn-sm btn-primary",
+      disabled: !hasActivePolicy,
+      textContent: "Scrub Work Budget (<= 16 pts)",
+      onClick: () => this.runBudgetScrub(),
+    });
+    const scrubBody = [];
+    if (this.latestBudgetScrub?.executed) {
+      const bs = this.latestBudgetScrub;
+      const transText =
+        bs.transitions.length > 0
+          ? bs.transitions.map((t) => `${t.fromWork}(${t.fromVerdict}) -> ${t.toWork}(${t.toVerdict})`).join("; ")
+          : "No verdict transition in tested range";
+      scrubBody.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: `Points: ${bs.pointCount}/${bs.maxPoints} | monotonic=${bs.monotonic} | smallest tested sufficient=${bs.smallestTestedSufficientWork ?? "none"} | transitions: ${transText}`,
+        }),
+        el(
+          "table",
+          { className: "data-table" },
+          el("thead", {}, el("tr", {}, el("th", { textContent: "work" }), el("th", { textContent: "verdict" }), el("th", { textContent: "mandatory_work" }))),
+          el(
+            "tbody",
+            {},
+            ...bs.points.map((pt) =>
+              el(
+                "tr",
+                {},
+                el("td", { className: "mono", textContent: pt.work }),
+                el("td", { textContent: pt.compactVerdict }),
+                el("td", { className: "mono", textContent: pt.mandatoryWork ?? "-" }),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else {
+      scrubBody.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: "Sweeps <= 16 work budget values around mandatory work, verifies monotonicity, and locates transitions.",
+        }),
+      );
+    }
+    const scrubCard = el(
+      "div",
+      { className: "dock-card" },
+      el("h3", { textContent: "Work Budget Scrubber" }),
+      el("div", { className: "compare-controls-row" }, btnScrub),
+      ...scrubBody,
+    );
+
+    // 4. Idempotence Probe card
+    const btnIdemp = el("button", {
+      type: "button",
+      id: "cmp-btn-idemp",
+      className: "btn btn-sm btn-primary",
+      disabled: !hasActivePolicy || !hasFreshEval,
+      textContent: "Probe Idempotence (decoded-text)",
+      onClick: () => this.runIdempotenceProbe(),
+    });
+    const idempBody = [];
+    if (this.latestIdempotence) {
+      const ip = this.latestIdempotence;
+      const badgeClass =
+        ip.status === "idempotent-verified"
+          ? "tag tag-ok"
+          : ip.status === "non-idempotent-observed"
+            ? "tag tag-err"
+            : "tag tag-unavailable";
+      idempBody.push(
+        el(
+          "div",
+          {},
+          el("span", { className: badgeClass, textContent: ip.status }),
+          el("span", { className: "mono-meta", textContent: ip.reason }),
+        ),
+        el("p", { className: "mono-meta", textContent: `Scope (${ip.policyScope}): ${ip.scopeNote}` }),
+      );
+    } else {
+      idempBody.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: "Re-evaluates admitted Pass UTF-8 output as decoded-text under the same policy.",
+        }),
+      );
+    }
+    const idempCard = el(
+      "div",
+      { className: "dock-card" },
+      el("h3", { textContent: "Idempotence Probe" }),
+      el("div", { className: "compare-controls-row" }, btnIdemp),
+      ...idempBody,
+    );
+
+    // 5. Bounded Counterfactual Search card
+    const isRefused = hasFreshEval && evalVm.verdictKind === "refuse";
+    const btnCf = el("button", {
+      type: "button",
+      id: "cmp-btn-counterfactual",
+      className: "btn btn-sm btn-primary",
+      disabled: !hasActivePolicy || !hasFreshEval || !isRefused,
+      textContent: "Explore Policy Changes (<= 8)",
+      onClick: () => this.runCounterfactualSearch(),
+    });
+    const cfBody = [];
+    if (this.latestCounterfactual) {
+      const cf = this.latestCounterfactual;
+      cfBody.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: `${cf.exploratoryLabel}: ${cf.evaluatedCount} evaluated of ${cf.totalCandidates} candidate(s) (cap ${cf.maxEvaluations}${cf.truncated ? ", truncated" : ""}).`,
+        }),
+        el("p", { className: "mono-meta", textContent: cf.reason ?? cf.honestyNote }),
+      );
+      if (cf.variations?.length > 0) {
+        cfBody.push(
+          el(
+            "table",
+            { className: "data-table" },
+            el(
+              "thead",
+              {},
+              el("tr", {}, el("th", { textContent: "Relaxation" }), el("th", { textContent: "Field" }), el("th", { textContent: "Outcome / Next Obstruction" })),
+            ),
+            el(
+              "tbody",
+              {},
+              ...cf.variations.map((v) =>
+                el(
+                  "tr",
+                  {},
+                  el("td", { className: "mono", textContent: v.label }),
+                  el("td", { className: "mono", textContent: "field: null" }),
+                  el("td", {
+                    textContent: v.nextObstruction ? `${v.compactVerdict} (${v.nextObstruction})` : v.compactVerdict,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    } else {
+      cfBody.push(
+        el("p", {
+          className: "mono-meta",
+          textContent: isRefused
+            ? "Runs <= 8 single-rule relaxations (all compiled with field: null) without altering active policy."
+            : "Available when primary evaluation verdict is Refuse.",
+        }),
+      );
+    }
+    const cfCard = el(
+      "div",
+      { className: "dock-card" },
+      el("h3", { textContent: "Bounded Counterfactual Search (<= 8)" }),
+      el("div", { className: "compare-controls-row" }, btnCf),
+      ...cfBody,
+    );
+
+    blocks.push(el("div", { className: "compare-grid" }, policyCard, inputCard, scrubCard, idempCard, cfCard));
+    this.dom.dockPanelCompare.replaceChildren(...blocks);
+  }
+
   #switchResultTab(tab) {
     this.activeResultTab = tab;
     this.dom.tabLedger.classList.toggle("active", tab === "ledger");
@@ -3356,6 +4061,7 @@ export class WorkbenchApp {
       budget: [this.dom.dockTabBudget, this.dom.dockPanelBudget],
       trace: [this.dom.dockTabTrace, this.dom.dockPanelTrace],
       norm: [this.dom.dockTabNorm, this.dom.dockPanelNorm],
+      compare: [this.dom.dockTabCompare, this.dom.dockPanelCompare],
     };
     for (const [k, [btn, panel]] of Object.entries(map)) {
       const active = k === tab;
