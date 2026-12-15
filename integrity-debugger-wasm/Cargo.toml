@@ -1,5 +1,5 @@
 [package]
-name = "text-policy-wasm-demo"
+name = "integrity-debugger-wasm"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"

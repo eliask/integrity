@@ -29,14 +29,14 @@ jobs:
           pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
       - name: Check Node.js availability
         run: node --version
-      - name: Build text-policy-wasm-demo release WASM
-        run: cargo +1.95.0 build --release --locked --target wasm32-unknown-unknown -p text-policy-wasm-demo
-      - name: Run debugger unit and WASM E2E tests
+      - name: Build integrity-debugger-wasm release WASM
+        run: cargo +1.95.0 build --release --locked --target wasm32-unknown-unknown -p integrity-debugger-wasm
+      - name: Run debugger and paste explorer tests
         run: |
-          for f in web/shared/*.mjs web/debugger/*.mjs web/tests/*.mjs; do
+          for f in web/shared/*.mjs web/debugger/*.mjs web/paste/*.mjs web/tests/*.mjs; do
             node --check "$f"
           done
-          node --test web/tests/s0_s1_contracts.test.mjs web/tests/s2_s3_web_modules.test.mjs web/tests/s3_wasm_e2e.test.mjs
+          node --test web/tests/*.test.mjs
       - name: Assemble deterministic debugger site and offline ZIP
         run: |
           uv run --offline --no-project python -I scripts/build-debugger.py \
@@ -47,6 +47,7 @@ jobs:
             --zip target/integrity-debugger-offline-verify.zip
           cmp -s target/debugger-site/manifest.json target/debugger-site-verify/manifest.json
           cmp -s target/debugger-site/text-policy/build-meta.json target/debugger-site-verify/text-policy/build-meta.json
+          cmp -s target/debugger-site/paste/data/summary.json target/debugger-site-verify/paste/data/summary.json
           cmp -s target/integrity-debugger-offline.zip target/integrity-debugger-offline-verify.zip
           rm -rf target/debugger-site-verify target/integrity-debugger-offline-verify.zip
       - name: Configure GitHub Pages

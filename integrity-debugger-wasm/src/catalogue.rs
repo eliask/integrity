@@ -27,11 +27,11 @@ impl ProviderConfig {
         let has_anat = ed.is_some_and(|e| e.has_anatomy());
         let has_names = ed.is_some_and(|e| e.has_scalar_names());
         let fingerprint = format!(
-            "text-policy-wasm-demo:{}:{ACCOUNTING_EDITION}:{ed_id}:{ed_digest}:anatomy={has_anat}:scalar-names={has_names}",
+            "integrity-debugger-wasm:{}:{ACCOUNTING_EDITION}:{ed_id}:{ed_digest}:anatomy={has_anat}:scalar-names={has_names}",
             env!("CARGO_PKG_VERSION"),
         );
         Self {
-            id: "integrity-text-policy-wasm-demo".to_owned(),
+            id: "integrity-debugger-wasm".to_owned(),
             build_id: sha256_hex(fingerprint.as_bytes()),
             artifact_sha256: None,
         }
@@ -161,7 +161,7 @@ pub(crate) fn write_provider_identity(
         "assigned by outer build manifest",
     )?;
     out.write_str(",\"name\":")?;
-    write_known_str(out, Some("text-policy-wasm-demo"), "")?;
+    write_known_str(out, Some("integrity-debugger-wasm"), "")?;
     out.write_str(",\"version\":")?;
     write_known_str(out, Some(env!("CARGO_PKG_VERSION")), "")?;
     out.write_str("},\"kind\":\"pinned-engine\"}")

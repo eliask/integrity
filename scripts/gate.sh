@@ -134,10 +134,10 @@ for package in metadata["packages"]:
             and dependency.get("path") == str(root / "text-policy")
         ):
             continue
-        # text-policy-wasm-demo exposes the Protocol 0.1 debugger bridge over bounded-unicode and text-policy.
+        # integrity-debugger-wasm exposes the Protocol 0.1 debugger bridge over bounded-unicode and text-policy.
         if (
-            package["name"] == "text-policy-wasm-demo"
-            and Path(package["manifest_path"]) == root / "text-policy-wasm-demo/Cargo.toml"
+            package["name"] == "integrity-debugger-wasm"
+            and Path(package["manifest_path"]) == root / "integrity-debugger-wasm/Cargo.toml"
             and name in {"bounded-unicode", "text-policy"}
             and dependency["kind"] is None
             and dependency["source"] is None

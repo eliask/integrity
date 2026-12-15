@@ -31,7 +31,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const WASM_PATH = path.join(
   REPO_ROOT,
-  "target/wasm32-unknown-unknown/release/text_policy_wasm_demo.wasm",
+  "target/wasm32-unknown-unknown/release/integrity_debugger_wasm.wasm",
 );
 const SPECIMENS_PATH = path.join(
   REPO_ROOT,
