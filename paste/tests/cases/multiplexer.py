@@ -1174,14 +1174,15 @@ def cases(suite):
     sessions = suite.load_probe("paste_cases_sessions", HERE / "_sessions.py")
 
     def case(name, judge, entries=None, deterministic=True, **procedures):
-        """Every case here is safety. Each is deterministic unless a race is part of what it measures."""
+        """Every case here is safety. Each is deterministic unless a race is part of what it measures,
+        and a race makes it a timing case."""
         def run(ctx):
             return procedures[ctx.route](suite, sessions, ctx)
         requirement, source = REQUIREMENTS[name]
         return suite.case(run, judge, routes=tuple(procedures), shells=("-",), host=False,
                           entries=lambda route: (entries or {}).get(route, ("host",)), unsupported=NA[name],
-                          kind="safety", deterministic=deterministic, requirement=requirement, source=source,
-                          strength="required")
+                          kind="safety", deterministic=deterministic, timing=not deterministic,
+                          requirement=requirement, source=source, strength="required")
 
     return {
         "ui-submit": case("ui-submit", judge_submit, tmux=tmux_submit, zellij=zellij_submit, screen=screen_submit),

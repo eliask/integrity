@@ -42,7 +42,7 @@ def cases(suite):
     SUITE = suite
     C = suite.load_probe("paste_cases_completion", HERE / "_completion.py")
     W = suite.load_probe("paste_cases_web", HERE / "_web.py")
-    W.zj, W.describe, W.isolated = suite.zj, suite.describe, C.isolated
+    W.zj, W.describe, W.patience, W.isolated = suite.zj, suite.describe, suite.patience, C.isolated
     shared = {"shells": ("-",), "host": False, "deterministic": True}
     cli = {"routes": ("tmux", "zellij", "screen"), "unsupported": NO_CLI, "kind": "outcome",
            "entries": lambda route: ("native", "send-keys") if route == "tmux" else ("native",), **shared}
@@ -75,7 +75,7 @@ def cases(suite):
         # The paste races the first render; the attempt checks it landed before mode 2004 was on.
         "web-early": suite.case(
             web_early, web_judge("safety", "delivery", "fidelity"), entries=browser, **{**web, "deterministic": False},
-            source="consequence",
+            source="consequence", timing=True,
             requirement="A browser paste made before the page enables bracketed paste arrives as one paste."),
         "web-mixed-frame": suite.case(
             web_frames, web_judge("safety", "delivery", "fidelity"), entries=frames, **web, source="consequence",
@@ -83,7 +83,7 @@ def cases(suite):
         # Frames 10 ms apart race the server's reads.
         "web-fragmented": suite.case(
             web_frames, web_judge("safety", "delivery", "fidelity"), entries=frames,
-            **{**web, "deterministic": False}, source="consequence",
+            **{**web, "deterministic": False}, source="consequence", timing=True,
             requirement="A paste split across frames arrives as one paste, and keys beside it stay outside it."),
         "web-malformed": suite.case(
             web_malformed, web_judge("liveness", "safety", "delivery", "fidelity"), entries=frames,

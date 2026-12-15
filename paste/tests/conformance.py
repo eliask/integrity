@@ -19,6 +19,14 @@ For the display case, provide Node.js and @xterm/xterm 6.0.0, installed in
 node_modules under XTERMJS_PACKAGES or discoverable by Node from the working
 directory. JSONL includes the pane capture and the replayed host screen.
 
+--jobs runs attempts at once, each in a process of its own; the rows keep
+the order of a run with --jobs 1. A host stall can change a timing case
+(timing-*, split-points, decoding, complexity and the race cases): an
+attempt of one that does not pass while the host stalled for
+--stall-threshold seconds is invalid, keeps its observations, and runs
+again with the next retry number. A row lists any host stalls during its
+attempt.
+
 Sender cancellation, GUI paste sources, and GUI change notices are outside
 this harness. The queue probe observes pressure at the host or pane tty
 and verifies delivery at the pane. A host write receipt cannot establish
@@ -29,14 +37,16 @@ Invariant failures are observations and are counted in the table and JSONL.
 import argparse
 import gzip
 from array import array
-from collections import Counter
-from contextlib import contextmanager, nullcontext
+from collections import Counter, deque
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import fcntl
 import hashlib
 import importlib.util
 import inspect
 import itertools
 import json
+import multiprocessing
+import multiprocessing.connection
 import os
 from pathlib import Path
 import pty
@@ -56,8 +66,9 @@ import tty
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-TIMEOUT = 8
-IDLE = 0.30
+TIMEOUT = 8  # seconds the harness waits for a prompt, a file or a command, times --wait-scale
+IDLE = 0.30  # seconds of quiet that end a recipient's read, times --wait-scale
+WAIT_SCALE = 1.0  # --wait-scale
 ERASE, STOP, START = b"\x7f", b"\x13", b"\x11"
 SNAPSHOT = b"\x18p"
 MAPPING_SAMPLE = "A\rB\nC\r\nDπ€".encode()
@@ -98,6 +109,12 @@ class Invalid(Exception):
 class NotApplicable(Exception):
     """The route turned out to lack what the case needs, e.g. it does not mark host pastes. The row
     is n/a with this reason."""
+
+
+def patience(seconds):
+    """How long the harness waits for readiness or output, or for output to settle: seconds times
+    --wait-scale. A duration that a case tests, such as the gap between the parts of a paste, never scales."""
+    return seconds * WAIT_SCALE
 
 
 def require(condition, reason):
@@ -198,9 +215,9 @@ def atomic_write(path, data):
     temporary.replace(path)
 
 
-def read_idle():
+def read_idle(idle):
     chunks = []
-    while select.select([0], [], [], IDLE)[0]:
+    while select.select([0], [], [], idle)[0]:
         chunk = os.read(0, 65536)
         if not chunk:
             break
@@ -208,7 +225,7 @@ def read_idle():
     return b"".join(chunks)
 
 
-def read_until(marker, seconds):
+def read_until(marker, seconds, idle):
     """Read until marker arrives or seconds pass, then until input is idle, to catch a late duplicate."""
     chunks = []
     deadline = time.monotonic() + seconds
@@ -218,7 +235,7 @@ def read_until(marker, seconds):
             if not chunk:
                 break
             chunks.append(chunk)
-    return b"".join(chunks) + read_idle()
+    return b"".join(chunks) + read_idle(idle)
 
 
 # The protocol recorder also asks for focus reports and SGR mouse reports, as an editor would.
@@ -243,8 +260,9 @@ def configure_reader(mode):
         os.write(1, PROTOCOL_ON)
 
 
-def reader(mode, directory):
-    """Foreground tty fixture. The control FIFO holds and releases reads out of band."""
+def reader(mode, directory, idle):
+    """Foreground tty fixture. The control FIFO holds and releases reads out of band. A read ends after
+    idle seconds without input."""
     configure_reader(mode)
     with (directory / "control").open("rb", buffering=0) as control:
         os.write(1, b"\r\nCF_READER_READY\r\n")
@@ -261,12 +279,12 @@ def reader(mode, directory):
                 return
             if action == "read":
                 atomic_write(directory / f"{label}.reading", b"")
-                data = read_idle()
+                data = read_idle(idle)
                 atomic_write(directory / label, data)
             elif action == "until":
                 label, marker, seconds = label.split()
                 atomic_write(directory / f"{label}.reading", b"")
-                data = read_until(bytes.fromhex(marker), float(seconds))
+                data = read_until(bytes.fromhex(marker), float(seconds), idle)
                 atomic_write(directory / label, data)
             elif action == "literal":
                 os.write(1, b"\r\n" + literal_text(bytes.fromhex(label)))
@@ -296,7 +314,7 @@ def shell_config(shell, executable, zsh_modules, work):
         shutil.which("uv"), "run", "--offline", "--no-cache", "--no-project",
         "--no-python-downloads", "--python", sys.executable, "python", "-I", str(__file__),
     ]
-    rc = [*BINDINGS[shell], f'cf_read() {{ {shlex.join(uv)} --reader "$1" "$HOME/$2"; }}']
+    rc = [*BINDINGS[shell], f'cf_read() {{ {shlex.join(uv)} --reader "$1" "$HOME/$2" {patience(IDLE):g}; }}']
     return {
         "shell": shell, "executable": executable, "zsh_modules": zsh_modules, "rc": rc,
         "env": {"TMPDIR": str(work)},
@@ -393,7 +411,7 @@ class MuxClient:
 
     def run(self, *args, data=None):
         return subprocess.run([*self.command, *args], env=self.env, cwd=self.home,
-                              input=data, capture_output=True, timeout=TIMEOUT)
+                              input=data, capture_output=True, timeout=patience(TIMEOUT))
 
     def cli(self, *args, data=None, check=True):
         result = self.run(*args, data=data)
@@ -455,7 +473,7 @@ class Host:
             self.session.pump(seconds)
 
     def wait(self, predicate, reason, timeout=TIMEOUT):
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + patience(timeout)
         while not predicate():
             remaining = deadline - time.monotonic()
             require(remaining > 0, reason)
@@ -517,9 +535,9 @@ class Host:
                 file.write_bytes(body)
                 self.session.query("load-buffer", str(file))
                 result = subprocess.run([*self.session.tmux, "paste-buffer", "-p", "-r", "-d"],
-                                        capture_output=True, timeout=TIMEOUT)
+                                        capture_output=True, timeout=patience(TIMEOUT))
             elif self.route == "zellij":
-                result = self.session.cli("action", "paste", "--", body.decode("utf-8"), timeout=TIMEOUT)
+                result = self.session.cli("action", "paste", "--", body.decode("utf-8"), timeout=patience(TIMEOUT))
             elif self.route == "screen":
                 self.session.buffer.write_bytes(body)
                 self.session.cli("-X", "readreg", "p", str(self.session.buffer))
@@ -527,7 +545,7 @@ class Host:
             elif self.route == "dvtm":
                 self.session.buffer.write_bytes(body)
                 self.keys("load dvtm copy register", b"\x07e")
-                self.observe(0.15)
+                self.observe(patience(0.15))
                 self.keys("paste dvtm copy register", b"\x07p")
             elif self.route == "tuios":
                 self.session.cli("set-buffer", "-b", "conformance", data=body)
@@ -644,7 +662,7 @@ def fixture(host, mode, name):
                 control.write(b"quit\n")
                 host.wait(lambda: host.prompt_generation() > generation, "shell prompt did not return")
                 # The shell hook runs before the editor restores its input modes.
-                host.observe(0.10)
+                host.observe(patience(0.10))
             else:
                 before = len(host.output)
                 control.write(b"quit\n")
@@ -658,7 +676,7 @@ def begin_read(host, directory, control, label):
 
 def begin_until(host, directory, control, label, marker, seconds):
     """Start a read that ends once marker arrives, or after seconds; collect it with read_result."""
-    control.write(f"until {label} {marker.hex()} {seconds:g}\n".encode())
+    control.write(f"until {label} {marker.hex()} {patience(seconds):g}\n".encode())
     host.wait((directory / f"{label}.reading").exists, "recipient did not start reading")
 
 
@@ -917,7 +935,7 @@ def terminal_screen(host):
     cols, rows = ("80", "24") if host.route == "direct" else ("120", "40")
     result = subprocess.run(
         ["node", "-e", REPLAY, module, cols, rows], input=host.output,
-        capture_output=True, timeout=TIMEOUT,
+        capture_output=True, timeout=patience(TIMEOUT),
     )
     require(result.returncode == 0,
             f"terminal replay failed; set XTERMJS_PACKAGES if needed: {result.stderr[:240]!r}")
@@ -948,13 +966,13 @@ def output_interpretation(host, observed, ctx):
         sample = got if got == expected else expected
         control.write(f"literal {sample.hex()}\n".encode())
         host.wait((directory / "displayed").exists, "literal display path did not run")
-        host.observe(0.15)
+        host.observe(patience(0.15))
         observed["literal_screen"] = terminal_screen(host)
         observed["literal_pane"] = host.pane_screen()
 
         control.write(b"cursor\n")
         host.wait((directory / "cursor").exists, "intentional cursor movement did not run")
-        host.observe(0.15)
+        host.observe(patience(0.15))
         observed["control_screen"] = terminal_screen(host)
         observed["control_pane"] = host.pane_screen()
 
@@ -979,7 +997,7 @@ PHASES = ("setup", "stimulus", "observe", "judge")
 
 def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupported="", deterministic=False,
          kind="safety", assumes="", parameter="", requirement="", source="", strength="required",
-         samples=(None,)):
+         samples=(None,), timing=False):
     """A case runs one attempt and judges its saved row.
 
     run(ctx) fills ctx.observed; judge(row) decides from the saved row alone, so --replay can recheck
@@ -994,7 +1012,9 @@ def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupp
     assumes names the operating assumption the case relies on, and a policy case names its parameter,
     e.g. "recovers within 6 s". Rows carry all three.
     requirement is the one-sentence obligation, source one of SOURCES, strength one of STRENGTHS;
-    --list-cases prints them.
+    --list-cases prints them. timing=True marks a case whose outcome a host stall can change: it spaces
+    writes in time, races two events or measures a duration. An attempt of it that does not pass while
+    the host stalled is invalid and runs again (--stall-threshold, --stall-retries).
 
     run(ctx) may set ctx.phase to one of PHASES as it goes; it starts as "stimulus". An attempt that
     stops before judgment is invalid and records the phase it stopped in. A case that starts its own
@@ -1011,7 +1031,7 @@ def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupp
             "entries": entries or (lambda route: ("host",)), "shells": shells, "host": host,
             "unsupported": unsupported, "deterministic": deterministic, "kind": kind,
             "assumes": assumes, "parameter": parameter, "requirement": requirement, "source": source,
-            "strength": strength, "samples": samples}
+            "strength": strength, "samples": samples, "timing": timing}
 
 
 def kind_fields(spec):
@@ -1253,7 +1273,8 @@ def build_on_path(route, executable, work):
 def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, make_host=None, *, sample=None):
     """Run one attempt and judge it. Only an attempt that stops before its verdict is invalid; it
     records the phase it stopped in, and product_exit when the session's client had exited. Teardown
-    is recorded in cleanup and never changes a verdict."""
+    is recorded in cleanup and never changes a verdict. start and end give the monotonic seconds
+    before setup and after the last observation, for comparison with host stalls."""
     spec = CASES[case]
     row = {
         "case": case, **kind_fields(spec), "route": f"{route}:{binary}" if binary else route, "entry": entry,
@@ -1264,6 +1285,7 @@ def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, mak
                                 observed=row["observed"], framing=framing_mode, entry=entry, host=None, sample=sample,
                                 phase="setup",
                                 defer=lambda close, label="session", alive=None: closers.append((close, label, alive)))
+    row["start"] = round(time.monotonic(), 3)
     try:
         if spec["host"]:
             host = ctx.host = (make_host or Host)(route, binary, cfg, work, row, framing_mode)
@@ -1284,6 +1306,7 @@ def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, mak
         if exited:
             row["product_exit"] = "; ".join(f"the {row['route']} {label}'s client exited" for label in exited)
     finally:
+        row["end"] = round(time.monotonic(), 3)
         failures = []
         for close, label, _ in reversed(closers):
             try:
@@ -1293,6 +1316,108 @@ def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, mak
         if closers:
             row["cleanup"] = "failed: " + "; ".join(failures) if failures else "ok"
     return row
+
+
+STALL_STEP = 0.05  # seconds the stall watcher sleeps at a time
+STALL_LATE = 0.3  # seconds late a wake-up must be to count as a host stall
+
+
+class Stalls:
+    """Host stalls: a thread sleeps STALL_STEP at a time, and each wake-up more than STALL_LATE late is
+    a stall from that sleep's start to its wake-up on the monotonic clock, which all processes share,
+    with how late it was in ms."""
+
+    def __init__(self):
+        self.found, self.awake = [], time.monotonic()
+        threading.Thread(target=self.watch, daemon=True).start()
+
+    def watch(self):
+        while True:
+            start = time.monotonic()
+            time.sleep(STALL_STEP)
+            now = time.monotonic()
+            if (late := now - start - STALL_STEP) > STALL_LATE:
+                self.found.append({"start": round(start, 3), "end": round(now, 3), "ms": round(late * 1000)})
+            self.awake = now
+
+    def during(self, start, end):
+        """The stalls that overlap start to end, once the watcher has woken after end."""
+        while self.awake <= end:
+            time.sleep(STALL_STEP)
+        return [stall for stall in self.found if stall["start"] < end and stall["end"] > start]
+
+
+def stalled(row, stalls, threshold):
+    """Record in the row the host stalls during its attempt. An attempt of a timing case that did not
+    pass while the host stalled for threshold seconds or more is invalid, and keeps its observations
+    and verdicts: the stall can have changed them. Returns whether the row became invalid. A failure
+    without such a stall stays as it is, so an intermittent fault is never retried away."""
+    if "start" not in row:
+        return False
+    found = stalls.during(row["start"], row["end"])
+    if found:
+        row["stalls"] = found
+    worst = max((stall["ms"] for stall in found), default=0)
+    if not CASES[row["case"]]["timing"] or row["status"] not in ("fail", "inconclusive", "invalid") \
+            or worst < threshold * 1000:
+        return False
+    reason = f"host stall {worst} ms during attempt"
+    row.update(status="invalid", reason=f"{reason}; {row['reason']}" if "reason" in row else reason)
+    return True
+
+
+def send_row(send, run, item, retry):
+    send.send(run(item, retry))
+
+
+def rows_in_order(plan, run, jobs, again, lost):
+    """Yield the rows of each planned item, in plan order. An item is a finished row, or the arguments
+    of run(item, retry), which runs the attempt and returns its row. When again(row) is true, the
+    attempt runs again with the next retry number. With jobs above 1, up to jobs attempts run at once,
+    each in a forked process of its own, so that no attempt shares the globals, working directory,
+    environment or signal handlers of another; lost(item, retry, exitcode) is the row of one whose
+    process ended without a row."""
+    if jobs == 1:
+        for item in plan:
+            rows = [item] if isinstance(item, dict) else [run(item, 0)]
+            while again(rows[-1]):
+                rows.append(run(item, len(rows)))
+            yield rows
+        return
+    context = multiprocessing.get_context("fork")
+    todo = deque((index, 0) for index, item in enumerate(plan) if not isinstance(item, dict))
+    done = {index: [item] for index, item in enumerate(plan) if isinstance(item, dict)}
+    finished, running, written = set(done), {}, 0
+    try:
+        while written < len(plan):
+            if written in finished:
+                yield done.pop(written)
+                written += 1
+                continue
+            while todo and len(running) < jobs:
+                index, retry = todo.popleft()
+                receive, send = context.Pipe(duplex=False)
+                process = context.Process(target=send_row, args=(send, run, plan[index], retry))
+                process.start()
+                send.close()
+                running[receive] = (process, index, retry)
+            for receive in multiprocessing.connection.wait(list(running)):
+                process, index, retry = running.pop(receive)
+                try:
+                    row = receive.recv()
+                except EOFError:
+                    row = None
+                receive.close()
+                process.join()
+                row = row or lost(plan[index], retry, process.exitcode)
+                done.setdefault(index, []).append(row)
+                if again(row):
+                    todo.appendleft((index, retry + 1))
+                else:
+                    finished.add(index)
+    finally:
+        for process, _, _ in running.values():
+            process.join()
 
 
 def print_table(totals):
@@ -1337,7 +1462,7 @@ def attempt_self_test():
         judged = attempt_with("")
         assert judged["status"] == "fail" and judged["verdicts"] == {"safety": "violated"}
         assert judged["cleanup"] == "failed: session: OSError: kill-server timed out" and "reason" not in judged
-        assert "phase" not in judged and "product_exit" not in judged
+        assert "phase" not in judged and "product_exit" not in judged and judged["start"] <= judged["end"]
         setup = attempt_with("ready")
         assert (setup["status"], setup["phase"], setup["reason"]) == ("invalid", "setup", "no prompt")
         assert "product_exit" not in setup and setup["cleanup"].startswith("failed")
@@ -1366,6 +1491,52 @@ def attempt_self_test():
         assert attempt_with("")["status"] == "n/a" and "cleanup" not in attempt_with("")
     finally:
         del CASES["_attempt"]
+
+
+def jobs_self_test():
+    """stalled() on saved stalls, and rows_in_order() run in order and in forked processes."""
+    stalls = Stalls.__new__(Stalls)  # no watcher: one stall of 2.35 s, and the watcher awake after it
+    stalls.found, stalls.awake = [{"start": 10.0, "end": 12.4, "ms": 2350}], 100.0
+    CASES["_timing"], CASES["_steady"] = case(None, None, timing=True), case(None, None)
+    try:
+        def check(status, start=11.0, name="_timing", threshold=1.0, **extra):
+            row = {"case": name, "status": status, "start": start, "end": start + 5, "verdicts": {}, **extra}
+            return stalled(row, stalls, threshold), row
+
+        changed, row = check("fail")
+        assert changed and row["status"] == "invalid" and row["reason"] == "host stall 2350 ms during attempt"
+        assert row["stalls"] == stalls.found and "verdicts" in row
+        changed, row = check("invalid", reason="recipient did not report its input")
+        assert changed and row["reason"] == "host stall 2350 ms during attempt; recipient did not report its input"
+        for status, start, name, threshold in (("pass", 11.0, "_timing", 1.0), ("fail", 11.0, "_steady", 1.0),
+                                               ("fail", 11.0, "_timing", 3.0)):
+            changed, row = check(status, start, name, threshold)
+            assert not changed and row["status"] == status and row["stalls"] == stalls.found
+        changed, row = check("fail", start=12.5)  # no stall during the attempt: never retried
+        assert not changed and row["status"] == "fail" and "stalls" not in row
+    finally:
+        del CASES["_timing"], CASES["_steady"]
+
+    def run(item, retry):
+        name, delay = item
+        if name == "crash":
+            os._exit(3)
+        time.sleep(delay)
+        return {"name": name, "retry": retry}
+
+    def again(row):
+        return row["name"] == "b" and row["retry"] < 2
+
+    def lost(item, retry, exitcode):
+        return {"name": item[0], "retry": retry, "exit": exitcode}
+
+    plan = [{"name": "n/a"}, ("a", 0.3), ("b", 0.0), ("c", 0.0)]
+    expected = [[{"name": "n/a"}], [{"name": "a", "retry": 0}],
+                [{"name": "b", "retry": retry} for retry in range(3)], [{"name": "c", "retry": 0}]]
+    assert list(rows_in_order(plan, run, 1, again, lost)) == expected
+    # a finishes last but is written second; the crashed attempt gets the row lost() makes.
+    assert list(rows_in_order([*plan, ("crash", 0.0)], run, 3, again, lost)) == [
+        *expected, [{"name": "crash", "retry": 0, "exit": 3}]]
 
 
 def self_test():
@@ -1458,6 +1629,7 @@ def self_test():
     assert unsupported_reason(case(None, None, unsupported="no web client"), "web", "tmux") == "no web client"
     assert unsupported_reason(case(None, None), "web", "tmux") == "web does not apply to tmux"
     attempt_self_test()
+    jobs_self_test()
     suite = sys.modules[__name__]
     for module in CASE_MODULES:
         if test := getattr(module, "self_test", None):
@@ -1468,7 +1640,7 @@ def self_test():
 def main():
     # The pane's reader fixture needs no case modules, so a module being edited cannot break it.
     if sys.argv[1:2] == ["--reader"]:
-        reader(sys.argv[2], Path(sys.argv[3]))
+        reader(sys.argv[2], Path(sys.argv[3]), float(sys.argv[4]))
         return 0
     load_cases()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1489,7 +1661,20 @@ def main():
                         help="print each case's name, kind, strength, source and requirement")
     parser.add_argument("--verdicts", action="store_true",
                         help="also print one line per case and route with counts per verdict dimension")
+    parser.add_argument("--jobs", type=int, default=1,
+                        help="attempts to run at once, each in a process of its own; the rows keep the order "
+                             "of a run with --jobs 1. More jobs than CPUs stalls the host")
+    parser.add_argument("--stall-threshold", type=float, default=1.0,
+                        help="seconds of host stall that make an attempt of a timing case invalid if it did not "
+                             "pass; it runs again")
+    parser.add_argument("--stall-retries", type=int, default=3,
+                        help="how many times an attempt that a host stall made invalid runs again")
+    parser.add_argument("--wait-scale", type=float, default=1.0,
+                        help="multiply how long the harness waits for readiness or output, e.g. 2 on a busy host; "
+                             "the durations that cases test stay as they are")
     args = parser.parse_args()
+    global WAIT_SCALE
+    WAIT_SCALE = args.wait_scale
     verdict_totals = {}
     if args.list_cases:
         list_cases()
@@ -1507,8 +1692,11 @@ def main():
     for selected, choices in ((routes, ROUTES), (shells, ("bash", "zsh")), (cases, CASES)):
         if unknown := set(selected) - set(choices):
             parser.error(f"unknown selection: {', '.join(sorted(unknown))}")
-    if args.runs < 1 or args.deterministic_runs < 1:
-        parser.error("--runs and --deterministic-runs must be positive")
+    if args.runs < 1 or args.deterministic_runs < 1 or args.jobs < 1:
+        parser.error("--runs, --deterministic-runs and --jobs must be positive")
+    if args.stall_retries < 0 or args.stall_threshold <= 0 or args.wait_scale < 1:
+        parser.error("--stall-retries cannot be negative, --stall-threshold must be positive and --wait-scale "
+                     "at least 1")
     if args.out is None:
         parser.error("--out is required for terminal trials")
 
@@ -1538,54 +1726,76 @@ def main():
             builds[route] = {None: path}
     zj.BINS.update(builds.get("zellij", {}))  # None: the Zellij on PATH
 
-    totals = {}
+    plan = []  # n/a rows and the attempts to run, in the order their rows are written
+    for route, case in itertools.product(routes, cases):
+        spec = CASES[case]
+        runs = args.deterministic_runs if spec["deterministic"] else args.runs
+        for shell, binary in itertools.product(spec["shells"] or shells, builds[route]):
+            if route not in spec["routes"]:
+                plan.append({"case": case, **kind_fields(spec), "route": f"{route}:{binary}" if binary else route,
+                             "entry": "-", "shell": shell, "run": 0, "status": "n/a",
+                             "reason": unsupported_reason(spec, case, route)})
+                continue
+            plan += [(case, route, binary, shell, entry, sample, run) for entry, sample, run
+                     in itertools.product(spec["entries"](route), spec["samples"], range(1, runs + 1))]
     target = REPO / "target"
     target.mkdir(exist_ok=True)
+
+    def run_attempt(item, retry):
+        case, route, binary, shell, entry, sample, run = item
+        with tempfile.TemporaryDirectory(prefix="pc-", dir=target) as scratch:
+            work = Path(scratch)
+            # zj.Session creates its isolated sockets, config and HOME via tempfile.
+            tempfile.tempdir = scratch
+            try:
+                cfg = None
+                if shell != "-":
+                    cfg = shell_config(shell, executables[shell], zsh_modules, work)
+                elif CASES[case]["host"]:
+                    # A shell-independent case on a host session: Bash only starts its fixtures.
+                    cfg = shell_config("bash", shutil.which("bash"), None, work)
+                # Zellij builds are chosen through zj.BINS; other routes are found on PATH.
+                chosen = binary and route != "zellij"
+                with build_on_path(route, builds[route][binary], work) if chosen else nullcontext():
+                    row = attempt(case, route, binary, shell, run, cfg, work, args.framing, entry, sample=sample)
+            finally:
+                tempfile.tempdir = None
+        if retry:
+            row["retry"] = retry
+        return row
+
+    def lost(item, retry, exitcode):
+        case, route, binary, shell, entry, _, run = item
+        row = {"case": case, **kind_fields(CASES[case]), "route": f"{route}:{binary}" if binary else route,
+               "entry": entry, "shell": shell, "run": run, "status": "invalid",
+               "reason": f"the attempt's process exited with status {exitcode} without a row"}
+        return {**row, "retry": retry} if retry else row
+
+    stalls = Stalls()
+
+    def again(row):
+        return stalled(row, stalls, args.stall_threshold) and row.get("retry", 0) < args.stall_retries
+
+    totals, reruns = {}, 0
     to_stdout = args.out == Path("-")
     output = sys.stdout if to_stdout else args.out.open("w", encoding="utf-8")
     try:
-        for route, case in itertools.product(routes, cases):
-            spec = CASES[case]
-            runs = args.deterministic_runs if spec["deterministic"] else args.runs
-            for shell, binary in itertools.product(spec["shells"] or shells, builds[route]):
-                label = f"{route}:{binary}" if binary else route
-                if route not in spec["routes"]:
-                    row = {"case": case, **kind_fields(spec), "route": label, "entry": "-", "shell": shell,
-                           "run": 0, "status": "n/a", "reason": unsupported_reason(spec, case, route)}
-                    totals.setdefault((case, label, "-", shell), Counter())["n/a"] += 1
-                    print(json.dumps(row), file=output, flush=True)
-                    continue
-                for entry, sample, run in itertools.product(spec["entries"](route), spec["samples"], range(1, runs + 1)):
-                    with tempfile.TemporaryDirectory(prefix="pc-", dir=target) as scratch:
-                        work = Path(scratch)
-                        # zj.Session creates its isolated sockets, config and HOME via tempfile.
-                        tempfile.tempdir = scratch
-                        cfg = None
-                        if shell != "-":
-                            cfg = shell_config(shell, executables[shell], zsh_modules, work)
-                        elif spec["host"]:
-                            # A shell-independent case on a host session: Bash only starts its fixtures.
-                            cfg = shell_config("bash", shutil.which("bash"), None, work)
-                        # Zellij builds are chosen through zj.BINS; other routes are found on PATH.
-                        chosen = binary and route != "zellij"
-                        with build_on_path(route, builds[route][binary], work) if chosen else nullcontext():
-                            row = attempt(case, route, binary, shell, run, cfg, work, args.framing, entry, sample=sample)
-                    totals.setdefault((case, row["route"], entry, shell), Counter())[row["status"]] += 1
-                    if "verdicts" in row:
-                        count_verdicts(verdict_totals, case, row["route"], row["verdicts"])
-                    print(json.dumps(row), file=output, flush=True)
+        for rows in rows_in_order(plan, run_attempt, args.jobs, again, lost):
+            for row in rows:
+                cell = (row["case"], row["route"], row["entry"], row["shell"])
+                totals.setdefault(cell, Counter())[row["status"]] += 1
+                if "verdicts" in row and row["status"] != "invalid":
+                    count_verdicts(verdict_totals, row["case"], row["route"], row["verdicts"])
+                print(json.dumps(row), file=output, flush=True)
+            reruns += len(rows) - 1
     finally:
-        tempfile.tempdir = None
         if not to_stdout:
             output.close()
-    if to_stdout:
-        from contextlib import redirect_stdout
-        with redirect_stdout(sys.stderr):
-            print_table(totals)
-            if args.verdicts:
-                print_verdicts(verdict_totals)
-    else:
+    with redirect_stdout(sys.stderr) if to_stdout else nullcontext():
         print_table(totals)
+        if reruns:
+            print(f"{reruns} attempts ran again after a host stall of {args.stall_threshold:g} s or more; "
+                  "their invalid rows give the stalls.")
         if args.verdicts:
             print_verdicts(verdict_totals)
     return int(any(count["invalid"] for count in totals.values()))

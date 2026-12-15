@@ -167,6 +167,24 @@ class TerminalTableTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no cell of this table's routes"):
                 validator.matrix_rows([original], [retest, second])
 
+    def test_conformance_retries_after_a_host_stall_count_as_invalid_attempts(self):
+        rows = [{"route": "zellij", "case": "timing-slow", "entry": "host", "shell": "-", "run": run, "status": status,
+                 **({"retry": retry} if retry else {})}
+                for run, retry, status in ((1, 0, "pass"), (2, 0, "invalid"), (2, 1, "invalid"), (2, 2, "pass"),
+                                           (3, 0, "pass"))]
+        target = SCRIPTS.parent / "target"
+        target.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target) as scratch:
+            path = Path(scratch) / "run.jsonl"
+            path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+            cells, _ = validator.matrix_rows([path])
+            self.assertEqual(validator.matrix_outcome(cells["timing-slow", "zellij"]), "Pass, 2 invalid")
+            for broken in ([*rows, {**rows[0], "retry": 1}],  # a retry after a pass
+                           [*rows, rows[2]]):  # a duplicate retry
+                path.write_text("\n".join(map(json.dumps, broken)), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "a retry that follows no invalid attempt"):
+                    validator.matrix_rows([path])
+
     def test_summary_tables_render_the_saved_capture_and_trial_results(self):
         tables = validator.terminal_tables()
         terminals = tables["terminal-defaults"]

@@ -1094,13 +1094,14 @@ def cases(suite):
     # Each follows from a paste being text for one program at one moment.
     metadata = {"source": "consequence", "strength": "required"}
 
-    def case(name, judge, entries=None, deterministic=True, assumes="", **procedures):
+    def case(name, judge, entries=None, deterministic=True, assumes="", timing=False, **procedures):
         def run(ctx):
             ctx.phase = "setup"
             return procedures[ctx.route](suite, S, ctx)
         return suite.case(run, judge, routes=tuple(procedures), shells=("-",), host=False,
                           entries=lambda route: (entries or {}).get(route, ("host",)), unsupported=NA[name],
-                          deterministic=deterministic, requirement=REQUIREMENTS[name], assumes=assumes, **metadata)
+                          deterministic=deterministic, timing=timing, requirement=REQUIREMENTS[name], assumes=assumes,
+                          **metadata)
 
     native = {route: ("host", "native") for route in ROUTES}
     return {
@@ -1109,14 +1110,14 @@ def cases(suite):
         "ui-popup": case("ui-popup", judge_popup, {"zellij": ("host", "native-id")}, tmux=tmux_popup,
                          zellij=zellij_popup),
         # Whether two pastes interleave depends on how their writes are read, so it is not deterministic.
-        "recipient-concurrent": case("recipient-concurrent", judge_concurrent, native, deterministic=False,
+        "recipient-concurrent": case("recipient-concurrent", judge_concurrent, native, deterministic=False, timing=True,
                                      tmux=tmux_concurrent, zellij=zellij_concurrent, screen=screen_concurrent),
         "lifecycle-detach": case("lifecycle-detach", judge_detach, tmux=tmux_detach, zellij=zellij_detach,
-                                 screen=screen_detach,
+                                 screen=screen_detach, timing=True,
                                  assumes="no route ends an idle paste by itself within 4.5 s of its start"),
         "ordering": case("ordering", judge_ordering, tmux=tmux_ordering),
         # A time measurement: not deterministic. It runs on every route, through the suite's Host.
-        "complexity": suite.case(lambda ctx: complexity(suite, ctx), judge_complexity, shells=("-",),
+        "complexity": suite.case(lambda ctx: complexity(suite, ctx), judge_complexity, shells=("-",), timing=True,
                                  kind="liveness", requirement=REQUIREMENTS["complexity"], **metadata,
                                  entries=lambda route: ("host", "native") if route in suite.NATIVE_ROUTES
                                  else ("host",)),

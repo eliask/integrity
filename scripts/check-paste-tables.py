@@ -312,12 +312,18 @@ def matrix_rows(paths, reruns=()):
     for (case, route), rows in cells.items():
         groups = defaultdict(list)
         for row in rows:
-            groups[(row["entry"], row["shell"])].append(row["run"])
-        for key, runs in groups.items():
+            groups[(row["entry"], row["shell"])].append((row["run"], row.get("retry", 0), row["status"]))
+        for key, attempts in groups.items():
+            runs = [run for run, retry, _ in attempts if not retry]
             if runs == [0]:
                 continue
             if sorted(runs) != list(range(1, max(runs) + 1)) or max(runs) not in (3, 20):
                 raise ValueError(f"{case} {route} {key}: incomplete or duplicate attempts {sorted(runs)}")
+            # The suite runs an attempt again only after a host stall made it invalid, and numbers each retry.
+            tried = {(run, retry): status for run, retry, status in attempts}
+            if len(tried) != len(attempts) or any(tried.get((run, retry - 1)) != "invalid"
+                                                  for run, retry in tried if retry):
+                raise ValueError(f"{case} {route} {key}: a retry that follows no invalid attempt, or a duplicate")
     return cells, order
 
 

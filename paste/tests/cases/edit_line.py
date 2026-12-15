@@ -76,7 +76,7 @@ def settle(suite, host):
         now, current = time.monotonic(), len(host.output)
         if current != size:
             size, changed = current, now
-        return now - changed >= suite.IDLE
+        return now - changed >= suite.patience(suite.IDLE)
 
     host.wait(quiet, "host output did not settle")
 

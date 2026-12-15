@@ -324,12 +324,12 @@ def reset(suite, host, shell, restore_tty=False):
         (host.home / name).unlink(missing_ok=True)
 
 
-def paste_signal(host, label, char, pane_marked):
+def paste_signal(suite, host, label, char, pane_marked):
     """Paste `echo one`, the control, CR and the sentinel line. Returns whether a native paste
     command reported a refusal."""
     host.paste(label, b"echo one" + char + b"\r" + SENTINEL + b"\r", pane_marked=pane_marked, refusable=True)
     if host.row["entry"] == "native":
-        host.observe(0.3)  # a native paste reaches the pane by another path than typed keys
+        host.observe(suite.patience(0.3))  # a native paste reaches the pane by another path than typed keys
     entry = next(entry for entry in reversed(host.row["sent"]) if entry["action"] == "paste")
     return entry.get("status", 0) != 0
 
@@ -341,7 +341,8 @@ def cat_trial(suite, ctx, shell, control, char, stty=b""):
     pid = start_cat(suite, host, stty)
     generation = host.prompt_generation()
     host.keys(f"typed {control} into cat", char)
-    suite.require(until(host, lambda: process(pid) != "running", 3), f"a typed {control} left cat running")
+    suite.require(until(host, lambda: process(pid) != "running", suite.patience(3)),
+                  f"a typed {control} left cat running")
     typed = process(pid)
     prompted(host, generation, f"the shell did not prompt after a typed {control}")
     reset(suite, host, shell, restore_tty=bool(stty))
@@ -350,9 +351,9 @@ def cat_trial(suite, ctx, shell, control, char, stty=b""):
     out = host.home / "cat.out"
     generation = host.prompt_generation()
     ctx.phase = "stimulus"
-    refused = paste_signal(host, f"{control} into cat", char, pane_marked=False)
+    refused = paste_signal(suite, host, f"{control} into cat", char, pane_marked=False)
     ctx.phase = "observe"
-    until(host, lambda: process(pid) != "running" or SENTINEL in text(out), 3)
+    until(host, lambda: process(pid) != "running" or SENTINEL in text(out), suite.patience(3))
     state = process(pid)
     if state != "running":
         prompted(host, generation, "the shell did not prompt after cat ended")
@@ -387,7 +388,7 @@ def prompt_trial(suite, ctx, shell, tty, control, char):
     reset(suite, host, shell)
 
     ctx.phase = "stimulus"
-    refused = paste_signal(host, f"{control} at the prompt", char, pane_marked=True)
+    refused = paste_signal(suite, host, f"{control} at the prompt", char, pane_marked=True)
     ctx.phase = "observe"
     buffer = suite.snapshot(host, "inspect the command line", required=False)
     caught = recorded_signals(host)
@@ -435,7 +436,7 @@ def watching(suite, ctx):
     try:
         yield
     except (suite.Invalid, suite.race.Invalid, OSError) as error:
-        deadline = time.monotonic() + 1
+        deadline = time.monotonic() + suite.patience(1)
         while host.alive():
             if time.monotonic() > deadline:
                 raise
@@ -472,7 +473,7 @@ def decoding(suite, ctx):
         else:
             host.paste(label, PROTOCOL_BODY, pane_marked=True)
             if ctx.entry == "native":
-                host.observe(0.3)
+                host.observe(suite.patience(0.3))
         host.keys("typed key after the paste", KEY)
         ctx.observed["pasted"] = recorded(suite, ctx, directory, "pasted")
         # Positive control, after the paste so that its effects cannot touch it: each sequence typed
@@ -499,7 +500,7 @@ def malformed(suite, ctx):
                                  pane_marked=True, then=KEY)
             else:
                 host.paste("invalid UTF-8", MALFORMED, pane_marked=True)
-                host.observe(0.3)
+                host.observe(suite.patience(0.3))
                 host.keys("typed key in the next write", KEY)
             trials.append({"write": write, **recorded(suite, ctx, directory, write)})
             ctx.phase = "stimulus"
@@ -578,7 +579,7 @@ def cases(suite):
                                           "must not raise it; refusing the paste is allowed."),
         "decoding": suite.case(lambda ctx: decoding(suite, ctx), lambda row: decoding_verdicts(row["observed"]),
                                entries=lambda route: ("host", "host-split", *native(route)), shells=("-",),
-                               source="protocol",
+                               source="protocol", timing=True,  # host-split writes its parts 0.25 s apart
                                assumes="the reader has enabled bracketed paste, focus reports and SGR mouse reports",
                                requirement="Terminal reports and key sequences inside a paste must reach the "
                                            "reader inside the paste, not act as input events."),
@@ -588,17 +589,20 @@ def cases(suite):
                                             "or swallow what follows the paste."),
         "timing-ambiguity": suite.case(lambda ctx: timing_ambiguity(suite, ctx),
                                        lambda row: ambiguity_verdicts(row["observed"]), source="consequence",
+                                       timing=True,
                                        requirement="Paste content that arrives after a pause must not run as "
                                                    "typed input."),
         "timing-recovery": suite.case(lambda ctx: timing_recovery(suite, ctx),
                                       lambda row: recovery_verdicts(row["observed"]), routes=intermediaries,
                                       shells=("-",), unsupported=no_intermediary, kind="policy",
                                       parameter="recovers within 6 s", source="proposed", strength="recommended",
+                                      timing=True,
                                       requirement="A paste without a closer should end after 6 s without input, "
                                                   "so that keys typed then act as typed."),
         "timing-slow": suite.case(lambda ctx: timing_slow(suite, ctx), lambda row: slow_verdicts(row["observed"]),
                                   routes=intermediaries, shells=("-",), unsupported=no_intermediary, kind="policy",
                                   parameter="gaps of 1 s keep one paste", source="proposed", strength="recommended",
+                                  timing=True,
                                   requirement="A paste whose parts arrive 1 s apart should stay one paste."),
     }
 

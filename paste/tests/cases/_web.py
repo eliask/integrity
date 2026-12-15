@@ -30,7 +30,8 @@ import threading
 import time
 
 HERE = Path(__file__).resolve().parent
-zj = describe = isolated = None  # set by delivery.py: the suite's zj and describe, and isolated()
+# Set by delivery.py: the suite's zj, describe and patience, and isolated().
+zj = describe = patience = isolated = None
 MODE_ON = b"\x1b[?2004h"
 
 
@@ -147,6 +148,7 @@ class WebEnv:
         return bytes(out)
 
     def settle(self, quiet=0.7, limit=5.0):
+        quiet, limit = patience(quiet), patience(limit)
         log = self.home / "rec.log"
         start = last_change = time.monotonic()
         last = -1

@@ -40,6 +40,7 @@ FRAMES = re.compile(re.escape(OPEN) + b"|" + re.escape(CLOSE))
 READY = b"CV_RECORDER_READY"
 CONTROL = b"\x03"  # typed after each byte-classes paste; it must still arrive as a typed ^C
 FFFD = "\ufffd".encode()
+# Waits for readiness or output, which --wait-scale multiplies.
 MARKER_WAIT = 3.0  # seconds for typed keys to reach the pane
 RECORDER_WAIT = 30  # seconds for the recorder to start in a fresh pane; uv and Python are slow on a busy host
 NATIVE_WAIT = 0.5  # seconds for a native paste to start arriving before typed keys follow it
@@ -441,7 +442,8 @@ class Sessions:
         self.tags += 1
         self.survive(lambda: self.write(keys + tag))
         self.ctx.phase = "observe"
-        self.until(lambda: tag in self.read()[self.offset:] or not self.host.alive(), MARKER_WAIT)
+        self.until(lambda: tag in self.read()[self.offset:] or not self.host.alive(),
+                   self.suite.patience(MARKER_WAIT))
         data = self.read()
         end = data.find(tag, self.offset)
         record.update(pane=self.suite.describe(data[self.offset:end] if end >= 0 else data[self.offset:]),
@@ -492,7 +494,8 @@ def native_paste(sessions, record, body):
     # arrive unframed and go quiet, before the keys follow it.
     start = sessions.offset
     grew = []
-    sessions.until(lambda: CLOSE in sessions.read()[start:] or quiet(sessions, grew), NATIVE_WAIT)
+    sessions.until(lambda: CLOSE in sessions.read()[start:] or quiet(sessions, grew),
+                   sessions.suite.patience(NATIVE_WAIT))
 
 
 def quiet(sessions, sizes):
@@ -589,7 +592,7 @@ def cases(suite):
                         "stopping the route or the next typed key."),
         "split-points": suite.case(
             lambda ctx: split_points(suite, ctx), lambda row: split_verdicts(row["observed"]),
-            shells=("-",), host=False, deterministic=True, source="protocol",
+            shells=("-",), host=False, deterministic=True, source="protocol", timing=True,
             requirement="A paste must reach the pane in one frame, with only its controls and invalid bytes "
                         "removed or replaced, and the same wherever the host's input is split between reads."),
     }
