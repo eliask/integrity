@@ -9,8 +9,8 @@ use bounded_unicode::Edition;
 use text_policy::{
     AdmissionRequirements, Attribution, Budget, BuildError, DecidingTarget, Execution, Exhaustion,
     FieldId, IngressConfig, IngressDecode, Input, Limits, MeasureOutcome, Outcome, PackId, PackSet,
-    PolicyBuilder, PolicyDocumentError, Profile, Repertoire, ReportOptions, RuleId, SectionState,
-    SourceId, Unit, Workspace, decode_ingress, inspect_in, measure_in,
+    PolicyBuilder, PolicyDocumentError, Profile, RepairRecord, Repertoire, ReportOptions, RuleId,
+    SectionState, SourceId, Span, Unit, Workspace, decode_ingress, inspect_in, measure_in,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -917,5 +917,145 @@ fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
         "NFC repair spilled past storage cap: {} > {}",
         stats_cap.peak_requested,
         cap_budget.working_storage_bytes()
+    );
+}
+
+#[test]
+fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
+    let nfc_profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .repair(RuleId::NON_NFC_V1)
+        .compile()
+        .unwrap();
+    let cr_profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .repair(RuleId::CR_V1)
+        .compile()
+        .unwrap();
+    let opts = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .edit_map(false);
+
+    // 1. PassReplacements::Arena + CompactReplacement::Owned (>20 bytes coalesced NFC replacement)
+    //    and PassReplacements::RepeatedByte { buf } (>64 bytes coalesced CR replacement).
+    let nfc_22_in = "e\u{0301}".repeat(11);
+    let nfc_22_out = "\u{00E9}".repeat(11);
+    assert_eq!(nfc_22_out.len(), 22);
+    let cr_70_in = "\r".repeat(70);
+    let cr_70_out = "\n".repeat(70);
+
+    for (label, profile, input_str, expected_out) in [
+        (
+            "nfc_arena_owned",
+            &nfc_profile,
+            nfc_22_in.as_str(),
+            nfc_22_out.as_str(),
+        ),
+        (
+            "cr_repeated_buf",
+            &cr_profile,
+            cr_70_in.as_str(),
+            cr_70_out.as_str(),
+        ),
+    ] {
+        let budget = Budget::for_max_input(1024);
+        let (peak_tracked, stats) = run_with_probe(None, || {
+            Execution::with_scope(budget, |scope| {
+                let src = scope.register_source(Input::str(input_str)).unwrap();
+                let ev = scope.evaluate_in(profile, src, &opts).unwrap();
+                let acc = ev.accepted().unwrap();
+                assert_eq!(acc.as_str(), expected_out, "{label}");
+                assert_eq!(acc.inner().ledger().len(), 1, "{label}");
+                assert_eq!(
+                    acc.inner()
+                        .ledger()
+                        .records()
+                        .first()
+                        .unwrap()
+                        .replacement(),
+                    expected_out,
+                    "{label}"
+                );
+                scope.usage().peak_working_storage_bytes()
+            })
+        });
+        assert!(
+            u64::try_from(stats.peak_requested).unwrap() <= peak_tracked,
+            "{label}: observed peak requested {} exceeded tracked peak {peak_tracked}",
+            stats.peak_requested
+        );
+
+        // Tight working_storage_bytes (peak - 1) must fail closed without spilling.
+        let tight = budget.with_working_storage_bytes(peak_tracked.saturating_sub(1));
+        let (tight_out, tight_stats) = run_with_probe(None, || {
+            Execution::with_scope(tight, |scope| {
+                let src = scope.register_source(Input::str(input_str)).unwrap();
+                let ev = scope.evaluate_in(profile, src, &opts).unwrap();
+                ev.into_inner().into_outcome()
+            })
+        });
+        assert_eq!(
+            tight_out,
+            Outcome::Incomplete(Exhaustion::WorkingStorage),
+            "{label}"
+        );
+        assert!(
+            u64::try_from(tight_stats.peak_requested).unwrap() <= tight.working_storage_bytes(),
+            "{label}: tight peak requested {} exceeded {}",
+            tight_stats.peak_requested,
+            tight.working_storage_bytes()
+        );
+
+        // Exhaustive OOM injection sweep.
+        for nth in 0..=stats.alloc_calls {
+            run_with_probe(Some(nth), || {
+                Execution::with_scope(budget, |scope| {
+                    let src = match scope.register_source(Input::str(input_str)) {
+                        Ok(s) => s,
+                        Err(err) => {
+                            assert_eq!(err, text_policy::RegisterError::AllocationFailed);
+                            return;
+                        }
+                    };
+                    let ev = scope.evaluate_in(profile, src, &opts).unwrap();
+                    match ev.outcome() {
+                        Outcome::Pass(acc) => assert_eq!(acc.as_str(), expected_out),
+                        Outcome::Incomplete(ex) => {
+                            assert_eq!(*ex, Exhaustion::AllocationFailed, "{label} fail#{nth}");
+                        }
+                        Outcome::Refuse(_) => panic!("{label} unexpected refuse at fail#{nth}"),
+                    }
+                });
+            });
+        }
+    }
+
+    // 2. RepairRangeState::Overflow under TrackingAllocator OOM sweep (String::new() makes 0 prior allocs).
+    let zero_span = Span::new(SourceId::new(0), 1, 2);
+    let (rec_ok, ov_stats) = run_with_probe(None, || {
+        RepairRecord::new(
+            RuleId::PASTE_DEBRIS_V1,
+            0..3,
+            String::new(),
+            Attribution::Unavailable,
+            zero_span,
+        )
+    });
+    assert!(rec_ok.is_some());
+    assert_eq!(ov_stats.alloc_calls, 1);
+    let (res_oom, _) = run_with_probe(Some(0), || {
+        RepairRecord::new(
+            RuleId::PASTE_DEBRIS_V1,
+            0..3,
+            String::new(),
+            Attribution::Unavailable,
+            zero_span,
+        )
+    });
+    assert!(
+        res_oom.is_none(),
+        "RepairRecord::new Overflow should return None on OOM"
     );
 }

@@ -368,7 +368,7 @@
       "exhaust_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 2135,
+        "working_storage_bytes": 1233,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
@@ -376,7 +376,7 @@
       "pass_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 2136,
+        "working_storage_bytes": 1234,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
@@ -384,7 +384,7 @@
       "expected_output": "a\n\u00e9b",
       "expected_reg_live_bytes": 160,
       "expected_post_eval_live_bytes": 712,
-      "expected_peak_bytes": 2136,
+      "expected_peak_bytes": 1234,
       "expected_work": 89,
       "sweep_start_bytes": 64,
       "sweep_end_inclusive": 2968,
@@ -440,7 +440,7 @@
       "optional_only_pass_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 6760,
+        "working_storage_bytes": 3120,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
@@ -448,7 +448,7 @@
       "exhaust_required_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 9031,
+        "working_storage_bytes": 5223,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
@@ -456,12 +456,12 @@
       "pass_required_budget": {
         "input_bytes": 1024,
         "output_bytes": 1024,
-        "working_storage_bytes": 9032,
+        "working_storage_bytes": 5224,
         "work": 100000,
         "optional_work": null,
         "optional_storage_bytes": null
       },
-      "expected_peak_bytes": 9032,
+      "expected_peak_bytes": 5224,
       "expected_work": 341
     },
     {

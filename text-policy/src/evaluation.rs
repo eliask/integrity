@@ -1164,7 +1164,7 @@ pub(crate) struct DecidingMatch {
 
 struct Provenance {
     edit_map: EditMap,
-    replacements: Vec<Vec<String>>,
+    replacements: Vec<rewrite::PassReplacements>,
     replacements_cap: usize,
 }
 
@@ -1180,7 +1180,7 @@ impl Provenance {
     fn push_pass(
         &mut self,
         pass: EditPass,
-        replacements: Vec<String>,
+        mut replacements: rewrite::PassReplacements,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         if !self
@@ -1188,60 +1188,86 @@ impl Provenance {
             .try_push_pass_tracked(pass, acct.storage.as_deref_mut())
             .map_err(Accounting::map_storage_fail)?
         {
+            replacements.release(acct.storage.as_deref_mut());
             return Err(Exhaustion::Internal);
         }
-        acct.push_tracked(
-            &mut self.replacements,
-            &mut self.replacements_cap,
-            replacements,
-        )
+        if let Err(ex) =
+            acct.reserve_tracked_vec(&mut self.replacements, &mut self.replacements_cap, 1, true)
+        {
+            replacements.release(acct.storage.as_deref_mut());
+            return Err(ex);
+        }
+        self.replacements.push(replacements);
+        Ok(())
     }
 
     fn build_ledger(&mut self, acct: &mut Accounting<'_>) -> Result<RepairLedger, Exhaustion> {
         if self.edit_map.passes().is_empty() {
             return Ok(RepairLedger::default());
         }
-        let coalesced = self
-            .edit_map
-            .compute_surviving_spans_tracked(&mut acct.work, acct.storage.as_deref_mut())
-            .map_err(map_span_compute_err)?;
-        let total_replacements: usize = self.replacements.iter().map(Vec::len).sum();
-        if coalesced.len() != total_replacements {
-            return Err(Exhaustion::Internal);
-        }
-
+        let total_records = self.edit_map.count_coalesced_records();
         let mut records = Vec::new();
         let mut records_cap = 0usize;
-        acct.reserve_tracked_vec(&mut records, &mut records_cap, coalesced.len(), false)?;
+        acct.reserve_tracked_vec(&mut records, &mut records_cap, total_records, false)?;
 
-        let mut repl_iter = self.replacements.iter_mut().flatten();
-        for rec in coalesced {
-            if let Err(ex) = acct.work.charge_u64(1) {
-                acct.release_tracked_vec(&mut records, &mut records_cap);
-                return Err(ex);
-            }
-            let Some(repl_slot) = repl_iter.next() else {
-                acct.release_tracked_vec(&mut records, &mut records_cap);
-                return Err(Exhaustion::Internal);
-            };
-            let (Ok(start), Ok(end)) = (
-                usize::try_from(rec.pass_input().start),
-                usize::try_from(rec.pass_input().end),
-            ) else {
-                acct.release_tracked_vec(&mut records, &mut records_cap);
-                return Err(Exhaustion::Internal);
-            };
-            let repl = std::mem::take(repl_slot);
-            let rule = rec.rule();
-            let surviving = rec.surviving();
-            let attribution = rec.into_attribution();
-            let Some(record) = RepairRecord::new(rule, start..end, repl, attribution, surviving)
-            else {
-                acct.release_tracked_vec(&mut records, &mut records_cap);
-                return Err(Exhaustion::Internal);
-            };
-            records.push(record);
+        let mut cur_pass_idx = usize::MAX;
+        let mut arena_cursor = 0usize;
+        let replacements = &self.replacements;
+        let res = self
+            .edit_map
+            .visit_coalesced_spans_tracked(
+                &mut acct.work,
+                acct.storage.as_deref_mut(),
+                |pass_idx, rule, pass_input, pass_output, attribution, surviving, work, storage| {
+                    work.charge_u64(1).map_err(SpanComputeError::Meter)?;
+                    if pass_idx != cur_pass_idx {
+                        cur_pass_idx = pass_idx;
+                        arena_cursor = 0;
+                    }
+                    let pass_repl = replacements
+                        .get(pass_idx)
+                        .ok_or(SpanComputeError::Meter(Exhaustion::Internal))?;
+                    let repl_len = pass_output
+                        .end
+                        .checked_sub(pass_output.start)
+                        .and_then(|len| usize::try_from(len).ok())
+                        .ok_or(SpanComputeError::Meter(Exhaustion::Internal))?;
+                    let repl_str = pass_repl
+                        .slice_for_len(&mut arena_cursor, repl_len)
+                        .ok_or(SpanComputeError::Meter(Exhaustion::Internal))?;
+                    let (Ok(start), Ok(end)) = (
+                        usize::try_from(pass_input.start),
+                        usize::try_from(pass_input.end),
+                    ) else {
+                        return Err(SpanComputeError::Meter(Exhaustion::Internal));
+                    };
+                    let record = RepairRecord::try_new_tracked(
+                        rule,
+                        start..end,
+                        repl_str,
+                        attribution,
+                        surviving,
+                        storage,
+                    )
+                    .map_err(SpanComputeError::Meter)?;
+                    records.push(record);
+                    Ok(())
+                },
+            )
+            .map_err(map_span_compute_err);
+
+        if let Err(ex) = res {
+            acct.release_tracked_vec(&mut records, &mut records_cap);
+            return Err(ex);
         }
+        if records.len() != total_records {
+            acct.release_tracked_vec(&mut records, &mut records_cap);
+            return Err(Exhaustion::Internal);
+        }
+        for repl in &mut self.replacements {
+            repl.release(acct.storage.as_deref_mut());
+        }
+        acct.release_tracked_vec(&mut self.replacements, &mut self.replacements_cap);
 
         Ok(RepairLedger::from_records(records))
     }
@@ -3628,17 +3654,26 @@ struct ProvenanceReplayEntries<'a> {
     passes: std::slice::Iter<'a, EditPass>,
     current_pass: Option<&'a EditPass>,
     edit_cursor: usize,
-    replacements: std::iter::Flatten<std::slice::Iter<'a, Vec<String>>>,
+    pass_repls: std::slice::Iter<'a, rewrite::PassReplacements>,
+    current_repl: Option<&'a rewrite::PassReplacements>,
+    arena_cursor: usize,
 }
 
 impl<'a> ProvenanceReplayEntries<'a> {
-    fn new(edit_map: &'a EditMap, keep_passes: usize, replacements: &'a [Vec<String>]) -> Self {
+    fn new(
+        edit_map: &'a EditMap,
+        keep_passes: usize,
+        replacements: &'a [rewrite::PassReplacements],
+    ) -> Self {
         let slice = edit_map.passes().get(..keep_passes).unwrap_or(&[]);
+        let repl_slice = replacements.get(..keep_passes).unwrap_or(&[]);
         Self {
             passes: slice.iter(),
             current_pass: None,
             edit_cursor: 0,
-            replacements: replacements.iter().flatten(),
+            pass_repls: repl_slice.iter(),
+            current_repl: None,
+            arena_cursor: 0,
         }
     }
 }
@@ -3652,33 +3687,48 @@ impl<'a> Iterator for ProvenanceReplayEntries<'a> {
                 Some(pass) => pass,
                 None => {
                     let next_pass = self.passes.next()?;
+                    self.current_repl = self.pass_repls.next();
                     self.current_pass = Some(next_pass);
                     self.edit_cursor = 0;
+                    self.arena_cursor = 0;
                     next_pass
                 }
             };
             let edits = pass.edits();
             let Some(first) = edits.get(self.edit_cursor) else {
                 self.current_pass = None;
+                self.current_repl = None;
                 continue;
             };
             let in_start = first.record_before().start;
+            let out_start = first.record_after().start;
             let mut in_end = first.record_before().end;
+            let mut out_end = first.record_after().end;
             self.edit_cursor += 1;
             while let Some(next) = edits.get(self.edit_cursor) {
                 if next.record_before().start != in_end {
                     break;
                 }
                 in_end = next.record_before().end;
+                out_end = next.record_after().end;
                 self.edit_cursor += 1;
             }
-            let Some(repl) = self.replacements.next() else {
+            let Some(pass_repl) = self.current_repl else {
+                return Some(Err(Exhaustion::Internal));
+            };
+            let Some(repl_len) = out_end
+                .checked_sub(out_start)
+                .and_then(|len| usize::try_from(len).ok())
+            else {
+                return Some(Err(Exhaustion::Internal));
+            };
+            let Some(repl) = pass_repl.slice_for_len(&mut self.arena_cursor, repl_len) else {
                 return Some(Err(Exhaustion::Internal));
             };
             let (Ok(start), Ok(end)) = (usize::try_from(in_start), usize::try_from(in_end)) else {
                 return Some(Err(Exhaustion::Internal));
             };
-            return Some(Ok((pass.rule(), start..end, repl.as_str())));
+            return Some(Ok((pass.rule(), start..end, repl)));
         }
     }
 }

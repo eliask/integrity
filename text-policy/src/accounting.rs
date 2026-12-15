@@ -7,7 +7,8 @@ use std::str::CharIndices;
 use bounded_unicode::{Meter, grapheme, normalization};
 
 use crate::execution::{
-    StorageAccount, StorageFail, grow_tracked_string, grow_tracked_vec, shrink_tracked_vec_exact,
+    StorageAccount, StorageFail, grow_tracked_string, grow_tracked_vec, grow_tracked_vec_sublinear,
+    shrink_tracked_vec_exact,
 };
 use crate::{CancelSignal, Exhaustion};
 
@@ -281,6 +282,21 @@ impl<'a> Accounting<'a> {
                 self.storage.as_deref_mut(),
             )
             .map_err(Self::map_storage_fail)?;
+        }
+        vec.push(value);
+        Ok(())
+    }
+
+    pub(crate) fn push_tracked_sublinear<T>(
+        &mut self,
+        vec: &mut Vec<T>,
+        requested_cap: &mut usize,
+        value: T,
+    ) -> Result<(), Exhaustion> {
+        let needed = vec.len().checked_add(1).ok_or(Exhaustion::WorkingStorage)?;
+        if needed > *requested_cap {
+            grow_tracked_vec_sublinear(vec, requested_cap, needed, self.storage.as_deref_mut())
+                .map_err(Self::map_storage_fail)?;
         }
         vec.push(value);
         Ok(())

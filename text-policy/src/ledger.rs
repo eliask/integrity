@@ -4,18 +4,311 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::accounting::Accounting;
-use crate::execution::{TrackedString, grow_tracked_string};
-use crate::{Attribution, Exhaustion, RepairImpact, ResolvedPolicy, RuleAction, RuleId, Span};
+use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
+use crate::{
+    Attribution, Exhaustion, RepairImpact, ResolvedPolicy, RuleAction, RuleId, SourceId, Span,
+};
+
+const INLINE_REPL_CAP: usize = 20;
+
+#[derive(Clone)]
+enum CompactReplacement {
+    Static {
+        rule: RuleId,
+        impact: RepairImpact,
+        text: &'static str,
+    },
+    Inline {
+        rule: RuleId,
+        impact: RepairImpact,
+        len: u8,
+        bytes: [u8; INLINE_REPL_CAP],
+    },
+    Owned {
+        rule: RuleId,
+        impact: RepairImpact,
+        text: Box<str>,
+    },
+}
+
+fn static_replacement(text: &str) -> Option<&'static str> {
+    match text {
+        "" => Some(""),
+        "\n" => Some("\n"),
+        " " => Some(" "),
+        "-" => Some("-"),
+        _ => None,
+    }
+}
+
+impl CompactReplacement {
+    fn from_str_tracked(
+        rule: RuleId,
+        impact: RepairImpact,
+        text: &str,
+        storage: Option<&mut StorageAccount>,
+    ) -> Result<Self, Exhaustion> {
+        if let Some(static_text) = static_replacement(text) {
+            return Ok(Self::Static {
+                rule,
+                impact,
+                text: static_text,
+            });
+        }
+        if let Ok(len) = u8::try_from(text.len())
+            && text.len() <= INLINE_REPL_CAP
+        {
+            let mut bytes = [0u8; INLINE_REPL_CAP];
+            if let Some(dst) = bytes.get_mut(..text.len()) {
+                dst.copy_from_slice(text.as_bytes());
+                return Ok(Self::Inline {
+                    rule,
+                    impact,
+                    len,
+                    bytes,
+                });
+            }
+        }
+        let mut buf = String::new();
+        let mut cap = 0usize;
+        grow_tracked_string(&mut buf, &mut cap, text.len(), false, storage)
+            .map_err(Accounting::map_storage_fail)?;
+        buf.push_str(text);
+        Ok(Self::Owned {
+            rule,
+            impact,
+            text: buf.into_boxed_str(),
+        })
+    }
+
+    fn from_string_fallible(rule: RuleId, impact: RepairImpact, text: String) -> Option<Self> {
+        if let Some(static_text) = static_replacement(&text) {
+            return Some(Self::Static {
+                rule,
+                impact,
+                text: static_text,
+            });
+        }
+        if let Ok(len) = u8::try_from(text.len())
+            && text.len() <= INLINE_REPL_CAP
+        {
+            let mut bytes = [0u8; INLINE_REPL_CAP];
+            if let Some(dst) = bytes.get_mut(..text.len()) {
+                dst.copy_from_slice(text.as_bytes());
+                return Some(Self::Inline {
+                    rule,
+                    impact,
+                    len,
+                    bytes,
+                });
+            }
+        }
+        let mut buf = String::new();
+        buf.try_reserve_exact(text.len()).ok()?;
+        buf.push_str(&text);
+        Some(Self::Owned {
+            rule,
+            impact,
+            text: buf.into_boxed_str(),
+        })
+    }
+
+    fn release_tracked(self, storage: Option<&mut StorageAccount>) {
+        if let Self::Owned { text, .. } = self
+            && let Some(acc) = storage
+        {
+            acc.release(u64::try_from(text.len()).unwrap_or(u64::MAX));
+        }
+    }
+
+    const fn rule(&self) -> RuleId {
+        match self {
+            Self::Static { rule, .. } | Self::Inline { rule, .. } | Self::Owned { rule, .. } => {
+                *rule
+            }
+        }
+    }
+
+    const fn impact(&self) -> RepairImpact {
+        match self {
+            Self::Static { impact, .. }
+            | Self::Inline { impact, .. }
+            | Self::Owned { impact, .. } => *impact,
+        }
+    }
+
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Static { text, .. } => text,
+            Self::Inline { len, bytes, .. } => bytes
+                .get(..usize::from(*len))
+                .and_then(|slice| std::str::from_utf8(slice).ok())
+                .unwrap_or(""),
+            Self::Owned { text, .. } => text,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RepairRangeOverflow {
+    pass_input_range: Range<usize>,
+    final_span: Option<Span>,
+}
+
+#[derive(Clone)]
+enum RepairRangeState {
+    Inline {
+        pass_start: u32,
+        pass_end: u32,
+        final_source: u32,
+        final_start: u32,
+        final_end: u32,
+    },
+    Overflow(Box<[RepairRangeOverflow]>),
+}
+
+impl RepairRangeState {
+    fn try_inline(pass_input_range: &Range<usize>, final_span: Option<Span>) -> Option<Self> {
+        let (Ok(pass_start), Ok(pass_end)) = (
+            u32::try_from(pass_input_range.start),
+            u32::try_from(pass_input_range.end),
+        ) else {
+            return None;
+        };
+        match final_span {
+            None => Some(Self::Inline {
+                pass_start,
+                pass_end,
+                final_source: 0,
+                final_start: 0,
+                final_end: 0,
+            }),
+            Some(span)
+                if span.source().raw() > 0
+                    && let (Ok(final_source), Ok(final_start), Ok(final_end)) = (
+                        u32::try_from(span.source().raw()),
+                        u32::try_from(span.start()),
+                        u32::try_from(span.end()),
+                    ) =>
+            {
+                Some(Self::Inline {
+                    pass_start,
+                    pass_end,
+                    final_source,
+                    final_start,
+                    final_end,
+                })
+            }
+            Some(_) => None,
+        }
+    }
+
+    fn try_new_tracked(
+        pass_input_range: Range<usize>,
+        final_span: Option<Span>,
+        storage: Option<&mut StorageAccount>,
+    ) -> Result<Self, Exhaustion> {
+        if let Some(inline) = Self::try_inline(&pass_input_range, final_span) {
+            return Ok(inline);
+        }
+        let overflow_bytes = u64::try_from(std::mem::size_of::<RepairRangeOverflow>())
+            .map_err(|_| Exhaustion::WorkingStorage)?;
+        let mut vec = Vec::new();
+        if let Some(acc) = storage {
+            acc.reserve(overflow_bytes)
+                .map_err(|()| Exhaustion::WorkingStorage)?;
+            if vec.try_reserve_exact(1).is_err() {
+                acc.release(overflow_bytes);
+                return Err(Exhaustion::AllocationFailed);
+            }
+        } else if vec.try_reserve_exact(1).is_err() {
+            return Err(Exhaustion::AllocationFailed);
+        }
+        vec.push(RepairRangeOverflow {
+            pass_input_range,
+            final_span,
+        });
+        Ok(Self::Overflow(vec.into_boxed_slice()))
+    }
+
+    fn try_new(pass_input_range: Range<usize>, final_span: Option<Span>) -> Option<Self> {
+        Self::try_new_tracked(pass_input_range, final_span, None).ok()
+    }
+
+    fn pass_input_range(&self) -> Range<usize> {
+        match self {
+            Self::Inline {
+                pass_start,
+                pass_end,
+                ..
+            } => {
+                usize::try_from(*pass_start).unwrap_or(usize::MAX)
+                    ..usize::try_from(*pass_end).unwrap_or(usize::MAX)
+            }
+            Self::Overflow(ov) => ov
+                .first()
+                .map_or(0..0, |entry| entry.pass_input_range.clone()),
+        }
+    }
+
+    fn final_span(&self) -> Option<Span> {
+        match self {
+            Self::Inline {
+                final_source,
+                final_start,
+                final_end,
+                ..
+            } => {
+                if *final_source == 0 {
+                    None
+                } else {
+                    Span::new(
+                        SourceId::new(u64::from(*final_source)),
+                        u64::from(*final_start),
+                        u64::from(*final_end),
+                    )
+                }
+            }
+            Self::Overflow(ov) => ov.first().and_then(|entry| entry.final_span),
+        }
+    }
+}
 
 /// A single coalesced repair record in a `core@1` repair ledger.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct RepairRecord {
-    rule: RuleId,
-    impact: RepairImpact,
-    pass_input_range: Range<usize>,
-    replacement: String,
     attribution: Attribution,
-    final_span: Option<Span>,
+    replacement: CompactReplacement,
+    ranges: RepairRangeState,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<RepairRecord>() <= 80);
+
+impl PartialEq for RepairRecord {
+    fn eq(&self, other: &Self) -> bool {
+        self.rule() == other.rule()
+            && self.impact() == other.impact()
+            && self.pass_input_range() == other.pass_input_range()
+            && self.replacement() == other.replacement()
+            && self.attribution == other.attribution
+            && self.final_span() == other.final_span()
+    }
+}
+
+impl Eq for RepairRecord {}
+
+impl fmt::Debug for RepairRecord {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("RepairRecord")
+            .field("rule", &self.rule())
+            .field("impact", &self.impact())
+            .field("pass_input_range", &self.pass_input_range())
+            .field("replacement", &self.replacement())
+            .field("attribution", &self.attribution)
+            .field("final_span", &self.final_span())
+            .finish()
+    }
 }
 
 impl RepairRecord {
@@ -31,34 +324,67 @@ impl RepairRecord {
         final_span: Option<Span>,
     ) -> Option<Self> {
         let impact = rule.repair_impact()?;
+        let replacement =
+            CompactReplacement::from_string_fallible(rule, impact, replacement.into())?;
+        let ranges = RepairRangeState::try_new(pass_input_range, final_span)?;
         Some(Self {
+            attribution,
+            replacement,
+            ranges,
+        })
+    }
+
+    pub(crate) fn try_new_tracked(
+        rule: RuleId,
+        pass_input_range: Range<usize>,
+        replacement: &str,
+        attribution: Attribution,
+        final_span: Option<Span>,
+        mut storage: Option<&mut StorageAccount>,
+    ) -> Result<Self, Exhaustion> {
+        let impact = rule.repair_impact().ok_or(Exhaustion::Internal)?;
+        let replacement = CompactReplacement::from_str_tracked(
             rule,
             impact,
+            replacement,
+            storage.as_deref_mut(),
+        )?;
+        let ranges = match RepairRangeState::try_new_tracked(
             pass_input_range,
-            replacement: replacement.into(),
-            attribution,
             final_span,
+            storage.as_deref_mut(),
+        ) {
+            Ok(ranges) => ranges,
+            Err(ex) => {
+                replacement.release_tracked(storage);
+                return Err(ex);
+            }
+        };
+        Ok(Self {
+            attribution,
+            replacement,
+            ranges,
         })
     }
 
     /// Rule identifying this repair pass.
     pub const fn rule(&self) -> RuleId {
-        self.rule
+        self.replacement.rule()
     }
 
     /// Classification of what this repair changes.
     pub const fn impact(&self) -> RepairImpact {
-        self.impact
+        self.replacement.impact()
     }
 
     /// Half-open UTF-8 byte range in this pass's input.
     pub fn pass_input_range(&self) -> Range<usize> {
-        self.pass_input_range.clone()
+        self.ranges.pass_input_range()
     }
 
     /// Exact UTF-8 replacement text emitted by this coalesced record.
     pub fn replacement(&self) -> &str {
-        &self.replacement
+        self.replacement.as_str()
     }
 
     /// Backward attribution to the original source.
@@ -67,8 +393,8 @@ impl RepairRecord {
     }
 
     /// Surviving UTF-8 byte span in final output `y`, if one nonempty contiguous interval survives.
-    pub const fn final_span(&self) -> Option<Span> {
-        self.final_span
+    pub fn final_span(&self) -> Option<Span> {
+        self.ranges.final_span()
     }
 }
 
@@ -113,9 +439,9 @@ impl RawReplayRecord {
 impl From<&RepairRecord> for RawReplayRecord {
     fn from(record: &RepairRecord) -> Self {
         Self {
-            rule: record.rule.as_str().to_owned(),
-            pass_input_range: record.pass_input_range.clone(),
-            replacement: record.replacement.clone(),
+            rule: record.rule().as_str().to_owned(),
+            pass_input_range: record.pass_input_range(),
+            replacement: record.replacement().to_owned(),
         }
     }
 }
@@ -210,9 +536,9 @@ impl RepairLedger {
         replay_entries(
             self.records.iter().map(|record| {
                 (
-                    Ok(record.rule),
-                    record.pass_input_range.clone(),
-                    record.replacement.as_str(),
+                    Ok(record.rule()),
+                    record.pass_input_range(),
+                    record.replacement(),
                 )
             }),
             decoded_x,
@@ -250,9 +576,9 @@ impl RepairLedger {
         replay_entries_tracked(
             records.into_iter().map(|record| {
                 Ok((
-                    record.rule,
-                    record.pass_input_range.clone(),
-                    record.replacement.as_str(),
+                    record.rule(),
+                    record.pass_input_range(),
+                    record.replacement(),
                 ))
             }),
             decoded_x,
@@ -521,5 +847,79 @@ pub(crate) fn replay_entries_tracked<'a>(
     } else {
         next_text.release(acct.storage.as_deref_mut());
         Ok(cur)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn overflow_repair_range_state_reserves_and_rolls_back_storage() {
+        let ov_size = u64::try_from(std::mem::size_of::<RepairRangeOverflow>()).unwrap();
+        let zero_span = Span::new(SourceId::new(0), 0, 1);
+
+        // Insufficient working storage for Overflow fails closed with WorkingStorage and 0 live bytes.
+        let mut tight = StorageAccount::new(ov_size - 1);
+        let err = RepairRecord::try_new_tracked(
+            RuleId::CR_V1,
+            0..1,
+            "\n",
+            Attribution::Unavailable,
+            zero_span,
+            Some(&mut tight),
+        )
+        .unwrap_err();
+        assert_eq!(err, Exhaustion::WorkingStorage);
+        assert_eq!(tight.live_bytes(), 0);
+        assert_eq!(tight.peak_bytes(), 0);
+
+        // Exact working storage for Overflow succeeds and charges ov_size.
+        let mut exact = StorageAccount::new(ov_size);
+        let rec = RepairRecord::try_new_tracked(
+            RuleId::CR_V1,
+            0..1,
+            "\n",
+            Attribution::Unavailable,
+            zero_span,
+            Some(&mut exact),
+        )
+        .unwrap();
+        assert_eq!(rec.final_span(), zero_span);
+        assert_eq!(exact.live_bytes(), ov_size);
+        assert_eq!(exact.peak_bytes(), ov_size);
+
+        // Owned (>20B) + Overflow: if Overflow fails WorkingStorage, Owned's reservation is rolled back.
+        let owned_repl = "x".repeat(25);
+        let mut partial = StorageAccount::new(25 + ov_size - 1);
+        let err_partial = RepairRecord::try_new_tracked(
+            RuleId::NON_NFC_V1,
+            0..25,
+            &owned_repl,
+            Attribution::Unavailable,
+            zero_span,
+            Some(&mut partial),
+        )
+        .unwrap_err();
+        assert_eq!(err_partial, Exhaustion::WorkingStorage);
+        assert_eq!(partial.live_bytes(), 0);
+        assert_eq!(partial.peak_bytes(), 25);
+
+        // With 25 + ov_size, both Owned and Overflow succeed and charge exact total.
+        let mut both = StorageAccount::new(25 + ov_size);
+        let rec_both = RepairRecord::try_new_tracked(
+            RuleId::NON_NFC_V1,
+            0..25,
+            &owned_repl,
+            Attribution::Unavailable,
+            zero_span,
+            Some(&mut both),
+        )
+        .unwrap();
+        assert_eq!(rec_both.replacement(), owned_repl);
+        assert_eq!(rec_both.final_span(), zero_span);
+        assert_eq!(both.live_bytes(), 25 + ov_size);
     }
 }

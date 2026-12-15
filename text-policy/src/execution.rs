@@ -519,6 +519,26 @@ pub(crate) fn grow_tracked_vec<T>(
     doubling: bool,
     storage: Option<&mut StorageAccount>,
 ) -> Result<(), StorageFail> {
+    grow_tracked_vec_inner(vec, requested_cap, needed_cap, doubling, false, storage)
+}
+
+pub(crate) fn grow_tracked_vec_sublinear<T>(
+    vec: &mut Vec<T>,
+    requested_cap: &mut usize,
+    needed_cap: usize,
+    storage: Option<&mut StorageAccount>,
+) -> Result<(), StorageFail> {
+    grow_tracked_vec_inner(vec, requested_cap, needed_cap, true, true, storage)
+}
+
+fn grow_tracked_vec_inner<T>(
+    vec: &mut Vec<T>,
+    requested_cap: &mut usize,
+    needed_cap: usize,
+    doubling: bool,
+    sublinear_above_256: bool,
+    storage: Option<&mut StorageAccount>,
+) -> Result<(), StorageFail> {
     if needed_cap <= *requested_cap {
         return Ok(());
     }
@@ -526,6 +546,10 @@ pub(crate) fn grow_tracked_vec<T>(
     let target_cap = if doubling {
         if needed_cap <= 4 {
             4
+        } else if sublinear_above_256 && *requested_cap >= 256 {
+            requested_cap
+                .saturating_add(*requested_cap / 4)
+                .max(needed_cap)
         } else {
             requested_cap.saturating_mul(2).max(needed_cap)
         }
@@ -737,15 +761,6 @@ impl<T> TrackedVec<T> {
             .ok()
             .and_then(|n| n.checked_mul(elem_bytes))
             .ok_or(StorageFail::WorkingStorage)
-    }
-
-    pub(crate) fn replace_from(&mut self, mut next: Self, storage: Option<&mut StorageAccount>) {
-        let old_bytes = self.requested_bytes();
-        self.inner = std::mem::take(&mut next.inner);
-        self.requested_cap = std::mem::take(&mut next.requested_cap);
-        if let Some(acc) = storage {
-            acc.release(old_bytes);
-        }
     }
 
     pub(crate) fn into_vec(self) -> Vec<T> {

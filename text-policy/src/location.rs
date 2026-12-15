@@ -1172,10 +1172,6 @@ impl CoalescedRecord {
     pub const fn surviving(&self) -> Option<Span> {
         self.surviving
     }
-
-    pub(crate) fn into_attribution(self) -> Attribution {
-        self.attribution
-    }
 }
 
 /// Multi-pass elementary correspondence map, separate from coalesced repair ledgers.
@@ -1422,6 +1418,28 @@ impl EditMap {
         accounting: &mut M,
         mut storage: Option<&mut StorageAccount>,
     ) -> Result<AttributedOutcome, SpanComputeError<M::Error>> {
+        let mut scratch = CoalescedScratch::new();
+        let res = self.try_attribute_pass_range_raw_with_scratch(
+            pass_index,
+            start,
+            end,
+            accounting,
+            storage.as_deref_mut(),
+            &mut scratch,
+        );
+        scratch.release(storage);
+        res
+    }
+
+    fn try_attribute_pass_range_raw_with_scratch<M: Meter + ?Sized>(
+        &self,
+        pass_index: usize,
+        start: Offset,
+        end: Offset,
+        accounting: &mut M,
+        mut storage: Option<&mut StorageAccount>,
+        scratch: &mut CoalescedScratch,
+    ) -> Result<AttributedOutcome, SpanComputeError<M::Error>> {
         let Some(stage_len) = self.stage_len(pass_index) else {
             return Ok(AttributedOutcome::Unavailable);
         };
@@ -1445,9 +1463,17 @@ impl EditMap {
             );
         }
 
-        let mut ranges = TrackedVec::<Interval>::new();
+        if earlier_passes.is_empty() {
+            return Ok(match self.ingress.map_decoded_range_backward(start, end) {
+                Some((span, true)) => AttributedOutcome::Covering(span),
+                Some((span, false)) => AttributedOutcome::Exact(span),
+                None => AttributedOutcome::Unavailable,
+            });
+        }
+
+        scratch.ranges.inner.clear();
         tracked_push(
-            &mut ranges,
+            &mut scratch.ranges,
             Interval::new(start, end),
             storage.as_deref_mut(),
         )?;
@@ -1455,32 +1481,25 @@ impl EditMap {
         let mut inserted_anchor: Option<(usize, Offset)> = None;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
-            if let Err(err) = accounting.charge(1) {
-                ranges.release(storage);
-                return Err(SpanComputeError::Meter(err));
-            }
-            let mut next_ranges = TrackedVec::<Interval>::new();
-            for q in ranges.as_slice().iter().copied() {
-                if let Err(err) = try_walk_range_backward_tracked(
+            accounting.charge(1).map_err(SpanComputeError::Meter)?;
+            scratch.next_ranges.inner.clear();
+            for q in scratch.ranges.as_slice().iter().copied() {
+                try_walk_range_backward_tracked(
                     pass,
                     q,
                     idx,
-                    &mut next_ranges,
+                    &mut scratch.next_ranges,
                     &mut approximate,
                     &mut inserted_anchor,
                     accounting,
                     storage.as_deref_mut(),
-                ) {
-                    next_ranges.release(storage.as_deref_mut());
-                    ranges.release(storage);
-                    return Err(err);
-                }
+                )?;
             }
-            merge_sorted_intervals(&mut next_ranges.inner);
-            ranges.replace_from(next_ranges, storage.as_deref_mut());
+            merge_sorted_intervals(&mut scratch.next_ranges.inner);
+            std::mem::swap(&mut scratch.ranges, &mut scratch.next_ranges);
         }
 
-        let result = if ranges.as_slice().is_empty() {
+        if scratch.ranges.as_slice().is_empty() {
             if let Some((pass_idx, offset)) = inserted_anchor
                 && let Some(anchor) = self.attribute_pass_anchor(pass_idx, offset, Affinity::Left)
             {
@@ -1489,10 +1508,13 @@ impl EditMap {
                 Ok(AttributedOutcome::Unavailable)
             }
         } else {
-            self.try_finalize_attribution(ranges.as_slice(), approximate, storage.as_deref_mut())
-        };
-        ranges.release(storage);
-        result
+            self.try_finalize_attribution(
+                scratch.ranges.as_slice(),
+                approximate,
+                storage,
+                &mut scratch.spans,
+            )
+        }
     }
 
     /// Attribute an empty point at `offset` with `affinity` in `decoded` coordinates.
@@ -1543,18 +1565,79 @@ impl EditMap {
         self.compute_surviving_spans_tracked(accounting, None)
     }
 
+    pub(crate) fn count_coalesced_records(&self) -> usize {
+        let mut count = 0usize;
+        for pass in &self.passes {
+            count = count.saturating_add(count_coalesced_runs(pass.edits()));
+        }
+        count
+    }
+
     pub(crate) fn compute_surviving_spans_tracked<M: Meter + ?Sized>(
         &self,
         accounting: &mut M,
         mut storage: Option<&mut StorageAccount>,
     ) -> Result<Vec<CoalescedRecord>, SpanComputeError<M::Error>> {
+        let total = self.count_coalesced_records();
         let mut records = TrackedVec::<CoalescedRecord>::new();
+        if total == 0 {
+            return Ok(records.into_vec());
+        }
+        records
+            .try_reserve_exact(total, storage.as_deref_mut())
+            .map_err(|sf| match sf {
+                StorageFail::WorkingStorage => SpanComputeError::WorkingStorage,
+                StorageFail::AllocationFailed => SpanComputeError::AllocationFailed,
+            })?;
+        if let Err(err) = self.visit_coalesced_spans_tracked(
+            accounting,
+            storage.as_deref_mut(),
+            |pass_index, rule, pass_input, pass_output, attribution, surviving, _, _| {
+                records.inner.push(CoalescedRecord {
+                    pass_index,
+                    rule,
+                    pass_input,
+                    pass_output,
+                    attribution,
+                    surviving,
+                });
+                Ok(())
+            },
+        ) {
+            records.release(storage);
+            return Err(err);
+        }
+        Ok(records.into_vec())
+    }
+
+    pub(crate) fn visit_coalesced_spans_tracked<M: Meter + ?Sized>(
+        &self,
+        accounting: &mut M,
+        mut storage: Option<&mut StorageAccount>,
+        mut visitor: impl FnMut(
+            usize,
+            RuleId,
+            Range<Offset>,
+            Range<Offset>,
+            Attribution,
+            Option<Span>,
+            &mut M,
+            Option<&mut StorageAccount>,
+        ) -> Result<(), SpanComputeError<M::Error>>,
+    ) -> Result<(), SpanComputeError<M::Error>> {
+        let mut scratch = CoalescedScratch::new();
         for (pass_index, pass) in self.passes.iter().enumerate() {
-            accounting.charge(1).map_err(SpanComputeError::Meter)?;
+            if let Err(err) = accounting.charge(1) {
+                scratch.release(storage);
+                return Err(SpanComputeError::Meter(err));
+            }
             let mut cursor = 0usize;
             let edits = pass.edits();
             while let Some(first) = edits.get(cursor) {
-                accounting.charge(1).map_err(SpanComputeError::Meter)?;
+                if let Err(err) = accounting.charge(1) {
+                    scratch.release(storage);
+                    return Err(SpanComputeError::Meter(err));
+                }
                 let in_start = first.record_before.start;
                 let out_start = first.record_after.start;
                 let mut in_end = first.record_before.end;
@@ -1565,41 +1648,75 @@ impl EditMap {
                     if next.record_before.start != in_end {
                         break;
                     }
-                    accounting.charge(1).map_err(SpanComputeError::Meter)?;
+                    if let Err(err) = accounting.charge(1) {
+                        scratch.release(storage);
+                        return Err(SpanComputeError::Meter(err));
+                    }
                     in_end = next.record_before.end;
                     out_end = next.record_after.end;
                     cursor += 1;
                 }
 
-                let attribution = self.try_attribute_pass_range_tracked(
+                let raw_attr = match self.try_attribute_pass_range_raw_with_scratch(
                     pass_index,
                     in_start,
                     in_end,
                     accounting,
                     storage.as_deref_mut(),
-                )?;
-                let surviving = self.try_surviving_span_tracked(
+                    &mut scratch,
+                ) {
+                    Ok(raw) => raw,
+                    Err(err) => {
+                        scratch.release(storage);
+                        return Err(err);
+                    }
+                };
+                let attribution = match raw_attr {
+                    AttributedOutcome::Exact(span) => Attribution::Exact(span),
+                    AttributedOutcome::Covering(span) => Attribution::Covering(span),
+                    AttributedOutcome::Disjoint(mut spans) => {
+                        if let Some(set) = SpanSet::new(std::mem::take(&mut spans.inner)) {
+                            let _ = spans.requested_cap;
+                            Attribution::Disjoint(set)
+                        } else {
+                            spans.release(storage.as_deref_mut());
+                            Attribution::Unavailable
+                        }
+                    }
+                    AttributedOutcome::Inserted(anchor) => Attribution::Inserted(anchor),
+                    AttributedOutcome::Unavailable => Attribution::Unavailable,
+                };
+                let surviving = match self.try_surviving_span_with_scratch(
                     pass_index,
                     out_start,
                     out_end,
                     accounting,
                     storage.as_deref_mut(),
-                )?;
-                tracked_push(
-                    &mut records,
-                    CoalescedRecord {
-                        pass_index,
-                        rule: pass.rule(),
-                        pass_input: in_start..in_end,
-                        pass_output: out_start..out_end,
-                        attribution,
-                        surviving,
-                    },
+                    &mut scratch,
+                ) {
+                    Ok(span) => span,
+                    Err(err) => {
+                        scratch.release(storage);
+                        return Err(err);
+                    }
+                };
+                if let Err(err) = visitor(
+                    pass_index,
+                    pass.rule(),
+                    in_start..in_end,
+                    out_start..out_end,
+                    attribution,
+                    surviving,
+                    accounting,
                     storage.as_deref_mut(),
-                )?;
+                ) {
+                    scratch.release(storage);
+                    return Err(err);
+                }
             }
         }
-        Ok(records.into_vec())
+        scratch.release(storage);
+        Ok(())
     }
 
     /// Propagate a mark `[out_start, out_end)` in the output of `pass_index` across all
@@ -1624,6 +1741,28 @@ impl EditMap {
         accounting: &mut M,
         mut storage: Option<&mut StorageAccount>,
     ) -> Result<Option<Span>, SpanComputeError<M::Error>> {
+        let mut scratch = CoalescedScratch::new();
+        let res = self.try_surviving_span_with_scratch(
+            pass_index,
+            out_start,
+            out_end,
+            accounting,
+            storage.as_deref_mut(),
+            &mut scratch,
+        );
+        scratch.release(storage);
+        res
+    }
+
+    fn try_surviving_span_with_scratch<M: Meter + ?Sized>(
+        &self,
+        pass_index: usize,
+        out_start: Offset,
+        out_end: Offset,
+        accounting: &mut M,
+        mut storage: Option<&mut StorageAccount>,
+        scratch: &mut CoalescedScratch,
+    ) -> Result<Option<Span>, SpanComputeError<M::Error>> {
         let Some(pass) = self.passes.get(pass_index) else {
             return Ok(None);
         };
@@ -1633,48 +1772,41 @@ impl EditMap {
         let Some(later_passes) = self.passes.get(pass_index + 1..) else {
             return Ok(None);
         };
-        let mut marks = TrackedVec::<Interval>::new();
+        if later_passes.is_empty() {
+            return Ok(Span::new(self.output.id(), out_start, out_end));
+        }
+        scratch.ranges.inner.clear();
         tracked_push(
-            &mut marks,
+            &mut scratch.ranges,
             Interval::new(out_start, out_end),
             storage.as_deref_mut(),
         )?;
         for later in later_passes {
-            if let Err(err) = accounting.charge(1) {
-                marks.release(storage);
-                return Err(SpanComputeError::Meter(err));
-            }
-            let mut next_marks = TrackedVec::<Interval>::new();
-            for mark in marks.as_slice().iter().copied() {
-                if let Err(err) = try_propagate_mark_forward_tracked(
+            accounting.charge(1).map_err(SpanComputeError::Meter)?;
+            scratch.next_ranges.inner.clear();
+            for mark in scratch.ranges.as_slice().iter().copied() {
+                try_propagate_mark_forward_tracked(
                     later,
                     mark,
-                    &mut next_marks,
+                    &mut scratch.next_ranges,
                     accounting,
                     storage.as_deref_mut(),
-                ) {
-                    next_marks.release(storage.as_deref_mut());
-                    marks.release(storage);
-                    return Err(err);
-                }
+                )?;
             }
-            merge_sorted_intervals(&mut next_marks.inner);
-            marks.replace_from(next_marks, storage.as_deref_mut());
-            if marks.as_slice().is_empty() {
-                marks.release(storage);
+            merge_sorted_intervals(&mut scratch.next_ranges.inner);
+            std::mem::swap(&mut scratch.ranges, &mut scratch.next_ranges);
+            if scratch.ranges.as_slice().is_empty() {
                 return Ok(None);
             }
         }
-        let res = if marks.as_slice().len() == 1
-            && let Some(only) = marks.as_slice().first()
+        if scratch.ranges.as_slice().len() == 1
+            && let Some(only) = scratch.ranges.as_slice().first()
             && only.start < only.end
         {
             Ok(Span::new(self.output.id(), only.start, only.end))
         } else {
             Ok(None)
-        };
-        marks.release(storage);
-        res
+        }
     }
 
     /// Project a source or decoded [`Span`] forward to the final output, charging `accounting`.
@@ -1825,7 +1957,8 @@ impl EditMap {
         &self,
         ranges: &[Interval],
         approximate: bool,
-        mut storage: Option<&mut StorageAccount>,
+        storage: Option<&mut StorageAccount>,
+        scratch_spans: &mut TrackedVec<Span>,
     ) -> Result<AttributedOutcome, SpanComputeError<E>> {
         if approximate {
             let (Some(first), Some(last)) = (ranges.first(), ranges.last()) else {
@@ -1842,9 +1975,22 @@ impl EditMap {
             );
         }
 
-        let mut projected = TrackedVec::<Span>::new();
-        projected
-            .try_reserve_exact(ranges.len(), storage.as_deref_mut())
+        if let [only] = ranges {
+            return Ok(
+                match self
+                    .ingress
+                    .map_decoded_range_backward(only.start, only.end)
+                {
+                    Some((span, true)) => AttributedOutcome::Covering(span),
+                    Some((span, false)) => AttributedOutcome::Exact(span),
+                    None => AttributedOutcome::Unavailable,
+                },
+            );
+        }
+
+        scratch_spans.inner.clear();
+        scratch_spans
+            .try_reserve_exact(ranges.len(), storage)
             .map_err(|sf| match sf {
                 StorageFail::WorkingStorage => SpanComputeError::WorkingStorage,
                 StorageFail::AllocationFailed => SpanComputeError::AllocationFailed,
@@ -1855,19 +2001,17 @@ impl EditMap {
                 .ingress
                 .map_decoded_range_backward(range.start, range.end)
             else {
-                projected.release(storage);
                 return Ok(AttributedOutcome::Unavailable);
             };
             if approx {
                 ingress_approx = true;
             }
-            projected.inner.push(span);
+            scratch_spans.inner.push(span);
         }
 
         if ingress_approx {
-            let first = projected.as_slice().first().copied();
-            let last = projected.as_slice().last().copied();
-            projected.release(storage);
+            let first = scratch_spans.as_slice().first().copied();
+            let last = scratch_spans.as_slice().last().copied();
             let (Some(first), Some(last)) = (first, last) else {
                 return Ok(AttributedOutcome::Unavailable);
             };
@@ -1879,16 +2023,37 @@ impl EditMap {
             );
         }
 
-        if projected.as_slice().len() == 1 {
-            let first = projected.as_slice().first().copied();
-            projected.release(storage);
+        if scratch_spans.as_slice().len() == 1 {
+            let first = scratch_spans.as_slice().first().copied();
             return Ok(match first {
                 Some(span) => AttributedOutcome::Exact(span),
                 None => AttributedOutcome::Unavailable,
             });
         }
 
-        Ok(AttributedOutcome::Disjoint(projected))
+        Ok(AttributedOutcome::Disjoint(std::mem::take(scratch_spans)))
+    }
+}
+
+struct CoalescedScratch {
+    ranges: TrackedVec<Interval>,
+    next_ranges: TrackedVec<Interval>,
+    spans: TrackedVec<Span>,
+}
+
+impl CoalescedScratch {
+    const fn new() -> Self {
+        Self {
+            ranges: TrackedVec::new(),
+            next_ranges: TrackedVec::new(),
+            spans: TrackedVec::new(),
+        }
+    }
+
+    fn release(&mut self, mut storage: Option<&mut StorageAccount>) {
+        self.ranges.release(storage.as_deref_mut());
+        self.next_ranges.release(storage.as_deref_mut());
+        self.spans.release(storage);
     }
 }
 
@@ -1904,6 +2069,24 @@ pub(crate) enum SpanComputeError<E> {
     Meter(E),
     AllocationFailed,
     WorkingStorage,
+}
+
+pub(crate) fn count_coalesced_runs(edits: &[EditBlock]) -> usize {
+    let mut count = 0usize;
+    let mut cursor = 0usize;
+    while let Some(first) = edits.get(cursor) {
+        count = count.saturating_add(1);
+        let mut in_end = first.record_before.end;
+        cursor += 1;
+        while let Some(next) = edits.get(cursor) {
+            if next.record_before.start != in_end {
+                break;
+            }
+            in_end = next.record_before.end;
+            cursor += 1;
+        }
+    }
+    count
 }
 
 struct NoopMeter;
@@ -2090,7 +2273,9 @@ fn merge_sorted_intervals(intervals: &mut Vec<Interval>) {
     if intervals.len() <= 1 {
         return;
     }
-    intervals.sort_unstable_by_key(|r| (r.start, r.end));
+    if !intervals.is_sorted_by_key(|r| (r.start, r.end)) {
+        intervals.sort_unstable_by_key(|r| (r.start, r.end));
+    }
     let mut write = 0usize;
     for read in 1..intervals.len() {
         let Some(next) = intervals.get(read).copied() else {
