@@ -64,7 +64,7 @@ A multiplexer forwards terminal input into panes. Host terminal markers let it r
 | --- | --- | --- | --- |
 | tmux 3.6 and 3.8a, host terminal paste | Forwards the body with all three controls and sends the markers. | Forwards the body and drops the markers. | [3.6 forwarding][tmux-pane] · [3.8a forwarding][tmux-38a] · [tmux report](../reports/tmux.md) |
 | Zellij upstream main (`34193e275`, reports 0.47.0), recognized host paste | Forwards all three and sends the markers. | Forwards all three and drops the markers. | [Interactive dispatch][zellij-input] · [Pane write][zellij-pane] |
-| Zellij filtering fork (`c4b878f1f`), recognized host paste | Removes all three and sends both markers. Refuses the paste on Linux and macOS when the pane’s current settings put an interrupt, quit or suspend key on a byte the paste can send, including the ESC in the markers, or strip input to seven bits. | Same filter and refusal check. No markers are sent, so their ESC is not counted. | [Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt) |
+| Zellij (eliask/zellij `c4b878f1f`), recognized host paste | Removes all three and sends both markers. Refuses the paste on Linux and macOS when the pane’s current settings put an interrupt, quit or suspend key on a byte the paste can send, including the ESC in the markers, or strip input to seven bits. | Same filter and refusal check. No markers are sent, so their ESC is not counted. | [Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt) |
 
 <!-- END TABLE: multiplexers -->
 
@@ -79,7 +79,7 @@ The counts show pastes in which a later line ran without a separate press of Ent
 | Version and test method | Result |
 | --- | --- |
 | xterm.js 6.0.0 npm package, bracketed browser paste into Bash 5.3.9 | A later line ran in 5/5 valid attempts with Ctrl+C and 0/5 without it. Each case had zero invalid attempts. [Browser-to-Bash results](../evidence/xtermjs-e2e/README.md#bash-behind-xtermjs) |
-| Zellij upstream main and filtering fork, pastes into unguarded `cat` in Bash and zsh | With interrupt reassigned to `%`, a later line ran in 40/40 marked pastes on upstream main and 0/40 on the fork, which refused every paste in that case. A later line ran in 40/40 unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell. [Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line) |
+| Zellij upstream main and eliask/zellij, pastes into unguarded `cat` in Bash and zsh | With interrupt reassigned to `%`, a later line ran in 40/40 marked pastes on upstream main and 0/40 on eliask/zellij, which refused every paste in that case. A later line ran in 40/40 unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell. [Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line) |
 
 <!-- END TABLE: terminal-tests -->
 

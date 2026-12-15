@@ -1022,7 +1022,7 @@ consequence = "An interrupted program can leave paste queued for its successor."
 handling = "The experimental Zellij filter requires recognized paste framing. With unmarked Ctrl+C into cat, the later line ran in 20/20 attempts per shell."
 status = "evidence-only"
 incidents = [{ label = "Related incident in Ghostty (CVE-2026-26982)", url = "https://github.com/ghostty-org/ghostty/security/advisories/GHSA-4jxv-xgrp-5m3r", limitation = "The advisory documents handling of pasted and dropped control characters." }]
-gaps = "The fork checked the tty bindings and refused marked pastes in the tested printable reassignment. Its byte filter alone leaves printable bytes in the paste."
+gaps = "eliask/zellij checked the tty bindings and refused marked pastes in the tested printable reassignment. Its byte filter alone leaves printable bytes in the paste."
 reproducer = "[Filtering and reassignment trials](../paste/evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)"
 
 [[classes]]

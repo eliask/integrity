@@ -146,7 +146,7 @@ bracketed_off = "Forwards all three and drops the markers."
 
 [[multiplexers.rows]]
 subject = "Zellij"
-revision = "filtering fork (`c4b878f1f`)"
+revision = "(eliask/zellij `c4b878f1f`)"
 configuration = "recognized host paste"
 evidence = "[Remapped signal check][zellij-fork] · [Marker check][zellij-marker] · [Seven-bit check][zellij-istrip] · [Earlier raw byte rows](../evidence/zellij/results/inventory.txt)"
 [multiplexers.rows.results]
@@ -163,8 +163,8 @@ result = { text = "A later line ran in {} valid attempts with Ctrl+C and {} with
 
 [[tests.rows]]
 subject = "Zellij"
-revision = "upstream main and filtering fork"
+revision = "upstream main and eliask/zellij"
 configuration = "pastes into unguarded `cat` in Bash and zsh"
 evidence = "[Zellij results by case](../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line)"
 [tests.rows.results]
-result = { text = "With interrupt reassigned to `%`, a later line ran in {} marked pastes on upstream main and {} on the fork, which refused every paste in that case. A later line ran in {} unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell.", trials = [{ ran = 40, valid = 40 }, { ran = 0, valid = 40 }, { ran = 40, valid = 40 }] }
+result = { text = "With interrupt reassigned to `%`, a later line ran in {} marked pastes on upstream main and {} on eliask/zellij, which refused every paste in that case. A later line ran in {} unmarked pastes carrying Ctrl+C on each build. Each total includes 20 pastes per shell.", trials = [{ ran = 40, valid = 40 }, { ran = 0, valid = 40 }, { ran = 40, valid = 40 }] }

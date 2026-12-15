@@ -7,7 +7,7 @@ Firefox copied a printed `]` as U+0003, the usual Ctrl+C interrupt character. Pa
 - **PDF producer.** Include Unicode mappings for the font’s glyphs. LaTeX 2026-06-01 supplies the standard CMEX names, from TeX’s math-extension font, for pdfLaTeX. NewTX-specific names still need package mappings. [LaTeX News 43, p. 5][latex] · [NewTX report](../reports/newtxmath-latex.md)
 - **pdf.js.** Use the Type 1 font’s known glyph names for missing Unicode entries. PR #22721 merged that change as `6d3c154`. [Merged PR][pdfjs-pr] · [pdf.js report](../reports/pdfjs.md)
 - **WezTerm.** Filter signal characters in ordinary paste before writing to the terminal device. [WezTerm report](../reports/wezterm.md)
-- **Zellij.** Filter recognized ordinary paste before forwarding it into the pane, whether the pane requests paste markers or not. [Zellij report](../reports/zellij.md) · [Fork change][zellij-fork]
+- **Zellij.** Filter recognized ordinary paste before forwarding it into the pane, whether the pane requests paste markers or not. [Zellij report](../reports/zellij.md) · [eliask/zellij change][zellij-fork]
 
 ## From `]` on the page to U+0003 on the clipboard
 
@@ -17,7 +17,7 @@ At pdf.js development revision `c1e4e22a`, the Type 1 lookup skipped built-in gl
 
 ## From `cat` back to Bash
 
-The reported Ctrl+Shift+V paste went from WezTerm `20240203-110809-5046fc22` on Windows 11 through ConPTY, Windows’ pseudoterminal, to a pane of Zellij 0.46.0, built from the fork at `78f82c29` before its paste filter. WezTerm at `b3ad8bfe` forwards U+0003, and that Zellij build removed only the paste markers before writing to the pane. [Session report][session] · [WezTerm paste][wezterm-paste] · [Zellij paste write][zellij-paste]
+The reported Ctrl+Shift+V paste went from WezTerm `20240203-110809-5046fc22` on Windows 11 through ConPTY, Windows’ pseudoterminal, to a pane of Zellij 0.46.0, built from eliask/zellij at `78f82c29` before its paste filter. WezTerm at `b3ad8bfe` forwards U+0003, and that Zellij build removed only the paste markers before writing to the pane. [Session report][session] · [WezTerm paste][wezterm-paste] · [Zellij paste write][zellij-paste]
 
 A saved copy of the copied text has its first U+0003 at the end of equation (7), on line 369 of 2,355. Under default settings, the kernel’s terminal device (tty) treats that byte as Ctrl+C the moment it arrives, whatever the timing: it sends an interrupt to the foreground `cat` and discards the input `cat` has not yet read. Bash then reads the rest of the paste as typed input and runs its lines as commands. In 20/20 short, unmarked U+0003 pastes into `cat`, unguarded Bash 5.3.9 ran the next line. [POSIX terminal interface][posix] · [Foreground results][foreground]
 

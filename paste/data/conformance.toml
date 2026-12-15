@@ -72,7 +72,7 @@ columns = [
     { route = "zellij:0.45.1", label = "0.45.1" },
     { route = "zellij:B", label = "Before #6155" },
     { route = "zellij:U", label = "After #6155" },
-    { route = "zellij:F", label = "Fork" },
+    { route = "zellij:F", label = "eliask/zellij" },
 ]
 
 [[matrix]]
@@ -135,7 +135,7 @@ columns = [
     { route = "zellij:0.45.1", label = "Zellij 0.45.1" },
     { route = "zellij:B", label = "Zellij before #6155" },
     { route = "zellij:U", label = "Zellij after #6155" },
-    { route = "zellij:F", label = "Zellij fork" },
+    { route = "zellij:F", label = "eliask/zellij" },
     { route = "screen", label = "Screen 5.0.3" },
     { route = "dvtm", label = "dvtm 0.15" },
     { route = "herdr", label = "herdr 0.9.5" },

@@ -9,7 +9,7 @@ No multiplexer passes every case.
   - invalid UTF-8, which ends the client;
   - which pane receives a paste;
   - paste-command exit codes.
-- **The Zellij integrity fork** passes all of those. It still fails four cases:
+- **eliask/zellij**, the integrity fork, passes all of those. It still fails four cases:
   - `framing`, which every route fails;
   - `recipient-focus` and `timing-recovery`, which tmux with the series passes;
   - `split-points`, below.
@@ -186,12 +186,12 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 
 - **Before #6155** is upstream `bc9c25bec`, the commit before the merge.
 - **After #6155** is upstream `f5cd002b5`.
-- **Fork** is [eliask/zellij `aa4bda7dd`](https://github.com/eliask/zellij/tree/aa4bda7dd).
+- **eliask/zellij** is the integrity fork at [`aa4bda7dd`](https://github.com/eliask/zellij/tree/aa4bda7dd).
 - **0.45.1** is the current release.
 
 <!-- BEGIN TABLE: zellij -->
 
-| Case | 0.45.1 | Before #6155 | After #6155 | Fork |
+| Case | 0.45.1 | Before #6155 | After #6155 | eliask/zellij |
 | --- | --- | --- | --- | --- |
 | `canonical` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
 | `flow` | [Fail][zellij-rows] | [Fail, 2 invalid][zellij-rows] | [Pass, 2 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
@@ -249,7 +249,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 
 **Still failing after #6155.**
 
-- **`termios`.** The filter keeps printable bytes, so `stty intr %` or `stty istrip` still turns a paste into a signal. The fork refuses such pastes.
+- **`termios`.** The filter keeps printable bytes, so `stty intr %` or `stty istrip` still turns a paste into a signal. eliask/zellij refuses such pastes.
 - **`decoding`.**
   - The client pulls host replies, nested frames and focus reports out of each read ([`stdin_handler.rs`](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-client/src/stdin_handler.rs#L136-L215)). It then tries the kitty keyboard parser, and only after that recognizes a paste.
   - So a focus report inside a paste is removed.
@@ -257,7 +257,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 - **`malformed` and `byte-classes`.**
   - A paste ending in invalid UTF-8 ends the client. [termwiz's paste parser](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-utils/src/vendored/termwiz/input.rs#L1690-L1697) advances by the length of the lossily decoded string, which is longer than the bytes it consumed, and trips `assertion failed: mid <= self.len()`.
   - The web server dies the same way, for any client, including a read-only one.
-  - The fork advances by the byte index instead.
+  - eliask/zellij advances by the byte index instead.
 - **`web-*`.**
   - The browser client does not remove `ESC[201~` from pasted text, so the #5997 case still ends a paste early.
   - A paste and a key in one WebSocket frame are forwarded twice: [`parse_stdin`](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-client/src/web_client/message_handlers.rs#L238-L249) gives every non-character key the whole frame as its raw bytes, so the unfiltered paste reaches the pane again.
@@ -267,14 +267,14 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
   - `zellij action paste` exits 0 for a missing pane, a partial delivery, a paste behind a full input queue, and synchronized panes that did not all receive the paste.
   - Above 10 MiB of pending input, the [pty writer](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-server/src/pty_writer.rs#L85-L97) discards the whole queue, including input written before the paste.
 
-**Failing in every build, the fork included.**
+**Failing in every build, eliask/zellij included.**
 
 - **`recipient-focus`.** The client holds a paste until its end marker, then sends it to the pane that has focus at that moment, not the one that had focus when the paste began.
 - **`timing-recovery`.** A paste whose end marker never arrives holds all later input.
 - **`split-points`.** A paste split after its first one or two bytes is not recognized as a paste:
   - Split after `ESC`, the markers and text reach the pane as typed input, so the filter does not apply.
   - Split after `ESC [`, the pane also receives a focus-out and a focus-in report.
-  - In the fork, such a split paste with invalid UTF-8 leaves the client alive, but it stops passing on typed keys.
+  - In eliask/zellij, such a split paste with invalid UTF-8 leaves the client alive, but it stops passing on typed keys.
 - **`framing`.** This is the protocol limit described below.
 
 **0.45.1.** It behaves like the commit before #6155 wherever the harness could drive it. The multiplexer cases are invalid on 0.45.1 because the harness's Zellij config binds rename-session mode, which 0.45.1 does not have, so it refuses to start.
@@ -382,7 +382,7 @@ The `byte-classes` case pastes each byte value, five valid characters (é, €, 
 | Zellij 0.45.1 | ends the client on 0x80-0xda, 0xdc-0xf1, 0xf3-0xff, lone continuation, overlong, truncated; loses the typed keys after 0xdb, 0xf2; delivers the rest unchanged | cannot express 0x00 (a command-line argument cannot hold NUL); refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
 | Zellij before #6155 | Differs between attempts. 1 of 2: ends the client on 0x80-0x9a, 0x9c-0xff, lone continuation, overlong, truncated; loses the typed keys after 0x9b; delivers the rest unchanged. 1 of 2: ends the client on 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged. | cannot express 0x00 (a command-line argument cannot hold NUL); refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
 | Zellij after #6155 | removes 0x00-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; ends the client on 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged | cannot express 0x00 (a command-line argument cannot hold NUL); removes 0x01-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
-| Zellij fork | removes 0x00-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; replaces 0x80-0xff, lone continuation, overlong, truncated with U+FFFD; delivers the rest unchanged | cannot express 0x00 (a command-line argument cannot hold NUL); removes 0x01-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
+| eliask/zellij | removes 0x00-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; replaces 0x80-0xff, lone continuation, overlong, truncated with U+FFFD; delivers the rest unchanged | cannot express 0x00 (a command-line argument cannot hold NUL); removes 0x01-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
 | Screen 5.0.3 | breaks the paste frame on 0x01; changes 0x01 to 3230317e; removes 0x11, 0x13; delivers the rest unchanged | sends every input outside a paste frame; delivers everything unchanged |
 | dvtm 0.15 | — | Differs between attempts. 1 of 3: sends every input outside a paste frame; is inconsistent on 0x09-0x0a, 0x7e-0x7f, 0xb5, 0xce; delivers the rest unchanged. 1 of 3: sends every input outside a paste frame; delivers everything unchanged. 1 of 3: sends 0x00-0xe0, 0xe2-0xff, U+00E9, U+20AC, U+1F600, U+0085, U+FEFF, lone continuation, overlong, truncated outside a paste frame; is inconsistent on 0x44, 0x5c; loses the typed keys after 0xe1; delivers the rest unchanged. |
 | herdr 0.9.5 | loses the typed keys after 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged | — |
