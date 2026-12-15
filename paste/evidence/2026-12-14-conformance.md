@@ -256,7 +256,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
   - A kitty-encoded Ctrl+C (`\e[99;5u`) that arrives in a read of its own is sent to the pane as a real `^C`, ahead of the paste.
 - **`malformed` and `byte-classes`.**
   - A paste ending in invalid UTF-8 ends the client. [termwiz's paste parser](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-utils/src/vendored/termwiz/input.rs#L1690-L1697) advances by the length of the lossily decoded string, which is longer than the bytes it consumed, and trips `assertion failed: mid <= self.len()`.
-  - The web server dies the same way, for any client, including a read-only one.
+  - The web server dies the same way, for any logged-in client, including one with a read-only token.
   - eliask/zellij advances by the byte index instead.
 - **`web-*`.**
   - The browser client does not remove `ESC[201~` from pasted text, so the #5997 case still ends a paste early.

@@ -25,7 +25,7 @@ The integrity fork, [eliask/zellij][zellij-fork], closes all of these. [Before a
 Each item names the eliask/zellij change that fixes it. eliask/zellij passes every case below. [Results][zellij-table]
 
 - **Remapped tty settings.** With `stty intr %` or `stty istrip`, a pasted `%` or a UTF-8 byte still raises a signal. eliask/zellij refuses a marked paste that the pane's tty could turn into a signal. [Remapped characters][fork-remap] · [Seven-bit input][fork-istrip]
-- **Invalid UTF-8.** termwiz's paste parser advances by the length of the decoded string, not by the bytes it read ([`input.rs`][termwiz-advance]). A paste ending in an invalid byte trips `assertion failed: mid <= self.len()`. That ends the native client, and ends the web server for any web client, read-only ones included. eliask/zellij advances by the byte index. [eliask/zellij change][fork-advance]
+- **Invalid UTF-8.** termwiz's paste parser advances by the length of the decoded string, not by the bytes it read ([`input.rs`][termwiz-advance]). A paste ending in an invalid byte trips `assertion failed: mid <= self.len()`. That ends the native client, and ends the web server for any logged-in web client, including one with a read-only token. eliask/zellij advances by the byte index. [eliask/zellij change][fork-advance]
 - **The web client.**
   - The browser client forwards `ESC[201~` inside pasted text, so the [#5997][zellij-5997] case still ends a paste early.
   - When a paste and a key arrive in one WebSocket frame, every non-character key carries the whole frame as its raw bytes ([`parse_stdin`][parse-stdin]). The unfiltered paste therefore reaches the pane a second time.
