@@ -13,7 +13,7 @@ No multiplexer passes every case.
   - `framing`, which every route fails;
   - `recipient-focus` and `timing-recovery`, which tmux with the series passes;
   - `split-points`, below.
-- **tmux master** already contains nicm's text-path change, so it passes the signal and editing cases. A four-patch series on top of it fixes prompts, menus, dead panes, recipients, detach, remapped `intr` and `ISTRIP`. It trades one timing case for recovery from a stalled paste. `paste-buffer`'s exit status and split pastes remain.
+- **tmux master** already contains nicm's text-path change, so it passes the signal and editing cases. A four-patch series on top of it fixes prompts, menus, dead panes, recipients, detach, remapped `intr` and `ISTRIP`. It trades one timing case for recovery from a stalled paste. Split pastes and the exit status of `paste-buffer` and `send-keys` remain.
 - **A paste split inside its start marker** fails on every multiplexer that recognizes pastes. When the host's input is split just after the paste start marker's first bytes and the rest arrives 50 ms later, tmux, Zellij, herdr and TUIOS deliver the paste as typed input. In tmux after 3.6, herdr and TUIOS, a kitty-encoded Ctrl+C inside it then reaches the pane as a real `^C`. [Why the first run missed this](#method)
 
 Every cell comes from rows saved by [the conformance suite](../tests/conformance.py) in an Ubuntu 26.04 virtual machine. `scripts/check-paste-tables.py` regenerates each table from those rows and refuses a page that differs from them.

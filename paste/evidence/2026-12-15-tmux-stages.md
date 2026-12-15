@@ -166,7 +166,7 @@ Every script in +PR4's `regress/` that mentions paste, most only to set `assume-
 - `pane-ops.sh`, `rotate-window.sh` and `sync-output-state.sh` test upstream changes merged after the import, so they fail before master.
 - The builds up to +PR2 ran an earlier `paste-recipients.sh` without the `paste-buffer` check. They fail that script before reaching it, at the competing-client case.
 
-**The single failed runs at +PR2, +PR3 and +PR4.** Each took two to three times as long as usual, on a guest shared with other test jobs, and each script passed its reruns ([reruns](tmux-stages/results/reruns/)):
+**The single failed runs at +PR2, +PR3 and +PR4.** Each ran slower than the same script's other runs (1.3 to 25 times), on a guest shared with other test jobs. Each script then passed 10 of 10 reruns, except `tty-keys-paste.sh` at +PR4, which passed 9 of 10 ([reruns](tmux-stages/results/reruns/)):
 - `tty-keys-paste.sh`, once at +PR3 and once at +PR4. Its split end-marker check sends the two halves of an end marker 3 s apart, 2 s inside the idle limit. The stalled guest let the limit end the paste between the halves. Reruns passed 10/10 at +PR3 and 9/10 at +PR4.
 - `paste-recipients.sh` at +PR3. Its revoked-write-access case found the paste already ended by the idle limit. Reruns: 10/10.
 - `sync-output-state.sh` at +PR3, which does not involve paste. Reruns: 10/10.

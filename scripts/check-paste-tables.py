@@ -284,17 +284,31 @@ def suite_cells(paths, order):
 
 def matrix_rows(paths, reruns=()):
     """Rows of a suite run, grouped by cell, with every cell's attempts complete and unique. A cell
-    in a rerun file replaces the whole cell of the main run. A rerun file can cover the routes of
-    several tables; each table takes the cells of its own routes."""
+    in a rerun file replaces the whole cell of the main run, with the same entries and shells. A
+    rerun file can cover the routes of several tables; each table takes the cells of its own routes,
+    and must take at least one from each rerun file it lists. Two rerun files cannot replace the
+    same cell."""
     order = []
     cells = suite_cells(paths, order)
     routes = {route for _, route in cells}
-    for key, rows in suite_cells(reruns, order).items():
-        if key[1] not in routes:
-            continue
-        if key not in cells:
-            raise ValueError(f"{key[0]} {key[1]}: a rerun of a cell the main run lacks")
-        cells[key] = rows
+    replaced = {}
+    for path in reruns:
+        taken = 0
+        for key, rows in suite_cells([path], []).items():
+            if key[1] not in routes:
+                continue
+            if key not in cells:
+                raise ValueError(f"{path.name}: {key[0]} {key[1]} is a rerun of a cell the main run lacks")
+            if key in replaced:
+                raise ValueError(f"{path.name}: {key[0]} {key[1]} is already replaced by {replaced[key]}")
+            attempts = lambda found: {(row["entry"], row["shell"]) for row in found}  # noqa: E731
+            if attempts(rows) != attempts(cells[key]):
+                raise ValueError(f"{path.name}: {key[0]} {key[1]} reruns {sorted(attempts(rows))}, "
+                                 f"not the cell's {sorted(attempts(cells[key]))}")
+            cells[key], replaced[key] = rows, path.name
+            taken += 1
+        if not taken:
+            raise ValueError(f"{path.name}: no cell of this table's routes")
     for (case, route), rows in cells.items():
         groups = defaultdict(list)
         for row in rows:
@@ -356,7 +370,8 @@ def conformance_requirements(table):
 
 def byte_filters(table):
     """Each route's byte filter per entry, as the suite's byte-classes judge describes its valid rows.
-    Where the attempts of a cell differ, the cell gives each description with its count."""
+    Where the attempts of a cell differ, the cell gives each description with its count. An entry
+    with only invalid attempts says so, unlike one the route does not have."""
     spec = importlib.util.spec_from_file_location("paste_coverage", ROOT / "paste/tests/cases/coverage.py")
     coverage = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(coverage)
@@ -364,9 +379,9 @@ def byte_filters(table):
                            [EVIDENCE / path for path in table.get("reruns", ())])
     entries = table["entries"]
 
-    def cell(filters):
+    def cell(filters, invalid):
         if not filters:
-            return "—"
+            return f"Invalid ({invalid} attempts)" if invalid else "—"
         if len(filters) == 1:
             return next(iter(filters))
         total = filters.total()
@@ -375,13 +390,16 @@ def byte_filters(table):
 
     rows = []
     for column in table["columns"]:
-        found = defaultdict(Counter)
+        found, invalid = defaultdict(Counter), Counter()
         for row in cells.get(("byte-classes", column["route"]), []):
-            if row["status"] not in ("n/a", "invalid"):
+            if row["status"] == "invalid":
+                invalid[row["entry"]] += 1
+            elif row["status"] != "n/a":
                 found[row["entry"]][coverage.effective_filter(row["observed"])] += 1
-        if not found:
+        if not found and not invalid:
             raise ValueError(f"byte filters: no rows for {column['route']}")
-        rows.append([column["label"], *(cell(found.get(entry["entry"])) for entry in entries)])
+        rows.append([column["label"], *(cell(found.get(entry["entry"]), invalid[entry["entry"]])
+                                        for entry in entries)])
     return markdown_table(["Route", *(entry["label"] for entry in entries)], rows)
 
 

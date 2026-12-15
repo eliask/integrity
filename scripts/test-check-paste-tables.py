@@ -152,6 +152,20 @@ class TerminalTableTests(unittest.TestCase):
                               encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "a rerun of a cell the main run lacks"):
                 validator.matrix_rows([original], [retest])
+            # A rerun must cover the same entries and shells as the cell it replaces.
+            retest.write_text("\n".join(map(json.dumps, [dict(row, shell="zsh") for row in rerun])),
+                              encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "not the cell's"):
+                validator.matrix_rows([original], [retest])
+            # Two rerun files cannot replace one cell, and a listed rerun file must touch the table.
+            retest.write_text("\n".join(map(json.dumps, rerun)), encoding="utf-8")
+            second = Path(scratch) / "second.jsonl"
+            second.write_text("\n".join(map(json.dumps, rerun)), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "already replaced"):
+                validator.matrix_rows([original], [retest, second])
+            second.write_text("\n".join(map(json.dumps, attempts("screen", ["pass"] * 3))), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "no cell of this table's routes"):
+                validator.matrix_rows([original], [retest, second])
 
     def test_summary_tables_render_the_saved_capture_and_trial_results(self):
         tables = validator.terminal_tables()
