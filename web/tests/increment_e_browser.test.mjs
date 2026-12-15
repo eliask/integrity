@@ -13,6 +13,7 @@ import { CURATED_EXAMPLES } from "../debugger/parts/engine-session.mjs";
 import { deriveBudgetPolicyForSpecimen } from "../debugger/budget.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
 import { PolicyComposerController } from "../debugger/policy.mjs";
+import { buildCompactContextLine } from "../debugger/present.mjs";
 import { buildSourceMap } from "../debugger/source-map.mjs";
 import { createInitialState, deriveFirstScreenViewModel } from "../debugger/state.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
@@ -799,13 +800,41 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       "() => document.querySelector('[data-part=\"character-detail\"]').textContent.includes('Excluded by the selected Allowed characters packs.')",
       "Family emoji detail under Latin pack opens",
     );
+    const checkDetailHeaderAndLocation = async (vpLabel) => {
+      const info = await cdp.evaluate(`(() => {
+        const meta = document.querySelector('[data-role="detail-meta"]')?.textContent ?? '';
+        const box = (sel) => {
+          const r = document.querySelector(sel)?.getBoundingClientRect();
+          return r ? { top: r.top, left: r.left, right: r.right, bottom: r.bottom } : null;
+        };
+        return {
+          meta,
+          title: box('[data-role="detail-title"]'),
+          headingGroup: box('.itd-detail-heading-group'),
+          closeBtn: box('[data-role="detail-close"]'),
+        };
+      })()`);
+      assert.match(info.meta, /After "family", before "\(🇫🇮\)"\./, `${vpLabel}: visible cluster location line`);
+      assert.doesNotMatch(info.meta, /Between two spaces in "family/, `${vpLabel}: omits misleading family snippet`);
+      assert.ok(
+        Math.abs(info.closeBtn.top - info.title.top) <= 12,
+        `${vpLabel}: close button top (${info.closeBtn.top}) aligns beside title (${info.title.top})`,
+      );
+      assert.ok(
+        info.closeBtn.left >= info.headingGroup.right - 2,
+        `${vpLabel}: close button (${info.closeBtn.left}) sits to the right of heading group (${info.headingGroup.right})`,
+      );
+    };
     await checkInvariants("Emoji under Latin pack 1280x800");
+    await checkDetailHeaderAndLocation("1280x800");
     await capture("increment-e-emoji-latin-pack-1280x800");
     await setViewport(1900, 1850);
     await checkInvariants("Emoji under Latin pack 1900x1850");
+    await checkDetailHeaderAndLocation("1900x1850");
     await capture("increment-e-emoji-latin-pack-1900x1850");
     await setViewport(390, 844);
     await checkInvariants("Emoji under Latin pack 390x844");
+    await checkDetailHeaderAndLocation("390x844");
     await capture("increment-e-emoji-latin-pack-390x844");
     await setViewport(1280, 800);
 
@@ -1164,6 +1193,35 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
         }
       }
     }
+
+    // Visible-cluster context wording check
+    const emojiLine = "Status 😀 and family 👩‍👩‍👧‍👦 (🇫🇮)";
+    const emojiSpec = createSpecimen({
+      kind: "bytes",
+      data: new TextEncoder().encode(emojiLine),
+      origin: "preset",
+    });
+    const emojiMap = buildSourceMap(emojiSpec);
+    assert.equal(
+      buildCompactContextLine(
+        emojiMap,
+        7,
+        11,
+        { span: { start: 6, end: 7 }, token: { code_point: 0x20 } },
+        { span: { start: 11, end: 12 }, token: { code_point: 0x20 } },
+      ),
+      'After "Status", before "and family".',
+    );
+    assert.equal(
+      buildCompactContextLine(
+        emojiMap,
+        23,
+        48,
+        { span: { start: 22, end: 23 }, token: { code_point: 0x20 } },
+        { span: { start: 48, end: 49 }, token: { code_point: 0x20 } },
+      ),
+      'After "family", before "(🇫🇮)".',
+    );
     bridge.dispose();
   } finally {
     fs.rmSync(buildDir, { recursive: true, force: true });

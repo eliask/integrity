@@ -480,6 +480,18 @@ function visibleWordSlice(text) {
   return out;
 }
 
+const NON_VISIBLE_CHAR_RE = /^[\p{Cc}\p{Cf}\p{Zs}\p{Zl}\p{Zp}]$/u;
+
+function hasVisibleTargetGlyph(text) {
+  for (const ch of text ?? "") {
+    const cp = ch.codePointAt(0);
+    if (SPECIAL_SCALARS[cp]) continue;
+    if (NON_VISIBLE_CHAR_RE.test(ch)) continue;
+    return true;
+  }
+  return false;
+}
+
 function formatNeighborPair(prevSlice, nextSlice) {
   const prevCp = prevSlice.codePointAt(0);
   const nextCp = nextSlice.codePointAt(0);
@@ -492,7 +504,7 @@ function formatNeighborPair(prevSlice, nextSlice) {
   return `${formatNeighborDisplayLabel(prevSlice)} and ${formatNeighborDisplayLabel(nextSlice)}`;
 }
 
-function buildAdjacentLineSnippet(lineStr, relStart, relEnd) {
+function buildAdjacentLineParts(lineStr, relStart, relEnd) {
   const leftChunk = visibleWordSlice(lineStr.slice(Math.max(0, relStart - 24), relStart))
     .replace(/\s+/g, " ")
     .trim();
@@ -513,8 +525,7 @@ function buildAdjacentLineSnippet(lineStr, relStart, relEnd) {
     }
   }
 
-  if (leftPick && rightPick) return `${leftPick} ${rightPick}`;
-  return leftPick || rightPick || null;
+  return { leftPick, rightPick };
 }
 
 /**
@@ -544,7 +555,9 @@ export function buildCompactContextLine(sourceMap, nativeStart, nativeEnd, prevI
   const leftText = visibleWordSlice(lineStr.slice(leftWordRel, relStart));
   const rightText = visibleWordSlice(lineStr.slice(relEnd, rightWordRel));
   const wordSnap = leftText || rightText ? `${leftText}|${rightText}` : null;
-  const lineSnippet = wordSnap ? null : buildAdjacentLineSnippet(lineStr, relStart, relEnd);
+  const { leftPick, rightPick } = wordSnap ? { leftPick: "", rightPick: "" } : buildAdjacentLineParts(lineStr, relStart, relEnd);
+  const lineSnippet =
+    leftPick && rightPick ? `${leftPick} ${rightPick}` : leftPick || rightPick || null;
 
   const isPrevOnLine =
     prevItem?.span &&
@@ -568,6 +581,19 @@ export function buildCompactContextLine(sourceMap, nativeStart, nativeEnd, prevI
     sourceMap.hasMalformation ||
     sourceMap.hasFoldedClusters ||
     Boolean(wordSnap && (wordSnap.includes("[") || wordSnap.includes("]")));
+
+  const targetSlice = sourceMap.decodeNativeSlice(nativeStart, nativeEnd);
+  const targetVisible = hasVisibleTargetGlyph(targetSlice);
+
+  if (!hideSnippetContext && !wordSnap && targetVisible) {
+    if (leftPick && rightPick) return `After "${leftPick}", before "${rightPick}".`;
+    if (leftPick) return `After "${leftPick}".`;
+    if (rightPick) {
+      return !prevSlice && nextSlice
+        ? `At the start of line, before "${rightPick}".`
+        : `Before "${rightPick}".`;
+    }
+  }
 
   if (prevSlice && nextSlice) {
     const pairLabel = formatNeighborPair(prevSlice, nextSlice);

@@ -778,9 +778,9 @@ body.itd-page {
 
 .itd-character-detail .itd-detail-header {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.4rem 0.75rem;
 }
 
@@ -788,7 +788,9 @@ body.itd-page {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.45rem;
+  gap: 0.25rem 0.45rem;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .itd-character-detail .itd-detail-title {
@@ -801,10 +803,12 @@ body.itd-page {
   font-family: var(--itd-mono);
   font-size: 0.85rem;
   color: var(--itd-muted);
+  overflow-wrap: anywhere;
 }
 
 .itd-character-detail .itd-detail-controls {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 0.3rem;
 }
