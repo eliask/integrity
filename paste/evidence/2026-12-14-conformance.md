@@ -176,6 +176,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 - Invalid UTF-8 in a paste loses the keys typed after it.
 - A host paste split after `ESC [` reaches the pane without its end marker, and a kitty-encoded Ctrl+C inside it arrives as a real `^C`.
 - A 1 MiB host paste never reached the pane within 60 seconds, so `complexity` has no baseline to compare with.
+- Shared with the maintainers in [discussion #6461](https://github.com/herdrdev/herdr/discussions/6461).
 
 ### TUIOS 0.13.3
 
@@ -186,6 +187,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 - A host paste split almost anywhere changes on the way:
   - split inside the start marker, it arrives as typed text, and a kitty-encoded Ctrl+C inside it becomes a real `^C`;
   - split inside a 4-byte character, the character is dropped.
+- Shared with the maintainers in [discussion #3145](https://github.com/Gaurav-Gosain/tuios/discussions/3145).
 
 ## Zellij before and after #6155
 
