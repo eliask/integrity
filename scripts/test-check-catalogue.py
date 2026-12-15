@@ -98,7 +98,7 @@ fn later() {
 
     def test_evidence_only_reproducer_links_to_recorded_repository_evidence(self):
         row = dict.fromkeys(catalogue.FIELDS, "word") | {"incidents": [], "status": "evidence-only"}
-        link = "[Trial results](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+        link = "[Trial results](../paste/evidence/2026-12-14-conformance.md#routes)"
         with self.assertRaisesRegex(ValueError, "require a reproducer link"):
             catalogue.render_row(row, {}, None)
         for invalid in [
