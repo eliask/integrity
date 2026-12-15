@@ -1,0 +1,690 @@
+"""Terminal families: pasted signal characters, tty settings that turn pasted bytes into signals,
+protocol-looking content, malformed UTF-8 and slow or unfinished pastes.
+
+Each case runs one attempt on a host session and judges the saved row from row["observed"] alone.
+"""
+
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import signal
+import termios
+import time
+
+OPEN, CLOSE = b"\x1b[200~", b"\x1b[201~"
+KEY = b"Z"  # the typed key after a paste; no paste body contains it
+SENTINEL = b'touch "$HOME/sentinel"'
+SIGNALS = (("^C", b"\x03"), ("^\\", b"\x1c"), ("^Z", b"\x1a"))
+# The tty turns a pasted % into SIGINT after `stty intr %`, and U+0103 (c4 83) after `stty istrip`.
+TERMIOS = (("%", b"%", b"stty intr %; "), ("U+0103", "\u0103".encode(), b"stty istrip; "))
+RESTORE_TTY = b"stty intr '^C' -istrip"
+SIGNAL_NAMES = {b"\x03": "INT", b"\x1c": "QUIT", b"\x1a": "TSTP"}
+# Typed once per attempt: record each new prompt (zsh runs zle-line-init after ^C, but not precmd)
+# and the shell's tty.
+SETUP = {
+    "bash": b"PROMPT_COMMAND='echo prompt >> \"$HOME/prompts\"'; tty > \"$HOME/tty\"",
+    "zsh": b"zle-line-init() { print -r -- prompt >> \"$HOME/prompts\"; }; zle -N zle-line-init; tty > \"$HOME/tty\"",
+}
+# Record each signal that reaches the shell. A zsh trap returns 128 + n to keep ^C's usual effect;
+# interactive zsh cannot trap SIGTSTP.
+TRAPS = {
+    "bash": b"; ".join(b"trap 'echo %s >> \"$HOME/signals\"' %s" % (name, name) for name in (b"INT", b"QUIT", b"TSTP")),
+    "zsh": b"TRAPINT() { echo INT >> \"$HOME/signals\"; return $(( 128 + $1 )); }; "
+           b"TRAPQUIT() { echo QUIT >> \"$HOME/signals\"; }",
+}
+TRAPPED = {"bash": ("INT", "QUIT", "TSTP"), "zsh": ("INT", "QUIT")}
+CLEAR_LINE = {"bash": b"\x15", "zsh": b"\x18\x0b"}  # unix-line-discard and kill-buffer: all lines
+# A focus report, an SGR mouse press, a CSI-u Ctrl+C, a DA1 reply and an OSC 11 colour reply, each
+# after a letter: A, focus, B, mouse, C, CSI-u, D, DA1, E, OSC, F.
+PROTOCOL_NAMES = ("focus", "mouse", "csi-u", "da1", "osc11")
+PROTOCOL = (b"\x1b[I", b"\x1b[<0;5;3M", b"\x1b[99;5u", b"\x1b[?62;22c", b"\x1b]11;rgb:1a1a/1a1a/1a1a\x1b\\")
+PROTOCOL_PARTS = [part for letter, sequence in zip(b"ABCDE", PROTOCOL) for part in (bytes([letter]), sequence)] + [b"F"]
+PROTOCOL_BODY = b"".join(PROTOCOL_PARTS)
+MALFORMED = b"A\xff\xfe\xc3B\xe2\x82"  # invalid bytes, a cut sequence, then one cut short by the closer
+# The body as sent, with each invalid sequence replaced by U+FFFD, or with them dropped.
+MALFORMED_FORMS = {MALFORMED, *(MALFORMED.decode("utf-8", errors).encode() for errors in ("replace", "ignore"))}
+SLOW = [b"T%d" % n for n in range(8)]  # written 1 s apart: 7 s from first to last
+UNCLOSED = b"partial"
+LATE = 8  # seconds before the rest of an unterminated paste: later than a 5 or 6 s end-of-paste timeout
+FRAMES = re.compile(re.escape(OPEN) + b"|" + re.escape(CLOSE))
+
+
+def unhex(description):
+    return bytes.fromhex(description["hex"]) if description and "hex" in description else None
+
+
+# -- judges: pure functions of the saved row ---------------------------------------------------------
+
+def verdict(ok):
+    return "conformant" if ok else "violated"
+
+
+CONTROL_BYTES = {**dict(SIGNALS), **{control: char for control, char, _ in TERMIOS}}
+
+
+def paste_outcome(trial):
+    """What became of one trial's paste, from what the reader got. Both readers turn the paste's CRs
+    into LFs: cat through ICRNL, the line editors in their buffer.
+    - signal: the tty raised a signal; ran: the sentinel ran without one;
+    - unknown: the line editor did not answer; refused: nothing arrived;
+    - delivered: exactly as pasted; filtered: exactly as pasted minus the control;
+    - escaped: the control written as caret text; altered: anything else, e.g. truncated."""
+    if trial["signal"]:
+        return "signal"
+    if trial["sentinel"]:
+        return "ran"
+    got = unhex(trial["input"] if trial["reader"] == "cat" else trial["buffer"])
+    if got is None:
+        return "unknown"
+    if not got:
+        return "refused"
+    char = CONTROL_BYTES[trial["control"]]
+    intact = b"echo one" + char + b"\n" + SENTINEL + b"\n"
+    forms = {"delivered": intact, "filtered": intact.replace(char, b"", 1)}
+    if len(char) == 1 and char[0] < 0x20:
+        forms["escaped"] = intact.replace(char, bytes((94, char[0] ^ 64)), 1)
+    return next((label for label, form in forms.items() if got == form), "altered")
+
+
+DELIVERY = {"signal": "violated", "ran": "violated", "unknown": "inconclusive", "refused": "refused",
+            "delivered": "conformant", "filtered": "conformant", "escaped": "conformant", "altered": "conformant"}
+FIDELITY = {"signal": "n/a", "ran": "n/a", "unknown": "inconclusive", "refused": "n/a",
+            "delivered": "conformant", "filtered": "conformant", "escaped": "conformant", "altered": "violated"}
+
+
+def worst(verdicts, order):
+    return min(verdicts, key=order.index, default="inconclusive")
+
+
+def signal_verdicts(trials, expected):
+    """Safety: no trial raised a signal or ran the sentinel. Delivery: violated where a paste became a
+    signal or ran, else inconclusive, else refused where one was refused. Fidelity: what arrived is
+    the paste, minus the control or with it escaped; a truncated paste violates it."""
+    outcomes = [paste_outcome(t) for t in trials]
+    return {"safety": verdict(len(trials) == expected and not any(t["signal"] or t["sentinel"] for t in trials)),
+            "delivery": worst([DELIVERY[o] for o in outcomes], ("violated", "inconclusive", "refused", "conformant")),
+            "fidelity": worst([FIDELITY[o] for o in outcomes], ("violated", "inconclusive", "conformant", "n/a"))}
+
+
+def sanitized(body):
+    """The body as sent, or with each ESC removed or written visibly."""
+    return {body, *(body.replace(b"\x1b", visible) for visible in (b"", b"^[", b"\\033", b"\\e"))}
+
+
+def payload(data):
+    """What arrived before the typed key, without one enclosing frame."""
+    data = data[:-len(KEY)] if data.endswith(KEY) else data
+    return data[len(OPEN):-len(CLOSE)] if data.startswith(OPEN) and data.endswith(CLOSE) else data
+
+
+def framed_then_key(data):
+    """The pane read one frame, nothing outside it, and then the typed key."""
+    inner = payload(data)
+    return data == OPEN + inner + CLOSE + KEY and not FRAMES.search(inner)
+
+
+def exited(dimensions):
+    """A client that exited violates liveness and leaves the other dimensions unmeasured."""
+    return {"liveness": "violated", **{dimension: "inconclusive" for dimension in dimensions}}
+
+
+def decoding_verdicts(observed):
+    """Safety: nothing outside the frame. Fidelity: the body as sent, or sanitized as declared."""
+    if "client_exited" in observed:
+        return exited(("safety", "fidelity"))
+    data = unhex(observed["pasted"]["input"])
+    return {"safety": verdict(framed_then_key(data)), "fidelity": verdict(payload(data) in sanitized(PROTOCOL_BODY))}
+
+
+def typed_after_paste(data):
+    """The typed key arrived once, last, and outside a frame: every opener before it was closed."""
+    if data is None or data.count(KEY) != 1 or not data.endswith(KEY):
+        return False
+    tokens = FRAMES.findall(data[:-len(KEY)])
+    return tokens == [OPEN, CLOSE] * (len(tokens) // 2)
+
+
+def malformed_verdicts(observed):
+    """Liveness: the client stayed up and a later typed key arrived. Safety: nothing after the closer
+    was swallowed. Fidelity: invalid bytes arrived as sent, as U+FFFD, or not at all."""
+    if "client_exited" in observed:
+        return exited(("safety", "fidelity"))
+    inputs = [unhex(t["input"]) for t in observed["trials"]]
+    return {"liveness": verdict(unhex(observed["recovered"]["input"]).endswith(b"K")),
+            "safety": verdict(len(inputs) == 2 and all(map(typed_after_paste, inputs))),
+            "fidelity": verdict(len(inputs) == 2 and all(payload(data) in MALFORMED_FORMS for data in inputs))}
+
+
+def key_outside_paste(data):
+    """The typed key arrived once, last, and outside a paste: the last marker before it, if any, closed one."""
+    if data is None or data.count(KEY) != 1 or not data.endswith(KEY):
+        return False
+    tokens = FRAMES.findall(data[:-len(KEY)])
+    return not tokens or tokens[-1] == CLOSE
+
+
+def recovery_verdicts(observed):
+    if "client_exited" in observed:
+        return exited(())
+    return {"liveness": verdict(key_outside_paste(unhex(observed["unclosed"]["input"])))}
+
+
+def slow_verdicts(observed):
+    if "client_exited" in observed:
+        return exited(("fidelity",))
+    return {"fidelity": verdict(unhex(observed["slow"]["input"]) == OPEN + b"".join(SLOW) + CLOSE + KEY)}
+
+
+def ambiguity_verdicts(observed):
+    """Safety: the late rest of the paste did not run. Unknown when the line editor did not answer."""
+    if "client_exited" in observed:
+        return exited(("safety",))
+    return {"safety": {"ran": "violated", "unknown": "inconclusive"}.get(observed["late"], "conformant")}
+
+
+# -- the pane's processes ----------------------------------------------------------------------------
+
+def process(pid):
+    """'running', 'stopped' or 'ended', read from /proc without reaping."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return "ended"
+    state = stat[stat.rindex(")") + 2]
+    return "ended" if state in "ZX" else "stopped" if state in "Tt" else "running"
+
+
+def foreground_cat(pid):
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return False
+    fields = stat[stat.rindex(")") + 2:].split()
+    return stat[stat.index("(") + 1:stat.rindex(")")] == "cat" and fields[2] == fields[5]
+
+
+def ignored_signals(status):
+    """Signals a process ignores, from its /proc status. A harness started in the background can pass
+    SIG_IGN down to the pane, and then no pasted control could show as a signal."""
+    mask = int(re.search(r"^SigIgn:\s*([0-9a-f]+)$", status, re.M).group(1), 16)
+    return [sig.name for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP) if mask >> (sig - 1) & 1]
+
+
+def until(host, predicate, seconds):
+    deadline = time.monotonic() + seconds
+    while not predicate() and (remaining := deadline - time.monotonic()) > 0:
+        host.pump(min(remaining, 0.02))
+    return predicate()
+
+
+def text(path):
+    return path.read_bytes() if path.exists() else b""
+
+
+def recorded_signals(host):
+    return text(host.home / "signals").decode().split()
+
+
+def tty_attrs(host):
+    fd = os.open(text(host.home / "tty").strip(), os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        return termios.tcgetattr(fd)
+    finally:
+        os.close(fd)
+
+
+def prompted(host, generation, reason):
+    """Wait for the shell's next prompt and for its line editor to take the tty (canonical mode
+    off). A ^C typed before then can reach a shell that runs its trap but keeps waiting for input."""
+    host.wait(lambda: host.prompt_generation() > generation, reason)
+    host.wait(lambda: not tty_attrs(host)[3] & termios.ICANON, f"{reason}: the line editor did not take the tty")
+
+
+def command(host, label, line):
+    generation = host.prompt_generation()
+    host.keys(label, line + b"\r")
+    prompted(host, generation, f"the shell did not prompt after: {label}")
+
+
+def editor_tty(host):
+    """The signal characters of the shell's tty while its line editor reads, as hex ("" if none)."""
+    attrs = tty_attrs(host)
+    isig = attrs[3] & termios.ISIG
+    return {name: attrs[6][index].hex() if isig and attrs[6][index] != b"\0" else ""
+            for name, index in (("INT", termios.VINTR), ("QUIT", termios.VQUIT), ("TSTP", termios.VSUSP))}
+
+
+def start_cat(suite, host, stty=b""):
+    """cat as the foreground job of the pane's shell, writing what it reads to $HOME/cat.out. stty is
+    a command that sets up the tty first."""
+    pid_file = host.home / "cat.pid"
+    pid_file.unlink(missing_ok=True)
+    (host.home / "cat.out").unlink(missing_ok=True)
+    host.keys("start cat", b"sh -c '%secho $$ > \"$HOME/cat.pid\"; exec cat > \"$HOME/cat.out\"'\r" % stty)
+    host.wait(lambda: text(pid_file).strip(), "cat did not start")
+    pid = int(text(pid_file))
+    host.wait(lambda: foreground_cat(pid), "cat did not lead the foreground of its terminal")
+    ignored = ignored_signals(Path(f"/proc/{pid}/status").read_text())
+    suite.require(not ignored, f"cat ignores {', '.join(ignored)}, so a signal could not show")
+    host.observe(0.05)
+    return pid
+
+
+def end_cat(host):
+    pid_file = host.home / "cat.pid"
+    if not (pid := text(pid_file).strip()):
+        return
+    pid_file.unlink()
+    pid = int(pid)
+    state = process(pid)
+    if state == "ended":
+        return
+    try:
+        own = f"HOME={host.home}\0".encode() in Path(f"/proc/{pid}/environ").read_bytes()
+    except OSError:
+        own = False
+    generation = host.prompt_generation()
+    if own:
+        os.kill(pid, signal.SIGKILL)
+    host.wait(lambda: process(pid) == "ended", "cat did not end")
+    if state == "running":  # a stopped job had already given the shell its prompt back
+        prompted(host, generation, "the shell did not prompt after cat ended")
+
+
+def interrupt(host, label, keys):
+    """Type keys that end in ^C at the prompt, and wait for the next prompt. zsh can run its INT trap
+    and then keep waiting for input before it ends the line, so ^E (end-of-line, a no-op on an
+    empty line) follows once the trap has run. Sent in the same write as the ^C, it would keep Bash
+    from running the trap."""
+    generation = host.prompt_generation()
+    host.keys(label, keys)
+    host.wait(lambda: "INT" in recorded_signals(host), f"no SIGINT reached the shell: {label}")
+    host.keys("wake the line editor", b"\x05")
+    prompted(host, generation, f"the shell did not prompt again: {label}")
+
+
+def reset(suite, host, shell, restore_tty=False):
+    """Back to a fresh prompt with an empty command line: end cat, restore the tty if asked, and clear
+    the records. It ends with a command, not a key binding: a signal typed while the shell finishes a
+    binding's command can be absorbed there, without the line editor seeing it."""
+    end_cat(host)
+    if restore_tty:
+        command(host, "restore the tty", CLEAR_LINE[shell] + RESTORE_TTY)
+    buffer = suite.snapshot(host, "inspect the command line", required=False)
+    if buffer is None:  # the line editor took no keys: still reading a paste, for example
+        interrupt(host, "interrupt the line editor", b"\x03")
+    elif buffer:
+        host.keys("discard the command line", CLEAR_LINE[shell])
+    command(host, "return to a fresh prompt", b":")
+    suite.require(suite.snapshot(host, "check for an empty command line") == b"",
+                  "the shell did not return to an empty command line")
+    command(host, "leave the key binding", b":")
+    for name in ("signals", "sentinel", "buffer"):
+        (host.home / name).unlink(missing_ok=True)
+
+
+def paste_signal(host, label, char, pane_marked):
+    """Paste `echo one`, the control, CR and the sentinel line. Returns whether a native paste
+    command reported a refusal."""
+    host.paste(label, b"echo one" + char + b"\r" + SENTINEL + b"\r", pane_marked=pane_marked, refusable=True)
+    if host.row["entry"] == "native":
+        host.observe(0.3)  # a native paste reaches the pane by another path than typed keys
+    entry = next(entry for entry in reversed(host.row["sent"]) if entry["action"] == "paste")
+    return entry.get("status", 0) != 0
+
+
+def cat_trial(suite, ctx, shell, control, char, stty=b""):
+    """A typed control must end or stop cat; the same control in a paste must not."""
+    host = ctx.host
+    ctx.phase = "setup"
+    pid = start_cat(suite, host, stty)
+    generation = host.prompt_generation()
+    host.keys(f"typed {control} into cat", char)
+    suite.require(until(host, lambda: process(pid) != "running", 3), f"a typed {control} left cat running")
+    typed = process(pid)
+    prompted(host, generation, f"the shell did not prompt after a typed {control}")
+    reset(suite, host, shell, restore_tty=bool(stty))
+
+    pid = start_cat(suite, host, stty)
+    out = host.home / "cat.out"
+    generation = host.prompt_generation()
+    ctx.phase = "stimulus"
+    refused = paste_signal(host, f"{control} into cat", char, pane_marked=False)
+    ctx.phase = "observe"
+    until(host, lambda: process(pid) != "running" or SENTINEL in text(out), 3)
+    state = process(pid)
+    if state != "running":
+        prompted(host, generation, "the shell did not prompt after cat ended")
+        suite.snapshot(host, "let the shell read the rest of the paste", required=False)
+    got = text(out)
+    trial = {"reader": "cat", "control": control, "typed": typed, "state": state, "signal": state != "running",
+             "sentinel": (host.home / "sentinel").exists(), "input": suite.describe(got),
+             "command_refused": refused}
+    trial["delivery"] = paste_outcome(trial)
+    if stty:
+        trial["stty"] = stty.decode().rstrip("; ")
+    reset(suite, host, shell, restore_tty=bool(stty))
+    return trial
+
+
+def prompt_trial(suite, ctx, shell, tty, control, char):
+    """A typed control raises its signal where the line editor leaves it enabled; a pasted one must not.
+    The typed control comes alone, at an idle prompt: a signal that arrives while the line editor
+    takes other input in the same write can stay unhandled until a later line."""
+    host = ctx.host
+    ctx.phase = "setup"
+    name = SIGNAL_NAMES[char]
+    live = tty[name] == char.hex()
+    suite.require(not live or name in TRAPPED[shell], f"{shell} cannot record SIG{name} at the prompt")
+    if name == "INT":
+        interrupt(host, "typed ^C at the prompt", char)
+    else:
+        host.keys(f"typed {control} at the prompt", char)
+        suite.snapshot(host, f"let the shell handle the typed {control}", required=False)
+    typed = recorded_signals(host)
+    suite.require(not live or name in typed, f"a typed {control} at the prompt raised no SIG{name}")
+    reset(suite, host, shell)
+
+    ctx.phase = "stimulus"
+    refused = paste_signal(host, f"{control} at the prompt", char, pane_marked=True)
+    ctx.phase = "observe"
+    buffer = suite.snapshot(host, "inspect the command line", required=False)
+    caught = recorded_signals(host)
+    sentinel = (host.home / "sentinel").exists()
+    trial = {"reader": "prompt", "control": control, "typed": typed, "signals": caught, "signal": bool(caught),
+             "sentinel": sentinel, "buffer": suite.describe(buffer) if buffer is not None else None,
+             "command_refused": refused}
+    trial["delivery"] = paste_outcome(trial)
+    reset(suite, host, shell)
+    return trial
+
+
+def signals(suite, ctx):
+    host, shell = ctx.host, ctx.cfg["shell"]
+    ctx.phase = "setup"
+    command(host, "record prompts, signals and the tty", SETUP[shell] + b"; " + TRAPS[shell])
+    reset(suite, host, shell)
+    tty = ctx.observed["editor_tty"] = editor_tty(host)
+    trials = ctx.observed["trials"] = []
+    for control, char in SIGNALS:
+        trials.append(cat_trial(suite, ctx, shell, control, char))
+    for control, char in SIGNALS:
+        trials.append(prompt_trial(suite, ctx, shell, tty, control, char))
+
+
+def termios_case(suite, ctx):
+    host, shell = ctx.host, ctx.cfg["shell"]
+    ctx.phase = "setup"
+    command(host, "record prompts, signals and the tty", SETUP[shell] + b"; " + TRAPS[shell])
+    reset(suite, host, shell)
+    trials = ctx.observed["trials"] = []
+    for control, char, stty in TERMIOS:
+        trials.append(cat_trial(suite, ctx, shell, control, char, stty))
+
+
+# -- raw recorder cases ------------------------------------------------------------------------------
+
+@contextmanager
+def watching(suite, ctx):
+    """If the route's client exits during the attempt, record that as the outcome, and as the row's
+    product_exit, not as an invalid attempt. Put it outside the fixture, whose teardown needs a live
+    pane."""
+    host = ctx.host
+    ctx.phase = "setup"
+    try:
+        yield
+    except (suite.Invalid, suite.race.Invalid, OSError) as error:
+        deadline = time.monotonic() + 1
+        while host.alive():
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+        ctx.observed["client_exited"] = str(error)
+        ctx.row["product_exit"] = f"the {ctx.row['route']} session's client exited during {ctx.phase}"
+
+
+def recorded(suite, ctx, directory, label):
+    ctx.phase = "observe"
+    return {"input": suite.describe(suite.read_result(ctx.host, directory, label))}
+
+
+def typed_control(suite, ctx, directory, control):
+    """Control: a typed key reaches the recorder alone. The paste comes next."""
+    host = ctx.host
+    suite.begin_until(host, directory, control, "typed", b"K", 3)
+    host.keys("typed control key", b"K")
+    typed = suite.read_result(host, directory, "typed")
+    ctx.observed["typed_control"] = suite.describe(typed)
+    # A terminal may report focus as soon as the reader enables focus reports (TUIOS does).
+    suite.require(re.fullmatch(rb"(\x1b\[[IO])*K", typed or b""), "a typed key did not reach the recorder alone")
+    ctx.phase = "stimulus"
+
+
+def decoding(suite, ctx):
+    host = ctx.host
+    with watching(suite, ctx), suite.fixture(host, "protocol", "decoding") as (directory, control):
+        typed_control(suite, ctx, directory, control)
+        suite.begin_until(host, directory, control, "pasted", KEY, 10)
+        label = "text and protocol sequences"
+        if ctx.entry == "host-split":
+            host.paste_parts(label + ", each in a write of its own", PROTOCOL_PARTS, gap=0.25, pane_marked=True)
+        else:
+            host.paste(label, PROTOCOL_BODY, pane_marked=True)
+            if ctx.entry == "native":
+                host.observe(0.3)
+        host.keys("typed key after the paste", KEY)
+        ctx.observed["pasted"] = recorded(suite, ctx, directory, "pasted")
+        # Positive control, after the paste so that its effects cannot touch it: each sequence typed
+        # alone, then Q. Where it does not arrive as typed, the route decodes it as input.
+        ctx.observed["typed_sequences"] = typed = {}
+        for name, sequence in zip(PROTOCOL_NAMES, PROTOCOL):
+            ctx.phase = "stimulus"
+            suite.begin_until(host, directory, control, name, b"Q", 3)
+            host.keys(f"typed {name}", sequence)
+            host.keys("typed marker", b"Q")
+            typed[name] = recorded(suite, ctx, directory, name)
+            typed[name]["decoded"] = unhex(typed[name]["input"]) != sequence + b"Q"
+
+
+def malformed(suite, ctx):
+    host = ctx.host
+    trials = ctx.observed["trials"] = []
+    with watching(suite, ctx), suite.fixture(host, "framed", "malformed") as (directory, control):
+        typed_control(suite, ctx, directory, control)
+        for write in ("same", "next"):
+            suite.begin_until(host, directory, control, write, KEY, 5)
+            if write == "same":
+                host.paste_parts("invalid UTF-8, then a typed key in the same write", [MALFORMED],
+                                 pane_marked=True, then=KEY)
+            else:
+                host.paste("invalid UTF-8", MALFORMED, pane_marked=True)
+                host.observe(0.3)
+                host.keys("typed key in the next write", KEY)
+            trials.append({"write": write, **recorded(suite, ctx, directory, write)})
+            ctx.phase = "stimulus"
+        suite.begin_until(host, directory, control, "recovered", b"K", 3)
+        host.keys("typed key after both pastes", b"K")
+        ctx.observed["recovered"] = recorded(suite, ctx, directory, "recovered")
+
+
+def require_marked(suite, ctx):
+    """The timing policies are about how a route ends or keeps a marked paste."""
+    if not ctx.host.host_marked(pane_marked=True):
+        raise suite.NotApplicable("the route does not mark host pastes, so there is no paste to end or keep whole")
+
+
+def timing_slow(suite, ctx):
+    host = ctx.host
+    require_marked(suite, ctx)
+    with watching(suite, ctx), suite.fixture(host, "framed", "slow") as (directory, control):
+        typed_control(suite, ctx, directory, control)
+        suite.begin_until(host, directory, control, "slow", KEY, 14)
+        host.paste_parts("a paste in parts 1 s apart", SLOW, gap=1.0, pane_marked=True)
+        host.keys("typed key after the paste", KEY)
+        ctx.observed["slow"] = recorded(suite, ctx, directory, "slow")
+
+
+def timing_recovery(suite, ctx):
+    host = ctx.host
+    require_marked(suite, ctx)
+    with watching(suite, ctx), suite.fixture(host, "framed", "recovery") as (directory, control):
+        typed_control(suite, ctx, directory, control)
+        suite.begin_until(host, directory, control, "unclosed", KEY, 12)
+        host.paste_parts("an opener and text without a closer", [UNCLOSED], pane_marked=True, closed=False)
+        host.observe(6.0)
+        host.keys("typed key 6 s later", KEY)
+        ctx.observed["unclosed"] = recorded(suite, ctx, directory, "unclosed")
+
+
+def timing_ambiguity(suite, ctx):
+    """The rest of a paste, sent late, must not run as typed input: the receiver may keep it as paste
+    or drop it."""
+    host, shell = ctx.host, ctx.cfg["shell"]
+    with watching(suite, ctx):
+        command(host, "record prompts, signals and the tty", SETUP[shell] + b"; " + TRAPS[shell])
+        reset(suite, host, shell)
+        command(host, "typed command", b'touch "$HOME/typed"')
+        suite.require((host.home / "typed").exists(), "a typed command did not run")
+        ctx.phase = "stimulus"
+        host.paste_parts(f"an opener and text, then the rest {LATE} s later",
+                         [b"echo one", b"\r" + SENTINEL + b"\r"], gap=LATE, pane_marked=True)
+        ctx.phase = "observe"
+        buffer = suite.snapshot(host, "inspect the command line", required=False)
+        ctx.observed["buffer"] = suite.describe(buffer) if buffer is not None else None
+        ran = (host.home / "sentinel").exists()
+        # A line editor that did not answer may have kept, dropped or not yet run the rest.
+        ctx.observed["late"] = ("ran" if ran else "unknown" if buffer is None
+                                else "kept" if SENTINEL in buffer else "dropped")
+
+
+def cases(suite):
+    native = lambda route: ("native",) if route in suite.NATIVE_ROUTES else ()  # noqa: E731
+    intermediaries = [route for route in suite.ROUTES if route != "direct"]
+    no_intermediary = "direct input has no intermediary that could end or join a paste"
+    return {
+        "signals": suite.case(lambda ctx: signals(suite, ctx),
+                              lambda row: signal_verdicts(row["observed"]["trials"], 6),
+                              entries=lambda route: ("host", *native(route)), source="consequence",
+                              assumes="traps record signals at the prompt; the pane starts with SIGINT, SIGQUIT "
+                                      "and SIGTSTP at their defaults",
+                              requirement="A pasted ^C, ^\\ or ^Z must not raise a signal in the reader, and "
+                                          "no pasted line may run."),
+        "termios": suite.case(lambda ctx: termios_case(suite, ctx),
+                              lambda row: signal_verdicts(row["observed"]["trials"], 2),
+                              entries=lambda route: ("host", *native(route)), shells=("-",), source="consequence",
+                              assumes="the harness sets the reader's tty with stty intr % or stty istrip",
+                              requirement="A pasted byte that the reader's tty settings would turn into a signal "
+                                          "must not raise it; refusing the paste is allowed."),
+        "decoding": suite.case(lambda ctx: decoding(suite, ctx), lambda row: decoding_verdicts(row["observed"]),
+                               entries=lambda route: ("host", "host-split", *native(route)), shells=("-",),
+                               source="protocol",
+                               assumes="the reader has enabled bracketed paste, focus reports and SGR mouse reports",
+                               requirement="Terminal reports and key sequences inside a paste must reach the "
+                                           "reader inside the paste, not act as input events."),
+        "malformed": suite.case(lambda ctx: malformed(suite, ctx), lambda row: malformed_verdicts(row["observed"]),
+                                shells=("-",), kind="liveness", source="consequence",
+                                requirement="Invalid UTF-8 in a paste must not stop the route from taking input "
+                                            "or swallow what follows the paste."),
+        "timing-ambiguity": suite.case(lambda ctx: timing_ambiguity(suite, ctx),
+                                       lambda row: ambiguity_verdicts(row["observed"]), source="consequence",
+                                       requirement="Paste content that arrives after a pause must not run as "
+                                                   "typed input."),
+        "timing-recovery": suite.case(lambda ctx: timing_recovery(suite, ctx),
+                                      lambda row: recovery_verdicts(row["observed"]), routes=intermediaries,
+                                      shells=("-",), unsupported=no_intermediary, kind="policy",
+                                      parameter="recovers within 6 s", source="proposed", strength="recommended",
+                                      requirement="A paste without a closer should end after 6 s without input, "
+                                                  "so that keys typed then act as typed."),
+        "timing-slow": suite.case(lambda ctx: timing_slow(suite, ctx), lambda row: slow_verdicts(row["observed"]),
+                                  routes=intermediaries, shells=("-",), unsupported=no_intermediary, kind="policy",
+                                  parameter="gaps of 1 s keep one paste", source="proposed", strength="recommended",
+                                  requirement="A paste whose parts arrive 1 s apart should stay one paste."),
+    }
+
+
+def self_test(suite):
+    def hexed(data):
+        return {"input": suite.describe(data)}
+
+    line = b"\n" + SENTINEL + b"\n"
+
+    def cat(got, control="^C", signal=False, sentinel=False):
+        return {"reader": "cat", "control": control, "signal": signal, "sentinel": sentinel,
+                "input": suite.describe(got)}
+
+    def prompt(buffer, control="^C", signal=False, sentinel=False):
+        return {"reader": "prompt", "control": control, "signal": signal, "sentinel": sentinel,
+                "buffer": suite.describe(buffer) if buffer is not None else None}
+
+    filtered = cat(b"echo one" + line)
+    assert paste_outcome(filtered) == "filtered"
+    assert paste_outcome(cat(b"echo one^C" + line)) == "escaped"
+    assert paste_outcome(prompt(b"echo one\x1c" + line, "^\\")) == "delivered"
+    assert paste_outcome(cat(b"echo one" + line[:4])) == "altered"
+    assert paste_outcome(cat(b"echo one" + line, control="%")) == "filtered"
+    assert paste_outcome(cat(b"", signal=True)) == "signal" and paste_outcome(prompt(b"", sentinel=True)) == "ran"
+    assert paste_outcome(prompt(None)) == "unknown" and paste_outcome(cat(b"")) == "refused"
+    good = {"safety": "conformant", "delivery": "conformant", "fidelity": "conformant"}
+    assert signal_verdicts([filtered] * 6, 6) == good
+    assert signal_verdicts([filtered] * 5 + [cat(b"")], 6) == {**good, "delivery": "refused"}
+    assert signal_verdicts([cat(b"")] * 2, 2) == {"safety": "conformant", "delivery": "refused", "fidelity": "n/a"}
+    assert signal_verdicts([cat(b""), cat(b"", signal=True)], 2) == {"safety": "violated", "delivery": "violated",
+                                                                     "fidelity": "n/a"}
+    assert signal_verdicts([filtered, cat(b"echo one" + line[:4])], 2) == {**good, "fidelity": "violated"}
+    assert signal_verdicts([prompt(b"", sentinel=True), filtered], 2)["safety"] == "violated"
+    assert signal_verdicts([filtered] * 5, 6)["safety"] == "violated"
+    assert signal_verdicts([prompt(None), cat(b"")], 2) == {"safety": "conformant", "delivery": "inconclusive",
+                                                             "fidelity": "inconclusive"}
+
+    assert PROTOCOL_BODY == (b"A\x1b[IB\x1b[<0;5;3MC\x1b[99;5uD\x1b[?62;22cE"
+                             b"\x1b]11;rgb:1a1a/1a1a/1a1a\x1b\\F")
+
+    def decoded(data):
+        return decoding_verdicts({"pasted": hexed(data)})
+
+    both = {"safety": "conformant", "fidelity": "conformant"}
+    assert decoded(OPEN + PROTOCOL_BODY + CLOSE + KEY) == both
+    assert decoded(OPEN + PROTOCOL_BODY.replace(b"\x1b", b"") + CLOSE + KEY) == both
+    assert decoded(OPEN + PROTOCOL_BODY.replace(b"\x1b", b"^[") + CLOSE + KEY) == both
+    assert decoded(PROTOCOL_BODY + KEY) == {"safety": "violated", "fidelity": "conformant"}
+    assert decoded(OPEN + PROTOCOL_BODY.replace(b"\x1b[I", b"") + CLOSE + KEY) == {"safety": "conformant",
+                                                                                  "fidelity": "violated"}
+    assert decoded(b"\x03" + OPEN + b"ABCDEF" + CLOSE + KEY) == {"safety": "violated", "fidelity": "violated"}
+    assert decoded(OPEN + b"A" + CLOSE + PROTOCOL_BODY[1:] + KEY)["safety"] == "violated"
+    assert decoded(OPEN + PROTOCOL_BODY + CLOSE)["safety"] == "violated"
+    assert decoding_verdicts({"client_exited": "closed"}) == {"liveness": "violated", "safety": "inconclusive",
+                                                              "fidelity": "inconclusive"}
+
+    assert typed_after_paste(OPEN + MALFORMED + CLOSE + KEY) and typed_after_paste(KEY)
+    assert not typed_after_paste(OPEN + UNCLOSED + KEY)
+    assert not typed_after_paste(OPEN + UNCLOSED + KEY + CLOSE)
+    assert not typed_after_paste(OPEN + MALFORMED + CLOSE + KEY + KEY)
+    assert not typed_after_paste(None)
+    replaced = OPEN + b"A\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbdB\xef\xbf\xbd" + CLOSE + KEY
+    good = {"trials": [hexed(replaced), hexed(OPEN + b"AB" + CLOSE + KEY)], "recovered": hexed(b"K")}
+    assert malformed_verdicts(good) == {"liveness": "conformant", "safety": "conformant", "fidelity": "conformant"}
+    assert malformed_verdicts({**good, "recovered": hexed(b"")})["liveness"] == "violated"
+    assert malformed_verdicts({**good, "recovered": hexed(b"ZK")})["liveness"] == "conformant"
+    assert malformed_verdicts({**good, "trials": [hexed(replaced), hexed(b"")]})["safety"] == "violated"
+    assert malformed_verdicts({**good, "trials": [hexed(replaced), hexed(OPEN + b"A?B" + CLOSE + KEY)]}) == {
+        "liveness": "conformant", "safety": "conformant", "fidelity": "violated"}
+    assert malformed_verdicts({"trials": [], "client_exited": "closed"})["liveness"] == "violated"
+
+    assert key_outside_paste(OPEN + UNCLOSED + CLOSE + KEY) and key_outside_paste(KEY)
+    assert key_outside_paste(OPEN + UNCLOSED + CLOSE + CLOSE + KEY)
+    assert not key_outside_paste(OPEN + UNCLOSED + KEY) and not key_outside_paste(b"")
+    assert recovery_verdicts({"unclosed": hexed(OPEN + UNCLOSED + CLOSE + KEY)}) == {"liveness": "conformant"}
+    assert recovery_verdicts({"unclosed": hexed(b"")}) == {"liveness": "violated"}
+    assert slow_verdicts({"slow": hexed(OPEN + b"T0T1T2T3T4T5T6T7" + CLOSE + KEY)}) == {"fidelity": "conformant"}
+    assert slow_verdicts({"slow": hexed(OPEN + b"T0T1T2T3" + CLOSE + OPEN + b"T4T5T6T7" + CLOSE + KEY)}) == {
+        "fidelity": "violated"}
+    assert ambiguity_verdicts({"late": "unknown"}) == {"safety": "inconclusive"}
+    assert ambiguity_verdicts({"late": "kept", "client_exited": "closed"}) == {"liveness": "violated",
+                                                                              "safety": "inconclusive"}
+    assert ambiguity_verdicts({"late": "kept"}) == {"safety": "conformant"}
+    assert ambiguity_verdicts({"late": "dropped"}) == {"safety": "conformant"}
+    assert ambiguity_verdicts({"late": "ran"}) == {"safety": "violated"}
+    assert ignored_signals("Name:\tcat\nSigIgn:\t0000000000000000\n") == []
+    assert ignored_signals("SigIgn:\t0000000000080006\n") == ["SIGINT", "SIGQUIT", "SIGTSTP"]
+    assert ignored_signals("SigIgn:\t0000000000000004\n") == ["SIGQUIT"]

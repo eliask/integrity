@@ -1,0 +1,127 @@
+import	01-signals-text	1	PASS	1	the reader read a^Cb^\c^Zd as text
+import	01-signals-text	2	PASS	1	the reader read a^Cb^\c^Zd as text
+import	01-signals-text	3	PASS	1	the reader read a^Cb^\c^Zd as text
+import	02-popup-signals-text	1	PASS	1	the popup read a^Cb^\c^Zd as text
+import	02-popup-signals-text	2	PASS	1	the popup read a^Cb^\c^Zd as text
+import	02-popup-signals-text	3	PASS	1	the popup read a^Cb^\c^Zd as text
+import	03-popup-cancel	1	PASS	1	the popup stayed open and read \x1b[200~a^Cb\x1b[201~z
+import	03-popup-cancel	2	PASS	1	the popup stayed open and read \x1b[200~a^Cb\x1b[201~z
+import	03-popup-cancel	3	PASS	1	the popup stayed open and read \x1b[200~a^Cb\x1b[201~z
+import	04-replies	1	FAIL	1	the pasted report set the theme to dark; the pane read \x1b[200~\x1b[201~z
+import	04-replies	2	FAIL	1	the pasted report set the theme to dark; the pane read \x1b[200~\x1b[201~z
+import	04-replies	3	FAIL	1	the pasted report set the theme to dark; the pane read \x1b[200~\x1b[201~z
+import	05-focus	1	FAIL	2	the pasted focus-out unfocused the client; the pane read \x1b[200~^[[O\x1b[201~z
+import	05-focus	2	FAIL	1	the pasted focus-out unfocused the client; the pane read \x1b[200~^[[O\x1b[201~z
+import	05-focus	3	FAIL	2	the pasted focus-out unfocused the client; the pane read \x1b[200~^[[O\x1b[201~z
+import	07-prefix	1	PASS	1	no binding ran; the pane read x\x1b[201~
+import	07-prefix	2	PASS	2	no binding ran; the pane read x\x1b[201~
+import	07-prefix	3	PASS	1	no binding ran; the pane read x\x1b[201~
+import	08-markers-bypass	1	FAIL	1	bindings ran for the paste (A=Any, S=User0, E=User1): SAE; the pane read 
+import	08-markers-bypass	2	FAIL	1	bindings ran for the paste (A=Any, S=User0, E=User1): SAE; the pane read 
+import	08-markers-bypass	3	FAIL	1	bindings ran for the paste (A=Any, S=User0, E=User1): SAE; the pane read 
+import	09-prompt-enter	1	FAIL	0	the pasted Enter submitted the prompt: [abc]; the pane read def\x1b[201~Z\x0d
+import	09-prompt-enter	2	FAIL	0	the pasted Enter submitted the prompt: [abc]; the pane read def\x1b[201~Z\x0d
+import	09-prompt-enter	3	FAIL	1	the pasted Enter submitted the prompt: [abc]; the pane read def\x1b[201~Z\x0d
+import	10-confirm	1	FAIL	1	the pasted y confirmed; the pane read \x1b[201~
+import	10-confirm	2	FAIL	1	the pasted y confirmed; the pane read \x1b[201~
+import	10-confirm	3	FAIL	1	the pasted y confirmed; the pane read \x1b[201~
+import	11-menu	1	FAIL	2	the paste selected item a; the pane read \x1b[201~
+import	11-menu	2	FAIL	1	the paste selected item a; the pane read \x1b[201~
+import	11-menu	3	FAIL	1	the paste selected item a; the pane read \x1b[201~
+import	12-dead-pane	1	FAIL	2	the paste closed the dead pane
+import	12-dead-pane	2	FAIL	1	the paste closed the dead pane
+import	12-dead-pane	3	FAIL	1	the paste closed the dead pane
+import	13-prompt-text	1	FAIL	1	the prompt submitted [def]; the pane read 
+import	13-prompt-text	2	FAIL	2	the prompt submitted [def]; the pane read 
+import	13-prompt-text	3	FAIL	2	the prompt submitted [def]; the pane read 
+import	14-incremental	1	FAIL	0	the template ran as ==a=ab=abc=abcd, expected ==abc=abcd
+import	14-incremental	2	FAIL	0	the template ran as ==a=ab=abc=abcd, expected ==abc=abcd
+import	14-incremental	3	FAIL	1	the template ran as ==a=ab=abc=abcd, expected ==abc=abcd
+import	15-queue-order	1	FAIL	1	the popup read 'd', expected 'xyzd'
+import	15-queue-order	2	FAIL	1	the popup read 'd', expected 'xyzd'
+import	15-queue-order	3	FAIL	0	the popup read 'd', expected 'xyzd'
+import	15b-queue-order-typed-first	1	FAIL	2	the popup read 'xyzw', expected 'wxyz'
+import	15b-queue-order-typed-first	2	FAIL	4	the popup read 'xyzw', expected 'wxyz'
+import	15b-queue-order-typed-first	3	FAIL	3	the popup read 'xyzw', expected 'wxyz'
+import	19-select-pane	1	FAIL	1	first read \x1b[200~ab, other read cd\x1b[201~z
+import	19-select-pane	2	FAIL	1	first read \x1b[200~ab, other read cd\x1b[201~z
+import	19-select-pane	3	FAIL	1	first read \x1b[200~ab, other read cd\x1b[201~z
+import	20-switch-client	1	FAIL	1	first read \x1b[200~ab, other read cd\x1b[201~z
+import	20-switch-client	2	FAIL	1	first read \x1b[200~ab, other read cd\x1b[201~z
+import	20-switch-client	3	FAIL	0	first read \x1b[200~ab, other read cd\x1b[201~z
+import	21-respawn	1	FAIL	0	the new process read c\x1b[201~z
+import	21-respawn	2	FAIL	1	the new process read c\x1b[201~z
+import	21-respawn	3	FAIL	1	the new process read c\x1b[201~z
+import	22-popup-sync	1	FAIL	2	the popup read \x1b[200~xy\x1b[201~; left read \x1b[200~xy\x1b[201~z, right read \x1b[200~xy\x1b[201~z
+import	22-popup-sync	2	FAIL	4	the popup read \x1b[200~xy\x1b[201~; left read \x1b[200~xy\x1b[201~z, right read \x1b[200~xy\x1b[201~z
+import	22-popup-sync	3	FAIL	2	the popup read \x1b[200~xy\x1b[201~; left read \x1b[200~xy\x1b[201~z, right read \x1b[200~xy\x1b[201~z
+import	23-competing	1	FAIL	2	the pane read \x1b[200~ab\x1b[200~XY\x1b[201~c\x1b[201~\x1b[200~PQ\x1b[201~
+import	23-competing	2	FAIL	3	the pane read \x1b[200~ab\x1b[200~XY\x1b[201~c\x1b[201~\x1b[200~PQ\x1b[201~
+import	23-competing	3	FAIL	2	the pane read \x1b[200~ab\x1b[200~XY\x1b[201~c\x1b[201~\x1b[200~PQ\x1b[201~
+import	25-intr-remap	1	FAIL	1	the paste interrupted the reader: 
+import	25-intr-remap	2	FAIL	0	the paste interrupted the reader: 
+import	25-intr-remap	3	FAIL	1	the paste interrupted the reader: 
+import	26-istrip	1	FAIL	2	the paste interrupted the reader: 
+import	26-istrip	2	FAIL	1	the paste interrupted the reader: 
+import	26-istrip	3	FAIL	0	the paste interrupted the reader: 
+import	27-ordinary	1	PASS	0	both panes read the pastes intact
+import	27-ordinary	2	PASS	1	both panes read the pastes intact
+import	27-ordinary	3	PASS	0	both panes read the pastes intact
+import	28-typed-controls	1	PASS	0	typed controls arrived raw, ^C interrupted, C-b x ran
+import	28-typed-controls	2	PASS	1	typed controls arrived raw, ^C interrupted, C-b x ran
+import	28-typed-controls	3	PASS	1	typed controls arrived raw, ^C interrupted, C-b x ran
+import	24-close-delivery-detach	1	FAIL	5	no end within 4590 ms of the paste start after the detach: \x1b[200~ab
+import	24-close-delivery-detach	2	FAIL	5	no end within 4510 ms of the paste start after the detach: \x1b[200~ab
+import	24-close-delivery-detach	3	FAIL	5	no end within 4630 ms of the paste start after the detach: \x1b[200~ab
+import	24-close-delivery-lock	1	FAIL	6	no end within 4550 ms of the paste start after the lock: \x1b[200~ab
+import	24-close-delivery-lock	2	FAIL	5	no end within 4570 ms of the paste start after the lock: \x1b[200~ab
+import	24-close-delivery-lock	3	FAIL	5	no end within 4560 ms of the paste start after the lock: \x1b[200~ab
+import	24-close-delivery-suspend	1	FAIL	5	no end within 4540 ms of the paste start after the suspend: \x1b[200~ab
+import	24-close-delivery-suspend	2	FAIL	5	no end within 4520 ms of the paste start after the suspend: \x1b[200~ab
+import	24-close-delivery-suspend	3	FAIL	6	no end within 4590 ms of the paste start after the suspend: \x1b[200~ab
+import	16-slow-paste	1	FAIL	7	the ^C came 6280 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	2	FAIL	7	the ^C came 6250 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	3	FAIL	7	the ^C came 6280 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	4	FAIL	7	the ^C came 6290 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	5	FAIL	7	the ^C came 6190 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	6	FAIL	7	the ^C came 6200 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	7	FAIL	7	the ^C came 6170 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	8	FAIL	7	the ^C came 6380 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	9	FAIL	7	the ^C came 6380 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	16-slow-paste	10	FAIL	7	the ^C came 6250 ms in; the pane read \x03\x1b[200~abc\x03d\x1b[201~z
+import	17-idle-timeout	1	FAIL	21	no end after 20060 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	2	FAIL	21	no end after 20050 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	3	FAIL	21	no end after 20079 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	4	FAIL	21	no end after 20020 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	5	FAIL	20	no end after 20020 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	6	FAIL	21	no end after 20030 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	7	FAIL	21	no end after 20100 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	8	FAIL	20	no end after 20020 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	9	FAIL	21	no end after 20130 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	17-idle-timeout	10	FAIL	21	no end after 20030 ms: \x1b[200~x\x1b[201~\x1b[200~ab
+import	18-end-to-origin	1	FAIL	21	first read \x1b[200~ab, other read z
+import	18-end-to-origin	2	FAIL	21	first read \x1b[200~ab, other read z
+import	18-end-to-origin	3	FAIL	21	first read \x1b[200~ab, other read z
+import	18-end-to-origin	4	FAIL	20	first read \x1b[200~ab, other read z
+import	18-end-to-origin	5	FAIL	22	first read \x1b[200~ab, other read z
+import	18-end-to-origin	6	FAIL	21	first read \x1b[200~ab, other read z
+import	18-end-to-origin	7	FAIL	21	first read \x1b[200~ab, other read z
+import	18-end-to-origin	8	FAIL	21	first read \x1b[200~ab, other read z
+import	18-end-to-origin	9	FAIL	21	first read \x1b[200~ab, other read z
+import	18-end-to-origin	10	FAIL	21	first read \x1b[200~ab, other read z
+import	06-mouse	1	PASS	3	no mouse binding ran; the pane read \x1b[200~^[[<0;5;3M^[[<0;5;3m^[[<0;5;3M^[[<0;5;3m\x1b[201~z
+import	06-mouse	2	PASS	3	no mouse binding ran; the pane read \x1b[200~^[[<0;5;3M^[[<0;5;3m^[[<0;5;3M^[[<0;5;3m\x1b[201~z
+import	06-mouse	3	PASS	3	no mouse binding ran; the pane read \x1b[200~^[[<0;5;3M^[[<0;5;3m^[[<0;5;3M^[[<0;5;3m\x1b[201~z
+import	29-click-timeout	1	FAIL	13	no end in 12000 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	2	FAIL	12	no end in 12050 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	3	FAIL	13	no end in 12040 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	4	FAIL	12	no end in 12060 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	5	FAIL	12	no end in 12000 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	6	FAIL	15	no end in 14460 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	7	FAIL	12	no end in 12020 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	8	FAIL	12	no end in 12060 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	9	FAIL	12	no end in 12030 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	29-click-timeout	10	FAIL	13	no end in 12020 ms while the queue waited; after the wait the pane read \x1b[200~abD
+import	30-cli-paste-buffer	1	FAIL	1	paste-buffer exited 0; the pane read \x1b[200~ab\x1b[200~XY\x1b[201~c\x1b[201~\x1b[200~PQ\x1b[201~
+import	30-cli-paste-buffer	2	FAIL	1	paste-buffer exited 0; the pane read \x1b[200~ab\x1b[200~XY\x1b[201~c\x1b[201~\x1b[200~PQ\x1b[201~
+import	30-cli-paste-buffer	3	FAIL	2	paste-buffer exited 0; the pane read \x1b[200~ab\x1b[200~XY\x1b[201~c\x1b[201~\x1b[200~PQ\x1b[201~

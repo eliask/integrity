@@ -1,20 +1,52 @@
-# tmux outer-terminal pastes
+# tmux: finish treating outer-terminal pastes as text
 
-Review PR #6006, the open proposal to treat bracketed pastes from the terminal running tmux as text and keep each paste bound to its original target. [PR #6006][tmux-6006]
+tmux master escapes control characters in a bracketed paste from the outer terminal. That came from nicm's change ([44854257][nicm-change]), imported in place of [PR #6006][tmux-6006], and it fixes the pasted interrupt, quit and suspend characters of [#6003][tmux-6003].
 
-## Original signal failure
+Pasted input still misbehaves in other ways:
+- It still acts as keys in prompts, menus and dead panes.
+- Terminal reports and focus events inside a paste are still decoded.
+- A paste whose end marker is lost never ends.
+- A paste follows focus to another pane.
+- A remapped `intr` or `ISTRIP` still turns a paste into a signal.
 
-In issue #6003, a bracketed paste from the outer terminal sent `^C`, `^\` and `^Z` through to the pane unchanged. The pane’s terminal driver could act on them as interrupt, quit or suspend before Bash read the paste. With tmux 3.6 and Bash 5.3.9 in the pane, a later line ran in 5/5 pastes per signal character and in 0/5 pastes without one. [Issue #6003][tmux-6003] · [tmux trial results][tmux-evidence]
+Four patches, prepared as separate pull requests, fix these in dependency order. [Stage-by-stage results][stages] · [Conformance by stage][tmux-table] · [Patch series][series]
 
-## What PR #6006 proposes
+## The four patches
 
-- Recognize paste markers before key handling and pass the body through as text. Pasted key sequences, mouse and focus events, and terminal replies would bypass their usual handlers.
-- Choose the target when the paste starts and keep it for the whole paste. If the target closes, drop the remainder. Synchronized panes would still receive the paste, and panes behind a popup would be skipped.
-- Escape controls in panes and popups as `paste-buffer` does, preserving split UTF-8. Send paste markers according to each recipient’s bracketed-paste mode while the same process is running. Text prompts would take valid text up to the first control without submitting it. Menus and single-key, numeric or vi-command prompts would receive nothing.
-- End the paste after five seconds without input or if the client detaches, is locked or is suspended. A pane that received the opening marker would receive the closing marker.
+1. **Treat bracketed paste as text in key handling.**
+   - The paste markers are recognized before keys and terminal replies, and the text between them is never decoded as keys.
+   - A paste goes into a text prompt up to its first control character. Confirmation, single-key and numeric prompts, menus, dead panes and display-panes ignore it.
+   - Pasted keys keep their order with typed keys while `wait-for` blocks the command queue.
+   - A paste still open five seconds after it began gets an end marker.
+2. **End a bracketed paste after five seconds without input.** The limit counts from the last byte, so a slow paste stays text.
+3. **Keep a bracketed paste with its original recipients.**
+   - The panes that received the start keep the paste when the active pane, window or session changes.
+   - A popup's paste skips the synchronized panes behind it.
+   - A competing paste, from another client or from `paste-buffer`, is refused.
+   - Detach, lock and suspend close the paste.
+4. **Refuse a paste when the pane's tty could turn it into a signal.** This covers a remapped `intr`, `quit` or `susp`, and `ISTRIP`, which turns a UTF-8 byte into a control. nicm has argued against this one, so it comes last and stands alone.
 
-The PR describes regression tests that check the exact bytes each pane receives. [PR #6006][tmux-6006]
+## What the series trades
 
+- **A late tail.** After five seconds of silence, the rest of a paste is typed input. A sender that stalls mid-paste for longer than that has its tail run as typed. Master holds the paste open instead, so a lost end marker swallows typed keys until the next paste. No receiver can tell a late tail from typing. [Limits no route can pass][limits]
+- **The first patch alone.** It ends a paste five seconds after the start, not after the last byte, so a slow paste is cut. The second patch fixes this.
+
+## What remains
+
+- **A paste split inside its start marker becomes typed input.**
+  - tmux waits only its 10 ms `escape-time` for the rest of a key sequence.
+  - If the outer terminal's paste reaches tmux in two reads, and the first ends inside `ESC[200~`, the paste and its markers arrive as typed keys. That can happen over a slow SSH link.
+  - A kitty-encoded Ctrl+C inside such a paste then reaches the pane as a real `^C`.
+  - Waiting longer when the pending bytes are `ESC [` and the start of `200~` would fix every split except the one right after `ESC`, without delaying a typed Escape. [Split pastes by route][split]
+- `paste-buffer` exits 0 when the reader takes part of the paste and then exits.
+- `send-keys` to a dead pane exits 0.
+- An end marker inside the outer terminal's paste ends it early. Only the outer terminal can prevent that.
+
+[nicm-change]: https://github.com/tmux/tmux/commit/44854257
 [tmux-6003]: https://github.com/tmux/tmux/issues/6003
 [tmux-6006]: https://github.com/tmux/tmux/pull/6006
-[tmux-evidence]: ../evidence/2026-12-10-races.md#first-tmux-trials
+[stages]: ../evidence/2026-12-15-tmux-stages.md
+[tmux-table]: ../evidence/2026-12-14-conformance.md#tmux-stage-by-stage
+[series]: https://github.com/eliask/tmux/commits/paste-pr4-signals
+[limits]: ../evidence/2026-12-14-conformance.md#limits-no-route-can-pass
+[split]: ../evidence/2026-12-14-conformance.md#tmux-stage-by-stage

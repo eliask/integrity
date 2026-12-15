@@ -22,8 +22,7 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
 
 - **Where paste goes wrong.** Fifteen fault classes, each with the rule that must hold and the layer that can enforce it. [Paste model](paste/docs/model.md)
 - **Terminals.** In real clipboard, selection and drag-and-drop pastes into 12 terminals, xterm, GNOME Terminal, foot, Sakura and LXTerminal made a pasted Ctrl+C harmless by default. WezTerm and st passed it through, and so did Alacritty whenever the receiving program had not turned on bracketed paste, as with `cat`. Drag-and-drop in Xfce Terminal and kitty skipped the filter their clipboard paste applies. [Terminal table](paste/comparisons/terminals.md#terminals)
-- **Multiplexers.** On Zellij's main branch, pasted control characters such as Ctrl+C let a later line run in 320 of 360 pastes into a running `cat`. With a filtering change, it ran in none. [Multiplexer table](paste/comparisons/terminals.md#multiplexers)
-- **Routes compared.** One suite runs the same pastes directly, through tmux and through Zellij, into Bash and zsh. [Conformance results](paste/evidence/2026-12-11-conformance.md)
+- **Multiplexers.** One suite runs the same pastes directly and through tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS, into Bash and zsh. No multiplexer passes every case. Zellij's main branch, since #6155, and tmux's master now keep a pasted Ctrl+C from interrupting the program reading it. Both still let part of a paste reach a pane other than the one it started in; a four-patch tmux series fixes that. [Conformance results](paste/evidence/2026-12-14-conformance.md)
 - **What a shell can do today.** One file to source for Bash or zsh keeps pasted lines out of the prompt after an interrupt, within measured limits. [Prevent pasted commands](paste/README.md)
 - **Upstream.** A report for each component, with its status and next step. [Reports](paste/reports/README.md)
 

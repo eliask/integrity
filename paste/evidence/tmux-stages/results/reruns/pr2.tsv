@@ -1,0 +1,10 @@
+pr2	paste-prompt.sh	1	0	0	tr -d \n
+pr2	paste-prompt.sh	2	0	0	Blocking>
+pr2	paste-prompt.sh	3	0	1	Blocking>
+pr2	paste-prompt.sh	4	0	0	Blocking>
+pr2	paste-prompt.sh	5	0	0	Blocking>
+pr2	paste-prompt.sh	6	0	0	
+pr2	paste-prompt.sh	7	0	1	 -p
+pr2	paste-prompt.sh	8	0	0	Blocking>
+pr2	paste-prompt.sh	9	0	0	Blocking>
+pr2	paste-prompt.sh	10	0	0	Blocking>

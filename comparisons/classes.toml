@@ -282,11 +282,11 @@ class = "Framing injection"
 description = "Payload can be mistaken for part of its paste frame."
 example = "A literal bracketed-paste end marker"
 consequence = "Trailing text can be interpreted as typing."
-handling = "For payloads containing a closing marker, both tested Zellij builds and TUIOS passed 20/20 per shell through their native paste actions. Marked host routes failed the check."
+handling = "A host paste containing its own end marker failed on every tested route. Native paste commands passed in tmux master, Zellij and TUIOS. tmux 3.6 failed."
 status = "evidence-only"
 incidents = [{ label = "Related incident in PuTTY 0.72 (CVE-2019-17068)", url = "https://www.chiark.greenend.org.uk/~sgtatham/putty/wishlist/vuln-bracketed-paste-data-outside-brackets.html", limitation = "PuTTY could emit paste data after both framing markers." }]
-gaps = "Those passes apply to the tested native actions and payload."
-reproducer = "[Framing probe and results](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+gaps = "No receiver can tell where a host paste ends if its text can forge the end marker. That needs framing the content cannot forge."
+reproducer = "[Framing probe and results](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass)"
 
 [[classes]]
 family = "Paste delivery"
@@ -344,11 +344,11 @@ class = "Queue exhaustion"
 description = "A stalled reader fills the paste path’s input queue."
 example = "A large paste into a stalled pane"
 consequence = "Text can be truncated or bleed into later input."
-handling = "In 80/80 marked trials across both Zellij builds and shells, the stalled raw Linux tty queue reached capacity at 4,095 bytes. Each paste then arrived in full and the next key arrived separately. GNU Screen returned a short paste in 78/80 reads and delivered the next key separately in 40/40 trials."
+handling = "After a stalled reader's tty input queue filled, every tested route but GNU Screen delivered the paste whole, with the next key separate. GNU Screen lost 3–11 bytes of each large paste."
 status = "evidence-only"
 incidents = []
 gaps = "The routes under test supplied no sender byte-count report. Reporting partial delivery remains unverified."
-reproducer = "[Queue probe and results](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+reproducer = "[Queue probe and results](../paste/evidence/2026-12-14-conformance.md#routes)"
 
 [[classes]]
 family = "Paste delivery"
@@ -1043,11 +1043,11 @@ class = "Canonical editing"
 description = "The tty can apply editing before a program reads the line."
 example = "Configured erase key inside a line"
 consequence = "Queued text or the next keystroke can change."
-handling = "The experimental Zellij filter passed the configured erase probe with recognized paste framing."
+handling = "Zellij since #6155, tmux master and TUIOS kept typed text intact when the configured erase character was pasted. Direct input, GNU Screen, dvtm and herdr did not."
 status = "evidence-only"
 incidents = []
 gaps = "Other tty editing bindings need separate checks."
-reproducer = "[Canonical editing by route](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+reproducer = "[Canonical editing by route](../paste/evidence/2026-12-14-conformance.md#routes)"
 
 [[classes]]
 family = "Terminal input"
@@ -1055,11 +1055,11 @@ class = "Flow control"
 description = "The tty can act on its start or stop character."
 example = "Configured stop key inside a paste"
 consequence = "Terminal output can pause during delivery."
-handling = "The experimental Zellij filter passed the recognized paste probe with the competing client shortcuts unbound."
+handling = "Zellij since #6155, tmux master and TUIOS passed the configured stop-character probe. Direct input, GNU Screen, dvtm and herdr failed."
 status = "evidence-only"
 incidents = []
 gaps = "Application shortcuts can still intercept the same keys."
-reproducer = "[Flow control by route](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+reproducer = "[Flow control by route](../paste/evidence/2026-12-14-conformance.md#routes)"
 
 [[classes]]
 family = "Terminal input"
@@ -1071,7 +1071,7 @@ handling = "The paste conformance suite checks configured CR mappings and UTF-8 
 status = "evidence-only"
 incidents = []
 gaps = "Other forwarders can apply their own mappings."
-reproducer = "[Input mapping probes](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+reproducer = "[Input mapping probes](../paste/evidence/2026-12-14-conformance.md#routes)"
 
 [[classes]]
 family = "Terminal input"
@@ -1079,11 +1079,11 @@ class = "Application shortcuts"
 description = "The editor can interpret pasted bytes as keybindings."
 example = "Editor motion key inside unmarked input"
 consequence = "The editor can move, edit or submit instead of inserting text."
-handling = "The paste model assigns literal insertion to the receiving editor. Direct marked input passed the prompt probe in 20/20 attempts per shell. Direct unmarked input passed in 0/20 per shell."
+handling = "The paste model assigns literal insertion to the receiving editor. Every tested route passed the prompt probe except dvtm, which forwards pastes without markers."
 status = "evidence-only"
 incidents = []
 gaps = "The result depends on the active editor bindings and terminal input handling."
-reproducer = "[Editor probes](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+reproducer = "[Editor probes](../paste/evidence/2026-12-14-conformance.md#routes)"
 
 [[classes]]
 family = "Fidelity and display"
@@ -1138,4 +1138,4 @@ tests = [
 ]
 incidents = [{ label = "iTerm2 and Mintty terminal-response injection (CVE-2022-45872 and CVE-2022-47583)", url = "https://dgl.cx/2023/09/ansi-terminal-security" }]
 gaps = "These renderers cover their own output. The host terminal and every other output path need separate checks."
-reproducer = "[Display probes](../paste/evidence/2026-12-11-conformance.md#passes-by-route)"
+reproducer = "[Display probes](../paste/evidence/2026-12-14-conformance.md#routes)"

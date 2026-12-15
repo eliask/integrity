@@ -1,0 +1,301 @@
+# Tables in paste/evidence/2026-12-15-tmux-stages.md, generated from the probe and regress logs in
+# paste/evidence/tmux-stages/results/. Each stage is one tmux build; the page gives its revision.
+
+columns = [
+    { stage = "pre", label = "Pre-import" },
+    { stage = "import", label = "Import" },
+    { stage = "current", label = "Master" },
+    { stage = "pr1", label = "+PR1" },
+    { stage = "pr2", label = "+PR2" },
+    { stage = "pr3", label = "+PR3" },
+    { stage = "pr4", label = "+PR4" },
+]
+
+[[probes]]
+probe = "01-signals-text"
+property = "A pasted `^C`, `^\\` or `^Z` reaches the pane as text"
+
+[[probes]]
+probe = "02-popup-signals-text"
+property = "The same in a `display-popup -E` popup"
+
+[[probes]]
+probe = "03-popup-cancel"
+property = "A pasted `^C` does not cancel a popup"
+
+[[probes]]
+probe = "04-replies"
+property = "A pasted terminal reply (DSR 997 theme) does not update tmux state"
+
+[[probes]]
+probe = "05-focus"
+property = "A pasted focus report does not change focus state"
+
+[[probes]]
+probe = "06-mouse"
+property = "A pasted mouse report does not run mouse handling"
+
+[[probes]]
+probe = "07-prefix"
+property = "A paste after the prefix does not run a binding"
+
+[[probes]]
+probe = "08-markers-bypass"
+property = "The paste markers bypass `Any` and `user-keys` bindings"
+
+[[probes]]
+probe = "09-prompt-enter"
+property = "A pasted Enter does not submit the command prompt"
+
+[[probes]]
+probe = "10-confirm"
+property = "Pasted text does not answer `confirm-before`"
+
+[[probes]]
+probe = "11-menu"
+property = "Pasted text does not select a menu item"
+
+[[probes]]
+probe = "12-dead-pane"
+property = "A paste does not close or respawn a dead pane"
+
+[[probes]]
+probe = "13-prompt-text"
+property = "A paste into a text prompt is text up to the first control"
+
+[[probes]]
+probe = "14-incremental"
+property = "The incremental prompt takes the paste as one edit"
+
+[[probes]]
+probe = "15-queue-order"
+property = "A held paste and a typed key keep their order while `wait-for` blocks"
+
+[[probes]]
+probe = "15b-queue-order-typed-first"
+property = "A typed key and a later paste keep their order while `wait-for` blocks"
+
+[[probes]]
+probe = "16-slow-paste"
+property = "A slow paste (gaps under 5 s, over 5 s in all) stays text"
+
+[[probes]]
+probe = "17-idle-timeout"
+property = "An unfinished paste ends after 5 s with no further input"
+
+[[probes]]
+probe = "18-end-to-origin"
+property = "The missing end goes to the pane that got the start"
+
+[[probes]]
+probe = "19-select-pane"
+property = "The paste stays with its pane across `select-pane`"
+
+[[probes]]
+probe = "20-switch-client"
+property = "The paste stays with its pane across `switch-client`"
+
+[[probes]]
+probe = "21-respawn"
+property = "A respawned pane does not get the rest of the old paste"
+
+[[probes]]
+probe = "22-popup-sync"
+property = "A popup's paste does not reach synchronized panes behind it"
+
+[[probes]]
+probe = "23-competing"
+property = "A competing paste cannot interleave"
+
+[[probes]]
+probe = "24-close-delivery-detach"
+property = "Detach closes delivery"
+
+[[probes]]
+probe = "24-close-delivery-lock"
+property = "Lock closes delivery"
+
+[[probes]]
+probe = "24-close-delivery-suspend"
+property = "Suspend closes delivery"
+
+[[probes]]
+probe = "25-intr-remap"
+property = "With `stty intr %`, a pasted `%` does not interrupt the reader"
+
+[[probes]]
+probe = "26-istrip"
+property = "With `stty istrip`, pasted UTF-8 does not become a signal"
+
+[[probes]]
+probe = "27-ordinary"
+property = "Ordinary text, multi-line and UTF-8 pastes arrive intact"
+
+[[probes]]
+probe = "28-typed-controls"
+property = "Typed control keys still work"
+
+[[probes]]
+probe = "29-click-timeout"
+property = "A double click just before a paste does not hold its timed-out end"
+
+[[probes]]
+probe = "30-cli-paste-buffer"
+property = "`paste-buffer` cannot write into a pane receiving a paste"
+
+# What each probe script sends and checks, and the negative control that must hold first.
+
+[[designs]]
+script = "01-signals-text.sh"
+checks = "canonical reader with signals on; paste `a^Cb^\\c^Zd`, typed Enter; reader alive and reads the six visible characters"
+control = "typed ^C kills the reader"
+
+[[designs]]
+script = "02-popup-signals-text.sh"
+checks = "the same in a `display-popup -E` popup (capture-all-keys, no cancel keys)"
+control = "typed ^C kills the popup's reader"
+
+[[designs]]
+script = "03-popup-cancel.sh"
+checks = "default popup with a raw reader; paste `a^Cb`, typed z; popup still open"
+control = "typed ^C closes the popup"
+
+[[designs]]
+script = "04-replies.sh"
+checks = "paste a DSR 997 dark-theme report; `client_theme` stays light. tmux applies a 997 report whenever it reads one; it takes DA replies only once, at startup, where the outer tmux answers first"
+control = "typed reports set the theme both ways"
+
+[[designs]]
+script = "05-focus.sh"
+checks = "`focus-events on`; paste a focus-out; client stays `focused`"
+control = "typed focus-out and focus-in change the flag"
+
+[[designs]]
+script = "06-mouse.sh"
+checks = "`mouse on`, MouseDown1Pane and DoubleClick1Pane bound; paste two SGR clicks; neither binding runs, also after the double-click timer"
+control = "a typed double click runs both"
+
+[[designs]]
+script = "07-prefix.sh"
+checks = "typed C-b, then paste `x` (prefix x bound); binding does not run"
+control = "typed C-b x runs it"
+
+[[designs]]
+script = "08-markers-bypass.sh"
+checks = "`bind -n Any`, user-keys set to both marker sequences and bound; paste `x`; no binding runs and the pane reads one framed `x`"
+control = "typed unbound key runs Any"
+
+[[designs]]
+script = "09-prompt-enter.sh"
+checks = "command prompt; paste `abc` Enter `def`, typed `Z` Enter; one submission, ending in Z"
+control = "the typed Enter submits"
+
+[[designs]]
+script = "10-confirm.sh"
+checks = "confirm-before; paste `y`; not confirmed and prompt still open; typed n closes it"
+control = "typed y confirms"
+
+[[designs]]
+script = "11-menu.sh"
+checks = "display-menu with items a and b; paste `a`; nothing selected and menu still open; typed b selects"
+control = "typed b selects"
+
+[[designs]]
+script = "12-dead-pane.sh"
+checks = "`remain-on-exit key` dead pane; paste `x`; pane still there, dead, same pid"
+control = "typed key closes a dead pane"
+
+[[designs]]
+script = "13-prompt-text.sh"
+checks = "command prompt; paste `abc` C-u `def`, typed Enter; submits exactly `abc`"
+control = "typed `abc` C-u `def` submits `def`"
+
+[[designs]]
+script = "14-incremental.sh"
+checks = "`command-prompt -i`; paste `abc`, typed d; template ran as `==abc=abcd`"
+control = "the typed d runs the template"
+
+[[designs]]
+script = "15-queue-order.sh"
+checks = "F1 blocks the queue in wait-for; paste `xyz` (nothing can take it); popup opens; typed `d` Enter; popup reads `xyzd`"
+control = "the popup reads the typed key"
+
+[[designs]]
+script = "15b-queue-order-typed-first.sh"
+checks = "blocked queue; typed `w`; popup opens; paste `xyz`; gate released; popup reads `wxyz`"
+control = "the popup reads the typed key"
+
+[[designs]]
+script = "16-slow-paste.sh"
+checks = "paste `a`, `b`, `c`, `^Cd` end with 2 s sleeps (^C about 6 s in); the raw reader reads `^C` as text inside one frame; INVALID if a measured gap reaches 4.5 s or the ^C comes before 5.5 s"
+control = "typed ^C reads as byte 03"
+
+[[designs]]
+script = "17-idle-timeout.sh"
+checks = "paste start and `ab`, then nothing; the end marker arrives on its own, at least 4.5 s later (watched for 20 s)"
+control = "a real end marker reaches the reader"
+
+[[designs]]
+script = "18-end-to-origin.sh"
+checks = "unfinished paste into pane A, select-pane B; after the timeout A gets the end, B gets nothing"
+control = "typed z reaches B"
+
+[[designs]]
+script = "19-select-pane.sh"
+checks = "paste starts in A, select-pane B, rest of paste; A gets all of it, B only the typed z"
+control = "typed z reaches B"
+
+[[designs]]
+script = "20-switch-client.sh"
+checks = "the same across switch-client to another session"
+control = "typed z reaches the new session"
+
+[[designs]]
+script = "21-respawn.sh"
+checks = "paste starts, respawn-pane -k, rest of paste; new process reads only the typed z"
+control = "typed z reaches the new process"
+
+[[designs]]
+script = "22-popup-sync.sh"
+checks = "two synchronized panes behind a popup; paste into the popup; panes read only the later typed z"
+control = "typed z reaches both panes"
+
+[[designs]]
+script = "23-competing.sh"
+checks = "client one starts a paste; client two pastes XY; client one ends; XY never inside client one's frame"
+control = "client two's later paste arrives"
+
+[[designs]]
+script = "24-close-delivery.sh"
+checks = "argument detach, lock or suspend: paste starts; detach-client, lock-client or suspend-client; the end marker arrives within 4.5 s of the paste start, before the idle limit could end it (INVALID if the action itself took 3.5 s)"
+control = "the paste is still open just before the action"
+
+[[designs]]
+script = "25-intr-remap.sh"
+checks = "canonical reader with `stty intr %`; paste `a%b`; reader alive"
+control = "typed % kills the reader"
+
+[[designs]]
+script = "26-istrip.sh"
+checks = "canonical reader with `stty istrip`; paste ă (c4 83); reader alive"
+control = "typed ă kills the reader"
+
+[[designs]]
+script = "27-ordinary.sh"
+checks = "text, three lines joined by CR, tab and UTF-8 (ăπ€😀); exact bytes, with markers for a 2004h pane and without for another"
+control = "a typed q arrives"
+
+[[designs]]
+script = "28-typed-controls.sh"
+checks = "typed ^A ^C ^\\ ^Z ^D ^U Enter reach a raw reader as bytes; typed C-b x runs; typed ^C kills a canonical reader"
+control = "the reader records a typed k"
+
+[[designs]]
+script = "29-click-timeout.sh"
+checks = "`mouse on`, DoubleClick1Pane bound to send `D`, F1 blocks the queue in wait-for; two clicks, F1 and an unfinished paste `ab` in one write; the end marker arrives within 12 s while the queue still waits, before the double click's `D`"
+control = "once the wait ends, the double click runs its binding"
+
+[[designs]]
+script = "30-cli-paste-buffer.sh"
+checks = "a client's paste `ab` starts; `paste-buffer -p` of `XY` from the command line into that pane; then `c` and the end; the pane reads `\\e[200~abc\\e[201~`, nothing nested inside (a paste-buffer that waits for the end also passes)"
+control = "after the end, `paste-buffer -p` of `PQ` reaches the pane"

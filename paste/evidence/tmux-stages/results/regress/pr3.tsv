@@ -1,0 +1,107 @@
+pr3	buffers.sh	1	0	2	two
+pr3	buffers.sh	2	0	1	two
+pr3	buffers.sh	3	0	1	 -b stdinbuf -
+pr3	choose-buffer.sh	1	0	1	[aaa] 0:sh*                               "integrity-u2604-tmux" 02:29 15-Dec-26
+pr3	choose-buffer.sh	2	0	0	[aaa] 0:cat*                              "integrity-u2604-tmux" 02:29 15-Dec-26
+pr3	choose-buffer.sh	3	0	1	[aaa] 0:sh*                               "integrity-u2604-tmux" 02:29 15-Dec-26
+pr3	format-variables.sh	1	0	4	line> ]
+pr3	format-variables.sh	2	0	4	line> ]
+pr3	format-variables.sh	3	0	4	line> ]
+pr3	input-keys.sh	1	0	3	
+pr3	input-keys.sh	2	0	2	sed -e s/;_/;3/
+pr3	input-keys.sh	3	0	3	sed -e s/;_/;6/
+pr3	input-reflow-stress.sh	1	0	8	  } /tmp/input-reflow-stress.c6M7lX
+pr3	input-reflow-stress.sh	2	0	8	  } /tmp/input-reflow-stress.fxRymx
+pr3	input-reflow-stress.sh	3	0	7	  } /tmp/input-reflow-stress.TSMFAZ
+pr3	input-replies.sh	1	0	6	
+pr3	input-replies.sh	2	0	6	
+pr3	input-replies.sh	3	0	6	
+pr3	input-requests.sh	1	0	4	
+pr3	input-requests.sh	2	0	5	
+pr3	input-requests.sh	3	0	8	
+pr3	mode-kill.sh	1	0	0	
+pr3	mode-kill.sh	2	0	0	
+pr3	mode-kill.sh	3	0	1	
+pr3	output-commands.sh	1	0	16	two ]
+pr3	output-commands.sh	2	0	16	two ]
+pr3	output-commands.sh	3	0	17	two ]
+pr3	pane-ops.sh	1	0	2	
+pr3	pane-ops.sh	2	0	1	sed -n 1p
+pr3	pane-ops.sh	3	0	1	
+pr3	paste-prompt.sh	1	0	1	tr -d \n
+pr3	paste-prompt.sh	2	0	0	Blocking>
+pr3	paste-prompt.sh	3	0	0	Blocking>
+pr3	paste-recipients.sh	1	0	18	od -An -v -tx1 /tmp/tmux-regress.pyydBG/gate
+pr3	paste-recipients.sh	2	1	56	readonly: got 1b5b3230307e61621b5b3230317e, expected 1b5b3230307e6162
+pr3	paste-recipients.sh	3	0	19	
+pr3	paste-recipients.sh	4	0	18	printf %b \033[200~ab
+pr3	paste-recipients.sh	5	0	18	invalid option: @waiting
+pr3	paste-sanitize.sh	1	0	1	printf %s abcd
+pr3	paste-sanitize.sh	2	0	1	 30 31 7e
+pr3	paste-sanitize.sh	3	0	2	 30 31 7e
+pr3	paste-signals.sh	1	1	11	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr3v4/tmux -LtestO3367382 -f/dev/null capture-pane -pt one
+pr3	paste-signals.sh	2	1	13	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr3v4/tmux -LtestO3371383 -f/dev/null capture-pane -pt one
+pr3	paste-signals.sh	3	1	12	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr3v4/tmux -LtestO3374881 -f/dev/null capture-pane -pt one
+pr3	paste-timeout-activity.sh	1	0	8	x
+pr3	paste-timeout-activity.sh	2	0	9	
+pr3	paste-timeout-activity.sh	3	0	8	x
+pr3	paste-timeout-activity.sh	4	0	8	x
+pr3	paste-timeout-activity.sh	5	0	8	x
+pr3	paste-wait-popup.sh	1	0	4	Held> xyzabc
+pr3	paste-wait-popup.sh	2	0	4	Held> xyzabc
+pr3	paste-wait-popup.sh	3	0	3	Held> xyzabc
+pr3	paste-wait-popup.sh	4	0	4	Held> xyzabc
+pr3	paste-wait-popup.sh	5	0	4	Held> xyzabc
+pr3	prompt-keys.sh	1	0	23	tail -1
+pr3	prompt-keys.sh	2	0	24	grep -q >
+pr3	prompt-keys.sh	3	0	24	grep -qF > _
+pr3	rotate-window.sh	1	0	0	%6:1:0:16:8:18:6 ]
+pr3	rotate-window.sh	2	0	1	%6:1:0:16:8:18:6 ]
+pr3	rotate-window.sh	3	0	1	%6:1:0:16:8:18:6 ]
+pr3	side-status-motion.sh	1	0	3	                                                                  │
+pr3	side-status-motion.sh	2	0	4	                                                                  │
+pr3	side-status-motion.sh	3	0	2	                                                                  │
+pr3	sync-output-copy-mode.sh	1	0	2	update
+pr3	sync-output-copy-mode.sh	2	0	1	update
+pr3	sync-output-copy-mode.sh	3	0	2	update
+pr3	sync-output-state.sh	1	0	15	nobce state checks passed
+pr3	sync-output-state.sh	2	0	17	nobce state checks passed
+pr3	sync-output-state.sh	3	1	37	scroll-L-3: client did not use the scroll command
+pr3	tty-keys-backtab.sh	1	0	2	od -An -v -tx1
+pr3	tty-keys-backtab.sh	2	0	4	/work/tmux/pr3v4/tmux -LtestI3455495 -f/dev/null capture-pane -p
+pr3	tty-keys-backtab.sh	3	0	2	tr -d \n
+pr3	tty-keys-colours-redraw.sh	1	0	2	
+pr3	tty-keys-colours-redraw.sh	2	0	1	
+pr3	tty-keys-colours-redraw.sh	3	0	2	
+pr3	tty-keys-extended-escape.sh	1	0	2	 -f/dev/null capture-pane -p
+pr3	tty-keys-extended-escape.sh	2	0	2	tr -d \n
+pr3	tty-keys-extended-escape.sh	3	0	1	tr -d \n
+pr3	tty-keys-focus-escape.sh	1	0	2	printf %s I
+pr3	tty-keys-focus-escape.sh	2	0	1	printf %s I
+pr3	tty-keys-focus-escape.sh	3	0	2	
+pr3	tty-keys-mouse-escape.sh	1	0	3	 -p
+pr3	tty-keys-mouse-escape.sh	2	0	3	od -An -v -tx1
+pr3	tty-keys-mouse-escape.sh	3	0	2	 capture-pane -p
+pr3	tty-keys-paste.sh	1	0	18	/work/tmux/pr3v4/tmux -LtestI3468672 -f/dev/null capture-pane -p
+pr3	tty-keys-paste.sh	2	0	17	tr -d \n
+pr3	tty-keys-paste.sh	3	0	18	tr -d \n
+pr3	tty-keys-paste.sh	4	1	23	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[20^[[201~1~A', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[201~A'
+pr3	tty-keys-paste.sh	5	0	18	
+pr3	tty-keys-refresh-size.sh	1	0	19	
+pr3	tty-keys-refresh-size.sh	2	0	18	
+pr3	tty-keys-refresh-size.sh	3	0	24	
+pr3	tty-keys-replies.sh	1	0	17	
+pr3	tty-keys-replies.sh	2	0	14	
+pr3	tty-keys-replies.sh	3	0	13	
+pr3	tty-keys-reply-escape.sh	1	0	4	/work/tmux/pr3v4/tmux -LtestI3510814 -f/dev/null capture-pane -p
+pr3	tty-keys-reply-escape.sh	2	0	4	
+pr3	tty-keys-reply-escape.sh	3	0	3	 capture-pane -p
+pr3	tty-keys-winsize.sh	1	101	0	
+pr3	tty-keys-winsize.sh	2	101	0	
+pr3	tty-keys-winsize.sh	3	101	1	
+pr3	tty-keys.sh	1	0	27	tty-keys-373:
+pr3	tty-keys.sh	2	0	32	tty-keys-373:
+pr3	tty-keys.sh	3	0	44	tty-keys-373:
+pr3	window-ops.sh	1	0	2	
+pr3	window-ops.sh	2	0	1	
+pr3	window-ops.sh	3	0	1	

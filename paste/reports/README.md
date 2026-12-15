@@ -18,8 +18,8 @@ Check your component’s status and follow its next step to use a fix, review a 
 | [kitty](kitty.md) | Sanitized paste displays DEL as `⑿`. | [Update both replacement functions][kitty-replace] |
 | [st](st.md) | Selection paste forwards ESC and the usual interrupt, quit and suspend characters. | [Filter in the selection handler][st-selection] |
 | [ghostty-web](ghostty-web.md) | The change to replace controls with spaces in web pastes, with bracketed paste on or off, is open. | [Review PR #193][ghostty-web] |
-| [Zellij](zellij.md) | The Zellij fork [filters recognized pastes][filter-results]. The upstream change is pending. | [Follow Zellij issue #6114][zellij-6114] |
-| [tmux](tmux.md) | The proposal to treat outer-terminal bracketed pastes as text and keep their original target is open and unmerged. | [Review tmux PR #6006][tmux-6006] |
+| [Zellij](zellij.md) | [#6155][zellij-6155] filters pasted controls on main. Remapped tty settings, invalid UTF-8, the web client and paste exit codes [still fail][zellij-results]. | [Review what still fails](zellij.md#what-still-fails) |
+| [tmux](tmux.md) | Master escapes controls in outer-terminal pastes. Four follow-up patches [treat pastes as text, end stalled pastes, keep recipients and refuse remapped signals][tmux-results]. | [Review the four patches](tmux.md#the-four-patches) |
 | [Readline and Bash](readline-bash.md) | A [signal can clear queued input][prompt-results] while Readline is editing. | [Install the Bash guard](../mitigations/bash/README.md) |
 | [zsh](zsh.md) | The local prompt guard has a [gap at command handoff][zsh-handoff]. | [Install the zsh guard](../mitigations/zsh/README.md) |
 
@@ -43,8 +43,8 @@ Check your component’s status and follow its next step to use a fix, review a 
 [kitty-replace]: https://github.com/kovidgoyal/kitty/blob/b1e13cb6bb214a3290f31d1aff86bdbea2d2c7e9/kitty/data-types.c#L605-L647
 [st-selection]: https://repo.or.cz/st.mirror.git/blob/fdaadd5b1e1bc900769b3c38031c0a658e5cd4da:/x.c
 [ghostty-web]: https://github.com/coder/ghostty-web/pull/193
-[filter-results]: ../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line
-[zellij-6114]: https://github.com/zellij-org/zellij/issues/6114
-[tmux-6006]: https://github.com/tmux/tmux/pull/6006
+[zellij-6155]: https://github.com/zellij-org/zellij/pull/6155
+[zellij-results]: ../evidence/2026-12-14-conformance.md#zellij-before-and-after-6155
+[tmux-results]: ../evidence/2026-12-14-conformance.md#tmux-stage-by-stage
 [prompt-results]: ../evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line
 [zsh-handoff]: ../evidence/2026-12-10-default-guard.md#command-end

@@ -92,6 +92,11 @@ class Session:
         self.home.mkdir()
         for d in ("t", "s", "c", "x", "d"):
             (self.root / d).mkdir()
+        # Where Zellij offers desktop integration, a new session opens its setup wizard
+        # over the pane. Record the setup as declined, as a returning user would have.
+        (self.root / "d" / "zellij").mkdir()
+        (self.root / "d" / "zellij" / "desktop_integration.json").write_text(
+            '{"flags": ["SetupNeverShow", "WelcomeCardShown", "DesktopAppIntroduced"]}\n')
         self.name = "s" + self.root.name[2:]
         self.out = bytearray()
         self.last = time.monotonic()
@@ -139,6 +144,10 @@ class Session:
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             try:
+                # A harness started in the background can inherit these as ignored, Python ignores
+                # SIGPIPE and SIGXFSZ, and Zellij passes the dispositions on to its panes.
+                for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP, signal.SIGPIPE, signal.SIGXFSZ):
+                    signal.signal(sig, signal.SIG_DFL)
                 os.chdir(self.home)
                 termios.tcsetwinsize(0, (40, 120))
                 os.execve(argv[0], argv, self.env)

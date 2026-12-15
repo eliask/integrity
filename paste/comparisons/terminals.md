@@ -28,21 +28,7 @@ Results at default settings cover the three usual Linux signal characters. **Vis
 
 ## Multiplexers
 
-**Pass** means all 40 attempts across Bash and zsh passed. **Fail** means at least one valid attempt failed. **Invalid** means a required condition was missing, and **—** means no result. Host framing sends a paste containing an embedded end marker through the host terminal’s markers. Native framing uses the multiplexer’s own paste command. Zellij’s later-line counts cover marked pastes with controls the fork filters. [Fault classes and full results][conformance-checks] · [Zellij trials][zellij-trials]
-
-<!-- BEGIN TABLE: multiplexer-faults -->
-
-| Multiplexer | Canonical editing | Flow control | Input mappings | Editor bindings | Host framing | Native framing | Queue | Output | Later line ran | Note |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zellij upstream main | [Fail][conformance] | [Fail][conformance] | [Pass][conformance] | [Pass][conformance] | [Fail][conformance] | [Pass][conformance] | [Pass][conformance] | [Pass][conformance] | [54/160 prompt, 320/360 `cat`][zellij-trials] | [Host paste forwards the control bytes.][sender-bytes] |
-| Zellij filtering fork | [Pass][conformance] | [Pass][conformance] | [Pass][conformance] | [Pass][conformance] | [Fail][conformance] | [Pass][conformance] | [Pass][conformance] | [Pass][conformance] | [0/160 prompt, 0/360 `cat`][zellij-trials] | [The filter requires host paste markers.][sender-bytes] |
-| tmux 3.6 | [Fail][conformance] | [Fail][conformance] | [Pass][conformance] | [Pass][conformance] | [Fail][conformance] | [Fail][conformance] | [Fail (39/40 pass)][conformance] | [Pass][conformance] | [5/5 per control, 0/5 plain](../evidence/2026-12-10-races.md#first-tmux-trials) at the Bash prompt. [2/10 Bash, 3/10 zsh](../evidence/2026-12-10-races.md#bash-and-zsh-in-the-pane) in guarded `cat` (16,000 B padding). | [One zsh queue trial delivered zero bytes to the ready reader.][conformance-checks] |
-| herdr 0.9.5 | [Fail][conformance] | [Fail][conformance] | [Pass][conformance] | [Pass][conformance] | [Fail][conformance] | [—][conformance] | [Pass][conformance] | [Pass][conformance] | — | [The attached client was the paste entry point.][conformance-checks] |
-| dvtm 0.15 | [Fail][conformance] | [Fail][conformance] | [Pass][conformance] | [Fail][conformance] | [Invalid][conformance] | [Invalid][conformance] | [Pass][conformance] | [Pass][conformance] | — | [The native paste delivered no frame.][conformance-checks] |
-| GNU Screen 5.0.3 | [Fail][conformance] | [Fail][conformance] | [Pass][conformance] | [Pass][conformance] | [Fail][conformance] | [Invalid][conformance] | [Fail][conformance] | [Pass][conformance] | — | [Lost 1–11 bytes in 78/80 large reads.][conformance-checks] |
-| TUIOS 0.13.3 | [Pass][conformance] | [Pass][conformance] | [Pass][conformance] | [Pass][conformance] | [Fail][conformance] | [Pass][conformance] | [Pass][conformance] | [Pass][conformance] | — | [Host paste removed the cursor-move sequence.][conformance-checks] |
-
-<!-- END TABLE: multiplexer-faults -->
+A multiplexer sits between the terminal and the shell, so it decides what a paste becomes in the pane. The December run measured tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS against the conformance suite's cases. No multiplexer passed them all. [Results by route][conformance-routes] · [Zellij before and after #6155][conformance-zellij] · [tmux by stage][conformance-tmux]
 
 ## Terminal paste details
 
@@ -121,10 +107,9 @@ The counts show pastes in which a later line ran without a separate press of Ent
 [xtermjs-master]: https://github.com/xtermjs/xterm.js/blob/196f7bca6f8c60137c8ee7dbfdbb7859c5b2fe7b/src/browser/Clipboard.ts#L9-L58
 [xterm-protocol]: https://github.com/ThomasDickey/xterm-snapshots/blob/fe8ad111b0c8da7193a055341890a4703d49cd2f/ctlseqs.ms#L3753-L3760
 [sender-framing]: ../evidence/2026-12-10-filtering-sender.md#framing-at-job-handoff
-[sender-bytes]: ../evidence/2026-12-10-filtering-sender.md#what-the-pane-receives
-[zellij-trials]: ../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line
-[conformance]: ../evidence/2026-12-11-conformance.md#passes-by-route
-[conformance-checks]: ../evidence/2026-12-11-conformance.md#what-each-pass-covers
+[conformance-routes]: ../evidence/2026-12-14-conformance.md#routes
+[conformance-zellij]: ../evidence/2026-12-14-conformance.md#zellij-before-and-after-6155
+[conformance-tmux]: ../evidence/2026-12-14-conformance.md#tmux-stage-by-stage
 [tmux-pane]: https://github.com/tmux/tmux/blob/0dac7fe434d029a4f0b819cba8eb7963df291990/window.c#L1215-L1232
 [tmux-38a]: https://github.com/tmux/tmux/blob/f07aba2f99e150d262f28844c2ccd6a8a34fb809/window.c#L2052-L2069
 [zellij-input]: https://github.com/zellij-org/zellij/blob/34193e2753feaa30971fa67b1953683d7bf83788/zellij-client/src/input_handler.rs#L199-L224

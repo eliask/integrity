@@ -83,66 +83,6 @@ subject = "Ghostty 1.3.0 (advisory and source, unmeasured)"
 result = "Spaces"
 setting = "Built-in since 1.3.0"
 
-[multiplexer_faults]
-attempts = [
-    "conformance/2026-12-11-attempts.jsonl",
-    "conformance/2026-12-11-follow-up-attempts.jsonl",
-    "conformance/2026-12-11-herdr-bash-queue.jsonl",
-]
-runs = 20
-races = "2026-12-10-races.md"
-
-[[multiplexer_faults.rows]]
-route = "zellij:upstream_main"
-subject = "Zellij upstream main"
-native = true
-later = "zellij/results/results-2026-12-11-upstream-main.jsonl"
-note = "Host paste forwards the control bytes."
-note_source = "sender-bytes"
-
-[[multiplexer_faults.rows]]
-route = "zellij:fork"
-subject = "Zellij filtering fork"
-native = true
-later = "zellij/results/results-2026-12-11-fork-0c60b55fb.jsonl"
-remap = "zellij/results/results-2026-12-11-fork-0c60b55fb-remap.jsonl"
-note = "The filter requires host paste markers."
-note_source = "sender-bytes"
-
-[[multiplexer_faults.rows]]
-route = "tmux"
-subject = "tmux 3.6"
-native = true
-note = "One zsh queue trial delivered zero bytes to the ready reader."
-note_source = "conformance-checks"
-
-[[multiplexer_faults.rows]]
-route = "herdr"
-subject = "herdr 0.9.5"
-native = false
-note = "The attached client was the paste entry point."
-note_source = "conformance-checks"
-
-[[multiplexer_faults.rows]]
-route = "dvtm"
-subject = "dvtm 0.15"
-native = true
-note = "The native paste delivered no frame."
-note_source = "conformance-checks"
-
-[[multiplexer_faults.rows]]
-route = "screen"
-subject = "GNU Screen 5.0.3"
-native = true
-note_source = "conformance-checks"
-
-[[multiplexer_faults.rows]]
-route = "tuios"
-subject = "TUIOS 0.13.3"
-native = true
-note = "Host paste removed the cursor-move sequence."
-note_source = "conformance-checks"
-
 [terminals]
 configuration = "Clipboard or primary selection paste"
 

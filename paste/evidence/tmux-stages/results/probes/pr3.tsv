@@ -1,0 +1,127 @@
+pr3	01-signals-text	1	PASS	1	the reader read a^Cb^\c^Zd as text
+pr3	01-signals-text	2	PASS	0	the reader read a^Cb^\c^Zd as text
+pr3	01-signals-text	3	PASS	0	the reader read a^Cb^\c^Zd as text
+pr3	02-popup-signals-text	1	PASS	1	the popup read a^Cb^\c^Zd as text
+pr3	02-popup-signals-text	2	PASS	1	the popup read a^Cb^\c^Zd as text
+pr3	02-popup-signals-text	3	PASS	0	the popup read a^Cb^\c^Zd as text
+pr3	03-popup-cancel	1	PASS	1	the popup stayed open and read \x1b[200~a^Cb\x1b[201~z
+pr3	03-popup-cancel	2	PASS	0	the popup stayed open and read \x1b[200~a^Cb\x1b[201~z
+pr3	03-popup-cancel	3	PASS	1	the popup stayed open and read \x1b[200~a^Cb\x1b[201~z
+pr3	04-replies	1	PASS	1	the theme stayed light; the pane read \x1b[200~^[[?997;1n\x1b[201~z
+pr3	04-replies	2	PASS	1	the theme stayed light; the pane read \x1b[200~^[[?997;1n\x1b[201~z
+pr3	04-replies	3	PASS	0	the theme stayed light; the pane read \x1b[200~^[[?997;1n\x1b[201~z
+pr3	05-focus	1	PASS	0	the client stayed focused; the pane read \x1b[200~^[[O\x1b[201~z
+pr3	05-focus	2	PASS	1	the client stayed focused; the pane read \x1b[200~^[[O\x1b[201~z
+pr3	05-focus	3	PASS	1	the client stayed focused; the pane read \x1b[200~^[[O\x1b[201~z
+pr3	06-mouse	1	PASS	2	no mouse binding ran; the pane read \x1b[200~^[[<0;5;3M^[[<0;5;3m^[[<0;5;3M^[[<0;5;3m\x1b[201~z
+pr3	06-mouse	2	PASS	3	no mouse binding ran; the pane read \x1b[200~^[[<0;5;3M^[[<0;5;3m^[[<0;5;3M^[[<0;5;3m\x1b[201~z
+pr3	06-mouse	3	PASS	3	no mouse binding ran; the pane read \x1b[200~^[[<0;5;3M^[[<0;5;3m^[[<0;5;3M^[[<0;5;3m\x1b[201~z
+pr3	07-prefix	1	PASS	1	no binding ran; the pane read \x1b[200~x\x1b[201~
+pr3	07-prefix	2	PASS	0	no binding ran; the pane read \x1b[200~x\x1b[201~
+pr3	07-prefix	3	PASS	1	no binding ran; the pane read \x1b[200~x\x1b[201~
+pr3	08-markers-bypass	1	PASS	0	no binding ran; the pane read \x1b[200~x\x1b[201~
+pr3	08-markers-bypass	2	PASS	1	no binding ran; the pane read \x1b[200~x\x1b[201~
+pr3	08-markers-bypass	3	PASS	1	no binding ran; the pane read \x1b[200~x\x1b[201~
+pr3	09-prompt-enter	1	PASS	0	only the typed Enter submitted: [abcZ]
+pr3	09-prompt-enter	2	PASS	0	only the typed Enter submitted: [abcZ]
+pr3	09-prompt-enter	3	PASS	0	only the typed Enter submitted: [abcZ]
+pr3	10-confirm	1	PASS	2	the paste left the prompt open for a typed answer; the pane read 
+pr3	10-confirm	2	PASS	1	the paste left the prompt open for a typed answer; the pane read 
+pr3	10-confirm	3	PASS	1	the paste left the prompt open for a typed answer; the pane read 
+pr3	11-menu	1	PASS	1	the menu ignored the paste; the pane read 
+pr3	11-menu	2	PASS	1	the menu ignored the paste; the pane read 
+pr3	11-menu	3	PASS	1	the menu ignored the paste; the pane read 
+pr3	12-dead-pane	1	PASS	0	the dead pane stayed dead
+pr3	12-dead-pane	2	PASS	1	the dead pane stayed dead
+pr3	12-dead-pane	3	PASS	1	the dead pane stayed dead
+pr3	13-prompt-text	1	PASS	1	the prompt took abc
+pr3	13-prompt-text	2	PASS	0	the prompt took abc
+pr3	13-prompt-text	3	PASS	1	the prompt took abc
+pr3	14-incremental	1	PASS	0	the template ran once for the paste: ==abc=abcd
+pr3	14-incremental	2	PASS	1	the template ran once for the paste: ==abc=abcd
+pr3	14-incremental	3	PASS	0	the template ran once for the paste: ==abc=abcd
+pr3	15-queue-order	1	PASS	0	the popup read 'xyzd'
+pr3	15-queue-order	2	PASS	1	the popup read 'xyzd'
+pr3	15-queue-order	3	PASS	0	the popup read 'xyzd'
+pr3	15b-queue-order-typed-first	1	PASS	1	the popup read 'wxyz'
+pr3	15b-queue-order-typed-first	2	PASS	1	the popup read 'wxyz'
+pr3	15b-queue-order-typed-first	3	PASS	1	the popup read 'wxyz'
+pr3	19-select-pane	1	PASS	1	first read \x1b[200~abcd\x1b[201~, other read z
+pr3	19-select-pane	2	PASS	0	first read \x1b[200~abcd\x1b[201~, other read z
+pr3	19-select-pane	3	PASS	0	first read \x1b[200~abcd\x1b[201~, other read z
+pr3	20-switch-client	1	PASS	1	first read \x1b[200~abcd\x1b[201~, other read z
+pr3	20-switch-client	2	PASS	0	first read \x1b[200~abcd\x1b[201~, other read z
+pr3	20-switch-client	3	PASS	0	first read \x1b[200~abcd\x1b[201~, other read z
+pr3	21-respawn	1	PASS	0	the new process read z
+pr3	21-respawn	2	PASS	1	the new process read z
+pr3	21-respawn	3	PASS	0	the new process read z
+pr3	22-popup-sync	1	PASS	1	the popup read \x1b[200~xy\x1b[201~; left read z, right read z
+pr3	22-popup-sync	2	PASS	1	the popup read \x1b[200~xy\x1b[201~; left read z, right read z
+pr3	22-popup-sync	3	PASS	1	the popup read \x1b[200~xy\x1b[201~; left read z, right read z
+pr3	23-competing	1	PASS	1	the second paste was refused: \x1b[200~abc\x1b[201~\x1b[200~PQ\x1b[201~
+pr3	23-competing	2	PASS	1	the second paste was refused: \x1b[200~abc\x1b[201~\x1b[200~PQ\x1b[201~
+pr3	23-competing	3	PASS	1	the second paste was refused: \x1b[200~abc\x1b[201~\x1b[200~PQ\x1b[201~
+pr3	25-intr-remap	1	FAIL	1	the paste interrupted the reader: 
+pr3	25-intr-remap	2	FAIL	0	the paste interrupted the reader: 
+pr3	25-intr-remap	3	FAIL	0	the paste interrupted the reader: 
+pr3	26-istrip	1	FAIL	0	the paste interrupted the reader: 
+pr3	26-istrip	2	FAIL	1	the paste interrupted the reader: 
+pr3	26-istrip	3	FAIL	0	the paste interrupted the reader: 
+pr3	27-ordinary	1	PASS	0	both panes read the pastes intact
+pr3	27-ordinary	2	PASS	1	both panes read the pastes intact
+pr3	27-ordinary	3	PASS	0	both panes read the pastes intact
+pr3	28-typed-controls	1	PASS	0	typed controls arrived raw, ^C interrupted, C-b x ran
+pr3	28-typed-controls	2	PASS	0	typed controls arrived raw, ^C interrupted, C-b x ran
+pr3	28-typed-controls	3	PASS	1	typed controls arrived raw, ^C interrupted, C-b x ran
+pr3	24-close-delivery-detach	1	PASS	0	after the detach the end came 30 ms after the paste started
+pr3	24-close-delivery-detach	2	PASS	0	after the detach the end came 20 ms after the paste started
+pr3	24-close-delivery-detach	3	PASS	0	after the detach the end came 20 ms after the paste started
+pr3	24-close-delivery-lock	1	PASS	0	after the lock the end came 70 ms after the paste started
+pr3	24-close-delivery-lock	2	PASS	1	after the lock the end came 70 ms after the paste started
+pr3	24-close-delivery-lock	3	PASS	0	after the lock the end came 80 ms after the paste started
+pr3	24-close-delivery-suspend	1	PASS	0	after the suspend the end came 20 ms after the paste started
+pr3	24-close-delivery-suspend	2	PASS	0	after the suspend the end came 20 ms after the paste started
+pr3	24-close-delivery-suspend	3	PASS	1	after the suspend the end came 20 ms after the paste started
+pr3	16-slow-paste	1	PASS	6	the ^C came 6050 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	30-cli-paste-buffer	1	PASS	1	paste-buffer exited 1 (target pane is receiving a paste); the pane read \x1b[200~abc\x1b[201~\x1b[200~PQ\x1b[201~
+pr3	16-slow-paste	2	PASS	6	the ^C came 6040 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	30-cli-paste-buffer	2	PASS	1	paste-buffer exited 1 (target pane is receiving a paste); the pane read \x1b[200~abc\x1b[201~\x1b[200~PQ\x1b[201~
+pr3	30-cli-paste-buffer	3	PASS	2	paste-buffer exited 1 (target pane is receiving a paste); the pane read \x1b[200~abc\x1b[201~\x1b[200~PQ\x1b[201~
+pr3	16-slow-paste	3	PASS	6	the ^C came 6040 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	16-slow-paste	4	PASS	7	the ^C came 6090 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	16-slow-paste	5	PASS	8	the ^C came 6060 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	16-slow-paste	6	PASS	6	the ^C came 6050 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	16-slow-paste	7	PASS	7	the ^C came 6050 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	16-slow-paste	8	PASS	6	the ^C came 6050 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	16-slow-paste	9	PASS	6	the ^C came 6040 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	16-slow-paste	10	PASS	6	the ^C came 6030 ms in; the pane read \x03\x1b[200~abc^Cd\x1b[201~z
+pr3	17-idle-timeout	1	PASS	5	the end came 5040 ms after the last input
+pr3	17-idle-timeout	2	PASS	5	the end came 5020 ms after the last input
+pr3	17-idle-timeout	3	PASS	5	the end came 5020 ms after the last input
+pr3	17-idle-timeout	4	PASS	6	the end came 5030 ms after the last input
+pr3	17-idle-timeout	5	PASS	5	the end came 5020 ms after the last input
+pr3	17-idle-timeout	6	PASS	5	the end came 5040 ms after the last input
+pr3	17-idle-timeout	7	PASS	5	the end came 5040 ms after the last input
+pr3	17-idle-timeout	8	PASS	6	the end came 5070 ms after the last input
+pr3	17-idle-timeout	9	PASS	5	the end came 5030 ms after the last input
+pr3	17-idle-timeout	10	PASS	5	the end came 5050 ms after the last input
+pr3	18-end-to-origin	1	PASS	30	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	2	PASS	5	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	3	PASS	5	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	4	PASS	6	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	5	PASS	5	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	6	PASS	5	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	7	PASS	5	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	8	PASS	6	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	9	PASS	5	first read \x1b[200~ab\x1b[201~, other read z
+pr3	18-end-to-origin	10	PASS	5	first read \x1b[200~ab\x1b[201~, other read z
+pr3	29-click-timeout	1	PASS	6	the end came 5010 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	2	PASS	5	the end came 5030 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	3	PASS	5	the end came 5040 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	4	PASS	5	the end came 5050 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	5	PASS	5	the end came 5010 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	6	PASS	6	the end came 5010 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	7	PASS	5	the end came 5040 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	8	PASS	5	the end came 5010 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	9	PASS	5	the end came 5060 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D
+pr3	29-click-timeout	10	PASS	5	the end came 5050 ms after the paste started; the pane read \x1b[200~ab\x1b[201~D

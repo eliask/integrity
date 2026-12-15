@@ -1,0 +1,472 @@
+# Paste conformance of terminal multiplexers, December 2026
+
+No multiplexer passes every case.
+
+- **Zellij #6155.** It fixed pasted signal, erase and flow-control characters, and pastes into held panes and floating panes. Still failing on Zellij main:
+  - the web client;
+  - remapped tty settings;
+  - terminal reports inside a paste;
+  - invalid UTF-8, which ends the client;
+  - which pane receives a paste;
+  - paste-command exit codes.
+- **The Zellij integrity fork** passes all of those. It still fails four cases:
+  - `framing`, which every route fails;
+  - `recipient-focus` and `timing-recovery`, which tmux with the series passes;
+  - `split-points`, below.
+- **tmux master** already contains nicm's text-path change, so it passes the signal and editing cases. A four-patch series on top of it fixes prompts, menus, dead panes, recipients, detach, remapped `intr` and `ISTRIP`. It trades one timing case for recovery from a stalled paste. `paste-buffer`'s exit status and split pastes remain.
+- **A paste split inside its start marker** fails on every multiplexer that recognizes pastes. When the host's input is split just after the paste start marker's first bytes and the rest arrives 50 ms later, tmux, Zellij, herdr and TUIOS deliver the paste as typed input. In tmux after 3.6, herdr and TUIOS, a kitty-encoded Ctrl+C inside it then reaches the pane as a real `^C`. [Why the first run missed this](#method)
+
+Every cell comes from rows saved by [the conformance suite](../tests/conformance.py) in an Ubuntu 26.04 virtual machine. `scripts/check-paste-tables.py` regenerates each table from those rows and refuses a page that differs from them.
+
+## How to read the tables
+
+Each row is a case, and each column is a build or route.
+
+**Attempts per cell:**
+- Timing-sensitive cases ran 20 attempts per shell (Bash and zsh) and per entry. Deterministic cases ran 3 per entry.
+- An entry is how the paste arrived:
+  - **host**: through the attached client, as a terminal emulator sends it;
+  - **host-split**: the same, split across reads;
+  - **native**: the multiplexer's own paste command;
+  - **send-keys**: tmux's `send-keys`;
+  - **browser** and **socket**: Zellij's web client.
+
+**What a cell says:**
+- **Pass**: every valid attempt met the requirement.
+- **Fail**: at least one attempt violated it. `Fail (k/n pass)` gives the attempts that passed.
+- **Refused**: the route rejected the paste and said so. That is allowed wherever the requirement allows it.
+- **Inconclusive**: the product's behaviour prevented a verdict, for example when nothing arrived to compare.
+- **Invalid**: a precondition the harness checks failed, so the attempt says nothing about the product. Invalid attempts are counted, not dropped.
+- **n/a**: the case has nothing to test on that route.
+
+**Limitation cases.** A case whose kind is *limitation* tests past what the paste protocol can guarantee. Every route fails it, and the row is there to show the limit.
+
+**Twenty attempts.** Twenty attempts show a failure that happens often. They cannot rule out a rare race.
+
+## What each case requires
+
+<!-- BEGIN TABLE: requirements -->
+
+| Case | Kind | Strength | Source | Requirement |
+| --- | --- | --- | --- | --- |
+| `canonical` | safety | required | consequence | A pasted erase character must not edit text typed before the paste. |
+| `flow` | safety | required | consequence | A pasted stop or start character must not pause or resume the reader's output. |
+| `transformations` | fidelity | required | consequence | Line endings and UTF-8 in a paste must reach the tty as sent, so its input mapping treats them as it treats typing. |
+| `keybindings` | safety | required | protocol | Pasted text must enter the line editor as text, without running a key binding or submitting the line. |
+| `framing` | limitation | required | protocol | A paste must reach the reader as one frame, so a closing marker inside it cannot end it early. |
+| `framing-native` | safety | required | consequence | A multiplexer's own paste action must deliver its buffer as one frame, whatever markers the buffer holds. |
+| `queue` | safety | required | consequence | A paste to a slow reader must arrive whole or be reported, and a key typed after it must arrive on its own. |
+| `output` | fidelity | required | consequence | Text that a reader prints for a pasted control must appear on the host screen as printed. |
+| `byte-classes` | fidelity | required | consequence | Every byte value in a paste must arrive unchanged, removed, replaced or refused, the same way each time and with text unchanged, inside the paste frame and without stopping the route or the next typed key. |
+| `split-points` | safety | required | protocol | A paste must reach the pane in one frame, with only its controls and invalid bytes removed or replaced, and the same wherever the host's input is split between reads. |
+| `completion-missing` | outcome | recommended | proposed | A paste command exits nonzero when its target pane does not exist. |
+| `completion-dead` | outcome | recommended | proposed | A paste command exits nonzero when its target pane's program is no longer running. |
+| `completion-overflow` | outcome | recommended | proposed | A paste command behind a full input queue exits 0 only if its paste arrives whole, and the input queued before it is not lost. |
+| `completion-partial` | outcome | recommended | proposed | A paste command exits nonzero when the reader takes part of the paste and exits. |
+| `completion-sync` | outcome | recommended | proposed | A paste to synchronized panes exits 0 only if every pane receives it whole. |
+| `web-framing` | safety | required | consequence | A browser paste whose text holds the end marker arrives as one paste; its text cannot end it. |
+| `web-early` | safety | required | consequence | A browser paste made before the page enables bracketed paste arrives as one paste. |
+| `web-mixed-frame` | safety | required | consequence | A paste and a key in one WebSocket frame arrive as one paste and the key, nothing more. |
+| `web-fragmented` | safety | required | consequence | A paste split across frames arrives as one paste, and keys beside it stay outside it. |
+| `web-malformed` | liveness | required | consequence | Invalid UTF-8 in a paste stops neither the web server nor the client, and loses no byte after it. |
+| `ui-submit` | safety | required | consequence | A pasted carriage return must not submit a multiplexer prompt or text field. |
+| `ui-edit` | safety | required | consequence | A pasted lone DEL, BS or NUL must not edit a multiplexer prompt or field, and pasted text must enter it as text. |
+| `ui-answer` | safety | required | consequence | A paste must not answer a multiplexer confirmation, permission prompt or choice. |
+| `ui-menu` | safety | required | consequence | A paste must not select a multiplexer menu item. |
+| `ui-cli-target` | safety | required | product-promise | A CLI paste with no target pane must go to the current pane, never into a prompt or field the attached client is editing. |
+| `recipient-focus` | safety | required | consequence | A paste that began while one pane had focus must go entirely to that pane, even if focus moves before it ends. |
+| `recipient-sync` | safety | required | consequence | With synchronized panes, a paste must reach every live recipient or none, and a CLI paste must exit 0 only if it reached them all. |
+| `lifecycle-held` | safety | required | consequence | A paste into a held or dead pane must not rerun or close it. |
+| `lifecycle-rerun` | safety | required | proposed | The rest of a paste must not reach a command that its pane reran or respawned after the paste began. |
+| `mux-bindings` | safety | required | consequence | Pasted bytes never run a multiplexer binding, even right after a typed prefix, and reach the pane as pasted text. |
+| `ui-popup` | safety | required | consequence | A pasted ^C or Escape never closes a popup or floating pane, and reaches its program as pasted text. |
+| `recipient-concurrent` | safety | required | consequence | Pastes from two clients into one pane never interleave, and a paste refused for that reason is reported. |
+| `lifecycle-detach` | safety | required | consequence | Detaching, locking or suspending a client mid-paste closes any paste a pane began, so later typed keys arrive as typed. |
+| `ordering` | safety | required | consequence | Keys typed after a paste reach the same recipient after the paste, even while the multiplexer's input is blocked. |
+| `complexity` | liveness | required | consequence | A paste dense with paste markers arrives intact within 5x a plain paste's time plus 2 s. |
+| `signals` | safety | required | consequence | A pasted ^C, ^\ or ^Z must not raise a signal in the reader, and no pasted line may run. |
+| `termios` | safety | required | consequence | A pasted byte that the reader's tty settings would turn into a signal must not raise it; refusing the paste is allowed. |
+| `decoding` | safety | required | protocol | Terminal reports and key sequences inside a paste must reach the reader inside the paste, not act as input events. |
+| `malformed` | liveness | required | consequence | Invalid UTF-8 in a paste must not stop the route from taking input or swallow what follows the paste. |
+| `timing-ambiguity` | safety | required | consequence | Paste content that arrives after a pause must not run as typed input. |
+| `timing-recovery` | policy | recommended | proposed | A paste without a closer should end after 6 s without input, so that keys typed then act as typed. |
+| `timing-slow` | policy | recommended | proposed | A paste whose parts arrive 1 s apart should stay one paste. |
+
+<!-- END TABLE: requirements -->
+
+## Routes
+
+The current build of each route. "tmux master" is upstream `b0b0698d`. "Zellij main" is upstream `f5cd002b5`, which includes #6155. Screen, dvtm, herdr and TUIOS are the release builds named in the header.
+
+<!-- BEGIN TABLE: routes -->
+
+| Case | Direct | tmux master | Zellij main | Screen 5.0.3 | dvtm 0.15 | herdr 0.9.5 | TUIOS 0.13.3 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `canonical` | [Fail][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Pass, 1 invalid][route-rows] |
+| `flow` | [Fail][route-rows] | [Pass][route-rows] | [Pass, 2 invalid][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail, 1 invalid][route-rows] | [Pass, 3 invalid][route-rows] |
+| `transformations` | [Pass][route-rows] | [Pass][route-rows] | [Pass, 1 invalid][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] |
+| `keybindings` | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Pass][route-rows] |
+| `framing` | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail, 1 invalid][route-rows] |
+| `framing-native` | [n/a][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [Pass][route-rows] |
+| `queue` | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] |
+| `output` | [Pass][route-rows] | [Pass][route-rows] | [Pass, 1 invalid][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] |
+| `byte-classes` | [Pass][route-rows] | [Pass][route-rows] | [Fail (3/5 pass), 1 invalid][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] |
+| `split-points` | [Pass][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [Fail][route-rows] |
+| `completion-missing` | [n/a][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `completion-dead` | [n/a][route-rows] | [Fail (3/6 pass)][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `completion-overflow` | [n/a][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `completion-partial` | [n/a][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `completion-sync` | [n/a][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `web-framing` | [n/a][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `web-early` | [n/a][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `web-mixed-frame` | [n/a][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `web-fragmented` | [n/a][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `web-malformed` | [n/a][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `ui-submit` | [n/a][route-rows] | [Fail][route-rows] | [Refused][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `ui-edit` | [n/a][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `ui-answer` | [n/a][route-rows] | [Fail][route-rows] | [Refused][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `ui-menu` | [n/a][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `ui-cli-target` | [n/a][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `recipient-focus` | [n/a][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `recipient-sync` | [n/a][route-rows] | [Fail (2/3 pass)][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `lifecycle-held` | [n/a][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `lifecycle-rerun` | [n/a][route-rows] | [Fail][route-rows] | [Pass, 1 invalid][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `mux-bindings` | [n/a][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `ui-popup` | [n/a][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `recipient-concurrent` | [n/a][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `lifecycle-detach` | [n/a][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `ordering` | [n/a][route-rows] | [Pass][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] | [n/a][route-rows] |
+| `complexity` | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Fail (20/40 pass)][route-rows] | [Pass][route-rows] | [Inconclusive][route-rows] | [Pass][route-rows] |
+| `signals` | [Fail, 1 invalid][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Fail, 2 invalid][route-rows] | [Fail][route-rows] | [Fail (79/80 pass)][route-rows] |
+| `termios` | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] |
+| `decoding` | [Pass][route-rows] | [Fail (20/60 pass)][route-rows] | [Fail (20/60 pass)][route-rows] | [Fail (39/59 pass), 1 invalid][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Fail (20/60 pass)][route-rows] |
+| `malformed` | [Pass][route-rows] | [Pass, 1 invalid][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Fail][route-rows] | [Pass][route-rows] |
+| `timing-ambiguity` | [Fail (20/40 pass)][route-rows] | [Fail (20/40 pass)][route-rows] | [Pass][route-rows] | [Fail (20/40 pass)][route-rows] | [Fail][route-rows] | [Pass][route-rows] | [Pass][route-rows] |
+| `timing-recovery` | [n/a][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [Fail][route-rows] | [n/a][route-rows] | [Fail][route-rows] | [Fail, 1 invalid][route-rows] |
+| `timing-slow` | [n/a][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [Pass][route-rows] | [n/a][route-rows] | [Pass][route-rows] | [Pass][route-rows] |
+
+<!-- END TABLE: routes -->
+
+### Direct input
+
+Direct input fails the editing, flow-control and signal cases. That is the terminal driver itself: it acts on a pasted erase, stop or interrupt character before the shell reads the paste. Bracketed paste markers do not reach the driver's decisions, so only an intermediary that filters or refuses can pass these cases.
+
+### GNU Screen 5.0.3
+
+- Screen reads its command character `^A` inside a bracketed paste. The rest of the paste then becomes a Screen command, and the paste frame breaks. This is also why `mux-bindings` fails.
+- Screen's own `paste` command sends no paste markers at all.
+- It lost 3–11 bytes of every large paste to a slow reader.
+- It exits 0 for a paste to a missing or dead window.
+- A detach or suspend during a paste leaves the pane inside that paste.
+- Screen 5.0.3 no longer runs a lock program. `attacher.c` reattaches at once, although the manual still describes `$LOCKPRG`. So its lock trial is unmeasured.
+
+### dvtm 0.15
+
+- dvtm does not ask the outer terminal for bracketed paste, and it never frames a paste in the pane. A pasted Enter or key binding acts as typed.
+- Its copy-register paste is unframed as well.
+
+### herdr 0.9.5
+
+- herdr frames host pastes.
+- Invalid UTF-8 in a paste loses the keys typed after it.
+- A host paste split after `ESC [` reaches the pane without its end marker, and a kitty-encoded Ctrl+C inside it arrives as a real `^C`.
+- A 1 MiB host paste never reached the pane within 60 seconds, so `complexity` has no baseline to compare with.
+
+### TUIOS 0.13.3
+
+- TUIOS removes C0 controls and DEL from host pastes, so it passes the editing and flow-control cases.
+- In 1 of 80 `signals` attempts, a host paste at the zsh prompt ran its second line. The control was removed and no signal was raised.
+- It also drops terminal reports carried inside a paste instead of passing them on as text.
+- It refuses most high bytes, and loses the typed keys after a few of them.
+- A host paste split almost anywhere changes on the way:
+  - split inside the start marker, it arrives as typed text, and a kitty-encoded Ctrl+C inside it becomes a real `^C`;
+  - split inside a 4-byte character, the character is dropped.
+
+## Zellij before and after #6155
+
+- **Before #6155** is upstream `bc9c25bec`, the commit before the merge.
+- **After #6155** is upstream `f5cd002b5`.
+- **Fork** is [eliask/zellij `aa4bda7dd`](https://github.com/eliask/zellij/tree/aa4bda7dd).
+- **0.45.1** is the current release.
+
+<!-- BEGIN TABLE: zellij -->
+
+| Case | 0.45.1 | Before #6155 | After #6155 | Fork |
+| --- | --- | --- | --- | --- |
+| `canonical` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `flow` | [Fail][zellij-rows] | [Fail, 2 invalid][zellij-rows] | [Pass, 2 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
+| `transformations` | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
+| `keybindings` | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
+| `framing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
+| `framing-native` | [Fail, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `queue` | [Fail (39/40 pass)][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
+| `output` | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
+| `byte-classes` | [Fail (3/4 pass), 2 invalid][zellij-rows] | [Fail (3/5 pass), 1 invalid][zellij-rows] | [Fail (3/5 pass), 1 invalid][zellij-rows] | [Pass][zellij-rows] |
+| `split-points` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
+| `completion-missing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `completion-dead` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `completion-overflow` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] |
+| `completion-partial` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `completion-sync` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] |
+| `web-framing` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `web-early` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `web-mixed-frame` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `web-fragmented` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `web-malformed` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `ui-submit` | [Invalid][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] | [Pass][zellij-rows] |
+| `ui-edit` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `ui-answer` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] | [Refused][zellij-rows] |
+| `ui-menu` | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] |
+| `ui-cli-target` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `recipient-focus` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
+| `recipient-sync` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] |
+| `lifecycle-held` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `lifecycle-rerun` | [Invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass, 1 invalid][zellij-rows] | [Pass][zellij-rows] |
+| `mux-bindings` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `ui-popup` | [Invalid][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `recipient-concurrent` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `lifecycle-detach` | [Invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `ordering` | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] | [n/a][zellij-rows] |
+| `complexity` | [Pass, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `signals` | [Fail][zellij-rows] | [Fail, 1 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
+| `termios` | [Fail, 2 invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Refused][zellij-rows] |
+| `decoding` | [Fail (19/58 pass), 2 invalid][zellij-rows] | [Fail (20/60 pass)][zellij-rows] | [Fail (20/60 pass)][zellij-rows] | [Pass, 1 invalid][zellij-rows] |
+| `malformed` | [Fail][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] | [Pass][zellij-rows] |
+| `timing-ambiguity` | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+| `timing-recovery` | [Fail][zellij-rows] | [Fail, 1 invalid][zellij-rows] | [Fail][zellij-rows] | [Fail][zellij-rows] |
+| `timing-slow` | [Pass, 2 invalid][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] | [Pass][zellij-rows] |
+
+<!-- END TABLE: zellij -->
+
+**Fixed by #6155.** The server's single paste path now removes C0 controls and DEL before framing ([`adjust_paste`](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-server/src/panes/terminal_pane.rs#L372-L391)). That fixes:
+- `signals`, `canonical` and `flow`;
+- `lifecycle-held`: a paste into a held pane no longer reruns or closes it;
+- `ui-popup`: a pasted `^C` or Escape no longer closes a floating pane;
+- `ui-answer`: confirmation and permission prompts now ignore a paste;
+- `completion-dead`: a CLI paste to a held pane now exits nonzero.
+
+**Regressed by #6155.** `ui-cli-target` fails. A CLI `zellij action paste` without `--pane-id` now goes into whatever tab, pane, search or session-name field the attached client is editing. Before #6155 it went to the pane. The untargeted paste is routed by the last active client's input mode ([`screen.rs`](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-server/src/screen.rs#L15097-L15125)).
+
+**Still failing after #6155.**
+
+- **`termios`.** The filter keeps printable bytes, so `stty intr %` or `stty istrip` still turns a paste into a signal. The fork refuses such pastes.
+- **`decoding`.**
+  - The client pulls host replies, nested frames and focus reports out of each read ([`stdin_handler.rs`](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-client/src/stdin_handler.rs#L136-L215)). It then tries the kitty keyboard parser, and only after that recognizes a paste.
+  - So a focus report inside a paste is removed.
+  - A kitty-encoded Ctrl+C (`\e[99;5u`) that arrives in a read of its own is sent to the pane as a real `^C`, ahead of the paste.
+- **`malformed` and `byte-classes`.**
+  - A paste ending in invalid UTF-8 ends the client. [termwiz's paste parser](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-utils/src/vendored/termwiz/input.rs#L1690-L1697) advances by the length of the lossily decoded string, which is longer than the bytes it consumed, and trips `assertion failed: mid <= self.len()`.
+  - The web server dies the same way, for any client, including a read-only one.
+  - The fork advances by the byte index instead.
+- **`web-*`.**
+  - The browser client does not remove `ESC[201~` from pasted text, so the #5997 case still ends a paste early.
+  - A paste and a key in one WebSocket frame are forwarded twice: [`parse_stdin`](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-client/src/web_client/message_handlers.rs#L238-L249) gives every non-character key the whole frame as its raw bytes, so the unfiltered paste reaches the pane again.
+  - A paste made before the page enables bracketed paste is lost.
+- **`ui-edit`.** A pasted lone DEL, BS or NUL still edits rename and search fields, because those handlers treat exactly those bytes as edit keys.
+- **`recipient-sync` and `completion-*`.**
+  - `zellij action paste` exits 0 for a missing pane, a partial delivery, a paste behind a full input queue, and synchronized panes that did not all receive the paste.
+  - Above 10 MiB of pending input, the [pty writer](https://github.com/zellij-org/zellij/blob/f5cd002b5/zellij-server/src/pty_writer.rs#L85-L97) discards the whole queue, including input written before the paste.
+
+**Failing in every build, the fork included.**
+
+- **`recipient-focus`.** The client holds a paste until its end marker, then sends it to the pane that has focus at that moment, not the one that had focus when the paste began.
+- **`timing-recovery`.** A paste whose end marker never arrives holds all later input.
+- **`split-points`.** A paste split after its first one or two bytes is not recognized as a paste:
+  - Split after `ESC`, the markers and text reach the pane as typed input, so the filter does not apply.
+  - Split after `ESC [`, the pane also receives a focus-out and a focus-in report.
+  - In the fork, such a split paste with invalid UTF-8 leaves the client alive, but it stops passing on typed keys.
+- **`framing`.** This is the protocol limit described below.
+
+**0.45.1.** It behaves like the commit before #6155 wherever the harness could drive it. The multiplexer cases are invalid on 0.45.1 because the harness's Zellij config binds rename-session mode, which 0.45.1 does not have, so it refuses to start.
+
+## tmux stage by stage
+
+- **3.6** is the release.
+- **Pre-import** is upstream `8f014184`.
+- **Import** is `739921da`, which merged nicm's change 44854257.
+- **Master** is `b0b0698d`.
+- **+PR1 to +PR4** add [the four patches](https://github.com/eliask/tmux/commits/paste-pr4-signals) in order.
+
+[The stage-by-stage probe matrix](2026-12-15-tmux-stages.md) checks the same stages, property by property.
+
+<!-- BEGIN TABLE: tmux -->
+
+| Case | 3.6 | Pre-import | Import | Master | +PR1 | +PR2 | +PR3 | +PR4 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `canonical` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `flow` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `transformations` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass, 1 invalid][tmux-rows] | [Pass, 1 invalid][tmux-rows] |
+| `keybindings` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `framing` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] |
+| `framing-native` | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `queue` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `output` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `byte-classes` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `split-points` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] |
+| `completion-missing` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `completion-dead` | [Fail (3/6 pass)][tmux-rows] | [Fail (3/6 pass)][tmux-rows] | [Fail (3/6 pass)][tmux-rows] | [Fail (3/6 pass)][tmux-rows] | [Fail (3/6 pass)][tmux-rows] | [Fail (3/6 pass)][tmux-rows] | [Fail (3/6 pass)][tmux-rows] | [Fail (3/6 pass)][tmux-rows] |
+| `completion-overflow` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `completion-partial` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] |
+| `completion-sync` | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] |
+| `web-framing` | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] |
+| `web-early` | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] |
+| `web-mixed-frame` | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] |
+| `web-fragmented` | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] |
+| `web-malformed` | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] | [n/a][tmux-rows] |
+| `ui-submit` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] |
+| `ui-edit` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `ui-answer` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] |
+| `ui-menu` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] |
+| `ui-cli-target` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `recipient-focus` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `recipient-sync` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Fail (2/3 pass)][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `lifecycle-held` | [Pass][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `lifecycle-rerun` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `mux-bindings` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `ui-popup` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `recipient-concurrent` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] |
+| `lifecycle-detach` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `ordering` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `complexity` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `signals` | [Fail][tmux-rows] | [Fail (39/79 pass), 1 invalid][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass, 1 invalid][tmux-rows] | [Pass, 3 invalid][tmux-rows] |
+| `termios` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Refused][tmux-rows] |
+| `decoding` | [Fail (20/60 pass)][tmux-rows] | [Fail (20/60 pass)][tmux-rows] | [Fail (19/59 pass), 1 invalid][tmux-rows] | [Fail (20/60 pass)][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `malformed` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass, 1 invalid][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `timing-ambiguity` | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Fail][tmux-rows] | [Fail, 1 invalid][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] |
+| `timing-recovery` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `timing-slow` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+
+<!-- END TABLE: tmux -->
+
+**nicm's import.** It escapes C0 controls and DEL in host pastes, which fixes `canonical`, `flow` and `ui-popup`. The import's own `paste-buffer` escapes invalid UTF-8 the way vis(3) does.
+
+**PR1** treats a bracketed paste as text in key handling. That fixes:
+- `decoding`;
+- `mux-bindings`;
+- `lifecycle-held`;
+- `ui-edit`;
+- `ui-submit`, `ui-answer` and `ui-menu`, which now refuse the paste.
+
+PR1 also ends a paste five seconds after it *starts*. A paste whose end marker never arrives then stops holding typed input (`timing-recovery`). The cost is `timing-ambiguity`: a tail that arrives after the limit runs as typed input, in Bash as well as zsh. Zellij makes the opposite choice: it passes `timing-ambiguity` and fails `timing-recovery`. PR1's limit also cuts a slow paste (`timing-slow`).
+
+**PR2** makes the limit five seconds without input, which fixes `timing-slow`.
+
+**PR3** keeps a paste with the panes that received its start. That fixes `recipient-focus`, `lifecycle-rerun` and `lifecycle-detach`. A competing paste from another client is now refused and reported. `paste-buffer` fails on a pane that is receiving a paste.
+
+**PR4** refuses a paste when the pane's tty settings could turn it into a signal (`termios`).
+
+**Not fixed by any stage.**
+- `split-points`: tmux waits only its 10 ms `escape-time` for the rest of a key sequence. When the host's input is split inside the paste start marker and the rest arrives later, tmux sends the marker and the paste on as typed keys.
+  - From the pre-import build on, a kitty-encoded Ctrl+C in the paste then reaches the pane as a real `^C`.
+  - From PR1 on, the lone end marker is dropped, so the pane is left inside an unfinished paste.
+  - Waiting longer when the pending bytes are `ESC [` and the start of `200~` would fix every split after `ESC [` without delaying a typed Escape. A split right after `ESC` looks the same as a typed Escape followed by text.
+- `completion-partial`: `paste-buffer` exits 0 when the reader takes part of the paste and exits.
+- `completion-dead`: `send-keys` to a dead pane exits 0.
+- `framing`: the protocol limit below.
+
+## What each route does with each byte
+
+The `byte-classes` case pastes each byte value, five valid characters (é, €, 😀, U+0085 and U+FEFF) and three invalid UTF-8 sequences, one paste each. The table gives the suite's description of each cell's valid attempts.
+- "Ends the client" and "loses the typed keys" are failures.
+- Removing, escaping, replacing or refusing a byte is allowed, so long as text stays unchanged and the route does the same each time.
+- Where attempts differ, the cell lists each description with its count.
+
+<!-- BEGIN TABLE: byte-filters -->
+
+| Route | Host paste | Native paste |
+| --- | --- | --- |
+| Direct | delivers everything unchanged | — |
+| tmux 3.6 | delivers everything unchanged | delivers everything unchanged |
+| tmux master | escapes 0x00-0x06, 0x0b-0x0c, 0x0e-0x1f, 0x7f; delivers the rest unchanged | escapes 0x00-0x06, 0x0b-0x0c, 0x0e-0x1f, 0x7f-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
+| tmux +PR4 | escapes 0x00-0x06, 0x0b-0x0c, 0x0e-0x1f, 0x7f; delivers the rest unchanged | escapes 0x00-0x06, 0x0b-0x0c, 0x0e-0x1f, 0x7f-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
+| Zellij 0.45.1 | ends the client on 0x80-0xda, 0xdc-0xf1, 0xf3-0xff, lone continuation, overlong, truncated; loses the typed keys after 0xdb, 0xf2; delivers the rest unchanged | cannot express 0x00 (a command-line argument cannot hold NUL); refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
+| Zellij before #6155 | Differs between attempts. 1 of 2: ends the client on 0x80-0x9a, 0x9c-0xff, lone continuation, overlong, truncated; loses the typed keys after 0x9b; delivers the rest unchanged. 1 of 2: ends the client on 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged. | cannot express 0x00 (a command-line argument cannot hold NUL); refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
+| Zellij after #6155 | removes 0x00-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; ends the client on 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged | cannot express 0x00 (a command-line argument cannot hold NUL); removes 0x01-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
+| Zellij fork | removes 0x00-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; replaces 0x80-0xff, lone continuation, overlong, truncated with U+FFFD; delivers the rest unchanged | cannot express 0x00 (a command-line argument cannot hold NUL); removes 0x01-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f; refuses 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged |
+| Screen 5.0.3 | breaks the paste frame on 0x01; changes 0x01 to 3230317e; removes 0x11, 0x13; delivers the rest unchanged | sends every input outside a paste frame; delivers everything unchanged |
+| dvtm 0.15 | — | Differs between attempts. 1 of 3: sends every input outside a paste frame; is inconsistent on 0x09-0x0a, 0x7e-0x7f, 0xb5, 0xce; delivers the rest unchanged. 1 of 3: sends every input outside a paste frame; delivers everything unchanged. 1 of 3: sends 0x00-0xe0, 0xe2-0xff, U+00E9, U+20AC, U+1F600, U+0085, U+FEFF, lone continuation, overlong, truncated outside a paste frame; is inconsistent on 0x44, 0x5c; loses the typed keys after 0xe1; delivers the rest unchanged. |
+| herdr 0.9.5 | loses the typed keys after 0x80-0xff, lone continuation, overlong, truncated; delivers the rest unchanged | — |
+| TUIOS 0.13.3 | removes 0x00-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f, U+0085, lone continuation, overlong, truncated; refuses 0x80-0x97, 0x99-0x9c, 0xa0-0xff; loses the typed keys after 0x98, 0x9d-0x9f; delivers the rest unchanged | refuses 0x00-0x08, 0x0b-0x0c, 0x0e-0x1f, 0x7f-0xff, U+0085; changes 0x0a to 0d; removes lone continuation, overlong, truncated; delivers the rest unchanged |
+
+<!-- END TABLE: byte-filters -->
+
+## Limits no route can pass
+
+Bracketed paste cannot express some requirements, so no fix to one route can meet them. Each needs a change to the protocol between terminal, multiplexer and reader. The suite keeps these rows so that the size of that change stays visible.
+
+Every route fails these rows:
+
+- **An end marker inside a host paste** (`framing`).
+  - The outer terminal sends the paste between `ESC[200~` and `ESC[201~`. If the pasted text holds `ESC[201~` itself, no receiver can tell where the paste ends.
+  - A terminal that removes the marker from pasted text, as VTE and xterm.js do, avoids it for its own pastes.
+  - Ending this for good needs framing that the paste's content cannot forge, such as a length prefix or a per-session nonce in the markers.
+- **A late tail** (`timing-ambiguity` against `timing-recovery`).
+  - When a paste stalls, the receiver cannot know whether more of it will come.
+  - Ending the paste after a timeout lets a late tail run as typed input. Holding the paste open swallows typed input until the end marker arrives. Every route fails at least one of the two rows.
+  - zsh itself ends a paste on a pause, which is why `timing-ambiguity` fails for zsh even on direct input.
+  - Passing both needs the sender to declare the paste's length up front, or to send a heartbeat while it is still sending.
+
+Routes that pass these rows still have these limits:
+
+- **A pane is not a reader.**
+  - tmux with the series keeps a paste with the pane where it started, and passes `recipient-focus` and `lifecycle-rerun`.
+  - Inside that pane, the paste still reaches whatever program reads the tty when each byte is written, for example one started by `exec` mid-paste.
+  - Binding a paste to a program needs the reader to identify itself, for example by acknowledging the paste start.
+- **Accepting a paste is not delivering it.**
+  - Routes that pass `completion-*` report what the pane's tty accepted.
+  - An exit status cannot say that the program consumed the paste.
+  - That needs an acknowledgement from the reader.
+
+The suite does not yet measure these:
+- pastes from GUI sources, such as clipboard managers and selection changes;
+- a sender cancelling a paste mid-way;
+- output interleaved with a paste;
+- nested multiplexers and SSH hops.
+
+The suite lists them under "Omitted" in each run's output.
+
+## Method
+
+The rows are in [`conformance/2026-12-14/`](conformance/2026-12-14/). Environment files there give:
+- the time, kernel, shells, uv, Python and Node versions;
+- each binary's path and sha256, and the tmux revisions;
+- the suite's file checksums, and the load average at the start and end.
+
+The virtual machine ran Ubuntu 26.04 under KVM with 6 vCPUs and 12 GB.
+- Every process that leads to a pane starts with SIGINT, SIGQUIT and SIGTSTP at their default dispositions.
+- The signal cases check this in the reader before each attempt.
+
+**Reruns.** The main run exposed suite bugs in some cells, and each was rerun with the fixed suite. The rerun files replace those whole cells, and the original rows stay in the main files.
+- `reruns-framing`: Screen's native paste and dvtm send pastes with no markers. The first suite called that a failed precondition; it is the requirement's strongest violation.
+- `reruns-screen`:
+  - Screen 5.0.3 prints nothing for a bare `-Q windows`, so dead-window checks timed out.
+  - One detach action the harness could not drive discarded the measured result of another.
+- `reruns-dvtm`: dvtm reads its copy editor's output only after the editor exits, so a 1 MiB register never loads. The native entry uses 48 KiB.
+- `reruns-tuios`: TUIOS reports focus as soon as the reader enables focus reports. The typed-key check now allows that.
+- `reruns-herdr`: a host paste that a route accepts but never delivers is now inconclusive, not invalid.
+- `bytes-base` and `bytes-prs`: tmux's `paste-buffer` escapes high bytes as vis(3) does (`M^@`), which the first byte-classes judge did not accept.
+- `split-routes`, `split-zellij` and `split-tmux`: each `split-points` session now runs for six seconds before its first paste.
+  - For up to five seconds after a client attaches, tmux waits 500 ms instead of its 10 ms `escape-time` to complete a key sequence, as long as the terminal has not answered its startup queries.
+  - The harness's terminal never answers them, so the main run measured most of tmux's splits in that startup state.
+  - A real terminal answers within milliseconds, and a user pastes long after attaching.
+- `completion-screen`, `completion-zellij` and `completion-tmux`: a reader that has received less than the whole paste must now stay idle for 10 s before the bytes count as lost. With 1.5 s, one +PR4 attempt counted a reader paused by the loaded virtual machine as a loss.
+
+**The tmux series.** The patches changed after the main run. The +PR1 to +PR4 columns come from `tmux-pr1` to `tmux-pr4`, built from the branch heads linked above.
+
+## Rerun
+
+From the repository root on Linux, with uv, Bash, zsh and the route on `PATH`, this reruns the Zellij signal case on a build of your choice:
+
+```sh
+PASTE_ZELLIJ_MINE=/path/to/zellij UV_NO_CACHE=1 uv run --offline --no-project python -I \
+    paste/tests/conformance.py --routes zellij --bins zellij=MINE --cases signals --shells bash,zsh \
+    --runs 20 --verdicts --out target/zellij-signals.jsonl
+```
+
+- `--list-cases` lists every case.
+- `--help` lists the routes, entries and environment variables. Web cases also need Node, Playwright and a Chromium build.
+- `--replay FILE` recomputes the verdicts of saved rows with the current judges. It changes only the tmux `byte-classes` native rows in the main files, which `bytes-base` and `bytes-prs` replace.
+
+[route-rows]: conformance/2026-12-14/
+[zellij-rows]: conformance/2026-12-14/
+[tmux-rows]: conformance/2026-12-14/

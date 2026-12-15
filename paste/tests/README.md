@@ -4,7 +4,7 @@ To measure the fault classes along a route, run the conformance suite. After cha
 
 ## Measure a route
 
-`conformance.py` sends the same pastes into Bash and zsh directly or through tmux, Zellij, GNU Screen, dvtm, herdr or TUIOS on Linux, and reports pass, fail and invalid counts per fault class. Run `uv run --offline --no-project python -I paste/tests/conformance.py --help` for routes, cases and the environment each multiplexer needs. [Rerun one published cell](../evidence/2026-12-11-conformance.md#rerun-one-cell) · [Conformance results](../evidence/2026-12-11-conformance.md)
+`conformance.py` sends the same pastes into Bash and zsh directly or through tmux, Zellij, GNU Screen, dvtm, herdr or TUIOS on Linux, and reports each case as pass, fail, refused, inconclusive or invalid. The cases live in `cases/`. Run `uv run --offline --no-project python -I paste/tests/conformance.py --help` for routes, cases and the environment each multiplexer needs. [Rerun one published cell](../evidence/2026-12-14-conformance.md#rerun) · [Conformance results](../evidence/2026-12-14-conformance.md)
 
 ## Run the checks
 

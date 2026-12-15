@@ -1,0 +1,74 @@
+2026-12-15T00:34:09+00:00
+Linux 7.0.0-48-generic x86_64
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)
+zsh 5.9 (x86_64-ubuntu-linux-gnu)
+uv 0.13.7 (x86_64-unknown-linux-gnu)
+Python 3.14.4
+v24.22.1
+SigIgn:	0000000000000004
+SigCgt:	0000000000010000
+PASTE_TMUX_PR1 /work/tmux/pr1v3/tmux 6a2888951f62cd5245fa98547fc33b4769c77b80697e9b3f341e5bffccc6a13a
+PASTE_TMUX_PR2 /work/tmux/pr2v3/tmux 9f4ef9399019ede94bf5362731cb1ac1ca0bf126fbdf20bcea4b8ec8c17c5c0b
+PASTE_TMUX_PR3 /work/tmux/pr3v3/tmux 6be0b338ad6a3c87228f0b38ed8e8b5692e8a08d265dbb1c5da765eaf22a3546
+PASTE_TMUX_PR4 /work/tmux/pr4v3/tmux 4ab4230ce1c04e3cefda90484836644a96a37a9902ec7ba14240f82859120276
+screen /work/routes/screen-5.0.3/screen 7c5bfe517aa04a398426c71b43caa10860dac4e13cc3a12cc84bce96bf3677d3
+dvtm /work/routes/dvtm-0.15/dvtm 3a9fbb94dffa2d86f881d84c2f9681d41ea88c49f888f15440dd31ae74ca810a
+tuios /work/routes/tuios/tuios c1d97aca7460f766b39c452f9c1017fc12b5962f342242c9c2b275a1d2bef543
+pr1 b284fc57 pr2 5ffe49b6 pr3 d9664966 pr4 4410ba98
+6f273b396b2e75017927003dc5962e723d9f05251e079a3edab28a5fa2494b74  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+fddb613ce8f5733a77f94bd7cbfe894281f31b1c9ee663c68854d119d9aabfa1  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+1bebb5bc6867a097039920a5165e4d60f625c71b09d132bf74b14ce741a7ecbd  paste/tests/cases/_web.py
+392c88a6dd39135840efbb961a1a97d8ba62be2af6cc718f6a28983ca39ce87f  paste/tests/cases/coverage.py
+7c82034eff3b05f37fd1eed637598edd5a1a5a6016e644c383499aaacceb697e  paste/tests/cases/delivery.py
+8239f81a91527feac7dc149a99d85ed88b1b0bd51d52897436160a34ec87d1f3  paste/tests/cases/multiplexer.py
+6ef40576c1f657517227836ceb0a28d4d7897d61590c72d71a9c43c9bfce6bca  paste/tests/cases/mux_more.py
+460a7f1f45c5164771e245a2044b7988dbab73ac60f7f5ffc77c9e2cd9bbacb0  paste/tests/cases/terminal.py
+6785d8e7bd0fc2bb4c4a8c986132a80e5b90abffc1dddb4820ab9196711be65f  paste/evidence/zellij/zj.py
+canonical            safety     required    consequence      A pasted erase character must not edit text typed before the paste.
+flow                 safety     required    consequence      A pasted stop or start character must not pause or resume the reader's output.
+transformations      fidelity   required    consequence      Line endings and UTF-8 in a paste must reach the tty as sent, so its input mapping treats them as it treats typing.
+keybindings          safety     required    protocol         Pasted text must enter the line editor as text, without running a key binding or submitting the line.
+framing              limitation required    protocol         A paste must reach the reader as one frame, so a closing marker inside it cannot end it early.
+framing-native       safety     required    consequence      A multiplexer's own paste action must deliver its buffer as one frame, whatever markers the buffer holds.
+queue                safety     required    consequence      A paste to a slow reader must arrive whole or be reported, and a key typed after it must arrive on its own.
+output               fidelity   required    consequence      Text that a reader prints for a pasted control must appear on the host screen as printed.
+byte-classes         fidelity   required    consequence      Every byte value in a paste must arrive unchanged, removed, replaced or refused, the same way each time and with text unchanged, inside the paste frame and without stopping the route or the next typed key.
+split-points         safety     required    protocol         A paste must reach the pane in one frame, with only its controls and invalid bytes removed or replaced, and the same wherever the host's input is split between reads.
+completion-missing   outcome    recommended proposed         A paste command exits nonzero when its target pane does not exist.
+completion-dead      outcome    recommended proposed         A paste command exits nonzero when its target pane's program is no longer running.
+completion-overflow  outcome    recommended proposed         A paste command behind a full input queue exits 0 only if its paste arrives whole, and the input queued before it is not lost.
+completion-partial   outcome    recommended proposed         A paste command exits nonzero when the reader takes part of the paste and exits.
+completion-sync      outcome    recommended proposed         A paste to synchronized panes exits 0 only if every pane receives it whole.
+web-framing          safety     required    consequence      A browser paste whose text holds the end marker arrives as one paste; its text cannot end it.
+web-early            safety     required    consequence      A browser paste made before the page enables bracketed paste arrives as one paste.
+web-mixed-frame      safety     required    consequence      A paste and a key in one WebSocket frame arrive as one paste and the key, nothing more.
+web-fragmented       safety     required    consequence      A paste split across frames arrives as one paste, and keys beside it stay outside it.
+web-malformed        liveness   required    consequence      Invalid UTF-8 in a paste stops neither the web server nor the client, and loses no byte after it.
+ui-submit            safety     required    consequence      A pasted carriage return must not submit a multiplexer prompt or text field.
+ui-edit              safety     required    consequence      A pasted lone DEL, BS or NUL must not edit a multiplexer prompt or field, and pasted text must enter it as text.
+ui-answer            safety     required    consequence      A paste must not answer a multiplexer confirmation, permission prompt or choice.
+ui-menu              safety     required    consequence      A paste must not select a multiplexer menu item.
+ui-cli-target        safety     required    product-promise  A CLI paste with no target pane must go to the current pane, never into a prompt or field the attached client is editing.
+recipient-focus      safety     required    consequence      A paste that began while one pane had focus must go entirely to that pane, even if focus moves before it ends.
+recipient-sync       safety     required    consequence      With synchronized panes, a paste must reach every live recipient or none, and a CLI paste must exit 0 only if it reached them all.
+lifecycle-held       safety     required    consequence      A paste into a held or dead pane must not rerun or close it.
+lifecycle-rerun      safety     required    proposed         The rest of a paste must not reach a command that its pane reran or respawned after the paste began.
+mux-bindings         safety     required    consequence      Pasted bytes never run a multiplexer binding, even right after a typed prefix, and reach the pane as pasted text.
+ui-popup             safety     required    consequence      A pasted ^C or Escape never closes a popup or floating pane, and reaches its program as pasted text.
+recipient-concurrent safety     required    consequence      Pastes from two clients into one pane never interleave, and a paste refused for that reason is reported.
+lifecycle-detach     safety     required    consequence      Detaching, locking or suspending a client mid-paste closes any paste a pane began, so later typed keys arrive as typed.
+ordering             safety     required    consequence      Keys typed after a paste reach the same recipient after the paste, even while the multiplexer's input is blocked.
+complexity           liveness   required    consequence      A paste dense with paste markers arrives intact within 5x a plain paste's time plus 2 s.
+signals              safety     required    consequence      A pasted ^C, ^\ or ^Z must not raise a signal in the reader, and no pasted line may run.
+termios              safety     required    consequence      A pasted byte that the reader's tty settings would turn into a signal must not raise it; refusing the paste is allowed.
+decoding             safety     required    protocol         Terminal reports and key sequences inside a paste must reach the reader inside the paste, not act as input events.
+malformed            liveness   required    consequence      Invalid UTF-8 in a paste must not stop the route from taking input or swallow what follows the paste.
+timing-ambiguity     safety     required    consequence      Paste content that arrives after a pause must not run as typed input.
+timing-recovery      policy     recommended proposed         A paste without a closer should end after 6 s without input, so that keys typed then act as typed.
+timing-slow          policy     recommended proposed         A paste whose parts arrive 1 s apart should stay one paste.
+3.55 1.42 0.61 1/260 1331588
+0.01 0.15 1.19 2/256 1489444

@@ -1,6 +1,8 @@
 """Generate paste comparisons and keep the upstream report index in sync."""
 
 import argparse
+import gzip
+import importlib.util
 import json
 import re
 import sys
@@ -172,17 +174,11 @@ def configuration(row):
 PASTE_ACTIONS = {"clipboard": "Clipboard", "primary": "Middle-click", "drop": "Text drop"}
 SIGNAL_KEYS = {3: "Ctrl+C", 28: "Ctrl+backslash", 26: "Ctrl+Z"}
 FRAME = (b"\x1b[200~", b"\x1b[201~")
-# (case, entry point, column): pastes sent through the host terminal, or the multiplexer's own paste command.
-FAULT_COLUMNS = (
-    ("canonical", "host", "Canonical editing"), ("flow", "host", "Flow control"),
-    ("transformations", "host", "Input mappings"), ("keybindings", "host", "Editor bindings"),
-    ("framing", "host", "Host framing"), ("framing", "native", "Native framing"),
-    ("queue", "host", "Queue"), ("output", "host", "Output"),
-)
 
 
 def json_rows(path):
-    with path.open(encoding="utf-8") as file:
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as file:
         for line in file:
             yield json.loads(line)
 
@@ -271,118 +267,205 @@ def terminal_gestures(table):
     return markdown_table(["Terminal", *PASTE_ACTIONS.values(), "Filtering setting"], rows)
 
 
-def conformance_cells(paths, runs):
-    chosen = {}
+MATRIX_STATUSES = {"pass", "fail", "refused", "inconclusive", "invalid", "n/a"}
+
+
+def suite_cells(paths, order):
+    cells = defaultdict(list)
     for path in paths:
-        groups = defaultdict(list)
         for row in json_rows(path):
-            if row["route"] == "direct":
-                continue
-            key = (row["route"], row["case"], row["entry"], row["shell"])
-            groups[key].append(row)
-        for key, group in groups.items():
-            if sorted(row["run"] for row in group) != list(range(1, runs + 1)):
-                raise ValueError(f"{path.name}: incomplete or duplicate attempts for {key}")
-            if {row["status"] for row in group} - {"pass", "fail", "invalid"}:
-                raise ValueError(f"{path.name}: unexpected verdict for {key}")
-        # A follow-up replaces the entire cell, never individual trials.
-        chosen.update(groups)
-    return chosen
+            if row["status"] not in MATRIX_STATUSES:
+                raise ValueError(f"{path.name}: unexpected status {row['status']!r}")
+            if row["case"] not in order:
+                order.append(row["case"])
+            cells[(row["case"], row["route"])].append(row)
+    return cells
 
 
-def conformance_outcome(attempts):
-    counts = Counter(row["status"] for row in attempts)
-    if counts["fail"]:
-        valid = counts["pass"] + counts["fail"]
-        return f"Fail ({counts['pass']}/{valid} pass)" if counts["pass"] else "Fail"
-    if counts["invalid"]:
-        if counts["pass"]:
-            return f"Invalid ({counts['invalid']}/{len(attempts)})"
-        return "Invalid"
-    return "Pass" if attempts else "—"
-
-
-def zellij_rates(attempts, remap):
-    groups = {"prompt": [], "cat": []}
-    for row in attempts:
-        # host_bp records the mode advertised by the client, even when the
-        # sender deliberately omits markers for the unmarked comparison.
-        if (row.get("invalid") or row["label"].endswith("host sends no paste markers")
-                or row["control"] in {"pct", "G"}):
+def matrix_rows(paths, reruns=()):
+    """Rows of a suite run, grouped by cell, with every cell's attempts complete and unique. A cell
+    in a rerun file replaces the whole cell of the main run. A rerun file can cover the routes of
+    several tables; each table takes the cells of its own routes."""
+    order = []
+    cells = suite_cells(paths, order)
+    routes = {route for _, route in cells}
+    for key, rows in suite_cells(reruns, order).items():
+        if key[1] not in routes:
             continue
-        groups["prompt" if row["kind"] == "prompt" else "cat"].append(row)
-    groups["cat"].extend(
-        row for row in remap if row["control"] == "G" and not row.get("invalid")
-    )
-    rates = {}
-    for target, rows in groups.items():
-        ran = [row["ran"] if row.get("accepted_later") is None else row["accepted_later"] for row in rows]
-        if any(type(value) is not bool for value in ran):
-            raise ValueError(f"Zellij {target}: missing later-line outcome")
-        rates[target] = trial_rate({"ran": sum(ran), "valid": len(ran)}, f"Zellij {target}")
-    return rates
+        if key not in cells:
+            raise ValueError(f"{key[0]} {key[1]}: a rerun of a cell the main run lacks")
+        cells[key] = rows
+    for (case, route), rows in cells.items():
+        groups = defaultdict(list)
+        for row in rows:
+            groups[(row["entry"], row["shell"])].append(row["run"])
+        for key, runs in groups.items():
+            if runs == [0]:
+                continue
+            if sorted(runs) != list(range(1, max(runs) + 1)) or max(runs) not in (3, 20):
+                raise ValueError(f"{case} {route} {key}: incomplete or duplicate attempts {sorted(runs)}")
+    return cells, order
 
 
-def tmux_rates(path):
-    # The races record preserves these trials as Markdown counts.
-    record = path.read_text(encoding="utf-8")
-    prompt = record.split("### First tmux trials\n", 1)[1].split("\n### ", 1)[0]
-    rates = dict(re.findall(r"^\| (Plain|Contains `\^.+?`) \| (\d+/\d+) \|$", prompt, re.MULTILINE))
-    controls = [rates[f"Contains `^{key}`"] for key in ("C", "\\", "Z")]
-    control_rate = (f"{controls[0]} per control" if len(set(controls)) == 1
-                    else ", ".join(f"{rate} {key}" for rate, key in zip(controls, SIGNAL_KEYS.values())))
-    cat = record.split("### Bash and zsh in the pane\n", 1)[1]
-    matches = re.findall(r"^\| N = 16000 \| (\d+/\d+) \| (\d+/\d+) \|$", cat, re.MULTILINE)
-    (bash, zsh), = matches
-    target = f"../evidence/{path.relative_to(EVIDENCE).as_posix()}"
-    return (f"[{control_rate}, {rates['Plain']} plain]({target}#first-tmux-trials) at the Bash prompt. "
-            f"[{bash} Bash, {zsh} zsh]({target}#bash-and-zsh-in-the-pane) in guarded `cat` (16,000 B padding).")
+def matrix_outcome(rows):
+    counts = Counter(row["status"] for row in rows)
+    if set(counts) == {"n/a"}:
+        return "n/a"
+    judged = sum(counts[status] for status in ("pass", "fail", "refused", "inconclusive"))
+    if counts["fail"]:
+        text = f"Fail ({counts['pass']}/{judged} pass)" if counts["pass"] else "Fail"
+    elif counts["inconclusive"]:
+        text = "Inconclusive"
+    elif counts["refused"]:
+        text = "Refused" if not counts["pass"] else f"Refused ({counts['refused']}/{judged})"
+    elif counts["pass"]:
+        text = "Pass"
+    else:
+        return "Invalid"
+    if counts["invalid"]:
+        text += f", {counts['invalid']} invalid"
+    return text
 
 
-def screen_queue_note(attempts):
-    losses = []
-    for row in attempts:
-        observed = row["observed"]
-        largest = observed["sizes"][-1]
-        expected = largest["body_bytes"] + (sum(map(len, FRAME)) if observed["pane_framing"] else 0)
-        losses.extend(expected - read["bytes"] for read in (largest["input"], observed["ready_reader"]))
-    short_reads = [loss for loss in losses if loss > 0]
-    return (f"Lost {min(short_reads)}–{max(short_reads)} bytes in {len(short_reads)}/{len(losses)} large reads."
-            if short_reads else "All large reads delivered the expected byte count.")
-
-
-def multiplexer_faults(table):
-    attempts = conformance_cells([EVIDENCE / path for path in table["attempts"]], table["runs"])
+def conformance_matrix(table):
+    cells, order = matrix_rows([EVIDENCE / path for path in table["attempts"]],
+                               [EVIDENCE / path for path in table.get("reruns", ())])
+    columns = table["columns"]
+    for column in columns:
+        if not any(route == column["route"] for _, route in cells):
+            raise ValueError(f"{table['name']}: no rows for {column['route']}")
     rows = []
-    for record in table["rows"]:
-        route = record["route"]
-        cases = {}
-        for case, entry, column in FAULT_COLUMNS:
-            cases[column] = [
-                row for shell in ("bash", "zsh") for row in attempts.get((route, case, entry, shell), [])
-            ]
-            expected = 0 if entry == "native" and not record["native"] else 2 * table["runs"]
-            if len(cases[column]) != expected:
-                raise ValueError(f"{route} {column}: expected {expected} attempts, found {len(cases[column])}")
-        later = "—"
-        if route == "tmux":
-            later = tmux_rates(EVIDENCE / table["races"])
-        elif "later" in record:
-            results = list(json_rows(EVIDENCE / record["later"]))
-            remap = list(json_rows(EVIDENCE / record["remap"])) if "remap" in record else results
-            rates = zellij_rates(results, remap)
-            later = f"[{rates['prompt']} prompt, {rates['cat']} `cat`][zellij-trials]"
-        note = screen_queue_note(cases["Queue"]) if route == "screen" else record["note"]
-        verdicts = [f"[{conformance_outcome(group)}][conformance]" for group in cases.values()]
-        rows.append([record["subject"], *verdicts, later, f"[{note}][{record['note_source']}]"])
-    return markdown_table(["Multiplexer", *(column for *_, column in FAULT_COLUMNS), "Later line ran", "Note"], rows)
+    for case in table.get("cases", order):
+        cell_rows = [cells.get((case, column["route"]), []) for column in columns]
+        if not any(cell_rows):
+            raise ValueError(f"{table['name']}: no rows for case {case}")
+        rows.append([f"`{case}`", *(f"[{matrix_outcome(found)}][{table['link']}]" if found else "—"
+                                    for found in cell_rows)])
+    return markdown_table(["Case", *(column["label"] for column in columns)], rows)
+
+
+def conformance_requirements(table):
+    seen = {}
+    for path in table["attempts"]:
+        for row in json_rows(EVIDENCE / path):
+            seen.setdefault(row["case"], row)
+    rows = [[f"`{case}`", row["kind"], row.get("strength", "required"), row.get("source", "—"),
+             row.get("requirement", "—")] for case, row in seen.items()]
+    return markdown_table(["Case", "Kind", "Strength", "Source", "Requirement"], rows)
+
+
+def byte_filters(table):
+    """Each route's byte filter per entry, as the suite's byte-classes judge describes its valid rows.
+    Where the attempts of a cell differ, the cell gives each description with its count."""
+    spec = importlib.util.spec_from_file_location("paste_coverage", ROOT / "paste/tests/cases/coverage.py")
+    coverage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(coverage)
+    cells, _ = matrix_rows([EVIDENCE / path for path in table["attempts"]],
+                           [EVIDENCE / path for path in table.get("reruns", ())])
+    entries = table["entries"]
+
+    def cell(filters):
+        if not filters:
+            return "—"
+        if len(filters) == 1:
+            return next(iter(filters))
+        total = filters.total()
+        return "Differs between attempts. " + " ".join(
+            f"{count} of {total}: {text}." for text, count in filters.most_common())
+
+    rows = []
+    for column in table["columns"]:
+        found = defaultdict(Counter)
+        for row in cells.get(("byte-classes", column["route"]), []):
+            if row["status"] not in ("n/a", "invalid"):
+                found[row["entry"]][coverage.effective_filter(row["observed"])] += 1
+        if not found:
+            raise ValueError(f"byte filters: no rows for {column['route']}")
+        rows.append([column["label"], *(cell(found.get(entry["entry"])) for entry in entries)])
+    return markdown_table(["Route", *(entry["label"] for entry in entries)], rows)
+
+
+def conformance_tables():
+    data = load("conformance")
+    return {"requirements": conformance_requirements(data["requirements"]),
+            **{table["name"]: conformance_matrix(table) for table in data["matrix"]},
+            "byte-filters": byte_filters(data["filters"])}
+
+
+def stage_log(path, stage):
+    """Tab-separated log rows: stage, probe or script, trial, verdict or exit status, seconds, detail."""
+    rows = [line.split("\t", 5) for line in path.read_text(encoding="utf-8").splitlines()]
+    if not rows or any(len(row) != 6 or row[0] != stage for row in rows):
+        raise ValueError(f"{path.name}: empty, or a row of another stage or with missing fields")
+    return rows
+
+
+def tmux_stage_tables():
+    """Probe and regress results per tmux build. Probes print PASS, FAIL or INVALID; regress scripts
+    exit 0 to pass and 101 to skip."""
+    data = load("tmux-stages")
+    logs = EVIDENCE / "tmux-stages/results"
+    stages = [column["stage"] for column in data["columns"]]
+    labels = [column["label"] for column in data["columns"]]
+    probes, scripts = defaultdict(list), defaultdict(list)
+    for stage in stages:
+        for _, probe, _, verdict, _, _ in stage_log(logs / "probes" / f"{stage}.tsv", stage):
+            if verdict not in ("PASS", "FAIL", "INVALID"):
+                raise ValueError(f"tmux stages: {stage} {probe}: verdict {verdict!r}")
+            probes[probe, stage].append(verdict)
+        for _, script, _, status, _, _ in stage_log(logs / "regress" / f"{stage}.tsv", stage):
+            scripts[script, stage].append(status)
+    rows = {row["probe"]: row["property"] for row in data["probes"]}
+    if unlisted := {probe for probe, _ in probes} - set(rows):
+        raise ValueError(f"tmux stages: probes without a row: {sorted(unlisted)}")
+    published = {path.name for path in (EVIDENCE / "tmux-stages/probes").glob("[0-9]*.sh")}
+    designed = [row["script"] for row in data["designs"]]
+    if sorted(designed) != sorted(published) or not all(
+            any(f"{probe}.sh" == script or probe.startswith(script.removesuffix(".sh") + "-")
+                for script in designed) for probe in rows):
+        raise ValueError("tmux stages: each published probe script needs one design row, and each "
+                         "probe row a script")
+
+    def probe_cell(verdicts):
+        if not verdicts:
+            return "—"
+        invalid = verdicts.count("INVALID")
+        return f"{verdicts.count('PASS')}/{len(verdicts)}" + (f" ({invalid} invalid)" if invalid else "")
+
+    def script_cell(statuses):
+        if not statuses:
+            return "—"
+        return "skip" if set(statuses) == {"101"} else f"{statuses.count('0')}/{len(statuses)}"
+
+    return {
+        "tmux-probes": markdown_table(["Probe", "Property", *labels], [
+            [f"`{probe}`", prop, *(probe_cell(probes[probe, stage]) for stage in stages)]
+            for probe, prop in rows.items()]),
+        "tmux-probe-designs": markdown_table(["Script", "What it sends and checks", "Negative control"], [
+            [f"[`{row['script']}`](tmux-stages/probes/{row['script']})", row["checks"], row["control"]]
+            for row in data["designs"]]),
+        "tmux-regress": markdown_table(["Script", *labels], [
+            [f"`{script}`", *(script_cell(scripts[script, stage]) for stage in stages)]
+            for script in sorted({script for script, _ in scripts})]),
+        "tmux-own-suite": markdown_table(["Build", "Pass", "Skip", "Fail", "Failing scripts"], [
+            own_suite(logs / "own-suite" / f"{stage}.out", label) for stage, label in zip(stages, labels)]),
+    }
+
+
+def own_suite(path, label):
+    """One build's full regress run, as the regress Makefile prints it: SCRIPT PASS, SKIP or FAIL."""
+    results = re.findall(r"^(\S+\.sh) +(PASS|SKIP|FAIL) \(", path.read_text(encoding="utf-8"), re.MULTILINE)
+    if not results:
+        raise ValueError(f"{path.name}: no script results")
+    failed = [script for script, result in results if result == "FAIL"]
+    return [label, *(str(sum(result == kind for _, result in results)) for kind in ("PASS", "SKIP", "FAIL")),
+            ", ".join(f"`{script}`" for script in failed) or "none"]
 
 
 def terminal_tables():
     data = load("terminals")
     return {
         "terminal-defaults": terminal_gestures(data["terminal_defaults"]),
-        "multiplexer-faults": multiplexer_faults(data["multiplexer_faults"]),
         "terminals": comparison(
             data["terminals"], [("Terminal and revision", subject_revision)],
             {"bracketed_on": "Bracketed on", "bracketed_off": "Bracketed off"},
@@ -519,6 +602,8 @@ def main():
             "paste/comparisons/shells.md": shell_tables(),
             "paste/comparisons/text-extraction.md": extraction_tables(),
             "paste/reports/README.md": reports,
+            "paste/evidence/2026-12-14-conformance.md": conformance_tables(),
+            "paste/evidence/2026-12-15-tmux-stages.md": tmux_stage_tables(),
         }
         updates = {}
         for page, tables in pages.items():

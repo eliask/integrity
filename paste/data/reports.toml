@@ -73,14 +73,14 @@ next = "[Review PR #193][ghostty-web]"
 [[reports]]
 page = "zellij.md"
 component = "Zellij"
-status = "The Zellij fork [filters recognized pastes][filter-results]. The upstream change is pending."
-next = "[Follow Zellij issue #6114][zellij-6114]"
+status = "[#6155][zellij-6155] filters pasted controls on main. Remapped tty settings, invalid UTF-8, the web client and paste exit codes [still fail][zellij-results]."
+next = "[Review what still fails](zellij.md#what-still-fails)"
 
 [[reports]]
 page = "tmux.md"
 component = "tmux"
-status = "The proposal to treat outer-terminal bracketed pastes as text and keep their original target is open and unmerged."
-next = "[Review tmux PR #6006][tmux-6006]"
+status = "Master escapes controls in outer-terminal pastes. Four follow-up patches [treat pastes as text, end stalled pastes, keep recipients and refuse remapped signals][tmux-results]."
+next = "[Review the four patches](tmux.md#the-four-patches)"
 
 [[reports]]
 page = "readline-bash.md"

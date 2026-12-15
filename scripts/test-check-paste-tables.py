@@ -122,7 +122,7 @@ class TerminalTableTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Different delivered signal bytes"):
             validator.gesture_outcome({cell: {partial, ("Spaces",) * 3}}, cell)
 
-    def test_conformance_replaces_a_full_cell_and_keeps_other_routes(self):
+    def test_conformance_rerun_replaces_a_full_cell_and_keeps_other_routes(self):
         def attempts(route, statuses):
             return [
                 {"route": route, "case": "queue", "entry": "host", "shell": "bash",
@@ -134,27 +134,24 @@ class TerminalTableTests(unittest.TestCase):
         target.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=target) as scratch:
             original, retest = (Path(scratch) / name for name in ("original.jsonl", "retest.jsonl"))
-            original.write_text("\n".join(map(json.dumps, attempts("herdr", ["invalid", "pass"])
-                                               + attempts("tmux", ["pass", "fail"]))), encoding="utf-8")
-            rerun = attempts("herdr", ["pass", "pass"])
+            original.write_text("\n".join(map(json.dumps, attempts("herdr", ["invalid", "pass", "pass"])
+                                               + attempts("tmux", ["pass", "fail", "pass"]))), encoding="utf-8")
+            rerun = attempts("herdr", ["pass", "pass", "pass"])
             retest.write_text("\n".join(map(json.dumps, rerun)), encoding="utf-8")
-            cells = validator.conformance_cells([original, retest], 2)
-            self.assertEqual(validator.conformance_outcome(cells["herdr", "queue", "host", "bash"]), "Pass")
-            self.assertEqual(validator.conformance_outcome(cells["tmux", "queue", "host", "bash"]),
-                             "Fail (1/2 pass)")
+            cells, _ = validator.matrix_rows([original], [retest])
+            self.assertEqual(validator.matrix_outcome(cells["queue", "herdr"]), "Pass")
+            self.assertEqual(validator.matrix_outcome(cells["queue", "tmux"]), "Fail (2/3 pass)")
             retest.write_text(json.dumps(rerun[0]), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "incomplete or duplicate attempts"):
-                validator.conformance_cells([original, retest], 2)
-
-    def test_zellij_rates_use_command_log_and_exclude_unmarked_and_invalid_attempts(self):
-        cat = {"kind": "cat", "control": "C", "label": "cat", "host_bp": True, "ran": False}
-        prompt = cat | {"kind": "prompt", "ran": True, "accepted_later": False}
-        unmarked = cat | {"label": "cat, host sends no paste markers", "ran": True}
-        remap_before = cat | {"control": "G", "ran": True}
-        remap_after = remap_before | {"ran": False}
-        self.assertEqual(validator.zellij_rates(
-            [prompt, cat, unmarked, remap_before, cat | {"invalid": "unsettled"}], [remap_after],
-        ), {"prompt": "0/1", "cat": "0/2"})
+                validator.matrix_rows([original], [retest])
+            # A rerun file may hold routes of another table, which this table ignores.
+            retest.write_text("\n".join(map(json.dumps, rerun + attempts("screen", ["fail"] * 3))), encoding="utf-8")
+            cells, _ = validator.matrix_rows([original], [retest])
+            self.assertNotIn(("queue", "screen"), cells)
+            retest.write_text("\n".join(map(json.dumps, [dict(row, case="framing") for row in rerun])),
+                              encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "a rerun of a cell the main run lacks"):
+                validator.matrix_rows([original], [retest])
 
     def test_summary_tables_render_the_saved_capture_and_trial_results(self):
         tables = validator.terminal_tables()
@@ -168,12 +165,6 @@ class TerminalTableTests(unittest.TestCase):
         for cell in prompts:
             self.assertIn("default", cell)
         self.assertIn("Ctrl+C removed, Ctrl+backslash and Ctrl+Z passed through", terminals)
-        multiplexers = tables["multiplexer-faults"]
-        self.assertEqual(len(multiplexers.splitlines()), 9)
-        self.assertIn("54/160 prompt, 320/360", multiplexers)
-        self.assertIn("0/160 prompt, 0/360", multiplexers)
-        self.assertIn("5/5 per control, 0/5 plain", multiplexers)
-        self.assertIn("Lost 1–11 bytes in 78/80 large reads.", multiplexers)
 
 
 class ReportTests(unittest.TestCase):

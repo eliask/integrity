@@ -1,0 +1,107 @@
+pre	buffers.sh	1	0	2	two
+pre	buffers.sh	2	0	3	two
+pre	buffers.sh	3	0	1	two
+pre	choose-buffer.sh	1	0	1	[aaa] 0:sh*                               "integrity-u2604-tmux" 20:25 14-Dec-26
+pre	choose-buffer.sh	2	0	2	[aaa] 0:[tmux]*                           "integrity-u2604-tmux" 20:25 14-Dec-26
+pre	choose-buffer.sh	3	0	2	[aaa] 0:[tmux]*                           "integrity-u2604-tmux" 20:25 14-Dec-26
+pre	format-variables.sh	1	0	11	line> ]
+pre	format-variables.sh	2	0	10	line> ]
+pre	format-variables.sh	3	0	12	line> ]
+pre	input-keys.sh	1	0	20	  EOL
+pre	input-keys.sh	2	0	17	 ^[[1;_F
+pre	input-keys.sh	3	0	22	sed -e s/;_/;7/
+pre	input-reflow-stress.sh	1	0	18	  } /tmp/input-reflow-stress.6RskyO
+pre	input-reflow-stress.sh	2	0	15	  } /tmp/input-reflow-stress.TfBTXv
+pre	input-reflow-stress.sh	3	0	15	  } /tmp/input-reflow-stress.BUKLAX
+pre	input-replies.sh	1	0	10	
+pre	input-replies.sh	2	0	9	
+pre	input-replies.sh	3	0	10	
+pre	input-requests.sh	1	0	8	
+pre	input-requests.sh	2	0	8	
+pre	input-requests.sh	3	0	8	
+pre	mode-kill.sh	1	0	1	 -s -t m -F #{pane_id}
+pre	mode-kill.sh	2	0	2	
+pre	mode-kill.sh	3	0	1	
+pre	output-commands.sh	1	0	35	two ]
+pre	output-commands.sh	2	0	21	two ]
+pre	output-commands.sh	3	0	19	two ]
+pre	pane-ops.sh	1	1	1	But got:  '%2'
+pre	pane-ops.sh	2	1	2	But got:  '%2'
+pre	pane-ops.sh	3	1	1	But got:  '%2'
+pre	paste-prompt.sh	1	1	23	timed out: output_is ==abc=abcd value
+pre	paste-prompt.sh	2	1	26	timed out: output_is ==abc=abcd value
+pre	paste-prompt.sh	3	1	21	timed out: output_is ==abc=abcd value
+pre	paste-recipients.sh	1	1	25	timed out: output_has Pane already receiving a paste /work/tmux/pre/tmux -LtestO278323 -f/dev/null capture-pane -pt two
+pre	paste-recipients.sh	2	1	22	timed out: output_has Pane already receiving a paste /work/tmux/pre/tmux -LtestO281745 -f/dev/null capture-pane -pt two
+pre	paste-recipients.sh	3	1	23	timed out: output_has Pane already receiving a paste /work/tmux/pre/tmux -LtestO284568 -f/dev/null capture-pane -pt two
+pre	paste-recipients.sh	4	1	22	timed out: output_has Pane already receiving a paste /work/tmux/pre/tmux -LtestO286513 -f/dev/null capture-pane -pt two
+pre	paste-recipients.sh	5	1	27	timed out: output_has Pane already receiving a paste /work/tmux/pre/tmux -LtestO288728 -f/dev/null capture-pane -pt two
+pre	paste-sanitize.sh	1	1	24	timed out: output_is a^Cb^+ return 1
+pre	paste-sanitize.sh	2	1	23	timed out: output_is a^Cb^+ return 1
+pre	paste-sanitize.sh	3	1	24	timed out: output_is a^Cb^+ return 1
+pre	paste-signals.sh	1	1	24	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pre/tmux -LtestO296633 -f/dev/null capture-pane -pt one
+pre	paste-signals.sh	2	1	22	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pre/tmux -LtestO299174 -f/dev/null capture-pane -pt one
+pre	paste-signals.sh	3	1	24	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pre/tmux -LtestO302471 -f/dev/null capture-pane -pt one
+pre	paste-timeout-activity.sh	1	0	9	grep -Fq -- ^[[200~ab
+pre	paste-timeout-activity.sh	2	0	8	x
+pre	paste-timeout-activity.sh	3	0	9	x
+pre	paste-timeout-activity.sh	4	0	9	x
+pre	paste-timeout-activity.sh	5	0	9	x
+pre	prompt-keys.sh	1	0	28	
+pre	prompt-keys.sh	2	0	30	search_row
+pre	prompt-keys.sh	3	0	28	 > _
+pre	rotate-window.sh	1	1	0	pane order: got '%0 %4 %1 %5 %2 %6 %3', expected '%3 %1 %4 %2 %5 %0 %6'
+pre	rotate-window.sh	2	1	1	pane order: got '%0 %4 %1 %5 %2 %6 %3', expected '%3 %1 %4 %2 %5 %0 %6'
+pre	rotate-window.sh	3	1	1	pane order: got '%0 %4 %1 %5 %2 %6 %3', expected '%3 %1 %4 %2 %5 %0 %6'
+pre	side-status-motion.sh	1	0	12	                                                                  │
+pre	side-status-motion.sh	2	0	16	                                                                  │
+pre	side-status-motion.sh	3	0	14	                                                                  │
+pre	sync-output-copy-mode.sh	1	0	3	update
+pre	sync-output-copy-mode.sh	2	0	2	update
+pre	sync-output-copy-mode.sh	3	0	1	update
+pre	sync-output-state.sh	1	1	11	unexpected attributes before EL after default
+pre	sync-output-state.sh	2	1	12	unexpected attributes before EL after default
+pre	sync-output-state.sh	3	1	12	unexpected attributes before EL after default
+pre	tty-keys-backtab.sh	1	0	4	
+pre	tty-keys-backtab.sh	2	0	3	printf %s [27;6;9~
+pre	tty-keys-backtab.sh	3	0	4	/work/tmux/pre/tmux -LtestI357857 -f/dev/null capture-pane -p
+pre	tty-keys-colours-redraw.sh	1	0	2	
+pre	tty-keys-colours-redraw.sh	2	0	2	
+pre	tty-keys-colours-redraw.sh	3	0	2	
+pre	tty-keys-extended-escape.sh	1	0	2	tr -d \n
+pre	tty-keys-extended-escape.sh	2	0	3	
+pre	tty-keys-extended-escape.sh	3	0	2	 -LtestI360116 -f/dev/null capture-pane -p
+pre	tty-keys-focus-escape.sh	1	0	2	
+pre	tty-keys-focus-escape.sh	2	0	4	
+pre	tty-keys-focus-escape.sh	3	0	2	
+pre	tty-keys-mouse-escape.sh	1	0	3	 capture-pane -p
+pre	tty-keys-mouse-escape.sh	2	0	4	
+pre	tty-keys-mouse-escape.sh	3	0	3	 -d \n
+pre	tty-keys-paste.sh	1	1	17	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[x', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+pre	tty-keys-paste.sh	2	1	17	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[x', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+pre	tty-keys-paste.sh	3	1	17	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[x', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+pre	tty-keys-paste.sh	4	1	18	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[x', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+pre	tty-keys-paste.sh	5	1	15	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[x', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+pre	tty-keys-refresh-size.sh	1	0	21	
+pre	tty-keys-refresh-size.sh	2	0	19	
+pre	tty-keys-refresh-size.sh	3	0	19	
+pre	tty-keys-replies.sh	1	0	20	
+pre	tty-keys-replies.sh	2	0	20	
+pre	tty-keys-replies.sh	3	0	17	
+pre	tty-keys-reply-escape.sh	1	0	4	/work/tmux/pre/tmux -LtestI391952 -f/dev/null capture-pane -p
+pre	tty-keys-reply-escape.sh	2	0	5	tr -d \n
+pre	tty-keys-reply-escape.sh	3	0	4	tr -d \n
+pre	tty-keys-winsize.sh	1	101	1	
+pre	tty-keys-winsize.sh	2	101	0	
+pre	tty-keys-winsize.sh	3	101	0	
+pre	tty-keys.sh	1	1	40	tty-keys-373:
+pre	tty-keys.sh	2	1	36	tty-keys-373:
+pre	tty-keys.sh	3	1	37	tty-keys-373:
+pre	window-ops.sh	1	0	2	
+pre	window-ops.sh	2	0	3	
+pre	window-ops.sh	3	0	2	
+pre	paste-wait-popup.sh	1	1	41	Held> abc
+pre	paste-wait-popup.sh	2	1	48	Held> abc
+pre	paste-wait-popup.sh	3	1	45	Held> abc
+pre	paste-wait-popup.sh	4	1	27	Held> abc
+pre	paste-wait-popup.sh	5	1	27	printf %b \003

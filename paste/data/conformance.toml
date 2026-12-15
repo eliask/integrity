@@ -1,0 +1,143 @@
+# Tables in paste/evidence/2026-12-14-conformance.md, generated from the suite's saved rows.
+# scripts/check-paste-tables.py refuses a page whose cells differ from the rows, and refuses
+# incomplete or duplicate attempts. A cell in a rerun file replaces that whole cell of the main run;
+# the page says why each rerun was made.
+
+[requirements]
+attempts = [
+    "conformance/2026-12-14/direct-screen.jsonl.gz",
+    "conformance/2026-12-14/dvtm-herdr-tuios.jsonl.gz",
+    "conformance/2026-12-14/herdr.jsonl.gz",
+    "conformance/2026-12-14/tuios.jsonl.gz",
+    "conformance/2026-12-14/tmux-base.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr1.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr2.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr3.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr4.jsonl.gz",
+    "conformance/2026-12-14/zellij-0.45.1.jsonl.gz",
+    "conformance/2026-12-14/zellij-B.jsonl.gz",
+    "conformance/2026-12-14/zellij-U.jsonl.gz",
+    "conformance/2026-12-14/zellij-F.jsonl.gz",
+]
+
+[[matrix]]
+name = "routes"
+link = "route-rows"
+attempts = [
+    "conformance/2026-12-14/direct-screen.jsonl.gz",
+    "conformance/2026-12-14/dvtm-herdr-tuios.jsonl.gz",
+    "conformance/2026-12-14/herdr.jsonl.gz",
+    "conformance/2026-12-14/tuios.jsonl.gz",
+    "conformance/2026-12-14/tmux-base.jsonl.gz",
+    "conformance/2026-12-14/zellij-U.jsonl.gz",
+]
+reruns = [
+    "conformance/2026-12-14/reruns-framing.jsonl.gz",
+    "conformance/2026-12-14/reruns-screen.jsonl.gz",
+    "conformance/2026-12-14/reruns-dvtm.jsonl.gz",
+    "conformance/2026-12-14/reruns-tuios.jsonl.gz",
+    "conformance/2026-12-14/reruns-herdr.jsonl.gz",
+    "conformance/2026-12-14/bytes-base.jsonl.gz",
+    "conformance/2026-12-14/split-routes.jsonl.gz",
+    "conformance/2026-12-14/split-zellij.jsonl.gz",
+    "conformance/2026-12-14/split-tmux.jsonl.gz",
+    "conformance/2026-12-14/completion-screen.jsonl.gz",
+    "conformance/2026-12-14/completion-zellij.jsonl.gz",
+    "conformance/2026-12-14/completion-tmux.jsonl.gz",
+]
+columns = [
+    { route = "direct", label = "Direct" },
+    { route = "tmux:current", label = "tmux master" },
+    { route = "zellij:U", label = "Zellij main" },
+    { route = "screen", label = "Screen 5.0.3" },
+    { route = "dvtm", label = "dvtm 0.15" },
+    { route = "herdr", label = "herdr 0.9.5" },
+    { route = "tuios", label = "TUIOS 0.13.3" },
+]
+
+[[matrix]]
+name = "zellij"
+link = "zellij-rows"
+attempts = [
+    "conformance/2026-12-14/zellij-0.45.1.jsonl.gz",
+    "conformance/2026-12-14/zellij-B.jsonl.gz",
+    "conformance/2026-12-14/zellij-U.jsonl.gz",
+    "conformance/2026-12-14/zellij-F.jsonl.gz",
+]
+reruns = [
+    "conformance/2026-12-14/split-zellij.jsonl.gz",
+    "conformance/2026-12-14/completion-zellij.jsonl.gz",
+]
+columns = [
+    { route = "zellij:0.45.1", label = "0.45.1" },
+    { route = "zellij:B", label = "Before #6155" },
+    { route = "zellij:U", label = "After #6155" },
+    { route = "zellij:F", label = "Fork" },
+]
+
+[[matrix]]
+name = "tmux"
+link = "tmux-rows"
+attempts = [
+    "conformance/2026-12-14/tmux-base.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr1.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr2.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr3.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr4.jsonl.gz",
+]
+reruns = [
+    "conformance/2026-12-14/bytes-base.jsonl.gz",
+    "conformance/2026-12-14/bytes-prs.jsonl.gz",
+    "conformance/2026-12-14/split-tmux.jsonl.gz",
+    "conformance/2026-12-14/completion-tmux.jsonl.gz",
+]
+columns = [
+    { route = "tmux:rel36", label = "3.6" },
+    { route = "tmux:pre", label = "Pre-import" },
+    { route = "tmux:import", label = "Import" },
+    { route = "tmux:current", label = "Master" },
+    { route = "tmux:pr1", label = "+PR1" },
+    { route = "tmux:pr2", label = "+PR2" },
+    { route = "tmux:pr3", label = "+PR3" },
+    { route = "tmux:pr4", label = "+PR4" },
+]
+
+# What each route did with every byte value, as the byte-classes judge describes each cell.
+[filters]
+attempts = [
+    "conformance/2026-12-14/direct-screen.jsonl.gz",
+    "conformance/2026-12-14/dvtm-herdr-tuios.jsonl.gz",
+    "conformance/2026-12-14/herdr.jsonl.gz",
+    "conformance/2026-12-14/tuios.jsonl.gz",
+    "conformance/2026-12-14/tmux-base.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr1.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr2.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr3.jsonl.gz",
+    "conformance/2026-12-14/tmux-pr4.jsonl.gz",
+    "conformance/2026-12-14/zellij-0.45.1.jsonl.gz",
+    "conformance/2026-12-14/zellij-B.jsonl.gz",
+    "conformance/2026-12-14/zellij-U.jsonl.gz",
+    "conformance/2026-12-14/zellij-F.jsonl.gz",
+]
+reruns = [
+    "conformance/2026-12-14/bytes-base.jsonl.gz",
+    "conformance/2026-12-14/bytes-prs.jsonl.gz",
+]
+entries = [
+    { entry = "host", label = "Host paste" },
+    { entry = "native", label = "Native paste" },
+]
+columns = [
+    { route = "direct", label = "Direct" },
+    { route = "tmux:rel36", label = "tmux 3.6" },
+    { route = "tmux:current", label = "tmux master" },
+    { route = "tmux:pr4", label = "tmux +PR4" },
+    { route = "zellij:0.45.1", label = "Zellij 0.45.1" },
+    { route = "zellij:B", label = "Zellij before #6155" },
+    { route = "zellij:U", label = "Zellij after #6155" },
+    { route = "zellij:F", label = "Zellij fork" },
+    { route = "screen", label = "Screen 5.0.3" },
+    { route = "dvtm", label = "dvtm 0.15" },
+    { route = "herdr", label = "herdr 0.9.5" },
+    { route = "tuios", label = "TUIOS 0.13.3" },
+]

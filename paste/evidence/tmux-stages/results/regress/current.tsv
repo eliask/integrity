@@ -1,0 +1,107 @@
+current	buffers.sh	1	0	2	/work/tmux/current/tmux -LtestA297893 -f/dev/null load-buffer -b stdinbuf -
+current	buffers.sh	2	0	3	two
+current	buffers.sh	3	0	2	two
+current	choose-buffer.sh	1	0	1	[aaa] 0:[tmux]*                           "integrity-u2604-tmux" 20:35 14-Dec-26
+current	choose-buffer.sh	2	0	2	[aaa] 0:sh*                               "integrity-u2604-tmux" 20:35 14-Dec-26
+current	choose-buffer.sh	3	0	2	[aaa] 0:[tmux]*                           "integrity-u2604-tmux" 20:35 14-Dec-26
+current	format-variables.sh	1	0	10	line> ]
+current	format-variables.sh	2	0	11	line> ]
+current	format-variables.sh	3	0	10	line> ]
+current	input-keys.sh	1	0	20	printf %s ^[[5;_~
+current	input-keys.sh	2	0	22	
+current	input-keys.sh	3	0	22	 ^[[2;_~
+current	input-reflow-stress.sh	1	0	15	  } /tmp/input-reflow-stress.5p29nB
+current	input-reflow-stress.sh	2	0	16	  } /tmp/input-reflow-stress.tjCuRi
+current	input-reflow-stress.sh	3	0	17	  } /tmp/input-reflow-stress.J4yP8A
+current	input-replies.sh	1	0	13	
+current	input-replies.sh	2	0	12	
+current	input-replies.sh	3	0	12	
+current	input-requests.sh	1	0	9	
+current	input-requests.sh	2	0	9	
+current	input-requests.sh	3	0	8	
+current	mode-kill.sh	1	0	2	
+current	mode-kill.sh	2	0	1	/work/tmux/current/tmux -LtestA328375 -f/dev/null list-panes -t m:w -F #{pane_id}
+current	mode-kill.sh	3	0	2	
+current	output-commands.sh	1	0	20	two ]
+current	output-commands.sh	2	0	19	two ]
+current	output-commands.sh	3	0	19	two ]
+current	pane-ops.sh	1	0	7	
+current	pane-ops.sh	2	0	11	
+current	pane-ops.sh	3	0	5	
+current	paste-prompt.sh	1	1	22	timed out: output_is ==abc=abcd value
+current	paste-prompt.sh	2	1	20	timed out: output_is ==abc=abcd value
+current	paste-prompt.sh	3	1	22	timed out: output_is ==abc=abcd value
+current	paste-recipients.sh	1	1	22	timed out: output_has Pane already receiving a paste /work/tmux/current/tmux -LtestO346260 -f/dev/null capture-pane -pt two
+current	paste-recipients.sh	2	1	21	timed out: output_has Pane already receiving a paste /work/tmux/current/tmux -LtestO350107 -f/dev/null capture-pane -pt two
+current	paste-recipients.sh	3	1	21	timed out: output_has Pane already receiving a paste /work/tmux/current/tmux -LtestO354504 -f/dev/null capture-pane -pt two
+current	paste-recipients.sh	4	1	20	timed out: output_has Pane already receiving a paste /work/tmux/current/tmux -LtestO358773 -f/dev/null capture-pane -pt two
+current	paste-recipients.sh	5	1	20	timed out: output_has Pane already receiving a paste /work/tmux/current/tmux -LtestO362027 -f/dev/null capture-pane -pt two
+current	paste-sanitize.sh	1	0	2	 30 31 7e
+current	paste-sanitize.sh	2	0	2	od -An -v -tx1
+current	paste-sanitize.sh	3	0	2	
+current	paste-signals.sh	1	1	21	timed out: output_has Pane settings could turn paste into a signal /work/tmux/current/tmux -LtestO365245 -f/dev/null capture-pane -pt one
+current	paste-signals.sh	2	1	23	timed out: output_has Pane settings could turn paste into a signal /work/tmux/current/tmux -LtestO367250 -f/dev/null capture-pane -pt one
+current	paste-signals.sh	3	1	20	timed out: output_has Pane settings could turn paste into a signal /work/tmux/current/tmux -LtestO369187 -f/dev/null capture-pane -pt one
+current	paste-timeout-activity.sh	1	0	10	x
+current	paste-timeout-activity.sh	2	0	9	x
+current	paste-timeout-activity.sh	3	0	9	x
+current	paste-timeout-activity.sh	4	0	8	x
+current	paste-timeout-activity.sh	5	0	9	x
+current	prompt-keys.sh	1	0	25	
+current	prompt-keys.sh	2	0	25	grep -qF > Xabc
+current	prompt-keys.sh	3	0	25	 -q > discard
+current	rotate-window.sh	1	0	1	%6:1:0:16:8:18:6 ]
+current	rotate-window.sh	2	0	1	%6:1:0:16:8:18:6 ]
+current	rotate-window.sh	3	0	2	%6:1:0:16:8:18:6 ]
+current	side-status-motion.sh	1	0	8	                                                                  │
+current	side-status-motion.sh	2	0	9	                                                                  │
+current	side-status-motion.sh	3	0	9	                                                                  │
+current	sync-output-copy-mode.sh	1	0	2	update
+current	sync-output-copy-mode.sh	2	0	1	update
+current	sync-output-copy-mode.sh	3	0	2	update
+current	sync-output-state.sh	1	0	36	nobce state checks passed
+current	sync-output-state.sh	2	0	30	nobce state checks passed
+current	sync-output-state.sh	3	0	29	nobce state checks passed
+current	tty-keys-backtab.sh	1	0	2	printf %s [27;8;9~
+current	tty-keys-backtab.sh	2	0	3	od -An -v -tx1
+current	tty-keys-backtab.sh	3	0	2	printf %s [27;8;9~
+current	tty-keys-colours-redraw.sh	1	0	2	
+current	tty-keys-colours-redraw.sh	2	0	1	
+current	tty-keys-colours-redraw.sh	3	0	2	
+current	tty-keys-extended-escape.sh	1	0	2	 -p
+current	tty-keys-extended-escape.sh	2	0	2	tr -d \n
+current	tty-keys-extended-escape.sh	3	0	2	/work/tmux/current/tmux -LtestI465734 -f/dev/null capture-pane -p
+current	tty-keys-focus-escape.sh	1	0	2	
+current	tty-keys-focus-escape.sh	2	0	2	 [O
+current	tty-keys-focus-escape.sh	3	0	2	 -LtestI467408 -f/dev/null capture-pane -p
+current	tty-keys-mouse-escape.sh	1	0	3	/work/tmux/current/tmux -LtestI467939 -f/dev/null capture-pane -p
+current	tty-keys-mouse-escape.sh	2	0	3	
+current	tty-keys-mouse-escape.sh	3	0	3	od -An -v -tx1
+current	tty-keys-paste.sh	1	1	14	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[X', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+current	tty-keys-paste.sh	2	1	14	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[X', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+current	tty-keys-paste.sh	3	1	14	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[X', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+current	tty-keys-paste.sh	4	1	15	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[X', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+current	tty-keys-paste.sh	5	1	14	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[X', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X'
+current	tty-keys-refresh-size.sh	1	0	19	
+current	tty-keys-refresh-size.sh	2	0	20	
+current	tty-keys-refresh-size.sh	3	0	19	
+current	tty-keys-replies.sh	1	0	16	
+current	tty-keys-replies.sh	2	0	16	
+current	tty-keys-replies.sh	3	0	14	
+current	tty-keys-reply-escape.sh	1	0	4	 \n
+current	tty-keys-reply-escape.sh	2	0	4	 -LtestI502746 -f/dev/null capture-pane -p
+current	tty-keys-reply-escape.sh	3	0	5	/work/tmux/current/tmux -LtestI503533 -f/dev/null capture-pane -p
+current	tty-keys-winsize.sh	1	101	0	
+current	tty-keys-winsize.sh	2	101	0	
+current	tty-keys-winsize.sh	3	101	0	
+current	tty-keys.sh	1	1	34	tty-keys-373:
+current	tty-keys.sh	2	1	33	tty-keys-373:
+current	tty-keys.sh	3	1	33	tty-keys-373:
+current	window-ops.sh	1	0	1	
+current	window-ops.sh	2	0	3	
+current	window-ops.sh	3	0	2	
+current	paste-wait-popup.sh	1	1	28	Held> abc
+current	paste-wait-popup.sh	2	1	30	Held> abc
+current	paste-wait-popup.sh	3	1	27	Held> abc
+current	paste-wait-popup.sh	4	1	28	Held> abc
+current	paste-wait-popup.sh	5	1	30	grep -q Held>

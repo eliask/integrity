@@ -1,0 +1,107 @@
+pr4	buffers.sh	1	0	1	two
+pr4	buffers.sh	2	0	1	two
+pr4	buffers.sh	3	0	0	two
+pr4	choose-buffer.sh	1	0	1	[aaa] 0:cat*                              "integrity-u2604-tmux" 02:34 15-Dec-26
+pr4	choose-buffer.sh	2	0	0	[aaa] 0:cat*                              "integrity-u2604-tmux" 02:34 15-Dec-26
+pr4	choose-buffer.sh	3	0	0	[aaa] 0:tmux*                             "integrity-u2604-tmux" 02:34 15-Dec-26
+pr4	format-variables.sh	1	0	5	line> ]
+pr4	format-variables.sh	2	0	5	line> ]
+pr4	format-variables.sh	3	0	5	line> ]
+pr4	input-keys.sh	1	0	3	printf %s ^[[2;_~
+pr4	input-keys.sh	2	0	4	printf %s ^[[6;_~
+pr4	input-keys.sh	3	0	4	printf %s ^[[5;_~
+pr4	input-reflow-stress.sh	1	0	8	  } /tmp/input-reflow-stress.xEKgBV
+pr4	input-reflow-stress.sh	2	0	8	  } /tmp/input-reflow-stress.3YAMb6
+pr4	input-reflow-stress.sh	3	0	8	  } /tmp/input-reflow-stress.gzkTfl
+pr4	input-replies.sh	1	0	6	
+pr4	input-replies.sh	2	0	6	
+pr4	input-replies.sh	3	0	6	 Hello
+pr4	input-requests.sh	1	0	5	
+pr4	input-requests.sh	2	0	5	
+pr4	input-requests.sh	3	0	4	
+pr4	mode-kill.sh	1	0	0	
+pr4	mode-kill.sh	2	0	1	
+pr4	mode-kill.sh	3	0	0	grep -F -q TREEMARK
+pr4	output-commands.sh	1	0	17	two ]
+pr4	output-commands.sh	2	0	16	two ]
+pr4	output-commands.sh	3	0	17	two ]
+pr4	pane-ops.sh	1	0	2	
+pr4	pane-ops.sh	2	0	2	 split-window -d -I -t P:3.0
+pr4	pane-ops.sh	3	0	2	
+pr4	paste-prompt.sh	1	0	0	Blocking>
+pr4	paste-prompt.sh	2	0	0	tr -d \n
+pr4	paste-prompt.sh	3	0	1	Blocking>
+pr4	paste-recipients.sh	1	0	18	od -An -v -tx1
+pr4	paste-recipients.sh	2	0	19	printf %b \033[200~ab
+pr4	paste-recipients.sh	3	0	18	od -An -v -tx1 /tmp/tmux-regress.XvkPgT/gate
+pr4	paste-recipients.sh	4	0	24	od -An -v -tx1 /tmp/tmux-regress.kuYaqU/doomed
+pr4	paste-recipients.sh	5	0	19	printf %b \033[200~ab
+pr4	paste-sanitize.sh	1	0	2	/work/tmux/pr4v4/tmux -LtestI3461845 -f/dev/null capture-pane -p
+pr4	paste-sanitize.sh	2	0	1	printf %s 
+pr4	paste-sanitize.sh	3	0	2	printf %s abcd
+pr4	paste-signals.sh	1	0	1	od -An -v -tx1
+pr4	paste-signals.sh	2	0	0	Pane settings could turn paste into a signal
+pr4	paste-signals.sh	3	0	1	Pane settings could turn paste into a signal
+pr4	paste-timeout-activity.sh	1	0	9	x
+pr4	paste-timeout-activity.sh	2	0	8	x
+pr4	paste-timeout-activity.sh	3	0	8	x
+pr4	paste-timeout-activity.sh	4	0	8	x
+pr4	paste-timeout-activity.sh	5	0	9	x
+pr4	paste-wait-popup.sh	1	0	4	Held> xyzabc
+pr4	paste-wait-popup.sh	2	0	4	Held> xyzabc
+pr4	paste-wait-popup.sh	3	0	4	Held> xyzabc
+pr4	paste-wait-popup.sh	4	0	5	 -v -tx1
+pr4	paste-wait-popup.sh	5	0	4	Held> xyzabc
+pr4	prompt-keys.sh	1	0	30	tail -1
+pr4	prompt-keys.sh	2	0	24	grep -q > discard
+pr4	prompt-keys.sh	3	0	24	head -1
+pr4	rotate-window.sh	1	0	1	%6:1:0:16:8:18:6 ]
+pr4	rotate-window.sh	2	0	1	%6:1:0:16:8:18:6 ]
+pr4	rotate-window.sh	3	0	0	%6:1:0:16:8:18:6 ]
+pr4	side-status-motion.sh	1	0	6	                                                                  │
+pr4	side-status-motion.sh	2	0	16	                                                                  │
+pr4	side-status-motion.sh	3	0	7	                                                                  │
+pr4	sync-output-copy-mode.sh	1	0	2	update
+pr4	sync-output-copy-mode.sh	2	0	2	update
+pr4	sync-output-copy-mode.sh	3	0	1	update
+pr4	sync-output-state.sh	1	0	25	nobce state checks passed
+pr4	sync-output-state.sh	2	0	15	nobce state checks passed
+pr4	sync-output-state.sh	3	0	13	nobce state checks passed
+pr4	tty-keys-backtab.sh	1	0	1	
+pr4	tty-keys-backtab.sh	2	0	1	printf %s [27;2;9~
+pr4	tty-keys-backtab.sh	3	0	1	tr -d \n
+pr4	tty-keys-colours-redraw.sh	1	0	2	
+pr4	tty-keys-colours-redraw.sh	2	0	1	
+pr4	tty-keys-colours-redraw.sh	3	0	2	
+pr4	tty-keys-extended-escape.sh	1	0	1	
+pr4	tty-keys-extended-escape.sh	2	0	2	
+pr4	tty-keys-extended-escape.sh	3	0	1	printf %s 5u
+pr4	tty-keys-focus-escape.sh	1	0	2	/work/tmux/pr4v4/tmux -LtestI3534715 -f/dev/null capture-pane -p
+pr4	tty-keys-focus-escape.sh	2	0	1	/work/tmux/pr4v4/tmux -LtestI3535191 -f/dev/null capture-pane -p
+pr4	tty-keys-focus-escape.sh	3	0	2	od -An -v -tx1
+pr4	tty-keys-mouse-escape.sh	1	0	3	/work/tmux/pr4v4/tmux -LtestI3536309 -f/dev/null capture-pane -p
+pr4	tty-keys-mouse-escape.sh	2	0	2	/work/tmux/pr4v4/tmux -LtestI3537277 -f/dev/null capture-pane -p
+pr4	tty-keys-mouse-escape.sh	3	0	3	od -An -v -tx1
+pr4	tty-keys-paste.sh	1	0	17	tr -d \n
+pr4	tty-keys-paste.sh	2	1	27	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[20^[[201~1~A', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[201~A'
+pr4	tty-keys-paste.sh	3	0	18	
+pr4	tty-keys-paste.sh	4	0	17	
+pr4	tty-keys-paste.sh	5	0	18	
+pr4	tty-keys-refresh-size.sh	1	0	18	
+pr4	tty-keys-refresh-size.sh	2	0	19	
+pr4	tty-keys-refresh-size.sh	3	0	19	
+pr4	tty-keys-replies.sh	1	0	12	
+pr4	tty-keys-replies.sh	2	0	11	
+pr4	tty-keys-replies.sh	3	0	12	
+pr4	tty-keys-reply-escape.sh	1	0	4	 -f/dev/null capture-pane -p
+pr4	tty-keys-reply-escape.sh	2	0	4	/work/tmux/pr4v4/tmux -LtestI3592215 -f/dev/null capture-pane -p
+pr4	tty-keys-reply-escape.sh	3	0	3	 -LtestI3592744 -f/dev/null capture-pane -p
+pr4	tty-keys-winsize.sh	1	101	0	
+pr4	tty-keys-winsize.sh	2	101	0	
+pr4	tty-keys-winsize.sh	3	101	0	
+pr4	tty-keys.sh	1	0	35	tty-keys-373:
+pr4	tty-keys.sh	2	0	39	tty-keys-373:
+pr4	tty-keys.sh	3	0	35	tty-keys-373:
+pr4	window-ops.sh	1	0	1	
+pr4	window-ops.sh	2	0	0	
+pr4	window-ops.sh	3	0	5	

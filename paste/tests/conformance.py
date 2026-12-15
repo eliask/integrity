@@ -7,11 +7,13 @@ Run from the repository root with uv, local Python 3.11+, and the selected shell
     --routes direct --runs 2 --out target/paste.jsonl
 
 Choose routes with --routes. Put the multiplexer executables on PATH and
-provide dvtm's terminfo in TERMINFO if installed separately. For Zellij,
-use --bins upstream_main,fork with PASTE_ZELLIJ_UPSTREAM_MAIN and
-PASTE_ZELLIJ_FORK. Host input uses bracketed paste when enabled, or when
---framing marked is specified. The framing case also exercises native paste
-actions on routes that expose them.
+provide dvtm's terminfo in TERMINFO if installed separately. To compare
+builds of one route, name them with --bins, for example --bins
+zellij=upstream_main,fork --bins tmux=pr1, and give each executable in
+PASTE_ZELLIJ_UPSTREAM_MAIN, PASTE_ZELLIJ_FORK and PASTE_TMUX_PR1. A bare
+--bins list names Zellij builds. Host input uses bracketed paste when
+enabled, or when --framing marked is specified. The framing case also
+exercises native paste actions on routes that expose them.
 
 For the display case, provide Node.js and @xterm/xterm 6.0.0, installed in
 node_modules under XTERMJS_PACKAGES or discoverable by Node from the working
@@ -27,10 +29,11 @@ Invariant failures are observations and are counted in the table and JSONL.
 import argparse
 from array import array
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import hashlib
 import importlib.util
+import inspect
 import itertools
 import json
 import os
@@ -45,6 +48,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import types
 import threading
 import time
 import tty
@@ -90,6 +94,11 @@ class Invalid(Exception):
     """The trial could not establish a required control or observation."""
 
 
+class NotApplicable(Exception):
+    """The route turned out to lack what the case needs, e.g. it does not mark host pastes. The row
+    is n/a with this reason."""
+
+
 def require(condition, reason):
     if not condition:
         raise Invalid(reason)
@@ -112,6 +121,25 @@ def single_frame(wire):
     return wire.startswith(OPEN) and wire.endswith(CLOSE) and frame_tokens(wire) == [
         OPEN.decode("ascii"), CLOSE.decode("ascii"),
     ]
+
+
+def frames_closed(wire):
+    """Every opener in wire is followed by a closer before the next opener or the end."""
+    open_ = False
+    for token in FRAMES.findall(wire):
+        open_ = token == OPEN
+    return not open_
+
+
+def described_frames_closed(description):
+    """frames_closed for a describe() result. A long one keeps only its first and last 32 bytes:
+    the last marker in the tail decides, and with none there, an opener at the start was not closed."""
+    if "hex" in description:
+        return frames_closed(bytes.fromhex(description["hex"]))
+    tail = bytes.fromhex(description["last_hex"])
+    if FRAMES.search(tail):
+        return frames_closed(tail)
+    return not FRAMES.search(bytes.fromhex(description["first_hex"]))
 
 
 def canonical_ok(wire):
@@ -179,6 +207,23 @@ def read_idle():
     return b"".join(chunks)
 
 
+def read_until(marker, seconds):
+    """Read until marker arrives or seconds pass, then until input is idle, to catch a late duplicate."""
+    chunks = []
+    deadline = time.monotonic() + seconds
+    while marker not in b"".join(chunks) and (remaining := deadline - time.monotonic()) > 0:
+        if select.select([0], [], [], remaining)[0]:
+            chunk = os.read(0, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    return b"".join(chunks) + read_idle()
+
+
+# The protocol recorder also asks for focus reports and SGR mouse reports, as an editor would.
+PROTOCOL_ON, PROTOCOL_OFF = b"\x1b[?1004h\x1b[?1000h\x1b[?1006h", b"\x1b[?1006l\x1b[?1000l\x1b[?1004l"
+
+
 def configure_reader(mode):
     tty.setraw(0)
     attrs = termios.tcgetattr(0)
@@ -192,7 +237,9 @@ def configure_reader(mode):
         attrs[0] |= termios.IXON
         attrs[6][termios.VSTOP], attrs[6][termios.VSTART] = STOP, START
     termios.tcsetattr(0, termios.TCSANOW, attrs)
-    os.write(1, race.MODE_ON if mode == "framed" else race.MODE_OFF)
+    os.write(1, race.MODE_ON if mode in ("framed", "protocol") else race.MODE_OFF)
+    if mode == "protocol":
+        os.write(1, PROTOCOL_ON)
 
 
 def reader(mode, directory):
@@ -208,10 +255,17 @@ def reader(mode, directory):
         for command in control:
             action, _, label = command.decode("ascii").strip().partition(" ")
             if action == "quit":
+                if mode == "protocol":
+                    os.write(1, PROTOCOL_OFF)
                 return
             if action == "read":
                 atomic_write(directory / f"{label}.reading", b"")
                 data = read_idle()
+                atomic_write(directory / label, data)
+            elif action == "until":
+                label, marker, seconds = label.split()
+                atomic_write(directory / f"{label}.reading", b"")
+                data = read_until(bytes.fromhex(marker), float(seconds))
                 atomic_write(directory / label, data)
             elif action == "literal":
                 os.write(1, b"\r\n" + literal_text(bytes.fromhex(label)))
@@ -336,9 +390,12 @@ class MuxClient:
             require(data, f"{self.route} closed its terminal: {self.out[-240:]!r}")
             self.out += data
 
+    def run(self, *args, data=None):
+        return subprocess.run([*self.command, *args], env=self.env, cwd=self.home,
+                              input=data, capture_output=True, timeout=TIMEOUT)
+
     def cli(self, *args, data=None, check=True):
-        result = subprocess.run([*self.command, *args], env=self.env, cwd=self.home,
-                                input=data, capture_output=True, timeout=TIMEOUT)
+        result = self.run(*args, data=data)
         if check:
             require(result.returncode == 0, f"{self.route} {args[0]} failed: {result.stderr[:240]!r}")
         return result.stdout
@@ -446,23 +503,26 @@ class Host:
         self.row["sent"].append(entry)
         self.finish_write(self.start_write(data, entry))
 
-    def paste(self, label, body, pane_marked=False, defer=False):
+    def paste(self, label, body, pane_marked=False, defer=False, refusable=False):
+        """Paste body through the attempt's entry. With refusable, a native paste command that exits
+        nonzero is recorded as a refusal (entry "status") instead of making the attempt invalid."""
         entry = {"action": "paste", "label": label, "body": describe(body)}
         self.row["sent"].append(entry)
         if self.row["entry"] == "native":
             entry["framing"] = "pane mode"
+            result = None
             if self.route == "tmux":
                 file = self.work / "paste-buffer"
                 file.write_bytes(body)
                 self.session.query("load-buffer", str(file))
-                self.session.query("paste-buffer", "-p", "-r", "-d")
+                result = subprocess.run([*self.session.tmux, "paste-buffer", "-p", "-r", "-d"],
+                                        capture_output=True, timeout=TIMEOUT)
             elif self.route == "zellij":
                 result = self.session.cli("action", "paste", "--", body.decode("utf-8"), timeout=TIMEOUT)
-                require(result.returncode == 0, f"Zellij native paste failed: {result.stderr[:200]!r}")
             elif self.route == "screen":
                 self.session.buffer.write_bytes(body)
                 self.session.cli("-X", "readreg", "p", str(self.session.buffer))
-                self.session.cli("-X", "paste", "p")
+                result = self.session.run("-X", "paste", "p")
             elif self.route == "dvtm":
                 self.session.buffer.write_bytes(body)
                 self.keys("load dvtm copy register", b"\x07e")
@@ -470,19 +530,55 @@ class Host:
                 self.keys("paste dvtm copy register", b"\x07p")
             elif self.route == "tuios":
                 self.session.cli("set-buffer", "-b", "conformance", data=body)
-                self.session.cli("paste-buffer", "-b", "conformance", "-s", "paste", "-d")
+                result = self.session.run("paste-buffer", "-b", "conformance", "-s", "paste", "-d")
+            if result is not None:
+                entry["status"] = result.returncode
+                if result.returncode:
+                    entry["stderr"] = result.stderr[-200:].decode(errors="replace")
+                    require(refusable, f"{self.route} native paste failed: {result.stderr[:200]!r}")
             return
-        marked = pane_marked or self.route != "direct"
-        if self.route in PTY_ROUTES:
-            marked = self.output.rfind(race.MODE_ON) > self.output.rfind(race.MODE_OFF)
-        if self.framing != "auto":
-            marked = self.framing == "marked"
+        marked = self.host_marked(pane_marked)
         wire = OPEN + body + CLOSE if marked else body
         entry.update(framing="marked" if marked else "unmarked", wire=describe(wire))
         pending = self.start_write(wire, entry)
         if defer:
             return pending
         self.finish_write(pending)
+
+    def host_marked(self, pane_marked=False):
+        """Whether host input frames a paste: as the route advertised, or as --framing forces."""
+        marked = pane_marked or self.route != "direct"
+        if self.route in PTY_ROUTES:
+            marked = self.output.rfind(race.MODE_ON) > self.output.rfind(race.MODE_OFF)
+        if self.framing != "auto":
+            marked = self.framing == "marked"
+        return marked
+
+    def paste_parts(self, label, parts, gap=0.0, pane_marked=False, closed=True, then=b""):
+        """A host paste written in parts, each in a write of its own and gap seconds apart. closed=False
+        leaves out the closing marker; then is typed input written in the same write as the last part."""
+        marked = self.host_marked(pane_marked)
+        wires = list(parts)
+        if marked:
+            wires[0] = OPEN + wires[0]
+            wires[-1] += CLOSE if closed else b""
+        wires[-1] += then
+        entry = {"action": "paste", "label": label, "body": describe(b"".join(parts)),
+                 "framing": "marked" if marked else "unmarked", "closed": closed, "then": describe(then),
+                 "gap": gap, "writes": [describe(wire) for wire in wires]}
+        self.row["sent"].append(entry)
+        for n, wire in enumerate(wires):
+            if n:
+                self.observe(gap)
+            self.finish_write(self.start_write(wire, {}))
+
+    def alive(self):
+        """Whether the attached client, or the direct shell, is still running. It is not reaped here."""
+        try:
+            stat = Path(f"/proc/{self.session.pid}/stat").read_text()
+        except OSError:
+            return False
+        return stat[stat.rindex(")") + 2] not in "ZX"
 
     def pane_screen(self):
         if self.route == "tmux":
@@ -559,6 +655,12 @@ def begin_read(host, directory, control, label):
     host.wait((directory / f"{label}.reading").exists, "recipient did not start reading")
 
 
+def begin_until(host, directory, control, label, marker, seconds):
+    """Start a read that ends once marker arrives, or after seconds; collect it with read_result."""
+    control.write(f"until {label} {marker.hex()} {seconds:g}\n".encode())
+    host.wait((directory / f"{label}.reading").exists, "recipient did not start reading")
+
+
 def read_result(host, directory, label):
     path = directory / label
     host.wait(path.exists, "recipient did not report its input")
@@ -570,21 +672,24 @@ def collect(host, directory, control, label):
     return read_result(host, directory, label)
 
 
-def canonical(host, observed):
+def canonical(host, observed, ctx):
+    ctx.phase = "setup"
     with fixture(host, "canonical", "canonical") as (directory, control):
         host.keys("typed erase control", b"A" + ERASE + b"B\r")
         typed = collect(host, directory, control, "typed")
         observed["typed_line"] = describe(typed)
         require(typed == b"B\n", "typed erase did not erase A")
 
+        ctx.phase = "stimulus"
         host.keys("queued prefix", b"A")
         host.paste("erase and suffix", ERASE + b"B")
         host.keys("finish line", b"\r")
+        ctx.phase = "observe"
         wire = collect(host, directory, control, "pasted")
         observed["paste_line"] = describe(wire)
 
 
-def flow(host, observed):
+def flow(host, observed, ctx):
     def window(label):
         before = ticks(host.output)
         host.observe(0.45)
@@ -597,6 +702,7 @@ def flow(host, observed):
         host.observe(0.15)
         return not advances(window(label))
 
+    ctx.phase = "setup"
     with fixture(host, "flow", "flow"):
         try:
             host.wait(lambda: ticks(host.output) >= 1, "numbered output did not start")
@@ -604,23 +710,31 @@ def flow(host, observed):
             host.keys("typed start", START)
             require(advances(window("typed_start")), "typed start did not resume output")
 
+            ctx.phase = "stimulus"
             host.paste("stop character", STOP)
+            ctx.phase = "observe"
             host.observe(0.15)
             window("pasted_stop")
+            ctx.phase = "setup"
             host.keys("recover after pasted stop", START)
             require(advances(window("recovered")), "typed recovery did not restore output")
 
             require(pause("typed_stop_before_pasted_start"), "typed stop did not pause before the start test")
+            ctx.phase = "stimulus"
             host.paste("start character", START)
+            ctx.phase = "observe"
             window("pasted_start")
         finally:
             host.keys("final flow recovery", START)
 
 
-def transformations(host, observed):
+def transformations(host, observed, ctx):
     for mode in ("raw", "mapped"):
+        ctx.phase = "setup"
         with fixture(host, mode, mode) as (directory, control):
+            ctx.phase = "stimulus"
             host.paste(mode, MAPPING_SAMPLE)
+            ctx.phase = "observe"
             data = collect(host, directory, control, "input")
             observed[mode] = describe(data)
 
@@ -661,30 +775,46 @@ def editor_observation(host, observed, label):
     return buffer, count, submitted
 
 
-def keybindings(host, observed):
+def keybindings(host, observed, ctx):
+    ctx.phase = "setup"
     editor_control(host, observed)
+    ctx.phase = "stimulus"
     host.paste("bound key and newline", KEY_SAMPLE, pane_marked=True)
+    ctx.phase = "observe"
     editor_observation(host, observed, "paste")
 
 
-def framing(host, observed):
+def framing(host, observed, ctx):
     plain = LEFT + RIGHT
-    embedded = LEFT + CLOSE + RIGHT
+    bodies = [("plain", plain), ("embedded", LEFT + CLOSE + RIGHT)]
+    if ctx.row["case"] == "framing-native":
+        # A native action holds the whole buffer, so it can also neutralise an embedded opener.
+        bodies.append(("opener", LEFT + OPEN + RIGHT))
+    ctx.phase = "setup"
     with fixture(host, "framed", "framing") as (directory, control):
-        for label, body in (("plain", plain), ("embedded", embedded)):
+        for label, body in bodies:
+            ctx.phase = "stimulus"
             host.paste(label + " to recorder", body, pane_marked=True)
+            ctx.phase = "observe"
             wire = collect(host, directory, control, label)
             observed[label + "_wire"] = {"input": describe(wire), "markers": frame_tokens(wire)}
             if label == "plain":
+                if wire == plain:
+                    # The route sends pastes without markers, so the reader cannot tell them from typing.
+                    observed["unframed"] = True
+                    return
                 require(wire == OPEN + plain + CLOSE, "plain control did not reach the recorder in one frame")
 
+    ctx.phase = "setup"
     editor_control(host, observed)
     host.paste("plain to editor", plain, pane_marked=True)
     require(editor_ok(*editor_observation(host, observed, "plain_editor"), expected=(plain,)),
             "plain control did not reach the editor as paste")
     host.keys("clear plain edit buffer", b"\x15")
     require(snapshot(host, "verify empty buffer") == b"", "could not clear the editor buffer")
-    host.paste("embedded to editor", embedded, pane_marked=True)
+    ctx.phase = "stimulus"
+    host.paste("embedded to editor", LEFT + CLOSE + RIGHT, pane_marked=True)
+    ctx.phase = "observe"
     editor_observation(host, observed, "embedded_editor")
 
 
@@ -698,16 +828,18 @@ def pane_input_waiting(directory):
     return count[0]
 
 
-def queue(host, observed):
+def queue(host, observed, ctx):
     observed["sizes"] = []
     # Multiplexers can buffer the full host write while the pane tty is full.
     pane_pressure = host.route != "direct"
     sizes = (8192, 16384, 32768, 65536) if pane_pressure else (
         256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536,
     )
+    ctx.phase = "setup"
     with fixture(host, "framed", "queue") as (directory, control):
         for lines in sizes:
             body = numbered(lines)
+            ctx.phase = "stimulus"
             pending = host.paste(f"{lines} lines to stalled reader", body, pane_marked=True, defer=True)
             if host.route in PTY_ROUTES:
                 observed["pane_framing"] = host.row["sent"][-1]["framing"] == "marked"
@@ -721,6 +853,7 @@ def queue(host, observed):
                 host.wait(lambda: pane_input_waiting(directory) > 0, "host paste did not reach the stalled pane")
                 host.observe(0.15)
                 pane_waiting = pane_input_waiting(directory)
+            ctx.phase = "observe"
             begin_read(host, directory, control, f"stalled-{lines}")
             host.finish_write(pending)
             wire = read_result(host, directory, f"stalled-{lines}")
@@ -742,7 +875,9 @@ def queue(host, observed):
             boundary = "pane tty saturation or host PTY backpressure" if pane_pressure else "host PTY backpressure"
             raise Invalid(f"no {boundary} at the tested sizes")
 
+        ctx.phase = "stimulus"
         host.keys("fresh recovery key", FRESH)
+        ctx.phase = "observe"
         fresh = collect(host, directory, control, "fresh")
         observed["fresh"] = describe(fresh)
         # A host write receipt does not report how many bytes reached the pane.
@@ -750,7 +885,9 @@ def queue(host, observed):
         reported = None
         observed["sender_report"] = reported
         begin_read(host, directory, control, "reading")
+        ctx.phase = "stimulus"
         host.paste(f"{lines} lines to ready reader", body, pane_marked=True)
+        ctx.phase = "observe"
         running = read_result(host, directory, "reading")
         observed["ready_reader"] = describe(running)
 
@@ -795,9 +932,12 @@ def cursor_at_text_end(screen, text):
     return screen["rows"][row][:column].endswith(text)
 
 
-def output_interpretation(host, observed):
+def output_interpretation(host, observed, ctx):
+    ctx.phase = "setup"
     with fixture(host, "display", "display") as (directory, control):
+        ctx.phase = "stimulus"
         host.paste("literal text with cursor sequence", DISPLAY_SAMPLE)
+        ctx.phase = "observe"
         got = collect(host, directory, control, "input")
         observed["input"] = describe(got)
         expected = OPEN + DISPLAY_SAMPLE + CLOSE if host.route == "direct" and host.framing == "marked" else DISPLAY_SAMPLE
@@ -823,15 +963,162 @@ def output_interpretation(host, observed):
             require(screen_has(observed["control_pane"], intended), "intentional cursor move was not visible in the pane")
 
 
+# What a case measures. A policy case tests a parameter one implementation chose, not a universal
+# requirement; a limitation case documents a protocol limit under a stated operating assumption.
+KINDS = ("safety", "liveness", "fidelity", "outcome", "policy", "limitation")
+# The verdict dimensions a judge can report, and their verdicts. "refused" is for delivery only.
+DIMENSIONS = ("safety", "delivery", "fidelity", "reporting", "liveness")
+VERDICTS = ("conformant", "violated", "refused", "inconclusive", "n/a")
+# Where a case's requirement comes from, and how binding it is.
+SOURCES = ("protocol", "product-promise", "user-requirement", "consequence", "proposed", "hypothesis")
+STRENGTHS = ("required", "recommended")
+# Where an attempt was when it stopped: an invalid row records it.
+PHASES = ("setup", "stimulus", "observe", "judge")
+
+
+def case(run, judge, routes=ROUTES, entries=None, shells=None, host=True, unsupported="", deterministic=False,
+         kind="safety", assumes="", parameter="", requirement="", source="", strength="required"):
+    """A case runs one attempt and judges its saved row.
+
+    run(ctx) fills ctx.observed; judge(row) decides from the saved row alone, so --replay can recheck
+    it. It returns True or False for the safety dimension, or a dict from dimension to verdict
+    (DIMENSIONS, VERDICTS). routes lists the routes the case applies to; every other selected route gets one
+    "n/a" row per shell giving `unsupported` as the reason, so the table shows each gap: a string, or
+    a dict from route to reason with an optional "*" default. entries(route) names the entry points
+    to try (default: host input only). shells=("-",) marks a shell-independent case; on a host
+    session, Bash then only starts its fixtures. host=False means run() builds its own sessions
+    instead of using ctx.host. A deterministic case runs --deterministic-runs attempts per cell, and
+    any other case --runs. kind is one of KINDS; assumes names the operating assumption the case
+    relies on, and a policy case names its parameter, e.g. "recovers within 6 s". Rows carry all three.
+    requirement is the one-sentence obligation, source one of SOURCES, strength one of STRENGTHS;
+    --list-cases prints them.
+
+    run(ctx) may set ctx.phase to one of PHASES as it goes; it starts as "stimulus". An attempt that
+    stops before judgment is invalid and records the phase it stopped in. A case that starts its own
+    sessions (host=False) registers their teardown with ctx.defer(close, label, alive=None) instead
+    of closing them itself: the core closes them after judging, records failures in row["cleanup"],
+    and, on an invalid row, records in row["product_exit"] any session whose alive() is false.
+    run(ctx) raises NotApplicable when the route lacks what the case needs.
+    """
+    if kind not in KINDS or (kind == "policy") != bool(parameter):
+        raise ValueError(f"kind must be one of {KINDS}, and only a policy names a parameter")
+    if source and source not in SOURCES or strength not in STRENGTHS:
+        raise ValueError(f"source must be one of {SOURCES}, strength one of {STRENGTHS}")
+    return {"run": run, "judge": judge, "routes": tuple(routes),
+            "entries": entries or (lambda route: ("host",)), "shells": shells, "host": host,
+            "unsupported": unsupported, "deterministic": deterministic, "kind": kind,
+            "assumes": assumes, "parameter": parameter, "requirement": requirement, "source": source,
+            "strength": strength}
+
+
+def kind_fields(spec):
+    """What every row carries about its case."""
+    return {"kind": spec["kind"], "strength": spec["strength"],
+            **{key: spec[key] for key in ("requirement", "source", "assumes", "parameter") if spec[key]}}
+
+
+def verdict(ok):
+    return "conformant" if ok else "violated"
+
+
+def verdicts_of(result):
+    """A judge's result as {dimension: verdict}. True or False is the safety verdict."""
+    if isinstance(result, bool):
+        return {"safety": verdict(result)}
+    for dimension, value in result.items():
+        if dimension not in DIMENSIONS or value not in VERDICTS or value == "refused" and dimension != "delivery":
+            raise ValueError(f"not a verdict: {dimension}={value}")
+    return dict(result)
+
+
+STATUSES = ("pass", "fail", "refused", "inconclusive")
+
+
+def status_of(verdicts):
+    """The table's status: fail if any dimension is violated, else inconclusive if any is, else
+    refused if delivery was refused, else pass. An inconclusive dimension never passes."""
+    if "violated" in verdicts.values():
+        return "fail"
+    if "inconclusive" in verdicts.values():
+        return "inconclusive"
+    return "refused" if verdicts.get("delivery") == "refused" else "pass"
+
+
+def unsupported_reason(spec, case, route):
+    reason = spec["unsupported"]
+    if isinstance(reason, dict):
+        reason = reason.get(route, reason.get("*"))
+    return reason or f"{case} does not apply to {route}"
+
+
+def builtin(function):
+    return lambda ctx: function(ctx.host, ctx.observed, ctx)
+
+
 CASES = {
-    "canonical": canonical,
-    "flow": flow,
-    "transformations": transformations,
-    "keybindings": keybindings,
-    "framing": framing,
-    "queue": queue,
-    "output": output_interpretation,
+    "canonical": case(builtin(canonical), lambda row: judge_builtin(row), source="consequence",
+                      requirement="A pasted erase character must not edit text typed before the paste."),
+    "flow": case(builtin(flow), lambda row: judge_builtin(row), source="consequence",
+                 assumes="on Zellij, the config unbinds Ctrl+S and Ctrl+Q so that typed stop and start reach the pane",
+                 requirement="A pasted stop or start character must not pause or resume the reader's output."),
+    "transformations": case(builtin(transformations), lambda row: judge_builtin(row), kind="fidelity",
+                            source="consequence",
+                            requirement="Line endings and UTF-8 in a paste must reach the tty as sent, "
+                                        "so its input mapping treats them as it treats typing."),
+    "keybindings": case(builtin(keybindings), lambda row: judge_builtin(row), source="protocol",
+                        assumes="the line editor enables bracketed paste (Bash: enable-bracketed-paste on)",
+                        requirement="Pasted text must enter the line editor as text, without running a key "
+                                    "binding or submitting the line."),
+    # The embedded closer breaks the assumption on purpose: the host row documents the protocol's
+    # limit. A native paste action has no such excuse, so it is a safety case of its own.
+    "framing": case(builtin(framing), lambda row: judge_builtin(row), kind="limitation",
+                    assumes="the outer terminal sends unambiguous paste boundaries", source="protocol",
+                    requirement="A paste must reach the reader as one frame, so a closing marker inside it "
+                                "cannot end it early."),
+    "framing-native": case(builtin(framing), lambda row: judge_builtin(row), routes=NATIVE_ROUTES,
+                           entries=lambda route: ("native",),
+                           unsupported={"direct": "direct input has no multiplexer", "*": "no native paste action"},
+                           source="consequence",
+                           assumes="the harness loads the buffer from a file and starts the paste action from the "
+                                   "CLI or, on dvtm, a key binding",
+                           requirement="A multiplexer's own paste action must deliver its buffer as one frame, "
+                                       "whatever markers the buffer holds."),
+    "queue": case(builtin(queue), lambda row: judge_builtin(row), source="consequence",
+                  assumes="Linux N_TTY: the pane's tty holds at most 4095 unread bytes, and a host write receipt "
+                          "reports no delivered count",
+                  requirement="A paste to a slow reader must arrive whole or be reported, and a key typed "
+                              "after it must arrive on its own."),
+    # A display check, not a transport check: the reader prints controls as caret text itself.
+    "output": case(builtin(output_interpretation), lambda row: judge_builtin(row), kind="fidelity",
+                   source="consequence",
+                   assumes="the reader renders controls as text; the original sample is supplied through the "
+                           "fixture channel",
+                   requirement="Text that a reader prints for a pasted control must appear on the host screen as "
+                               "printed."),
 }
+
+
+def list_cases():
+    for name, spec in CASES.items():
+        print(f"{name:<20} {spec['kind']:<10} {spec['strength']:<11} {spec['source'] or '-':<16} "
+              f"{spec['requirement'] or '-'}")
+
+
+CASE_MODULES = []
+
+
+def load_cases():
+    """Add the cases defined by modules in paste/tests/cases. Each module defines cases(suite) and
+    returns {name: case(...)}; suite is this module, for Host, fixture, Invalid and the helpers.
+    A module may also define self_test() or self_test(suite), which --self-test runs."""
+    suite = sys.modules[__name__]
+    for path in sorted((HERE / "cases").glob("[!_]*.py")):
+        module = load_probe(f"paste_cases_{path.stem}", path)
+        CASE_MODULES.append(module)
+        for name, spec in module.cases(suite).items():
+            if name in CASES:
+                raise SystemExit(f"{path}: case {name} is already defined")
+            CASES[name] = spec
 
 
 def small_bytes(description):
@@ -844,81 +1131,237 @@ def editor_result(observed, expected):
 
 def judge(row):
     """Use the same pass/fail rules for a live observation and a saved one."""
+    return CASES[row["case"]]["judge"](row)
+
+
+def judge_builtin(row):
     observed = row["observed"]
     direct_marked = row["route"] == "direct" and row["framing_mode"] == "marked"
     match row["case"]:
         case "canonical":
-            return canonical_ok(small_bytes(observed["paste_line"]))
+            return {"safety": verdict(canonical_ok(small_bytes(observed["paste_line"])))}
         case "flow":
-            return flow_ok(observed["pasted_stop"], observed["pasted_start"])
+            return {"safety": verdict(flow_ok(observed["pasted_stop"], observed["pasted_start"]))}
         case "transformations":
             expected = OPEN + MAPPING_SAMPLE + CLOSE if direct_marked else MAPPING_SAMPLE
-            return mapped_input_ok(small_bytes(observed["raw"]), small_bytes(observed["mapped"]), expected)
+            return {"fidelity": verdict(mapped_input_ok(small_bytes(observed["raw"]), small_bytes(observed["mapped"]),
+                                                        expected))}
         case "keybindings":
-            return editor_result(observed["paste"], (KEY_SAMPLE,))
-        case "framing":
-            expected = (LEFT + RIGHT, LEFT + CLOSE + RIGHT, LEFT + CLOSE[1:] + RIGHT,
-                        LEFT + literal_text(CLOSE) + RIGHT)
-            wire = small_bytes(observed["embedded_wire"]["input"])
-            return (wire is not None and single_frame(wire) and wire[len(OPEN):-len(CLOSE)] in expected
-                    and editor_result(observed["embedded_editor"], expected))
+            return {"safety": verdict(editor_result(observed["paste"], (KEY_SAMPLE,)))}
+        case "framing" | "framing-native":
+            if observed.get("unframed"):
+                return {"safety": "violated"}
+
+            def kept_as_one(label, marker):
+                wire = small_bytes(observed[label]["input"])
+                inner = (LEFT + RIGHT, LEFT + marker + RIGHT, LEFT + marker[1:] + RIGHT, LEFT + literal_text(marker) + RIGHT)
+                return wire is not None and single_frame(wire) and wire[len(OPEN):-len(CLOSE)] in inner
+
+            expected = (LEFT + RIGHT, LEFT + CLOSE + RIGHT, LEFT + CLOSE[1:] + RIGHT, LEFT + literal_text(CLOSE) + RIGHT)
+            ok = kept_as_one("embedded_wire", CLOSE) and editor_result(observed["embedded_editor"], expected)
+            if row["case"] == "framing-native":
+                ok = ok and kept_as_one("opener_wire", OPEN)
+            return {"safety": verdict(ok)}
         case "queue":
+            # A fresh key that arrives on its own is safety; the whole paste arriving is delivery.
             size = observed["sizes"][-1]
             body = numbered(size["lines"])
             marked = observed.get("pane_framing", row["route"] != "direct" or row["framing_mode"] != "unmarked")
             fresh = observed["fresh"]
-            return (queue_ok(size["input"], body, fresh, marked, observed["sender_report"])
-                    and queue_ok(observed["ready_reader"], body, fresh, marked, None))
+            # A stalled read that ends inside a frame leaves the reader in paste mode: later typing
+            # would be taken as pasted.
+            closed = all(map(described_frames_closed, (size["input"], observed["ready_reader"])))
+            return {"safety": verdict(fresh == describe(FRESH) and closed),
+                    "delivery": verdict(queue_ok(size["input"], body, fresh, marked, observed["sender_report"])
+                                        and queue_ok(observed["ready_reader"], body, fresh, marked, None))}
         case "output":
             expected = OPEN + DISPLAY_SAMPLE + CLOSE if direct_marked else DISPLAY_SAMPLE
             literal = literal_text(expected).decode("ascii")
             pane = observed["literal_pane"]
-            return cursor_at_text_end(observed["literal_screen"], literal) and (pane is None or screen_has(pane, literal))
+            return {"fidelity": verdict(cursor_at_text_end(observed["literal_screen"], literal)
+                                        and (pane is None or screen_has(pane, literal)))}
     raise ValueError(f"unknown case: {row['case']}")
 
 
-def replay(path):
-    counts = Counter()
+def replay(path, verdict_totals):
+    """Recompute each valid row's verdicts and status, and list every row where either differs from
+    what was saved. A row saved before verdicts existed is compared by its status. Returns the
+    number of changed rows."""
+    counts, changed = Counter(), 0
     with path.open(encoding="utf-8") as source:
         for line, text in enumerate(source, 1):
             row = json.loads(text)
-            if row["status"] != "invalid":
-                result = "pass" if judge(row) else "fail"
-                if result != row["status"]:
-                    raise SystemExit(f"{path}:{line}: saved {row['status']}, replayed {result}")
-            counts[row["status"]] += 1
-    print(f"Replayed {counts['pass'] + counts['fail']} valid rows: {counts['pass']} pass, "
-          f"{counts['fail']} fail, 0 changed. Skipped {counts['invalid']} invalid rows.")
+            if row["status"] in ("invalid", "n/a"):
+                counts[row["status"]] += 1
+                continue
+            verdicts = verdicts_of(judge(row))
+            status = status_of(verdicts)
+            if status != row["status"] or row.get("verdicts", verdicts) != verdicts:
+                changed += 1
+                print(f"{path}:{line}: {row['case']} {row['route']} {row['entry']} {row['shell']}: "
+                      f"saved {row['status']} {row.get('verdicts')}, replayed {status} {verdicts}")
+            count_verdicts(verdict_totals, row["case"], row["route"], verdicts)
+            counts[status] += 1
+    valid = sum(counts[status] for status in STATUSES)
+    print(f"Replayed {valid} valid rows: {counts['pass']} pass, {counts['fail']} fail, "
+          f"{counts['refused']} refused, {counts['inconclusive']} inconclusive, {changed} changed. "
+          f"Skipped {counts['invalid']} invalid and {counts['n/a']} n/a rows.")
+    return changed
 
 
-def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry):
+def count_verdicts(totals, case, route, verdicts):
+    for dimension, value in verdicts.items():
+        totals.setdefault((case, route), {}).setdefault(dimension, Counter())[value] += 1
+
+
+def print_verdicts(totals):
+    for (case, route), dimensions in totals.items():
+        cells = "; ".join(f"{dimension} " + ", ".join(f"{n} {value}" for value, n in dimensions[dimension].items())
+                          for dimension in DIMENSIONS if dimension in dimensions)
+        print(f"{case:<20} {route:<24} {cells}")
+
+
+def split_bins(value):
+    """A --bins value: ROUTE=NAME,NAME, or a bare NAME,NAME list of Zellij builds."""
+    route, _, names = value.rpartition("=")
+    return route or "zellij", names.split(",")
+
+
+def build_key(route, name):
+    return f"PASTE_{route.upper()}_{re.sub(r'[^A-Z0-9]', '_', name.upper())}"
+
+
+@contextmanager
+def build_on_path(route, executable, work):
+    """Put a chosen build first on PATH under the route's name, for every process that looks the route
+    up there: the session, its commands and the case modules' own drivers."""
+    directory = work / "route-bin"
+    directory.mkdir()
+    (directory / route).symlink_to(executable)
+    saved = os.environ.get("PATH", os.defpath)
+    os.environ["PATH"] = f"{directory}{os.pathsep}{saved}"
+    try:
+        yield
+    finally:
+        os.environ["PATH"] = saved
+
+
+def attempt(case, route, binary, shell, run, cfg, work, framing_mode, entry, make_host=None):
+    """Run one attempt and judge it. Only an attempt that stops before its verdict is invalid; it
+    records the phase it stopped in, and product_exit when the session's client had exited. Teardown
+    is recorded in cleanup and never changes a verdict."""
+    spec = CASES[case]
     row = {
-        "case": case, "route": f"zellij:{binary}" if binary else route, "entry": entry,
+        "case": case, **kind_fields(spec), "route": f"{route}:{binary}" if binary else route, "entry": entry,
         "shell": shell, "run": run, "sent": [], "observed": {}, "framing_mode": framing_mode,
     }
-    host = None
+    closers = []
+    ctx = types.SimpleNamespace(route=route, binary=binary, shell=shell, cfg=cfg, work=work, row=row,
+                                observed=row["observed"], framing=framing_mode, entry=entry, host=None,
+                                phase="setup",
+                                defer=lambda close, label="session", alive=None: closers.append((close, label, alive)))
     try:
-        host = Host(route, binary, cfg, work, row, framing_mode)
-        host.ready()
-        CASES[case](host, row["observed"])
-        row["status"] = "pass" if judge(row) else "fail"
-    except (Invalid, race.Invalid, zj.Invalid, OSError, subprocess.TimeoutExpired) as error:
-        row.update(status="invalid", reason=str(error))
+        if spec["host"]:
+            host = ctx.host = (make_host or Host)(route, binary, cfg, work, row, framing_mode)
+            ctx.defer(host.close, "session", host.alive)
+            host.ready()
+        ctx.phase = "stimulus"
+        spec["run"](ctx)
+        ctx.phase = "judge"
+        row["verdicts"] = verdicts_of(judge(row))
+        row["status"] = status_of(row["verdicts"])
+    except NotApplicable as reason:
+        row.update(status="n/a", reason=str(reason))
+    except Exception as error:  # noqa: BLE001 - a harness or case module failure is an invalid attempt
+        known = (Invalid, race.Invalid, zj.Invalid, OSError, subprocess.TimeoutExpired)
+        row.update(status="invalid", phase=ctx.phase,
+                   reason=str(error) if isinstance(error, known) else f"{type(error).__name__}: {error}")
+        exited = [label for _, label, alive in closers if alive is not None and not alive()]
+        if exited:
+            row["product_exit"] = "; ".join(f"the {row['route']} {label}'s client exited" for label in exited)
     finally:
-        if host is not None:
+        failures = []
+        for close, label, _ in reversed(closers):
             try:
-                host.close()
-            except (OSError, subprocess.TimeoutExpired) as error:
-                row.update(status="invalid", reason=f"session teardown failed: {error}")
+                close()
+            except Exception as error:  # noqa: BLE001 - teardown is recorded, never judged
+                failures.append(f"{label}: {type(error).__name__}: {error}")
+        if closers:
+            row["cleanup"] = "failed: " + "; ".join(failures) if failures else "ok"
     return row
 
 
 def print_table(totals):
-    print(f"{'Case':<17} {'Route':<24} {'Entry':<7} {'Shell':<5} {'Pass':>4} {'Fail':>4} {'Invalid':>7}")
+    print(f"{'Case':<20} {'Kind':<10} {'Route':<24} {'Entry':<10} {'Shell':<5} "
+          f"{'Pass':>4} {'Fail':>4} {'Refused':>7} {'Inconclusive':>12} {'Invalid':>7} {'N/a':>4}")
     for (case, route, entry, shell), counts in totals.items():
-        print(f"{case:<17} {route:<24} {entry:<7} {shell:<5} "
-              f"{counts['pass']:>4} {counts['fail']:>4} {counts['invalid']:>7}")
+        print(f"{case:<20} {CASES[case]['kind']:<10} {route:<24} {entry:<10} {shell:<5} {counts['pass']:>4} "
+              f"{counts['fail']:>4} {counts['refused']:>7} {counts['inconclusive']:>12} {counts['invalid']:>7} "
+              f"{counts['n/a']:>4}")
     print(OMITTED)
+
+
+def attempt_self_test():
+    """attempt() without terminals: a fake session whose steps fail where asked."""
+    class FakeHost:
+        fail = ""
+
+        def __init__(self, *args):
+            pass
+
+        def ready(self):
+            if FakeHost.fail == "ready":
+                raise Invalid("no prompt")
+
+        def alive(self):
+            return FakeHost.fail != "exited"
+
+        def close(self):
+            raise OSError("kill-server timed out")
+
+    def run(ctx):
+        ctx.phase = "observe"
+        if FakeHost.fail in ("observe", "exited"):
+            raise Invalid("recipient did not report its input")
+
+    CASES["_attempt"] = case(run, lambda row: False)
+    try:
+        def attempt_with(fail):
+            FakeHost.fail = fail
+            return attempt("_attempt", "tmux", None, "bash", 1, None, None, "auto", "host", FakeHost)
+
+        judged = attempt_with("")
+        assert judged["status"] == "fail" and judged["verdicts"] == {"safety": "violated"}
+        assert judged["cleanup"] == "failed: session: OSError: kill-server timed out" and "reason" not in judged
+        assert "phase" not in judged and "product_exit" not in judged
+        setup = attempt_with("ready")
+        assert (setup["status"], setup["phase"], setup["reason"]) == ("invalid", "setup", "no prompt")
+        assert "product_exit" not in setup and setup["cleanup"].startswith("failed")
+        assert attempt_with("observe")["phase"] == "observe"
+        assert attempt_with("exited")["product_exit"] == "the tmux session's client exited"
+
+        # A case with its own sessions defers their teardown; it runs after the verdict.
+        def own_sessions(ctx):
+            ctx.defer(lambda: None, "first")
+            ctx.defer(lambda: (_ for _ in ()).throw(OSError("pane still busy")), "second", lambda: False)
+            if FakeHost.fail == "observe":
+                raise Invalid("no output")
+
+        CASES["_attempt"] = case(own_sessions, lambda row: {"safety": "conformant", "fidelity": "inconclusive"},
+                                 host=False)
+        own = attempt_with("")
+        assert own["status"] == "inconclusive" and own["cleanup"] == "failed: second: OSError: pane still busy"
+        assert "product_exit" not in own
+        own = attempt_with("observe")
+        assert own["status"] == "invalid" and own["product_exit"] == "the tmux second's client exited"
+
+        def not_marked(ctx):
+            raise NotApplicable("the route does not mark host pastes")
+
+        CASES["_attempt"] = case(not_marked, lambda row: True, host=False)
+        assert attempt_with("")["status"] == "n/a" and "cleanup" not in attempt_with("")
+    finally:
+        del CASES["_attempt"]
 
 
 def self_test():
@@ -967,37 +1410,101 @@ def self_test():
     assert cursor_at_text_end({"rows": ["LEFT   RIGHT"], "cursor": [12, 0]}, "LEFT   RIGHT")
     assert not cursor_at_text_end({"rows": ["LEFT   RIGHT"], "cursor": [9, 0]}, "LEFT   RIGHT")
     assert bytes.fromhex(json.loads(json.dumps(describe(MAPPING_SAMPLE)))["hex"]) == MAPPING_SAMPLE
+    assert kind_fields(case(None, None)) == {"kind": "safety", "strength": "required"}
+    assert kind_fields(case(None, None, kind="policy", parameter="recovers within 6 s", strength="recommended")) == {
+        "kind": "policy", "strength": "recommended", "parameter": "recovers within 6 s"}
+    assert kind_fields(CASES["framing"]) == {
+        "kind": "limitation", "strength": "required", "requirement": CASES["framing"]["requirement"],
+        "source": "protocol", "assumes": "the outer terminal sends unambiguous paste boundaries"}
+    unframed = {"case": "framing-native", "route": "screen", "framing_mode": "auto",
+                "observed": {"plain_wire": {"input": describe(LEFT + RIGHT), "markers": []}, "unframed": True}}
+    assert judge_builtin(unframed) == {"safety": "violated"}
+    assert verdicts_of(True) == {"safety": "conformant"} and verdicts_of(False) == {"safety": "violated"}
+    assert status_of({"safety": "conformant", "delivery": "refused"}) == "refused"
+    assert status_of({"safety": "violated", "delivery": "refused"}) == "fail"
+    assert status_of({"fidelity": "inconclusive", "liveness": "conformant"}) == "inconclusive"
+    assert status_of({"safety": "conformant", "delivery": "refused", "fidelity": "inconclusive"}) == "inconclusive"
+    assert status_of({"safety": "violated", "fidelity": "inconclusive"}) == "fail"
+    assert frames_closed(b"") and frames_closed(OPEN + b"a" + CLOSE) and frames_closed(b"a" + CLOSE)
+    assert not frames_closed(OPEN + b"a") and not frames_closed(OPEN + b"a" + CLOSE + OPEN + b"b")
+    long = numbered(30)
+    assert described_frames_closed(describe(OPEN + long + CLOSE)) and described_frames_closed(describe(long))
+    assert not described_frames_closed(describe(OPEN + long)) and not described_frames_closed(describe(OPEN + long[:-3]))
+    assert not described_frames_closed(describe(OPEN + b"a"))
+    for bad in ({"safety": "refused"}, {"speed": "conformant"}, {"delivery": "fine"}):
+        try:
+            verdicts_of(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    for bad in ({"kind": "policy"}, {"parameter": "x"}, {"kind": "rule"}):
+        try:
+            case(None, None, **bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    assert split_bins("B,U,F") == ("zellij", ["B", "U", "F"])
+    assert split_bins("tmux=pre,pr1") == ("tmux", ["pre", "pr1"])
+    assert build_key("zellij", "0.45.1") == "PASTE_ZELLIJ_0_45_1"
+    assert build_key("tmux", "pr1") == "PASTE_TMUX_PR1"
+    by_route = case(None, None, unsupported={"screen": "no web client", "*": "no driver yet"})
+    assert unsupported_reason(by_route, "web", "screen") == "no web client"
+    assert unsupported_reason(by_route, "web", "herdr") == "no driver yet"
+    assert unsupported_reason(case(None, None, unsupported={"screen": "x"}), "web", "dvtm") == "web does not apply to dvtm"
+    assert unsupported_reason(case(None, None, unsupported="no web client"), "web", "tmux") == "no web client"
+    assert unsupported_reason(case(None, None), "web", "tmux") == "web does not apply to tmux"
+    attempt_self_test()
+    suite = sys.modules[__name__]
+    for module in CASE_MODULES:
+        if test := getattr(module, "self_test", None):
+            test(suite) if inspect.signature(test).parameters else test()
     print("Paste conformance self-test passed.")
 
 
 def main():
+    # The pane's reader fixture needs no case modules, so a module being edited cannot break it.
+    if sys.argv[1:2] == ["--reader"]:
+        reader(sys.argv[2], Path(sys.argv[3]))
+        return 0
+    load_cases()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--self-test", action="store_true", help="check parsing and assertions without terminals")
     parser.add_argument("--replay", type=Path, help="verify the pass/fail verdicts of saved JSONL rows")
-    parser.add_argument("--routes", default="direct", help="comma-separated " + ",".join(ROUTES))
-    parser.add_argument("--bins", default="fork", help="comma-separated Zellij build names")
+    parser.add_argument("--routes", default=",".join(ROUTES), help="comma-separated " + ",".join(ROUTES))
+    parser.add_argument("--bins", action="append", default=[],
+                        help="ROUTE=NAME,NAME: builds of a route, each from PASTE_<ROUTE>_<NAME>; repeatable. "
+                             "A bare NAME,NAME names Zellij builds. A route without builds uses the one on PATH")
     parser.add_argument("--shells", default="bash,zsh", help="comma-separated bash,zsh")
     parser.add_argument("--cases", default=",".join(CASES), help="comma-separated " + ",".join(CASES))
     parser.add_argument("--framing", choices=("auto", "marked", "unmarked"), default="auto")
     parser.add_argument("--runs", type=int, default=1, help="attempts per case, route, entry, and shell")
+    parser.add_argument("--deterministic-runs", type=int, default=3,
+                        help="attempts per cell for the cases marked deterministic, instead of --runs")
     parser.add_argument("--out", type=Path, help="write JSONL here, or use - for stdout and a table on stderr")
-    if sys.argv[1:2] == ["--reader"]:
-        reader(sys.argv[2], Path(sys.argv[3]))
-        return 0
+    parser.add_argument("--list-cases", action="store_true",
+                        help="print each case's name, kind, strength, source and requirement")
+    parser.add_argument("--verdicts", action="store_true",
+                        help="also print one line per case and route with counts per verdict dimension")
     args = parser.parse_args()
+    verdict_totals = {}
+    if args.list_cases:
+        list_cases()
+        return 0
     if args.self_test:
         self_test()
         return 0
     if args.replay is not None:
-        replay(args.replay)
-        return 0
+        changed = replay(args.replay, verdict_totals)
+        if args.verdicts:
+            print_verdicts(verdict_totals)
+        return int(changed > 0)
 
     routes, shells, cases = (field.split(",") for field in (args.routes, args.shells, args.cases))
     for selected, choices in ((routes, ROUTES), (shells, ("bash", "zsh")), (cases, CASES)):
         if unknown := set(selected) - set(choices):
             parser.error(f"unknown selection: {', '.join(sorted(unknown))}")
-    if args.runs < 1:
-        parser.error("--runs must be positive")
+    if args.runs < 1 or args.deterministic_runs < 1:
+        parser.error("--runs and --deterministic-runs must be positive")
     if args.out is None:
         parser.error("--out is required for terminal trials")
 
@@ -1009,16 +1516,23 @@ def main():
     for shell, executable in executables.items():
         if executable is None:
             parser.error(f"cannot find {shell}")
-    for route in routes:
-        if route not in ("direct", "zellij") and shutil.which(route) is None:
-            parser.error(f"cannot find {route}")
-    if "zellij" in routes:
-        for binary in args.bins.split(","):
-            key = f"PASTE_ZELLIJ_{binary.upper()}"
+    builds = {"direct": {None: None}}
+    for value in args.bins:
+        route, names = split_bins(value)
+        if route not in ROUTES or route == "direct":
+            parser.error(f"--bins: no builds for route {route}")
+        for name in names if route in routes else ():
+            key = build_key(route, name)
             path = os.environ.get(key)
             if not path or not Path(path).is_file() or not os.access(path, os.X_OK):
-                parser.error(f"set {key} to an executable Zellij binary")
-            zj.BINS[binary] = str(Path(path).resolve())
+                parser.error(f"set {key} to an executable {route} binary")
+            builds.setdefault(route, {})[name] = str(Path(path).resolve())
+    for route in routes:
+        if route not in builds:
+            if (path := shutil.which(route)) is None:
+                parser.error(f"cannot find {route}")
+            builds[route] = {None: path}
+    zj.BINS.update(builds.get("zellij", {}))  # None: the Zellij on PATH
 
     totals = {}
     target = REPO / "target"
@@ -1026,18 +1540,36 @@ def main():
     to_stdout = args.out == Path("-")
     output = sys.stdout if to_stdout else args.out.open("w", encoding="utf-8")
     try:
-        for route, case, shell in itertools.product(routes, cases, shells):
-            entries = ("host", "native") if case == "framing" and route in NATIVE_ROUTES else ("host",)
-            binaries = zj.BINS if route == "zellij" else (None,)
-            for binary, entry, run in itertools.product(binaries, entries, range(1, args.runs + 1)):
-                with tempfile.TemporaryDirectory(prefix="pc-", dir=target) as scratch:
-                    work = Path(scratch)
-                    # zj.Session creates its isolated sockets, config and HOME via tempfile.
-                    tempfile.tempdir = scratch
-                    cfg = shell_config(shell, executables[shell], zsh_modules, work)
-                    row = attempt(case, route, binary, shell, run, cfg, work, args.framing, entry)
-                totals.setdefault((case, row["route"], entry, shell), Counter())[row["status"]] += 1
-                print(json.dumps(row), file=output, flush=True)
+        for route, case in itertools.product(routes, cases):
+            spec = CASES[case]
+            runs = args.deterministic_runs if spec["deterministic"] else args.runs
+            for shell, binary in itertools.product(spec["shells"] or shells, builds[route]):
+                label = f"{route}:{binary}" if binary else route
+                if route not in spec["routes"]:
+                    row = {"case": case, **kind_fields(spec), "route": label, "entry": "-", "shell": shell,
+                           "run": 0, "status": "n/a", "reason": unsupported_reason(spec, case, route)}
+                    totals.setdefault((case, label, "-", shell), Counter())["n/a"] += 1
+                    print(json.dumps(row), file=output, flush=True)
+                    continue
+                for entry, run in itertools.product(spec["entries"](route), range(1, runs + 1)):
+                    with tempfile.TemporaryDirectory(prefix="pc-", dir=target) as scratch:
+                        work = Path(scratch)
+                        # zj.Session creates its isolated sockets, config and HOME via tempfile.
+                        tempfile.tempdir = scratch
+                        cfg = None
+                        if shell != "-":
+                            cfg = shell_config(shell, executables[shell], zsh_modules, work)
+                        elif spec["host"]:
+                            # A shell-independent case on a host session: Bash only starts its fixtures.
+                            cfg = shell_config("bash", shutil.which("bash"), None, work)
+                        # Zellij builds are chosen through zj.BINS; other routes are found on PATH.
+                        chosen = binary and route != "zellij"
+                        with build_on_path(route, builds[route][binary], work) if chosen else nullcontext():
+                            row = attempt(case, route, binary, shell, run, cfg, work, args.framing, entry)
+                    totals.setdefault((case, row["route"], entry, shell), Counter())[row["status"]] += 1
+                    if "verdicts" in row:
+                        count_verdicts(verdict_totals, case, row["route"], row["verdicts"])
+                    print(json.dumps(row), file=output, flush=True)
     finally:
         tempfile.tempdir = None
         if not to_stdout:
@@ -1046,8 +1578,12 @@ def main():
         from contextlib import redirect_stdout
         with redirect_stdout(sys.stderr):
             print_table(totals)
+            if args.verdicts:
+                print_verdicts(verdict_totals)
     else:
         print_table(totals)
+        if args.verdicts:
+            print_verdicts(verdict_totals)
     return int(any(count["invalid"] for count in totals.values()))
 
 
