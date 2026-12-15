@@ -155,6 +155,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 
 ### GNU Screen 5.0.3
 
+- Like direct input, it passes pasted erase, stop and signal characters to the pane's tty. A pasted `^C` interrupted the reader in every attempt, with a host paste or Screen's own `paste`, and the pasted line after it ran.
 - Screen reads its command character `^A` inside a bracketed paste. The rest of the paste then becomes a Screen command, and the paste frame breaks. This is also why `mux-bindings` fails.
 - Screen's own `paste` command sends no paste markers at all.
 - It lost 3–11 bytes of every large paste to a slow reader.
@@ -165,11 +166,13 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 ### dvtm 0.15
 
 - dvtm does not ask the outer terminal for bracketed paste, and it never frames a paste in the pane. A pasted Enter or key binding acts as typed.
+- Like direct input, it passes pasted erase, stop and signal characters to the pane's tty. A pasted `^C` interrupted the reader in every attempt, and the pasted line after it ran.
 - Its copy-register paste is unframed as well.
 
 ### herdr 0.9.5
 
 - herdr frames host pastes.
+- Like direct input, it passes pasted erase, stop and signal characters to the pane's tty. A pasted `^C` interrupted the reader in every attempt, and the pasted line after it ran.
 - Invalid UTF-8 in a paste loses the keys typed after it.
 - A host paste split after `ESC [` reaches the pane without its end marker, and a kitty-encoded Ctrl+C inside it arrives as a real `^C`.
 - A 1 MiB host paste never reached the pane within 60 seconds, so `complexity` has no baseline to compare with.
