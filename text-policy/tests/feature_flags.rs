@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::panic, clippy::unwrap_used)]
 
+mod support {
+    pub mod inspector;
+}
+
 use bounded_unicode::Edition;
 #[cfg(feature = "edition-u18")]
 use text_policy::{
@@ -533,5 +537,67 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
             &text_policy::DecidingTarget::Rule(expected_rule),
             "{bad:?}"
         );
+    }
+}
+
+#[test]
+fn text_inspect_anatomy_respects_feature_availability_honestly() {
+    use support::inspector::{Json, pipe};
+
+    let input = "e\u{0301}가".as_bytes();
+    let out = pipe(&["anatomy", "--json"], input);
+    assert_eq!(out.status.code(), Some(0));
+    let report = Json::parse(&out.stdout);
+    assert_eq!(report.field("decode_status").text(), "complete");
+
+    let avail = report.field("availability");
+    assert_eq!(
+        avail.field("edition"),
+        &Json::Bool(cfg!(feature = "edition-u18"))
+    );
+    assert_eq!(
+        avail.field("anatomy"),
+        &Json::Bool(cfg!(all(feature = "edition-u18", feature = "anatomy")))
+    );
+    assert_eq!(
+        avail.field("scalar_names"),
+        &Json::Bool(cfg!(all(feature = "edition-u18", feature = "scalar-names")))
+    );
+
+    let scalars = report.field("scalars").list();
+    assert_eq!(scalars.len(), 3);
+    let e = scalars.first().unwrap();
+    assert_eq!(e.field("byte_span").span(), 0..1);
+    let ga = scalars.get(2).unwrap();
+
+    if cfg!(feature = "edition-u18") {
+        assert_eq!(report.field("counts").field("graphemes").num(), 2);
+        assert_eq!(e.field("ccc").num(), 0);
+        assert_eq!(e.field("grapheme_index").num(), 0);
+        if cfg!(feature = "anatomy") {
+            assert_eq!(e.field("general_category").text(), "Ll");
+            assert_eq!(e.field("raw_script").text(), "Latn");
+        } else {
+            assert_eq!(e.field("general_category").text(), "unavailable");
+            assert_eq!(e.field("raw_script").text(), "unavailable");
+            assert_eq!(e.field("script_extensions"), &Json::Null);
+        }
+        if cfg!(feature = "scalar-names") {
+            assert_eq!(e.field("name").text(), "LATIN SMALL LETTER E");
+        } else {
+            assert_eq!(e.field("name").text(), "unavailable");
+        }
+        // Hangul syllable name is algorithmic when edition-u18 is enabled.
+        assert_eq!(ga.field("name").text(), "HANGUL SYLLABLE GA");
+    } else {
+        assert_eq!(report.field("edition"), &Json::Null);
+        assert_eq!(report.field("counts").field("graphemes"), &Json::Null);
+        assert_eq!(e.field("general_category").text(), "unavailable");
+        assert_eq!(e.field("raw_script").text(), "unavailable");
+        assert_eq!(e.field("script_extensions"), &Json::Null);
+        assert_eq!(e.field("ccc"), &Json::Null);
+        assert_eq!(e.field("name").text(), "unavailable");
+        assert_eq!(e.field("grapheme_index"), &Json::Null);
+        assert_eq!(ga.field("name").text(), "unavailable");
     }
 }

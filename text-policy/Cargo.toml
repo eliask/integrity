@@ -16,6 +16,7 @@ workspace = true
 [features]
 default = [
     "edition-u18",
+    "anatomy",
     "scalar-names",
     "emoji-data",
     "pack-latin",
@@ -24,6 +25,7 @@ default = [
     "pack-cjk",
 ]
 edition-u18 = ["bounded-unicode/edition-u18"]
+anatomy = ["bounded-unicode/anatomy"]
 scalar-names = ["bounded-unicode/scalar-names"]
 emoji-data = ["bounded-unicode/emoji"]
 pack-latin = []

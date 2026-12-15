@@ -1308,3 +1308,555 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     }
     let _ = std::fs::remove_file(policy_path);
 }
+
+#[test]
+fn anatomy_reports_ascii_multilingual_zwj_and_graphemes_with_raw_scripts() {
+    // ASCII + combining mark ("e\u{0301}")
+    let input = "e\u{0301}".as_bytes();
+    let human = pipe(&["anatomy", "--detail"], input);
+    assert_eq!(human.status.code(), Some(0));
+    let stdout = std::str::from_utf8(&human.stdout).unwrap();
+    assert!(stdout.contains("anatomy: complete"), "{stdout}");
+    assert!(stdout.contains("U+0065"), "{stdout}");
+    assert!(stdout.contains("U+0301"), "{stdout}");
+    assert!(stdout.contains("G0:start"), "{stdout}");
+    assert!(stdout.contains("G0:cont"), "{stdout}");
+    assert!(stdout.contains("LATIN SMALL LETTER E"), "{stdout}");
+    assert!(stdout.contains("COMBINING ACUTE ACCENT"), "{stdout}");
+    assert!(stdout.contains("grapheme #0  [0..3) u16[0..2)"), "{stdout}");
+
+    let json_out = pipe(&["anatomy", "--json"], input);
+    assert_eq!(json_out.status.code(), Some(0));
+    let report = Json::parse(&json_out.stdout);
+    assert_eq!(report.field("schema").num(), 5);
+    assert_eq!(report.field("operation").text(), "anatomy");
+    assert_eq!(report.field("outcome").text(), "pass");
+    assert_eq!(report.field("decode_status").text(), "complete");
+    assert_eq!(report.field("encoding").text(), "utf-8");
+    assert_eq!(report.field("counts").field("bytes").num(), 3);
+    assert_eq!(report.field("counts").field("scalars").num(), 2);
+    assert_eq!(report.field("counts").field("utf16_units").num(), 2);
+    assert_eq!(report.field("counts").field("graphemes").num(), 1);
+    let scalars = report.field("scalars").list();
+    assert_eq!(scalars.len(), 2);
+    let s0 = scalars.first().unwrap();
+    assert_eq!(s0.field("byte_span").span(), 0..1);
+    assert_eq!(s0.field("utf16_span").span(), 0..1);
+    assert_eq!(s0.field("raw_hex").text(), "65");
+    assert_eq!(s0.field("escaped").text(), "e");
+    assert_eq!(s0.field("ccc").num(), 0);
+    assert_eq!(s0.field("grapheme_index").num(), 0);
+    assert_eq!(s0.field("grapheme_boundary_before"), &Json::Bool(true));
+
+    let s1 = scalars.get(1).unwrap();
+    assert_eq!(s1.field("byte_span").span(), 1..3);
+    assert_eq!(s1.field("utf16_span").span(), 1..2);
+    assert_eq!(s1.field("raw_hex").text(), "CC 81");
+    assert_eq!(s1.field("escaped").text(), "\\u{0301}");
+    assert_eq!(s1.field("ccc").num(), 230);
+    assert_eq!(s1.field("grapheme_index").num(), 0);
+    assert_eq!(s1.field("grapheme_boundary_before"), &Json::Bool(false));
+
+    if cfg!(feature = "anatomy") {
+        assert_eq!(s0.field("general_category").text(), "Ll");
+        assert_eq!(s0.field("raw_script").text(), "Latn");
+        assert!(
+            s0.field("script_extensions")
+                .list()
+                .iter()
+                .map(Json::text)
+                .eq(["Latn"])
+        );
+        assert_eq!(s1.field("general_category").text(), "Mn");
+        assert_eq!(s1.field("raw_script").text(), "Zinh");
+        assert!(
+            s1.field("script_extensions")
+                .list()
+                .iter()
+                .any(|x| x.text() == "Latn")
+        );
+    } else {
+        assert_eq!(s0.field("general_category").text(), "unavailable");
+        assert_eq!(s0.field("raw_script").text(), "unavailable");
+        assert_eq!(s0.field("script_extensions"), &Json::Null);
+    }
+
+    // Arabic ("سلام")
+    let arabic = std::fs::read(format!("{FIXTURES}/arabic.input")).unwrap();
+    let ar_json = pipe(&["anatomy", "--json"], &arabic);
+    assert_eq!(ar_json.status.code(), Some(0));
+    let ar = Json::parse(&ar_json.stdout);
+    assert_eq!(ar.field("counts").field("graphemes").num(), 4);
+    if cfg!(feature = "anatomy") {
+        assert_eq!(
+            ar.field("scalars")
+                .list()
+                .first()
+                .unwrap()
+                .field("raw_script")
+                .text(),
+            "Arab"
+        );
+    }
+
+    // Emoji ZWJ sequence ("👩‍🔬") -> 3 scalars, 5 UTF-16 units, 1 grapheme cluster
+    let zwj = "\u{1F469}\u{200D}\u{1F52C}".as_bytes();
+    let zwj_json = pipe(&["anatomy", "--json"], zwj);
+    assert_eq!(zwj_json.status.code(), Some(0));
+    let zwj_r = Json::parse(&zwj_json.stdout);
+    assert_eq!(zwj_r.field("counts").field("bytes").num(), 11);
+    assert_eq!(zwj_r.field("counts").field("scalars").num(), 3);
+    assert_eq!(zwj_r.field("counts").field("utf16_units").num(), 5);
+    assert_eq!(zwj_r.field("counts").field("graphemes").num(), 1);
+    let zwj_scalars = zwj_r.field("scalars").list();
+    assert_eq!(
+        zwj_scalars.get(1).unwrap().field("escaped").text(),
+        "\\u{200D}"
+    );
+    assert_eq!(
+        zwj_scalars
+            .get(1)
+            .unwrap()
+            .field("grapheme_boundary_before"),
+        &Json::Bool(false)
+    );
+    if cfg!(feature = "anatomy") {
+        assert_eq!(
+            zwj_scalars.first().unwrap().field("raw_script").text(),
+            "Zyyy"
+        );
+        assert_eq!(
+            zwj_scalars.get(1).unwrap().field("raw_script").text(),
+            "Zinh"
+        );
+    }
+}
+
+#[test]
+fn anatomy_stops_cleanly_at_malformed_utf8_and_utf16le_lone_surrogate() {
+    // Malformed UTF-8: valid prefix 'a' [0..1), invalid [1..3)
+    let bad_utf8 = b"a\xE2\x82b";
+    let out = pipe(&["anatomy", "--json"], bad_utf8);
+    assert_eq!(out.status.code(), Some(1));
+    let report = Json::parse(&out.stdout);
+    assert_eq!(report.field("outcome").text(), "refuse");
+    assert_eq!(report.field("decode_status").text(), "failed");
+    assert_eq!(report.field("valid_prefix_end").num(), 1);
+    assert_eq!(report.field("scalars").list().len(), 1);
+    assert_eq!(
+        report
+            .field("scalars")
+            .list()
+            .first()
+            .unwrap()
+            .field("escaped")
+            .text(),
+        "a"
+    );
+    let failure = report.field("failure");
+    assert_eq!(failure.field("start").num(), 1);
+    assert_eq!(failure.field("end").num(), 3);
+    assert_eq!(failure.field("raw_hex").text(), "E2 82");
+    assert!(failure.field("reason").text().contains("invalid UTF-8"));
+
+    let bad_utf8_human = pipe(&["anatomy"], bad_utf8);
+    assert_eq!(bad_utf8_human.status.code(), Some(1));
+    let human_s = std::str::from_utf8(&bad_utf8_human.stdout).unwrap();
+    assert!(human_s.contains("[1..3)"), "{human_s}");
+    assert!(human_s.contains("E2 82"), "{human_s}");
+
+    // UTF-16LE with valid 'A' [0..2) followed by unpaired high surrogate [2..4)
+    let bad_u16le = [0x41, 0x00, 0x00, 0xD8, 0x42, 0x00];
+    let out = pipe(&["anatomy", "--encoding", "utf16le", "--json"], &bad_u16le);
+    assert_eq!(out.status.code(), Some(1));
+    let report = Json::parse(&out.stdout);
+    assert_eq!(report.field("decode_status").text(), "failed");
+    assert_eq!(report.field("encoding").text(), "utf-16le");
+    assert_eq!(report.field("valid_prefix_end").num(), 2);
+    assert_eq!(report.field("scalars").list().len(), 1);
+    let first = report.field("scalars").list().first().unwrap();
+    assert_eq!(first.field("byte_span").span(), 0..2);
+    assert_eq!(first.field("utf16_span").span(), 0..1);
+    assert_eq!(first.field("raw_hex").text(), "41 00");
+    assert_eq!(first.field("escaped").text(), "A");
+    assert_eq!(report.field("failure").field("start").num(), 2);
+    assert_eq!(report.field("failure").field("end").num(), 4);
+    assert_eq!(report.field("failure").field("raw_hex").text(), "00 D8");
+    assert!(
+        report
+            .field("failure")
+            .field("reason")
+            .text()
+            .contains("high surrogate")
+    );
+
+    // UTF-16BE valid supplementary emoji '😀'
+    let ok_u16be = [0xD8, 0x3D, 0xDE, 0x00];
+    let out = pipe(&["anatomy", "--encoding", "utf16be", "--json"], &ok_u16be);
+    assert_eq!(out.status.code(), Some(0));
+    let report = Json::parse(&out.stdout);
+    assert_eq!(report.field("decode_status").text(), "complete");
+    assert_eq!(report.field("encoding").text(), "utf-16be");
+    let first = report.field("scalars").list().first().unwrap();
+    assert_eq!(first.field("byte_span").span(), 0..4);
+    assert_eq!(first.field("utf16_span").span(), 0..2);
+    assert_eq!(first.field("raw_hex").text(), "D8 3D DE 00");
+}
+
+#[test]
+fn anatomy_validates_and_preserves_original_coordinates_with_range_and_budgets() {
+    // --range 1..3 on "ae\u{0301}z" (bytes: a=[0..1), e=[1..2), \u{0301}=[2..4), z=[4..5))
+    // Straddling byte 2 selects e [1..2) and \u{0301} [2..4) with original coordinates preserved.
+    let input = "ae\u{0301}z".as_bytes();
+    let out = pipe(&["anatomy", "--range", "1..3", "--json"], input);
+    assert_eq!(out.status.code(), Some(0));
+    let report = Json::parse(&out.stdout);
+    assert_eq!(report.field("range").span(), 1..3);
+    let scalars = report.field("scalars").list();
+    assert_eq!(scalars.len(), 2);
+    assert_eq!(scalars.first().unwrap().field("index").num(), 1);
+    assert_eq!(scalars.first().unwrap().field("byte_span").span(), 1..2);
+    assert_eq!(scalars.first().unwrap().field("utf16_span").span(), 1..2);
+    assert_eq!(scalars.first().unwrap().field("grapheme_index").num(), 1);
+    assert_eq!(scalars.get(1).unwrap().field("index").num(), 2);
+    assert_eq!(scalars.get(1).unwrap().field("byte_span").span(), 2..4);
+    assert_eq!(scalars.get(1).unwrap().field("utf16_span").span(), 2..3);
+    assert_eq!(scalars.get(1).unwrap().field("grapheme_index").num(), 1);
+
+    // Invalid ranges -> exit 2
+    for bad_range in ["3..1", "abc", "0..", "..2", "0..99"] {
+        let out = pipe(&["anatomy", "--range", bad_range], b"hello");
+        assert_eq!(out.status.code(), Some(2), "range={bad_range}");
+    }
+
+    // Tight --work -> exit 3 incomplete
+    let out = pipe(&["anatomy", "--work", "2", "--json"], b"abcdef");
+    assert_eq!(out.status.code(), Some(3));
+    let report = Json::parse(&out.stdout);
+    assert_eq!(report.field("outcome").text(), "incomplete");
+    assert_eq!(report.field("decode_status").text(), "incomplete");
+    assert_eq!(report.field("exhaustion").text(), "work");
+
+    // Tight --input-bytes -> exit 3 incomplete
+    let out = pipe(&["anatomy", "--input-bytes", "3", "--json"], b"abcdef");
+    assert_eq!(out.status.code(), Some(3));
+    let report = Json::parse(&out.stdout);
+    assert_eq!(report.field("decode_status").text(), "incomplete");
+    assert_eq!(report.field("exhaustion").text(), "input_bytes");
+}
+
+#[test]
+fn explain_reports_pass_repairs_no_single_interval_refuse_and_incomplete() {
+    // 1. PASS with non-nfc@1 repair on "e\u{0301}"
+    let nfd = "e\u{0301}".as_bytes();
+    let human = pipe(&["explain", "--repair", "non-nfc@1"], nfd);
+    assert_eq!(human.status.code(), Some(0));
+    let stdout = std::str::from_utf8(&human.stdout).unwrap();
+    assert!(stdout.contains("explain: PASS"), "{stdout}");
+    assert!(stdout.contains("non-nfc@1"), "{stdout}");
+    assert!(stdout.contains("65 CC 81"), "{stdout}");
+    assert!(stdout.contains("C3 A9"), "{stdout}");
+    assert!(stdout.contains("[0..3)"), "{stdout}");
+    assert!(stdout.contains("[0..2)"), "{stdout}");
+    assert!(stdout.contains("accounting"), "{stdout}");
+
+    let json = pipe(&["explain", "--repair", "non-nfc@1", "--json"], nfd);
+    assert_eq!(json.status.code(), Some(0));
+    let report = Json::parse(&json.stdout);
+    assert_eq!(report.field("schema").num(), 5);
+    assert_eq!(report.field("operation").text(), "explain");
+    assert_eq!(report.field("outcome").text(), "pass");
+    assert_eq!(report.field("deciding_evidence"), &Json::Null);
+    let repairs = report.field("repairs").list();
+    assert_eq!(repairs.len(), 1);
+    let r0 = repairs.first().unwrap();
+    assert_eq!(r0.field("rule").text(), "non-nfc@1");
+    assert_eq!(r0.field("original_hex").text(), "65 CC 81");
+    assert_eq!(r0.field("accepted_hex").text(), "C3 A9");
+    assert_eq!(r0.field("attribution").field("span").span(), 0..3);
+    assert_eq!(r0.field("pass_input_range").span(), 0..3);
+    assert_eq!(r0.field("final_span").field("span").span(), 0..2);
+    assert_eq!(r0.field("final_span_status").text(), "exact");
+    assert_eq!(report.field("accepted").field("span").span(), 0..2);
+    assert_eq!(report.field("accepted").field("hex").text(), "C3 A9");
+    assert!(report.field("usage").field("mandatory_work").num() > 0);
+
+    // 2. PASS with outer-whitespace@1 -> explicit no-single-interval (never claiming deletion)
+    let ws = b" a ";
+    let ws_human = pipe(&["explain", "--repair", "outer-whitespace@1"], ws);
+    assert_eq!(ws_human.status.code(), Some(0));
+    let ws_stdout = std::str::from_utf8(&ws_human.stdout).unwrap();
+    assert!(ws_stdout.contains("no-single-interval"), "{ws_stdout}");
+    assert!(!ws_stdout.contains("deleted"), "{ws_stdout}");
+
+    let ws_json = pipe(&["explain", "--repair", "outer-whitespace@1", "--json"], ws);
+    assert_eq!(ws_json.status.code(), Some(0));
+    let ws_r = Json::parse(&ws_json.stdout);
+    let ws_repairs = ws_r.field("repairs").list();
+    assert_eq!(ws_repairs.len(), 2);
+    assert_eq!(ws_repairs.first().unwrap().field("final_span"), &Json::Null);
+    assert_eq!(
+        ws_repairs
+            .first()
+            .unwrap()
+            .field("final_span_status")
+            .text(),
+        "no-single-interval"
+    );
+
+    // 3. Hostile control / bidi -> REFUSE with escaped excerpt, zero raw controls on stdout
+    let hostile = "a\x07\u{202E}b".as_bytes();
+    let ref_out = pipe(
+        &[
+            "explain",
+            "--reject",
+            "controls@1",
+            "--reject",
+            "bidi-controls@1",
+            "--range",
+            "1..5",
+        ],
+        hostile,
+    );
+    assert_eq!(ref_out.status.code(), Some(1));
+    assert!(
+        ref_out.stdout.is_ascii(),
+        "stdout must never emit raw controls/bidi"
+    );
+    assert!(!ref_out.stdout.contains(&0x07));
+    let ref_stdout = std::str::from_utf8(&ref_out.stdout).unwrap();
+    assert!(ref_stdout.contains("explain: REFUSE"), "{ref_stdout}");
+    assert!(ref_stdout.contains("bidi-controls@1"), "{ref_stdout}");
+    assert!(ref_stdout.contains("[in range]"), "{ref_stdout}");
+    assert!(ref_stdout.contains(r"\u{0007}"), "{ref_stdout}");
+    assert!(ref_stdout.contains(r"\u{202E}"), "{ref_stdout}");
+
+    let ref_json = pipe(
+        &[
+            "explain",
+            "--reject",
+            "controls@1",
+            "--reject",
+            "bidi-controls@1",
+            "--json",
+        ],
+        hostile,
+    );
+    assert_eq!(ref_json.status.code(), Some(1));
+    let ref_r = Json::parse(&ref_json.stdout);
+    assert_eq!(ref_r.field("outcome").text(), "refuse");
+    let ev = ref_r.field("deciding_evidence");
+    assert_eq!(ev.field("target").text(), "bidi-controls@1");
+    assert_eq!(ev.field("original_hex").text(), "E2 80 AE");
+    assert_eq!(ev.field("attribution").field("span").span(), 2..5);
+    assert_eq!(
+        ev.field("candidate_excerpt").field("text").text(),
+        "a\\u{0007}\\u{202E}b"
+    );
+
+    let ctrl_json = pipe(&["explain", "--reject", "controls@1", "--json"], b"a\x07b");
+    assert_eq!(ctrl_json.status.code(), Some(1));
+    let ctrl_r = Json::parse(&ctrl_json.stdout);
+    let ctrl_ev = ctrl_r.field("deciding_evidence");
+    assert_eq!(ctrl_ev.field("target").text(), "controls@1");
+    assert_eq!(ctrl_ev.field("original_hex").text(), "07");
+    assert_eq!(ctrl_ev.field("attribution").field("span").span(), 1..2);
+
+    // 4. Tight --work -> INCOMPLETE exit 3
+    let inc_out = pipe(
+        &[
+            "explain", "--field", "prose@1", "--allow", "latin@1", "--work", "2",
+        ],
+        b"hello world",
+    );
+    assert_eq!(inc_out.status.code(), Some(3));
+    let inc_stdout = std::str::from_utf8(&inc_out.stdout).unwrap();
+    assert!(inc_stdout.contains("INCOMPLETE (work)"), "{inc_stdout}");
+
+    let inc_json = pipe(
+        &[
+            "explain", "--field", "prose@1", "--allow", "latin@1", "--work", "2", "--detail",
+            "--json",
+        ],
+        b"hello world",
+    );
+    assert_eq!(inc_json.status.code(), Some(3));
+    let inc_r = Json::parse(&inc_json.stdout);
+    assert_eq!(inc_r.field("outcome").text(), "incomplete");
+    assert_eq!(inc_r.field("exhaustion").text(), "work");
+    assert_eq!(inc_r.field("exhaustion_detail").text(), "work");
+    assert_eq!(inc_r.field("accepted"), &Json::Null);
+    assert!(inc_r.get("source").is_none());
+
+    // 5. Missing policy selector or invalid range -> exit 2 usage error
+    let no_pol = pipe(&["explain"], b"hello");
+    assert_eq!(no_pol.status.code(), Some(2));
+    let bad_range = pipe(
+        &["explain", "--repair", "non-nfc@1", "--range", "10..20"],
+        b"hi",
+    );
+    assert_eq!(bad_range.status.code(), Some(2));
+
+    // 6. Tight --input-bytes -> INCOMPLETE (input-bytes) exit 3
+    let ib_out = pipe(
+        &["explain", "--repair", "non-nfc@1", "--input-bytes", "2"],
+        b"abcdef",
+    );
+    assert_eq!(ib_out.status.code(), Some(3));
+    let ib_stdout = std::str::from_utf8(&ib_out.stdout).unwrap();
+    assert!(
+        ib_stdout.contains("INCOMPLETE (input-bytes)"),
+        "{ib_stdout}"
+    );
+
+    // 7. UTF-16LE explain with non-nfc@1 repair preserves original UTF-16LE byte spans & hex
+    let u16le_nfd = [0x65, 0x00, 0x01, 0x03]; // "e\u{0301}" in UTF-16LE
+    let u16_json = pipe(
+        &[
+            "explain",
+            "--encoding",
+            "utf16le",
+            "--repair",
+            "non-nfc@1",
+            "--json",
+        ],
+        &u16le_nfd,
+    );
+    assert_eq!(u16_json.status.code(), Some(0));
+    let u16_r = Json::parse(&u16_json.stdout);
+    assert_eq!(u16_r.field("encoding").text(), "utf-16le");
+    assert_eq!(u16_r.field("outcome").text(), "pass");
+    let u16_rep = u16_r.field("repairs").list().first().unwrap();
+    assert_eq!(u16_rep.field("attribution").field("span").span(), 0..4);
+    assert_eq!(u16_rep.field("original_hex").text(), "65 00 01 03");
+    assert_eq!(u16_rep.field("accepted_hex").text(), "C3 A9");
+}
+
+#[test]
+fn explain_detail_enforces_budget_for_refused_candidate_and_caps_excerpt() {
+    // Tight --work 60 on 17-byte refused input consumes all work in mandatory + optional
+    // reporting, leaving 0 detail allowance: must set detail_unavailable and omit full refused_candidate.
+    let medium = b"abcdefgh\x01ijklmnop";
+    let tight = pipe(
+        &[
+            "explain",
+            "--reject",
+            "controls@1",
+            "--work",
+            "60",
+            "--detail",
+            "--json",
+        ],
+        medium,
+    );
+    assert_eq!(tight.status.code(), Some(1));
+    let tight_r = Json::parse(&tight.stdout);
+    assert_eq!(tight_r.field("outcome").text(), "refuse");
+    assert_eq!(tight_r.field("detail_unavailable"), &Json::Bool(true));
+    assert!(tight_r.get("refused_candidate").is_none());
+    assert!(tight_r.get("refused_candidate_span").is_none());
+    assert!(tight_r.get("source").is_none());
+    assert_eq!(
+        tight_r
+            .field("deciding_evidence")
+            .field("candidate_excerpt")
+            .field("span")
+            .span(),
+        0..17
+    );
+
+    // Smaller input ("a\x01b") under the same --work 60 budget has sufficient remaining work
+    // to emit both "source" and full "refused_candidate".
+    let small = b"a\x01b";
+    let small_out = pipe(
+        &[
+            "explain",
+            "--reject",
+            "controls@1",
+            "--work",
+            "60",
+            "--detail",
+            "--json",
+        ],
+        small,
+    );
+    assert_eq!(small_out.status.code(), Some(1));
+    let small_r = Json::parse(&small_out.stdout);
+    assert!(small_r.get("detail_unavailable").is_none());
+    assert_eq!(small_r.field("source").text(), "a\\u{0001}b");
+    assert_eq!(small_r.field("refused_candidate").text(), "a\\u{0001}b");
+    assert_eq!(small_r.field("refused_candidate_span").span(), 0..3);
+
+    // Full default --work on the 17-byte input emits full "refused_candidate" cleanly.
+    let full = pipe(
+        &["explain", "--reject", "controls@1", "--detail", "--json"],
+        medium,
+    );
+    assert_eq!(full.status.code(), Some(1));
+    let full_r = Json::parse(&full.stdout);
+    assert!(full_r.get("detail_unavailable").is_none());
+    assert_eq!(
+        full_r.field("refused_candidate").text(),
+        "abcdefgh\\u{0001}ijklmnop"
+    );
+    assert_eq!(full_r.field("refused_candidate_span").span(), 0..17);
+
+    // On a 200-byte input when detail budget is exhausted, candidate_excerpt stays capped at 128 bytes.
+    let mut long = vec![b'x'; 200];
+    if let Some(slot) = long.get_mut(5) {
+        *slot = 0x01;
+    }
+    let long_tight = pipe(
+        &[
+            "explain",
+            "--reject",
+            "controls@1",
+            "--work",
+            "500",
+            "--detail",
+            "--json",
+        ],
+        &long,
+    );
+    assert_eq!(long_tight.status.code(), Some(1));
+    let long_r = Json::parse(&long_tight.stdout);
+    assert_eq!(long_r.field("detail_unavailable"), &Json::Bool(true));
+    assert!(long_r.get("refused_candidate").is_none());
+    assert_eq!(
+        long_r
+            .field("deciding_evidence")
+            .field("candidate_excerpt")
+            .field("span")
+            .span(),
+        0..128
+    );
+}
+
+#[test]
+fn anatomy_bounds_massive_grapheme_excerpt_and_respects_zero_findings() {
+    let mut cluster = String::from("a");
+    for _ in 0..80 {
+        cluster.push('\u{0301}');
+    }
+    let out = pipe(&["anatomy", "--json"], cluster.as_bytes());
+    assert_eq!(out.status.code(), Some(0));
+    let report = Json::parse(&out.stdout);
+    assert_eq!(report.field("counts").field("graphemes").num(), 1);
+    let graphemes = report.field("graphemes").list();
+    assert_eq!(graphemes.len(), 1);
+    let escaped = graphemes.first().unwrap().field("escaped").text();
+    assert!(escaped.ends_with("..."), "{escaped}");
+    assert!(escaped.len() <= 259, "len={}", escaped.len());
+
+    // --findings 0 omits all scalars and graphemes cleanly without failing.
+    let zero = pipe(
+        &["anatomy", "--findings", "0", "--json"],
+        cluster.as_bytes(),
+    );
+    assert_eq!(zero.status.code(), Some(0));
+    let zero_r = Json::parse(&zero.stdout);
+    assert!(zero_r.field("scalars").list().is_empty());
+    assert!(zero_r.field("graphemes").list().is_empty());
+    assert_eq!(zero_r.field("omitted_scalars").num(), 81);
+    assert_eq!(zero_r.field("omitted_graphemes").num(), 1);
+}

@@ -3,6 +3,7 @@ use std::fmt;
 use std::io::{self, Write};
 
 use bounded_unicode::Edition;
+use bounded_unicode::anatomy::DecodeFailure;
 use text_policy::{
     Affinity, Attribution, Counts, DecidingRefusal, DecidingTarget, EncodingFailure, Evaluation,
     Exhaustion, FindingKind, FitBoundary, LimitReport, MeasureReport, Offset, OffsetUnit, Outcome,
@@ -32,7 +33,11 @@ impl Output {
         &self.bytes
     }
 
-    fn render_doc(
+    pub(super) fn truncate(&mut self, len: usize) {
+        self.bytes.truncate(len);
+    }
+
+    pub(super) fn render_doc(
         &mut self,
         args: &Args,
         id: &str,
@@ -119,7 +124,7 @@ impl Output {
             .map_err(super::output_error)
     }
 
-    fn try_field(
+    pub(super) fn try_field(
         &mut self,
         reserve: usize,
         write: impl FnOnce(&mut Self) -> io::Result<()>,
@@ -153,13 +158,16 @@ impl Write for Output {
     }
 }
 
-struct Fields<'a> {
+pub(super) struct Fields<'a> {
     out: &'a mut Output,
     compact: bool,
 }
 
 impl Fields<'_> {
-    fn full(&mut self, write: impl FnOnce(&mut Output) -> io::Result<()>) -> io::Result<()> {
+    pub(super) fn full(
+        &mut self,
+        write: impl FnOnce(&mut Output) -> io::Result<()>,
+    ) -> io::Result<()> {
         if self.compact {
             Ok(())
         } else {
@@ -167,7 +175,7 @@ impl Fields<'_> {
         }
     }
 
-    fn retain(
+    pub(super) fn retain(
         &mut self,
         write: impl FnOnce(&mut Output, bool) -> io::Result<()>,
     ) -> io::Result<()> {
@@ -180,7 +188,7 @@ impl Fields<'_> {
 }
 
 #[derive(Clone, Copy)]
-enum Decision<'a> {
+pub(super) enum Decision<'a> {
     Core {
         reason: &'a RefusalReason,
         deciding: &'a DecidingRefusal,
@@ -189,6 +197,9 @@ enum Decision<'a> {
     },
     Encoding {
         failure: &'a EncodingFailure,
+    },
+    AnatomyFailure {
+        failure: &'a DecodeFailure,
     },
     Terminal {
         rule: &'a str,
@@ -223,6 +234,22 @@ impl<'a> Decision<'a> {
                 json_string(out, &failure.to_string())?;
                 if !omit_loc {
                     let attr = Attribution::Exact(failure.span());
+                    write!(out, ",\"attribution\":")?;
+                    json_attribution(out, &attr)?;
+                }
+                Ok(())
+            }
+            Self::AnatomyFailure { failure } => {
+                write!(out, ",\"reason\":")?;
+                json_string(out, &failure.to_string())?;
+                if !omit_loc
+                    && let Some(s) = Span::new(
+                        SourceId::new(1),
+                        Offset::try_from(failure.start).unwrap_or(Offset::MAX),
+                        Offset::try_from(failure.end).unwrap_or(Offset::MAX),
+                    )
+                {
+                    let attr = Attribution::Exact(s);
                     write!(out, ",\"attribution\":")?;
                     json_attribution(out, &attr)?;
                 }
@@ -283,6 +310,13 @@ impl<'a> Decision<'a> {
                 }
                 write!(out, ")")
             }
+            Self::AnatomyFailure { failure } => {
+                write!(out, " ({}", failure.reason)?;
+                if !omit_loc {
+                    write!(out, " at source bytes {}..{}", failure.start, failure.end)?;
+                }
+                write!(out, ")")
+            }
             Self::Terminal { rule, span } => {
                 write!(out, " ({rule}")?;
                 if !omit_loc && let Some(span) = span {
@@ -310,7 +344,7 @@ impl<'a> Decision<'a> {
     }
 }
 
-struct ReasonFmt<'a>(&'a RefusalReason);
+pub(super) struct ReasonFmt<'a>(pub(super) &'a RefusalReason);
 
 impl fmt::Display for ReasonFmt<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -398,7 +432,7 @@ fn short_reason(reason: &RefusalReason) -> String {
     }
 }
 
-fn exhaustion_id(ex: Exhaustion) -> &'static str {
+pub(super) fn exhaustion_id(ex: Exhaustion) -> &'static str {
     match ex {
         Exhaustion::InputBytes => "input_bytes",
         Exhaustion::OutputBytes => "output_bytes",
@@ -430,11 +464,23 @@ fn headline_verdict(out: &mut impl Write, id: &str, status: Status) -> io::Resul
     match status {
         Status::Clear if id == "inspect" || id == "measure" => write!(out, "valid UTF-8"),
         Status::Clear if id == "compare" => write!(out, "identical bytes"),
+        Status::Clear if id == "anatomy" => write!(out, "complete"),
+        Status::Clear if id == "explain" => write!(out, "PASS"),
         Status::Clear => write!(out, "pass"),
+        Status::Invalid if id == "anatomy" => write!(out, "decode failed"),
+        Status::Invalid if id == "explain" => write!(out, "REFUSE"),
         Status::Invalid => write!(out, "malformed UTF-8"),
+        Status::Refused if id == "explain" => write!(out, "REFUSE"),
         Status::Refused => write!(out, "refused"),
         Status::Attention => write!(out, "attention needed"),
         Status::Different => write!(out, "bytes differ"),
+        Status::Incomplete(ex) if id == "explain" => {
+            write!(
+                out,
+                "INCOMPLETE ({})",
+                super::anatomy::exhaustion_hyphen_id(ex)
+            )
+        }
         Status::Incomplete(ex) => write!(out, "incomplete ({ex})"),
     }
 }
@@ -443,10 +489,10 @@ pub(super) fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
-fn human_counts(out: &mut impl Write, counts: Counts) -> io::Result<()> {
+pub(super) fn human_counts_body(out: &mut impl Write, counts: Counts) -> io::Result<()> {
     write!(
         out,
-        " | {} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{}",
+        "{} byte{}, {} scalar{}, {} UTF-16 unit{}, {} grapheme cluster{}",
         counts.bytes,
         plural(counts.bytes),
         counts.scalars,
@@ -458,7 +504,12 @@ fn human_counts(out: &mut impl Write, counts: Counts) -> io::Result<()> {
     )
 }
 
-fn json_counts(out: &mut impl Write, counts: Option<&Counts>) -> io::Result<()> {
+pub(super) fn human_counts(out: &mut impl Write, counts: Counts) -> io::Result<()> {
+    out.write_all(b" | ")?;
+    human_counts_body(out, counts)
+}
+
+pub(super) fn json_counts(out: &mut impl Write, counts: Option<&Counts>) -> io::Result<()> {
     if let Some(counts) = counts {
         write!(
             out,
@@ -470,7 +521,7 @@ fn json_counts(out: &mut impl Write, counts: Option<&Counts>) -> io::Result<()> 
     }
 }
 
-fn json_string(out: &mut impl Write, value: &str) -> io::Result<()> {
+pub(super) fn json_string(out: &mut impl Write, value: &str) -> io::Result<()> {
     write!(out, "\"")?;
     for c in value.chars() {
         match c {
@@ -486,7 +537,7 @@ fn json_string(out: &mut impl Write, value: &str) -> io::Result<()> {
     write!(out, "\"")
 }
 
-fn json_escaped(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn json_escaped(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     struct Quoted<W>(W);
     impl<W: Write> Write for Quoted<W> {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -508,33 +559,33 @@ fn json_escaped(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     write!(out, "\"")
 }
 
-fn json_source(out: &mut impl Write, key: &str, bytes: &[u8]) -> io::Result<()> {
+pub(super) fn json_source(out: &mut impl Write, key: &str, bytes: &[u8]) -> io::Result<()> {
     write!(out, ",\"{key}\":")?;
     json_escaped(out, bytes)
 }
 
-fn comma(out: &mut impl Write, i: usize) -> io::Result<()> {
+pub(super) fn comma(out: &mut impl Write, i: usize) -> io::Result<()> {
     if i > 0 { write!(out, ",") } else { Ok(()) }
 }
 
-fn show_complete_source(args: &Args, status: Status) -> bool {
+pub(super) fn show_complete_source(args: &Args, status: Status) -> bool {
     args.detail && !matches!(status, Status::Incomplete(_))
 }
 
-struct DetailWork {
-    remaining: usize,
-    unavailable: bool,
+pub(super) struct DetailWork {
+    pub(super) remaining: usize,
+    pub(super) unavailable: bool,
 }
 
 impl DetailWork {
-    fn new(remaining: usize) -> Self {
+    pub(super) fn new(remaining: usize) -> Self {
         Self {
             remaining,
             unavailable: false,
         }
     }
 
-    fn charge(&mut self, bytes: usize) -> bool {
+    pub(super) fn charge(&mut self, bytes: usize) -> bool {
         if let Some(remaining) = self.remaining.checked_sub(bytes) {
             self.remaining = remaining;
             true
@@ -544,7 +595,7 @@ impl DetailWork {
         }
     }
 
-    fn source<'a>(&mut self, source: Option<&'a [u8]>) -> Option<&'a [u8]> {
+    pub(super) fn source<'a>(&mut self, source: Option<&'a [u8]>) -> Option<&'a [u8]> {
         match source {
             Some(bytes) => self.charge(bytes.len()).then_some(bytes),
             None => {
@@ -554,7 +605,7 @@ impl DetailWork {
         }
     }
 
-    fn finish(&self, fields: &mut Fields<'_>, json: bool) -> io::Result<()> {
+    pub(super) fn finish(&self, fields: &mut Fields<'_>, json: bool) -> io::Result<()> {
         if !self.unavailable {
             return Ok(());
         }
@@ -573,7 +624,7 @@ impl DetailWork {
     }
 }
 
-fn json_section_state(out: &mut impl Write, state: SectionState) -> io::Result<()> {
+pub(super) fn json_section_state(out: &mut impl Write, state: SectionState) -> io::Result<()> {
     match state {
         SectionState::Complete => write!(out, "\"complete\""),
         SectionState::Omitted => write!(out, "\"omitted\""),
@@ -613,7 +664,7 @@ fn json_source_stage(out: &mut impl Write, stage: SourceStage) -> io::Result<()>
     write!(out, "\"{s}\"")
 }
 
-fn json_sources(out: &mut impl Write, sources: &[SourceInfo]) -> io::Result<()> {
+pub(super) fn json_sources(out: &mut impl Write, sources: &[SourceInfo]) -> io::Result<()> {
     write!(out, "[")?;
     for (i, info) in sources.iter().enumerate() {
         comma(out, i)?;
@@ -628,7 +679,7 @@ fn json_sources(out: &mut impl Write, sources: &[SourceInfo]) -> io::Result<()> 
     write!(out, "]")
 }
 
-fn json_attribution(out: &mut impl Write, attr: &Attribution) -> io::Result<()> {
+pub(super) fn json_attribution(out: &mut impl Write, attr: &Attribution) -> io::Result<()> {
     match attr {
         Attribution::Exact(span) => write!(
             out,
@@ -675,7 +726,7 @@ fn json_attribution(out: &mut impl Write, attr: &Attribution) -> io::Result<()> 
     }
 }
 
-fn human_attribution(out: &mut impl Write, attr: &Attribution) -> io::Result<()> {
+pub(super) fn human_attribution(out: &mut impl Write, attr: &Attribution) -> io::Result<()> {
     match attr {
         Attribution::Exact(span) => write!(
             out,
@@ -712,7 +763,10 @@ fn human_attribution(out: &mut impl Write, attr: &Attribution) -> io::Result<()>
     }
 }
 
-fn json_deciding_refusal(out: &mut impl Write, deciding: &DecidingRefusal) -> io::Result<()> {
+pub(super) fn json_deciding_refusal(
+    out: &mut impl Write,
+    deciding: &DecidingRefusal,
+) -> io::Result<()> {
     let class = match deciding.class() {
         RefusalClass::Rule => "rule",
         RefusalClass::RepairConflict(_) => "repair_conflict",
@@ -757,7 +811,7 @@ fn json_deciding_refusal(out: &mut impl Write, deciding: &DecidingRefusal) -> io
     write!(out, ",\"source\":{}}}", deciding.source().raw())
 }
 
-fn json_policy(
+pub(super) fn json_policy(
     out: &mut impl Write,
     identity: &PolicyIdentity,
     resolved: &ResolvedPolicy,
@@ -809,7 +863,7 @@ fn json_policy(
     write!(out, "]}}")
 }
 
-fn json_finding(out: &mut impl Write, finding: &PolicyFinding) -> io::Result<()> {
+pub(super) fn json_finding(out: &mut impl Write, finding: &PolicyFinding) -> io::Result<()> {
     write!(out, "{{\"matcher\":")?;
     match finding.matcher() {
         PolicyMatcher::Rule(id) => write!(out, "{{\"kind\":\"rule\",\"id\":\"{}\"}}", id.as_str())?,
@@ -918,7 +972,7 @@ fn kind_id(kind: FindingKind) -> &'static str {
     }
 }
 
-fn impact_id(impact: RepairImpact) -> &'static str {
+pub(super) fn impact_id(impact: RepairImpact) -> &'static str {
     match impact {
         RepairImpact::Spelling => "spelling",
         RepairImpact::Layout => "layout",
@@ -955,7 +1009,7 @@ fn json_repair(out: &mut impl Write, record: &RepairRecord) -> io::Result<()> {
     write!(out, "}}")
 }
 
-fn json_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
+pub(super) fn json_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
     write!(out, "{{\"unit\":\"{}\",\"min\":", limit.unit().id())?;
     match limit.min() {
         Some(min) => write!(out, "{min}")?,
@@ -983,7 +1037,7 @@ fn json_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
     write!(out, "}}")
 }
 
-fn human_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
+pub(super) fn human_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
     let unit = limit.unit().id();
     if let Some(max) = limit.max()
         && let Some(actual) = limit.actual()
@@ -1029,7 +1083,7 @@ fn human_limit(out: &mut impl Write, limit: &LimitReport) -> io::Result<()> {
     Ok(())
 }
 
-fn human_kind_detail(out: &mut impl Write, kind: FindingKind) -> io::Result<()> {
+pub(super) fn human_kind_detail(out: &mut impl Write, kind: FindingKind) -> io::Result<()> {
     if let Some(scalar) = kind.scalar() {
         write!(out, "{} (U+{:04X}", names::name(scalar), u32::from(scalar))?;
         if let FindingKind::Scalar { classes, .. } = kind {
