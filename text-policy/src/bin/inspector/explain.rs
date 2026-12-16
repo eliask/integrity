@@ -7,14 +7,14 @@ use text_policy::{
     RefusalClass, RepairRecord, ReportOptions, Span, escape,
 };
 
-use super::anatomy::{exhaustion_hyphen_id, format_hex, write_hex};
+use super::anatomy::{format_hex, write_hex};
 use super::render::{
-    Decision, DetailWork, Output, ReasonFmt, comma, human_attribution, human_counts_body,
-    human_kind_detail, human_limit, impact_id, json_attribution, json_counts,
-    json_deciding_refusal, json_escaped, json_finding, json_limit, json_policy, json_section_state,
-    json_source, json_sources, json_string, plural, section_short, write_policy_human,
+    Decision, Output, ReasonFmt, comma, human_attribution, human_counts_body, human_kind_detail,
+    human_limit, impact_id, json_attribution, json_counts, json_deciding_refusal, json_escaped,
+    json_finding, json_limit, json_policy, json_section_state, json_source, json_sources,
+    json_string, plural, section_short, write_policy_human,
 };
-use super::{Args, ByteSpan, InputEncoding, Status, remaining_detail_budget};
+use super::{Args, ByteSpan, InputEncoding, Status};
 
 fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
     if s.len() <= max_bytes {
@@ -286,12 +286,12 @@ pub(super) fn run_explain(
     range: Option<ByteSpan>,
     encoding: InputEncoding,
 ) -> Result<u8, (u8, String)> {
-    let budget = args.budget;
-    let input_cap = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-    let input = super::read(file, input_cap)?;
+    let input = super::read(file, super::input_cap(args.caps))?;
+    if let Err(error) = super::admit(input.len(), args.caps) {
+        return super::stop(out, args, "explain", &[("path", file)], error);
+    }
 
-    if input.len() <= input_cap
-        && let Some(ref span) = range
+    if let Some(ref span) = range
         && span.end > input.len()
     {
         return Err((
@@ -311,7 +311,11 @@ pub(super) fn run_explain(
         .observations(args.findings_cap)
         .refused_candidate(true)
         .edit_map(false);
-    let eval = policy.evaluate_with_options(encoding.to_input(&input), budget, &report_options);
+    let eval =
+        match policy.evaluate_with_options(encoding.to_input(&input), args.caps, &report_options) {
+            Ok(eval) => eval,
+            Err(error) => return super::stop(out, args, "explain", &[("path", file)], error),
+        };
 
     let status = match eval.outcome() {
         Outcome::Pass(_) => Status::Clear,
@@ -319,7 +323,6 @@ pub(super) fn run_explain(
             text_policy::RefusalReason::InvalidEncoding(_) => Status::Invalid,
             _ => Status::Refused,
         },
-        Outcome::Incomplete(ex) => Status::Incomplete(*ex),
     };
 
     render_explain(
@@ -332,7 +335,6 @@ pub(super) fn run_explain(
         status,
         range.as_ref(),
         encoding,
-        remaining_detail_budget(budget, eval.report().usage()),
     )?;
     Ok(status.exit())
 }
@@ -348,10 +350,8 @@ fn render_explain(
     status: Status,
     range: Option<&ByteSpan>,
     encoding: InputEncoding,
-    detail_allowance: usize,
 ) -> Result<(), (u8, String)> {
     let report = eval.report();
-    let usage = report.usage();
     let findings_incomplete =
         section_short(report.findings_state()) || section_short(report.observations_state());
 
@@ -363,49 +363,21 @@ fn render_explain(
             attribution: refused.attribution(),
             abbreviated: false,
         }),
+        Outcome::Pass(_) => None,
+    };
+
+    let source_detail = args.detail.then_some(input);
+    let accepted_slice = eval.accepted().map(|acc| acc.as_str().as_bytes());
+    let range_slice = range.and_then(|r| input.get(r.clone()));
+    let refused_candidate_detail = match eval.outcome() {
+        Outcome::Refuse(refused) if args.detail => {
+            refused.diagnostic_candidate().map(str::as_bytes)
+        }
         _ => None,
     };
 
-    let mut detail = DetailWork::new(detail_allowance);
-    let complete_detail = !matches!(status, Status::Incomplete(_));
-    let source_detail = if args.detail && complete_detail {
-        detail.source(Some(input))
-    } else {
-        if args.detail && !complete_detail {
-            detail.unavailable = true;
-        }
-        None
-    };
-    let accepted_slice = if complete_detail {
-        eval.accepted().and_then(|acc| {
-            let bytes = acc.as_str().as_bytes();
-            detail.source(Some(bytes))
-        })
-    } else {
-        None
-    };
-    let range_slice = if complete_detail
-        && let Some(r) = range
-        && let Some(slice) = input.get(r.clone())
-    {
-        detail.source(Some(slice))
-    } else {
-        None
-    };
-
-    let refused_candidate_detail = if args.detail && complete_detail {
-        match eval.outcome() {
-            Outcome::Refuse(refused) => refused
-                .diagnostic_candidate()
-                .and_then(|cand| detail.source(Some(cand.as_bytes()))),
-            _ => None,
-        }
-    } else {
-        None
-    };
-
     let candidate_excerpt: Option<(Range<usize>, &[u8])> = match eval.outcome() {
-        Outcome::Refuse(refused) if complete_detail => {
+        Outcome::Refuse(refused) => {
             if let Some(full) = refused_candidate_detail {
                 Some((0..full.len(), full))
             } else {
@@ -415,7 +387,7 @@ fn render_explain(
                 })
             }
         }
-        _ => None,
+        Outcome::Pass(_) => None,
     };
 
     out.render_doc(
@@ -434,13 +406,6 @@ fn render_explain(
                         write!(out, "[{},{}]", r.start, r.end)?;
                     } else {
                         out.write_all(b"null")?;
-                    }
-                    if let Status::Incomplete(ex) = status {
-                        write!(
-                            out,
-                            ",\"exhaustion_detail\":\"{}\"",
-                            exhaustion_hyphen_id(ex)
-                        )?;
                     }
                     write!(out, ",\"policy\":")?;
                     json_policy(out, policy)?;
@@ -464,7 +429,6 @@ fn render_explain(
                     let sig = match eval.outcome() {
                         Outcome::Pass(acc) => acc.consumed_signature(),
                         Outcome::Refuse(refu) => refu.consumed_signature(),
-                        Outcome::Incomplete(_) => None,
                     };
                     write!(out, ",\"consumed_signature\":")?;
                     if let Some(sig) = sig {
@@ -476,7 +440,10 @@ fn render_explain(
                     write!(out, ",\"deciding_evidence\":")?;
                     if let Outcome::Refuse(refused) = eval.outcome() {
                         write!(out, "{{\"reason\":")?;
-                        json_string(out, &ReasonFmt(refused.reason(), policy.edition()).to_string())?;
+                        json_string(
+                            out,
+                            &ReasonFmt(refused.reason(), policy.edition()).to_string(),
+                        )?;
                         write!(out, ",\"target\":")?;
                         json_string(out, &deciding_target_label(refused.deciding_refusal()))?;
                         write!(out, ",\"deciding_refusal\":")?;
@@ -554,19 +521,6 @@ fn render_explain(
                         )?;
                         json_escaped(out, cand)?;
                     }
-                    write!(
-                        out,
-                        ",\"usage\":{{\"accounting\":\"{}\",\"input_bytes\":{},\"output_bytes\":{},\"mandatory_work\":{},\"optional_work\":{},\"live_working_storage_bytes\":{},\"peak_working_storage_bytes\":{},\"live_optional_storage_bytes\":{},\"peak_optional_storage_bytes\":{}}}",
-                        text_policy::ACCOUNTING_EDITION,
-                        usage.input_bytes(),
-                        usage.output_bytes(),
-                        usage.work(),
-                        usage.optional_work(),
-                        usage.live_working_storage_bytes(),
-                        usage.peak_working_storage_bytes(),
-                        usage.live_optional_storage_bytes(),
-                        usage.peak_optional_storage_bytes()
-                    )?;
                     return Ok(());
                 }
 
@@ -578,19 +532,19 @@ fn render_explain(
                     human_counts_body(out, *counts)?;
                     writeln!(out)?;
                 }
-                    if let Some(r) = range {
-                        write!(out, "  range    [{}..{})", r.start, r.end)?;
-                        if let Some(slice) = range_slice {
-                            out.write_all(b"  hex: ")?;
-                            if slice.is_empty() {
-                                out.write_all(b"(empty)")?;
-                            } else {
-                                write_hex(out, slice)?;
-                            }
-                            write!(out, "  \"{}\"", escape(slice))?;
+                if let Some(r) = range {
+                    write!(out, "  range    [{}..{})", r.start, r.end)?;
+                    if let Some(slice) = range_slice {
+                        out.write_all(b"  hex: ")?;
+                        if slice.is_empty() {
+                            out.write_all(b"(empty)")?;
+                        } else {
+                            write_hex(out, slice)?;
                         }
-                        writeln!(out)?;
+                        write!(out, "  \"{}\"", escape(slice))?;
                     }
+                    writeln!(out)?;
+                }
 
                 match eval.outcome() {
                     Outcome::Pass(acc) => {
@@ -668,65 +622,51 @@ fn render_explain(
                             writeln!(out, "  candidate unavailable")?;
                         }
                     }
-                    Outcome::Incomplete(ex) => {
-                        writeln!(out, "  exhaustion {}", exhaustion_hyphen_id(*ex))?;
-                    }
                 }
 
-                if !matches!(status, Status::Incomplete(_)) {
-                    let mut out_of_range_findings = 0usize;
-                    for finding in report.findings() {
-                        if let Some(r) = range
-                            && attribution_in_range(finding.attribution(), r) == Some(false)
-                        {
-                            out_of_range_findings += 1;
-                            continue;
-                        }
-                        write!(out, "  finding ")?;
-                        human_attribution(out, finding.attribution())?;
-                        write!(out, "  ")?;
-                        human_kind_detail(out, policy.edition(), finding.kind())?;
-                        match finding.matcher() {
-                            PolicyMatcher::Rule(id) => write!(out, " ({})", id.as_str())?,
-                            PolicyMatcher::Repertoire => write!(out, " (repertoire@1)")?,
-                            _ => {}
-                        }
-                        if range.is_some() {
-                            write!(out, " [in range]")?;
-                        }
-                        writeln!(out)?;
+                let mut out_of_range_findings = 0usize;
+                for finding in report.findings() {
+                    if let Some(r) = range
+                        && attribution_in_range(finding.attribution(), r) == Some(false)
+                    {
+                        out_of_range_findings += 1;
+                        continue;
                     }
-                    if out_of_range_findings > 0 {
-                        writeln!(
-                            out,
-                            "  {} finding{} outside --range",
-                            out_of_range_findings,
-                            plural(out_of_range_findings)
-                        )?;
+                    write!(out, "  finding ")?;
+                    human_attribution(out, finding.attribution())?;
+                    write!(out, "  ")?;
+                    human_kind_detail(out, policy.edition(), finding.kind())?;
+                    match finding.matcher() {
+                        PolicyMatcher::Rule(id) => write!(out, " ({})", id.as_str())?,
+                        PolicyMatcher::Repertoire => write!(out, " (repertoire@1)")?,
+                        _ => {}
                     }
-                    if report.omitted_findings() > 0 {
-                        writeln!(
-                            out,
-                            "  {} finding{} omitted by the findings budget",
-                            report.omitted_findings(),
-                            plural(report.omitted_findings())
-                        )?;
+                    if range.is_some() {
+                        write!(out, " [in range]")?;
                     }
+                    writeln!(out)?;
+                }
+                if out_of_range_findings > 0 {
+                    writeln!(
+                        out,
+                        "  {} finding{} outside --range",
+                        out_of_range_findings,
+                        plural(out_of_range_findings)
+                    )?;
+                }
+                if report.omitted_findings() > 0 {
+                    writeln!(
+                        out,
+                        "  {} finding{} omitted by the findings cap",
+                        report.omitted_findings(),
+                        plural(report.omitted_findings())
+                    )?;
                 }
 
                 if let Some(src) = source_detail {
                     writeln!(out, "  Source {}  {}", super::quote(file), escape(src))?;
                 }
 
-                writeln!(
-                    out,
-                    "  accounting  mandatory: {} work, peak {} B storage | optional: {} work, peak {} B storage ({})",
-                    usage.work(),
-                    usage.peak_working_storage_bytes(),
-                    usage.optional_work(),
-                    usage.peak_optional_storage_bytes(),
-                    text_policy::ACCOUNTING_EDITION
-                )?;
                 Ok(())
             })?;
 
@@ -760,7 +700,7 @@ fn render_explain(
                 }
             }
 
-            detail.finish(fields, args.json)
+            Ok(())
         },
     )
 }

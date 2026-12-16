@@ -5,13 +5,14 @@ use std::io::{self, Write};
 use bounded_unicode::anatomy::DecodeFailure;
 use text_policy::{
     Affinity, Attribution, BomMode, Counts, DecidingRefusal, DecidingTarget, Edition,
-    EncodingFailure, Evaluation, Exhaustion, FindingKind, FitBoundary, LimitBounds, LimitReport,
-    MeasureReport, Offset, OffsetUnit, Outcome, Policy, PolicyFinding, PolicyMatcher, RefusalClass,
-    RefusalReason, RepairConflictCause, RepairImpact, RepairRecord, SectionState, SourceEncoding,
-    SourceId, SourceInfo, SourceStage, Span, TextObservation, Unit, escape,
+    EncodingFailure, Evaluation, FindingKind, FitBoundary, LimitBounds, LimitReport, MeasureReport,
+    Offset, OffsetUnit, OperationError, Outcome, Policy, PolicyFinding, PolicyMatcher,
+    RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairRecord, Resource,
+    SectionState, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, TextObservation, Unit,
+    escape,
 };
 
-use super::{Args, Check, RawDiagnostics, RawObservation, Status, Target, names};
+use super::{Args, Check, RawDiagnostics, RawObservation, Status, names};
 
 pub(super) struct Output {
     bytes: Vec<u8>,
@@ -54,12 +55,9 @@ impl Output {
                 } else if args.json {
                     write!(out, ",\"findings_complete\":false")
                 } else if compact {
-                    write!(out, " (findings incomplete)")
+                    write!(out, " (findings truncated)")
                 } else {
-                    writeln!(
-                        out,
-                        "  Remaining findings unavailable within the processing budgets."
-                    )
+                    Ok(())
                 }
             })
         };
@@ -119,7 +117,13 @@ impl Output {
         }
         let mut stderr = io::stderr().lock();
         headline(&mut stderr, id, status)
-            .and_then(|()| writeln!(stderr, " (report exceeds output byte budget)"))
+            .and_then(|()| {
+                writeln!(
+                    stderr,
+                    " (report longer than the {}-byte output cap)",
+                    self.cap
+                )
+            })
             .map_err(super::output_error)
     }
 
@@ -143,7 +147,7 @@ impl Write for Output {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > self.cap.saturating_sub(self.bytes.len()) {
             self.exhausted = true;
-            return Err(io::Error::other("output byte budget exhausted"));
+            return Err(io::Error::other("report longer than the output cap"));
         }
         self.bytes
             .try_reserve(bytes.len())
@@ -439,26 +443,73 @@ fn short_reason(reason: &RefusalReason, edition: Edition) -> String {
     }
 }
 
-pub(super) fn exhaustion_id(ex: Exhaustion) -> &'static str {
-    match ex {
-        Exhaustion::InputBytes => "input_bytes",
-        Exhaustion::OutputBytes => "output_bytes",
-        Exhaustion::WorkingStorage => "working_storage",
-        Exhaustion::Work => "work",
-        Exhaustion::AllocationFailed => "allocation_failed",
-        Exhaustion::Internal => "internal",
+/// The JSON outcome of an operation that gave no result: `not-evaluated` for an input over its
+/// cap, otherwise `stopped`.
+pub(super) const fn stop_outcome(error: OperationError) -> &'static str {
+    match error {
+        OperationError::InputTooLarge { .. } => "not-evaluated",
+        _ => "stopped",
+    }
+}
+
+/// The JSON identifier of an operation error.
+pub(super) fn error_id(error: OperationError) -> &'static str {
+    match error {
+        OperationError::InputTooLarge { .. } => "input_too_large",
+        OperationError::Capacity {
+            resource: Resource::Output,
+            ..
+        } => "output_capacity",
+        OperationError::Capacity {
+            resource: Resource::Storage,
+            ..
+        } => "storage_capacity",
+        OperationError::AllocationFailed => "allocation_failed",
+        OperationError::Internal => "internal",
         _ => "unknown",
     }
+}
+
+/// The cap an operation error names, if any.
+fn error_limit(error: OperationError) -> Option<u64> {
+    match error {
+        OperationError::InputTooLarge { limit } | OperationError::Capacity { limit, .. } => {
+            Some(limit)
+        }
+        _ => None,
+    }
+}
+
+/// The `"error"` and `"limit"` fields of a JSON report that gave no result. An input over its
+/// cap needs no error: its outcome is `not-evaluated`.
+pub(super) fn json_error(out: &mut impl Write, error: OperationError) -> io::Result<()> {
+    if !matches!(error, OperationError::InputTooLarge { .. }) {
+        write!(out, ",\"error\":\"{}\"", error_id(error))?;
+    }
+    if let Some(limit) = error_limit(error) {
+        write!(out, ",\"limit\":{limit}")?;
+    }
+    Ok(())
 }
 
 fn json_start(out: &mut impl Write, operation: &str, status: Status) -> io::Result<()> {
     write!(out, "{{\"schema\":5,\"operation\":")?;
     json_string(out, operation)?;
     write!(out, ",\"outcome\":\"{}\"", status.outcome_id())?;
-    if let Status::Incomplete(ex) = status {
-        write!(out, ",\"exhaustion\":\"{}\"", exhaustion_id(ex))?;
+    if let Status::Stopped(error) = status {
+        json_error(out, error)?;
     }
     Ok(())
+}
+
+/// Why an operation gave no result, for a human headline.
+fn stop_reason(out: &mut impl Write, error: OperationError) -> io::Result<()> {
+    match error {
+        OperationError::InputTooLarge { limit } => {
+            write!(out, "input longer than the {limit}-byte input cap")
+        }
+        other => write!(out, "{other}"),
+    }
 }
 
 fn headline(out: &mut impl Write, id: &str, status: Status) -> io::Result<()> {
@@ -480,14 +531,17 @@ fn headline_verdict(out: &mut impl Write, id: &str, status: Status) -> io::Resul
         Status::Refused => write!(out, "refused"),
         Status::Attention => write!(out, "attention needed"),
         Status::Different => write!(out, "bytes differ"),
-        Status::Incomplete(ex) if id == "explain" => {
-            write!(
-                out,
-                "INCOMPLETE ({})",
-                super::anatomy::exhaustion_hyphen_id(ex)
-            )
+        Status::Stopped(error) => {
+            let verdict = match (error, id == "explain") {
+                (OperationError::InputTooLarge { .. }, false) => "not evaluated",
+                (OperationError::InputTooLarge { .. }, true) => "NOT EVALUATED",
+                (_, false) => "stopped",
+                (_, true) => "STOPPED",
+            };
+            write!(out, "{verdict} (")?;
+            stop_reason(out, error)?;
+            write!(out, ")")
         }
-        Status::Incomplete(ex) => write!(out, "incomplete ({ex})"),
     }
 }
 
@@ -574,73 +628,37 @@ pub(super) fn comma(out: &mut impl Write, i: usize) -> io::Result<()> {
     if i > 0 { write!(out, ",") } else { Ok(()) }
 }
 
-pub(super) fn show_complete_source(args: &Args, status: Status) -> bool {
-    args.detail && !matches!(status, Status::Incomplete(_))
-}
-
-pub(super) struct DetailWork {
-    pub(super) remaining: usize,
-    pub(super) unavailable: bool,
-}
-
-impl DetailWork {
-    pub(super) fn new(remaining: usize) -> Self {
-        Self {
-            remaining,
-            unavailable: false,
-        }
-    }
-
-    pub(super) fn charge(&mut self, bytes: usize) -> bool {
-        if let Some(remaining) = self.remaining.checked_sub(bytes) {
-            self.remaining = remaining;
-            true
-        } else {
-            self.unavailable = true;
-            false
-        }
-    }
-
-    pub(super) fn source<'a>(&mut self, source: Option<&'a [u8]>) -> Option<&'a [u8]> {
-        match source {
-            Some(bytes) => self.charge(bytes.len()).then_some(bytes),
-            None => {
-                self.unavailable = true;
-                None
-            }
-        }
-    }
-
-    pub(super) fn finish(&self, fields: &mut Fields<'_>, json: bool) -> io::Result<()> {
-        if !self.unavailable {
-            return Ok(());
-        }
-        fields.retain(|out, compact| {
-            if json {
-                write!(out, ",\"detail_unavailable\":true")
-            } else if compact {
-                write!(out, " (text detail unavailable)")
-            } else {
-                writeln!(
-                    out,
-                    "  Some text detail is unavailable within the processing budgets."
-                )
-            }
-        })
-    }
-}
-
-/// Whether a report section lists less than everything it found: truncated at its cap, or cut
-/// short by a budget. Unknown states count as short so they never read as complete.
+/// Whether a report section lists less than everything it found because of its count cap.
+/// Unknown states count as short so they never read as complete.
 pub(super) fn section_short(state: SectionState) -> bool {
     !matches!(state, SectionState::Complete | SectionState::Omitted)
 }
 
 pub(super) fn json_section_state(out: &mut impl Write, state: SectionState) -> io::Result<()> {
-    match state {
-        SectionState::Incomplete(ex) => write!(out, "{{\"incomplete\":\"{}\"}}", exhaustion_id(ex)),
-        other => write!(out, "\"{}\"", other.id()),
-    }
+    write!(out, "\"{}\"", state.id())
+}
+
+/// Report an operation that gave no result: its headline, and in JSON its error, limit and
+/// input paths.
+pub(super) fn stopped(
+    out: &mut Output,
+    args: &Args,
+    op_name: &str,
+    paths: &[(&str, &OsStr)],
+    status: Status,
+) -> Result<(), (u8, String)> {
+    out.render_doc(args, op_name, status, None, false, |fields| {
+        fields.full(|out| {
+            if !args.json {
+                return writeln!(out);
+            }
+            for (key, path) in paths {
+                write!(out, ",\"{key}\":")?;
+                json_escaped(out, path.as_encoded_bytes())?;
+            }
+            Ok(())
+        })
+    })
 }
 
 fn json_encoding(out: &mut impl Write, encoding: SourceEncoding) -> io::Result<()> {
@@ -1195,7 +1213,6 @@ pub(super) fn evaluation(
     policy: &Policy,
     eval: &Evaluation<'_>,
     status: Status,
-    detail_allowance: usize,
 ) -> Result<(), (u8, String)> {
     let report = eval.report();
     let findings_incomplete =
@@ -1209,31 +1226,19 @@ pub(super) fn evaluation(
             attribution: refused.attribution(),
             abbreviated: false,
         }),
-        _ => None,
+        Outcome::Pass(_) => None,
     };
 
-    let mut detail = DetailWork::new(detail_allowance);
-    let complete_detail = show_complete_source(args, status);
-    let source = if args.detail {
-        detail.source(complete_detail.then_some(input))
-    } else {
-        None
-    };
-    let accepted_output = if complete_detail {
-        eval.accepted()
-            .and_then(|acc| detail.source(Some(acc.as_str().as_bytes())))
-    } else {
-        None
-    };
-    let refused_candidate = if complete_detail {
-        match eval.outcome() {
-            Outcome::Refuse(refused) => refused
-                .diagnostic_candidate()
-                .and_then(|cand| detail.source(Some(cand.as_bytes()))),
-            _ => None,
+    let source = args.detail.then_some(input);
+    let accepted_output = eval
+        .accepted()
+        .filter(|_| args.detail)
+        .map(|acc| acc.as_str().as_bytes());
+    let refused_candidate = match eval.outcome() {
+        Outcome::Refuse(refused) if args.detail => {
+            refused.diagnostic_candidate().map(str::as_bytes)
         }
-    } else {
-        None
+        _ => None,
     };
 
     out.render_doc(
@@ -1269,7 +1274,6 @@ pub(super) fn evaluation(
                     let sig = match eval.outcome() {
                         Outcome::Pass(acc) => acc.consumed_signature(),
                         Outcome::Refuse(refu) => refu.consumed_signature(),
-                        Outcome::Incomplete(_) => None,
                     };
                     write!(out, ",\"consumed_signature\":")?;
                     if let Some(sig) = sig {
@@ -1404,7 +1408,7 @@ pub(super) fn evaluation(
                 if report.omitted_findings() > 0 {
                     writeln!(
                         out,
-                        "  {} finding{} omitted by the findings budget",
+                        "  {} finding{} omitted by the findings cap",
                         report.omitted_findings(),
                         plural(report.omitted_findings())
                     )?;
@@ -1420,7 +1424,7 @@ pub(super) fn evaluation(
                     if report.omitted_observations() > 0 {
                         writeln!(
                             out,
-                            "  {} observation{} omitted by the findings budget",
+                            "  {} observation{} omitted by the findings cap",
                             report.omitted_observations(),
                             plural(report.omitted_observations())
                         )?;
@@ -1436,8 +1440,7 @@ pub(super) fn evaluation(
                     writeln!(out, "  Refused candidate  {}", escape(cand))?;
                 }
                 Ok(())
-            })?;
-            detail.finish(fields, args.json)
+            })
         },
     )
 }
@@ -1454,26 +1457,12 @@ pub(super) fn measure_report(
     encoding_failure: Option<&EncodingFailure>,
     raw: Option<&RawDiagnostics>,
     status: Status,
-    detail_allowance: usize,
 ) -> Result<(), (u8, String)> {
     let observations_incomplete = report.is_some_and(|r| section_short(r.observations_state()))
         || raw.is_some_and(|r| section_short(r.observations_state));
 
     let decision = encoding_failure.map(|failure| Decision::Encoding { failure });
-
-    let mut detail = DetailWork::new(detail_allowance);
-    let complete_detail = show_complete_source(args, status);
-    let raw_complete = raw.is_none_or(|r| r.scanned_end == input.len());
-    let source = if args.detail {
-        if complete_detail && raw_complete {
-            detail.source(Some(input))
-        } else {
-            detail.unavailable = true;
-            None
-        }
-    } else {
-        None
-    };
+    let source = args.detail.then_some(input);
 
     out.render_doc(
         args,
@@ -1544,13 +1533,7 @@ pub(super) fn measure_report(
                             None => (SectionState::Omitted, 0),
                         };
                         write!(out, ",\"sections\":{{\"counts\":")?;
-                        json_section_state(
-                            out,
-                            match status {
-                                Status::Incomplete(ex) => SectionState::Incomplete(ex),
-                                _ => SectionState::Omitted,
-                            },
-                        )?;
+                        json_section_state(out, SectionState::Omitted)?;
                         write!(out, ",\"observations\":")?;
                         json_section_state(out, obs_state)?;
                         write!(out, "}},\"counts\":null,\"consumed_signature\":null")?;
@@ -1599,7 +1582,7 @@ pub(super) fn measure_report(
                     if report.omitted_observations() > 0 {
                         writeln!(
                             out,
-                            "  {} observation{} omitted by the findings budget",
+                            "  {} observation{} omitted by the findings cap",
                             report.omitted_observations(),
                             plural(report.omitted_observations())
                         )?;
@@ -1633,7 +1616,7 @@ pub(super) fn measure_report(
                         if raw.omitted_observations > 0 {
                             writeln!(
                                 out,
-                                "  {} observation{} omitted by the findings budget",
+                                "  {} observation{} omitted by the findings cap",
                                 raw.omitted_observations,
                                 plural(raw.omitted_observations)
                             )?;
@@ -1644,31 +1627,20 @@ pub(super) fn measure_report(
                     writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
                 }
                 Ok(())
-            })?;
-            detail.finish(fields, args.json)
+            })
         },
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn terminal(
     out: &mut Output,
     args: &Args,
-    target: Target,
     edition: Edition,
     file: &OsStr,
     bytes: &[u8],
     check: &Check,
-    examined: usize,
-    remaining: usize,
 ) -> Result<(), (u8, String)> {
-    let mut detail = DetailWork::new(remaining);
-    let complete = examined == bytes.len();
-    let source = if args.detail {
-        detail.source(complete.then_some(bytes))
-    } else {
-        None
-    };
+    let source = args.detail.then_some(bytes);
     let decision = check
         .deciding
         .as_ref()
@@ -1679,10 +1651,10 @@ pub(super) fn terminal(
 
     out.render_doc(
         args,
-        target.id(),
+        "terminal",
         check.status,
         decision,
-        !complete,
+        false,
         |fields| {
             fields.full(|out| {
                 if args.json {
@@ -1690,7 +1662,6 @@ pub(super) fn terminal(
                         Status::Clear => "pass",
                         Status::Attention => "attention",
                         Status::Invalid => "invalid_utf8",
-                        Status::Incomplete(_) => "incomplete",
                         _ => "refused",
                     };
                     write!(out, ",\"status\":\"{status_label}\",\"path\":")?;
@@ -1699,8 +1670,9 @@ pub(super) fn terminal(
                     json_string(out, edition.id())?;
                     write!(
                         out,
-                        ",\"rules_version\":{},\"scanned\":[0,{examined}],\"omitted_findings\":{},\"findings\":[",
+                        ",\"rules_version\":{},\"scanned\":[0,{}],\"omitted_findings\":{},\"findings\":[",
                         super::terminal::RULES_VERSION,
+                        bytes.len(),
                         check.omitted
                     )?;
                     for (i, finding) in check.findings.iter().enumerate() {
@@ -1743,7 +1715,7 @@ pub(super) fn terminal(
                 if check.omitted > 0 {
                     writeln!(
                         out,
-                        "  {} finding{} omitted by the findings budget",
+                        "  {} finding{} omitted by the findings cap",
                         check.omitted,
                         plural(check.omitted)
                     )?;
@@ -1752,8 +1724,7 @@ pub(super) fn terminal(
                     writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
                 }
                 Ok(())
-            })?;
-            detail.finish(fields, args.json)
+            })
         },
     )
 }
@@ -1768,15 +1739,7 @@ pub(super) fn compare(
     b: &[u8],
     status: Status,
     difference: Option<usize>,
-    remaining: usize,
 ) -> Result<(), (u8, String)> {
-    let mut detail = DetailWork::new(remaining);
-    let show_source = if show_complete_source(args, status) {
-        detail.charge(a.len().saturating_add(b.len()))
-    } else {
-        detail.unavailable = args.detail;
-        false
-    };
     let decision = difference.map(Decision::Difference);
     out.render_doc(args, "compare", status, decision, false, |fields| {
         fields.full(|out| {
@@ -1785,19 +1748,18 @@ pub(super) fn compare(
                 json_escaped(out, before.as_encoded_bytes())?;
                 write!(out, ",\"after\":")?;
                 json_escaped(out, after.as_encoded_bytes())?;
-                if show_source {
+                if args.detail {
                     json_source(out, "before_source", a)?;
                     json_source(out, "after_source", b)?;
                 }
             } else {
                 writeln!(out)?;
-                if show_source {
+                if args.detail {
                     writeln!(out, "  Before {}  {}", super::quote(before), escape(a))?;
                     writeln!(out, "  After  {}  {}", super::quote(after), escape(b))?;
                 }
             }
             Ok(())
-        })?;
-        detail.finish(fields, args.json)
+        })
     })
 }

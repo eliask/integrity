@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::convert::Infallible;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -7,13 +8,10 @@ use bounded_unicode::anatomy::{
     DecodeFailure, DecodePrefixOutcome, GeneralCategory, RawScript, ScriptExtensions,
     observe_verified_prefix,
 };
-use bounded_unicode::{Edition, ScalarName, WorkBudget, WorkExhausted};
-use text_policy::{Exhaustion, escape};
+use bounded_unicode::{Edition, Meter, ScalarName};
+use text_policy::{OperationError, escape};
 
-use super::render::{
-    Decision, DetailWork, Output, comma, json_escaped, json_source, json_string, plural,
-    show_complete_source,
-};
+use super::render::{Decision, Output, comma, json_escaped, json_source, json_string, plural};
 use super::{Args, ByteSpan, InputEncoding, Status};
 
 const GRAPHEME_EXCERPT_CAP: usize = 256;
@@ -22,7 +20,6 @@ const GRAPHEME_EXCERPT_CAP: usize = 256;
 pub(super) enum DecodeStatus {
     Complete,
     Failed,
-    Incomplete(Exhaustion),
 }
 
 impl DecodeStatus {
@@ -30,7 +27,6 @@ impl DecodeStatus {
         match self {
             Self::Complete => "complete",
             Self::Failed => "failed",
-            Self::Incomplete(_) => "incomplete",
         }
     }
 
@@ -38,7 +34,6 @@ impl DecodeStatus {
         match self {
             Self::Complete => Status::Clear,
             Self::Failed => Status::Invalid,
-            Self::Incomplete(ex) => Status::Incomplete(ex),
         }
     }
 }
@@ -127,7 +122,7 @@ pub(super) struct AnatomyReport {
     valid_prefix_end: usize,
     total_scalars: usize,
     total_utf16_units: usize,
-    total_graphemes: Option<usize>,
+    total_graphemes: usize,
     failure: Option<DecodeFailure>,
     scalars: Vec<AnatomyScalar>,
     omitted_scalars: usize,
@@ -135,13 +130,23 @@ pub(super) struct AnatomyReport {
     omitted_graphemes: usize,
 }
 
-enum AnatomyBreak {
-    Exhausted(Exhaustion),
+/// An allocation for the retained scalars or clusters failed.
+struct AllocationFailed;
+
+impl From<Infallible> for AllocationFailed {
+    fn from(never: Infallible) -> Self {
+        match never {}
+    }
 }
 
-impl From<WorkExhausted> for AnatomyBreak {
-    fn from(_: WorkExhausted) -> Self {
-        Self::Exhausted(Exhaustion::Work)
+/// Anatomy decodes the whole input, which the input cap bounds, so it charges no work.
+struct Unmetered;
+
+impl Meter for Unmetered {
+    type Error = Infallible;
+
+    fn charge(&mut self, _units: u64) -> Result<(), Infallible> {
+        Ok(())
     }
 }
 
@@ -154,7 +159,7 @@ fn try_push_escaped_scalar(
     truncated: &mut bool,
     scalar: char,
     retain_text: bool,
-) -> Result<(), AnatomyBreak> {
+) -> Result<(), AllocationFailed> {
     if !retain_text || *truncated {
         return Ok(());
     }
@@ -163,13 +168,11 @@ fn try_push_escaped_scalar(
     let piece = format!("{}", escape(encoded.as_bytes()));
     if out.len().saturating_add(piece.len()) > GRAPHEME_EXCERPT_CAP {
         *truncated = true;
-        out.try_reserve(3)
-            .map_err(|_| AnatomyBreak::Exhausted(Exhaustion::AllocationFailed))?;
+        out.try_reserve(3).map_err(|_| AllocationFailed)?;
         out.push_str("...");
         return Ok(());
     }
-    out.try_reserve(piece.len())
-        .map_err(|_| AnatomyBreak::Exhausted(Exhaustion::AllocationFailed))?;
+    out.try_reserve(piece.len()).map_err(|_| AllocationFailed)?;
     out.push_str(&piece);
     Ok(())
 }
@@ -185,7 +188,7 @@ fn start_grapheme(
     scalar: char,
     overlaps_range: bool,
     retain_text: bool,
-) -> Result<AnatomyGrapheme, AnatomyBreak> {
+) -> Result<AnatomyGrapheme, AllocationFailed> {
     let mut escaped = String::new();
     let mut escaped_truncated = false;
     try_push_escaped_scalar(&mut escaped, &mut escaped_truncated, scalar, retain_text)?;
@@ -208,14 +211,12 @@ fn push_grapheme_if_in_range(
     omitted: &mut usize,
     cap: usize,
     cluster: AnatomyGrapheme,
-) -> Result<(), AnatomyBreak> {
+) -> Result<(), AllocationFailed> {
     if !cluster.overlaps_range {
         return Ok(());
     }
     if graphemes.len() < cap {
-        graphemes
-            .try_reserve(1)
-            .map_err(|_| AnatomyBreak::Exhausted(Exhaustion::AllocationFailed))?;
+        graphemes.try_reserve(1).map_err(|_| AllocationFailed)?;
         graphemes.push(cluster);
     } else {
         *omitted += 1;
@@ -231,33 +232,11 @@ pub(super) fn run_anatomy(
     range: Option<ByteSpan>,
     encoding: InputEncoding,
 ) -> Result<u8, (u8, String)> {
-    let input_cap = usize::try_from(args.budget.input_bytes()).unwrap_or(usize::MAX);
-    let input = super::read(file, input_cap)?;
-    let edition = *edition;
-    let has_anatomy = edition.has_anatomy();
-    let has_scalar_names = edition.has_scalar_names();
-
-    if input.len() > input_cap {
-        let report = AnatomyReport {
-            decode_status: DecodeStatus::Incomplete(Exhaustion::InputBytes),
-            encoding,
-            range,
-            edition,
-            has_anatomy,
-            has_scalar_names,
-            valid_prefix_end: 0,
-            total_scalars: 0,
-            total_utf16_units: 0,
-            total_graphemes: None,
-            failure: None,
-            scalars: Vec::new(),
-            omitted_scalars: 0,
-            graphemes: Vec::new(),
-            omitted_graphemes: 0,
-        };
-        render_anatomy(out, args, file, &input, &report, 0)?;
-        return Ok(report.decode_status.cli_status().exit());
+    let input = super::read(file, super::input_cap(args.caps))?;
+    if let Err(error) = super::admit(input.len(), args.caps) {
+        return super::stop(out, args, "anatomy", &[("path", file)], error);
     }
+    let edition = *edition;
 
     if let Some(ref span) = range
         && span.end > input.len()
@@ -273,7 +252,6 @@ pub(super) fn run_anatomy(
         ));
     }
 
-    let mut meter = WorkBudget::new(args.budget.work());
     let mut boundaries = edition.grapheme_boundaries();
     let mut valid_prefix_end = 0usize;
     let mut total_scalars = 0usize;
@@ -285,6 +263,7 @@ pub(super) fn run_anatomy(
     let mut omitted_graphemes = 0usize;
     let mut current_grapheme: Option<AnatomyGrapheme> = None;
 
+    let mut meter = Unmetered;
     let outcome = observe_verified_prefix(encoding.to_raw_source(&input), &mut meter, |item, _| {
         let scalar = item.scalar;
         let utf16_len = scalar.len_utf16();
@@ -358,9 +337,7 @@ pub(super) fn run_anatomy(
 
         if in_range {
             if scalars.len() < args.findings_cap {
-                scalars
-                    .try_reserve(1)
-                    .map_err(|_| AnatomyBreak::Exhausted(Exhaustion::AllocationFailed))?;
+                scalars.try_reserve(1).map_err(|_| AllocationFailed)?;
                 scalars.push(AnatomyScalar {
                     index: scalar_idx,
                     scalar,
@@ -383,49 +360,32 @@ pub(super) fn run_anatomy(
         Ok(())
     });
 
-    let (decode_status, failure, detail_allowance) = match outcome {
+    let (decode_status, failure) = match outcome.and_then(|outcome| {
+        if let Some(last) = current_grapheme.take() {
+            push_grapheme_if_in_range(
+                &mut graphemes,
+                &mut omitted_graphemes,
+                args.findings_cap,
+                last,
+            )?;
+        }
+        Ok(outcome)
+    }) {
         Ok(DecodePrefixOutcome::Complete { consumed }) => {
             valid_prefix_end = consumed;
-            if let Some(last) = current_grapheme.take()
-                && let Err(AnatomyBreak::Exhausted(ex)) = push_grapheme_if_in_range(
-                    &mut graphemes,
-                    &mut omitted_graphemes,
-                    args.findings_cap,
-                    last,
-                )
-            {
-                (DecodeStatus::Incomplete(ex), None, 0)
-            } else {
-                let rem = match args.budget.optional_work() {
-                    Some(opt) => usize::try_from(opt).unwrap_or(usize::MAX),
-                    None => usize::try_from(meter.remaining()).unwrap_or(usize::MAX),
-                };
-                (DecodeStatus::Complete, None, rem)
-            }
+            (DecodeStatus::Complete, None)
         }
         Ok(DecodePrefixOutcome::Invalid {
             valid_prefix_end: prefix_end,
             failure,
         }) => {
             valid_prefix_end = prefix_end;
-            if let Some(last) = current_grapheme.take()
-                && let Err(AnatomyBreak::Exhausted(ex)) = push_grapheme_if_in_range(
-                    &mut graphemes,
-                    &mut omitted_graphemes,
-                    args.findings_cap,
-                    last,
-                )
-            {
-                (DecodeStatus::Incomplete(ex), None, 0)
-            } else {
-                let rem = match args.budget.optional_work() {
-                    Some(opt) => usize::try_from(opt).unwrap_or(usize::MAX),
-                    None => usize::try_from(meter.remaining()).unwrap_or(usize::MAX),
-                };
-                (DecodeStatus::Failed, Some(failure), rem)
-            }
+            (DecodeStatus::Failed, Some(failure))
         }
-        Err(AnatomyBreak::Exhausted(ex)) => (DecodeStatus::Incomplete(ex), None, 0),
+        Err(AllocationFailed) => {
+            let error = OperationError::AllocationFailed;
+            return super::stop(out, args, "anatomy", &[("path", file)], error);
+        }
     };
 
     let report = AnatomyReport {
@@ -433,19 +393,19 @@ pub(super) fn run_anatomy(
         encoding,
         range,
         edition,
-        has_anatomy,
-        has_scalar_names,
+        has_anatomy: edition.has_anatomy(),
+        has_scalar_names: edition.has_scalar_names(),
         valid_prefix_end,
         total_scalars,
         total_utf16_units,
-        total_graphemes: Some(total_graphemes),
+        total_graphemes,
         failure,
         scalars,
         omitted_scalars,
         graphemes,
         omitted_graphemes,
     };
-    render_anatomy(out, args, file, &input, &report, detail_allowance)?;
+    render_anatomy(out, args, file, &input, &report)?;
     Ok(report.decode_status.cli_status().exit())
 }
 
@@ -482,24 +442,14 @@ fn render_anatomy(
     file: &OsStr,
     input: &[u8],
     report: &AnatomyReport,
-    detail_allowance: usize,
 ) -> Result<(), (u8, String)> {
     let status = report.decode_status.cli_status();
     let decision = report
         .failure
         .as_ref()
         .map(|failure| Decision::AnatomyFailure { failure });
-    let findings_incomplete = matches!(report.decode_status, DecodeStatus::Incomplete(_))
-        || report.omitted_scalars > 0
-        || report.omitted_graphemes > 0;
-
-    let mut detail = DetailWork::new(detail_allowance);
-    let complete_detail = show_complete_source(args, status);
-    let source = if args.detail {
-        detail.source(complete_detail.then_some(input))
-    } else {
-        None
-    };
+    let findings_incomplete = report.omitted_scalars > 0 || report.omitted_graphemes > 0;
+    let source = args.detail.then_some(input);
 
     out.render_doc(
         args,
@@ -545,12 +495,7 @@ fn render_anatomy(
                         report.total_scalars,
                         report.total_utf16_units
                     )?;
-                    if let Some(g) = report.total_graphemes {
-                        write!(out, "{g}")?;
-                    } else {
-                        write!(out, "null")?;
-                    }
-                    write!(out, "}},\"failure\":")?;
+                    write!(out, "{}}},\"failure\":", report.total_graphemes)?;
                     if let Some(ref f) = report.failure {
                         write!(out, "{{\"start\":{},\"end\":{},\"reason\":", f.start, f.end)?;
                         json_string(out, f.reason.as_str())?;
@@ -661,11 +606,8 @@ fn render_anatomy(
                     report.total_utf16_units,
                     plural(report.total_utf16_units),
                 )?;
-                if let Some(g) = report.total_graphemes {
-                    write!(out, ", {g} grapheme cluster{}", plural(g))?;
-                } else {
-                    write!(out, ", graphemes unavailable")?;
-                }
+                let graphemes = report.total_graphemes;
+                write!(out, ", {graphemes} grapheme cluster{}", plural(graphemes))?;
                 write!(out, " | {}", report.encoding.id())?;
                 writeln!(out, " | edition {}", report.edition.id())?;
 
@@ -733,7 +675,7 @@ fn render_anatomy(
                 if report.omitted_scalars > 0 {
                     writeln!(
                         out,
-                        "  {} scalar{} omitted by the findings budget",
+                        "  {} scalar{} omitted by the findings cap",
                         report.omitted_scalars,
                         plural(report.omitted_scalars)
                     )?;
@@ -756,7 +698,7 @@ fn render_anatomy(
                 if report.omitted_graphemes > 0 {
                     writeln!(
                         out,
-                        "  {} grapheme cluster{} omitted by the findings budget",
+                        "  {} grapheme cluster{} omitted by the findings cap",
                         report.omitted_graphemes,
                         plural(report.omitted_graphemes)
                     )?;
@@ -766,25 +708,7 @@ fn render_anatomy(
                     writeln!(out, "  Source {}  {}", super::quote(file), escape(source))?;
                 }
                 Ok(())
-            })?;
-            detail.finish(fields, args.json)
+            })
         },
-    )?;
-
-    if !args.json && !out.bytes().is_empty() {
-        let _ = detail_allowance;
-    }
-    Ok(())
-}
-
-pub(super) fn exhaustion_hyphen_id(ex: Exhaustion) -> &'static str {
-    match ex {
-        Exhaustion::InputBytes => "input-bytes",
-        Exhaustion::OutputBytes => "output-bytes",
-        Exhaustion::WorkingStorage => "working-storage",
-        Exhaustion::Work => "work",
-        Exhaustion::AllocationFailed => "allocation-failed",
-        Exhaustion::Internal => "internal",
-        _ => "unknown",
-    }
+    )
 }

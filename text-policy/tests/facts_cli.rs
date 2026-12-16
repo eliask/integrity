@@ -178,7 +178,7 @@ fn results_give_one_line_per_sample_and_name_the_input() {
 }
 
 #[test]
-fn record_and_budget_problems_have_distinct_exit_status() {
+fn record_and_cap_problems_have_distinct_exit_status() {
     let duplicate = write_samples("dup.jsonl", &[RECORDS[0], RECORDS[0]]);
     let (code, _, stderr) = run(&["facts", "--samples", duplicate.to_str().unwrap()]);
     assert_eq!(code, 2);
@@ -193,19 +193,37 @@ fn record_and_budget_problems_have_distinct_exit_status() {
     assert_eq!(code, 2);
     assert!(stderr.contains("line 1"), "{stderr}");
 
-    // Running out of budget on one sample still writes the summary and exits 3.
-    let samples = write_samples("budget.jsonl", RECORDS);
-    let (code, stdout, _) = run(&[
-        "facts",
-        "--samples",
-        samples.to_str().unwrap(),
-        "--work",
-        "40",
-    ]);
+    // A sample over the input cap is not inspected, and one that needs more storage than its
+    // cap stops. Either way the summary is still written, with exit status 3.
+    let samples = write_samples("caps.jsonl", RECORDS);
+    let samples = samples.to_str().unwrap();
+    let (code, stdout, _) = run(&["facts", "--samples", samples, "--input-bytes", "20"]);
     assert_eq!(code, 3);
     let summary = Json::parse(&stdout);
     let all = &summary.field("strata").list()[0];
-    assert_ne!(all.field("incomplete").field("work").text(), "0");
+    assert_eq!(all.field("completed").text(), "11");
+    assert_eq!(all.field("incomplete").field("input_too_large").text(), "1");
+    let (code, stdout, _) = run(&["facts", "--samples", samples, "--storage-bytes", "0"]);
+    assert_eq!(code, 3);
+    let summary = Json::parse(&stdout);
+    let all = &summary.field("strata").list()[0];
+    assert_eq!(all.field("completed").text(), "0");
+    assert_eq!(
+        all.field("incomplete").field("storage_capacity").text(),
+        "12"
+    );
+
+    let output = pipe(&["facts", "--input-bytes", "2", "-"], b"abc");
+    assert_eq!(output.status.code(), Some(3));
+    let result = Json::parse(&output.stdout);
+    assert_eq!(result.field("outcome").text(), "not-evaluated");
+    assert_eq!(result.field("limit").num(), 2);
+    let output = pipe(&["facts", "--storage-bytes", "0", "-"], b"abc");
+    assert_eq!(output.status.code(), Some(3));
+    let result = Json::parse(&output.stdout);
+    assert_eq!(result.field("outcome").text(), "stopped");
+    assert_eq!(result.field("error").text(), "storage_capacity");
+    assert_eq!(result.field("limit").num(), 0);
 
     // Matches are facts, not refusals: a text full of them exits 0.
     let output = pipe(&["facts", "-"], "a\u{200B}b\u{202E}c\u{0007}".as_bytes());
@@ -222,6 +240,47 @@ fn record_and_budget_problems_have_distinct_exit_status() {
         Json::parse(&output.stdout).field("outcome").text(),
         "invalid-encoding"
     );
+}
+
+#[test]
+fn aggregate_bounds_refuse_past_their_limit() {
+    // RECORDS[0..3] are three IDs of three bytes each in two strata.
+    let samples = write_samples("bounds.jsonl", &RECORDS[..3]);
+    let samples = samples.to_str().unwrap();
+    for (flag, at, past) in [
+        ("--max-ids", "3", "2"),
+        ("--max-id-bytes", "9", "8"),
+        ("--max-strata", "2", "1"),
+    ] {
+        let by = ["--by", "lang"];
+        let (code, _, stderr) =
+            run(&[&["facts", "--samples", samples, flag, at][..], &by].concat());
+        assert_eq!(code, 0, "{flag} {at}: {stderr}");
+        let (code, stdout, stderr) =
+            run(&[&["facts", "--samples", samples, flag, past][..], &by].concat());
+        assert_eq!(code, 2, "{flag} {past}");
+        assert!(stdout.is_empty(), "{flag} {past}");
+        assert!(stderr.contains(&format!("{flag} {past}")), "{stderr}");
+        assert!(stderr.contains("line 3"), "{stderr}");
+    }
+
+    // Merging counts strata too.
+    let tha = dir().join("bounds-tha.json");
+    let lat = dir().join("bounds-lat.json");
+    std::fs::write(&tha, summarize(&write_samples("tha.jsonl", &RECORDS[..2]))).unwrap();
+    std::fs::write(&lat, summarize(&write_samples("lat.jsonl", &RECORDS[2..4]))).unwrap();
+    let merge = [
+        "facts",
+        "--merge",
+        tha.to_str().unwrap(),
+        lat.to_str().unwrap(),
+    ];
+    let (code, _, stderr) = run(&[&merge[..], &["--max-strata", "2"]].concat());
+    assert_eq!(code, 0, "{stderr}");
+    let (code, stdout, stderr) = run(&[&merge[..], &["--max-strata", "1"]].concat());
+    assert_eq!(code, 2);
+    assert!(stdout.is_empty());
+    assert!(stderr.contains("--max-strata 1"), "{stderr}");
 }
 
 #[test]

@@ -50,7 +50,7 @@ Every report names the Unicode edition whose data it used, such as `edition u18.
 
 ## Count what texts contain
 
-`facts` counts what a text contains under one edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8 and 3 when a budget runs out. The format is experimental, and every result and summary names it in `format`.
+`facts` counts what a text contains under one edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8 and 3 when a text is longer than `--input-bytes` or needs more working storage than `--storage-bytes`. The format is experimental, and every result and summary names it in `format`.
 
 ```sh
 text-inspect facts copied.txt
@@ -62,6 +62,7 @@ text-inspect facts --manifest
 - **Features.** Each feature has an ID such as `prop/gc/Cf@1` (General_Category), `script/scx/Thai@1` (Script_Extensions membership), `rule/invisibles@1` (every completed match of that rule against the original text, without repairs), `repertoire/latin@1` (what that one pack refuses) or `exempt/invisibles@1/word-break-zwsp` (a zero-width space that `invisibles@1` passes between Thai words). `--manifest` lists them in order with their counting unit. Every result carries `feature_digest`, the SHA-256 of that manifest, so counts from different vocabularies cannot be mixed by mistake.
 - **One text.** A result gives the lengths, the nonzero counts, up to `--spans` byte spans per feature (default 4) and two flags. `counts_complete` is false only when counting stopped. `detail_complete` is false when spans were left out, which never changes a count.
 - **Samples.** `--samples` reads JSON Lines records with a string `id` and a string `text`, inspects each text on its own, and prints a summary per value of the `--by` field. The summary holds integer counts as decimal strings, the SHA-256 of each samples file, and up to `--witnesses` spans per feature (default 5). It keeps the spans with the lowest hash of sample, feature and span, so `--merge` of summaries over disjoint samples gives the same summary as one run. Merging the same samples file twice fails.
+- **Bounds.** A samples run keeps every sample ID to refuse duplicates, and a summary keeps one entry per stratum. `--max-ids` (default 1,000,000), `--max-id-bytes` (default 67,108,864) and `--max-strata` (default 4,096, also checked when merging) bound them. Exceeding one exits 2 with a message naming the bound.
 - **Scalar inventory.** `--inventory` inspects every Unicode scalar value alone, and `--ranges ID` lists one population. [Coverage audit](../coverage/u18.0.0-e18.0-cldr49-r1/audit.md)
 
 ## Policy strings
@@ -86,29 +87,31 @@ You can also type a short form, which leaves out `tp1:`, the edition and the che
 | 0 | Valid UTF-8, passing policy, equal bytes, or clear terminal check |
 | 1 | Malformed UTF-8, policy refusal, byte difference, or terminal check that needs review |
 | 2 | Usage, I/O, or internal failure |
-| 3 | Incomplete work because a budget ran out |
+| 3 | No result: an input longer than `--input-bytes` is not evaluated, and an operation that needs more output or storage than its cap, or whose allocation fails, stops |
 
-`compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts accepted `Outcome::Pass` output bytes on standard output and sends a status headline to standard error. Redirect it to a separate file to keep your draft available. `--write` never emits a refused candidate; if accepted output bytes exceed remaining work or `--output-bytes`, `--write` exits 3 with standard output empty.
+`compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts accepted `Outcome::Pass` output bytes on standard output and sends a status headline to standard error. Redirect it to a separate file to keep your draft available. `--write` never emits a refused candidate; if accepted output bytes exceed `--output-bytes`, `--write` exits 3 with standard output empty.
 
 ## JSON
 
 Add `--json` to write one report object. For raw profile output, use `--write` by itself, since `--json` and `--detail` use standard output for the report.
 
-Check the exit code and standard output before parsing. If the report exceeds `--output-bytes`, the inspector keeps the exit code and emits a shorter object with the schema version (`5`), `operation`, `outcome`, and any `exhaustion` limit. It tries to include the `reason`, `deciding_refusal`, `attribution` (or `first_difference` for comparisons), then notices about incomplete findings (`findings_complete: false`), unavailable detail (`detail_unavailable: true`), and `limits` entries. A short rule refusal gives the rule ID in `reason` and omits `attribution` if only the reason and deciding tuple fit. If even the compact object exceeds the cap, it writes the headline to standard error.
+Check the exit code and standard output before parsing. If the report exceeds `--output-bytes`, the inspector keeps the exit code and emits a shorter object with the schema version (`5`), `operation`, `outcome`, and any `error` and `limit`. It tries to include the `reason`, `deciding_refusal`, `attribution` (or `first_difference` for comparisons), then the notice of truncated findings (`findings_complete: false`) and `limits` entries. A short rule refusal gives the rule ID in `reason` and omits `attribution` if only the reason and deciding tuple fit. If even the compact object exceeds the cap, it writes the headline to standard error.
 
-Each object has `schema` set to `5`, an `operation` such as `inspect`, `measure`, `prose@1`, `label@1`, `Custom`, `code-bidi`, `terminal`, or `compare`, and an `outcome` (`pass`, `refuse`, or `incomplete`).
+Each object has `schema` set to `5`, an `operation` such as `inspect`, `measure`, `prose@1`, `label@1`, `Custom`, `code-bidi`, `terminal`, or `compare`, and an `outcome` (`pass`, `refuse`, `not-evaluated`, or `stopped`).
 
-- `incomplete` includes `exhaustion` (`input_bytes`, `work`, `output_bytes`, `working_storage`, `allocation_failed`, or `internal`). Reports omit detailed source strings (`source`, `before_source`, `after_source`, `output`, `refused_candidate`) when incomplete.
-- `inspect` and `measure` include `edition`, `edition_digest`, `unicode`, `emoji`, `cldr`, `sources`, `sections` (`counts`, `observations`), `counts`, `consumed_signature`, `omitted_observations`, and `observations`. On invalid UTF-8 `inspect` falls back to bounded raw-byte `observations` with `scanned` so observations after the invalid sequence remain inspectable. `terminal` includes `edition`.
-- Each `sections` entry is `complete` (everything found is listed), `truncated` (the list stops at `--findings` and `omitted_findings` or `omitted_observations` counts the rest), `{"incomplete": EXHAUSTION}` (a budget ran out first) or `omitted` (not computed). Any truncated or incomplete list adds `findings_complete: false`.
+- `not-evaluated` means an input was longer than `--input-bytes`, which the report gives as `limit`. `stopped` gives an `error` (`output_capacity`, `storage_capacity`, `allocation_failed`, or `internal`) and, for a capacity, the cap as `limit`. Neither has a result: besides these fields the report names only the input `path` (`before` and `after` for `compare`).
+- `inspect` and `measure` include `edition`, `edition_digest`, `unicode`, `emoji`, `cldr`, `sources`, `sections` (`counts`, `observations`), `counts`, `consumed_signature`, `omitted_observations`, and `observations`. On invalid UTF-8 `inspect` falls back to raw-byte `observations` with `scanned` so observations after the invalid sequence remain inspectable. `terminal` includes `edition`.
+- Each `sections` entry is `complete` (everything found is listed), `truncated` (the list stops at `--findings` and `omitted_findings` or `omitted_observations` counts the rest) or `omitted` (not computed). Any truncated list adds `findings_complete: false`.
 - Policy evaluations (`prose@1`, `label@1`, `Custom`, `code-bidi`) include `policy` (`semantics: "core@1"`, edition metadata, `label`, `policy_string`, `repertoire`, `rules`, `limits`, and `bom`), `sources`, `sections` (`counts`, `findings`, `observations`, `edit_map`), `input_counts`, `candidate_counts`, `output_counts`, `consumed_signature`, `omitted_findings`, `findings`, `omitted_observations`, `observations`, `repairs`, and `limits`.
-- Refusals include `reason`, `deciding_refusal` (`class`, `target`, `source`), and `attribution`. Every retained `findings` entry gives `matcher`, `kind`, `name`, optional `scalar`/`classes`/`decomposition_tag`, and `attribution`. Every `repairs` entry gives `rule`, `impact`, `pass_input_range`, `replacement`, `attribution`, and `final_span`. Every `limits` entry gives `unit`, `min`, `max`, `actual`, and `fit_boundary` (`fits_through` with `offset`, `no_fit`, or `unavailable`). With `--detail`, passing evaluations can include `output` and refusals can include `refused_candidate` when candidate text is available within budgets. [Report fixtures](../tests/fixtures/inspector)
+- Refusals include `reason`, `deciding_refusal` (`class`, `target`, `source`), and `attribution`. Every retained `findings` entry gives `matcher`, `kind`, `name`, optional `scalar`/`classes`/`decomposition_tag`, and `attribution`. Every `repairs` entry gives `rule`, `impact`, `pass_input_range`, `replacement`, `attribution`, and `final_span`. Every `limits` entry gives `unit`, `min`, `max`, `actual`, and `fit_boundary` (`fits_through` with `offset`, `no_fit`, or `unavailable`). With `--detail`, passing evaluations can include `output` and refusals can include `refused_candidate` when candidate text is available. [Report fixtures](../tests/fixtures/inspector)
 
-## Budgets
+## Caps
 
 | Flag | Default | Scope |
 | --- | ---: | --- |
-| `--input-bytes` | 131,072 | Input bytes per invocation, shared by both files in a comparison |
-| `--work` | 8,388,608 | Processing across all passes, including detail rendering and `--write` copy allowance |
-| `--findings` | 100 | Retained findings and observations, with the same verdict at any cap. Use `--detail` to show all retained findings in the text report. |
-| `--output-bytes` | 2,097,152 | Report or profile output bytes |
+| `--input-bytes` | 131,072 | Bytes of each input, shared by both files in a comparison. A longer input is not evaluated; the inspector reads at most one byte past the cap. |
+| `--output-bytes` | 2,097,152 | Text an operation produces, such as repaired output, and the bytes of the report or of `--write` output. A refused candidate longer than the cap is left out. |
+| `--storage-bytes` | Set from `--input-bytes`; `--help` prints it | Working storage an evaluation holds at once |
+| `--findings` | 100 | Retained findings, observations, scalars and grapheme clusters, with the same verdict at any cap. Use `--detail` to show all retained findings in the text report. |
+
+An operation that needs more output or storage than its cap stops with exit status 3 and reports no result. A report longer than `--output-bytes` is shortened as [JSON](#json) describes.
