@@ -17,12 +17,13 @@ pub fn pipe(args: &[&str], bytes: &[u8]) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .expect("start text-inspect");
-    child
-        .stdin
-        .take()
-        .expect("piped stdin")
-        .write_all(bytes)
-        .expect("write input");
+    // A usage error exits before reading standard input, which closes the pipe.
+    match child.stdin.take().expect("piped stdin").write_all(bytes) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => {
+            panic!("write input: {error}")
+        }
+        _ => {}
+    }
     child.wait_with_output().expect("read child output")
 }
 
