@@ -90,6 +90,12 @@ echo "== Policy document digest vectors =="
         exit 1
     fi
 )
+# An independent Node.js reader checks the digests and the policy string vectors.
+if ! command -v node >/dev/null; then
+    echo "node is required to cross-check the policy document vectors." >&2
+    exit 1
+fi
+node text-policy/spec/vectors/verify_vectors.mjs
 
 echo "== Dependency policy =="
 "${run_python[@]}" - <<'PY'
