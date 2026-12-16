@@ -304,7 +304,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/rlo-filename` | refuses: `bidi-controls@1` | refuses: `bidi-controls@1` | warns: `Direction controls: right-to-left override · U+202E` |
 | `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | warns: `Control characters: bell · U+0007` |
 | `altered/mixed-digits` | passes | passes | names: `Latin and Arabic/Thaana/Yezidi text` |
-| `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | names: `Latin text · Letters with separate accents (1)` |
+| `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | warns: `Excessive combining marks: U+0065 U+0301 U+0302 U+0303 U+0304 U+0306 U+0307 U+0308 U+030A` |
 | `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `Latin text` |
 | `altered/tag-payload` | refuses: `tag-payloads@1` | refuses: `tag-payloads@1` | warns: `Hidden tag text: U+E0041 U+E0042 U+E0043` |
 | `altered/noncharacter` | refuses: `unassigned@1` | refuses: `unassigned@1` | warns: `Unassigned and noncharacter codes: noncharacter · U+FDD0` |
@@ -329,7 +329,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/myanmar-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<101D>]ogle · Myanmar U+101D` |
 <!-- END TABLE: fixture-outcomes -->
 
-Of the 28 altered fixtures, `label@1` refuses 20: the 10 that hide a letter of another script in a word, the mathematical bold a in `altered/bold-letter` and 9 others, which `prose@1` refuses too. Both delete the hidden character from 4 with the paste-debris repair, trim the trailing spaces from 1 and pass the 3 whose effect no rule matches. `prose@1` passes the 10 mathematical fixtures with styled letters or digits, and `label@1` refuses them. The extension warns for 22 altered fixtures, including `altered/bold-letter`, and for the ordinal 1ˢᵗ, whose two styled letters touch. It names `altered/private-use` without a warning, as it does every private-use character, and `altered/zalgo` without a warning as a letter with separate accents: `non-nfc@1` and `excessive-marks@1` both match its stack of eight marks, and the extension names a spot by the first of its rules in catalogue order, which here is the quiet one.
+Of the 28 altered fixtures, `label@1` refuses 20: the 10 that hide a letter of another script in a word, the mathematical bold a in `altered/bold-letter` and 9 others, which `prose@1` refuses too. Both delete the hidden character from 4 with the paste-debris repair, trim the trailing spaces from 1 and pass the 3 whose effect no rule matches. `prose@1` passes the 10 mathematical fixtures with styled letters or digits, and `label@1` refuses them. The extension warns for 23 altered fixtures, including `altered/bold-letter` and `altered/zalgo`, whose stack of eight marks it names as excessive marks although `non-nfc@1` also matches it, and for the ordinal 1ˢᵗ, whose two styled letters touch. It names `altered/private-use` without a warning, as it does every private-use character.
 
 ## Sources and reproduction
 

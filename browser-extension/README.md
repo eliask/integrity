@@ -10,7 +10,7 @@ Below that line, the popup shows the start of what you selected and lists each f
 
 The check uses the [text-policy](../text-policy/README.md) engine, compiled to WebAssembly, in three steps.
 
-1. Evaluate the text once with every rule refusing and any character allowed. Findings at overlapping positions count as one, so a zero-width space is not reported twice.
+1. Evaluate the text once with every rule refusing and any character allowed. Findings at overlapping positions count as one, so a zero-width space is not reported twice, and take the name of the most serious of them, so a stack of eight accents warns as excessive marks rather than passing as a decomposed letter.
 2. Count the scripts the text uses from Unicode's Script_Extensions data. A character that several scripts share, such as the Arabic comma, adds no name when the text uses one of those scripts on its own, and stays ambiguous otherwise ("Arabic/Thaana/Yezidi"). Digits, punctuation and spaces belong to no script and are not named. Script names are not languages: Japanese text reads as Hiragana, Katakana and Han.
 3. Confirm that the policy made of the rules that found nothing accepts the text unchanged.
 

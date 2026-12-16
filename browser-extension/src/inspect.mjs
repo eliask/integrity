@@ -39,7 +39,7 @@ export const MIXED_SCRIPT_WORDS = "mixed-script-words@1";
 export const STYLED = "styled-alphanumerics@1";
 const PASTE_DEBRIS = "paste-debris@1";
 /** Rules that describe line layout rather than content; they yield a spot to any other rule. */
-const LAYOUT_RULES = new Set([...CONTROLS_LADDER, LINE_BREAKS]);
+const YIELDING_RULES = new Set([...CONTROLS_LADDER, LINE_BREAKS]);
 /** Compatibility styles that ordinary typography uses for digits: m², H₂O. */
 const ORDINARY_STYLES = new Set(["<super>", "<sub>"]);
 /** U+200C ZERO WIDTH NON-JOINER. */
@@ -48,6 +48,50 @@ const NON_JOINER = 0x200c;
 const NON_JOINER_REACH = 4;
 
 const REJECT_STAGES = ["candidate-rejection", "output-rejection"];
+
+/**
+ * How each catalogue rule's findings are presented. Loud findings warn: hidden or deceptive
+ * content. Quiet findings are ordinary typography, named without a warning. Layout findings
+ * are line and spacing details, listed last. Every catalogue rule must be in exactly one set.
+ * An item the inspector marks as ordinary typography, such as the superscript digit in m²,
+ * is quiet whatever its rule. A spot where several rules match is named by its most serious
+ * rule, so a warning is never hidden behind ordinary typography in the same place.
+ */
+export const LOUD_RULES = new Set([
+  "tag-payloads@1",
+  "bidi-controls@1",
+  "invisibles@1",
+  "paste-debris@1",
+  "controls-except-tab-lf@1",
+  "styled-alphanumerics@1",
+  "unassigned@1",
+  "nonstandard-separators@1",
+  "detached-marks@1",
+  "excessive-marks@1",
+  "mixed-script-words@1",
+]);
+export const QUIET_RULES = new Set([
+  "emoji@1",
+  "controls-except-lf@1",
+  "private-use@1",
+  "non-nfc@1",
+  "cr@1",
+  "space-variants@1",
+  "hyphen-variants@1",
+]);
+export const LAYOUT_RULES = new Set([
+  "controls@1",
+  "line-breaks@1",
+  "outer-whitespace@1",
+  "line-end-whitespace@1",
+  "repeated-spaces@1",
+  "blank@1",
+]);
+
+/** 0 for a loud rule, 1 for a quiet one, 2 for layout. */
+function seriousness(id) {
+  return LOUD_RULES.has(id) ? 0 : QUIET_RULES.has(id) ? 1 : 2;
+}
 
 /** Thrown inside an inspection to stop it with a reason; turned into an incomplete result. */
 class Incomplete extends Error {
@@ -441,9 +485,10 @@ export function createInspector(tp, catalogue, options = {}) {
     return { start: spot.start, end: spot.end, majority, odd };
   }
 
+  /** The rule a spot is named by: its most serious content rule, then the first in the catalogue. */
   function primaryRule(rules) {
-    const byPrecedence = (a, b) => precedence.get(a) - precedence.get(b);
-    const content = [...rules].filter((id) => !LAYOUT_RULES.has(id)).sort(byPrecedence);
+    const bySeriousness = (a, b) => seriousness(a) - seriousness(b) || precedence.get(a) - precedence.get(b);
+    const content = [...rules].filter((id) => !YIELDING_RULES.has(id)).sort(bySeriousness);
     if (content.length > 0) {
       return content[0];
     }

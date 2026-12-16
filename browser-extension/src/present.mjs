@@ -2,46 +2,14 @@
  * Turn an inspection result into what the reader sees: a one-line headline, whether it is
  * loud, and the items with their counts, samples and excerpts. Labels and explanations come
  * from the generated catalogue, character names from the engine's findings and script names
- * from its Script_Extensions data. Pure ES module.
+ * from its Script_Extensions data. Which rules warn comes from inspect.mjs, which names each
+ * spot by its most serious finding. Pure ES module.
  */
 
-/**
- * How each catalogue rule's findings are presented. Loud findings warn: hidden or deceptive
- * content. Quiet findings are ordinary typography, named without a warning. Layout findings
- * are line and spacing details, listed last. Every catalogue rule must be in exactly one set.
- * An item the inspector marks as ordinary typography, such as the superscript digit in m²,
- * is quiet whatever its rule.
- */
-export const LOUD_RULES = new Set([
-  "tag-payloads@1",
-  "bidi-controls@1",
-  "invisibles@1",
-  "paste-debris@1",
-  "controls-except-tab-lf@1",
-  "styled-alphanumerics@1",
-  "unassigned@1",
-  "nonstandard-separators@1",
-  "detached-marks@1",
-  "excessive-marks@1",
-  "mixed-script-words@1",
-]);
-export const QUIET_RULES = new Set([
-  "emoji@1",
-  "controls-except-lf@1",
-  "private-use@1",
-  "non-nfc@1",
-  "cr@1",
-  "space-variants@1",
-  "hyphen-variants@1",
-]);
-export const LAYOUT_RULES = new Set([
-  "controls@1",
-  "line-breaks@1",
-  "outer-whitespace@1",
-  "line-end-whitespace@1",
-  "repeated-spaces@1",
-  "blank@1",
-]);
+import { LAYOUT_RULES, LOUD_RULES, QUIET_RULES } from "./inspect.mjs";
+
+export { LAYOUT_RULES, LOUD_RULES, QUIET_RULES };
+
 /** Rules whose matches are best shown as drawn: their look is the point. */
 const DRAWN_RULES = new Set(["emoji@1", "styled-alphanumerics@1"]);
 

@@ -386,6 +386,19 @@ test("an unpaired surrogate is reported, not skipped", () => {
   assert.match(view.incomplete, /position 2/);
 });
 
+test("a spot is named by its most serious rule: stacked accents warn, one decomposed accent does not", () => {
+  const stacked = check("Zalgo e\u0301\u0302\u0303\u0304\u0306\u0307\u0308\u030A here");
+  assert.deepEqual(rules(stacked.result), [["excessive-marks@1", 1]]);
+  assert.deepEqual(stacked.result.items[0].spots[0].rules, ["non-nfc@1", "excessive-marks@1"]);
+  assert.equal(stacked.view.loud, true);
+  assert.match(stacked.view.headline, /^Excessive combining marks: U\+0065 U\+0301 /);
+
+  const decomposed = check("Cafe\u0301 au lait");
+  assert.deepEqual(rules(decomposed.result), [["non-nfc@1", 1]]);
+  assert.equal(decomposed.view.loud, false);
+  assert.equal(decomposed.view.headline, "Latin text · Letters with separate accents (1)");
+});
+
 test("every catalogue rule is classified loud, quiet or layout exactly once", () => {
   const ids = catalogue.rules.map((rule) => rule.id).sort();
   const classified = [...LOUD_RULES, ...QUIET_RULES, ...LAYOUT_RULES].sort();
