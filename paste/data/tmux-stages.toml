@@ -11,6 +11,12 @@ columns = [
     { stage = "pr4v6", label = "+PR4" },
 ]
 
+# PR1 as revised after review, and the master it is based on.
+revised_columns = [
+    { stage = "m2302", label = "Master a2302ae0" },
+    { stage = "pr1v8", label = "Revised PR1" },
+]
+
 [[probes]]
 probe = "01-signals-text"
 property = "A pasted `^C`, `^\\` or `^Z` reaches the pane as text"

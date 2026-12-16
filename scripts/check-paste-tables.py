@@ -558,12 +558,17 @@ def tmux_stage_tables():
     logs = EVIDENCE / "tmux-stages/results"
     stages = [column["stage"] for column in data["columns"]]
     labels = [column["label"] for column in data["columns"]]
+    # The revised first patch and the master it is based on, measured with the same probes and
+    # the full regress suite; they get tables of their own.
+    revised = [column["stage"] for column in data["revised_columns"]]
+    revised_labels = [column["label"] for column in data["revised_columns"]]
     probes, scripts = defaultdict(list), defaultdict(list)
-    for stage in stages:
+    for stage in stages + revised:
         for _, probe, _, verdict, _, _ in stage_log(logs / "probes" / f"{stage}.tsv", stage):
             if verdict not in ("PASS", "FAIL", "INVALID"):
                 raise ValueError(f"tmux stages: {stage} {probe}: verdict {verdict!r}")
             probes[probe, stage].append(verdict)
+    for stage in stages:
         for _, script, _, status, _, _ in stage_log(logs / "regress" / f"{stage}.tsv", stage):
             scripts[script, stage].append(status)
     rows = {row["probe"]: row["property"] for row in data["probes"]}
@@ -593,6 +598,12 @@ def tmux_stage_tables():
         return "skip" if set(statuses) == {"101"} else f"{statuses.count('0')}/{len(statuses)}"
 
     return {
+        "tmux-revised-probes": markdown_table(["Probe", "Property", *revised_labels], [
+            [f"`{probe}`", prop, *(probe_cell(probes[probe, stage]) for stage in revised)]
+            for probe, prop in rows.items()]),
+        "tmux-revised-own-suite": markdown_table(["Build", "Pass", "Skip", "Fail", "Failing scripts"], [
+            own_suite(logs / "own-suite" / f"{stage}.out", label)
+            for stage, label in zip(revised, revised_labels)]),
         "tmux-probes": markdown_table(["Probe", "Property", *labels], [
             [f"`{probe}`", prop, *(probe_cell(probes[probe, stage]) for stage in stages)]
             for probe, prop in rows.items()]),

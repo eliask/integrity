@@ -79,8 +79,8 @@ next = "[Review what still fails](zellij.md#what-still-fails)"
 [[reports]]
 page = "tmux.md"
 component = "tmux"
-status = "Master escapes controls in outer-terminal pastes. Four follow-up patches [treat pastes as text, end stalled pastes, keep recipients and refuse remapped signals][tmux-results]."
-next = "[Follow PR #6029, the first of four][tmux-6029]"
+status = "Master escapes controls in outer-terminal pastes. [PR #6029][tmux-6029] keeps pastes out of key handling and prompts; recipients and remapped signals [still fail][tmux-results]."
+next = "[Follow PR #6029][tmux-6029]"
 
 [[reports]]
 page = "readline-bash.md"

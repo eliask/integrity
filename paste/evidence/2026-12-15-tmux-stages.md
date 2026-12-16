@@ -1,8 +1,70 @@
 # tmux paste handling, stage by stage
 
-tmux master already treats a pasted `^C` as text: nicm's change escapes control characters in pasted text it writes to a pane. The rest of tmux still parses a paste as keys. A four-patch series on top of master passes every probe below: prompts, menus, dead panes, terminal replies, recipients, detach, a remapped `intr` and `ISTRIP`. Each patch passes tmux's own full regress suite, apart from single failures of upstream tests that do not involve paste and pass when rerun.
+tmux master already treats a pasted `^C` as text: nicm's change escapes control characters in pasted text it writes to a pane. The rest of tmux still parses a paste as keys.
 
-This page measures each property at each build with a small probe of its own. [The conformance suite](2026-12-14-conformance.md#tmux-stage-by-stage) measures the same builds against the cases it shares with other multiplexers.
+The first patch, open as [PR #6029](https://github.com/tmux/tmux/pull/6029), was revised after review, and [its results](#pr1-as-revised-after-review) come first. The rest of the page measures the first version of a four-patch series, which passes every probe: prompts, menus, dead panes, terminal replies, recipients, detach, a remapped `intr` and `ISTRIP`. Each of those patches passes tmux's own full regress suite, apart from single failures of upstream tests that do not involve paste and pass when rerun. The later patches were built on the first version of PR1 and are being reworked.
+
+This page measures each property at each build with a small probe of its own. [The conformance suite](2026-12-14-conformance.md#tmux-stage-by-stage) measures the first-version builds against the cases it shares with other multiplexers.
+
+## PR1 as revised after review
+
+[`76e0a9df`](https://github.com/eliask/tmux/commits/76e0a9dfda4d9664f41d017132c62935352a3ea3) on master [`a2302ae0`](https://github.com/tmux/tmux/commit/a2302ae0e74daa935401ad0134f65aaa2cdbd853). Its first commit is nicm's regress tests from #6006. Compared with the first version below:
+- It has no paste timer of its own. A paste whose end marker is lost ends as on master: tmux handles the next key after five seconds normally, and the pane gets no end marker. So rows 16–18 and 29 fail as on master.
+- A partial marker or Escape left at the end of a paste becomes pasted text after the usual wait, so it cannot combine with the next typed key.
+- Keeping pasted and typed keys in order while `wait-for` blocks the command queue is left out, so rows 15 and 15b fail.
+
+Rows 19–26 and 30 need the later patches.
+
+<!-- BEGIN TABLE: tmux-revised-probes -->
+
+| Probe | Property | Master a2302ae0 | Revised PR1 |
+| --- | --- | --- | --- |
+| `01-signals-text` | A pasted `^C`, `^\` or `^Z` reaches the pane as text | 3/3 | 3/3 |
+| `02-popup-signals-text` | The same in a `display-popup -E` popup | 3/3 | 3/3 |
+| `03-popup-cancel` | A pasted `^C` does not cancel a popup | 3/3 | 3/3 |
+| `04-replies` | A pasted terminal reply (DSR 997 theme) does not update tmux state | 0/3 | 3/3 |
+| `05-focus` | A pasted focus report does not change focus state | 0/3 | 3/3 |
+| `06-mouse` | A pasted mouse report does not run mouse handling | 3/3 | 3/3 |
+| `07-prefix` | A paste after the prefix does not run a binding | 3/3 | 3/3 |
+| `08-markers-bypass` | The paste markers bypass `Any` and `user-keys` bindings | 0/3 | 3/3 |
+| `09-prompt-enter` | A pasted Enter does not submit the command prompt | 0/3 | 3/3 |
+| `10-confirm` | Pasted text does not answer `confirm-before` | 0/3 | 3/3 |
+| `11-menu` | Pasted text does not select a menu item | 0/3 | 3/3 |
+| `12-dead-pane` | A paste does not close or respawn a dead pane | 0/3 | 3/3 |
+| `13-prompt-text` | A paste into a text prompt is text up to the first control | 0/3 | 3/3 |
+| `14-incremental` | The incremental prompt takes the paste as one edit | 0/3 | 3/3 |
+| `15-queue-order` | A held paste and a typed key keep their order while `wait-for` blocks | 0/3 | 0/3 |
+| `15b-queue-order-typed-first` | A typed key and a later paste keep their order while `wait-for` blocks | 0/3 | 0/3 |
+| `16-slow-paste` | A slow paste (gaps under 5 s, over 5 s in all) stays text | 0/10 | 0/10 |
+| `17-idle-timeout` | An unfinished paste ends after 5 s with no further input | 0/10 | 0/10 |
+| `18-end-to-origin` | The missing end goes to the pane that got the start | 0/10 | 0/10 |
+| `19-select-pane` | The paste stays with its pane across `select-pane` | 0/3 | 0/3 |
+| `20-switch-client` | The paste stays with its pane across `switch-client` | 0/3 | 0/3 |
+| `21-respawn` | A respawned pane does not get the rest of the old paste | 0/3 | 0/3 |
+| `22-popup-sync` | A popup's paste does not reach synchronized panes behind it | 0/3 | 0/3 |
+| `23-competing` | A competing paste cannot interleave | 0/3 | 0/3 |
+| `24-close-delivery-detach` | Detach closes delivery | 0/3 | 0/3 |
+| `24-close-delivery-lock` | Lock closes delivery | 0/3 | 0/3 |
+| `24-close-delivery-suspend` | Suspend closes delivery | 0/3 | 0/3 |
+| `25-intr-remap` | With `stty intr %`, a pasted `%` does not interrupt the reader | 0/3 | 0/3 |
+| `26-istrip` | With `stty istrip`, pasted UTF-8 does not become a signal | 0/3 | 0/3 |
+| `27-ordinary` | Ordinary text, multi-line and UTF-8 pastes arrive intact | 3/3 | 3/3 |
+| `28-typed-controls` | Typed control keys still work | 3/3 | 3/3 |
+| `29-click-timeout` | A double click just before a paste does not hold its timed-out end | 0/10 | 0/10 |
+| `30-cli-paste-buffer` | `paste-buffer` cannot write into a pane receiving a paste | 0/3 | 0/3 |
+
+<!-- END TABLE: tmux-revised-probes -->
+
+tmux's full regress suite, each build run alone. The three extra passes are the new `paste-sanitize.sh`, `paste-split-start.sh` and `paste-prompt.sh`.
+
+<!-- BEGIN TABLE: tmux-revised-own-suite -->
+
+| Build | Pass | Skip | Fail | Failing scripts |
+| --- | --- | --- | --- | --- |
+| Master a2302ae0 | 351 | 54 | 0 | none |
+| Revised PR1 | 354 | 54 | 0 | none |
+
+<!-- END TABLE: tmux-revised-own-suite -->
 
 ## Builds
 
