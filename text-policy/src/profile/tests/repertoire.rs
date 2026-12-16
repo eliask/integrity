@@ -613,6 +613,7 @@ fn snapshot_entries(snapshot: &str) -> BTreeSet<String> {
 #[test]
 fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
     let profile = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
         Limits::empty(),
@@ -807,6 +808,7 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
         "鍅鐳錒釷鏷鈾錼鈽鋂鋦鉳鉲鑀鐨鍆鍩鐒鑪𨧀𨭎𨨏𨭆䥑鐽錀鎶鉨鈇鏌鉝鿬鿫",
     );
     let profile = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
         Limits::empty(),

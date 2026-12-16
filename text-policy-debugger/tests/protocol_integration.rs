@@ -1032,7 +1032,12 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
 
-    let profile = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
+    let profile = Profile::field(
+        text_policy::Edition::U18_0_2026,
+        "prose@1",
+        PackId::LATIN_V1,
+    )
+    .unwrap();
     let canon_doc = profile.resolved_policy().try_to_canonical_json().unwrap();
     let digest = profile.resolved_policy().policy_digest_hex();
     let policy_ident = format!(
@@ -2540,7 +2545,12 @@ fn findings_and_observations_cut_at_their_caps_report_truncated() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
-    let profile = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
+    let profile = Profile::field(
+        text_policy::Edition::U18_0_2026,
+        "prose@1",
+        PackId::LATIN_V1,
+    )
+    .unwrap();
     let canon_doc = profile.resolved_policy().try_to_canonical_json().unwrap();
     let digest = profile.resolved_policy().policy_digest_hex();
     let policy_ident = format!(

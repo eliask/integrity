@@ -43,6 +43,7 @@ fn nfc_profile(strip_bom: bool) -> Profile {
 
 fn prose_latin() -> Profile {
     Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),

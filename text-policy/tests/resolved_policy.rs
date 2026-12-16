@@ -312,6 +312,7 @@ fn direct_field_construction_accepts_both_packs_and_unrestricted() {
         assert!(resolved.repertoire().is_unrestricted());
         assert_eq!(
             Profile::from_field(
+                Edition::U18_0_2026,
                 field,
                 Repertoire::unrestricted(),
                 Limits::empty(),
@@ -333,6 +334,7 @@ fn direct_field_construction_accepts_both_packs_and_unrestricted() {
     }
 
     let profile = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         latin_repertoire(),
         Limits::empty(),
@@ -552,6 +554,7 @@ fn allow_and_repertoire_are_symmetric_and_single_assignment() {
     let mut max_100 = Limits::empty();
     max_100.graphemes.max = Some(100);
     let profile = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         latin_repertoire(),
         max_100,
@@ -619,6 +622,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     .unwrap();
     let prose_from_doc = Profile::from_policy_doc(prose_compact.as_bytes()).unwrap();
     let prose_from_field = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         latin_repertoire(),
         Limits::empty(),
@@ -690,6 +694,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     let mut label_limits = Limits::empty();
     label_limits.graphemes.max = Some(80);
     let label_from_field = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1]).unwrap()),
         label_limits,
@@ -784,6 +789,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     let mut min_two = Limits::empty();
     min_two.graphemes.min = Some(2);
     let base_profile = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         latin_repertoire(),
         min_two,
@@ -869,6 +875,7 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         .with_output_bytes(4096);
 
     let strip_prose = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         latin_repertoire(),
         Limits::empty(),
@@ -1569,6 +1576,7 @@ fn limits_enforce_max_policy_int_across_all_constructors_and_round_trip() {
                 );
                 assert_eq!(
                     Profile::from_field(
+                        Edition::U18_0_2026,
                         FieldId::PROSE_V1,
                         latin_repertoire(),
                         bad_limits,

@@ -3728,6 +3728,7 @@ mod slice_b_tests {
         for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
             for (rep_name, rep) in &repertoires {
                 let profile = Profile::from_field(
+                    Edition::U18_0_2026,
                     field,
                     rep.clone(),
                     Limits::empty(),
@@ -3788,8 +3789,14 @@ mod slice_b_tests {
                 Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
                 Repertoire::unrestricted(),
             ] {
-                let profile =
-                    Profile::from_field(field, rep, limits, IngressConfig::default()).unwrap();
+                let profile = Profile::from_field(
+                    Edition::U18_0_2026,
+                    field,
+                    rep,
+                    limits,
+                    IngressConfig::default(),
+                )
+                .unwrap();
                 for text in [
                     "",
                     "a",
@@ -3833,9 +3840,15 @@ mod slice_b_tests {
 
     #[test]
     fn fast_path_work_budgets_are_strictly_monotonic_from_zero() {
-        let prose_lat = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
-        let label_multi = Profile::field("label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+        let prose_lat = Profile::field(Edition::U18_0_2026, "prose@1", PackId::LATIN_V1).unwrap();
+        let label_multi = Profile::field(
+            Edition::U18_0_2026,
+            "label@1",
+            PackSet::MULTILINGUAL_LIMITED,
+        )
+        .unwrap();
         let prose_open = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::PROSE_V1,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -3911,6 +3924,7 @@ mod slice_b_tests {
         for &pack in PackId::ALL {
             for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
                 let profile = Profile::from_field(
+                    Edition::U18_0_2026,
                     field,
                     Repertoire::packs(PackSet::single(pack)),
                     Limits::empty(),
@@ -3950,8 +3964,18 @@ mod slice_b_tests {
         }
 
         // 2. Hangul L+V, L+V+T, LV+T and contextual triggers under CJK and MULTILINGUAL.
-        let multi = Profile::field("prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
-        let multi_label = Profile::field("label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+        let multi = Profile::field(
+            Edition::U18_0_2026,
+            "prose@1",
+            PackSet::MULTILINGUAL_LIMITED,
+        )
+        .unwrap();
+        let multi_label = Profile::field(
+            Edition::U18_0_2026,
+            "label@1",
+            PackSet::MULTILINGUAL_LIMITED,
+        )
+        .unwrap();
         for profile in [&multi, &multi_label] {
             for text in [
                 "\u{1100}\u{1161}",
@@ -4019,6 +4043,7 @@ mod slice_b_tests {
     #[test]
     fn exhaustive_all_scalars_clean_tables_match_run_core() {
         let prose_open = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::PROSE_V1,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -4026,6 +4051,7 @@ mod slice_b_tests {
         )
         .unwrap();
         let label_open = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::LABEL_V1,
             Repertoire::unrestricted(),
             Limits::empty(),

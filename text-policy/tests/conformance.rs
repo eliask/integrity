@@ -653,6 +653,7 @@ fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks()
     let mut sv_count = 0usize;
     let mut punct_count = 0usize;
     let prose_unrestricted = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::unrestricted(),
         Limits::empty(),

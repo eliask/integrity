@@ -8,12 +8,12 @@ mod support {
 use text_policy::Edition;
 #[cfg(feature = "edition-u18")]
 use text_policy::{
-    Budget, Input, Outcome, PackSet, ParseLimits, PolicyMatcher, RefusalReason, ReportOptions,
-    ResolvedPolicy,
+    Budget, IngressConfig, Input, Limits, Outcome, PackSet, ParseLimits, PolicyMatcher,
+    RefusalReason, ReportOptions, ResolvedPolicy,
 };
 use text_policy::{
-    BuildError, FieldId, IngressConfig, Limits, PackId, PolicyBuilder, PolicyDocumentError,
-    PolicySpec, Profile, Repertoire, RuleId,
+    BuildError, FieldId, PackId, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
+    Repertoire, RuleId,
 };
 
 #[cfg(feature = "edition-u18")]
@@ -82,26 +82,7 @@ fn disabled_edition_u18_fails_loudly_across_all_builders_and_loaders() {
             .build(),
         Err(expected_build)
     );
-    assert_eq!(
-        Profile::from_field(
-            FieldId::PROSE_V1,
-            Repertoire::packs(PackId::LATIN_V1.into()),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap_err(),
-        expected_build
-    );
-    assert_eq!(
-        Profile::from_field(
-            FieldId::PROSE_V1,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap_err(),
-        expected_build
-    );
+    // Field profiles take an edition, and this build has none to give them.
 
     let u18_compact = r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#;
     assert_eq!(
@@ -206,6 +187,7 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
 #[test]
 fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
     let unrestricted_from_field = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::unrestricted(),
         Limits::empty(),
@@ -262,6 +244,7 @@ fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
     }
 
     let from_field_res = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),

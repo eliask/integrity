@@ -102,6 +102,7 @@ fn catalogue_field_examples_match_engine() {
     for field_doc in CATALOGUE_FIELD_DOCS {
         let field_id: FieldId = field_doc.id.parse().unwrap();
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field_id,
             Repertoire::unrestricted(),
             Limits::empty(),

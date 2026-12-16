@@ -312,9 +312,14 @@ fn fields() -> Vec<(String, Profile)> {
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             ),
         ] {
-            let profile =
-                Profile::from_field(field, repertoire, Limits::empty(), IngressConfig::default())
-                    .unwrap();
+            let profile = Profile::from_field(
+                Edition::U18_0_2026,
+                field,
+                repertoire,
+                Limits::empty(),
+                IngressConfig::default(),
+            )
+            .unwrap();
             fields.push((format!("field/{field}:{name}"), profile));
         }
     }

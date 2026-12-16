@@ -386,10 +386,16 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Resolve a frozen field profile with a non-empty set of writing-system packs.
-    pub fn field(id: &str, packs: impl Into<PackSet>) -> Result<Self, BuildError> {
+    /// Resolve a frozen field profile under `edition` with a non-empty set of writing-system
+    /// packs.
+    pub fn field(
+        edition: Edition,
+        id: &str,
+        packs: impl Into<PackSet>,
+    ) -> Result<Self, BuildError> {
         let field_id = FieldId::from_id(id).ok_or(BuildError::UnknownId)?;
         Self::from_field(
+            edition,
             field_id,
             Repertoire::packs(packs.into()),
             Limits::empty(),
@@ -397,17 +403,15 @@ impl Profile {
         )
     }
 
-    /// Resolve a catalogue field with explicit repertoire, limits and ingress configuration.
+    /// Resolve a catalogue field under `edition` with explicit repertoire, limits and ingress
+    /// configuration.
     pub fn from_field(
+        edition: Edition,
         field_id: FieldId,
         repertoire: Repertoire,
         limits: Limits,
         ingress: IngressConfig,
     ) -> Result<Self, BuildError> {
-        let edition = Edition::newest().ok_or_else(|| {
-            let (id, feature) = crate::editions::newest_known();
-            BuildError::FeatureDisabled { feature, id }
-        })?;
         let resolved = ResolvedPolicy::field(edition, field_id, repertoire, limits, ingress)?;
         Self::from_resolved_policy(resolved)
     }

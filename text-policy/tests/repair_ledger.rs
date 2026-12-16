@@ -10,10 +10,10 @@ use support::replay::{RawReplayRecord, Replay, ReplayError, replay_raw};
 use std::ops::Range;
 
 use text_policy::{
-    Attribution, Budget, Exhaustion, FieldId, IngressConfig, IngressDecode, Input, Limits, Offset,
-    OffsetUnit, Outcome, PackId, PackSet, PolicyBuilder, Profile, RepairImpact, RepairLedger,
-    RepairRecord, Repertoire, ReportOptions, RuleId, SourceEncoding, SourceId, SourceInfo,
-    SourceStage, Span, SpanSet, decode_ingress,
+    Attribution, Budget, Edition, Exhaustion, FieldId, IngressConfig, IngressDecode, Input, Limits,
+    Offset, OffsetUnit, Outcome, PackId, PackSet, PolicyBuilder, Profile, RepairImpact,
+    RepairLedger, RepairRecord, Repertoire, ReportOptions, RuleId, SourceEncoding, SourceId,
+    SourceInfo, SourceStage, Span, SpanSet, decode_ingress,
 };
 
 const FULL: Budget = Budget::new()
@@ -123,6 +123,7 @@ fn assert_ledger_table(
 
 fn prose_latin() -> Profile {
     Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),
@@ -133,6 +134,7 @@ fn prose_latin() -> Profile {
 
 fn label_latin() -> Profile {
     Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),
@@ -780,6 +782,7 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
 #[test]
 fn ledger_exhaustion_never_returns_pass() {
     let profile = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackSet::new([PackId::LATIN_V1]).unwrap()),
         Limits::empty(),
@@ -821,7 +824,12 @@ fn ledger_exhaustion_never_returns_pass() {
 
 #[test]
 fn slice_c_heavy_repair_stress_replay() {
-    let prose = Profile::field("prose@1", PackSet::new([PackId::LATIN_V1]).unwrap()).unwrap();
+    let prose = Profile::field(
+        Edition::U18_0_2026,
+        "prose@1",
+        PackSet::new([PackId::LATIN_V1]).unwrap(),
+    )
+    .unwrap();
     let resolved = prose.resolved_policy();
     let opts = ReportOptions::new();
 
@@ -923,7 +931,12 @@ fn slice_c_heavy_repair_stress_replay() {
 
 #[test]
 fn slice_c_storage_monotonicity_multipass_sweep() {
-    let prose = Profile::field("prose@1", PackSet::new([PackId::LATIN_V1]).unwrap()).unwrap();
+    let prose = Profile::field(
+        Edition::U18_0_2026,
+        "prose@1",
+        PackSet::new([PackId::LATIN_V1]).unwrap(),
+    )
+    .unwrap();
     let payloads = ["a\r".repeat(200), "a\u{00A0}\u{200B}e\u{0301}\r".repeat(60)];
 
     for payload in &payloads {

@@ -7,26 +7,26 @@ Use `prose@1` for multiline body text and `label@1` for single-line titles, tags
 Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size a [processing budget](docs/design.md#set-processing-budgets) with `Budget::for_max_input` and evaluate drafts with `Profile::evaluate_with_options`.
 
 ```rust
-use text_policy::{Budget, Outcome, PackId, Profile, ReportOptions};
+use text_policy::{Budget, Edition, Outcome, PackId, Profile, ReportOptions};
 
 let budget = Budget::for_max_input(4096);
-let prose = Profile::field("prose@1", PackId::LATIN_V1)?;
+let prose = Profile::field(Edition::U18_0_2026, "prose@1", PackId::LATIN_V1)?;
 let eval = prose.evaluate_with_options("Hyvää päivää!\nKuinka voit?", budget, &ReportOptions::default());
 assert!(matches!(eval.outcome(), Outcome::Pass(_)));
 ```
 
 ```rust
-use text_policy::{Budget, Outcome, PackId, Profile, ReportOptions};
+use text_policy::{Budget, Edition, Outcome, PackId, Profile, ReportOptions};
 
 let budget = Budget::for_max_input(4096);
-let label = Profile::field("label@1", PackId::LATIN_V1)?;
+let label = Profile::field(Edition::U18_0_2026, "label@1", PackId::LATIN_V1)?;
 let eval = label.evaluate_with_options("  Café de Paris  ", budget, &ReportOptions::default());
 if let Outcome::Pass(accepted) = eval.outcome() {
     assert_eq!(accepted.as_str(), "Café de Paris");
 }
 ```
 
-The label returns `Café de Paris`. Pass a `Repertoire` (`Repertoire::unrestricted()` or `Repertoire::packs(...)`) to `Profile::from_field` for `prose@1` or `label@1`, pass at least one pack to `Profile::field` for pack-restricted fields, or use `PolicyBuilder` to set length limits and custom rules. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
+The label returns `Café de Paris`. A profile checks text with the Unicode data of the edition it names; `Edition::installed()` lists the editions a build offers and `Edition::newest()` gives the newest. Pass a `Repertoire` (`Repertoire::unrestricted()` or `Repertoire::packs(...)`) to `Profile::from_field` for `prose@1` or `label@1`, pass at least one pack to `Profile::field` for pack-restricted fields, or use `PolicyBuilder` to set length limits and custom rules. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
 
 ## Rules
 

@@ -47,12 +47,15 @@ fn pack_set_for_mask(mask: usize) -> Result<PackSet, String> {
 fn field_profile_for_mask(field: FieldId, mask: usize) -> Result<Profile, String> {
     let packs = pack_set_for_mask(mask)?;
     Profile::from_field(
+        Edition::U18_0_2026,
         field,
         Repertoire::packs(packs),
         Limits::empty(),
         IngressConfig::strict_text(),
     )
-    .map_err(|err| format!("Profile::from_field({field}, {mask}) failed: {err:?}"))
+    .map_err(|err| {
+        format!("Profile::from_field(Edition::U18_0_2026, {field}, {mask}) failed: {err:?}")
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -321,12 +324,17 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     // and "a \u{0301} \n" is refused on the first pass of unrestricted prose@1 by detached-marks@1.
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
             IngressConfig::strict_text(),
         )
-        .map_err(|err| format!("Profile::from_field({field}, unrestricted) failed: {err:?}"))?;
+        .map_err(|err| {
+            format!(
+                "Profile::from_field(Edition::U18_0_2026, {field}, unrestricted) failed: {err:?}"
+            )
+        })?;
 
         for &input in &corpus {
             let eval = profile.evaluate_with_options(input, budget, &ReportOptions::default());
@@ -829,6 +837,7 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
     let prose = field_profile_for_mask(FieldId::PROSE_V1, 1)?;
     let label = field_profile_for_mask(FieldId::LABEL_V1, 1)?;
     let label_strip = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
         Limits::empty(),
@@ -960,6 +969,7 @@ fn mandatory_attribution_contracts() -> TestResult {
     let budget = generous_budget();
 
     let prose = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
         Limits::empty(),
@@ -1758,6 +1768,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
 
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             Limits::empty(),
@@ -1779,6 +1790,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
 
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -1831,6 +1843,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
     let ext_budget = generous_budget();
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -1938,6 +1951,7 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
     for &field in FieldId::ALL {
         let latin_profile = field_profile_for_mask(field, 1)?;
         let multi_profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
             Limits::empty(),
@@ -1964,6 +1978,7 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
     let budget = generous_budget();
     for &field in FieldId::ALL {
         let unrestricted = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -2218,6 +2233,7 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     for bom_mode in [BomMode::Text, BomMode::StripEncodedSignature] {
         let ingress = IngressConfig::new(IngressMode::Strict, bom_mode);
         let label_profile = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::LABEL_V1,
             Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             Limits::empty(),
@@ -2355,6 +2371,7 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
 
     // Verify leading BOM bytes under BomMode::Text are NOT stripped (treated as U+FEFF text).
     let text_label = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
         Limits::empty(),
@@ -2672,6 +2689,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
 
     for &field in FieldId::ALL {
         let unrestricted = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -2691,6 +2709,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
 
         for packs in &pack_sets {
             let pack_profile = Profile::from_field(
+                Edition::U18_0_2026,
                 field,
                 Repertoire::packs(*packs),
                 Limits::empty(),
@@ -2854,6 +2873,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
 
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),

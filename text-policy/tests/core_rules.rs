@@ -2096,6 +2096,7 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
     )
     .unwrap();
     let label = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),
@@ -3062,6 +3063,7 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
     // Non-Mn/Mc/Me GCB Extend/SpacingMark scalars are refused when detached under unrestricted prose@1,
     // while valid attached forms pass and stay idempotent.
     let prose_unr = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::unrestricted(),
         Limits::empty(),
@@ -3264,6 +3266,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
     let detached = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
     let prose = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::unrestricted(),
         Limits::empty(),
@@ -3722,6 +3725,7 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
     };
     let field = |id: FieldId| {
         let with_nfc = Profile::from_field(
+            Edition::U18_0_2026,
             id,
             Repertoire::unrestricted(),
             Limits::empty(),

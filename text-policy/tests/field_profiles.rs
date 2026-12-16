@@ -25,6 +25,7 @@ fn span(start: u64, end: u64) -> Span {
 
 fn field(field_id: FieldId) -> Profile {
     Profile::from_field(
+        Edition::U18_0_2026,
         field_id,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),
@@ -102,6 +103,7 @@ fn pack_configuration_and_frozen_identity() {
         ),
     ] {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::PROSE_V1,
             Repertoire::packs(packs),
             Limits::empty(),
@@ -264,6 +266,7 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
         assert_eq!(scalar.to_string().nfc().collect::<String>(), normalized);
         for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
             let profile = Profile::from_field(
+                Edition::U18_0_2026,
                 field_id,
                 Repertoire::packs(pack.into()),
                 Limits::empty(),
@@ -370,6 +373,7 @@ fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
         (PackSet::MULTILINGUAL_LIMITED, "Tシャツ iPhone用 K팝"),
     ] {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::PROSE_V1,
             Repertoire::packs(packs),
             Limits::empty(),
@@ -395,6 +399,7 @@ fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
 #[test]
 fn cjk_labels_accept_japanese_marks_and_name_spellings() {
     let profile = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
         Limits::empty(),
@@ -518,6 +523,7 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
         ),
     ] {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::PROSE_V1,
             Repertoire::packs(packs),
             Limits::empty(),
@@ -602,6 +608,7 @@ fn cjk_fields_refuse_circled_kana() {
         ),
     ] {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field_id,
             Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
             Limits::empty(),
@@ -625,6 +632,7 @@ fn cjk_fields_refuse_circled_kana() {
 fn mixed_script_checks_letter_and_mark_words() {
     let opts = ReportOptions::new().findings(0);
     let prose = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackSet::EUROPEAN_LIMITED),
         Limits::empty(),
@@ -641,6 +649,7 @@ fn mixed_script_checks_letter_and_mark_words() {
         "prose@1 permits mixed-script words"
     );
     let label = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackSet::EUROPEAN_LIMITED),
         Limits::empty(),
@@ -1158,6 +1167,7 @@ fn frozen_profile_boundaries_and_refusals() {
 #[test]
 fn multilingual_display_name_and_prose_corpus() {
     let label_unrestricted = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::unrestricted(),
         Limits::empty(),
@@ -1165,6 +1175,7 @@ fn multilingual_display_name_and_prose_corpus() {
     )
     .unwrap();
     let prose_unrestricted = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::unrestricted(),
         Limits::empty(),
@@ -1172,6 +1183,7 @@ fn multilingual_display_name_and_prose_corpus() {
     )
     .unwrap();
     let prose_latin = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),
@@ -1283,6 +1295,7 @@ fn multilingual_display_name_and_prose_corpus() {
     let mut non_empty_limits = Limits::empty();
     non_empty_limits.graphemes.min = Some(1);
     let non_empty_label = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::unrestricted(),
         non_empty_limits,

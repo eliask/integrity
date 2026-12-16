@@ -6,7 +6,7 @@ use std::cell::Cell;
 use std::sync::Mutex;
 
 use text_policy::{
-    Attribution, Budget, BuildError, DecidingTarget, Exhaustion, FieldId, IngressConfig,
+    Attribution, Budget, BuildError, DecidingTarget, Edition, Exhaustion, FieldId, IngressConfig,
     IngressDecode, Input, Limits, Outcome, PackId, PackSet, PolicyBuilder, PolicyDocumentError,
     Profile, RepairRecord, Repertoire, ReportOptions, RuleId, SectionState, SourceId, Span, Unit,
     decode_ingress,
@@ -540,6 +540,7 @@ fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
 fn probe_7_policy_compilation_oom_sweep() {
     let (field_ok, field_stats) = run_with_probe(None, || {
         Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::PROSE_V1,
             Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             Limits::empty(),
@@ -551,6 +552,7 @@ fn probe_7_policy_compilation_oom_sweep() {
     for nth in 0..field_stats.alloc_calls {
         let (res, _) = run_with_probe(Some(nth), || {
             Profile::from_field(
+                Edition::U18_0_2026,
                 FieldId::PROSE_V1,
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
                 Limits::empty(),
