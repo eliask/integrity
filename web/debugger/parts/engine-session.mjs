@@ -24,6 +24,7 @@ import {
   catalogueStateFromProtocol,
   createInitialState,
   deriveFirstScreenViewModel,
+  ledgerCount,
   reduce,
 } from "../state.mjs";
 
@@ -653,9 +654,10 @@ export function createDebuggerSession(options = {}) {
       }
 
       const ledgerItems = vm.frame?.ledgers?.[0]?.items ?? [];
-      const repairCount = ledgerItems.length;
+      const { shown, found: repairCount } = ledgerCount(vm);
+      // The repairing rules are named only when the ledger page holds every repair.
       const repairRuleIds = [];
-      for (const item of ledgerItems) {
+      for (const item of shown === repairCount ? ledgerItems : []) {
         if (item.rule && !repairRuleIds.includes(item.rule)) {
           repairRuleIds.push(item.rule);
         }

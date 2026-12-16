@@ -1113,31 +1113,27 @@ impl DemoEngine {
 
             // Evidence records
             let report = eval.report();
-            let any_section_incomplete =
-                matches!(report.counts_state(), SectionState::Incomplete(_))
-                    || matches!(report.findings_state(), SectionState::Incomplete(_))
-                    || matches!(report.observations_state(), SectionState::Incomplete(_))
-                    || matches!(report.edit_map_state(), SectionState::Incomplete(_));
-            let any_requested_omitted = (report_flags.counts
-                && matches!(report.counts_state(), SectionState::Omitted))
-                || (report_flags.findings
-                    && (matches!(report.findings_state(), SectionState::Omitted)
-                        || report.omitted_findings() > 0))
-                || (report_flags.observations
-                    && (matches!(report.observations_state(), SectionState::Omitted)
-                        || report.omitted_observations() > 0))
-                || (report_flags.edit_map
-                    && matches!(report.edit_map_state(), SectionState::Omitted))
-                || (report_flags.refused_candidate
-                    && matches!(
-                        eval.outcome(),
-                        Outcome::Refuse(r)
-                            if r.diagnostic_candidate().is_none()
-                                && !matches!(r.reason(), RefusalReason::InvalidEncoding(_))
-                    ));
+            // The engine's section state decides completeness: a section is partial when it
+            // was truncated at its cap or ran out of budget, or when it was requested but omitted.
+            let section_partial = |requested: bool, state: SectionState| match state {
+                SectionState::Complete => false,
+                SectionState::Omitted => requested,
+                _ => true,
+            };
+            let any_section_partial = section_partial(report_flags.counts, report.counts_state())
+                || section_partial(report_flags.findings, report.findings_state())
+                || section_partial(report_flags.observations, report.observations_state())
+                || section_partial(report_flags.edit_map, report.edit_map_state());
+            let candidate_missing = report_flags.refused_candidate
+                && matches!(
+                    eval.outcome(),
+                    Outcome::Refuse(r)
+                        if r.diagnostic_candidate().is_none()
+                            && !matches!(r.reason(), RefusalReason::InvalidEncoding(_))
+                );
             let (opt_claim_support, opt_domain_scan) = match eval.outcome() {
                 Outcome::Incomplete(_) => ("unestablished", "partial"),
-                _ if any_section_incomplete || any_requested_omitted => ("partial", "partial"),
+                _ if any_section_partial || candidate_missing => ("partial", "partial"),
                 _ => ("established", domain_scan),
             };
 
@@ -2681,15 +2677,6 @@ pub(crate) fn write_wasm_memory_available(ev_id: &str, out: &mut FallibleString)
     }
 }
 
-fn section_state_str(s: SectionState) -> (&'static str, Option<&'static str>) {
-    match s {
-        SectionState::Complete => ("complete", None),
-        SectionState::Omitted => ("omitted", None),
-        SectionState::Incomplete(ex) => ("incomplete", Some(exhaustion_str(ex))),
-        _ => ("omitted", None),
-    }
-}
-
 fn write_counts_opt(c: Option<&text_policy::Counts>, out: &mut FallibleString) -> fmt::Result {
     let Some(c) = c else {
         return out.write_str("null");
@@ -2716,12 +2703,10 @@ pub(crate) fn write_report_metadata_json(
     out.write_str(",\"output\":")?;
     write_counts_opt(report.output_counts(), out)?;
     out.write_str("},\"counts_state\":")?;
-    let (cs, cex) = section_state_str(report.counts_state());
-    write_section_state_obj(cs, cex, out)?;
+    write_section_state(report.counts_state(), out)?;
 
     out.write_str(",\"edit_map_state\":")?;
-    let (es, eex) = section_state_str(report.edit_map_state());
-    write_section_state_obj(es, eex, out)?;
+    write_section_state(report.edit_map_state(), out)?;
 
     out.write_str(",\"findings\":[")?;
     for (idx, f) in report.findings().iter().enumerate() {
@@ -2748,8 +2733,7 @@ pub(crate) fn write_report_metadata_json(
         out.write_char('}')?;
     }
     out.write_str("],\"findings_state\":")?;
-    let (fs, fex) = section_state_str(report.findings_state());
-    write_section_state_obj(fs, fex, out)?;
+    write_section_state(report.findings_state(), out)?;
 
     out.write_str(",\"limits\":[")?;
     for (idx, lim) in report.limits().iter().enumerate() {
@@ -2813,8 +2797,7 @@ pub(crate) fn write_report_metadata_json(
         out.write_char('}')?;
     }
     out.write_str("],\"observations_state\":")?;
-    let (os, oex) = section_state_str(report.observations_state());
-    write_section_state_obj(os, oex, out)?;
+    write_section_state(report.observations_state(), out)?;
     write!(
         out,
         ",\"omitted_findings\":{},\"omitted_observations\":{}}}",
@@ -2823,12 +2806,14 @@ pub(crate) fn write_report_metadata_json(
     )
 }
 
-fn write_section_state_obj(kind: &str, ex: Option<&str>, out: &mut FallibleString) -> fmt::Result {
+/// Writes the engine's state for a report section: `complete`, `truncated` (cut at the report
+/// options' cap, with the rest counted), `incomplete` (with the exhausted budget) or `omitted`.
+fn write_section_state(state: SectionState, out: &mut FallibleString) -> fmt::Result {
     out.write_str("{\"kind\":")?;
-    write_str(out, kind)?;
-    if let Some(e) = ex {
+    write_str(out, state.id())?;
+    if let SectionState::Incomplete(ex) = state {
         out.write_str(",\"exhaustion\":")?;
-        write_str(out, e)?;
+        write_str(out, exhaustion_str(ex))?;
     }
     out.write_char('}')
 }

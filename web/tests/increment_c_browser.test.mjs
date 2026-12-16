@@ -145,7 +145,7 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
   };
   for (const rc of refusalCases) {
     const activeSpec = rc.spec ?? spec;
-    for (const omitted of [false, true]) {
+    for (const findingsState of ["complete", "truncated", "incomplete", "omitted"]) {
       const state = {
         ...createInitialState(),
         ...catalogue,
@@ -163,8 +163,8 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
           frame: {
             metadata: {
               report: makeReport({
-                findings_state: omitted ? "omitted" : "complete",
-                omitted_findings: omitted ? 2 : 0,
+                findings_state: findingsState,
+                omitted_findings: findingsState === "truncated" ? 2 : 0,
               }),
             },
           },
@@ -172,7 +172,7 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
       };
       const vm = deriveFirstScreenViewModel(state);
       const visible = collectVisibleStrings(vm);
-      assert.doesNotMatch(visible, ABSENCE_RE, `Refusal ${rc.name} (omitted=${omitted}) must not claim absence`);
+      assert.doesNotMatch(visible, ABSENCE_RE, `Refusal ${rc.name} (findings ${findingsState}) must not claim absence`);
       if (rc.expectPolicy) {
         assert.match(vm.policyPanel.emptyReason ?? "", rc.expectPolicy);
       }
@@ -211,34 +211,41 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
     assert.doesNotMatch(collectVisibleStrings(vm), ABSENCE_RE, "Error phase must not claim absence");
   }
 
-  // 4. Omitted findings or observations on pass verdict
-  for (const kind of ["findings", "observations"]) {
-    const state = {
-      ...createInitialState(),
-      phase: "ready",
-      specimen: spec,
-      sourceMap: buildSourceMap(spec),
-      evaluationVm: {
-        status: "evaluated",
-        verdictKind: "pass",
-        frame: {
-          metadata: {
-            report: makeReport({
-              observations_state: kind === "observations" ? "omitted" : "complete",
-              findings_state: kind === "findings" ? "omitted" : "complete",
-              omitted_observations: kind === "observations" ? 3 : 0,
-              omitted_findings: kind === "findings" ? 2 : 0,
-            }),
+  // 4. A findings or observations list the engine did not report complete, on a pass verdict.
+  // Findings back the claim that no rule matched; observations back the claim that nothing is marked.
+  const claimBackedBy = {
+    findings: /No rule matched/i,
+    observations: /No marked characters|nothing marked/i,
+  };
+  for (const [kind, claim] of Object.entries(claimBackedBy)) {
+    for (const listState of ["truncated", "incomplete", "omitted"]) {
+      const state = {
+        ...createInitialState(),
+        phase: "ready",
+        specimen: spec,
+        sourceMap: buildSourceMap(spec),
+        evaluationVm: {
+          status: "evaluated",
+          verdictKind: "pass",
+          frame: {
+            metadata: {
+              report: makeReport({
+                observations_state: kind === "observations" ? listState : "complete",
+                findings_state: kind === "findings" ? listState : "complete",
+                omitted_observations: kind === "observations" && listState === "truncated" ? 3 : 0,
+                omitted_findings: kind === "findings" && listState === "truncated" ? 2 : 0,
+              }),
+            },
           },
         },
-      },
-    };
-    const vm = deriveFirstScreenViewModel(state);
-    assert.doesNotMatch(
-      collectVisibleStrings(vm),
-      /No rule matched|No marked characters|nothing marked/i,
-      `Partial pass report (${kind}) must not claim no rules/markers exist`,
-    );
+      };
+      const vm = deriveFirstScreenViewModel(state);
+      assert.doesNotMatch(
+        collectVisibleStrings(vm),
+        claim,
+        `Pass report with ${kind} ${listState} must not claim what that list would show`,
+      );
+    }
   }
 
   // 5. Wording Note 1: "Between two spaces in \"y_i + 1\"."

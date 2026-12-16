@@ -2499,3 +2499,71 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         Some("invalid-request")
     );
 }
+
+fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
+    path.iter().fold(value, |v, key| {
+        v.as_object()
+            .and_then(|o| o.get(key))
+            .unwrap_or_else(|| panic!("missing {key} in {path:?}"))
+    })
+}
+
+#[test]
+fn findings_and_observations_cut_at_their_caps_report_truncated() {
+    let mut engine = DemoEngine::new();
+    let ed = text_policy::Edition::latest().unwrap();
+    let prov = provider_stub_json(ed.id(), ed.digest());
+    let profile = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
+    let canon_doc = profile.resolved_policy().try_to_canonical_json().unwrap();
+    let digest = profile.resolved_policy().policy_digest_hex();
+    let policy_ident = format!(
+        "{{\"canonical_document\":{},\"digest\":\"{digest}\",\"field\":\"prose@1\",\"core\":\"core@1\",\"schema\":\"policy-document@1\",\"edition\":{{\"id\":\"{}\",\"digest\":\"{}\"}}}}",
+        JcsValue::String(canon_doc).to_canonical_string(),
+        ed.id(),
+        ed.digest()
+    );
+    let cb = default_core_budget_json(65_536);
+
+    // 300 right-to-left overrides, each refused by the direction-control rule, the
+    // invisible-character rule and the Latin pack, and each an observation: more than the
+    // debugger's caps of 64 findings and 256 observations.
+    let text = "a\u{202e}".repeat(300);
+    let _ = register_bytes(&mut engine, "many-rlo", "1", "1", text.as_bytes());
+    let req = envelope(
+        "eval-many-rlo",
+        "1",
+        &format!(
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-many-rlo\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"many-rlo\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":256,\"exclude_plain_whitespace\":true,\"refused_candidate\":true,\"edit_map\":true}}}}}}"
+        ),
+    );
+    let res = parse_json(&engine.handle_json_only(&req));
+    let report = at(&res, &["operation", "frame", "metadata", "report"]);
+
+    assert_eq!(
+        at(report, &["findings_state", "kind"]).as_str(),
+        Some("truncated")
+    );
+    let findings = at(report, &["findings"]).as_array().unwrap();
+    assert_eq!(findings.len(), 64);
+    assert_eq!(at(report, &["omitted_findings"]).as_u64(), Some(900 - 64));
+
+    assert_eq!(
+        at(report, &["observations_state", "kind"]).as_str(),
+        Some("truncated")
+    );
+    assert_eq!(at(report, &["observations"]).as_array().unwrap().len(), 256);
+    assert_eq!(
+        at(report, &["omitted_observations"]).as_u64(),
+        Some(300 - 256)
+    );
+
+    // A list cut at its cap cannot establish the optional report's claims.
+    let records = at(&res, &["operation", "frame", "evidence_records"])
+        .as_array()
+        .unwrap();
+    let optional = records
+        .iter()
+        .find(|r| at(r, &["id"]).as_str() == Some("ev-eval-opt"))
+        .unwrap();
+    assert_eq!(at(optional, &["claim_support"]).as_str(), Some("partial"));
+}

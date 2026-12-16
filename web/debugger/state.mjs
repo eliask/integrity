@@ -699,25 +699,59 @@ function buildMarkerDetails({
   };
 }
 
+// The engine reports each list's state: "complete", "truncated" (it found more entries than the
+// page asked it to keep, and counts the rest), "incomplete" (a budget ran out first) or "omitted".
+function reportList(report, name) {
+  const shown = report?.[name]?.length ?? 0;
+  return Object.freeze({
+    state: report?.[`${name}_state`]?.kind ?? null,
+    shown,
+    found: shown + (report?.[`omitted_${name}`] ?? 0),
+  });
+}
+
+const formatCount = (n) => n.toLocaleString("en-US");
+
+// What a list cut at its limit leaves out, in the reader's words: the full count and what the
+// reader cannot rule out.
+function unlistedMatchesSentence(findings) {
+  return `This text has ${formatCount(findings.found)} rule matches, more than the page lists, so other rules may also refuse it.`;
+}
+
+function unmarkedCharactersSentence(observations) {
+  return `This text has ${formatCount(observations.found)} special characters, more than the page marks.`;
+}
+
+function unlistedRepairsSentence(repairList) {
+  return `This text has ${formatCount(repairList.found)} repairs, more than the page lists, so other rules may also repair it.`;
+}
+
+// An evaluation carries the first page of its repair ledger; the page's reference counts every
+// repair the engine made.
+export function ledgerCount(evaluationVm) {
+  const page = evaluationVm?.frame?.ledgers?.[0] ?? null;
+  const shown = Array.isArray(page?.items) ? page.items.length : 0;
+  return Object.freeze({ shown, found: Number(page?.reference?.total?.value ?? shown) });
+}
+
 function deriveReportCompleteness(state) {
   const vm = state.evaluationVm;
   const report = vm?.frame?.metadata?.report ?? null;
-  const obsIncomplete = Boolean(
-    report &&
-      (report.observations_state?.kind === "incomplete" ||
-        (report.omitted_observations ?? 0) > 0),
-  );
-  const findingsIncomplete = Boolean(
-    report &&
-      (report.findings_state?.kind !== "complete" || (report.omitted_findings ?? 0) > 0),
-  );
+  const findings = reportList(report, "findings");
+  const observations = reportList(report, "observations");
+  const repairList = ledgerCount(vm);
+  const repairsTruncated = repairList.found > repairList.shown;
+  // The page asks for both lists, so a list is whole only when the engine reports it complete.
+  const findingsIncomplete = Boolean(report) && findings.state !== "complete";
+  const findingsTruncated = findings.state === "truncated";
+  const obsIncomplete = Boolean(report) && observations.state !== "complete";
+  const obsTruncated = observations.state === "truncated";
   const refusalClass = vm?.verdictKind === "refuse" ? (vm.refusalSummary?.class ?? null) : null;
   const isInvalidEncoding = refusalClass === "invalid-encoding";
   const isIncompleteEval =
     state.phase === "error" ||
     (state.phase === "ready" &&
       (!vm || (vm.verdictKind !== "pass" && vm.verdictKind !== "refuse")));
-  const anatomyTruncated = false;
   const isCompletePass =
     state.phase === "ready" &&
     vm?.verdictKind === "pass" &&
@@ -725,12 +759,25 @@ function deriveReportCompleteness(state) {
     !findingsIncomplete;
   const hasTruncatedScan =
     isIncompleteEval || isInvalidEncoding || obsIncomplete || findingsIncomplete;
+  // A list was cut at its cap and none ran out of budget, so the check saw all of the text.
+  const onlyTruncated =
+    !isIncompleteEval &&
+    !isInvalidEncoding &&
+    (findingsTruncated || obsTruncated || repairsTruncated) &&
+    findings.state !== "incomplete" &&
+    observations.state !== "incomplete";
 
   return {
     vm,
+    findings,
+    observations,
+    repairList,
+    repairsTruncated,
     obsIncomplete,
+    obsTruncated,
     findingsIncomplete,
-    anatomyTruncated,
+    findingsTruncated,
+    onlyTruncated,
     refusalClass,
     isInvalidEncoding,
     isIncompleteEval,
@@ -1041,7 +1088,8 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const orderedAll = [...spanMap.values()].sort(
     (a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd,
   );
-  // Keep rendered markers strictly bounded (at most 64), always preserving deciding/refusal seeds
+  // Keep rendered markers strictly bounded (at most 64), always preserving deciding/refusal seeds.
+  // The marked-list label says when this cut leaves markers out.
   const ordered =
     orderedAll.length <= 64
       ? orderedAll
@@ -1286,7 +1334,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     });
   });
 
-  return Object.freeze(markers);
+  return { markers, found: orderedAll.length };
 }
 
 function buildMarkedGroups(markers) {
@@ -1454,11 +1502,21 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
 
   const {
     vm,
+    findings,
+    observations,
     obsIncomplete,
+    obsTruncated,
     findingsIncomplete,
+    findingsTruncated,
+    repairList,
     refusalClass,
     isInvalidEncoding,
   } = deriveReportCompleteness(state);
+  const obsNotice = obsTruncated
+    ? unmarkedCharactersSentence(observations)
+    : obsIncomplete
+      ? "Some characters may not be marked because the check did not report all of them."
+      : null;
 
   if (!vm || (vm.verdictKind !== "pass" && vm.verdictKind !== "refuse")) {
     return Object.freeze({
@@ -1545,11 +1603,11 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
 
     const incompleteNotice = isInvalidEncoding
       ? "Later characters after this invalid sequence were not checked."
-      : findingsIncomplete
-        ? "Other rules may also match this text because the full finding check did not finish."
-        : obsIncomplete
-          ? "Character markers stopped early because this input exceeded the report limit."
-          : null;
+      : findingsTruncated
+        ? unlistedMatchesSentence(findings)
+        : findingsIncomplete
+          ? "Other rules may also match this text because the full finding check did not finish."
+          : obsNotice;
 
     const refusalLocation = refMarker
       ? Object.freeze({
@@ -1582,7 +1640,7 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     });
   }
 
-  const repairCount = repairs.length;
+  const repairCount = repairList.found;
   const acceptedText = state.acceptedText ?? sourceMap.decodeNativeSlice(0, sourceMap.nativeLength);
   const rawNativeDisplay = sourceMap.decodeNativeSlice(0, sourceMap.nativeLength);
   const changed = repairCount > 0 || acceptedText !== rawNativeDisplay;
@@ -1615,17 +1673,8 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       ? "Accepted unchanged"
       : `Accepted with ${repairCount} ${repairCount === 1 ? "repair" : "repairs"}`;
 
-  let passIncompleteNotice = null;
-  if (obsIncomplete && findingsIncomplete) {
-    passIncompleteNotice =
-      "Character markers and rule diagnostics stopped early because this input exceeded report limits.";
-  } else if (obsIncomplete) {
-    passIncompleteNotice =
-      "Observation markers stopped early because this input exceeded the observation limit.";
-  } else if (findingsIncomplete) {
-    passIncompleteNotice =
-      "Rule diagnostics stopped early because this input exceeded the finding limit.";
-  }
+  // Accepted text has no rule matches to list, so only the character markers can fall short.
+  const passIncompleteNotice = obsNotice;
 
   return Object.freeze({
     kind: "pass",
@@ -1771,12 +1820,14 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
 
   const {
     vm,
-    obsIncomplete,
+    findings,
     findingsIncomplete,
+    findingsTruncated,
+    repairList,
+    repairsTruncated,
     refusalClass,
     isInvalidEncoding,
     isIncompleteEval,
-    isCompletePass,
   } = deriveReportCompleteness(state);
 
   const repertoireRefused =
@@ -1854,7 +1905,10 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       effectLine = "Also refuses this text.";
     } else if (repairCounts.has(ruleId)) {
       const cnt = repairCounts.get(ruleId);
-      effectLine = `Repairs this text in ${cnt === 1 ? "1 place" : `${cnt} places`}.`;
+      const places = cnt === 1 ? "1 place" : `${formatCount(cnt)} places`;
+      effectLine = repairsTruncated
+        ? `Repairs this text in at least ${places}.`
+        : `Repairs this text in ${places}.`;
     } else if (permitRefusers.has(ruleId)) {
       effectLine = `Permitted by this rule; refused by ${formatListPlain(permitRefusers.get(ruleId))}.`;
     } else if (observedRelevantRules.has(ruleId)) {
@@ -1912,23 +1966,30 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     } else if (refusalClass === "repair-conflict") {
       emptyReason = "Stopped by a policy repair conflict; other rule matches are not reported.";
     } else if (vm?.verdictKind === "refuse") {
-      emptyReason =
-        findingsIncomplete || obsIncomplete
+      emptyReason = findingsTruncated
+        ? unlistedMatchesSentence(findings)
+        : findingsIncomplete
           ? "Checking stopped early; other rule matches are not known."
           : "Stopped by a field policy check; other rule matches are not reported for this refused text.";
-    } else if (findingsIncomplete || obsIncomplete) {
+    } else if (findingsIncomplete) {
       emptyReason = "Checking finished with a partial report; omitted rule matches are not known.";
-    } else if (isCompletePass) {
+    } else if (vm?.verdictKind === "pass") {
+      // Character markers do not add rules, so only the rule matches decide this.
       emptyReason = "No rule matched or changed this text.";
     } else {
       emptyReason = "Inspection did not complete, so whether rules matched is not known.";
     }
   }
 
-  const incompleteNotice =
-    affectedRules.length > 0 && (findingsIncomplete || obsIncomplete || isIncompleteEval)
-      ? "The full check stopped early; other rules may also match this text."
-      : null;
+  // The rules listed here come from the rule matches; character markers do not add rules.
+  let incompleteNotice = null;
+  if (affectedRules.length > 0 && findingsTruncated) {
+    incompleteNotice = unlistedMatchesSentence(findings);
+  } else if (affectedRules.length > 0 && repairsTruncated) {
+    incompleteNotice = unlistedRepairsSentence(repairList);
+  } else if (affectedRules.length > 0 && (findingsIncomplete || isIncompleteEval)) {
+    incompleteNotice = "The full check stopped early; other rules may also match this text.";
+  }
 
   return Object.freeze({
     fieldId: activeFieldId,
@@ -1988,7 +2049,7 @@ function buildSourceBadge(state, sourceMap) {
 function buildScopeBar(
   state,
   sourceMap,
-  { isIncompleteEval, isInvalidEncoding, obsIncomplete, findingsIncomplete, anatomyTruncated, vm },
+  { isIncompleteEval, isInvalidEncoding, obsIncomplete, findingsIncomplete, onlyTruncated, vm },
 ) {
   if (
     state.phase === "loading" ||
@@ -2000,7 +2061,7 @@ function buildScopeBar(
   }
 
   const isWindowed = Boolean(sourceMap.isWindowed);
-  const partialReport = Boolean(obsIncomplete || findingsIncomplete || anatomyTruncated);
+  const partialReport = Boolean(obsIncomplete || findingsIncomplete || onlyTruncated);
   if (
     !isWindowed &&
     !sourceMap.hasMalformation &&
@@ -2033,14 +2094,18 @@ function buildScopeBar(
   } else if (isIncompleteEval) {
     if (!isWindowed) return null;
     text = `${winPrefix}; checking stopped early before finishing, so later characters were not checked.`;
+  } else if (onlyTruncated) {
+    text = winPrefix
+      ? `${winPrefix}; all of it was checked, but some characters it found may not be marked.`
+      : "All of it was checked, but some characters it found may not be marked.";
   } else if (vm?.verdictKind === "refuse" && partialReport) {
     text = winPrefix
       ? `${winPrefix}; checking stopped at this refusal, so later characters were not checked.`
       : "Checking stopped at this refusal; later characters were not checked.";
   } else if (partialReport) {
     text = winPrefix
-      ? `${winPrefix}; checking finished, though character reporting stopped early at the report limit.`
-      : "All of it was checked, though character reporting stopped early at the report limit.";
+      ? `${winPrefix}; all of it was checked, though some characters may not be marked.`
+      : "All of it was checked, though some characters may not be marked.";
   } else if (isWindowed) {
     text = `${winPrefix}; all of it is checked.`;
   } else if (sourceMap.hasFoldedClusters) {
@@ -2064,8 +2129,10 @@ function buildScopeBar(
 export function deriveFirstScreenViewModel(state) {
   const sourceMap = state.sourceMap ?? buildSourceMap(state.specimen);
   const repairs = state.phase === "ready" ? extractRepairs(state.evaluationVm) : [];
-  const rawMarkers =
-    state.phase === "ready" ? buildMarkers({ state, repairs, sourceMap }) : Object.freeze([]);
+  const { markers: rawMarkers, found: markersFound } =
+    state.phase === "ready"
+      ? buildMarkers({ state, repairs, sourceMap })
+      : { markers: [], found: 0 };
 
   const markers = Object.freeze(
     rawMarkers.map((m) =>
@@ -2136,7 +2203,7 @@ export function deriveFirstScreenViewModel(state) {
     vm: evalVm,
     obsIncomplete,
     findingsIncomplete,
-    anatomyTruncated,
+    onlyTruncated,
     isInvalidEncoding,
     isIncompleteEval,
     isCompletePass,
@@ -2157,7 +2224,7 @@ export function deriveFirstScreenViewModel(state) {
       emptyMarkedLabel = null;
     } else if (isInvalidEncoding) {
       emptyMarkedLabel = "Stopped at invalid encoding before scanning later characters";
-    } else if (anatomyTruncated || obsIncomplete || findingsIncomplete) {
+    } else if (obsIncomplete || findingsIncomplete) {
       emptyMarkedLabel = "Scan stopped early; marked characters may be omitted";
     } else if (evalVm?.verdictKind === "refuse") {
       emptyMarkedLabel = "Refused; other character markers are not reported";
@@ -2168,12 +2235,20 @@ export function deriveFirstScreenViewModel(state) {
     }
   }
 
-  const markedCountLabel =
-    markers.length > 0
-      ? hasTruncatedScan
-        ? `${markers.length} marked (stopped early):`
-        : `${markers.length} marked:`
-      : null;
+  // A list cut at a report limit may leave characters unmarked that the check found; the page's
+  // own cap on markers leaves out ones it knows about and can count.
+  let markedCountLabel = null;
+  if (markers.length > 0) {
+    if (onlyTruncated) {
+      markedCountLabel = `${markers.length} marked (may be incomplete):`;
+    } else if (hasTruncatedScan) {
+      markedCountLabel = `${markers.length} marked (stopped early):`;
+    } else if (markersFound > markers.length) {
+      markedCountLabel = `${markers.length} of ${markersFound} marked:`;
+    } else {
+      markedCountLabel = `${markers.length} marked:`;
+    }
+  }
 
   const aboutParts = [];
   if (state.unicodeVersion) {
@@ -2197,7 +2272,7 @@ export function deriveFirstScreenViewModel(state) {
       isInvalidEncoding,
       obsIncomplete,
       findingsIncomplete,
-      anatomyTruncated,
+      onlyTruncated,
       vm: evalVm,
     }),
     lines: sourceMap.lines,

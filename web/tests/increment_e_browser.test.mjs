@@ -430,7 +430,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     const manyMarked = Array.from({ length: 220 }, (_, i) => `item${i}\u200Bword`).join(" ");
     const manyBench = await measureEditablePaste(manyMarked, "220-marked-zwsp", 1);
     assert.match(manyBench.decisionText, /Accepted with 220 repairs/);
-    assert.match(manyBench.markedListText, /64 marked:.*×64/);
+    // The page marks at most 64 characters and says how many it left out.
+    assert.match(manyBench.markedListText, /64 of 220 marked:.*×64/);
 
     // --- 5b. Large ~120 KB malformed file -> line-aligned windowing, Jump to refusal, scroll windowing, zero Prev/Next buttons ---
     const largeBytes = [];

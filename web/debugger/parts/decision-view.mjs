@@ -101,7 +101,11 @@ export function createDecisionView(container, callbacks = {}) {
       }
       if (dec.incompleteNotice) {
         children.push(
-          el("p", { className: "itd-result-note", textContent: dec.incompleteNotice }),
+          el("p", {
+            className: "itd-result-note",
+            "data-role": "result-incomplete-note",
+            textContent: dec.incompleteNotice,
+          }),
         );
       }
       if (dec.alternativeSentence) {
