@@ -577,11 +577,15 @@ def tmux_stage_tables():
         raise ValueError("tmux stages: each published probe script needs one design row, and each "
                          "probe row a script")
 
+    # An invalid trial's control failed, so it says nothing about the property: it is left out of
+    # the count and named beside it.
     def probe_cell(verdicts):
         if not verdicts:
             return "—"
         invalid = verdicts.count("INVALID")
-        return f"{verdicts.count('PASS')}/{len(verdicts)}" + (f" ({invalid} invalid)" if invalid else "")
+        valid = len(verdicts) - invalid
+        cell = f"{verdicts.count('PASS')}/{valid}" if valid else "—"
+        return cell + (f" ({invalid} invalid)" if invalid else "")
 
     def script_cell(statuses):
         if not statuses:

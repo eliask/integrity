@@ -16,7 +16,7 @@ This page measures each property at each build with a small probe of its own. [T
 
 ## Properties
 
-Each probe runs one trial in a fresh pair of tmux servers: the build under test, and an outer server of the same build as its terminal. `send-keys -H` in the outer server writes the bytes the inner client reads. Each probe checks a negative control first; if the control fails, the trial is invalid and counts as a trial but not a pass. Rows 16–18 and 29 ran 10 trials, the others 3. A cell is passes out of trials.
+Each probe runs one trial in a fresh pair of tmux servers: the build under test, and an outer server of the same build as its terminal. `send-keys -H` in the outer server writes the bytes the inner client reads. Each probe checks a negative control first; if the control fails, the trial is invalid and is left out of the count. Rows 16–18 and 29 ran 10 trials, the others 3. A cell is passes out of valid trials, with any invalid trials named beside it.
 
 <!-- BEGIN TABLE: tmux-probes -->
 
@@ -38,7 +38,7 @@ Each probe runs one trial in a fresh pair of tmux servers: the build under test,
 | `14-incremental` | The incremental prompt takes the paste as one edit | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `15-queue-order` | A held paste and a typed key keep their order while `wait-for` blocks | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `15b-queue-order-typed-first` | A typed key and a later paste keep their order while `wait-for` blocks | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 |
-| `16-slow-paste` | A slow paste (gaps under 5 s, over 5 s in all) stays text | 0/10 | 0/10 | 0/10 (1 invalid) | 0/10 | 10/10 | 10/10 | 10/10 |
+| `16-slow-paste` | A slow paste (gaps under 5 s, over 5 s in all) stays text | 0/10 | 0/10 | 0/9 (1 invalid) | 0/10 | 10/10 | 10/10 | 10/10 |
 | `17-idle-timeout` | An unfinished paste ends after 5 s with no further input | 0/10 | 0/10 | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | `18-end-to-origin` | The missing end goes to the pane that got the start | 0/10 | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 | 10/10 |
 | `19-select-pane` | The paste stays with its pane across `select-pane` | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 |
@@ -53,7 +53,7 @@ Each probe runs one trial in a fresh pair of tmux servers: the build under test,
 | `26-istrip` | With `stty istrip`, pasted UTF-8 does not become a signal | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 3/3 |
 | `27-ordinary` | Ordinary text, multi-line and UTF-8 pastes arrive intact | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `28-typed-controls` | Typed control keys still work | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
-| `29-click-timeout` | A double click just before a paste does not hold its timed-out end | 0/10 (10 invalid) | 0/10 | 0/10 | 0/10 | 10/10 | 10/10 | 10/10 |
+| `29-click-timeout` | A double click just before a paste does not hold its timed-out end | — (10 invalid) | 0/10 | 0/10 | 0/10 | 10/10 | 10/10 | 10/10 |
 | `30-cli-paste-buffer` | `paste-buffer` cannot write into a pane receiving a paste | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 |
 
 <!-- END TABLE: tmux-probes -->
