@@ -57,9 +57,8 @@ pub const TP_EXHAUSTION_INPUT_BYTES: TpExhaustion = 1;
 pub const TP_EXHAUSTION_OUTPUT_BYTES: TpExhaustion = 2;
 pub const TP_EXHAUSTION_WORK: TpExhaustion = 3;
 pub const TP_EXHAUSTION_WORKING_STORAGE: TpExhaustion = 4;
-pub const TP_EXHAUSTION_CANCELLED: TpExhaustion = 5;
-pub const TP_EXHAUSTION_ALLOCATION_FAILED: TpExhaustion = 6;
-pub const TP_EXHAUSTION_INTERNAL: TpExhaustion = 7;
+pub const TP_EXHAUSTION_ALLOCATION_FAILED: TpExhaustion = 5;
+pub const TP_EXHAUSTION_INTERNAL: TpExhaustion = 6;
 
 pub type TpRefusalClass = u32;
 pub const TP_REFUSAL_NONE: TpRefusalClass = 0;
@@ -946,7 +945,6 @@ pub unsafe extern "C" fn tp_evaluation_exhaustion(eval: *const TpEvaluation) -> 
                 Exhaustion::OutputBytes => TP_EXHAUSTION_OUTPUT_BYTES,
                 Exhaustion::Work => TP_EXHAUSTION_WORK,
                 Exhaustion::WorkingStorage => TP_EXHAUSTION_WORKING_STORAGE,
-                Exhaustion::Cancelled => TP_EXHAUSTION_CANCELLED,
                 Exhaustion::AllocationFailed => TP_EXHAUSTION_ALLOCATION_FAILED,
                 Exhaustion::Internal => TP_EXHAUSTION_INTERNAL,
                 _ => TP_EXHAUSTION_INTERNAL,

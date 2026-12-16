@@ -19,7 +19,6 @@ import {
 import { buildSourceMap } from "../debugger/source-map.mjs";
 import {
   createInitialState,
-  deriveFirstScreenViewModel,
   reduce,
 } from "../debugger/state.mjs";
 import { createSpecimen } from "../shared/specimen.mjs";

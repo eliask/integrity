@@ -2307,7 +2307,6 @@ pub(crate) fn exhaustion_str(e: Exhaustion) -> &'static str {
         Exhaustion::OutputBytes => "output-bytes",
         Exhaustion::WorkingStorage => "working-storage",
         Exhaustion::Work => "work",
-        Exhaustion::Cancelled => "cancelled",
         Exhaustion::AllocationFailed => "allocation-failed",
         Exhaustion::Internal => "internal",
         _ => "internal",

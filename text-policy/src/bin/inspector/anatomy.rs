@@ -809,7 +809,6 @@ pub(super) fn exhaustion_hyphen_id(ex: Exhaustion) -> &'static str {
         Exhaustion::OutputBytes => "output-bytes",
         Exhaustion::WorkingStorage => "working-storage",
         Exhaustion::Work => "work",
-        Exhaustion::Cancelled => "cancelled",
         Exhaustion::AllocationFailed => "allocation-failed",
         Exhaustion::Internal => "internal",
         _ => "unknown",

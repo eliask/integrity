@@ -239,7 +239,6 @@ fn exhaustion_str(ex: Exhaustion) -> &'static str {
         Exhaustion::OutputBytes => "output_bytes",
         Exhaustion::WorkingStorage => "working_storage",
         Exhaustion::Work => "work",
-        Exhaustion::Cancelled => "cancelled",
         Exhaustion::AllocationFailed => "allocation_failed",
         Exhaustion::Internal => "internal",
         _ => "unknown",

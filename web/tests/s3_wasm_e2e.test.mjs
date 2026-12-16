@@ -9,8 +9,6 @@ import { fileURLToPath } from "node:url";
 import {
   createSpecimen,
   parseRawHex,
-  preflightRenderRisk,
-  applyRawRangeEdit,
 } from "../shared/specimen.mjs";
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import {
@@ -376,7 +374,7 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
   }
 });
 
-test("F30 (10k marks) & F31 (4,096 jamo) preflight + WASM evaluation + Stop recovery", async () => {
+test("F30 (10k marks) WASM evaluation + Stop recovery", async () => {
   const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
     buildId: TEST_BUILD_ID,
     artifactSha256: WASM_SHA256,
@@ -390,9 +388,6 @@ test("F30 (10k marks) & F31 (4,096 jamo) preflight + WASM evaluation + Stop reco
     const provider = capabilities.provider;
 
     const f30 = instantiateFixture("F30");
-    const f31 = instantiateFixture("F31");
-    assert.equal(preflightRenderRisk(f30).safeForRawRender, false);
-    assert.equal(preflightRenderRisk(f31).safeForRawRender, false);
 
     const composer = new PolicyComposerController(capabilities.catalogue);
     composer.applyRecipe("minimal-nfc");

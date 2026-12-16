@@ -264,7 +264,6 @@ fn parse_exhaustion(s: &str, ctx: &str) -> Result<Exhaustion, String> {
         "output_bytes" => Ok(Exhaustion::OutputBytes),
         "working_storage" => Ok(Exhaustion::WorkingStorage),
         "work" => Ok(Exhaustion::Work),
-        "cancelled" => Ok(Exhaustion::Cancelled),
         "allocation_failed" => Ok(Exhaustion::AllocationFailed),
         "internal" => Ok(Exhaustion::Internal),
         other => Err(format!("{ctx}: unknown exhaustion {other:?}")),

@@ -408,7 +408,6 @@ pub enum Exhaustion {
     OutputBytes,
     WorkingStorage,
     Work,
-    Cancelled,
     AllocationFailed,
     Internal,
 }
@@ -420,7 +419,6 @@ impl fmt::Display for Exhaustion {
             Self::OutputBytes => "output byte budget exhausted",
             Self::WorkingStorage => "working storage budget exhausted",
             Self::Work => "work budget exhausted",
-            Self::Cancelled => "evaluation cancelled",
             Self::AllocationFailed => "memory allocation failed",
             Self::Internal => "internal evaluation failure",
         })
@@ -1298,8 +1296,7 @@ impl OutputMeter {
             let next = match acct.work.next_char_index(&mut chars) {
                 Ok(pair) => pair,
                 Err(ex) => {
-                    if ex != Exhaustion::Cancelled
-                        && let Some(d) = deciding
+                    if let Some(d) = deciding
                         && let Some(attribution) = decided_attr
                     {
                         let mut exceeded = [None; 4];

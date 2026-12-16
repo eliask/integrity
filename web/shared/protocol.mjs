@@ -1,6 +1,6 @@
 /**
  * Bounded fail-closed protocol envelope encoders, decoders, and validators for
- * text-policy debugger Protocol 0.1 (`debugger-contracts.d.ts`).
+ * text-policy debugger Protocol 0.1.
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
@@ -12,16 +12,15 @@ import {
   isValidU64,
   validateBackwardAttribution,
   validateContractSpan,
-  validateForwardProjection,
   validateRelation,
   validateSourceBackedAttribution,
 } from "./coordinates.mjs";
 
-export const SCHEMA_FAMILY = "text-policy-debugger";
-export const SCHEMA_MAJOR = 0;
-export const SCHEMA_MINOR = 1;
-export const SUPPORTED_MINORS = Object.freeze([1]);
-export const SUPPORTED_REQUIRED_EXTENSIONS = Object.freeze([]);
+const SCHEMA_FAMILY = "text-policy-debugger";
+const SCHEMA_MAJOR = 0;
+const SCHEMA_MINOR = 1;
+const SUPPORTED_MINORS = Object.freeze([1]);
+const SUPPORTED_REQUIRED_EXTENSIONS = Object.freeze([]);
 
 export const PROTOCOL_LIMITS = Object.freeze({
   maxInputBytes: 1048576, // 1 MiB
@@ -36,21 +35,21 @@ export const PROTOCOL_LIMITS = Object.freeze({
   maxRelations: 4096,
 });
 
-export const VALID_PROVIDER_KINDS = Object.freeze([
+const VALID_PROVIDER_KINDS = Object.freeze([
   "pinned-engine",
   "browser-observation",
   "imported-evidence",
 ]);
 
-export const VALID_CAPABILITY_STATUSES = Object.freeze(["available", "unavailable"]);
-export const VALID_INPUT_KINDS = Object.freeze([
+const VALID_CAPABILITY_STATUSES = Object.freeze(["available", "unavailable"]);
+const VALID_INPUT_KINDS = Object.freeze([
   "bytes",
   "utf16-units",
   "decoded-text",
   "recorded-case",
 ]);
-export const VALID_SPECIMEN_KINDS = Object.freeze(["bytes", "utf16-units"]);
-export const VALID_SPECIMEN_ORIGINS = Object.freeze([
+const VALID_SPECIMEN_KINDS = Object.freeze(["bytes", "utf16-units"]);
+const VALID_SPECIMEN_ORIGINS = Object.freeze([
   "editor-observation",
   "raw-editor",
   "file",
@@ -58,13 +57,13 @@ export const VALID_SPECIMEN_ORIGINS = Object.freeze([
   "conversion",
   "case",
 ]);
-export const VALID_SPECIMEN_SERIALIZATIONS = Object.freeze(["bytes", "utf16-units-le"]);
-export const VALID_CONTENT_SERIALIZATIONS = Object.freeze([
+const VALID_SPECIMEN_SERIALIZATIONS = Object.freeze(["bytes", "utf16-units-le"]);
+const VALID_CONTENT_SERIALIZATIONS = Object.freeze([
   "bytes",
   "utf16-units-le",
   "utf8",
 ]);
-export const VALID_VALUE_ROLES = Object.freeze([
+const VALID_VALUE_ROLES = Object.freeze([
   "original",
   "decoded",
   "intermediate",
@@ -73,8 +72,8 @@ export const VALID_VALUE_ROLES = Object.freeze([
   "recovered",
   "replacement",
 ]);
-export const VALID_VALUE_EXTENTS = Object.freeze(["complete", "partial"]);
-export const VALID_EVIDENCE_BASES = Object.freeze([
+const VALID_VALUE_EXTENTS = Object.freeze(["complete", "partial"]);
+const VALID_EVIDENCE_BASES = Object.freeze([
   "engine-result",
   "recorded-trace",
   "construction-proof",
@@ -85,18 +84,18 @@ export const VALID_EVIDENCE_BASES = Object.freeze([
   "inference",
   "hypothetical",
 ]);
-export const VALID_CLAIM_SUPPORTS = Object.freeze([
+const VALID_CLAIM_SUPPORTS = Object.freeze([
   "established",
   "partial",
   "unestablished",
 ]);
-export const VALID_DOMAIN_SCANS = Object.freeze([
+const VALID_DOMAIN_SCANS = Object.freeze([
   "complete",
   "partial",
   "not-applicable",
   "unknown",
 ]);
-export const VALID_AVAILABLE_STATUSES = Object.freeze([
+const VALID_AVAILABLE_STATUSES = Object.freeze([
   "available",
   "partial",
   "not-requested",
@@ -106,39 +105,38 @@ export const VALID_AVAILABLE_STATUSES = Object.freeze([
   "incomplete",
   "failed",
 ]);
-export const VALID_REPAIR_IMPACTS = Object.freeze([
+const VALID_REPAIR_IMPACTS = Object.freeze([
   "spelling",
   "layout",
   "discarded-whitespace",
 ]);
-export const VALID_FINAL_SURVIVAL_KINDS = Object.freeze([
+const VALID_FINAL_SURVIVAL_KINDS = Object.freeze([
   "single-interval",
   "no-single-interval",
 ]);
-export const VALID_REFUSAL_CLASSES = Object.freeze([
+const VALID_REFUSAL_CLASSES = Object.freeze([
   "rule",
   "repair-conflict",
   "max-limit-exceeded",
   "min-limit-not-met",
   "invalid-encoding",
 ]);
-export const VALID_LIMIT_UNITS = Object.freeze([
+const VALID_LIMIT_UNITS = Object.freeze([
   "bytes",
   "scalars",
   "utf16",
   "graphemes",
 ]);
-export const VALID_CORE_OUTCOME_KINDS = Object.freeze(["pass", "refuse", "incomplete"]);
-export const VALID_CORE_EXHAUSTIONS = Object.freeze([
+const VALID_CORE_OUTCOME_KINDS = Object.freeze(["pass", "refuse", "incomplete"]);
+const VALID_CORE_EXHAUSTIONS = Object.freeze([
   "input-bytes",
   "output-bytes",
   "working-storage",
   "work",
-  "cancelled",
   "allocation-failed",
   "internal",
 ]);
-export const VALID_HOST_STATUS_KINDS = Object.freeze([
+const VALID_HOST_STATUS_KINDS = Object.freeze([
   "finished",
   "pending",
   "running",
@@ -147,63 +145,63 @@ export const VALID_HOST_STATUS_KINDS = Object.freeze([
   "worker-failed",
   "superseded",
 ]);
-export const VALID_STAGE_DISPOSITIONS = Object.freeze([
+const VALID_STAGE_DISPOSITIONS = Object.freeze([
   "executed",
   "omitted-by-policy",
   "unreached-proven",
   "unobserved",
 ]);
-export const VALID_STAGE_COMPLETIONS = Object.freeze([
+const VALID_STAGE_COMPLETIONS = Object.freeze([
   "completed",
   "short-circuited",
   "interrupted",
   "in-progress",
   "unknown",
 ]);
-export const VALID_STAGE_ESTABLISHMENTS = Object.freeze([
+const VALID_STAGE_ESTABLISHMENTS = Object.freeze([
   "scanned",
   "reused",
   "by-construction",
   "not-established",
 ]);
-export const VALID_STAGE_RESULTS = Object.freeze([
+const VALID_STAGE_RESULTS = Object.freeze([
   "satisfied",
   "matched",
   "changed",
   "unchanged",
   "unknown",
 ]);
-export const VALID_STAGE_DECIDING_ROLES = Object.freeze([
+const VALID_STAGE_DECIDING_ROLES = Object.freeze([
   "decides",
   "contributes",
   "does-not-decide",
   "unknown",
 ]);
-export const VALID_DIAGNOSTIC_BINDING_STATUSES = Object.freeze([
+const VALID_DIAGNOSTIC_BINDING_STATUSES = Object.freeze([
   "verified-corresponding",
   "different",
   "unverified",
 ]);
-export const VALID_NORMALIZATION_EVENT_KINDS = Object.freeze([
+const VALID_NORMALIZATION_EVENT_KINDS = Object.freeze([
   "decomposition",
   "canonical-ordering",
   "composition",
   "blocked-composition",
 ]);
-export const VALID_NORMALIZATION_FORMS = Object.freeze(["NFD", "NFC", "NFKD", "NFKC"]);
-export const VALID_NORMALIZATION_METHODS = Object.freeze([
+const VALID_NORMALIZATION_FORMS = Object.freeze(["NFD", "NFC", "NFKD", "NFKC"]);
+const VALID_NORMALIZATION_METHODS = Object.freeze([
   "recorded-implementation",
   "canonical-construction",
   "reconstructed",
 ]);
-export const VALID_PAGE_KINDS = Object.freeze([
+const VALID_PAGE_KINDS = Object.freeze([
   "value-chunks",
   "repair-records",
   "anatomy",
   "normalization",
   "stages",
 ]);
-export const VALID_EQUIVALENCE_ANSWERS = Object.freeze([
+const VALID_EQUIVALENCE_ANSWERS = Object.freeze([
   "equal",
   "different",
   "not-applicable",
@@ -220,7 +218,7 @@ export const VALID_OPS = Object.freeze([
   "release-run",
   "release-specimen",
 ]);
-export const VALID_RPC_ERROR_CODES = Object.freeze([
+const VALID_RPC_ERROR_CODES = Object.freeze([
   "invalid-request",
   "unsupported-schema",
   "unsupported-capability",
@@ -292,7 +290,7 @@ function assertEnum(v, allowed, code, label) {
   return v;
 }
 
-export function isSha256(v) {
+function isSha256(v) {
   return typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 }
 
@@ -441,7 +439,7 @@ export function validateSchema(schema) {
   return schema;
 }
 
-export function validateProviderIdentity(provider, label = "provider") {
+function validateProviderIdentity(provider, label = "provider") {
   assertPlainObject(provider, label);
   assertNonEmptyString(provider.id, `${label}.id`);
   assertEnum(provider.kind, VALID_PROVIDER_KINDS, "unknown-provider-kind", `${label}.kind`);
@@ -490,7 +488,7 @@ export function validateProviderIdentity(provider, label = "provider") {
   return provider;
 }
 
-export function validateCapability(cap, label = "capability") {
+function validateCapability(cap, label = "capability") {
   assertPlainObject(cap, label);
   assertNonEmptyString(cap.id, `${label}.id`);
   assertString(cap.revision, `${label}.revision`);
@@ -529,18 +527,6 @@ export function validateCapabilities(capabilities) {
     validateCatalogue(capabilities.catalogue);
   }
   return capabilities;
-}
-
-export function hasCapability(inventory, capabilityId, requiredInputKind = undefined) {
-  validateCapabilities(inventory);
-  const found = inventory.capabilities.find((c) => c.id === capabilityId);
-  if (!found || found.status !== "available") {
-    return false;
-  }
-  if (requiredInputKind !== undefined) {
-    return found.input_kinds.includes(requiredInputKind);
-  }
-  return true;
 }
 
 export function validateCatalogue(catalogue) {
@@ -602,14 +588,14 @@ export function validateCatalogue(catalogue) {
   return catalogue;
 }
 
-export function validateSpecimenRef(ref, label = "specimen") {
+function validateSpecimenRef(ref, label = "specimen") {
   assertPlainObject(ref, label);
   assertNonEmptyString(ref.id, `${label}.id`);
   assertU64(ref.revision, `${label}.revision`);
   return ref;
 }
 
-export function validateBufferRef(buf, label = "buffer") {
+function validateBufferRef(buf, label = "buffer") {
   assertPlainObject(buf, label);
   assertNonEmptyString(buf.id, `${label}.id`);
   assertIndex(buf.byte_length, `${label}.byte_length`, PROTOCOL_LIMITS.maxFrameBytes);
@@ -626,7 +612,7 @@ export function validateBufferRef(buf, label = "buffer") {
   throw new ProtocolError("unknown-buffer-residency", `Unsupported BufferRef residency: ${String(buf.residency)}`);
 }
 
-export function validateSpecimenRecord(specimen, label = "specimen") {
+function validateSpecimenRecord(specimen, label = "specimen") {
   assertPlainObject(specimen, label);
   assertNonEmptyString(specimen.id, `${label}.id`);
   assertU64(specimen.revision, `${label}.revision`);
@@ -683,7 +669,7 @@ export function validateSpecimenRecord(specimen, label = "specimen") {
   return specimen;
 }
 
-export function validateInterpretationRecord(interp, label = "interpretation") {
+function validateInterpretationRecord(interp, label = "interpretation") {
   assertPlainObject(interp, label);
   if (interp.kind === "raw-bytes") {
     assertEnum(interp.encoding, VALID_BYTE_ENCODINGS, "unknown-encoding", `${label}.encoding`);
@@ -698,7 +684,7 @@ export function validateInterpretationRecord(interp, label = "interpretation") {
   );
 }
 
-export function validateAxisExtent(extent, label = "extent") {
+function validateAxisExtent(extent, label = "extent") {
   assertPlainObject(extent, label);
   if (extent.kind === "complete") {
     assertIndex(extent.length, `${label}.length`);
@@ -726,7 +712,7 @@ export function validateAxisExtent(extent, label = "extent") {
   throw new ProtocolError("unknown-extent-kind", `Unsupported AxisExtent kind: ${String(extent.kind)}`);
 }
 
-export function validateCoordinateSpaceRecord(space, label = "space") {
+function validateCoordinateSpaceRecord(space, label = "space") {
   assertPlainObject(space, label);
   assertNonEmptyString(space.id, `${label}.id`);
   assertNonEmptyString(space.value, `${label}.value`);
@@ -755,7 +741,7 @@ export function validateCoordinateSpaceRecord(space, label = "space") {
   return space;
 }
 
-export function validateAvailable(avail, valueValidator, label = "available") {
+function validateAvailable(avail, valueValidator, label = "available") {
   assertPlainObject(avail, label);
   assertEnum(avail.status, VALID_AVAILABLE_STATUSES, "unknown-available-status", `${label}.status`);
   if (avail.status === "available") {
@@ -773,7 +759,7 @@ export function validateAvailable(avail, valueValidator, label = "available") {
   return avail;
 }
 
-export function validateEvidenceRecord(ev, label = "evidence") {
+function validateEvidenceRecord(ev, label = "evidence") {
   assertPlainObject(ev, label);
   assertNonEmptyString(ev.id, `${label}.id`);
   assertNonEmptyString(ev.provider, `${label}.provider`);
@@ -805,7 +791,7 @@ export function validateEvidenceRecord(ev, label = "evidence") {
   return ev;
 }
 
-export function validateValueRecord(val, label = "value") {
+function validateValueRecord(val, label = "value") {
   assertPlainObject(val, label);
   assertNonEmptyString(val.id, `${label}.id`);
   validateSpecimenRef(val.specimen, `${label}.specimen`);
@@ -842,7 +828,7 @@ export function validateValueRecord(val, label = "value") {
   return val;
 }
 
-export function validateValueChunk(chunk, label = "value_chunk") {
+function validateValueChunk(chunk, label = "value_chunk") {
   assertPlainObject(chunk, label);
   validateContractSpan(chunk.range);
   assertEnum(
@@ -882,7 +868,7 @@ export function validateCoreBudget(budget, label = "core_budget") {
   return budget;
 }
 
-export function validateDebugBudget(budget, label = "debug_budget") {
+function validateDebugBudget(budget, label = "debug_budget") {
   assertPlainObject(budget, label);
   assertU64(budget.work, `${label}.work`);
   assertU64(budget.retained_bytes, `${label}.retained_bytes`);
@@ -892,7 +878,7 @@ export function validateDebugBudget(budget, label = "debug_budget") {
   return budget;
 }
 
-export function validateAnalysisKey(key, label = "analysis_key") {
+function validateAnalysisKey(key, label = "analysis_key") {
   assertPlainObject(key, label);
   assertNonEmptyString(key.run, `${label}.run`);
   assertU64(key.worker_epoch, `${label}.worker_epoch`);
@@ -903,7 +889,7 @@ export function validateAnalysisKey(key, label = "analysis_key") {
   return key;
 }
 
-export function validateRunKey(key, label = "run_key") {
+function validateRunKey(key, label = "run_key") {
   validateAnalysisKey(key, label);
   validatePolicyIdentity(key.policy, `${label}.policy`);
   validateCoreBudget(key.core_budget, `${label}.core_budget`);
@@ -911,14 +897,14 @@ export function validateRunKey(key, label = "run_key") {
   return key;
 }
 
-export function validateRetainedRunRef(ref, label = "run") {
+function validateRetainedRunRef(ref, label = "run") {
   assertPlainObject(ref, label);
   assertNonEmptyString(ref.run, `${label}.run`);
   assertU64(ref.worker_epoch, `${label}.worker_epoch`);
   return ref;
 }
 
-export function validatePageQuery(query, label = "query") {
+function validatePageQuery(query, label = "query") {
   assertPlainObject(query, label);
   assertNonEmptyString(query.id, `${label}.id`);
   assertNonEmptyString(query.lens, `${label}.lens`);
@@ -931,7 +917,7 @@ export function validatePageQuery(query, label = "query") {
   return query;
 }
 
-export function validatePageRef(ref, label = "page_ref") {
+function validatePageRef(ref, label = "page_ref") {
   assertPlainObject(ref, label);
   assertNonEmptyString(ref.id, `${label}.id`);
   assertNonEmptyString(ref.run, `${label}.run`);
@@ -946,7 +932,7 @@ export function validatePageRef(ref, label = "page_ref") {
   return ref;
 }
 
-export function validateRepairRecord(rec, label = "repair_record") {
+function validateRepairRecord(rec, label = "repair_record") {
   assertPlainObject(rec, label);
   assertNonEmptyString(rec.id, `${label}.id`);
   assertNonEmptyString(rec.rule, `${label}.rule`);
@@ -968,7 +954,7 @@ export function validateRepairRecord(rec, label = "repair_record") {
   return rec;
 }
 
-export function validateAnatomyToken(tok, label = "anatomy_token") {
+function validateAnatomyToken(tok, label = "anatomy_token") {
   assertPlainObject(tok, label);
   validateContractSpan(tok.span);
   assertPlainObject(tok.token, `${label}.token`);
@@ -1005,7 +991,7 @@ export function validateAnatomyToken(tok, label = "anatomy_token") {
   return tok;
 }
 
-export function validateNormalizationEvent(ev, label = "normalization_event") {
+function validateNormalizationEvent(ev, label = "normalization_event") {
   assertPlainObject(ev, label);
   assertEnum(ev.kind, VALID_NORMALIZATION_EVENT_KINDS, "unknown-norm-kind", `${label}.kind`);
   assertEnum(ev.form, VALID_NORMALIZATION_FORMS, "unknown-norm-form", `${label}.form`);
@@ -1020,7 +1006,7 @@ export function validateNormalizationEvent(ev, label = "normalization_event") {
   return ev;
 }
 
-export function validateStageObservation(st, label = "stage") {
+function validateStageObservation(st, label = "stage") {
   assertPlainObject(st, label);
   assertNonEmptyString(st.id, `${label}.id`);
   assertNonEmptyString(st.run, `${label}.run`);
@@ -1080,7 +1066,7 @@ export function validatePage(page, expectedKind = undefined, limits = PROTOCOL_L
   return page;
 }
 
-export function validateRefusal(refusal, label = "refusal") {
+function validateRefusal(refusal, label = "refusal") {
   assertPlainObject(refusal, label);
   assertEnum(refusal.class, VALID_REFUSAL_CLASSES, "unknown-refusal-class", `${label}.class`);
   assertPlainObject(refusal.target, `${label}.target`);
@@ -1100,7 +1086,7 @@ export function validateRefusal(refusal, label = "refusal") {
   return refusal;
 }
 
-export function validateCoreOutcome(outcome, label = "core_outcome") {
+function validateCoreOutcome(outcome, label = "core_outcome") {
   assertPlainObject(outcome, label);
   assertEnum(outcome.kind, VALID_CORE_OUTCOME_KINDS, "unknown-core-outcome-kind", `${label}.kind`);
   if (outcome.kind === "pass") {
@@ -1122,7 +1108,7 @@ export function validateCoreOutcome(outcome, label = "core_outcome") {
   return outcome;
 }
 
-export function validateHostStatus(host, label = "host") {
+function validateHostStatus(host, label = "host") {
   assertPlainObject(host, label);
   assertEnum(host.kind, VALID_HOST_STATUS_KINDS, "unknown-host-status", `${label}.kind`);
   if (
@@ -1136,7 +1122,7 @@ export function validateHostStatus(host, label = "host") {
   return host;
 }
 
-export function validateUsage(usage, label = "usage") {
+function validateUsage(usage, label = "usage") {
   assertPlainObject(usage, label);
   assertNonEmptyString(usage.accounting_id, `${label}.accounting_id`);
   assertU64(usage.mandatory_work, `${label}.mandatory_work`);
@@ -1152,7 +1138,7 @@ export function validateUsage(usage, label = "usage") {
   return usage;
 }
 
-export function validateEvaluationResult(evalRes, label = "evaluation") {
+function validateEvaluationResult(evalRes, label = "evaluation") {
   assertPlainObject(evalRes, label);
   validateRunKey(evalRes.key, `${label}.key`);
   validateHostStatus(evalRes.host, `${label}.host`);
@@ -1168,7 +1154,7 @@ export function validateEvaluationResult(evalRes, label = "evaluation") {
   return evalRes;
 }
 
-export function validateDiagnosticBinding(binding, label = "diagnostic_binding") {
+function validateDiagnosticBinding(binding, label = "diagnostic_binding") {
   assertPlainObject(binding, label);
   assertNonEmptyString(binding.primary_run, `${label}.primary_run`);
   assertNonEmptyString(binding.diagnostic_run, `${label}.diagnostic_run`);
@@ -1196,7 +1182,7 @@ export function validateDiagnosticBinding(binding, label = "diagnostic_binding")
   return binding;
 }
 
-export function validateGlyphEvidence(glyphs, label = "glyphs") {
+function validateGlyphEvidence(glyphs, label = "glyphs") {
   assertPlainObject(glyphs, label);
   assertSha256(glyphs.font_sha256, `${label}.font_sha256`);
   assertPlainObject(glyphs.shaper, `${label}.shaper`);
@@ -1235,7 +1221,7 @@ export function validateGlyphEvidence(glyphs, label = "glyphs") {
   return glyphs;
 }
 
-export function validateEquivalenceResult(eq, label = "comparison") {
+function validateEquivalenceResult(eq, label = "comparison") {
   assertPlainObject(eq, label);
   assertNonEmptyString(eq.relation_id, `${label}.relation_id`);
   assertNonEmptyString(eq.left, `${label}.left`);
@@ -1246,7 +1232,7 @@ export function validateEquivalenceResult(eq, label = "comparison") {
   return eq;
 }
 
-export function validateCounterfactualResult(cf, label = "counterfactual") {
+function validateCounterfactualResult(cf, label = "counterfactual") {
   assertPlainObject(cf, label);
   assertNonEmptyString(cf.primary_run, `${label}.primary_run`);
   validateJson(cf.variation);
@@ -1413,7 +1399,7 @@ function validateRequestOperation(op) {
   }
 }
 
-export function validateRequestEnvelope(req, limits = PROTOCOL_LIMITS) {
+function validateRequestEnvelope(req, limits = PROTOCOL_LIMITS) {
   assertPlainObject(req, "request");
   validateSchema(req.schema);
   assertNonEmptyString(req.request, "request.request");
@@ -1493,7 +1479,7 @@ function validateResponseOperation(op, limits = PROTOCOL_LIMITS) {
   }
 }
 
-export function validateResponseEnvelope(res, limits = PROTOCOL_LIMITS) {
+function validateResponseEnvelope(res, limits = PROTOCOL_LIMITS) {
   assertPlainObject(res, "response");
   validateSchema(res.schema);
   assertNonEmptyString(res.request, "response.request");
@@ -1613,46 +1599,4 @@ export function decodeResponse(raw, options = {}) {
     }
   }
   return validateResponseEnvelope(parsed, limits);
-}
-
-function stableJsonStringify(val) {
-  if (val === null || typeof val !== "object") {
-    return JSON.stringify(val);
-  }
-  if (Array.isArray(val)) {
-    return `[${val.map((item) => stableJsonStringify(item)).join(",")}]`;
-  }
-  const keys = Object.keys(val).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJsonStringify(val[k])}`).join(",")}}`;
-}
-
-/**
- * Computes a deterministic cache/identity key for an AnalysisKey or RunKey (T011 / §10.3).
- * Interpretation (including raw-bytes encoding), specimen revision, provider build,
- * and policy digest all participate so identical bytes under UTF-8 vs UTF-16LE
- * produce distinct keys.
- */
-export function buildAnalysisIdentityKey(key) {
-  const hasPolicy = key && typeof key === "object" && "policy" in key;
-  if (hasPolicy) {
-    validateRunKey(key);
-  } else {
-    validateAnalysisKey(key);
-  }
-  const canonical = {
-    specimen: { id: key.specimen.id, revision: key.specimen.revision },
-    interpretation: key.interpretation,
-    provider: {
-      id: key.provider.id,
-      build_id: key.provider.adapter.build_id,
-      edition: key.provider.edition ?? null,
-    },
-    analysis_options: key.analysis_options,
-  };
-  if (hasPolicy) {
-    canonical.policy_digest = key.policy.digest;
-    canonical.core_budget = key.core_budget;
-    canonical.report_options = key.report_options;
-  }
-  return stableJsonStringify(canonical);
 }
