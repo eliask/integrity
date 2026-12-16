@@ -80,9 +80,14 @@ pub(super) fn run_rule(
             if !edition.has_emoji_data() {
                 return Err(Exhaustion::Internal);
             }
-            checks::invisible(edition, text, closed, work, |span, kind, work| {
-                emit(Some(span), kind, work)
-            })
+            checks::invisible(
+                edition,
+                text,
+                closed,
+                work,
+                |span, kind, work| emit(Some(span), kind, work),
+                |_, _| Ok(()),
+            )
         }
         // NFC normalization allocates scratch and must run through `run_non_nfc` with `Accounting`.
         RuleId::NON_NFC_V1 => Err(Exhaustion::Internal),

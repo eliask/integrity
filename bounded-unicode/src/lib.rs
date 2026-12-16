@@ -859,6 +859,16 @@ impl Edition {
         }
     }
 
+    /// Every raw UCD `Script` value of this edition, including `Zyyy`, `Zinh` and `Zzzz`, in
+    /// ascending code order; empty when `anatomy` is disabled.
+    pub fn raw_scripts(&self) -> impl Iterator<Item = RawScript> + use<> {
+        #[cfg(feature = "anatomy")]
+        let count = self.backend.anatomy.map_or(0, |tables| tables.script_count);
+        #[cfg(not(feature = "anatomy"))]
+        let count = 0;
+        (0..count).map(RawScript::from_id)
+    }
+
     /// Look up a raw UCD `Script` by its four-letter ISO-15924 code (for example `"Latn"`,
     /// `"Zyyy"`, `"Zinh"`, `"Zzzz"`), or `None` if unknown or when `anatomy` is disabled.
     pub fn raw_script_from_code(&self, code: &str) -> Option<RawScript> {

@@ -13,6 +13,7 @@ mod fast_path;
 mod generated_properties;
 mod ids;
 mod ingress;
+pub mod inspection;
 mod ledger;
 mod location;
 mod policy;
@@ -173,7 +174,7 @@ pub enum Class {
 }
 
 impl Class {
-    const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Control,
         Self::Format,
         Self::WhiteSpace,

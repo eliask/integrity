@@ -20,6 +20,8 @@ use text_policy::{
 mod anatomy;
 #[path = "inspector/explain.rs"]
 mod explain;
+#[path = "inspector/facts.rs"]
+mod facts;
 #[path = "inspector/names.rs"]
 mod names;
 #[path = "inspector/render.rs"]
@@ -53,6 +55,7 @@ Usage:
   text-inspect compare BEFORE AFTER
   text-inspect target code-bidi FILE
   text-inspect target terminal FILE
+  text-inspect facts --help   (experimental: count what texts contain, in JSON)
 
 Inspection reads stdin by default. Use - for stdin or -- before a literal path.
 anatomy decodes the verified scalar prefix (stopping cleanly at malformed UTF-8 or unpaired
@@ -1276,9 +1279,12 @@ fn terminal_check(
 }
 
 fn main() -> ExitCode {
-    let result = parse(std::env::args_os().skip(1))
-        .map_err(|message| (2, message))
-        .and_then(run);
+    let mut args = std::env::args_os().skip(1).peekable();
+    let result = if args.peek().is_some_and(|first| first == "facts") {
+        facts::run(args.skip(1))
+    } else {
+        parse(args).map_err(|message| (2, message)).and_then(run)
+    };
     match result {
         Ok(code) => ExitCode::from(code),
         Err((code, message)) => {

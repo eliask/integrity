@@ -1,0 +1,1043 @@
+//! `text-inspect facts`: experimental inspection facts for one text or a batch of samples, a
+//! mergeable summary, and the scalar inventory of the edition.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
+use std::path::Path;
+
+use bounded_unicode::Edition;
+use text_policy::inspection::{
+    INSPECTION_FORMAT, Inspection, InspectionOutcome, InspectionPlan, Population, scalar_inventory,
+};
+use text_policy::{Budget, Class, Input, JcsValue, ParseLimits, Sha256, hex_digest, sha256};
+
+use crate::render::{exhaustion_id, json_string};
+
+const SUMMARY_FORMAT: &str = "inspection-summary-experimental-1";
+const RESULT_FORMAT: &str = "inspection-result-experimental-1";
+const INVENTORY_FORMAT: &str = "inspection-inventory-experimental-1";
+const DEFAULT_SPANS: usize = 4;
+const DEFAULT_WITNESSES: usize = 5;
+const HISTOGRAM_BOUNDS: [u64; 5] = [16, 64, 256, 1024, 4096];
+
+pub(crate) const HELP: &str = "\
+Count what texts contain under the pinned edition. The format is experimental.
+
+Usage:
+  text-inspect facts [--spans N] [FILE|-]
+  text-inspect facts --samples FILE [--by FIELD] [--spans N] [--witnesses K] [--results OUT]
+  text-inspect facts --merge SUMMARY...
+  text-inspect facts --manifest
+  text-inspect facts --inventory
+  text-inspect facts --ranges ID
+
+FILE prints one JSON result. --samples reads JSON Lines records, each an object with a
+string \"id\" and a string \"text\", and prints a summary per value of the string field
+FIELD (one stratum, \"all\", without --by). --results also writes one result per sample.
+--merge combines summaries of disjoint samples made with the same vocabulary and options.
+Counts are complete for every completed text; --spans (default 4) bounds the spans kept per
+feature and --witnesses (default 5) the lowest-hash spans a summary keeps per feature.
+--inventory counts every Unicode scalar value; --ranges lists one population's ranges.
+Budgets per text: --input-bytes 131072, --work 8388608.
+A match is not a refusal. Exit status: 0 complete, 1 invalid encoding of FILE,
+2 usage, input or output error, 3 a text ran out of budget.
+";
+
+type CliResult<T> = Result<T, (u8, String)>;
+
+fn usage(message: impl Into<String>) -> (u8, String) {
+    (2, message.into())
+}
+
+fn output_error(error: io::Error) -> (u8, String) {
+    (2, format!("cannot write output ({error})"))
+}
+
+enum Mode {
+    Text(OsString),
+    Samples {
+        path: OsString,
+        by: Option<String>,
+        results: Option<OsString>,
+    },
+    Merge(Vec<OsString>),
+    Manifest,
+    Inventory,
+    Ranges(String),
+}
+
+struct Options {
+    mode: Mode,
+    spans: usize,
+    witnesses: usize,
+    budget: Budget,
+}
+
+fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
+    let mut args = args.peekable();
+    let mut text: Option<OsString> = None;
+    let mut samples = None;
+    let mut by = None;
+    let mut results = None;
+    let mut merge: Option<Vec<OsString>> = None;
+    let mut manifest = false;
+    let mut inventory = false;
+    let mut ranges = None;
+    let mut spans = DEFAULT_SPANS;
+    let mut witnesses = DEFAULT_WITNESSES;
+    let mut input_bytes = 131_072u64;
+    let mut work = 8_388_608u64;
+    let mut positional = false;
+    let mut words = 0usize;
+    while let Some(arg) = args.next() {
+        let flag = if positional { None } else { arg.to_str() };
+        let mut value = |name: &str| {
+            args.next()
+                .ok_or_else(|| usage(format!("{name} requires a value")))
+        };
+        let number = |raw: OsString, name: &str| {
+            raw.to_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or_else(|| usage(format!("{name} requires a nonnegative integer")))
+        };
+        match flag {
+            Some("--help") => return Ok(None),
+            Some("--") => positional = true,
+            Some("--manifest") => manifest = true,
+            Some("--inventory") => inventory = true,
+            Some("--ranges") => ranges = Some(utf8(value("--ranges")?, "--ranges")?),
+            Some("--samples") => samples = Some(value("--samples")?),
+            Some("--by") => by = Some(utf8(value("--by")?, "--by")?),
+            Some("--results") => results = Some(value("--results")?),
+            Some("--spans") => spans = to_usize(number(value("--spans")?, "--spans")?),
+            Some("--witnesses") => {
+                witnesses = to_usize(number(value("--witnesses")?, "--witnesses")?);
+            }
+            Some("--input-bytes") => {
+                input_bytes = number(value("--input-bytes")?, "--input-bytes")?
+            }
+            Some("--work") => work = number(value("--work")?, "--work")?,
+            Some("--merge") => merge = Some(Vec::new()),
+            Some(other) if other != "-" && other.starts_with('-') => {
+                return Err(usage(format!("unknown facts option {other:?}")));
+            }
+            _ => {
+                words += 1;
+                match &mut merge {
+                    Some(paths) => paths.push(arg),
+                    None => text = Some(arg),
+                }
+            }
+        }
+    }
+    let selected = [
+        manifest,
+        inventory,
+        ranges.is_some(),
+        samples.is_some(),
+        merge.is_some(),
+    ]
+    .into_iter()
+    .filter(|&on| on)
+    .count();
+    if selected > 1 {
+        return Err(usage(
+            "choose one of --manifest, --inventory, --ranges, --samples and --merge",
+        ));
+    }
+    if (by.is_some() || results.is_some()) && samples.is_none() {
+        return Err(usage("--by and --results need --samples"));
+    }
+    let takes_text = selected == 0;
+    if (takes_text && words > 1) || (!takes_text && merge.is_none() && words > 0) {
+        return Err(usage("too many arguments"));
+    }
+    let mode = if manifest {
+        Mode::Manifest
+    } else if inventory {
+        Mode::Inventory
+    } else if let Some(id) = ranges {
+        Mode::Ranges(id)
+    } else if let Some(path) = samples {
+        Mode::Samples { path, by, results }
+    } else if let Some(paths) = merge {
+        if paths.is_empty() {
+            return Err(usage("--merge needs at least one summary"));
+        }
+        Mode::Merge(paths)
+    } else {
+        Mode::Text(text.unwrap_or_else(|| "-".into()))
+    };
+    let budget = Budget::new()
+        .with_input_bytes(input_bytes)
+        .with_output_bytes(input_bytes.saturating_mul(4))
+        .with_work(work);
+    Ok(Some(Options {
+        mode,
+        spans,
+        witnesses,
+        budget,
+    }))
+}
+
+fn utf8(raw: OsString, name: &str) -> CliResult<String> {
+    raw.into_string()
+        .map_err(|_| usage(format!("{name} requires UTF-8")))
+}
+
+fn to_usize(value: u64) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
+}
+
+pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
+    let Some(options) = parse(args)? else {
+        io::stdout()
+            .lock()
+            .write_all(HELP.as_bytes())
+            .map_err(output_error)?;
+        return Ok(0);
+    };
+    let edition = Edition::latest().ok_or_else(|| (2, "no edition in this build".to_owned()))?;
+    let plan = InspectionPlan::new(edition)
+        .map_err(|error| (2, error.to_string()))?
+        .with_spans_per_feature(options.spans);
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    let code = match &options.mode {
+        Mode::Manifest => {
+            writeln!(out, "{}", plan.manifest_json()).map_err(output_error)?;
+            0
+        }
+        Mode::Text(path) => {
+            let bytes = read_file(path, to_usize(options.budget.input_bytes()))?;
+            let outcome = plan.inspect(Input::utf8_bytes(&bytes), options.budget);
+            write_result(&mut out, &plan, None, None, &outcome).map_err(output_error)?;
+            match outcome {
+                InspectionOutcome::Complete(_) => 0,
+                InspectionOutcome::InvalidEncoding(_) => 1,
+                InspectionOutcome::Incomplete(_) => 3,
+            }
+        }
+        Mode::Samples { path, by, results } => {
+            let mut summary = Summary::new(&plan, by.clone(), options.witnesses);
+            let mut results = match results {
+                Some(path) => Some(BufWriter::new(File::create(path).map_err(|error| {
+                    (
+                        2,
+                        format!("cannot create {} ({error})", Path::new(path).display()),
+                    )
+                })?)),
+                None => None,
+            };
+            let incomplete = run_samples(
+                &plan,
+                path,
+                by.as_deref(),
+                options.budget,
+                &mut summary,
+                results.as_mut(),
+            )?;
+            if let Some(mut results) = results {
+                results.flush().map_err(output_error)?;
+            }
+            summary.write(&mut out, &plan).map_err(output_error)?;
+            if incomplete { 3 } else { 0 }
+        }
+        Mode::Merge(paths) => {
+            let mut merged: Option<Summary> = None;
+            for path in paths {
+                let bytes = read_file(path, usize::MAX)?;
+                let summary = Summary::parse(&bytes, &plan)
+                    .map_err(|message| (2, format!("{}: {message}", Path::new(path).display())))?;
+                merged = Some(match merged {
+                    None => summary,
+                    Some(mut merged) => {
+                        merged.merge(summary).map_err(|message| {
+                            (2, format!("{}: {message}", Path::new(path).display()))
+                        })?;
+                        merged
+                    }
+                });
+            }
+            if let Some(merged) = merged {
+                merged.write(&mut out, &plan).map_err(output_error)?;
+            }
+            0
+        }
+        Mode::Inventory => {
+            write_inventory(&mut out, &plan)?;
+            0
+        }
+        Mode::Ranges(id) => {
+            let inventory = scalar_inventory(&plan)
+                .map_err(|ex| (2, format!("inventory incomplete: {}", exhaustion_id(ex))))?;
+            let population = plan
+                .feature_index(id)
+                .and_then(|index| inventory.features().get(index))
+                .or_else(|| {
+                    inventory
+                        .classes()
+                        .iter()
+                        .find(|(class, _)| class_id(*class) == *id)
+                        .map(|(_, population)| population)
+                })
+                .ok_or_else(|| usage(format!("unknown population {id:?}")))?;
+            out.write_all(population.listing().as_bytes())
+                .map_err(output_error)?;
+            0
+        }
+    };
+    out.flush().map_err(output_error)?;
+    Ok(code)
+}
+
+fn read_file(path: &OsString, limit: usize) -> CliResult<Vec<u8>> {
+    let read = |reader: &mut dyn Read| {
+        let mut bytes = Vec::new();
+        reader
+            .take(u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX))
+            .read_to_end(&mut bytes)
+            .map(|_| bytes)
+    };
+    let result = if path == "-" {
+        read(&mut io::stdin().lock())
+    } else {
+        File::open(Path::new(path)).and_then(|mut file| read(&mut file))
+    };
+    result.map_err(|error| {
+        (
+            2,
+            format!("cannot read {} ({error})", Path::new(path).display()),
+        )
+    })
+}
+
+/// Inspect each record of a JSON Lines file. Returns whether any text was incomplete.
+fn run_samples(
+    plan: &InspectionPlan,
+    path: &OsString,
+    by: Option<&str>,
+    budget: Budget,
+    summary: &mut Summary,
+    mut results: Option<&mut BufWriter<File>>,
+) -> CliResult<bool> {
+    let file = File::open(Path::new(path)).map_err(|error| {
+        (
+            2,
+            format!("cannot read {} ({error})", Path::new(path).display()),
+        )
+    })?;
+    let mut reader = BufReader::new(file);
+    // A JSON escape spells a scalar in at most 12 bytes.
+    let max_line = to_usize(budget.input_bytes())
+        .saturating_mul(12)
+        .saturating_add(65_536);
+    let limits = ParseLimits::new(max_line, 8, 256, 4096);
+    let mut seen = BTreeSet::new();
+    let mut line = Vec::new();
+    let mut number = 0usize;
+    let mut incomplete = false;
+    let mut hasher = Sha256::new();
+    let mut bytes = 0u64;
+    loop {
+        line.clear();
+        let read = (&mut reader)
+            .take(u64::try_from(max_line.saturating_add(2)).unwrap_or(u64::MAX))
+            .read_until(b'\n', &mut line)
+            .map_err(|error| (2, format!("cannot read samples ({error})")))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&line);
+        bytes += u64::try_from(read).unwrap_or(u64::MAX);
+        number += 1;
+        let at = |message: &str| usage(format!("samples line {number}: {message}"));
+        if line.last() == Some(&b'\n') {
+            line.pop();
+        } else if line.len() > max_line {
+            return Err(at("record exceeds the input byte budget"));
+        }
+        let record = JcsValue::parse_with_limits(&line, limits)
+            .map_err(|error| at(&format!("invalid JSON record ({error})")))?;
+        let record = record
+            .as_object()
+            .ok_or_else(|| at("a record must be a JSON object"))?;
+        let string = |key: &str| {
+            record
+                .get(key)
+                .and_then(JcsValue::as_str)
+                .ok_or_else(|| at(&format!("a record needs a string {key:?}")))
+        };
+        let id = string("id")?;
+        let text = string("text")?;
+        let stratum = match by {
+            Some(field) => string(field)?,
+            None => "all",
+        };
+        if !seen.insert(id.to_owned()) {
+            return Err(at(&format!("duplicate sample id {id:?}")));
+        }
+        let outcome = plan.inspect(text, budget);
+        incomplete |= matches!(outcome, InspectionOutcome::Incomplete(_));
+        if let Some(results) = results.as_deref_mut() {
+            write_result(results, plan, Some(id), Some(stratum), &outcome).map_err(output_error)?;
+        }
+        summary.observe(plan, id, stratum, &outcome);
+    }
+    summary.inputs.push(SampleStream {
+        sha256: hex_digest(&hasher.finalize()),
+        bytes,
+        records: u64::try_from(number).unwrap_or(u64::MAX),
+    });
+    Ok(incomplete)
+}
+
+fn write_result(
+    out: &mut impl Write,
+    plan: &InspectionPlan,
+    id: Option<&str>,
+    stratum: Option<&str>,
+    outcome: &InspectionOutcome,
+) -> io::Result<()> {
+    write!(out, "{{\"format\":")?;
+    json_string(out, RESULT_FORMAT)?;
+    write!(out, ",\"feature_digest\":")?;
+    json_string(out, plan.feature_digest())?;
+    if let Some(id) = id {
+        write!(out, ",\"id\":")?;
+        json_string(out, id)?;
+    }
+    if let Some(stratum) = stratum {
+        write!(out, ",\"stratum\":")?;
+        json_string(out, stratum)?;
+    }
+    match outcome {
+        InspectionOutcome::Complete(inspection) => {
+            write!(
+                out,
+                ",\"outcome\":\"complete\",\"length\":{{\"utf8_bytes\":{},\"scalars\":{},\"utf16_units\":{}}},\"counts\":{{",
+                inspection.utf8_bytes(),
+                inspection.scalars(),
+                inspection.utf16_units()
+            )?;
+            let mut first = true;
+            for (feature, &count) in plan.features().iter().zip(inspection.counts()) {
+                if count == 0 {
+                    continue;
+                }
+                if !first {
+                    write!(out, ",")?;
+                }
+                first = false;
+                json_string(out, feature.id())?;
+                write!(out, ":{count}")?;
+            }
+            write!(out, "}},\"spans\":[")?;
+            for (i, span) in inspection.spans().iter().enumerate() {
+                if i > 0 {
+                    write!(out, ",")?;
+                }
+                let id = plan
+                    .features()
+                    .get(span.feature())
+                    .map_or("", |feature| feature.id());
+                write!(out, "[")?;
+                json_string(out, id)?;
+                write!(out, ",{},{}]", span.span().start, span.span().end)?;
+            }
+            write!(
+                out,
+                "],\"span_unit\":\"utf8-bytes\",\"counts_complete\":true,\"detail_complete\":{}}}",
+                inspection.detail_complete()
+            )?;
+        }
+        InspectionOutcome::InvalidEncoding(failure) => {
+            write!(out, ",\"outcome\":\"invalid-encoding\",\"reason\":")?;
+            json_string(out, &failure.to_string())?;
+            write!(out, ",\"counts_complete\":false}}")?;
+        }
+        InspectionOutcome::Incomplete(ex) => {
+            write!(out, ",\"outcome\":\"incomplete\",\"exhaustion\":")?;
+            json_string(out, exhaustion_id(*ex))?;
+            write!(out, ",\"counts_complete\":false}}")?;
+        }
+    }
+    writeln!(out)
+}
+
+/// A witness: one retained span, ordered by a hash of sample, feature and span.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Witness {
+    key: String,
+    sample: String,
+    start: u64,
+    end: u64,
+}
+
+impl Witness {
+    fn new(sample: &str, feature: &str, start: u64, end: u64) -> Self {
+        let mut hashed = Vec::new();
+        for part in [sample, feature, &start.to_string(), &end.to_string()] {
+            hashed.extend_from_slice(part.as_bytes());
+            hashed.push(0);
+        }
+        let mut key = hex_digest(&sha256(&hashed));
+        key.truncate(16);
+        Self {
+            key,
+            sample: sample.to_owned(),
+            start,
+            end,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct FeatureStat {
+    occurrences: u64,
+    samples: u64,
+    max: u64,
+    max_sample: String,
+    witnesses: Vec<Witness>,
+}
+
+impl FeatureStat {
+    fn add_witnesses(&mut self, witnesses: impl IntoIterator<Item = Witness>, keep: usize) {
+        self.witnesses.extend(witnesses);
+        self.witnesses.sort();
+        self.witnesses.dedup();
+        self.witnesses.truncate(keep);
+    }
+
+    fn take_max(&mut self, max: u64, sample: &str) {
+        if max > self.max
+            || (max == self.max && (self.max_sample.is_empty() || *sample < *self.max_sample))
+        {
+            self.max = max;
+            self.max_sample = sample.to_owned();
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct LengthStat {
+    total: u64,
+    min: Option<u64>,
+    max: u64,
+}
+
+impl LengthStat {
+    fn add(&mut self, value: u64) {
+        self.total = self.total.saturating_add(value);
+        self.min = Some(self.min.map_or(value, |min| min.min(value)));
+        self.max = self.max.max(value);
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.total = self.total.saturating_add(other.total);
+        self.min = match (self.min, other.min) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.max = self.max.max(other.max);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Stratum {
+    attempted: u64,
+    completed: u64,
+    incomplete: BTreeMap<String, u64>,
+    lengths: [LengthStat; 3],
+    histogram: [u64; HISTOGRAM_BOUNDS.len() + 1],
+    /// Keyed by feature index, so features keep the vocabulary order.
+    features: BTreeMap<usize, FeatureStat>,
+}
+
+/// The exact bytes of one samples file, so a summary names what it measured.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SampleStream {
+    sha256: String,
+    bytes: u64,
+    records: u64,
+}
+
+/// Integer sufficient statistics per stratum, mergeable across disjoint sample sets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Summary {
+    digest: String,
+    by: Option<String>,
+    spans: usize,
+    witnesses: usize,
+    inputs: Vec<SampleStream>,
+    strata: BTreeMap<String, Stratum>,
+}
+
+const LENGTH_UNITS: [&str; 3] = ["utf8_bytes", "scalars", "utf16_units"];
+
+impl Summary {
+    fn new(plan: &InspectionPlan, by: Option<String>, witnesses: usize) -> Self {
+        Self {
+            digest: plan.feature_digest().to_owned(),
+            by,
+            spans: plan.spans_per_feature(),
+            witnesses,
+            inputs: Vec::new(),
+            strata: BTreeMap::new(),
+        }
+    }
+
+    fn observe(
+        &mut self,
+        plan: &InspectionPlan,
+        id: &str,
+        stratum: &str,
+        outcome: &InspectionOutcome,
+    ) {
+        let keep = self.witnesses;
+        let entry = self.strata.entry(stratum.to_owned()).or_default();
+        entry.attempted += 1;
+        let inspection: &Inspection = match outcome {
+            InspectionOutcome::Complete(inspection) => inspection,
+            InspectionOutcome::Incomplete(ex) => {
+                *entry
+                    .incomplete
+                    .entry(exhaustion_id(*ex).to_owned())
+                    .or_default() += 1;
+                return;
+            }
+            InspectionOutcome::InvalidEncoding(_) => {
+                *entry
+                    .incomplete
+                    .entry("invalid_encoding".to_owned())
+                    .or_default() += 1;
+                return;
+            }
+        };
+        entry.completed += 1;
+        let lengths = [
+            inspection.utf8_bytes(),
+            inspection.scalars(),
+            inspection.utf16_units(),
+        ];
+        for (stat, value) in entry.lengths.iter_mut().zip(lengths) {
+            stat.add(value);
+        }
+        let bucket = HISTOGRAM_BOUNDS
+            .iter()
+            .position(|&bound| inspection.scalars() < bound)
+            .unwrap_or(HISTOGRAM_BOUNDS.len());
+        if let Some(slot) = entry.histogram.get_mut(bucket) {
+            *slot += 1;
+        }
+        for (index, (feature, &count)) in
+            plan.features().iter().zip(inspection.counts()).enumerate()
+        {
+            if count == 0 {
+                continue;
+            }
+            let stat = entry.features.entry(index).or_default();
+            stat.occurrences = stat.occurrences.saturating_add(count);
+            stat.samples += 1;
+            stat.take_max(count, id);
+            let witnesses = inspection
+                .spans()
+                .iter()
+                .filter(|span| span.feature() == index)
+                .map(|span| {
+                    let range = span.span();
+                    Witness::new(
+                        id,
+                        feature.id(),
+                        u64::try_from(range.start).unwrap_or(u64::MAX),
+                        u64::try_from(range.end).unwrap_or(u64::MAX),
+                    )
+                });
+            stat.add_witnesses(witnesses, keep);
+        }
+    }
+
+    fn merge(&mut self, other: Self) -> Result<(), String> {
+        if (&self.digest, &self.by, self.spans, self.witnesses)
+            != (&other.digest, &other.by, other.spans, other.witnesses)
+        {
+            return Err("summaries differ in vocabulary, --by, --spans or --witnesses".into());
+        }
+        for input in other.inputs {
+            if self.inputs.iter().any(|ours| ours.sha256 == input.sha256) {
+                return Err(format!(
+                    "samples {} were already counted; merge summaries of disjoint samples",
+                    input.sha256
+                ));
+            }
+            self.inputs.push(input);
+        }
+        self.inputs.sort();
+        let keep = self.witnesses;
+        for (name, theirs) in other.strata {
+            let ours = self.strata.entry(name).or_default();
+            ours.attempted += theirs.attempted;
+            ours.completed += theirs.completed;
+            for (reason, n) in theirs.incomplete {
+                *ours.incomplete.entry(reason).or_default() += n;
+            }
+            for (stat, other) in ours.lengths.iter_mut().zip(theirs.lengths) {
+                stat.merge(other);
+            }
+            for (slot, n) in ours.histogram.iter_mut().zip(theirs.histogram) {
+                *slot += n;
+            }
+            for (index, theirs) in theirs.features {
+                let stat = ours.features.entry(index).or_default();
+                stat.occurrences = stat.occurrences.saturating_add(theirs.occurrences);
+                stat.samples += theirs.samples;
+                stat.take_max(theirs.max, &theirs.max_sample);
+                stat.add_witnesses(theirs.witnesses, keep);
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&self, out: &mut impl Write, plan: &InspectionPlan) -> io::Result<()> {
+        write!(out, "{{\"format\":")?;
+        json_string(out, SUMMARY_FORMAT)?;
+        write!(out, ",\n\"edition\":")?;
+        json_string(out, plan.edition().id())?;
+        write!(out, ",\n\"feature_digest\":")?;
+        json_string(out, &self.digest)?;
+        write!(out, ",\n\"by\":")?;
+        match &self.by {
+            Some(by) => json_string(out, by)?,
+            None => write!(out, "null")?,
+        }
+        write!(out, ",\n\"inputs\":[")?;
+        for (i, input) in self.inputs.iter().enumerate() {
+            write!(
+                out,
+                "{}{{\"sha256\":\"{}\",\"bytes\":\"{}\",\"records\":\"{}\"}}",
+                if i > 0 { "," } else { "" },
+                input.sha256,
+                input.bytes,
+                input.records
+            )?;
+        }
+        write!(
+            out,
+            "],\n\"spans_per_feature\":{},\n\"witnesses_per_feature\":{},\n\"scalars_histogram_bounds\":[",
+            self.spans, self.witnesses
+        )?;
+        for (i, bound) in HISTOGRAM_BOUNDS.iter().enumerate() {
+            write!(out, "{}{bound}", if i > 0 { "," } else { "" })?;
+        }
+        write!(out, "],\n\"strata\":[")?;
+        for (s, (name, stratum)) in self.strata.iter().enumerate() {
+            write!(out, "{}\n{{\"stratum\":", if s > 0 { "," } else { "" })?;
+            json_string(out, name)?;
+            write!(
+                out,
+                ",\"attempted\":\"{}\",\"completed\":\"{}\",\"incomplete\":{{",
+                stratum.attempted, stratum.completed
+            )?;
+            for (i, (reason, n)) in stratum.incomplete.iter().enumerate() {
+                if i > 0 {
+                    write!(out, ",")?;
+                }
+                json_string(out, reason)?;
+                write!(out, ":\"{n}\"")?;
+            }
+            write!(out, "}},\"length\":{{")?;
+            for (i, (unit, stat)) in LENGTH_UNITS.iter().zip(&stratum.lengths).enumerate() {
+                write!(
+                    out,
+                    "{}\"{unit}\":{{\"total\":\"{}\",\"min\":",
+                    if i > 0 { "," } else { "" },
+                    stat.total
+                )?;
+                match stat.min {
+                    Some(min) => write!(out, "\"{min}\"")?,
+                    None => write!(out, "null")?,
+                }
+                write!(out, ",\"max\":\"{}\"}}", stat.max)?;
+            }
+            write!(out, "}},\"scalars_histogram\":[")?;
+            for (i, n) in stratum.histogram.iter().enumerate() {
+                write!(out, "{}\"{n}\"", if i > 0 { "," } else { "" })?;
+            }
+            write!(out, "],\"features\":[")?;
+            for (f, (&index, stat)) in stratum.features.iter().enumerate() {
+                let id = plan
+                    .features()
+                    .get(index)
+                    .map_or("", |feature| feature.id());
+                write!(out, "{}\n{{\"id\":", if f > 0 { "," } else { "" })?;
+                json_string(out, id)?;
+                write!(
+                    out,
+                    ",\"occurrences\":\"{}\",\"samples\":\"{}\",\"max\":\"{}\",\"max_sample\":",
+                    stat.occurrences, stat.samples, stat.max
+                )?;
+                json_string(out, &stat.max_sample)?;
+                if !stat.witnesses.is_empty() {
+                    write!(out, ",\"witnesses\":[")?;
+                    for (w, witness) in stat.witnesses.iter().enumerate() {
+                        write!(out, "{}{{\"key\":", if w > 0 { "," } else { "" })?;
+                        json_string(out, &witness.key)?;
+                        write!(out, ",\"sample\":")?;
+                        json_string(out, &witness.sample)?;
+                        write!(out, ",\"span\":[{},{}]}}", witness.start, witness.end)?;
+                    }
+                    write!(out, "]")?;
+                }
+                write!(out, "}}")?;
+            }
+            write!(out, "]}}")?;
+        }
+        writeln!(out, "\n]}}")
+    }
+
+    fn parse(bytes: &[u8], plan: &InspectionPlan) -> Result<Self, String> {
+        let limits = ParseLimits::new(bytes.len(), 8, usize::MAX, usize::MAX);
+        let value = JcsValue::parse_with_limits(bytes, limits)
+            .map_err(|error| format!("invalid summary JSON ({error})"))?;
+        let object = value.as_object().ok_or("a summary is a JSON object")?;
+        let field = |key: &str| object.get(key).ok_or(format!("missing {key:?}"));
+        let string = |value: &JcsValue, what: &str| {
+            value
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(format!("{what} must be a string"))
+        };
+        let counter = |value: Option<&JcsValue>, what: &str| -> Result<u64, String> {
+            value
+                .and_then(JcsValue::as_str)
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or(format!("{what} must be a decimal string"))
+        };
+        let integer = |value: &JcsValue, what: &str| {
+            value
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(format!("{what} must be an integer"))
+        };
+        if string(field("format")?, "format")? != SUMMARY_FORMAT {
+            return Err(format!("not an {SUMMARY_FORMAT} summary"));
+        }
+        let digest = string(field("feature_digest")?, "feature_digest")?;
+        if digest != plan.feature_digest() {
+            return Err("made with a different feature vocabulary".into());
+        }
+        let by = match field("by")? {
+            JcsValue::Null => None,
+            other => Some(string(other, "by")?),
+        };
+        let mut summary = Self {
+            digest,
+            by,
+            spans: integer(field("spans_per_feature")?, "spans_per_feature")?,
+            witnesses: integer(field("witnesses_per_feature")?, "witnesses_per_feature")?,
+            inputs: Vec::new(),
+            strata: BTreeMap::new(),
+        };
+        for input in field("inputs")?
+            .as_array()
+            .ok_or("inputs must be an array")?
+        {
+            let input = input.as_object().ok_or("an input is an object")?;
+            summary.inputs.push(SampleStream {
+                sha256: string(input.get("sha256").ok_or("input sha256")?, "sha256")?,
+                bytes: counter(input.get("bytes"), "bytes")?,
+                records: counter(input.get("records"), "records")?,
+            });
+        }
+        let strata = field("strata")?
+            .as_array()
+            .ok_or("strata must be an array")?;
+        for stratum in strata {
+            let stratum = stratum.as_object().ok_or("a stratum is an object")?;
+            let name = string(stratum.get("stratum").ok_or("stratum name")?, "stratum")?;
+            let mut parsed = Stratum {
+                attempted: counter(stratum.get("attempted"), "attempted")?,
+                completed: counter(stratum.get("completed"), "completed")?,
+                ..Stratum::default()
+            };
+            for (reason, n) in stratum
+                .get("incomplete")
+                .and_then(JcsValue::as_object)
+                .ok_or("incomplete must be an object")?
+                .iter()
+            {
+                parsed
+                    .incomplete
+                    .insert(reason.clone(), counter(Some(n), "incomplete")?);
+            }
+            let lengths = stratum
+                .get("length")
+                .and_then(JcsValue::as_object)
+                .ok_or("length must be an object")?;
+            for (stat, unit) in parsed.lengths.iter_mut().zip(LENGTH_UNITS) {
+                let entry = lengths
+                    .get(unit)
+                    .and_then(JcsValue::as_object)
+                    .ok_or(format!("length.{unit}"))?;
+                stat.total = counter(entry.get("total"), "total")?;
+                stat.max = counter(entry.get("max"), "max")?;
+                stat.min = match entry.get("min") {
+                    Some(JcsValue::Null) => None,
+                    other => Some(counter(other, "min")?),
+                };
+            }
+            let histogram = stratum
+                .get("scalars_histogram")
+                .and_then(JcsValue::as_array)
+                .ok_or("scalars_histogram must be an array")?;
+            if histogram.len() != parsed.histogram.len() {
+                return Err("scalars_histogram has the wrong length".into());
+            }
+            for (slot, n) in parsed.histogram.iter_mut().zip(histogram) {
+                *slot = counter(Some(n), "scalars_histogram")?;
+            }
+            for feature in stratum
+                .get("features")
+                .and_then(JcsValue::as_array)
+                .ok_or("features must be an array")?
+            {
+                let feature = feature.as_object().ok_or("a feature is an object")?;
+                let id = string(feature.get("id").ok_or("feature id")?, "id")?;
+                let index = plan
+                    .feature_index(&id)
+                    .ok_or(format!("unknown feature {id:?}"))?;
+                let mut stat = FeatureStat {
+                    occurrences: counter(feature.get("occurrences"), "occurrences")?,
+                    samples: counter(feature.get("samples"), "samples")?,
+                    max: counter(feature.get("max"), "max")?,
+                    max_sample: string(
+                        feature.get("max_sample").ok_or("max_sample")?,
+                        "max_sample",
+                    )?,
+                    witnesses: Vec::new(),
+                };
+                if let Some(witnesses) = feature.get("witnesses") {
+                    for witness in witnesses.as_array().ok_or("witnesses must be an array")? {
+                        let witness = witness.as_object().ok_or("a witness is an object")?;
+                        let span = witness
+                            .get("span")
+                            .and_then(JcsValue::as_array)
+                            .ok_or("witness span")?;
+                        let [start, end] = span else {
+                            return Err("a witness span has two offsets".into());
+                        };
+                        let sample =
+                            string(witness.get("sample").ok_or("witness sample")?, "sample")?;
+                        let (start, end) = (
+                            start.as_u64().ok_or("span offset")?,
+                            end.as_u64().ok_or("span offset")?,
+                        );
+                        let rebuilt = Witness::new(&sample, &id, start, end);
+                        if Some(rebuilt.key.as_str())
+                            != witness.get("key").and_then(JcsValue::as_str)
+                        {
+                            return Err(format!("witness key of {sample:?} does not match"));
+                        }
+                        stat.witnesses.push(rebuilt);
+                    }
+                }
+                parsed.features.insert(index, stat);
+            }
+            if summary.strata.insert(name.clone(), parsed).is_some() {
+                return Err(format!("stratum {name:?} appears twice"));
+            }
+        }
+        Ok(summary)
+    }
+}
+
+fn class_id(class: Class) -> String {
+    format!("class/{class:?}")
+}
+
+fn write_population(out: &mut impl Write, population: &Population) -> io::Result<()> {
+    write!(
+        out,
+        ",\"scalars\":{},\"ranges\":{},\"fingerprint\":\"{}\"",
+        population.count(),
+        population.ranges().len(),
+        population.fingerprint()
+    )
+}
+
+fn write_inventory(out: &mut impl Write, plan: &InspectionPlan) -> CliResult<()> {
+    let inventory = scalar_inventory(plan)
+        .map_err(|ex| (2, format!("inventory incomplete: {}", exhaustion_id(ex))))?;
+    inventory_json(out, plan, &inventory).map_err(output_error)
+}
+
+fn inventory_json(
+    out: &mut impl Write,
+    plan: &InspectionPlan,
+    inventory: &text_policy::inspection::ScalarInventory,
+) -> io::Result<()> {
+    let edition = plan.edition();
+    {
+        write!(out, "{{\"format\":")?;
+        json_string(out, INVENTORY_FORMAT)?;
+        write!(out, ",\n\"inspection_format\":")?;
+        json_string(out, INSPECTION_FORMAT)?;
+        write!(out, ",\n\"edition\":")?;
+        json_string(out, edition.id())?;
+        write!(out, ",\n\"edition_digest\":")?;
+        json_string(out, edition.digest())?;
+        write!(out, ",\n\"feature_digest\":")?;
+        json_string(out, plan.feature_digest())?;
+        write!(
+            out,
+            ",\n\"scalars\":{},\n\"features\":[",
+            inventory.scalars()
+        )?;
+        let singletons: BTreeMap<usize, _> = inventory
+            .singletons()
+            .iter()
+            .map(|singleton| (singleton.feature(), singleton))
+            .collect();
+        for (i, (feature, population)) in
+            plan.features().iter().zip(inventory.features()).enumerate()
+        {
+            write!(out, "{}\n{{\"id\":", if i > 0 { "," } else { "" })?;
+            json_string(out, feature.id())?;
+            if let Some(singleton) = singletons.get(&i) {
+                write!(out, ",\"population\":\"singleton\"")?;
+                write_population(out, population)?;
+                write!(out, ",\"by_category\":{{")?;
+                for (c, (category, n)) in singleton.by_category().iter().enumerate() {
+                    write!(
+                        out,
+                        "{}\"{}\":{n}",
+                        if c > 0 { "," } else { "" },
+                        category.code()
+                    )?;
+                }
+                write!(out, "}},\"by_class\":{{")?;
+                for (c, (class, n)) in singleton.by_class().iter().enumerate() {
+                    write!(out, "{}", if c > 0 { "," } else { "" })?;
+                    json_string(out, &class_id(*class))?;
+                    write!(out, ":{n}")?;
+                }
+                write!(out, "}}")?;
+            } else {
+                write_population(out, population)?;
+            }
+            write!(out, "}}")?;
+        }
+        write!(out, "\n],\n\"classes\":[")?;
+        for (i, (class, population)) in inventory.classes().iter().enumerate() {
+            write!(out, "{}\n{{\"id\":", if i > 0 { "," } else { "" })?;
+            json_string(out, &class_id(*class))?;
+            write!(out, ",\"name\":")?;
+            json_string(out, class.name())?;
+            write_population(out, population)?;
+            write!(out, "}}")?;
+        }
+        writeln!(out, "\n]}}")
+    }
+}

@@ -262,7 +262,24 @@ pub(crate) fn se_asian_zwsp_context(
     Ok(closed.then_some(false))
 }
 
-pub(super) fn invisible(
+/// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum InvisibleExemption {
+    /// U+200C or U+200D immediately after a virama (`Canonical_Combining_Class=9`).
+    ViramaJoiner,
+    /// U+200C between a left- or dual-joining and a right- or dual-joining character.
+    JoiningZwnj,
+    /// U+200B between Southeast Asian letters, where it marks a word break.
+    WordBreakZwsp,
+    /// A variation selector directly after its registered standardized or ideographic base.
+    RegisteredVariation,
+    /// A scalar inside a listed emoji spelling, registered emoji pair or valid flag sequence.
+    EmojiSequence,
+}
+
+/// `exempt` receives each format or default-ignorable scalar the rule passes in context.
+pub(crate) fn invisible(
     edition: Edition,
     text: &str,
     closed: bool,
@@ -272,6 +289,7 @@ pub(super) fn invisible(
         FindingKind,
         &mut WorkMeter<'_>,
     ) -> Result<MatchControl, Exhaustion>,
+    mut exempt: impl FnMut(Range<usize>, InvisibleExemption) -> Result<(), Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut previous = None;
     let mut prev_zwsp = None;
@@ -307,9 +325,11 @@ pub(super) fn invisible(
             {
                 return Err(MatchBreak::Decided);
             }
-            if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable))
-                || after_virama
-            {
+            if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable)) {
+                continue;
+            }
+            if after_virama {
+                exempt(at..end, InvisibleExemption::ViramaJoiner)?;
                 continue;
             }
             if scalar == '\u{200B}'
@@ -321,6 +341,7 @@ pub(super) fn invisible(
                     work,
                 )? != Some(false)
             {
+                exempt(at..end, InvisibleExemption::WordBreakZwsp)?;
                 continue;
             }
             if scalar == '\u{200C}'
@@ -332,6 +353,7 @@ pub(super) fn invisible(
                     work,
                 )? != Some(false)
             {
+                exempt(at..end, InvisibleExemption::JoiningZwnj)?;
                 continue;
             }
             if offset > 0
@@ -343,6 +365,7 @@ pub(super) fn invisible(
                     edition.registered_variation_sequence(base, scalar),
                     Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
                 ) {
+                    exempt(at..end, InvisibleExemption::RegisteredVariation)?;
                     continue;
                 }
             }
@@ -354,15 +377,15 @@ pub(super) fn invisible(
                     allowed
                 }
             };
-            if !allowed {
-                if tag_payload {
-                    payload_start.get_or_insert(at);
-                } else if matches!(
-                    emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
-                    MatchControl::Decided(())
-                ) {
-                    return Err(MatchBreak::Decided);
-                }
+            if allowed {
+                exempt(at..end, InvisibleExemption::EmojiSequence)?;
+            } else if tag_payload {
+                payload_start.get_or_insert(at);
+            } else if matches!(
+                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
+                MatchControl::Decided(())
+            ) {
+                return Err(MatchBreak::Decided);
             }
         }
         if let Some(start) = payload_start

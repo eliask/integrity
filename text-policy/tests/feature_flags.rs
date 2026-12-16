@@ -601,3 +601,34 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
         assert_eq!(ga.field("name").text(), "unavailable");
     }
 }
+
+#[cfg(feature = "edition-u18")]
+#[test]
+fn inspection_reports_missing_tables_and_data_instead_of_zero_counts() {
+    use text_policy::inspection::InspectionPlan;
+    let plan = InspectionPlan::new(Edition::U18_0_2026);
+    if !cfg!(feature = "anatomy") {
+        assert_eq!(
+            plan.unwrap_err().disabled_feature(),
+            Some(("anatomy", Edition::U18_0_2026.id()))
+        );
+        return;
+    }
+    let plan = plan.unwrap();
+    let unavailable: Vec<(&str, &str)> = plan
+        .unavailable()
+        .iter()
+        .map(|feature| (feature.id(), feature.missing()))
+        .collect();
+    for (id, missing) in &unavailable {
+        assert!(
+            plan.feature_index(id).is_none(),
+            "{id} is both counted and missing"
+        );
+        assert!(!missing.is_empty());
+    }
+    let emoji = unavailable.contains(&("rule/emoji@1", "emoji-data"));
+    assert_eq!(emoji, !cfg!(feature = "emoji-data"));
+    let latin = unavailable.contains(&("repertoire/latin@1", "pack-latin"));
+    assert_eq!(latin, !cfg!(feature = "pack-latin"));
+}
