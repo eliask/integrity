@@ -14,5 +14,11 @@ workspace = true
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[features]
+default = ["edition-u18"]
+# One feature per Unicode edition the library can install. A build that pins one edition
+# enables only that edition's feature and compiles no other edition's data.
+edition-u18 = ["text-policy/edition-u18"]
+
 [dependencies]
-text-policy = { path = "../text-policy", version = "0.1.0" }
+text-policy = { path = "../text-policy", version = "0.1.0", default-features = false, features = ["anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"] }

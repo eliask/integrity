@@ -17,6 +17,11 @@
  * Pure ES module: pass in the loaded text-policy binding and the generated catalogue.
  */
 
+/**
+ * The Unicode edition every inspection uses. The packaged engine is built with only this
+ * edition (EDITION_FEATURE in scripts/build-extension.py).
+ */
+export const EDITION = "u18.0.0-e18.0-cldr49-r1";
 /** Longest text inspected, in UTF-16 code units: 1 MiB of UTF-16 storage. */
 export const MAX_UNITS = 524_288;
 /** Findings kept per evaluation; more than this makes the inspection incomplete. */
@@ -291,11 +296,10 @@ export function createInspector(tp, catalogue, options = {}) {
   const maxUnits = options.maxUnits ?? MAX_UNITS;
   const findingsCap = options.findingsCap ?? FINDINGS_CAP;
 
-  const editions = tp.editions();
-  if (editions.length !== 1) {
-    throw new Error(`expected exactly one installed edition, found ${editions.length}`);
+  const edition = tp.editions().find((installed) => installed.id === EDITION);
+  if (!edition) {
+    throw new Error(`the engine does not install edition ${EDITION}`);
   }
-  const [edition] = editions;
 
   const ruleIds = catalogue.rules.map((rule) => rule.id);
   for (const id of [...CONTROLS_LADDER, LINE_BREAKS, MIXED_SCRIPT_WORDS, STYLED]) {
@@ -401,7 +405,7 @@ export function createInspector(tp, catalogue, options = {}) {
       if (work <= 0) {
         throw new Incomplete("budget", { evaluations });
       }
-      const result = tp.scripts(edition.id, text, budget());
+      const result = tp.scripts(EDITION, text, budget());
       evaluations += 1;
       if (result.outcome === "invalid-encoding") {
         throw new Incomplete("invalid-encoding", { span: result.encoding.span });

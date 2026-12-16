@@ -11,6 +11,8 @@ cargo build -p text-policy-ffi --locked --offline
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
 ```
 
+Each Unicode edition the library can install is a Cargo feature; `edition-u18` is on by default. A build that pins one edition enables only that feature (`--no-default-features --features edition-u18`) and carries no other edition's data, as the browser extension does. [Extension build](../scripts/build-extension.py)
+
 ## C11 quick start
 
 Compile a schema-1 policy JSON document once, size a `tp_budget_t` from your configured maximum input length (never an untrusted input's length), evaluate UTF-8 bytes or native UTF-16 code units, and free both handles when done:

@@ -8,7 +8,7 @@ After each copy or cut in a page, the toolbar button shows a grey dot for ordina
 
 Below that line, the popup shows the start of what you selected and lists each finding with its label, the characters it found by code point and Unicode name, and its explanation from [the policy catalogue](../text-policy/catalogue.toml). Every excerpt is drawn so that direction controls in it cannot rearrange the popup. If a page's copy handler put different text on the clipboard, the popup says "Page supplied different text" and shows what was added or left out. A box in the popup checks any text you paste into it, such as text from a PDF or another app.
 
-The check uses the [text-policy](../text-policy/README.md) engine, compiled to WebAssembly, in three steps.
+The check uses the [text-policy](../text-policy/README.md) engine, compiled to WebAssembly with only the Unicode edition that `EDITION` in the inspector names, in three steps.
 
 1. Evaluate the text once with every rule refusing and any character allowed. Findings at overlapping positions count as one, so a zero-width space is not reported twice, and take the name of the most serious of them, so a stack of eight accents warns as excessive marks rather than passing as a decomposed letter.
 2. Count the scripts the text uses from Unicode's Script_Extensions data. A character that several scripts share, such as the Arabic comma, adds no name when the text uses one of those scripts on its own, and stays ambiguous otherwise ("Arabic/Thaana/Yezidi"). Digits, punctuation and spaces belong to no script and are not named. Script names are not languages: Japanese text reads as Hiragana, Katakana and Han.
