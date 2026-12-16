@@ -97,7 +97,7 @@ def generate_catalogue() -> bytes:
             {
                 "id": rule["id"],
                 "title": rule["title"],
-                "summary": rule["docs_field_summary"],
+                "summary": rule["summary"],
                 "description": rule["description"],
             }
             for rule in catalogue["rules"]

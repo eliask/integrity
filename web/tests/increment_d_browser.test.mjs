@@ -568,7 +568,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       otherOpen: document.querySelector('[data-role="other-rules"]').open,
       listShown: document.querySelector('[data-part="policy-other-rules"]').hidden === false,
     })`);
-    assert.equal(emojiAfter.diffText, "Multiline prose, plus Emoji: refuse");
+    assert.equal(emojiAfter.diffText, "Multiline prose, plus Emoji set to Refuse");
     assert.match(emojiAfter.decText, /😀 Grinning face is an emoji, and this field's Emoji rule refuses emoji\./);
     assert.doesNotMatch(emojiAfter.decText, /Rejected by Emoji\./);
     assert.equal(emojiAfter.otherOpen, true, "Other rules <details> stays open across live toggles");

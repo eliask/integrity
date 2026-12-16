@@ -22,28 +22,28 @@ Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::
 <!-- BEGIN TABLE: field-rules -->
 | Rule | Action | What it stops |
 | --- | --- | --- |
-| `cr@1` | Repairs | Windows (\r\n) and old Mac (\r) line endings, which give the same text another byte form. They become \n. |
-| `paste-debris@1` | Repairs | Soft hyphens, word joiners, byte-order marks, and zero-width spaces outside Southeast Asian (Thai, Khmr, Laoo, Mymr) letter/mark-to-letter context (skipping U+00AD, U+2060, and U+FEFF on both sides, without skipping U+200B itself). They are deleted. |
-| `space-variants@1` | Repairs | Look-alike spaces such as the no-break space, which give the same visible text another spelling. They become ordinary spaces. |
-| `hyphen-variants@1` | Repairs | Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers. They become -. |
-| `non-nfc@1` | Repairs | Two spellings of one accented letter, such as NFC and NFD cafe, which compare as different text. |
+| `cr@1` | Repairs | Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds. Repair converts each to a line feed (LF). |
+| `paste-debris@1` | Repairs | Soft hyphens, word joiners, byte-order marks and zero-width spaces that copying leaves inside text, where they split words for search and matching. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass. Repair removes them. |
+| `space-variants@1` | Repairs | Look-alike spaces such as the no-break space, which give the same visible text another spelling. Repair replaces each with an ordinary space. |
+| `hyphen-variants@1` | Repairs | Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers, which give the same visible text another spelling. Repair replaces each with an ordinary hyphen (-). |
+| `non-nfc@1` | Repairs | Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text. Repair rewrites each in its composed form (NFC). |
 | `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
 | `mixed-script-words@1` | Refuses | Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a. |
 | `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. |
-| `invisibles@1` | Refuses | Zero-width characters that hide data or split a word so a filter misses it, while keeping allowed emoji, variation, Virama/RFC-5892 joiner, and Southeast Asian U+200B word-break contexts. |
-| `controls-except-lf@1` | Refuses | All Unicode control characters other than LF, including TAB. |
+| `invisibles@1` | Refuses | Invisible formatting characters that can hide data or split a word so a filter misses it. Joiners that emoji and some scripts need still pass. |
+| `controls-except-lf@1` | Refuses | Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass. |
 | `tag-payloads@1` | Refuses | Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass. |
 | `private-use@1` | Refuses | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
 | `unassigned@1` | Refuses | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
 | `styled-alphanumerics@1` | Refuses | Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly. |
-| `nonstandard-separators@1` | Refuses | Line/paragraph separators U+2028/U+2029, U+1680 outside Ogham letter context, and U+3000 outside contiguous runs adjacent to CJK script, listed punctuation, or U+3007 context. |
-| `detached-marks@1` | Refuses | Combining or spacing marks and other grapheme extenders not attached to a letter/number/symbol base or complete keycap/emoji/variation structure. |
-| `excessive-marks@1` | Refuses | Runs of seven or more consecutive marks (Mn, Mc, Me) in NFD. |
-| `blank@1` | Refuses (labels only) | Nonempty candidates made solely of White_Space and the 12 blank scalars. Empty strings do not match; use min_limit for required fields. |
-| `line-end-whitespace@1` | Repairs, prose only | Spaces or tabs at line ends, which the display hides and which can carry hidden data. They are trimmed. |
-| `outer-whitespace@1` | Repairs, labels only | Spaces and line breaks around a label, which the display discards and which can carry hidden data. They are trimmed. |
-| `line-breaks@1` | Refuses, labels only | Line breaks inside a one-line label. |
-| `repeated-spaces@1` | Refuses, labels only | Runs of horizontal whitespace inside a label, which display as one space and can carry hidden data. |
+| `nonstandard-separators@1` | Refuses | Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data. |
+| `detached-marks@1` | Refuses | Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols. |
+| `excessive-marks@1` | Refuses | Stacks of seven or more marks on one letter, which can spill over neighboring lines. |
+| `blank@1` | Refuses, labels only | Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match. |
+| `line-end-whitespace@1` | Repairs, prose only | Spaces or tabs at line ends, which the display hides and which can carry hidden data. Repair trims them. |
+| `outer-whitespace@1` | Repairs, labels only | Spaces and line breaks around a label, which the display discards and which can carry hidden data. Repair trims them. |
+| `line-breaks@1` | Refuses, labels only | Line breaks, which a one-line label cannot show and which can make one entry look like several. |
+| `repeated-spaces@1` | Refuses, labels only | Runs of two or more spaces inside a label, which display as one space and can carry hidden data. |
 <!-- END TABLE: field-rules -->
 
 ## Writing-system packs
@@ -127,15 +127,15 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `styled-alphanumerics@1` | Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square> |  | Unicode 18.0.0 |
 | `private-use@1` | Unicode Private_Use scalars (General_Category=Co) |  | Unicode 18.0.0 |
 | `unassigned@1` | Unassigned scalars (General_Category=Cn), including Unicode noncharacters |  | Unicode 18.0.0 |
-| `non-nfc@1` | Text segments that differ from their Unicode Normalization Form C (NFC) spelling | Normalize to NFC | Unicode 18.0.0 |
-| `cr@1` | Carriage return (U+000D) alone or paired with line feed as CRLF (repaired to one LF) | Replace with one LF | Fixed scalar set |
+| `non-nfc@1` | Text segments that differ from their Unicode Normalization Form C (NFC) spelling | Rewrites each in its composed form (NFC) | Unicode 18.0.0 |
+| `cr@1` | Carriage return (U+000D) alone or paired with line feed as CRLF | Converts each to a line feed (LF) | Fixed scalar set |
 | `line-breaks@1` | Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS) |  | Fixed scalar set |
-| `paste-debris@1` | Soft hyphens (U+00AD), word joiners (U+2060), byte-order marks (U+FEFF), and zero-width spaces (U+200B) outside Southeast Asian word-break context | Delete each match | Unicode 18.0.0 |
-| `space-variants@1` | Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F) | Replace each with U+0020 SPACE | Fixed scalar set |
-| `hyphen-variants@1` | Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN | Replace each with - (U+002D) | Fixed scalar set |
+| `paste-debris@1` | Soft hyphens (U+00AD), word joiners (U+2060), byte-order marks (U+FEFF), and zero-width spaces (U+200B) outside Southeast Asian word-break context | Removes them | Unicode 18.0.0 |
+| `space-variants@1` | Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F) | Replaces each with an ordinary space | Fixed scalar set |
+| `hyphen-variants@1` | Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN | Replaces each with an ordinary hyphen (-) | Fixed scalar set |
 | `nonstandard-separators@1` | U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007 |  | Unicode 18.0.0 |
-| `line-end-whitespace@1` | Horizontal whitespace runs immediately before a hard line break or at field end | Delete each run | Unicode 18.0.0 |
-| `outer-whitespace@1` | Leading and trailing White_Space runs at the edges of a field | Trim each edge run | Unicode 18.0.0 |
+| `line-end-whitespace@1` | Horizontal whitespace runs immediately before a hard line break or at field end | Trims them | Unicode 18.0.0 |
+| `outer-whitespace@1` | Leading and trailing White_Space runs at the edges of a field | Trims them | Unicode 18.0.0 |
 | `repeated-spaces@1` | Runs of two or more consecutive horizontal whitespace characters |  | Unicode 18.0.0 |
 | `detached-marks@1` | Combining marks (Mn, Mc, Me) and UAX #29 extenders without an allowed base or complete emoji/variation sequence |  | Unicode 18.0.0, Emoji 18.0 |
 | `excessive-marks@1` | Seventh and subsequent consecutive combining marks (Mn, Mc, Me) in NFD within a single mark run |  | Unicode 18.0.0 |

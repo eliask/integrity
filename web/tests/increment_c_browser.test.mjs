@@ -325,11 +325,24 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
     { name: "min-limit-not-met", cls: "min-limit-not-met", target: { kind: "min-limit", unit: "bytes", bound: "10" } },
   ];
 
+  // Rule text comes only from the engine catalogue; supply the entry this case names.
+  const catalogue = {
+    catalogueRules: {
+      "controls@1": {
+        title: "All control characters",
+        summary: "All control characters.",
+        description: "General_Category=Cc",
+        supportsRepair: false,
+      },
+    },
+    catalogueRuleOrder: ["controls@1"],
+  };
   for (const rc of refusalCases) {
     const activeSpec = rc.spec ?? spec;
     for (const omitted of [false, true]) {
       const state = {
         ...createInitialState(),
+        ...catalogue,
         phase: "ready",
         specimen: activeSpec,
         sourceMap: buildSourceMap(activeSpec),
@@ -852,7 +865,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     assert.match(crlfFileCheck.badge, /UTF-8.*CRLF preserved/);
     assert.match(crlfFileCheck.marked, /Windows line ending \(CRLF\) ×2/);
     assert.equal(crlfFileCheck.stored, "alpha\nbeta\ngamma");
-    assert.match(crlfFileCheck.rules, /Applied 2 repairs in this text\./);
+    assert.match(crlfFileCheck.rules, /Repairs this text in 2 places\./);
     for (const [w, h] of [[1900, 1850], [1280, 800], [390, 844]]) {
       await setViewport(w, h);
       await checkInvariants(`CRLF file ${w}x${h}`);
@@ -1035,7 +1048,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     await setViewport(1280, 800);
     await cdp.waitFor("() => window.__EMBED_READY__ === true", "Multi-instance embed page ready");
     await cdp.waitFor(
-      "() => document.querySelector('#mount-a-decision')?.textContent?.includes('Accepted with 1 repair') && document.querySelector('#mount-b-decision')?.textContent?.includes('Invisible characters')",
+      "() => document.querySelector('#mount-a-decision')?.textContent?.includes('Accepted with 1 repair') && document.querySelector('#mount-b-decision')?.textContent?.includes('Permitting Invisible characters')",
       "Both embedded instances settled independently",
     );
 
@@ -1055,7 +1068,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     assert.notEqual(embedCheck.partBtnBg, "rgb(255, 0, 255)", "Host button CSS must not leak into part");
     assert.deepEqual(embedCheck.idsInParts, [], "No document-global IDs inside mounted parts");
     assert.match(embedCheck.decA, /Accepted with 1 repair/);
-    assert.match(embedCheck.decB, /Turning off Invisible characters would accept this text unchanged\./);
+    assert.match(embedCheck.decB, /Permitting Invisible characters would accept this text unchanged\./);
 
     // Mutate Instance A independently -> Instance B must stay completely unchanged!
     await cdp.evaluate(`(() => {

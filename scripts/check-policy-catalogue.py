@@ -28,6 +28,19 @@ BANNED_UI_RE = re.compile(
     re.I,
 )
 
+# Keys a rule entry may have; a stale or misspelled key fails instead of being ignored.
+RULE_KEYS = {
+    "id",
+    "title",
+    "summary",
+    "description",
+    "repair_effect",
+    "docs_field_action",
+    "docs_data",
+    "doc_target",
+    "examples",
+}
+
 # Order matching the introductory "Field profiles" summary table in policies.md.
 FIELD_TABLE_ORDER = [
     "cr@1",
@@ -245,23 +258,23 @@ def render_policies_tables(data: dict) -> tuple[str, str]:
             entry = repertoire_doc
         else:
             entry = rules_by_id[rid]
-        if not entry.get("docs_field_action"):
+        action = entry.get("docs_field_action")
+        if not action:
             continue
-        field_rows.append(
-            f"| `{rid}` | {entry['docs_field_action']} | {entry['docs_field_summary']} |"
-        )
+        stops = entry["summary"]
+        if action.startswith("Repairs"):
+            stops += f" Repair {entry['repair_effect']}."
+        field_rows.append(f"| `{rid}` | {action} | {stops} |")
 
     fp_rows = [
         "| Rule | Matches | Repair | Data |",
         "| --- | --- | --- | --- |",
     ]
-    for r in data["rules"]:
+    for r in [*data["rules"], repertoire_doc]:
+        effect = r.get("repair_effect", "")
         fp_rows.append(
-            f"| `{r['id']}` | {r['description']} | {r.get('docs_repair', '')} | {r['docs_data']} |"
+            f"| `{r['id']}` | {r['description']} | {effect[:1].upper() + effect[1:]} | {r['docs_data']} |"
         )
-    fp_rows.append(
-        f"| `{repertoire_doc['id']}` | {repertoire_doc['description']} | {repertoire_doc.get('docs_repair', '')} | {repertoire_doc['docs_data']} |"
-    )
 
     return "\n".join(field_rows), "\n".join(fp_rows)
 
@@ -317,11 +330,10 @@ def render_rust_catalogue(data: dict, rust_rules: dict[str, dict]) -> str:
         "pub struct RuleDoc {",
         "    pub id: &'static str,",
         "    pub title: &'static str,",
+        "    pub summary: &'static str,",
         "    pub description: &'static str,",
         "    pub doc_target: &'static str,",
-        "    pub off_label: &'static str,",
-        "    pub reject_label: &'static str,",
-        "    pub repair_label: Option<&'static str>,",
+        "    pub repair_effect: Option<&'static str>,",
         "    pub examples: &'static [ExampleDoc],",
         "}",
         "",
@@ -401,18 +413,15 @@ def render_rust_catalogue(data: dict, rust_rules: dict[str, dict]) -> str:
 
     lines.append("pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[")
     for r in data["rules"]:
-        labels = r["action_labels"]
-        repair_label = labels.get("repair") if rust_rules[r["id"]]["supports_repair"] else None
         ex_lines = emit_examples(r["examples"])
         lines.extend([
             "    RuleDoc {",
             f"        id: {rust_str(r['id'])},",
             f"        title: {rust_str(r['title'])},",
+            f"        summary: {rust_str(r['summary'])},",
             f"        description: {rust_str(r['description'])},",
             f"        doc_target: {rust_str(r['doc_target'])},",
-            f"        off_label: {rust_str(labels['off'])},",
-            f"        reject_label: {rust_str(labels['reject'])},",
-            f"        repair_label: {rust_opt_str(repair_label)},",
+            f"        repair_effect: {rust_opt_str(r.get('repair_effect'))},",
             f"        examples: {ex_lines[0]}",
             *ex_lines[1:],
             "    },",
@@ -475,27 +484,30 @@ def validate_and_render(root: Path = ROOT):
         check_doc_target(p.get("doc_target", ""), f"packs.{pid}", root)
         validate_examples(p.get("examples"), f"packs.{pid}", expected_rule_or_rep="repertoire@1")
 
+    repertoire_doc = data.get("repertoire_doc", {})
+    check_plain_ui_text(repertoire_doc.get("summary", ""), "repertoire_doc.summary")
+    for rid, r in [*rules_by_id.items(), ("repertoire@1", repertoire_doc)]:
+        if unknown := set(r) - RULE_KEYS:
+            raise ValueError(f"rules.{rid}: unknown keys {sorted(unknown)}")
     for rid, r in rules_by_id.items():
         meta = rust_rules[rid]
         check_plain_ui_text(r.get("title", ""), f"rules.{rid}.title")
+        check_plain_ui_text(r.get("summary", ""), f"rules.{rid}.summary")
         check_plain_ui_text(r.get("description", ""), f"rules.{rid}.description")
         check_plain_ui_text(r.get("docs_data", ""), f"rules.{rid}.docs_data")
         check_doc_target(r.get("doc_target", ""), f"rules.{rid}", root)
-        labels = r.get("action_labels", {})
-        check_plain_ui_text(labels.get("off", ""), f"rules.{rid}.action_labels.off")
-        check_plain_ui_text(labels.get("reject", ""), f"rules.{rid}.action_labels.reject")
-        has_repair_label = "repair" in labels and bool(labels["repair"])
-        if meta["supports_repair"] != has_repair_label:
+        if meta["supports_repair"] != ("repair_effect" in r):
             raise ValueError(
-                f"rules.{rid}: repair action label mismatch vs ids.rs supports_repair={meta['supports_repair']}"
+                f"rules.{rid}: repair_effect must be present exactly when ids.rs supports_repair "
+                f"(supports_repair={meta['supports_repair']})"
             )
-        if has_repair_label:
-            check_plain_ui_text(labels["repair"], f"rules.{rid}.action_labels.repair")
-        has_docs_repair = bool(r.get("docs_repair", "").strip())
-        if meta["supports_repair"] != has_docs_repair:
-            raise ValueError(
-                f"rules.{rid}: docs_repair mismatch vs ids.rs supports_repair={meta['supports_repair']}"
-            )
+        if "repair_effect" in r:
+            effect = check_plain_ui_text(r["repair_effect"], f"rules.{rid}.repair_effect")
+            if not effect[0].islower() or effect.endswith("."):
+                raise ValueError(
+                    f"rules.{rid}.repair_effect must complete \"Repair ...\": "
+                    f"start lowercase, no final period (got {effect!r})"
+                )
         validate_examples(r.get("examples"), f"rules.{rid}")
 
     field_table, fp_table = render_policies_tables(data)

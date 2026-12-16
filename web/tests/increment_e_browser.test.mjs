@@ -15,7 +15,11 @@ import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
 import { PolicyComposerController } from "../debugger/policy.mjs";
 import { buildCompactContextLine } from "../debugger/present.mjs";
 import { buildSourceMap } from "../debugger/source-map.mjs";
-import { createInitialState, deriveFirstScreenViewModel } from "../debugger/state.mjs";
+import {
+  catalogueStateFromProtocol,
+  createInitialState,
+  deriveFirstScreenViewModel,
+} from "../debugger/state.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
@@ -772,7 +776,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     assert.equal(emojiCheck.pipCount, 3);
     assert.match(emojiCheck.decText, /😀 Grinning face is an emoji, and this field's Emoji rule refuses emoji\./);
     assert.doesNotMatch(emojiCheck.decText, /Rejected by Emoji\./);
-    assert.equal(emojiCheck.diffText, "Multiline prose, plus Emoji: refuse");
+    assert.equal(emojiCheck.diffText, "Multiline prose, plus Emoji set to Refuse");
     assert.equal(
       emojiCheck.docHref,
       "https://github.com/eliask/integrity/blob/master/text-policy/docs/policies.md#emoji-matching",
@@ -1338,21 +1342,10 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           policyIsStale: false,
           workerEpoch: client.workerEpoch,
         });
-        const base = createInitialState({
-          baseFieldId: "prose@1",
-          catalogue: capabilities.catalogue,
-          catalogueFields: Object.fromEntries(
-            (capabilities.catalogue?.fields ?? []).map((f) => [f.id, f]),
-          ),
-          cataloguePacks: Object.fromEntries(
-            (capabilities.catalogue?.packs ?? []).map((p) => [p.id, p]),
-          ),
-          catalogueRules: Object.fromEntries(
-            (capabilities.catalogue?.rules ?? []).map((r) => [r.id, r]),
-          ),
-        });
+        const base = createInitialState({ baseFieldId: "prose@1" });
         const state = {
           ...base,
+          ...catalogueStateFromProtocol(capabilities.catalogue),
           phase: "ready",
           specimen: spec,
           sourceMap,

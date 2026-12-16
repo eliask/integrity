@@ -22,7 +22,7 @@ class PolicyCatalogueTests(unittest.TestCase):
         for path, _, generated in outputs:
             self.assertTrue(len(generated) > 100, f"expected content for {path}")
 
-    def test_rejects_missing_rule_or_bad_repair_label_or_broken_anchor(self):
+    def test_rejects_bad_anchor_repair_text_or_implementation_token(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_root = Path(tmp)
             for rel in [
@@ -54,16 +54,17 @@ class PolicyCatalogueTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no heading anchor|anchor"):
                 MOD.validate_and_render(tmp_root)
 
-            # 2. Repair label on reject-only rule rejected
-            toml_file.write_text(
-                orig_toml.replace(
-                    'id = "emoji@1"\ntitle = "Emoji"\ndescription = "Emoji sequences and emoji presentation scalars outside registered text-presentation pairs"\ndocs_field_action = ""\ndocs_field_summary = ""\ndocs_repair = ""\ndocs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"\ndoc_target = "text-policy/docs/policies.md#emoji-matching"\naction_labels = { off = "Off", reject = "Refuse" }',
-                    'id = "emoji@1"\ntitle = "Emoji"\ndescription = "Emoji sequences and emoji presentation scalars outside registered text-presentation pairs"\ndocs_field_action = ""\ndocs_field_summary = ""\ndocs_repair = ""\ndocs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"\ndoc_target = "text-policy/docs/policies.md#emoji-matching"\naction_labels = { off = "Off", reject = "Refuse", repair = "Strip" }',
-                ),
-                encoding="utf-8",
-            )
-            with self.assertRaisesRegex(ValueError, "supports_repair"):
-                MOD.validate_and_render(tmp_root)
+            def rejects(old, new, message):
+                self.assertIn(old, orig_toml)
+                toml_file.write_text(orig_toml.replace(old, new, 1), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    MOD.validate_and_render(tmp_root)
+
+            # 2. Repair text must match whether the engine can repair the rule
+            rejects('title = "Emoji"\n', 'title = "Emoji"\nrepair_effect = "removes them"\n', "supports_repair")
+            rejects('repair_effect = "removes them"\n', "", "supports_repair")
+            rejects('repair_effect = "removes them"', 'repair_effect = "Removes them."', "start lowercase")
+            rejects('title = "Emoji"\n', 'title = "Emoji"\naction_labels = { off = "Off" }\n', "unknown keys")
 
             # 3. Disallowed @1 token in UI description rejected
             toml_file.write_text(

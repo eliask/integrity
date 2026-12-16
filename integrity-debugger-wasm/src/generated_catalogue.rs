@@ -47,11 +47,10 @@ pub struct PackDoc {
 pub struct RuleDoc {
     pub id: &'static str,
     pub title: &'static str,
+    pub summary: &'static str,
     pub description: &'static str,
     pub doc_target: &'static str,
-    pub off_label: &'static str,
-    pub reject_label: &'static str,
-    pub repair_label: Option<&'static str>,
+    pub repair_effect: Option<&'static str>,
     pub examples: &'static [ExampleDoc],
 }
 
@@ -320,11 +319,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
+        summary: "Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass.",
         description: "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences and BCP-47 language tag markers",
         doc_target: "text-policy/docs/policies.md#hidden-tag-payloads",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "tag-scotland-flag-pass",
@@ -363,11 +361,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "emoji@1",
         title: "Emoji",
+        summary: "Emoji such as faces and flags, which look different on each system and can hide several characters behind one picture.",
         description: "Emoji sequences and emoji presentation scalars outside registered text-presentation pairs",
         doc_target: "text-policy/docs/policies.md#emoji-matching",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "emoji-copyright-pass",
@@ -419,11 +416,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "bidi-controls@1",
         title: "Direction controls",
+        summary: "Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png.",
         description: "Unicode bidirectional formatting controls (Bidi_Control) that reorder displayed text",
         doc_target: "text-policy/docs/policies.md#bidirectional-controls",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "bidi-arabic-pass",
@@ -460,11 +456,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "invisibles@1",
         title: "Invisible characters",
+        summary: "Invisible formatting characters that can hide data or split a word so a filter misses it. Joiners that emoji and some scripts need still pass.",
         description: "Format (Cf) and Default_Ignorable_Code_Point characters outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts",
         doc_target: "text-policy/docs/policies.md#invisibles-and-format-characters",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "invisibles-persian-zwnj-pass",
@@ -503,11 +498,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "controls@1",
         title: "All control characters",
+        summary: "All control characters, including tab, line feed and carriage return, which terminals and programs can treat as commands.",
         description: "All Unicode control scalars (General_Category=Cc), including tab, LF, and CR",
         doc_target: "text-policy/docs/policies.md#control-characters",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "controls-plain-pass",
@@ -544,11 +538,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "controls-except-tab-lf@1",
         title: "Control characters (except tab and LF)",
+        summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass.",
         description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF",
         doc_target: "text-policy/docs/policies.md#control-characters",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "controls-tab-lf-pass",
@@ -585,11 +578,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "controls-except-lf@1",
         title: "Control characters",
+        summary: "Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass.",
         description: "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C",
         doc_target: "text-policy/docs/policies.md#control-characters",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "controls-except-lf-pass",
@@ -626,11 +618,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "styled-alphanumerics@1",
         title: "Styled letters and digits",
+        summary: "Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly.",
         description: "Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>",
         doc_target: "text-policy/docs/policies.md#styled-alphanumerics",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "styled-tm-pass",
@@ -667,11 +658,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "private-use@1",
         title: "Private-use characters",
+        summary: "Characters whose look depends on a particular font or app, so readers elsewhere see something else.",
         description: "Unicode Private_Use scalars (General_Category=Co)",
         doc_target: "text-policy/docs/policies.md#private-use-and-unassigned-scalars",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "pua-none-pass",
@@ -708,11 +698,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "unassigned@1",
         title: "Unassigned and noncharacter codes",
+        summary: "Character codes Unicode has not assigned or has reserved, which have no defined meaning as text.",
         description: "Unassigned scalars (General_Category=Cn), including Unicode noncharacters",
         doc_target: "text-policy/docs/policies.md#private-use-and-unassigned-scalars",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "unassigned-plain-pass",
@@ -749,11 +738,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "non-nfc@1",
         title: "Combining accent normalization",
+        summary: "Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text.",
         description: "Text segments that differ from their Unicode Normalization Form C (NFC) spelling",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: Some("Normalize"),
+        repair_effect: Some("rewrites each in its composed form (NFC)"),
         examples: &[
             ExampleDoc {
                 id: "non-nfc-repaired-pass",
@@ -790,11 +778,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "cr@1",
         title: "Windows line endings",
-        description: "Carriage return (U+000D) alone or paired with line feed as CRLF (repaired to one LF)",
+        summary: "Windows and old Mac line endings (CRLF and CR), which make the same text compare differently from text with plain line feeds.",
+        description: "Carriage return (U+000D) alone or paired with line feed as CRLF",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: Some("Normalize to LF"),
+        repair_effect: Some("converts each to a line feed (LF)"),
         examples: &[
             ExampleDoc {
                 id: "cr-repair-pass",
@@ -831,11 +818,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "line-breaks@1",
         title: "Line breaks",
+        summary: "Line breaks, which a one-line label cannot show and which can make one entry look like several.",
         description: "Hard line-break sequences (CRLF, LF, VT, FF, CR, U+0085 NEL, U+2028 LS, U+2029 PS)",
         doc_target: "text-policy/docs/policies.md#normalization-and-lines",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "line-breaks-single-pass",
@@ -872,11 +858,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "paste-debris@1",
         title: "Hidden paste characters",
+        summary: "Soft hyphens, word joiners, byte-order marks and zero-width spaces that copying leaves inside text, where they split words for search and matching. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass.",
         description: "Soft hyphens (U+00AD), word joiners (U+2060), byte-order marks (U+FEFF), and zero-width spaces (U+200B) outside Southeast Asian word-break context",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: Some("Remove"),
+        repair_effect: Some("removes them"),
         examples: &[
             ExampleDoc {
                 id: "paste-debris-thai-preserve-pass",
@@ -928,11 +913,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "space-variants@1",
         title: "Look-alike spaces",
+        summary: "Look-alike spaces such as the no-break space, which give the same visible text another spelling.",
         description: "Non-breaking and typographical width spaces (U+00A0, U+2000..=U+200A, U+202F, U+205F)",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: Some("Replace with space"),
+        repair_effect: Some("replaces each with an ordinary space"),
         examples: &[
             ExampleDoc {
                 id: "space-variants-repair-pass",
@@ -969,11 +953,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "hyphen-variants@1",
         title: "Look-alike hyphens",
+        summary: "Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers, which give the same visible text another spelling.",
         description: "Unambiguous hyphen variants U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: Some("Replace with hyphen"),
+        repair_effect: Some("replaces each with an ordinary hyphen (-)"),
         examples: &[
             ExampleDoc {
                 id: "hyphen-variants-repair-pass",
@@ -1010,11 +993,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "nonstandard-separators@1",
         title: "Nonstandard separators",
+        summary: "Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data.",
         description: "U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, or U+3007",
         doc_target: "text-policy/docs/policies.md#hidden-channels-in-whitespace",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "nonstandard-cjk-indent-pass",
@@ -1051,11 +1033,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "line-end-whitespace@1",
         title: "Trailing spaces at line ends",
+        summary: "Spaces or tabs at line ends, which the display hides and which can carry hidden data.",
         description: "Horizontal whitespace runs immediately before a hard line break or at field end",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: Some("Trim"),
+        repair_effect: Some("trims them"),
         examples: &[
             ExampleDoc {
                 id: "line-end-ws-repair-pass",
@@ -1085,18 +1066,17 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
                 expect_refusal: Some("rule"),
                 expect_rule: Some("line-end-whitespace@1"),
                 expect_span: Some([3, 5]),
-                note: "Preserve Markdown double-space breaks by switching this rule to Off or Refuse.",
+                note: "Preserve Markdown double-space breaks by switching this rule to Permit or Refuse.",
             },
         ],
     },
     RuleDoc {
         id: "outer-whitespace@1",
         title: "Outer leading and trailing spaces",
+        summary: "Spaces and line breaks around a label, which the display discards and which can carry hidden data.",
         description: "Leading and trailing White_Space runs at the edges of a field",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: Some("Trim edges"),
+        repair_effect: Some("trims them"),
         examples: &[
             ExampleDoc {
                 id: "outer-ws-repair-pass",
@@ -1133,11 +1113,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "repeated-spaces@1",
         title: "Repeated interior spaces",
+        summary: "Runs of two or more spaces inside a label, which display as one space and can carry hidden data.",
         description: "Runs of two or more consecutive horizontal whitespace characters",
         doc_target: "text-policy/docs/policies.md#copy-paste-repairs-and-spacing",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "repeated-spaces-single-pass",
@@ -1174,11 +1153,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "detached-marks@1",
         title: "Detached combining marks",
+        summary: "Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols.",
         description: "Combining marks (Mn, Mc, Me) and UAX #29 extenders without an allowed base or complete emoji/variation sequence",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "detached-marks-attached-pass",
@@ -1215,11 +1193,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "excessive-marks@1",
         title: "Excessive combining marks",
+        summary: "Stacks of seven or more marks on one letter, which can spill over neighboring lines.",
         description: "Seventh and subsequent consecutive combining marks (Mn, Mc, Me) in NFD within a single mark run",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "excessive-marks-six-pass",
@@ -1256,11 +1233,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "blank@1",
         title: "Blank-only text",
+        summary: "Text made only of spaces or blank-looking characters, which looks empty but counts as filled in. Empty text does not match.",
         description: "Nonempty candidates consisting solely of White_Space or blank format scalars (U+2800, U+3164, U+115F, U+1160, U+FFA0, U+180E, U+034F, U+200B, U+200C, U+200D, U+2060, U+FEFF); empty text does not match",
         doc_target: "text-policy/docs/policies.md#first-principles-rules",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "blank-empty-pass",
@@ -1327,11 +1303,10 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     RuleDoc {
         id: "mixed-script-words@1",
         title: "Mixed-script words",
+        summary: "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a.",
         description: "Maximal letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes",
         doc_target: "text-policy/docs/policies.md#mixed-script-words",
-        off_label: "Off",
-        reject_label: "Refuse",
-        repair_label: None,
+        repair_effect: None,
         examples: &[
             ExampleDoc {
                 id: "mixed-script-kpop-pass",

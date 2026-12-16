@@ -105,8 +105,8 @@ export function createPolicyPanelView(target, callbacks = {}) {
 
   const openDisclosures = new Set();
 
-  function renderExamplesDisclosure(disclosureKey, summaryLabel, docTarget, examples) {
-    if (!docTarget && (!examples || examples.length === 0)) return null;
+  function renderExamplesDisclosure(disclosureKey, summaryLabel, docTarget, examples, definition = null) {
+    if (!docTarget && !definition && (!examples || examples.length === 0)) return null;
     const details = el("details", {
       className: "itd-doc-disclosure",
       "data-disclosure-key": disclosureKey,
@@ -122,6 +122,11 @@ export function createPolicyPanelView(target, callbacks = {}) {
       el("summary", { className: "itd-doc-summary", textContent: summaryLabel }),
     );
     const body = el("div", { className: "itd-doc-body" });
+    if (definition) {
+      body.appendChild(
+        el("p", { className: "itd-doc-definition" }, el("strong", { textContent: "Matches: " }), definition),
+      );
+    }
     if (examples && examples.length > 0) {
       const list = el("ul", { className: "itd-doc-examples" });
       for (const ex of examples) {
@@ -198,8 +203,9 @@ export function createPolicyPanelView(target, callbacks = {}) {
         select,
       ),
     ];
-    if (rule.description) {
-      children.push(el("p", { className: "itd-rule-desc", textContent: rule.description }));
+    children.push(el("p", { className: "itd-rule-desc", textContent: rule.summary }));
+    if (rule.repairNote) {
+      children.push(el("p", { className: "itd-rule-desc itd-rule-repair", textContent: rule.repairNote }));
     }
     children.push(el("p", { className: "itd-rule-effect", textContent: rule.effectLine }));
     const disclosure = renderExamplesDisclosure(
@@ -207,6 +213,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
       "Examples & docs",
       rule.docTarget,
       rule.examples,
+      rule.description,
     );
     if (disclosure) {
       children.push(disclosure);
@@ -433,10 +440,10 @@ export function createPolicyPanelView(target, callbacks = {}) {
 
       headBody.replaceChildren(...headChildren);
 
-      // 3. "Affects this text" rules + repertoire refusal explanation
-      const listChildren = [];
+      // 3. "Affects this text" rules + repertoire refusal explanation, in one list
+      const affectedRows = panel.affectedRules.map(renderRuleRow);
       if (panel.repertoireRefused) {
-        listChildren.push(
+        affectedRows.unshift(
           el(
             "article",
             { className: "itd-rule-row", "data-role": "repertoire-affected-row" },
@@ -458,7 +465,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
         );
       }
 
-      if (panel.affectedRules.length === 0 && !panel.repertoireRefused) {
+      if (affectedRows.length === 0) {
         rulesBody.replaceChildren(
           el("p", {
             className: "itd-rule-desc",
@@ -471,8 +478,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
           }),
         );
       } else {
-        const rows = panel.affectedRules.map(renderRuleRow);
-        listChildren.push(el("div", { className: "itd-policy-rules-list" }, ...rows));
+        const listChildren = [el("div", { className: "itd-policy-rules-list" }, ...affectedRows)];
         if (panel.incompleteNotice) {
           listChildren.push(
             el("p", {

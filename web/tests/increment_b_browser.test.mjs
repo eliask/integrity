@@ -276,13 +276,12 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
     ["[RLO]", "txt.exe"],
   );
 
+  const bidiCatalogue = {
+    rules: { "bidi-controls@1": { title: "Direction controls", supportsRepair: false } },
+  };
   assert.equal(
-    formatPolicyDifference("prose@1", { "bidi-controls@1": "off" }),
-    "Multiline prose, plus Direction controls: off",
-  );
-  assert.doesNotMatch(
-    formatPolicyDifference("prose@1", { "bidi-controls@1": "off" }),
-    /@\d+/,
+    formatPolicyDifference("prose@1", { "bidi-controls@1": "off" }, null, bidiCatalogue),
+    "Multiline prose, plus Direction controls set to Permit",
   );
 
   let st = createInitialState();
@@ -471,10 +470,10 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       hasCopy: Boolean(document.querySelector('[data-role="copy-accepted"]')),
       markerClass: document.querySelector('.itd-text-marker')?.className ?? '',
     })`);
-    assert.match(f01State.result, /Two rules reject this character: Direction controls and Invisible characters\./);
+    assert.match(f01State.result, /Two rules refuse this character: Direction controls and Invisible characters\./);
     assert.match(f01State.result, /Stored as "txt\.exe", but most viewers display it as "exe\.txt"\./);
     assert.doesNotMatch(f01State.result, /override enabled/i);
-    assert.match(f01State.result, /Turning off Direction controls alone still results in refusal by Invisible characters\./);
+    assert.match(f01State.result, /Permitting Direction controls alone still leaves this text refused by Invisible characters\./);
     assert.equal(f01State.hasStored, false);
     assert.equal(f01State.hasCopy, false);
     assert.match(f01State.markerClass, /is-refuse/);
@@ -497,11 +496,16 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Turning off Invisible characters would accept this text unchanged.')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Permitting Invisible characters would accept this text unchanged.')",
       "F01 live refusal shift to Invisible characters",
     );
+    // Permit does not override other rules: the card names what still refuses the override.
+    await cdp.waitFor(
+      "() => document.querySelector('[data-rule-row=\"bidi-controls@1\"] .itd-rule-effect')?.textContent === 'Permitted by this rule; refused by Invisible characters.'",
+      "F01 permitted Direction controls names Invisible characters",
+    );
     const f01BidiOff = await captureNormalizedDom();
-    assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction controls: off/);
+    assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction controls set to Permit/);
     assert.deepEqual(
       f01BidiOff.policyRules.map((r) => `${r.title}:${r.action}`),
       ["Invisible characters:reject", "Direction controls:off"],
@@ -516,7 +520,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     );
     const zwspAfterF01 = await captureNormalizedDom();
     assert.doesNotMatch(zwspAfterF01.result, /Refused|Direction controls|Invisible characters/);
-    assert.match(zwspAfterF01.policyHead, /Multiline prose, plus Direction controls: off/);
+    assert.match(zwspAfterF01.policyHead, /Multiline prose, plus Direction controls set to Permit/);
 
     // Reset policy cleanly
     await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");
@@ -528,7 +532,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // --- 2. Hidden control (U+0003) & live toggle ---
     await selectExampleAndWait(
       "hidden-control-copied",
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Turning off Control characters would accept this text unchanged.')",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Permitting Control characters would accept this text unchanged.')",
     );
     await checkInvariantsAtViewport("Ctrl 1280x800");
     await capture("increment-b-ctrl-1280x800");

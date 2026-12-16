@@ -572,8 +572,9 @@ export function validateCatalogue(catalogue) {
     assertNonEmptyString(r.id, "catalogue.rule.id");
     assertString(r.description, "catalogue.rule.description");
     if (r.title !== undefined) assertString(r.title, "catalogue.rule.title");
+    if (r.summary !== undefined) assertString(r.summary, "catalogue.rule.summary");
+    if (r.repair_effect !== undefined) assertString(r.repair_effect, "catalogue.rule.repair_effect");
     if (r.doc_target !== undefined) assertString(r.doc_target, "catalogue.rule.doc_target");
-    if (r.action_labels !== undefined) validateJson(r.action_labels);
     if (r.examples !== undefined) validateJson(r.examples);
     if (typeof r.supports_repair !== "boolean") {
       throw new ProtocolError("invalid-catalogue", "catalogue.rule.supports_repair must be boolean");

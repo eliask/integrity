@@ -1110,17 +1110,19 @@ body.itd-page {
   border-top: 1px solid var(--itd-border);
 }
 
+/* The select always sits beside the title; a long title wraps in its own column. */
 :is(.itd-policy-rules, .itd-policy-other-rules) .itd-rule-row-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
   gap: 0.45rem;
   min-width: 0;
 }
 
 :is(.itd-policy-rules, .itd-policy-other-rules) .itd-rule-title {
   margin: 0;
+  /* Lines the first title line up with the select's label. */
+  padding-top: 0.2rem;
   font-size: 0.96rem;
   font-weight: 600;
   min-width: 0;
@@ -1378,6 +1380,17 @@ body.itd-page {
   margin: 0;
   font-size: 0.77rem;
   color: var(--itd-muted);
+}
+
+.itd-part .itd-doc-definition {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--itd-muted);
+  overflow-wrap: anywhere;
+}
+
+.itd-part .itd-doc-definition strong {
+  color: var(--itd-fg);
 }
 
 .itd-part .itd-doc-ref-line {

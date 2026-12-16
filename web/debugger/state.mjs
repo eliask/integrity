@@ -12,7 +12,6 @@ import {
   buildLogicalLineSegments,
   describeMultiScalarCluster,
   describeScalarForDisplay,
-  formatActionLabel,
   formatCodePointHex,
   formatExampleSnippet,
   formatListPlain,
@@ -81,11 +80,68 @@ export function createInitialState(initial = {}) {
     anatomyFrame: null,
     acceptedText: null,
     alternativeProbe: null,
+    permitProbe: null,
     selectedMarkerId: null,
     activeLineIndex: null,
     copiedFeedback: false,
     errorMessage: null,
   });
+}
+
+/** Maps the engine's protocol catalogue to the shape state and presentation read. */
+export function catalogueStateFromProtocol(catalogue) {
+  const catalogueRules = {};
+  const catalogueRuleOrder = [];
+  for (const rule of catalogue.rules) {
+    catalogueRuleOrder.push(rule.id);
+    catalogueRules[rule.id] = {
+      id: rule.id,
+      title: rule.title ?? null,
+      summary: rule.summary,
+      description: rule.description ?? "",
+      repairEffect: rule.repair_effect ?? null,
+      docTarget: rule.doc_target ?? null,
+      examples: Array.isArray(rule.examples) ? rule.examples : [],
+      supportsRepair: Boolean(rule.supports_repair),
+      matcherPriority: rule.matcher_priority ?? 0,
+    };
+  }
+  const catalogueFields = {};
+  const catalogueFieldOrder = [];
+  for (const field of catalogue.fields) {
+    catalogueFieldOrder.push(field.id);
+    catalogueFields[field.id] = {
+      id: field.id,
+      title: field.title ?? null,
+      summary: field.summary ?? "",
+      description: field.description ?? "",
+      docTarget: field.doc_target ?? null,
+      examples: Array.isArray(field.examples) ? field.examples : [],
+    };
+  }
+  const cataloguePacks = {};
+  const cataloguePackOrder = [];
+  for (const pack of catalogue.packs) {
+    cataloguePackOrder.push(pack.id);
+    cataloguePacks[pack.id] = {
+      id: pack.id,
+      title: pack.title ?? null,
+      shortLabel: pack.short_label ?? null,
+      summary: pack.summary ?? "",
+      description: pack.description ?? "",
+      docTarget: pack.doc_target ?? null,
+      examples: Array.isArray(pack.examples) ? pack.examples : [],
+    };
+  }
+
+  return {
+    catalogueRules,
+    catalogueRuleOrder,
+    catalogueFields,
+    catalogueFieldOrder,
+    cataloguePacks,
+    cataloguePackOrder,
+  };
 }
 
 function nextEvalState(state, evalSeq, patch = {}) {
@@ -136,6 +192,7 @@ function nextEvalState(state, evalSeq, patch = {}) {
     anatomyFrame: null,
     acceptedText: null,
     alternativeProbe: null,
+    permitProbe: null,
     selectedMarkerId: specimenChanged ? null : state.selectedMarkerId,
     activeLineIndex: nextActiveLine,
     copiedFeedback: false,
@@ -195,6 +252,15 @@ export function reduce(state, action) {
         alternativeProbe: action.probe ?? null,
       });
 
+    case "PERMIT_PROBE_SETTLED":
+      if (action.evalSeq !== state.evalSeq) {
+        return state;
+      }
+      return Object.freeze({
+        ...state,
+        permitProbe: action.probe ?? null,
+      });
+
     case "EVAL_FAILED":
       if (action.evalSeq !== state.evalSeq) {
         return state;
@@ -208,6 +274,7 @@ export function reduce(state, action) {
         anatomyFrame: null,
         acceptedText: null,
         alternativeProbe: null,
+        permitProbe: null,
         errorMessage: action.message || "Could not inspect this text.",
       });
 
@@ -220,6 +287,7 @@ export function reduce(state, action) {
         anatomyFrame: null,
         acceptedText: null,
         alternativeProbe: null,
+        permitProbe: null,
         errorMessage: action.message || "Could not open this input.",
       });
 
@@ -281,6 +349,7 @@ export function reduce(state, action) {
         evaluationVm: null,
         acceptedText: null,
         alternativeProbe: null,
+        permitProbe: null,
         errorMessage: null,
       });
 
@@ -1195,26 +1264,26 @@ function formatAlternativeSentence(probe, catalogueRules = null) {
 
   const decidingTitle = presentRule(probe.decidingRuleId, catalogueRules).name;
   if (probe.incomplete) {
-    return `Could not finish checking what happens when ${decidingTitle} is turned off.`;
+    return `Could not finish checking what happens when ${decidingTitle} is permitted.`;
   }
   if (probe.verdictKind === "refuse") {
     if (probe.nextRefusalRuleId) {
       const nextTitle = presentRule(probe.nextRefusalRuleId, catalogueRules).name;
-      return `Turning off ${decidingTitle} alone still results in refusal by ${nextTitle}.`;
+      return `Permitting ${decidingTitle} alone still leaves this text refused by ${nextTitle}.`;
     }
-    return `Turning off ${decidingTitle} alone still results in refusal.`;
+    return `Permitting ${decidingTitle} alone still leaves this text refused.`;
   }
   if (probe.verdictKind === "pass") {
     if (probe.repairCount === 0) {
-      return `Turning off ${decidingTitle} would accept this text unchanged.`;
+      return `Permitting ${decidingTitle} would accept this text unchanged.`;
     }
     const repairNames = (probe.repairRuleIds ?? []).map(
       (rid) => presentRule(rid, catalogueRules).name,
     );
     if (repairNames.length > 0) {
-      return `Turning off ${decidingTitle} would accept this text after ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"} by ${formatListPlain(repairNames)}.`;
+      return `Permitting ${decidingTitle} would accept this text after ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"} by ${formatListPlain(repairNames)}.`;
     }
-    return `Turning off ${decidingTitle} would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
+    return `Permitting ${decidingTitle} would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
   }
   return null;
 }
@@ -1372,9 +1441,9 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     let overlapSentence = null;
     if (refTargetKind !== "invalid-encoding") {
       if (matchTitles.length === 2) {
-        overlapSentence = `Two rules reject this character: ${matchTitles[0]} and ${matchTitles[1]}.`;
+        overlapSentence = `Two rules refuse this character: ${matchTitles[0]} and ${matchTitles[1]}.`;
       } else if (matchTitles.length > 2) {
-        overlapSentence = `${matchTitles.length} rules reject this character: ${formatListPlain(matchTitles)}.`;
+        overlapSentence = `${matchTitles.length} rules refuse this character: ${formatListPlain(matchTitles)}.`;
       }
     }
 
@@ -1586,12 +1655,11 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     }),
   );
 
-  const diffSummary = formatPolicyDifference(
-    activeFieldId,
-    state.ruleOverrides,
-    state.repertoire,
-    catalogueArg,
-  );
+  // Rule text comes from the engine's catalogue, so rule rows wait until it has loaded.
+  const catalogueReady = state.catalogueRuleOrder.length > 0;
+  const diffSummary = catalogueReady
+    ? formatPolicyDifference(activeFieldId, state.ruleOverrides, state.repertoire, catalogueArg)
+    : null;
   const canReset =
     Object.keys(state.ruleOverrides ?? {}).length > 0 ||
     state.repertoire?.mode === "pack-union";
@@ -1630,13 +1698,13 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
         typeof obs.scalar === "number" ? REPAIR_RULE_BY_SCALAR[obs.scalar] : null;
       if (!ruleId) continue;
       const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
-      if (effAct !== "off") observedRelevantRules.add(ruleId);
+      if (effAct === "repair") observedRelevantRules.add(ruleId);
     }
     const anatItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
     if (anatItems.some((it) => it.changes_under_nfc)) {
       const nfcAct =
         state.ruleOverrides["non-nfc@1"] ?? state.baseRules["non-nfc@1"] ?? "off";
-      if (nfcAct !== "off") observedRelevantRules.add("non-nfc@1");
+      if (nfcAct === "repair") observedRelevantRules.add("non-nfc@1");
     }
   }
 
@@ -1644,75 +1712,77 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const addId = (id) => {
     if (id && !orderedRuleIds.includes(id)) orderedRuleIds.push(id);
   };
+  // Permitted rules whose characters here are refused anyway. They do not change the
+  // outcome, so they stay where they are; their card names what refuses them.
+  const permitRefusers = new Map();
+  const packLabels = (state.repertoire?.packs ?? []).map(
+    (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
+  );
+  for (const [ruleId, refuserIds] of Object.entries(state.permitProbe?.refusedBy ?? {})) {
+    const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
+    if (effAct !== "off" || refuserIds.length === 0) continue;
+    permitRefusers.set(
+      ruleId,
+      refuserIds.map((id) =>
+        id === "repertoire"
+          ? `Allowed characters (${formatListPlain(packLabels)})`
+          : presentRule(id, state.catalogueRules).name,
+      ),
+    );
+  }
+
   addId(decidingRuleId);
   for (const fid of findingRules) addId(fid);
   for (const rid of repairCounts.keys()) addId(rid);
   for (const rrid of observedRelevantRules) addId(rrid);
   for (const oid of Object.keys(state.ruleOverrides ?? {})) addId(oid);
 
-  const buildRuleRowVm = (ruleId, isAffected) => {
+  const buildRuleRowVm = (ruleId) => {
     const pres = presentRule(ruleId, state.catalogueRules);
-    const cat = state.catalogueRules[ruleId];
     const currentAction =
       state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
-    const allowedActions = cat?.supportsRepair
-      ? ["repair", "reject", "off"]
-      : ["reject", "off"];
 
     let effectLine;
-    if (isAffected) {
-      if (ruleId === decidingRuleId) {
-        effectLine = "Refuses this text.";
-      } else if (findingRules.has(ruleId)) {
-        effectLine = "Also rejects this text.";
-      } else if (repairCounts.has(ruleId)) {
-        const cnt = repairCounts.get(ruleId);
-        effectLine =
-          cnt === 1 ? "Applied 1 repair in this text." : `Applied ${cnt} repairs in this text.`;
-      } else if (observedRelevantRules.has(ruleId)) {
-        effectLine = "Acts on matching characters; on a refused text, repairs aren't reported here.";
-      } else if (currentAction === "off") {
-        effectLine = "Turned off right now.";
-      } else {
-        effectLine = "Changed from default.";
-      }
+    if (ruleId === decidingRuleId) {
+      effectLine = "Refuses this text.";
+    } else if (findingRules.has(ruleId)) {
+      effectLine = "Also refuses this text.";
+    } else if (repairCounts.has(ruleId)) {
+      const cnt = repairCounts.get(ruleId);
+      effectLine = `Repairs this text in ${cnt === 1 ? "1 place" : `${cnt} places`}.`;
+    } else if (permitRefusers.has(ruleId)) {
+      effectLine = `Permitted by this rule; refused by ${formatListPlain(permitRefusers.get(ruleId))}.`;
+    } else if (observedRelevantRules.has(ruleId)) {
+      effectLine = "Repairs are not shown because this text is refused.";
+    } else if (currentAction === "reject") {
+      effectLine = "Would refuse matching text.";
+    } else if (currentAction === "repair") {
+      effectLine = "Would repair matching text.";
     } else {
-      effectLine =
-        currentAction === "off"
-          ? "Turned off in this profile."
-          : `Active in this profile (${formatActionLabel(ruleId, currentAction, state.catalogueRules).toLowerCase()}).`;
+      effectLine = "Permits these characters.";
     }
 
     return Object.freeze({
       id: ruleId,
       title: pres.name,
+      summary: pres.summary,
       description: pres.description,
+      repairNote: currentAction === "repair" ? `Repair ${pres.repairEffect}.` : null,
       docTarget: pres.docTarget,
       examples: buildRuleExamplesVm(pres.examples),
       currentAction,
-      allowedActions: Object.freeze(
-        allowedActions.map((act) =>
-          Object.freeze({
-            value: act,
-            label: formatActionLabel(ruleId, act, state.catalogueRules),
-          }),
-        ),
-      ),
+      allowedActions: pres.actions,
       effectLine,
       isDeciding: ruleId === decidingRuleId,
       isModified: Boolean(state.ruleOverrides[ruleId]),
     });
   };
 
-  const affectedRules = orderedRuleIds.map((ruleId) => buildRuleRowVm(ruleId, true));
+  const affectedRules = catalogueReady ? orderedRuleIds.map((ruleId) => buildRuleRowVm(ruleId)) : [];
   const affectedSet = new Set(orderedRuleIds);
-  const allRuleIds =
-    state.catalogueRuleOrder.length > 0
-      ? state.catalogueRuleOrder
-      : Object.keys(state.catalogueRules);
-  const otherRules = allRuleIds
+  const otherRules = state.catalogueRuleOrder
     .filter((rid) => !affectedSet.has(rid))
-    .map((rid) => buildRuleRowVm(rid, false));
+    .map((rid) => buildRuleRowVm(rid));
 
   let emptyReason = null;
   if (affectedRules.length === 0 && !repertoireRefused) {

@@ -226,15 +226,7 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         let Some(doc) = rule_doc(desc.id()) else {
             return Err(fmt::Error);
         };
-        out.write_str("{\"action_labels\":{\"off\":")?;
-        write_str(out, doc.off_label)?;
-        out.write_str(",\"reject\":")?;
-        write_str(out, doc.reject_label)?;
-        if let Some(rep_lbl) = doc.repair_label {
-            out.write_str(",\"repair\":")?;
-            write_str(out, rep_lbl)?;
-        }
-        out.write_str("},\"description\":")?;
+        out.write_str("{\"description\":")?;
         write_str(out, doc.description)?;
         out.write_str(",\"doc_target\":")?;
         write_str(out, doc.doc_target)?;
@@ -244,9 +236,15 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         write_str(out, desc.id())?;
         write!(out, ",\"matcher_priority\":{}", desc.matcher_priority())?;
         out.write_str(",\"parameters\":[]")?;
+        if let Some(effect) = doc.repair_effect {
+            out.write_str(",\"repair_effect\":")?;
+            write_str(out, effect)?;
+        }
         if let Some(rp) = desc.repair_priority() {
             write!(out, ",\"repair_priority\":{rp}")?;
         }
+        out.write_str(",\"summary\":")?;
+        write_str(out, doc.summary)?;
         out.write_str(",\"title\":")?;
         write_str(out, doc.title)?;
         write!(

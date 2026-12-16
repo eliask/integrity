@@ -21,52 +21,15 @@ const FIELD_TITLES_FALLBACK = Object.freeze({
   }),
 });
 
-const RULE_TITLES_FALLBACK = Object.freeze({
-  "paste-debris@1": Object.freeze({
-    name: "Hidden paste characters",
-    actions: Object.freeze({ repair: "Remove", reject: "Refuse", off: "Off" }),
-  }),
-  "bidi-controls@1": Object.freeze({
-    name: "Direction controls",
-    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
-  }),
-  "invisibles@1": Object.freeze({
-    name: "Invisible characters",
-    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
-  }),
-  "controls-except-lf@1": Object.freeze({
-    name: "Control characters",
-    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
-  }),
-  "controls-except-tab-lf@1": Object.freeze({
-    name: "Control characters (except tab and LF)",
-    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
-  }),
-  "controls@1": Object.freeze({
-    name: "All control characters",
-    actions: Object.freeze({ reject: "Refuse", off: "Off" }),
-  }),
-  "space-variants@1": Object.freeze({
-    name: "Look-alike spaces",
-    actions: Object.freeze({ repair: "Replace with space", reject: "Refuse", off: "Off" }),
-  }),
-  "hyphen-variants@1": Object.freeze({
-    name: "Look-alike hyphens",
-    actions: Object.freeze({ repair: "Replace with hyphen", reject: "Refuse", off: "Off" }),
-  }),
-  "non-nfc@1": Object.freeze({
-    name: "Combining accent normalization",
-    actions: Object.freeze({ repair: "Normalize", reject: "Refuse", off: "Off" }),
-  }),
-  "cr@1": Object.freeze({
-    name: "Windows line endings",
-    actions: Object.freeze({ repair: "Normalize to LF", reject: "Refuse", off: "Off" }),
-  }),
-  "line-end-whitespace@1": Object.freeze({
-    name: "Trailing spaces at line ends",
-    actions: Object.freeze({ repair: "Trim", reject: "Refuse", off: "Off" }),
-  }),
-});
+/**
+ * Reader labels for the policy schema's rule actions (reject, repair, absent), in the
+ * order every action select lists them. Rule-specific text comes from the catalogue.
+ */
+export const RULE_ACTIONS = Object.freeze([
+  Object.freeze({ value: "reject", label: "Refuse" }),
+  Object.freeze({ value: "repair", label: "Repair" }),
+  Object.freeze({ value: "off", label: "Permit" }),
+]);
 
 const SCRIPT_NAMES = Object.freeze({
   Latn: "Latin",
@@ -297,65 +260,31 @@ export function presentPack(packId, cataloguePacks = null) {
   });
 }
 
-export function presentRule(ruleId, catalogueRules = null) {
-  const entry = catalogueRules?.[ruleId] ?? null;
-  const fallback = RULE_TITLES_FALLBACK[ruleId] ?? null;
-  if (entry && (entry.title || entry.description)) {
-    return Object.freeze({
-      id: ruleId,
-      name: entry.title ?? fallback?.name ?? titleFromId(ruleId),
-      description: entry.description ?? "",
-      actions: entry.action_labels ?? entry.actionLabels ?? fallback?.actions ?? Object.freeze({
-        repair: "Repair",
-        reject: "Refuse",
-        off: "Off",
-      }),
-      docTarget: entry.doc_target ?? entry.docTarget ?? null,
-      examples: Array.isArray(entry.examples) ? entry.examples : [],
-    });
+/** The catalogue is the only source of rule text, so an unknown rule is an error, not a guess. */
+export function presentRule(ruleId, catalogueRules) {
+  const entry = catalogueRules?.[ruleId];
+  if (!entry) {
+    throw new Error(`No catalogue entry for rule ${String(ruleId)}`);
   }
-  if (fallback) {
-    return Object.freeze({
-      id: ruleId,
-      name: fallback.name,
-      description: "",
-      actions: fallback.actions,
-      docTarget: null,
-      examples: [],
-    });
-  }
+  const supportsRepair = Boolean(entry.supportsRepair);
   return Object.freeze({
     id: ruleId,
-    name: titleFromId(ruleId),
-    description: "",
-    actions: Object.freeze({
-      repair: "Repair",
-      reject: "Refuse",
-      off: "Off",
-    }),
-    docTarget: null,
-    examples: [],
+    name: entry.title,
+    summary: entry.summary,
+    description: entry.description,
+    repairEffect: supportsRepair ? entry.repairEffect : null,
+    actions: Object.freeze(RULE_ACTIONS.filter((a) => supportsRepair || a.value !== "repair")),
+    docTarget: entry.docTarget ?? null,
+    examples: Array.isArray(entry.examples) ? entry.examples : [],
   });
 }
 
-function titleFromId(ruleId) {
-  const words = String(ruleId ?? "rule")
-    .replace(/@\d+$/, "")
-    .split("-")
-    .filter(Boolean)
-    .map((w, idx) => (idx === 0 ? w[0].toUpperCase() + w.slice(1) : w));
-  return words.join(" ") || "Policy rule";
-}
-
-export function formatActionLabel(ruleId, action, catalogueRules = null) {
-  const rule = presentRule(ruleId, catalogueRules);
-  if (rule.actions && rule.actions[action]) {
-    return rule.actions[action];
+export function formatActionLabel(action) {
+  const found = RULE_ACTIONS.find((a) => a.value === action);
+  if (!found) {
+    throw new Error(`Unknown rule action ${String(action)}`);
   }
-  if (action === "repair") return "Repair";
-  if (action === "reject") return "Refuse";
-  if (action === "off") return "Off";
-  return String(action ?? "");
+  return found.label;
 }
 
 export function formatListPlain(items) {
@@ -418,8 +347,7 @@ export function formatPolicyDifference(
   }
   for (const ruleId of keys) {
     const rule = presentRule(ruleId, catalogue?.rules);
-    const act = formatActionLabel(ruleId, ruleOverrides[ruleId], catalogue?.rules).toLowerCase();
-    parts.push(`${rule.name}: ${act}`);
+    parts.push(`${rule.name} set to ${formatActionLabel(ruleOverrides[ruleId])}`);
   }
   return `${fieldName}, plus ${formatListPlain(parts)}`;
 }
@@ -1034,6 +962,9 @@ export function presentRefusalExplanation({
     };
   }
 
+  if (!ruleId) {
+    return { headline: "This text is refused.", orderNote: null, namesDecidingRule: false };
+  }
   const rule = presentRule(ruleId, catalogueRules);
   if (codePoint === 0x202e) {
     const cleanAfter = afterLineText?.trim() ?? "";

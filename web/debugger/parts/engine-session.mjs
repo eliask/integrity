@@ -21,6 +21,7 @@ import {
   stringToUtf16Units,
 } from "../source-map.mjs";
 import {
+  catalogueStateFromProtocol,
   createInitialState,
   deriveFirstScreenViewModel,
   reduce,
@@ -369,6 +370,9 @@ export function createDebuggerSession(options = {}) {
               targetSeq,
             );
           }
+          if (evaluationVm.verdictKind === "refuse") {
+            void runPermitProbe(targetSpecimen, targetSeq);
+          }
         } catch (err) {
           if (disposed || targetSeq !== state.evalSeq) continue;
           dispatch({
@@ -601,6 +605,109 @@ export function createDebuggerSession(options = {}) {
     }
   };
 
+  // A permitted rule does not override the others. Evaluate once with every permitted rule
+  // refusing, and record which other refusers (rules or the packs) overlap its matches.
+  const runPermitProbe = async (specimen, evalSeq) => {
+    const effectiveAction = (rid) => state.ruleOverrides[rid] ?? state.baseRules[rid];
+    const permitted = new Set(
+      Object.keys(state.baseRules).filter((rid) => effectiveAction(rid) === "off"),
+    );
+    // Settles with no overlaps when the probe cannot run, so permitted rules keep their plain line.
+    const settle = (refusedBy = {}) => {
+      if (disposed || evalSeq !== state.evalSeq) return;
+      dispatch({ type: "PERMIT_PROBE_SETTLED", evalSeq, probe: Object.freeze({ refusedBy }) });
+    };
+    if (permitted.size === 0) {
+      settle();
+      return;
+    }
+    try {
+      const probeComposer = new PolicyComposerController(capabilities.catalogue);
+      probeComposer.selectNamedFieldPreset(state.baseFieldId, {
+        repertoire: compileRepertoireForState(state.repertoire),
+        rules: {},
+        limits: {},
+      });
+      for (const rid of Object.keys(state.baseRules)) {
+        probeComposer.setRuleAction(rid, permitted.has(rid) ? "reject" : effectiveAction(rid));
+      }
+      const isoClient = makeIsolatedClient();
+      const compiled = await enqueueWorkerTask(client, () =>
+        probeComposer.compile({ client: isoClient }),
+      );
+      if (disposed || evalSeq !== state.evalSeq) return;
+      if (!compiled?.compiled) {
+        settle();
+        return;
+      }
+
+      const settled = await enqueueWorkerTask(client, () =>
+        client.runSecondary(
+          {
+            op: "evaluate",
+            key: {
+              run: `${sessionId}-permit-${client.workerEpoch}-${evalSeq}`,
+              worker_epoch: client.workerEpoch,
+              specimen: { id: specimen.id, revision: specimen.revision },
+              interpretation: specimen.defaultInterpretation,
+              provider: capabilities.provider,
+              analysis_options: {},
+              policy: compiled.policy,
+              core_budget:
+                options.coreBudgetOverride ??
+                deriveBudgetPolicyForSpecimen(specimen).recommendedBudget,
+              report_options: {
+                counts: false,
+                findings: 64,
+                observations: 0,
+                refused_candidate: false,
+                edit_map: false,
+              },
+            },
+          },
+          { ignoreCurrentContext: true },
+        ),
+      );
+      if (disposed || evalSeq !== state.evalSeq) return;
+      const vm = deriveEvaluationViewModel({
+        settled,
+        expectedContext: {
+          specimenId: specimen.id,
+          specimenRevision: specimen.revision,
+          interpretation: specimen.defaultInterpretation,
+          policyDigest: compiled.policy.digest,
+          providerBuild: capabilities.provider.adapter.build_id,
+        },
+        policyIsStale: false,
+        workerEpoch: client.workerEpoch,
+      });
+      if (!vm || vm.status !== "evaluated") {
+        settle();
+        return;
+      }
+
+      const findings = (vm.frame?.metadata?.report?.findings ?? []).filter(
+        (f) => f.attribution?.source && f.matcher,
+      );
+      const refusedBy = {};
+      for (const f of findings) {
+        if (!permitted.has(f.matcher)) continue;
+        const span = f.attribution.source;
+        for (const g of findings) {
+          if (permitted.has(g.matcher)) continue;
+          const other = g.attribution.source;
+          if (other.start >= span.end || span.start >= other.end) continue;
+          const refuser = g.matcher === "repertoire@1" ? "repertoire" : g.matcher;
+          const list = (refusedBy[f.matcher] ??= []);
+          if (!list.includes(refuser)) list.push(refuser);
+        }
+      }
+      settle(refusedBy);
+    } catch {
+      settle();
+    }
+  };
+
   const nextRevision = () => {
     backingRevision += 1;
     return String(backingRevision);
@@ -684,60 +791,12 @@ export function createDebuggerSession(options = {}) {
       for (const row of policyComposer.getRuleRows()) {
         baseRules[row.id] = row.currentAction;
       }
-      const catalogueRules = {};
-      const catalogueRuleOrder = [];
-      for (const rule of capabilities.catalogue.rules) {
-        catalogueRuleOrder.push(rule.id);
-        catalogueRules[rule.id] = {
-          id: rule.id,
-          title: rule.title ?? null,
-          description: rule.description ?? "",
-          docTarget: rule.doc_target ?? null,
-          actionLabels: rule.action_labels ?? null,
-          examples: Array.isArray(rule.examples) ? rule.examples : [],
-          supportsRepair: Boolean(rule.supports_repair),
-          matcherPriority: rule.matcher_priority ?? 0,
-        };
-      }
-      const catalogueFields = {};
-      const catalogueFieldOrder = [];
-      for (const field of capabilities.catalogue.fields) {
-        catalogueFieldOrder.push(field.id);
-        catalogueFields[field.id] = {
-          id: field.id,
-          title: field.title ?? null,
-          summary: field.summary ?? "",
-          description: field.description ?? "",
-          docTarget: field.doc_target ?? null,
-          examples: Array.isArray(field.examples) ? field.examples : [],
-        };
-      }
-      const cataloguePacks = {};
-      const cataloguePackOrder = [];
-      for (const pack of capabilities.catalogue.packs) {
-        cataloguePackOrder.push(pack.id);
-        cataloguePacks[pack.id] = {
-          id: pack.id,
-          title: pack.title ?? null,
-          shortLabel: pack.short_label ?? null,
-          summary: pack.summary ?? "",
-          description: pack.description ?? "",
-          docTarget: pack.doc_target ?? null,
-          examples: Array.isArray(pack.examples) ? pack.examples : [],
-        };
-      }
-
       dispatch({
         type: "BOOTSTRAP_READY",
         editionId: capabilities.provider?.edition?.id ?? null,
         baseFieldId,
         baseRules,
-        catalogueRules,
-        catalogueRuleOrder,
-        catalogueFields,
-        catalogueFieldOrder,
-        cataloguePacks,
-        cataloguePackOrder,
+        ...catalogueStateFromProtocol(capabilities.catalogue),
       });
 
       if (typeof options.initialText === "string") {

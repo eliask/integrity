@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 import {
   buildBeforeSegments,
   presentFieldProfile,
-  presentRule,
 } from "../debugger/present.mjs";
 import { buildSourceMap } from "../debugger/source-map.mjs";
 import {
@@ -273,7 +272,6 @@ test("Increment A state reducer ignores stale evalSeq, toggles selection cleanly
   );
 
   assert.equal(presentFieldProfile("prose@1").name, "Multiline prose");
-  assert.equal(presentRule("paste-debris@1").name, "Hidden paste characters");
 
   let st = createInitialState();
   st = reduce(st, { type: "BOOTSTRAP_READY", editionId: "u18.0.0-e18.0-cldr49-r1" });
@@ -478,8 +476,9 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
       assert.match(snapshot.policyHeadText, /Multiline prose/);
       assert.match(snapshot.policyRulesText, /Hidden paste characters/);
       assert.equal(snapshot.ruleActionVal, "repair");
-      assert.equal(snapshot.ruleActionLabel, "Remove");
-      assert.match(snapshot.policyRulesText, /Applied 1 repair in this text\./);
+      assert.equal(snapshot.ruleActionLabel, "Repair");
+      assert.match(snapshot.policyRulesText, /Repair removes them\./);
+      assert.match(snapshot.policyRulesText, /Repairs this text in 1 place\./);
 
       if (vp.mobile) {
         assert.ok(
