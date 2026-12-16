@@ -32,6 +32,7 @@ BANNED_UI_RE = re.compile(
 RULE_KEYS = {
     "id",
     "title",
+    "content_label",
     "summary",
     "description",
     "repair_effect",
@@ -169,6 +170,29 @@ def check_plain_ui_text(val: str, ctx: str, *, allow_empty: bool = False) -> str
     if m := BANNED_UI_RE.search(val):
         raise ValueError(f"{ctx}: contains disallowed implementation token {m[0]!r}: {val!r}")
     return val
+
+
+# Words readers skim past when they tell two labels apart.
+FILLER_WORDS = {"a", "all", "an", "other", "the"}
+
+
+def reader_key(label: str) -> tuple[str, ...]:
+    """What a reader tells a label apart by: its words, without parentheticals or filler words."""
+    words = re.findall(r"[^\W_]+", re.sub(r"\([^)]*\)", " ", label.lower()))
+    return tuple(word for word in words if word not in FILLER_WORDS)
+
+
+def check_distinct(labels: dict[str, str], ctx: str) -> None:
+    """Labels shown side by side must read differently, not just differ as strings."""
+    seen: dict[tuple[str, ...], str] = {}
+    for item_id, label in labels.items():
+        key = reader_key(label)
+        if key in seen:
+            raise ValueError(
+                f"{ctx}: {seen[key]} {labels[seen[key]]!r} and {item_id} {label!r} read the same; "
+                "make them differ in more than filler words or a parenthetical"
+            )
+        seen[key] = item_id
 
 
 def check_doc_target(target: str, ctx: str, root: Path) -> None:
@@ -508,7 +532,23 @@ def validate_and_render(root: Path = ROOT):
                     f"rules.{rid}.repair_effect must complete \"Repair ...\": "
                     f"start lowercase, no final period (got {effect!r})"
                 )
+        if "content_label" in r:
+            label = check_plain_ui_text(r["content_label"], f"rules.{rid}.content_label")
+            if reader_key(label) == reader_key(r["title"]):
+                raise ValueError(f"rules.{rid}.content_label repeats the title; leave it out")
         validate_examples(r.get("examples"), f"rules.{rid}")
+
+    check_distinct({fid: f["title"] for fid, f in fields_by_id.items()}, "field titles")
+    for key in ("title", "short_label"):
+        check_distinct({pid: p[key] for pid, p in packs_by_id.items()}, f"pack {key}s")
+    check_distinct(
+        {**{rid: r["title"] for rid, r in rules_by_id.items()}, "repertoire@1": repertoire_doc["title"]},
+        "rule titles",
+    )
+    check_distinct(
+        {rid: r.get("content_label", r["title"]) for rid, r in rules_by_id.items()},
+        "rule content labels",
+    )
 
     field_table, fp_table = render_policies_tables(data)
     tables = {"field-rules": field_table, "first-principles-rules": fp_table}

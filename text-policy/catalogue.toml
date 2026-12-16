@@ -6,6 +6,16 @@
 # and the browser extension show it. `description` is the precise definition for
 # the docs and the card's "Examples & docs". `repair_effect`, required exactly
 # when the rule can repair, completes "Repair ..." (for example "removes them").
+# Titles must differ in more than "all", "other" and a parenthetical, which
+# readers skim past.
+#
+# A rule's `content_label` names what its findings contain, for a reader told
+# what they copied rather than which rule to set; the browser extension shows
+# it. A rule has one only where its title names the rule rather than the
+# characters. The extension names a control-character finding by the most
+# permissive control rule it matches, and `cr@1` names line endings, so
+# `controls-except-lf@1` is left with tabs and `controls-except-tab-lf@1` with
+# the other control characters.
 #
 # Regenerate Markdown tables in `text-policy/docs/policies.md` and
 # `integrity-debugger-wasm/src/generated_catalogue.rs` with:
@@ -212,6 +222,7 @@ note = "Excludes U+20BB7 outside the three Han source lists."
 [[rules]]
 id = "tag-payloads@1"
 title = "Tag payload sequences"
+content_label = "Hidden tag text"
 summary = "Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass."
 description = "Runs of Unicode tag scalars (U+E0020..=U+E007E) outside valid RGI flag tag sequences and BCP-47 language tag markers"
 docs_field_action = "Refuses"
@@ -336,7 +347,7 @@ note = "Unjustified U+200B outside SEA word-break context is refused."
 
 [[rules]]
 id = "controls@1"
-title = "All control characters"
+title = "Control characters and line feeds"
 summary = "All control characters, including tab, line feed and carriage return, which terminals and programs can treat as commands."
 description = "All Unicode control scalars (General_Category=Cc), including tab, LF, and CR"
 docs_field_action = ""
@@ -365,7 +376,8 @@ note = "Refuses even LF when strict all-controls rule is selected."
 
 [[rules]]
 id = "controls-except-tab-lf@1"
-title = "Control characters (except tab and LF)"
+title = "Control characters except tabs"
+content_label = "Control characters"
 summary = "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass."
 description = "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF"
 docs_field_action = ""
@@ -395,6 +407,7 @@ note = "Refuses standalone CR unless Windows line-ending normalization is enable
 [[rules]]
 id = "controls-except-lf@1"
 title = "Control characters"
+content_label = "Tabs"
 summary = "Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass."
 description = "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C"
 docs_field_action = "Refuses"
@@ -511,6 +524,7 @@ note = "Refuses noncharacters and unassigned Cn scalars."
 [[rules]]
 id = "non-nfc@1"
 title = "Combining accent normalization"
+content_label = "Letters with separate accents"
 summary = "Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text."
 description = "Text segments that differ from their Unicode Normalization Form C (NFC) spelling"
 repair_effect = "rewrites each in its composed form (NFC)"

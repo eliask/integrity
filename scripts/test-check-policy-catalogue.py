@@ -66,7 +66,26 @@ class PolicyCatalogueTests(unittest.TestCase):
             rejects('repair_effect = "removes them"', 'repair_effect = "Removes them."', "start lowercase")
             rejects('title = "Emoji"\n', 'title = "Emoji"\naction_labels = { off = "Off" }\n', "unknown keys")
 
-            # 3. Disallowed @1 token in UI description rejected
+            # 3. Labels shown side by side must read differently
+            rejects(
+                'title = "Control characters and line feeds"',
+                'title = "All control characters"',
+                "read the same",
+            )
+            rejects(
+                'title = "Greek writing system (limited)"',
+                'title = "Latin writing system (limited)"',
+                "read the same",
+            )
+            rejects('short_label = "Greek (limited)"', 'short_label = "Latin"', "read the same")
+            rejects('content_label = "Tabs"', 'content_label = "Control characters"', "repeats the title")
+            rejects(
+                'content_label = "Hidden tag text"',
+                'content_label = "Control characters"',
+                "rule content labels",
+            )
+
+            # 4. Disallowed @1 token in UI description rejected
             toml_file.write_text(
                 orig_toml.replace(
                     'title = "Hidden paste characters"',

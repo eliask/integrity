@@ -497,7 +497,7 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     },
     RuleDoc {
         id: "controls@1",
-        title: "All control characters",
+        title: "Control characters and line feeds",
         summary: "All control characters, including tab, line feed and carriage return, which terminals and programs can treat as commands.",
         description: "All Unicode control scalars (General_Category=Cc), including tab, LF, and CR",
         doc_target: "text-policy/docs/policies.md#control-characters",
@@ -537,7 +537,7 @@ pub static CATALOGUE_RULE_DOCS: &[RuleDoc] = &[
     },
     RuleDoc {
         id: "controls-except-tab-lf@1",
-        title: "Control characters (except tab and LF)",
+        title: "Control characters except tabs",
         summary: "Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass.",
         description: "Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF",
         doc_target: "text-policy/docs/policies.md#control-characters",
