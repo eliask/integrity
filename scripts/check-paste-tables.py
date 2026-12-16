@@ -473,6 +473,84 @@ def edit_line_tables():
     return tables
 
 
+def zle_noflsh_tables():
+    """Stock zsh 5.9 against zsh 5.9 with NOFLSH in ZLE's settings, one table per experiment,
+    from the per-cell counts that zle-noflsh/trials.py saved in summary.jsonl."""
+    cells, order = {}, defaultdict(list)
+    for row in json_rows(EVIDENCE / "zle-noflsh/summary.jsonl"):
+        key = (row["experiment"], tuple(row["label"]))
+        if row["build"] in cells.setdefault(key, {}):
+            raise ValueError(f"zle-noflsh: duplicate row for {key} {row['build']}")
+        cells[key][row["build"]] = row
+        if key[1] not in order[key[0]]:
+            order[key[0]].append(key[1])
+
+    def builds(experiment):
+        for label in order.pop(experiment):
+            pair = cells.pop((experiment, label))
+            if set(pair) != {"stock", "patched"}:
+                raise ValueError(f"zle-noflsh: {experiment} {label} needs a stock and a patched row")
+            yield list(label), pair["stock"], pair["patched"]
+
+    def rate(row, field):
+        return f"{row['counts'].get(field, 0)}/{row['valid']}"
+
+    def ran(row):
+        cell = rate(row, "ran")
+        if row["counts"].get("tail_ran"):
+            cell += f", without its first letter {rate(row, 'tail_ran')}"
+        return cell + (f" ({row['invalid']} invalid)" if row["invalid"] else "")
+
+    def same(stock, patched, field):
+        a, b = rate(stock, field), rate(patched, field)
+        return a if a == b else f"stock {a}, patched {b}"
+
+    def buffers(row):
+        def shown(buffer):
+            return f"`{buffer.replace('|', chr(92) + 'n')}`" if buffer else "empty"
+        return " · ".join(f"{shown(buffer)} {n}/{row['valid']}"
+                          for buffer, n in sorted(row["buffers"].items(), key=lambda item: -item[1]))
+
+    def stalled(stock, patched):
+        cell = same(stock, patched, "stalled")
+        if "output_after_ctrl_q" in stock["counts"] or "output_after_ctrl_q" in patched["counts"]:
+            cell += f"; output back after `^Q` {same(stock, patched, 'output_after_ctrl_q')}"
+        return cell
+
+    tables = {
+        "zle-prompt": markdown_table(
+            ["Paste", "Stock ran", "Patched ran", "Patched edit buffer afterwards"],
+            [[*label, ran(stock), ran(patched), buffers(patched)]
+             for label, stock, patched in builds("prompt")]),
+        "zle-command": markdown_table(
+            ["Command", "Stock ran", "Patched ran", "NOFLSH during it, stock", "NOFLSH during it, patched",
+             "Suspend character undefined"],
+            [[*label, ran(stock), ran(patched), rate(stock, "busy.noflsh"), rate(patched, "busy.noflsh"),
+              same(stock, patched, "busy.susp_undef")]
+             for label, stock, patched in builds("command")]),
+        "zle-inside": markdown_table(
+            ["ZLE was running", "Stock ran", "Patched ran", "NOFLSH meanwhile, stock",
+             "NOFLSH meanwhile, patched"],
+            [[*label, ran(stock), ran(patched), rate(stock, "busy.noflsh"), rate(patched, "busy.noflsh")]
+             for label, stock, patched in builds("inside-zle")]),
+        "zle-removed": markdown_table(
+            ["Paste", "`FLOW_CONTROL`", "IXON at the prompt", "Stock ran", "Patched ran",
+             "No output for 1.5 s", "Patched edit buffer afterwards"],
+            [[*label, same(stock, patched, "at_prompt.ixon"), ran(stock), ran(patched),
+              stalled(stock, patched), buffers(patched)]
+             for label, stock, patched in builds("removed-bytes")]),
+        "zle-stty": markdown_table(
+            ["Where `stty -a` ran", "`noflsh`, stock", "`noflsh`, patched", "`icanon`", "`ixon`",
+             "Suspend character undefined"],
+            [[*label, rate(stock, "noflsh"), rate(patched, "noflsh"), same(stock, patched, "icanon"),
+              same(stock, patched, "ixon"), same(stock, patched, "susp_undef")]
+             for label, stock, patched in builds("stty")]),
+    }
+    if cells or any(order.values()):
+        raise ValueError(f"zle-noflsh: rows outside the tables: {sorted(cells)}")
+    return tables
+
+
 def tmux_stage_tables():
     """Probe and regress results per tmux build. Probes print PASS, FAIL or INVALID; regress scripts
     exit 0 to pass and 101 to skip."""
@@ -678,6 +756,7 @@ def main():
             "paste/evidence/2026-12-14-conformance.md": conformance_tables(),
             "paste/evidence/2026-12-15-tmux-stages.md": tmux_stage_tables(),
             "paste/evidence/2026-12-15-edit-line.md": edit_line_tables(),
+            "paste/evidence/2026-12-16-zle-noflsh.md": zle_noflsh_tables(),
         }
         updates = {}
         for page, tables in pages.items():
