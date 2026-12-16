@@ -227,6 +227,44 @@ test("a styled letter standing alone in a formula is ordinary typography; beside
   }
 });
 
+test("a non-joiner beside a space or punctuation in Persian text is ordinary typography; in Latin text it warns", () => {
+  const quiet = [
+    ["after a comma", "سلام،\u200C دوست"],
+    ["after tanwin", "معمولاً\u200C خوب"],
+    ["at a word start", "کتاب \u200Cها"],
+    ["at the text start", "\u200Cکتاب"],
+  ];
+  for (const [where, text] of quiet) {
+    const { result, view } = check(text);
+    assert.deepEqual(
+      result.items.map((item) => [item.rule, item.ordinary, item.count]),
+      [["invisibles@1", true, 1]],
+      where,
+    );
+    // Both rules match the non-joiner; after a comma or space detached-marks@1 does too.
+    assert.ok(["invisibles@1", "paste-debris@1"].every((id) => result.items[0].spots[0].rules.includes(id)), where);
+    assert.equal(view.loud, false, where);
+    assert.equal(view.headline, "Arabic text · 1 zero width non-joiner", where);
+    assertVerified(result, text);
+  }
+  const loud = [
+    ["between Latin letters", "pay\u200Cpal"],
+    ["beside a space in Latin text", "pay\u200C pal"],
+    ["after a Latin word, before Persian", "hello\u200C سلام"],
+    ["between Persian and Latin letters", "ب\u200Ca"],
+    ["alone", "\u200C"],
+  ];
+  for (const [where, text] of loud) {
+    const { result, view } = check(text);
+    assert.deepEqual(
+      result.items.map((item) => [item.rule, item.ordinary, item.count]),
+      [["invisibles@1", false, 1]],
+      where,
+    );
+    assert.equal(view.loud, true, where);
+  }
+});
+
 test("text is described by script: Latin and Greek in separate words are quiet", () => {
   const text = "Latin words and ελληνικά words";
   const { result, view } = check(text);

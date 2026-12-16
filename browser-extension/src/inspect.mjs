@@ -37,10 +37,15 @@ export const CONTROLS_LADDER = ["controls@1", "controls-except-lf@1", "controls-
 export const LINE_BREAKS = "line-breaks@1";
 export const MIXED_SCRIPT_WORDS = "mixed-script-words@1";
 export const STYLED = "styled-alphanumerics@1";
+const PASTE_DEBRIS = "paste-debris@1";
 /** Rules that describe line layout rather than content; they yield a spot to any other rule. */
 const LAYOUT_RULES = new Set([...CONTROLS_LADDER, LINE_BREAKS]);
 /** Compatibility styles that ordinary typography uses for digits: m², H₂O. */
 const ORDINARY_STYLES = new Set(["<super>", "<sub>"]);
+/** U+200C ZERO WIDTH NON-JOINER. */
+const NON_JOINER = 0x200c;
+/** Characters looked past on each side of a non-joiner to find the letter beside it. */
+const NON_JOINER_REACH = 4;
 
 const REJECT_STAGES = ["candidate-rejection", "output-rejection"];
 
@@ -76,13 +81,23 @@ function findingSpan(finding) {
 
 const LETTER = /^\p{L}$/u;
 const MARK = /^\p{M}$/u;
+/**
+ * What may lie between a non-joiner and the letter beside it: marks, format characters, spaces
+ * and punctuation.
+ */
+const PASSED = /^[\p{M}\p{Cf}\p{White_Space}\p{P}]$/u;
+
+/** The character that ends at `index`. */
+function charBefore(text, index) {
+  const low = text.charCodeAt(index - 1);
+  const pair = index > 1 && low >= 0xdc00 && low <= 0xdfff && (text.charCodeAt(index - 2) & 0xfc00) === 0xd800;
+  return text.slice(index - (pair ? 2 : 1), index);
+}
 
 /** Whether the nearest character before `start` or from `end`, past combining marks, is a letter. */
 function letterBeside(text, start, end) {
   for (let index = start; index > 0; ) {
-    const low = text.charCodeAt(index - 1);
-    const pair = index > 1 && low >= 0xdc00 && low <= 0xdfff && (text.charCodeAt(index - 2) & 0xfc00) === 0xd800;
-    const char = text.slice(index - (pair ? 2 : 1), index);
+    const char = charBefore(text, index);
     if (!MARK.test(char)) {
       if (LETTER.test(char)) {
         return true;
@@ -118,15 +133,69 @@ function ordinaryTypography(finding, text, span) {
 }
 
 /**
- * Merge findings whose ranges overlap into spots, in text order. Findings without a range form
- * their own spot. A spot is ordinary typography when every styled finding in it is.
+ * The nearest letters before `start` and from `end`, each looked for past at most
+ * NON_JOINER_REACH marks, format characters, spaces and punctuation.
  */
-function mergeIntoSpots(text, findings) {
+function lettersBeside(text, start, end) {
+  const letters = [];
+  for (let index = start, passed = 0; index > 0 && passed <= NON_JOINER_REACH; passed += 1) {
+    const char = charBefore(text, index);
+    if (LETTER.test(char)) {
+      letters.push(char.codePointAt(0));
+      break;
+    }
+    if (!PASSED.test(char)) {
+      break;
+    }
+    index -= char.length;
+  }
+  for (let index = end, passed = 0; index < text.length && passed <= NON_JOINER_REACH; passed += 1) {
+    const char = String.fromCodePoint(text.codePointAt(index));
+    if (LETTER.test(char)) {
+      letters.push(char.codePointAt(0));
+      break;
+    }
+    if (!PASSED.test(char)) {
+      break;
+    }
+    index += char.length;
+  }
+  return letters;
+}
+
+/**
+ * Whether a finding covers just a quiet non-joiner: one that paste-debris@1 found beside a space,
+ * punctuation or a text end, where it joins nothing, with Arabic letters beside it, as Persian
+ * keyboards leave it. Every rule's finding on that character is quiet, such as detached-marks@1
+ * on one after a comma. Beside or between Latin letters it still warns.
+ */
+function quietNonJoiner(text, span, debris, scriptsOf) {
+  if (span === null || span[1] !== span[0] + 1 || !debris.has(span[0])) {
+    return false;
+  }
+  const letters = lettersBeside(text, span[0], span[1]);
+  return letters.length > 0 && letters.every((cp) => scriptsOf(cp).includes("Arabic"));
+}
+
+/**
+ * Merge findings whose ranges overlap into spots, in text order. Findings without a range form
+ * their own spot. A spot is ordinary typography when every finding in it is: a styled character
+ * that ordinaryTypography accepts, or a quiet non-joiner. `scriptsOf` gives a character's scripts.
+ */
+function mergeIntoSpots(text, findings, scriptsOf) {
+  const debris = new Set();
+  for (const finding of findings) {
+    const span = findingSpan(finding);
+    if (finding.matcher === PASTE_DEBRIS && finding.scalar === NON_JOINER && span !== null) {
+      debris.add(span[0]);
+    }
+  }
   const located = [];
   const unlocated = [];
   for (const finding of findings) {
     const span = findingSpan(finding);
-    const ordinary = finding.matcher !== STYLED || ordinaryTypography(finding, text, span);
+    const ordinary =
+      ordinaryTypography(finding, text, span) || quietNonJoiner(text, span, debris, scriptsOf);
     if (span) {
       located.push({ start: span[0], end: span[1], rule: finding.matcher, ordinary });
     } else {
@@ -385,14 +454,15 @@ export function createInspector(tp, catalogue, options = {}) {
   }
 
   /**
-   * One item per rule, in catalogue order. Styled characters that are ordinary typography, such
-   * as the superscript in m² or a lone ℝ, form their own item apart from other styled ones.
+   * One item per rule, in catalogue order. Spots that are ordinary typography, such as the
+   * superscript in m², a lone ℝ or a non-joiner beside a space in Persian text, form their
+   * own item apart from the rest of their rule.
    */
   function buildItems(text, spots) {
     const byKey = new Map();
     for (const spot of spots) {
       const rule = primaryRule(spot.rules);
-      const ordinary = rule === STYLED && spot.ordinary;
+      const ordinary = spot.ordinary;
       const key = ordinary ? `${rule} ordinary` : rule;
       let item = byKey.get(key);
       if (!item) {
@@ -438,7 +508,7 @@ export function createInspector(tp, catalogue, options = {}) {
       const multiline = !run.evaluate(policy([LINE_BREAKS]), text, 0).pass;
       const rules = multiline ? multilineRules : singleLineRules;
       const inspection = run.evaluate(policy(rules), text, findingsCap);
-      const spots = mergeIntoSpots(text, inspection.findings);
+      const spots = mergeIntoSpots(text, inspection.findings, run.scriptsOf);
       items = buildItems(text, spots);
       recordNames(names, inspection.findings);
       requireComplete(inspection);
