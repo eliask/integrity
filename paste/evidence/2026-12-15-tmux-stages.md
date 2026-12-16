@@ -9,10 +9,10 @@ This page measures each property at each build with a small probe of its own. [T
 - **Pre-import**: upstream [`8f014184`](https://github.com/tmux/tmux/commit/8f014184), master before nicm's change.
 - **Import**: [`739921da`](https://github.com/tmux/tmux/commit/739921da), which merged nicm's [`44854257`](https://github.com/tmux/tmux/commit/44854257). Host pastes reach the pane with C0 controls and DEL escaped.
 - **Master**: upstream [`b0b0698d`](https://github.com/tmux/tmux/commit/b0b0698d).
-- **+PR1** [`c95c14c8`](https://github.com/eliask/tmux/commits/paste-pr1-text): bracketed paste is text in key handling. It sits on [`a006d802`](https://github.com/eliask/tmux/commit/a006d802), nicm's regress tests from #6006.
-- **+PR2** [`fbafe16c`](https://github.com/eliask/tmux/commits/paste-pr2-timeout): a paste ends after five seconds without input.
-- **+PR3** [`3b28ca14`](https://github.com/eliask/tmux/commits/paste-pr3-recipients): a paste stays with the panes that received its start.
-- **+PR4** [`ca0b8c90`](https://github.com/eliask/tmux/commits/paste-pr4-signals): a paste is refused when the pane's tty settings could turn it into a signal.
+- **+PR1** [`c95c14c8`](https://github.com/eliask/tmux/commits/c95c14c8df9a8e04b9b739081cf13d79170159e4): bracketed paste is text in key handling. It sits on [`a006d802`](https://github.com/eliask/tmux/commit/a006d802), nicm's regress tests from #6006.
+- **+PR2** [`fbafe16c`](https://github.com/eliask/tmux/commits/fbafe16c461844a37af461b0c414c38f24397a82): a paste ends after five seconds without input.
+- **+PR3** [`3b28ca14`](https://github.com/eliask/tmux/commits/3b28ca14f5a2e955bb7da9eb22d889b74eeef71a): a paste stays with the panes that received its start.
+- **+PR4** [`ca0b8c90`](https://github.com/eliask/tmux/commits/ca0b8c901c7dc7890eabb0bdc7ac088d56ad83dc): a paste is refused when the pane's tty settings could turn it into a signal.
 
 ## Properties
 

@@ -295,7 +295,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 - **Pre-import** is upstream `8f014184`.
 - **Import** is `739921da`, which merged nicm's change 44854257.
 - **Master** is `b0b0698d`.
-- **+PR1 to +PR4** add [the four patches](https://github.com/eliask/tmux/commits/paste-pr4-signals) in order.
+- **+PR1 to +PR4** add [the four patches](https://github.com/eliask/tmux/commits/ca0b8c901c7dc7890eabb0bdc7ac088d56ad83dc) in order.
 
 Master and +PR1 to +PR4 come from one run on December 16, in an Ubuntu 26.04 virtual machine with 4 vCPUs and 8 GB and the suite at that date ([rows and environment](conformance/2026-12-16-tmux-v6/)). The other columns come from the main run. In the routes table, which takes tmux master from the main run, `recipient-sync` failed 1 of 3 attempts; here it passed all 3.
 

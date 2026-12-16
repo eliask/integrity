@@ -50,6 +50,6 @@ Four patches fix these in dependency order. The first is open as [PR #6029][tmux
 [tmux-6006]: https://github.com/tmux/tmux/pull/6006
 [stages]: ../evidence/2026-12-15-tmux-stages.md
 [tmux-table]: ../evidence/2026-12-14-conformance.md#tmux-stage-by-stage
-[series]: https://github.com/eliask/tmux/commits/paste-pr4-signals
+[series]: https://github.com/eliask/tmux/commits/ca0b8c901c7dc7890eabb0bdc7ac088d56ad83dc
 [limits]: ../evidence/2026-12-14-conformance.md#limits-no-route-can-pass
 [split]: ../evidence/2026-12-14-conformance.md#tmux-stage-by-stage
