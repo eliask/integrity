@@ -1169,6 +1169,7 @@ fn verify_inspect_input_case(vobj: &text_policy::JcsObject, id: &str) -> Result<
     let obs_state_obj = jcs_obj(jcs_field(expected, "observations_state", id)?, id)?;
     let exp_obs_state = match jcs_str(obs_state_obj, "state", id)? {
         "complete" => SectionState::Complete,
+        "truncated" => SectionState::Truncated,
         "omitted" => SectionState::Omitted,
         "incomplete" => SectionState::Incomplete(parse_exhaustion(
             jcs_str(obs_state_obj, "exhaustion", id)?,

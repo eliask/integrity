@@ -101,6 +101,12 @@ try {
 
 Serve the repository root locally (for example, `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html` to try the offline browser demo against the compiled WASM module. [JS/WASM binding](bindings/js/text-policy.mjs) · [JS/WASM tests](bindings/js/test.mjs) · [Offline browser demo](bindings/js/demo.html)
 
+## Read findings and scripts
+
+A report's `findings_state` and `observations_state` say whether each list is `complete`, `truncated` at the report options' cap (with `omitted_findings` or `omitted_observations` counting the rest), `incomplete` because a budget ran out, or `omitted` because it was not requested. Treat anything but `complete` as a partial list. Each finding and observation with a single character gives its Unicode `name`, such as `NO-BREAK SPACE` or `RIGHT-TO-LEFT OVERRIDE`.
+
+`tp_scripts_utf16` and `tp_scripts_bytes` (`tp.scripts` in Python and JavaScript) count the scripts a text uses, from the edition's `Script_Extensions` data and within a budget. Each scalar counts once, under its whole value: the Arabic comma counts under the seven scripts that share it, never under each. Common, Inherited and Unknown scalars, such as ASCII digits and spaces, are not counted. [C11 header](include/text_policy.h) · [`scripts_present` in scripts.rs](../text-policy/src/scripts.rs)
+
 ## ABI invariants
 
 - **Zero-enum fail-closed design:** All status, outcome, encoding, exhaustion, refusal, and projection discriminants are fixed-width `uint32_t` constants. Zero-initialized structs fail closed (`TP_OUTCOME_INVALID = 0`, `TP_PROJECTION_INVALID = 0`, and a zeroed `tp_budget_t` returns `TP_OUTCOME_INCOMPLETE` with `TP_EXHAUSTION_INPUT_BYTES` for any non-empty input, matching Rust's `Budget::zero()`, while `""` requires zero input bytes and zero work).

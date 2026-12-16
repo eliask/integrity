@@ -12,7 +12,7 @@ use super::render::{
     Decision, DetailWork, Output, ReasonFmt, comma, human_attribution, human_counts_body,
     human_kind_detail, human_limit, impact_id, json_attribution, json_counts,
     json_deciding_refusal, json_escaped, json_finding, json_limit, json_policy, json_section_state,
-    json_source, json_sources, json_string, plural,
+    json_source, json_sources, json_string, plural, section_short,
 };
 use super::{Args, ByteSpan, InputEncoding, Profile, Status, remaining_detail_budget};
 
@@ -381,10 +381,8 @@ fn render_explain(
     let report = eval.report();
     let policy = eval.policy();
     let usage = report.usage();
-    let findings_incomplete = matches!(
-        report.findings_state(),
-        text_policy::SectionState::Incomplete(_)
-    ) || report.omitted_findings() > 0;
+    let findings_incomplete =
+        section_short(report.findings_state()) || section_short(report.observations_state());
 
     let decision = match eval.outcome() {
         Outcome::Refuse(refused) => Some(Decision::Core {

@@ -624,12 +624,16 @@ impl DetailWork {
     }
 }
 
+/// Whether a report section lists less than everything it found: truncated at its cap, or cut
+/// short by a budget. Unknown states count as short so they never read as complete.
+pub(super) fn section_short(state: SectionState) -> bool {
+    !matches!(state, SectionState::Complete | SectionState::Omitted)
+}
+
 pub(super) fn json_section_state(out: &mut impl Write, state: SectionState) -> io::Result<()> {
     match state {
-        SectionState::Complete => write!(out, "\"complete\""),
-        SectionState::Omitted => write!(out, "\"omitted\""),
         SectionState::Incomplete(ex) => write!(out, "{{\"incomplete\":\"{}\"}}", exhaustion_id(ex)),
-        _ => write!(out, "\"unknown\""),
+        other => write!(out, "\"{}\"", other.id()),
     }
 }
 
@@ -1122,8 +1126,8 @@ pub(super) fn evaluation(
 ) -> Result<(), (u8, String)> {
     let report = eval.report();
     let policy = eval.policy();
-    let findings_incomplete = matches!(report.findings_state(), SectionState::Incomplete(_))
-        || report.omitted_findings() > 0;
+    let findings_incomplete =
+        section_short(report.findings_state()) || section_short(report.observations_state());
 
     let decision = match eval.outcome() {
         Outcome::Refuse(refused) => Some(Decision::Core {
@@ -1378,9 +1382,8 @@ pub(super) fn measure_report(
     status: Status,
     detail_allowance: usize,
 ) -> Result<(), (u8, String)> {
-    let observations_incomplete = report
-        .is_some_and(|r| matches!(r.observations_state(), SectionState::Incomplete(_)))
-        || raw.is_some_and(|r| matches!(r.observations_state, SectionState::Incomplete(_)));
+    let observations_incomplete = report.is_some_and(|r| section_short(r.observations_state()))
+        || raw.is_some_and(|r| section_short(r.observations_state));
 
     let decision = encoding_failure.map(|failure| Decision::Encoding { failure });
 

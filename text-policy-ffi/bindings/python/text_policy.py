@@ -418,6 +418,27 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     ]
     cdll.tp_evaluate_utf16.restype = ctypes.c_uint32
 
+    cdll.tp_scripts_bytes.argtypes = [
+        ctypes.c_uint32,
+        u8_ptr,
+        ctypes.c_size_t,
+        budget_ptr,
+        u8_ptr,
+        ctypes.c_size_t,
+        size_ptr,
+    ]
+    cdll.tp_scripts_bytes.restype = ctypes.c_uint32
+
+    cdll.tp_scripts_utf16.argtypes = [
+        u16_ptr,
+        ctypes.c_size_t,
+        budget_ptr,
+        u8_ptr,
+        ctypes.c_size_t,
+        size_ptr,
+    ]
+    cdll.tp_scripts_utf16.restype = ctypes.c_uint32
+
     cdll.tp_evaluation_free.argtypes = [_TpEvaluationPtr]
     cdll.tp_evaluation_free.restype = None
 
@@ -797,77 +818,102 @@ class Policy:
     ) -> Evaluation:
         """Evaluate text (`str` via native UTF-16 code units) or encoded bytes under this policy."""
         ptr = self._require_ptr()
-        if not isinstance(budget, tp_budget_t):
-            raise TypeError(f"budget must be tp_budget_t, got {type(budget).__name__}")
+        _check_budget(budget)
         if options is not None and not isinstance(options, tp_report_options_t):
             raise TypeError(f"options must be tp_report_options_t or None, got {type(options).__name__}")
         opts_ref = ctypes.byref(options) if options is not None else None
         out_eval = _TpEvaluationPtr()
 
-        if isinstance(input_data, str):
-            if encoding is not None and _normalize_encoding(encoding) != Encoding.UTF16_NATIVE:
-                raise TextPolicyError(
-                    STATUS_INVALID_ARGUMENT,
-                    "str inputs use native UTF-16 code units; encode to bytes for explicit byte encodings",
-                )
-            codec = "utf-16-le" if sys.byteorder == "little" else "utf-16-be"
-            raw_u16 = input_data.encode(codec, "surrogatepass")
-            units_len = len(raw_u16) // 2
-            units_buf = (
-                (ctypes.c_uint16 * units_len).from_buffer_copy(raw_u16) if units_len > 0 else None
-            )
+        units, enc, buf, length = _input_buffer(input_data, encoding)
+        if units:
             status = self._lib.tp_evaluate_utf16(
-                ptr,
-                units_buf,
-                units_len,
-                ctypes.byref(budget),
-                opts_ref,
-                ctypes.byref(out_eval),
+                ptr, buf, length, ctypes.byref(budget), opts_ref, ctypes.byref(out_eval)
             )
             _check_status(status, "tp_evaluate_utf16")
-        elif isinstance(input_data, (bytes, bytearray, memoryview)):
-            enc = _normalize_encoding(encoding)
-            mv = memoryview(input_data).cast("B")
-            if enc == Encoding.UTF16_NATIVE:
-                if len(mv) % 2 != 0:
-                    raise TextPolicyError(
-                        STATUS_INVALID_ARGUMENT,
-                        "utf-16-native byte input must have an even byte length",
-                    )
-                units_len = len(mv) // 2
-                units_buf = (
-                    (ctypes.c_uint16 * units_len).from_buffer_copy(mv) if units_len > 0 else None
-                )
-                status = self._lib.tp_evaluate_utf16(
-                    ptr,
-                    units_buf,
-                    units_len,
-                    ctypes.byref(budget),
-                    opts_ref,
-                    ctypes.byref(out_eval),
-                )
-                _check_status(status, "tp_evaluate_utf16")
-            else:
-                byte_len = len(mv)
-                byte_buf = (ctypes.c_uint8 * byte_len).from_buffer_copy(mv) if byte_len > 0 else None
-                status = self._lib.tp_evaluate_bytes(
-                    ptr,
-                    int(enc),
-                    byte_buf,
-                    byte_len,
-                    ctypes.byref(budget),
-                    opts_ref,
-                    ctypes.byref(out_eval),
-                )
-                _check_status(status, "tp_evaluate_bytes")
         else:
-            raise TypeError(
-                f"input_data must be str, bytes, bytearray, or memoryview, got {type(input_data).__name__}"
+            status = self._lib.tp_evaluate_bytes(
+                ptr, int(enc), buf, length, ctypes.byref(budget), opts_ref, ctypes.byref(out_eval)
             )
+            _check_status(status, "tp_evaluate_bytes")
 
         if not out_eval:
             raise TextPolicyError(STATUS_INTERNAL_ERROR, "evaluation handle was NULL")
         return Evaluation(self._lib, out_eval)
+
+
+def _check_budget(budget: Any) -> None:
+    if not isinstance(budget, tp_budget_t):
+        raise TypeError(f"budget must be tp_budget_t, got {type(budget).__name__}")
+
+
+def _input_buffer(
+    input_data: str | bytes | bytearray | memoryview, encoding: str | int | None
+) -> tuple[bool, Encoding, Any, int]:
+    """`(units, encoding, buffer, length)`: native UTF-16 code units when `units`, else encoded bytes.
+
+    A `str` passes as native UTF-16 code units (`surrogatepass`), so lone surrogates reach the engine.
+    """
+    if isinstance(input_data, str):
+        if encoding is not None and _normalize_encoding(encoding) != Encoding.UTF16_NATIVE:
+            raise TextPolicyError(
+                STATUS_INVALID_ARGUMENT,
+                "str inputs use native UTF-16 code units; encode to bytes for explicit byte encodings",
+            )
+        codec = "utf-16-le" if sys.byteorder == "little" else "utf-16-be"
+        raw: Any = input_data.encode(codec, "surrogatepass")
+        enc = Encoding.UTF16_NATIVE
+    elif isinstance(input_data, (bytes, bytearray, memoryview)):
+        enc = _normalize_encoding(encoding)
+        raw = memoryview(input_data).cast("B")
+    else:
+        raise TypeError(
+            f"input_data must be str, bytes, bytearray, or memoryview, got {type(input_data).__name__}"
+        )
+    if enc == Encoding.UTF16_NATIVE:
+        if len(raw) % 2 != 0:
+            raise TextPolicyError(
+                STATUS_INVALID_ARGUMENT,
+                "utf-16-native byte input must have an even byte length",
+            )
+        units_len = len(raw) // 2
+        units_buf = (ctypes.c_uint16 * units_len).from_buffer_copy(raw) if units_len > 0 else None
+        return True, enc, units_buf, units_len
+    byte_len = len(raw)
+    byte_buf = (ctypes.c_uint8 * byte_len).from_buffer_copy(raw) if byte_len > 0 else None
+    return False, enc, byte_buf, byte_len
+
+
+def scripts(
+    input_data: str | bytes | bytearray | memoryview,
+    budget: tp_budget_t,
+    *,
+    encoding: str | int | None = None,
+    lib_path: str | os.PathLike[str] | None = None,
+) -> dict[str, Any]:
+    """Count the scripts a text uses, from the edition's Script_Extensions data.
+
+    Returns the `tp_scripts_*` JSON as a dict: `outcome`, `counts` (most scalars first, each with
+    `scalars` and the `scripts` of one Script_Extensions value), `edition`, `encoding`,
+    `exhaustion` and `usage`. A character several scripts share counts once, under all of them.
+    """
+    lib = _get_library(lib_path)
+    _check_budget(budget)
+    units, enc, buf, length = _input_buffer(input_data, encoding)
+    if units:
+        raw = _read_sized_bytes(
+            lambda out, cap, out_l: lib.tp_scripts_utf16(buf, length, ctypes.byref(budget), out, cap, out_l),
+            "tp_scripts_utf16",
+            1024,
+        )
+    else:
+        raw = _read_sized_bytes(
+            lambda out, cap, out_l: lib.tp_scripts_bytes(
+                int(enc), buf, length, ctypes.byref(budget), out, cap, out_l
+            ),
+            "tp_scripts_bytes",
+            1024,
+        )
+    return json.loads(raw.decode("utf-8"))
 
 
 def iter_u16_units(units: list[int] | tuple[int, ...]) -> bytes:
@@ -931,6 +977,7 @@ __all__ = [
     "Status",
     "TextPolicyError",
     "editions",
+    "scripts",
     "tp_budget_t",
     "tp_projected_span_t",
     "tp_report_options_t",

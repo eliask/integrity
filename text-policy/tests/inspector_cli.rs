@@ -828,6 +828,33 @@ fn refusal_text_reports_that_remaining_findings_are_unavailable() {
 }
 
 #[test]
+fn a_capped_list_reads_truncated_never_complete() {
+    let capped = pipe(
+        &["--reject", "controls@1", "--findings", "1", "--json"],
+        b"\x01\x02",
+    );
+    let report = Json::parse(&capped.stdout);
+    let sections = report.field("sections");
+    assert_eq!(sections.field("findings").text(), "truncated");
+    assert_eq!(sections.field("observations").text(), "truncated");
+    assert_eq!(report.field("findings_complete"), &Json::Bool(false));
+
+    let inspected = Json::parse(&pipe(&["--findings", "1", "--json"], b"\x01\x02").stdout);
+    assert_eq!(
+        inspected.field("sections").field("observations").text(),
+        "truncated"
+    );
+    assert_eq!(inspected.field("omitted_observations").num(), 1);
+    assert_eq!(inspected.field("findings_complete"), &Json::Bool(false));
+
+    let whole = Json::parse(&pipe(&["--findings", "2", "--json"], b"\x01\x02").stdout);
+    assert_eq!(
+        whole.field("sections").field("observations").text(),
+        "complete"
+    );
+}
+
+#[test]
 fn compact_reports_keep_incomplete_findings_at_each_fitting_size() {
     let full = pipe(
         &["--reject", "controls@1", "--findings", "1", "--json"],

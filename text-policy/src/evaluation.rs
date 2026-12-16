@@ -495,12 +495,52 @@ impl PolicyIdentity {
 }
 
 /// Completeness status of an optional report section.
+///
+/// Only [`SectionState::Complete`] means the section lists everything it found. A section that
+/// found more entries than [`ReportOptions`] lets it keep is [`SectionState::Truncated`], and its
+/// report counts the rest (for example [`Report::omitted_findings`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SectionState {
+    /// The section finished and lists every entry it found.
     Complete,
+    /// The section finished but kept only the entries the report options allow; the report
+    /// counts the entries it left out.
+    Truncated,
+    /// A budget ran out before the section finished, so further entries may exist uncounted.
     Incomplete(Exhaustion),
+    /// The section was not requested.
     Omitted,
+}
+
+impl SectionState {
+    /// The state of a section that finished after leaving out `omitted` entries at its cap:
+    /// complete only when it left none out.
+    pub const fn finished(omitted: usize) -> Self {
+        if omitted == 0 {
+            Self::Complete
+        } else {
+            Self::Truncated
+        }
+    }
+
+    /// Lowercase identifier for reports: `complete`, `truncated`, `incomplete` or `omitted`.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Truncated => "truncated",
+            Self::Incomplete(_) => "incomplete",
+            Self::Omitted => "omitted",
+        }
+    }
+
+    /// The state of a section that stopped in `state` after leaving out `omitted` entries.
+    const fn after_cap(state: Self, omitted: usize) -> Self {
+        match state {
+            Self::Complete => Self::finished(omitted),
+            other => other,
+        }
+    }
 }
 
 /// Per-unit configured limit bounds, measured output length, and fitting boundary.
@@ -5313,7 +5353,7 @@ fn collect_policy_findings(
         }
     }
 
-    (findings, state, omitted)
+    (findings, SectionState::after_cap(state, omitted), omitted)
 }
 
 fn collect_observations(
@@ -5375,7 +5415,7 @@ fn collect_observations(
         }
     }
 
-    (observations, SectionState::Complete, omitted)
+    (observations, SectionState::finished(omitted), omitted)
 }
 
 #[allow(clippy::indexing_slicing)] // Unit selects fixed 4-element array slots.

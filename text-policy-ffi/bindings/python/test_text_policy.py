@@ -120,6 +120,66 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(opts.findings, 64)
         self.assertEqual(opts.observations, 0)
 
+    def test_capped_findings_read_truncated_and_name_their_characters(self) -> None:
+        reject = ["candidate-rejection", "output-rejection"]
+        doc = dict(
+            EMPTY_UNRESTRICTED,
+            rules=[
+                {"id": "bidi-controls@1", "action": "reject", "stages": reject},
+                {"id": "space-variants@1", "action": "reject", "stages": reject},
+            ],
+        )
+        budget = tp.Budget.for_max_input(1024)
+        text = "a\u00a0b\u00a0c\u202ed"
+        with tp.Policy.compile(doc) as policy:
+            reports = {}
+            for cap in (0, 1, 8):
+                opts = tp.ReportOptions.default()
+                opts.findings = cap
+                with policy.evaluate(text, budget, opts) as ev:
+                    reports[cap] = ev.report
+                    if cap == 8:
+                        refusal = ev.refusal
+        self.assertEqual(reports[8]["findings_state"], {"kind": "complete"})
+        self.assertEqual(reports[8]["omitted_findings"], 0)
+        self.assertEqual(
+            [(f["name"], f["scalar"]) for f in reports[8]["findings"]],
+            [("RIGHT-TO-LEFT OVERRIDE", 0x202E), ("NO-BREAK SPACE", 0xA0), ("NO-BREAK SPACE", 0xA0)],
+        )
+        self.assertEqual((refusal["name"], refusal["scalar"]), ("RIGHT-TO-LEFT OVERRIDE", 0x202E))
+        self.assertEqual(reports[1]["findings_state"], {"kind": "truncated"})
+        self.assertEqual((len(reports[1]["findings"]), reports[1]["omitted_findings"]), (1, 2))
+        self.assertEqual(reports[0]["findings_state"], {"kind": "omitted"})
+
+    def test_scripts_counts_each_script_extensions_value_within_the_budget(self) -> None:
+        budget = tp.Budget.for_max_input(4096)
+        # "ภาษาไทย" (Thai) beside an Arabic word with a comma.
+        text = "\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22 \u0645\u0631\u062d\u0628\u0627\u060c"
+        result = tp.scripts(text, budget)
+        self.assertEqual(result["outcome"], "complete")
+        self.assertEqual(result["edition"], EDITION_ID)
+        self.assertEqual(
+            [([s["code"] for s in c["scripts"]], c["scalars"]) for c in result["counts"]],
+            [
+                (["Thai"], 7),
+                (["Arab"], 5),
+                (["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"], 1),
+            ],
+        )
+        self.assertEqual(result["counts"][0]["scripts"], [{"code": "Thai", "name": "Thai"}])
+        from_bytes = tp.scripts(text.encode("utf-8"), budget)
+        self.assertEqual(from_bytes["counts"], result["counts"])
+
+        short = tp.Budget.for_max_input(4096)
+        short.work = 3
+        cut = tp.scripts(text, short)
+        self.assertEqual((cut["outcome"], cut["exhaustion"], cut["counts"]), ("incomplete", "work", []))
+        invalid = tp.scripts("a\udc00", budget)
+        self.assertEqual(invalid["outcome"], "invalid-encoding")
+        self.assertEqual(invalid["encoding"]["kind"], "unpaired_low_surrogate")
+        with self.assertRaises(TypeError):
+            tp.scripts(text, None)  # type: ignore[arg-type]
+
     def test_invalid_policy_diagnostic_and_canonical_digest(self) -> None:
         with self.assertRaises(tp.TextPolicyError) as ctx:
             tp.Policy.compile('{"schema": 99}')

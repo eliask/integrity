@@ -1003,7 +1003,7 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
     );
     match with_opt_pool {
         MeasureOutcome::Complete(report) => {
-            assert_eq!(report.observations_state(), SectionState::Complete);
+            assert_eq!(report.observations_state(), SectionState::Truncated);
             assert_eq!(report.observations().len(), 1);
             assert_eq!(report.observations()[0].scalar(), Some(' '));
             assert_eq!(report.omitted_observations(), 65_535);
@@ -1112,10 +1112,12 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
         &obs_only,
     );
     assert!(matches!(ev_more_work.outcome(), Outcome::Pass(_)));
+    // The scan finishes; one space is kept and the rest are counted.
     assert_eq!(
         ev_more_work.report().observations_state(),
-        SectionState::Complete
+        SectionState::Truncated
     );
+    assert_eq!(ev_more_work.report().omitted_observations(), 65_535);
 
     // Or keeping tight mandatory work and adding explicit optional_work succeeds cleanly.
     let ev_opt = profile.evaluate_with_options(
@@ -1128,7 +1130,10 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
         &obs_only,
     );
     assert!(matches!(ev_opt.outcome(), Outcome::Pass(_)));
-    assert_eq!(ev_opt.report().observations_state(), SectionState::Complete);
+    assert_eq!(
+        ev_opt.report().observations_state(),
+        SectionState::Truncated
+    );
 }
 
 #[test]

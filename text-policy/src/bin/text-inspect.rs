@@ -847,7 +847,7 @@ fn raw_diagnostics(
     }
     let observations_state = match incomplete {
         Some(ex) => SectionState::Incomplete(ex),
-        None => SectionState::Complete,
+        None => SectionState::finished(omitted),
     };
 
     RawDiagnostics {

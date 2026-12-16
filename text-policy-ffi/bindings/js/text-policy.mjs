@@ -425,6 +425,65 @@ class WasmRuntime {
     });
   }
 
+  /**
+   * Count the scripts `input` uses, from the edition's Script_Extensions data, within `budget`.
+   * A JS string passes as UTF-16 code units; a Uint8Array needs `encoding`.
+   */
+  scripts(input, budget, encoding) {
+    if (!(budget instanceof Budget)) {
+      throw new TextPolicyError(
+        STATUS_INVALID_ARGUMENT,
+        "scripts requires an explicit Budget (never size budget from an untrusted input)",
+      );
+    }
+    let budgetPtr = 0;
+    let inPtr = 0;
+    let inAllocSize = 0;
+    try {
+      budgetPtr = this.writeBudgetToWasm(budget);
+      let call;
+      let context;
+      if (typeof input === "string") {
+        if (encoding !== undefined && normalizeEncoding(encoding) !== ENCODING_UTF16_NATIVE) {
+          throw new TextPolicyError(
+            STATUS_INVALID_ARGUMENT,
+            "JS string inputs use native UTF-16 code units; pass Uint8Array for byte encodings",
+          );
+        }
+        const copied = this.copyUtf16StringToWasm(input);
+        inPtr = copied.ptr;
+        inAllocSize = copied.byteLen;
+        call = (buf, cap, outLen) =>
+          this.exports.tp_scripts_utf16(inPtr, copied.unitsLen, budgetPtr, buf, cap, outLen);
+        context = "tp_scripts_utf16";
+      } else if (input instanceof Uint8Array) {
+        const enc = normalizeEncoding(encoding);
+        if (enc === ENCODING_UTF16_NATIVE && input.byteLength % 2 !== 0) {
+          throw new TextPolicyError(
+            STATUS_INVALID_ARGUMENT,
+            "utf-16-native Uint8Array input must have an even byte length",
+          );
+        }
+        const copied = this.copyBytesToWasm(input);
+        inPtr = copied.ptr;
+        inAllocSize = copied.len;
+        call =
+          enc === ENCODING_UTF16_NATIVE
+            ? (buf, cap, outLen) =>
+                this.exports.tp_scripts_utf16(inPtr, copied.len / 2, budgetPtr, buf, cap, outLen)
+            : (buf, cap, outLen) =>
+                this.exports.tp_scripts_bytes(enc, inPtr, copied.len, budgetPtr, buf, cap, outLen);
+        context = enc === ENCODING_UTF16_NATIVE ? "tp_scripts_utf16" : "tp_scripts_bytes";
+      } else {
+        throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "input must be a JS string or Uint8Array");
+      }
+      return JSON.parse(utf8Decoder.decode(this.readSizedBytes(call, context, 1024)));
+    } finally {
+      this.dealloc(inPtr, inAllocSize);
+      this.dealloc(budgetPtr, BUDGET_STRUCT_SIZE);
+    }
+  }
+
   editions() {
     const bytes = this.readSizedBytes(
       (bufPtr, cap, outLenPtr) => this.exports.tp_editions_json(bufPtr, cap, outLenPtr),
@@ -943,6 +1002,14 @@ export async function loadTextPolicy(wasmSource) {
     },
     editions() {
       return rt.editions();
+    },
+    /**
+     * Count the scripts a text uses: `{outcome, counts, edition, encoding, exhaustion, usage}`.
+     * Each entry of `counts` has `scalars` and the `scripts` ({code, name}) of one
+     * Script_Extensions value; a character several scripts share counts once, under all of them.
+     */
+    scripts(input, budget, encoding) {
+      return rt.scripts(input, budget, encoding);
     },
     wasm: {
       memory: rt.memory,

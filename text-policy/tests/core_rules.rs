@@ -2610,7 +2610,7 @@ fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
     assert_eq!(ev_capped.report().omitted_findings(), 998);
     assert_eq!(
         ev_capped.report().findings_state(),
-        text_policy::SectionState::Complete
+        text_policy::SectionState::Truncated
     );
 }
 

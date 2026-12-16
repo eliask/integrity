@@ -992,3 +992,219 @@ fn policy_strings_compile_format_and_refuse_like_the_vectors() {
         assert_eq!(out_len, 0);
     }
 }
+
+const SPACES_AND_DIRECTION_JSON: &[u8] = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"bidi-controls@1","action":"reject","stages":["candidate-rejection","output-rejection"]},{"id":"space-variants@1","action":"reject","stages":["candidate-rejection","output-rejection"]}]}"#;
+
+fn report_with_findings_cap(text: &str, findings: u32) -> (String, String) {
+    let compiled = compile_policy(SPACES_AND_DIRECTION_JSON);
+    assert!(compiled.is_ok(), "{compiled:?}");
+    let policy = compiled.unwrap_or(ptr::null_mut());
+    let mut budget = tp_budget_t::default();
+    let mut opts = tp_report_options_t::default();
+    // SAFETY: Stack pointers valid.
+    unsafe {
+        assert_eq!(tp_budget_for_max_input(1024, &raw mut budget), TP_STATUS_OK);
+        assert_eq!(tp_report_options_default(&raw mut opts), TP_STATUS_OK);
+    }
+    opts.findings = findings;
+    let mut eval: *mut TpEvaluation = ptr::null_mut();
+    // SAFETY: All pointers valid for the call.
+    let status = unsafe {
+        tp_evaluate_bytes(
+            policy,
+            TP_ENCODING_UTF8,
+            text.as_ptr(),
+            text.len(),
+            &raw const budget,
+            &raw const opts,
+            &raw mut eval,
+        )
+    };
+    assert_eq!(status, TP_STATUS_OK);
+    // SAFETY: `eval` is live until freed below.
+    let report = read_sized_json(|b, c, l| unsafe { tp_evaluation_report_json(eval, b, c, l) });
+    // SAFETY: `eval` is live until freed below.
+    let refusal = read_sized_json(|b, c, l| unsafe { tp_evaluation_refusal_json(eval, b, c, l) });
+    // SAFETY: Both handles came from this test and are freed once.
+    unsafe {
+        tp_evaluation_free(eval);
+        tp_policy_free(policy);
+    }
+    (report.unwrap_or_default(), refusal.unwrap_or_default())
+}
+
+#[test]
+fn a_capped_findings_list_reads_truncated_and_findings_name_their_characters() {
+    let text = "a\u{00A0}b\u{00A0}c\u{202E}d";
+    let (whole, refusal) = report_with_findings_cap(text, 8);
+    assert!(JcsValue::parse_str(&whole).is_ok(), "{whole}");
+    assert!(
+        whole.contains("\"findings_state\":{\"kind\":\"complete\"}"),
+        "{whole}"
+    );
+    assert!(whole.contains("\"omitted_findings\":0"), "{whole}");
+    assert!(
+        whole.contains("\"name\":\"RIGHT-TO-LEFT OVERRIDE\",\"scalar\":8238"),
+        "{whole}"
+    );
+    assert_eq!(
+        whole
+            .matches("\"name\":\"NO-BREAK SPACE\",\"scalar\":160")
+            .count(),
+        2,
+        "{whole}"
+    );
+    assert!(
+        refusal.contains("\"name\":\"RIGHT-TO-LEFT OVERRIDE\",\"scalar\":8238"),
+        "{refusal}"
+    );
+
+    let (capped, _) = report_with_findings_cap(text, 1);
+    assert!(
+        capped.contains("\"findings_state\":{\"kind\":\"truncated\"}"),
+        "{capped}"
+    );
+    assert!(capped.contains("\"omitted_findings\":2"), "{capped}");
+
+    let (omitted, _) = report_with_findings_cap(text, 0);
+    assert!(
+        omitted.contains("\"findings_state\":{\"kind\":\"omitted\"}"),
+        "{omitted}"
+    );
+}
+
+fn scripts_utf16(text: &str, budget: &tp_budget_t) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    read_sized_json(|b, c, l| {
+        // SAFETY: `units` and `budget` outlive the call; `b`, `c` and `l` follow the probe protocol.
+        unsafe { tp_scripts_utf16(units.as_ptr(), units.len(), budget, b, c, l) }
+    })
+    .unwrap_or_default()
+}
+
+#[test]
+fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
+    let mut budget = tp_budget_t::default();
+    // SAFETY: Stack pointer valid.
+    unsafe {
+        assert_eq!(tp_budget_for_max_input(4096, &raw mut budget), TP_STATUS_OK);
+    }
+
+    // "ภาษาไทย" and an Arabic word with a comma.
+    let thai = scripts_utf16(
+        "\u{0E20}\u{0E32}\u{0E29}\u{0E32}\u{0E44}\u{0E17}\u{0E22}",
+        &budget,
+    );
+    assert!(JcsValue::parse_str(&thai).is_ok(), "{thai}");
+    assert!(
+        thai.starts_with(
+            "{\"counts\":[{\"scalars\":7,\"scripts\":[{\"code\":\"Thai\",\"name\":\"Thai\"}]}],\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"encoding\":null,\"exhaustion\":null,\"outcome\":\"complete\",\"usage\":{"
+        ),
+        "{thai}"
+    );
+    let arabic = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}\u{060C} ok";
+    let from_bytes = read_sized_json(|b, c, l| {
+        // SAFETY: `arabic` and `budget` outlive the call.
+        unsafe {
+            tp_scripts_bytes(
+                TP_ENCODING_UTF8,
+                arabic.as_ptr(),
+                arabic.len(),
+                &raw const budget,
+                b,
+                c,
+                l,
+            )
+        }
+    })
+    .unwrap_or_default();
+    assert!(
+        from_bytes.starts_with(
+            "{\"counts\":[{\"scalars\":5,\"scripts\":[{\"code\":\"Arab\",\"name\":\"Arabic\"}]},{\"scalars\":2,\"scripts\":[{\"code\":\"Latn\",\"name\":\"Latin\"}]},{\"scalars\":1,\"scripts\":[{\"code\":\"Arab\",\"name\":\"Arabic\"},{\"code\":\"Gara\",\"name\":\"Garay\"},"
+        ),
+        "{from_bytes}"
+    );
+    // The same counts from UTF-16; only the decoding usage differs.
+    let counts = |json: &str| {
+        json.split(",\"usage\"")
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(counts(&scripts_utf16(arabic, &budget)), counts(&from_bytes));
+
+    // A budget that runs out reports where, with no counts.
+    let mut short = budget;
+    short.work = 3;
+    let cut = scripts_utf16(arabic, &short);
+    assert!(
+        cut.starts_with("{\"counts\":[],\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"encoding\":null,\"exhaustion\":\"work\",\"outcome\":\"incomplete\",\"usage\":null}"),
+        "{cut}"
+    );
+    let invalid = read_sized_json(|b, c, l| {
+        // SAFETY: The literal and `budget` outlive the call.
+        unsafe {
+            tp_scripts_bytes(
+                TP_ENCODING_UTF8,
+                b"a\xFF".as_ptr(),
+                2,
+                &raw const budget,
+                b,
+                c,
+                l,
+            )
+        }
+    })
+    .unwrap_or_default();
+    assert!(
+        invalid.contains("\"outcome\":\"invalid-encoding\""),
+        "{invalid}"
+    );
+    assert!(
+        invalid.contains("\"encoding\":{\"kind\":\"invalid_utf8\",\"source\":1,\"span\":[1,2]}"),
+        "{invalid}"
+    );
+
+    // Arguments fail closed.
+    let mut needed = 0usize;
+    let mut small = [0u8; 8];
+    // SAFETY: Null and short arguments are rejected before any read or write through them.
+    unsafe {
+        assert_eq!(
+            tp_scripts_utf16(
+                ptr::null(),
+                0,
+                ptr::null(),
+                small.as_mut_ptr(),
+                8,
+                &raw mut needed
+            ),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            tp_scripts_bytes(
+                TP_ENCODING_UTF16_NATIVE,
+                ptr::null(),
+                0,
+                &raw const budget,
+                small.as_mut_ptr(),
+                8,
+                &raw mut needed
+            ),
+            TP_STATUS_UNSUPPORTED
+        );
+        assert_eq!(
+            tp_scripts_bytes(
+                TP_ENCODING_UTF8,
+                ptr::null(),
+                0,
+                &raw const budget,
+                small.as_mut_ptr(),
+                8,
+                &raw mut needed
+            ),
+            TP_STATUS_BUFFER_TOO_SMALL
+        );
+    }
+    assert!(needed > 8);
+}

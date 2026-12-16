@@ -255,6 +255,45 @@ tp_status_t tp_evaluate_utf16(
     TpEvaluation **out_eval
 );
 
+/*
+ * Count the scripts that `input` uses, from the Script_Extensions data of the
+ * newest edition in this build, and write canonical JSON into `out_buf`:
+ * `counts` (`[{"scalars":N,"scripts":[{"code":"Thai","name":"Thai"}]}]`, most
+ * scalars first), `edition`, `encoding`, `exhaustion`, `outcome`
+ * (`complete`, `incomplete` or `invalid-encoding`) and `usage`.
+ *
+ * Each scalar counts once, under its whole Script_Extensions value: a character
+ * several scripts share, such as the Arabic comma, counts under the set of
+ * them, never under each. Common, Inherited and Unknown scalars (digits,
+ * spaces, most punctuation and accents, unassigned code points) are not
+ * counted. `budget` bounds decoding, one unit of work per scalar and the
+ * storage for the counts, like an evaluation.
+ *
+ * Encodings and `input_ptr` follow `tp_evaluate_bytes()`. Returns
+ * `TP_STATUS_BUFFER_TOO_SMALL` with the required length in `*out_len` if
+ * `out_cap < *out_len`; a second call with a larger buffer recounts and writes
+ * the same JSON.
+ */
+tp_status_t tp_scripts_bytes(
+    tp_encoding_t encoding,
+    const uint8_t *input_ptr,
+    size_t input_len,
+    const tp_budget_t *budget,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
+/* `tp_scripts_bytes()` for native-endian UTF-16 code units, as in `tp_evaluate_utf16()`. */
+tp_status_t tp_scripts_utf16(
+    const uint16_t *units_ptr,
+    size_t units_len,
+    const tp_budget_t *budget,
+    uint8_t *out_buf,
+    size_t out_cap,
+    size_t *out_len
+);
+
 /* Free an evaluation handle (`NULL` is a safe no-op). */
 void tp_evaluation_free(TpEvaluation *eval);
 
@@ -287,7 +326,8 @@ tp_refusal_class_t tp_evaluation_refusal_class(const TpEvaluation *eval);
 /*
  * Write canonical JSON describing the deciding refusal (`TP_OUTCOME_REFUSE`
  * only) into `out_buf`. Includes `class`, `source`, `attribution`, `spans`,
- * and refusal-specific `matcher`/`conflict`/`limit`/`encoding` details.
+ * and refusal-specific `matcher`/`conflict`/`limit`/`encoding` details; a rule
+ * refusal at one character adds its `scalar` and Unicode `name`.
  * Returns `TP_STATUS_UNSUPPORTED` if the outcome is not `TP_OUTCOME_REFUSE`.
  * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with required length in `*out_len`) if
  * `out_cap < *out_len`, without mutating the evaluation.
@@ -314,8 +354,15 @@ tp_status_t tp_evaluation_ledger_json(
 /*
  * Write canonical JSON report into `out_buf`, including `sources`,
  * `consumed_signature`, `usage`, `counts_state`/`counts`,
- * `findings_state`/`findings`, `observations_state`/`observations`,
+ * `findings_state`/`findings`/`omitted_findings`,
+ * `observations_state`/`observations`/`omitted_observations`,
  * `edit_map_state`, `limits`, `outcome`, `policy`, and `diagnostic_candidate`.
+ * Each `*_state` has `kind`: `complete` (lists everything found), `truncated`
+ * (kept up to the report options' cap; `omitted_*` counts the rest),
+ * `incomplete` (a budget ran out, named by `exhaustion`) or `omitted` (not
+ * requested). Each finding and observation has `name`, the Unicode name of its
+ * `scalar` (a control's Unicode 1.0 name, or a label such as `PRIVATE USE`),
+ * or `null` when it has no single scalar.
  * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with required length in `*out_len`) if
  * `out_cap < *out_len`, without mutating the evaluation.
  */

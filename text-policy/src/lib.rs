@@ -19,6 +19,8 @@ mod policy;
 mod policy_string;
 mod profile;
 mod scan;
+#[cfg(feature = "anatomy")]
+mod scripts;
 pub mod trace;
 
 pub use canonical::{
@@ -46,6 +48,11 @@ pub use policy::{
 };
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
 pub use profile::{BuildError, PackId, PackSet, Profile, RepairConflictCause, Repertoire, Unit};
+#[cfg(feature = "anatomy")]
+pub use scripts::{ScriptCount, ScriptsOutcome, ScriptsReport, scripts_present};
+
+#[cfg(feature = "anatomy")]
+pub use bounded_unicode::RawScript;
 
 use bounded_unicode::ScalarClasses;
 #[cfg(feature = "scalar-names")]

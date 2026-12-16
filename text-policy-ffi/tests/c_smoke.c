@@ -216,7 +216,34 @@ int main(void) {
     check(err_len > 0 && err_len <= sizeof(err_buf), "checksum diagnostic");
     check(memcmp(err_buf, "checksum", 8) == 0, "diagnostic names the checksum");
 
-    /* 8. WASM allocator sanity check. */
+    /* 8. Scripts in UTF-8 text: "Caf\u00e9 \u0430" has four Latin scalars and one Cyrillic. */
+    const char *mixed = "Caf\xc3\xa9 \xd0\xb0";
+    size_t scripts_len = 0;
+    check(
+        tp_scripts_bytes(TP_ENCODING_UTF8, (const uint8_t *)mixed, strlen(mixed), &budget, NULL, 0, &scripts_len)
+            == TP_STATUS_BUFFER_TOO_SMALL,
+        "scripts probe"
+    );
+    char *scripts = malloc(scripts_len + 1);
+    check(scripts != NULL, "scripts malloc");
+    size_t scripts_written = 0;
+    check(
+        tp_scripts_bytes(
+            TP_ENCODING_UTF8, (const uint8_t *)mixed, strlen(mixed), &budget,
+            (uint8_t *)scripts, scripts_len, &scripts_written
+        ) == TP_STATUS_OK && scripts_written == scripts_len,
+        "scripts json"
+    );
+    scripts[scripts_written] = '\0';
+    check(
+        strstr(scripts, "{\"counts\":[{\"scalars\":4,\"scripts\":[{\"code\":\"Latn\",\"name\":\"Latin\"}]},"
+                        "{\"scalars\":1,\"scripts\":[{\"code\":\"Cyrl\",\"name\":\"Cyrillic\"}]}]") == scripts,
+        "scripts counts"
+    );
+    check(strstr(scripts, "\"outcome\":\"complete\"") != NULL, "scripts complete");
+    free(scripts);
+
+    /* 9. WASM allocator sanity check. */
     uint8_t *z = tp_wasm_alloc(0);
     check(z != NULL && (((uintptr_t)z) % 8u) == 0u, "wasm alloc(0) aligned non-null");
     tp_wasm_dealloc(z, 0);

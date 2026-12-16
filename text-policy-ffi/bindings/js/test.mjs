@@ -113,6 +113,77 @@ test("ABI metadata, editions, budgets, report options, and wasm alloc(0)", async
   tp.wasm.dealloc(zeroPtr, 0);
 });
 
+test("a capped findings list reads truncated and findings name their characters", () => {
+  const stages = ["candidate-rejection", "output-rejection"];
+  const policy = tp.Policy.compile({
+    ...EMPTY_UNRESTRICTED,
+    rules: [
+      { id: "bidi-controls@1", action: "reject", stages },
+      { id: "space-variants@1", action: "reject", stages },
+    ],
+  });
+  const budget = tp.Budget.forMaxInput(1024);
+  const text = "a\u00A0b\u00A0c\u202Ed";
+  const reports = {};
+  let refusal = null;
+  try {
+    for (const findings of [0, 1, 8]) {
+      const ev = policy.evaluate(text, budget, new ReportOptions({ findings }));
+      try {
+        reports[findings] = ev.report;
+        if (findings === 8) {
+          refusal = ev.refusal;
+        }
+      } finally {
+        ev.dispose();
+      }
+    }
+  } finally {
+    policy.dispose();
+  }
+  assert.deepEqual(reports[8].findings_state, { kind: "complete" });
+  assert.deepEqual(
+    reports[8].findings.map((f) => [f.name, f.scalar]),
+    [
+      ["RIGHT-TO-LEFT OVERRIDE", 0x202e],
+      ["NO-BREAK SPACE", 0xa0],
+      ["NO-BREAK SPACE", 0xa0],
+    ],
+  );
+  assert.deepEqual([refusal.name, refusal.scalar], ["RIGHT-TO-LEFT OVERRIDE", 0x202e]);
+  assert.deepEqual(reports[1].findings_state, { kind: "truncated" });
+  assert.deepEqual([reports[1].findings.length, reports[1].omitted_findings], [1, 2]);
+  assert.deepEqual(reports[0].findings_state, { kind: "omitted" });
+});
+
+test("scripts counts each Script_Extensions value within the budget", () => {
+  const budget = tp.Budget.forMaxInput(4096);
+  // "ภาษาไทย" (Thai) beside an Arabic word with a comma.
+  const text = "\u0E20\u0E32\u0E29\u0E32\u0E44\u0E17\u0E22 \u0645\u0631\u062D\u0628\u0627\u060C";
+  const result = tp.scripts(text, budget);
+  assert.equal(result.outcome, "complete");
+  assert.equal(result.edition, EDITION_ID);
+  assert.deepEqual(
+    result.counts.map((c) => [c.scripts.map((s) => s.code), c.scalars]),
+    [
+      [["Thai"], 7],
+      [["Arab"], 5],
+      [["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"], 1],
+    ],
+  );
+  assert.deepEqual(result.counts[1].scripts, [{ code: "Arab", name: "Arabic" }]);
+  assert.ok(result.usage.work >= 15);
+  assert.deepEqual(tp.scripts(new TextEncoder().encode(text), budget).counts, result.counts);
+
+  const short = new tp.Budget({ ...budget, work: 3 });
+  const cut = tp.scripts(text, short);
+  assert.deepEqual([cut.outcome, cut.exhaustion, cut.counts, cut.usage], ["incomplete", "work", [], null]);
+  const invalid = tp.scripts("a\uDC00", budget);
+  assert.equal(invalid.outcome, "invalid-encoding");
+  assert.equal(invalid.encoding.kind, "unpaired_low_surrogate");
+  assert.throws(() => tp.scripts(text, {}), TextPolicyError);
+});
+
 test("policy compile errors, canonicalJson, digestHex, and dispose lifecycle", () => {
   assert.throws(
     () => tp.Policy.compile('{"schema":99}'),

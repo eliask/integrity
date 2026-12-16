@@ -1,10 +1,11 @@
 use std::fmt::{self, Write as _};
 
 use text_policy::{
-    Affinity, Anchor, Attribution, Counts, Edition, EncodingErrorKind, Evaluation, Exhaustion,
-    FindingKind, FitBoundary, LimitReport, Outcome, PolicyMatcher, RefusalClass, RefusalReason,
-    RepairConflictCause, RepairImpact, RepairLedger, RepairRecord, SectionState, SourceEncoding,
-    SourceInfo, SourceStage, Span, Unit, write_jcs_string,
+    Affinity, Anchor, Attribution, Counts, Edition, EncodingErrorKind, EncodingFailure, Evaluation,
+    ExecutionUsage, Exhaustion, FindingKind, FitBoundary, LimitReport, Outcome, PolicyMatcher,
+    RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger, RepairRecord,
+    ScriptsOutcome, SectionState, SourceEncoding, SourceInfo, SourceStage, Span, Unit,
+    write_jcs_string,
 };
 
 pub(crate) struct FallibleString {
@@ -83,6 +84,17 @@ fn write_opt_str_val(out: &mut FallibleString, s: Option<&str>) -> fmt::Result {
         Some(v) => write_str_val(out, v),
         None => out.write_str("null"),
     }
+}
+
+/// The Unicode name of `scalar` under `edition`: its formal name, a control's Unicode 1.0 name,
+/// or a category label such as `PRIVATE USE`. `null` without a scalar or name tables.
+fn write_scalar_name(
+    out: &mut FallibleString,
+    edition: Edition,
+    scalar: Option<char>,
+) -> fmt::Result {
+    let name = scalar.and_then(|scalar| edition.scalar_display_name(scalar));
+    write_opt_str_val(out, name.as_deref())
 }
 
 fn write_opt_u64(out: &mut FallibleString, val: Option<u64>) -> fmt::Result {
@@ -323,16 +335,15 @@ fn write_fit_boundary(out: &mut FallibleString, fb: FitBoundary) -> fmt::Result 
 }
 
 fn write_section_state(out: &mut FallibleString, state: SectionState) -> fmt::Result {
-    match state {
-        SectionState::Complete => out.write_str("{\"kind\":\"complete\"}"),
-        SectionState::Omitted => out.write_str("{\"kind\":\"omitted\"}"),
-        SectionState::Incomplete(ex) => {
-            out.write_str("{\"exhaustion\":")?;
-            write_str_val(out, exhaustion_str(ex))?;
-            out.write_str(",\"kind\":\"incomplete\"}")
-        }
-        _ => out.write_str("{\"kind\":\"omitted\"}"),
+    out.write_char('{')?;
+    if let SectionState::Incomplete(ex) = state {
+        out.write_str("\"exhaustion\":")?;
+        write_str_val(out, exhaustion_str(ex))?;
+        out.write_char(',')?;
     }
+    out.write_str("\"kind\":")?;
+    write_str_val(out, state.id())?;
+    out.write_char('}')
 }
 
 fn write_counts(out: &mut FallibleString, counts: Option<&Counts>) -> fmt::Result {
@@ -421,15 +432,8 @@ pub(crate) fn serialize_refusal_json(eval: &Evaluation<'static>) -> Result<Falli
         write_opt_str_val(&mut out, refused.diagnostic_candidate())?;
 
         if let RefusalReason::InvalidEncoding(failure) = refused.reason() {
-            out.write_str(",\"encoding\":{\"kind\":")?;
-            write_str_val(&mut out, encoding_error_kind_str(failure.kind()))?;
-            write!(
-                out,
-                ",\"source\":{},\"span\":",
-                failure.span().source().raw()
-            )?;
-            write_span_pair(&mut out, failure.span().start(), failure.span().end())?;
-            out.write_char('}')?;
+            out.write_str(",\"encoding\":")?;
+            write_encoding_failure(&mut out, failure)?;
         }
 
         match refused.reason() {
@@ -466,6 +470,8 @@ pub(crate) fn serialize_refusal_json(eval: &Evaluation<'static>) -> Result<Falli
         if let RefusalReason::Rule { kind, .. } = refused.reason()
             && let Some(ch) = kind.scalar()
         {
+            out.write_str(",\"name\":")?;
+            write_scalar_name(&mut out, eval.policy().edition(), Some(ch))?;
             write!(out, ",\"scalar\":{}", u32::from(ch))?;
         }
 
@@ -570,6 +576,8 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
             write_str_val(&mut out, finding_kind_str(f.kind()))?;
             out.write_str(",\"matcher\":")?;
             write_str_val(&mut out, matcher_str(f.matcher()))?;
+            out.write_str(",\"name\":")?;
+            write_scalar_name(&mut out, policy.edition(), f.kind().scalar())?;
             out.write_str(",\"scalar\":")?;
             write_opt_u64(&mut out, f.kind().scalar().map(|c| u64::from(u32::from(c))))?;
             out.write_char('}')?;
@@ -604,6 +612,8 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
             }
             out.write_str("],\"kind\":")?;
             write_str_val(&mut out, finding_kind_str(obs.kind()))?;
+            out.write_str(",\"name\":")?;
+            write_scalar_name(&mut out, policy.edition(), obs.scalar())?;
             out.write_str(",\"scalar\":")?;
             write_opt_u64(&mut out, obs.scalar().map(|c| u64::from(u32::from(c))))?;
             out.write_char('}')?;
@@ -640,19 +650,93 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
         }
         out.write_char(']')?;
 
-        let u = report.usage();
-        write!(
-            out,
-            ",\"usage\":{{\"input_bytes\":{},\"live_optional_storage_bytes\":{},\"live_working_storage_bytes\":{},\"optional_work\":{},\"output_bytes\":{},\"peak_optional_storage_bytes\":{},\"peak_working_storage_bytes\":{},\"work\":{}}}}}",
-            u.input_bytes(),
-            u.live_optional_storage_bytes(),
-            u.live_working_storage_bytes(),
-            u.optional_work(),
-            u.output_bytes(),
-            u.peak_optional_storage_bytes(),
-            u.peak_working_storage_bytes(),
-            u.work()
-        )
+        out.write_str(",\"usage\":")?;
+        write_usage(&mut out, report.usage())?;
+        out.write_char('}')
+    })();
+    res.map(|()| out).map_err(|_| ())
+}
+
+fn write_usage(out: &mut FallibleString, u: ExecutionUsage) -> fmt::Result {
+    write!(
+        out,
+        "{{\"input_bytes\":{},\"live_optional_storage_bytes\":{},\"live_working_storage_bytes\":{},\"optional_work\":{},\"output_bytes\":{},\"peak_optional_storage_bytes\":{},\"peak_working_storage_bytes\":{},\"work\":{}}}",
+        u.input_bytes(),
+        u.live_optional_storage_bytes(),
+        u.live_working_storage_bytes(),
+        u.optional_work(),
+        u.output_bytes(),
+        u.peak_optional_storage_bytes(),
+        u.peak_working_storage_bytes(),
+        u.work()
+    )
+}
+
+fn write_encoding_failure(out: &mut FallibleString, failure: &EncodingFailure) -> fmt::Result {
+    out.write_str("{\"kind\":")?;
+    write_str_val(out, encoding_error_kind_str(failure.kind()))?;
+    write!(
+        out,
+        ",\"source\":{},\"span\":",
+        failure.span().source().raw()
+    )?;
+    write_span_pair(out, failure.span().start(), failure.span().end())?;
+    out.write_char('}')
+}
+
+/// `{"counts":[{"scalars":N,"scripts":[{"code":"Thai","name":"Thai"}]}],"edition":...,
+/// "encoding":null,"exhaustion":null,"outcome":"complete","usage":{...}}`. A refused or cut-off
+/// call has no counts and no usage, with `encoding` or `exhaustion` saying why.
+pub(crate) fn serialize_scripts_json(outcome: &ScriptsOutcome) -> Result<FallibleString, ()> {
+    let mut out = FallibleString::new();
+    let res = (|| -> fmt::Result {
+        out.write_str("{\"counts\":[")?;
+        if let ScriptsOutcome::Complete(report) = outcome {
+            for (idx, count) in report.counts().iter().enumerate() {
+                if idx > 0 {
+                    out.write_char(',')?;
+                }
+                write!(out, "{{\"scalars\":{},\"scripts\":[", count.scalars())?;
+                for (s_idx, script) in count.scripts().iter().enumerate() {
+                    if s_idx > 0 {
+                        out.write_char(',')?;
+                    }
+                    out.write_str("{\"code\":")?;
+                    write_str_val(&mut out, script.code())?;
+                    out.write_str(",\"name\":")?;
+                    write_str_val(&mut out, script.name())?;
+                    out.write_char('}')?;
+                }
+                out.write_str("]}")?;
+            }
+        }
+        out.write_str("],\"edition\":")?;
+        write_opt_str_val(&mut out, Edition::latest().map(|edition| edition.id()))?;
+        out.write_str(",\"encoding\":")?;
+        match outcome {
+            ScriptsOutcome::InvalidEncoding(failure) => write_encoding_failure(&mut out, failure)?,
+            _ => out.write_str("null")?,
+        }
+        out.write_str(",\"exhaustion\":")?;
+        match outcome {
+            ScriptsOutcome::Incomplete(ex) => write_str_val(&mut out, exhaustion_str(*ex))?,
+            _ => out.write_str("null")?,
+        }
+        out.write_str(",\"outcome\":")?;
+        write_str_val(
+            &mut out,
+            match outcome {
+                ScriptsOutcome::Complete(_) => "complete",
+                ScriptsOutcome::InvalidEncoding(_) => "invalid-encoding",
+                ScriptsOutcome::Incomplete(_) => "incomplete",
+            },
+        )?;
+        out.write_str(",\"usage\":")?;
+        match outcome {
+            ScriptsOutcome::Complete(report) => write_usage(&mut out, report.usage())?,
+            _ => out.write_str("null")?,
+        }
+        out.write_char('}')
     })();
     res.map(|()| out).map_err(|_| ())
 }

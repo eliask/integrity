@@ -252,13 +252,15 @@ fn evaluate_decision(
     let opts = ReportOptions::new().findings(findings);
     let ev = profile.evaluate_with_options(input, BUDGET, &opts);
     if findings > 0 {
+        // A findings list is complete exactly when nothing was left out at the cap.
+        let state = ev.report().findings_state();
+        let omitted = ev.report().omitted_findings();
         assert!(
             matches!(
-                ev.report().findings_state(),
-                SectionState::Complete | SectionState::Omitted
+                (state, omitted),
+                (SectionState::Complete, 0) | (SectionState::Truncated, 1..)
             ),
-            "{profile:?} on {input:?} findings_state={:?}",
-            ev.report().findings_state()
+            "{profile:?} on {input:?} findings_state={state:?} omitted_findings={omitted}"
         );
     }
     match ev.outcome() {

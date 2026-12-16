@@ -1037,6 +1037,8 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
         capped.report().omitted_findings(),
         observed.report().findings().len() - 1
     );
+    assert_eq!(observed.report().findings_state(), SectionState::Complete);
+    assert_eq!(capped.report().findings_state(), SectionState::Truncated);
     assert_eq!(omitted.report().findings_state(), SectionState::Omitted);
     assert!(omitted.report().findings().is_empty());
 

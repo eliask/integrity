@@ -311,7 +311,7 @@
       "expected": {
         "outcome": "complete",
         "observations_state": {
-          "state": "complete"
+          "state": "truncated"
         },
         "retained_observations": 1,
         "omitted_observations": 65535,

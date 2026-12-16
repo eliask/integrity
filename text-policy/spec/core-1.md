@@ -29,7 +29,7 @@ The tuple is `(refusal class, matcher or limit, source)`. The source is the iden
 | `MaxLimitExceeded` or `MinLimitNotMet` | The unit and configured bound. The class identifies the direction. |
 | `InvalidEncoding` | Absent. The source carries its encoding and offset unit. |
 
-Match kind and position, offending scalar or malformed bytes, exact or approximate source ranges, counts, overage, fitting boundary, additional findings, and diagnostic candidates are evidence. The first chosen match supplies evidence for the tuple. A budget increase may refine that evidence. It must preserve every proven verdict and tuple and every proven passing output. Exhaustion before a mandatory result is established yields `Incomplete`. Failing to complete the mandatory ledger for a would-be pass also yields `Incomplete`. The findings cap applies to optional findings.
+Match kind and position, offending scalar or malformed bytes, exact or approximate source ranges, counts, overage, fitting boundary, additional findings, and diagnostic candidates are evidence. The first chosen match supplies evidence for the tuple. A budget increase may refine that evidence. It must preserve every proven verdict and tuple and every proven passing output. Exhaustion before a mandatory result is established yields `Incomplete`. Failing to complete the mandatory ledger for a would-be pass also yields `Incomplete`. The findings cap applies to optional findings. A report section that finds more entries than its cap keeps the first ones, counts the rest and is `Truncated`; only a section that lists everything it found is `Complete`.
 
 ### Matcher order
 

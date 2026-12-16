@@ -25,7 +25,7 @@ use text_policy::{
 
 use json::{
     FallibleString, encode_hex_digest, serialize_editions_json, serialize_ledger_json,
-    serialize_refusal_json, serialize_report_json,
+    serialize_refusal_json, serialize_report_json, serialize_scripts_json,
 };
 
 pub const TP_ABI_VERSION: u32 = 1;
@@ -819,6 +819,101 @@ pub unsafe extern "C" fn tp_evaluate_utf16(
             }
             Err(status) => status,
         }
+    })
+}
+
+fn write_scripts(
+    input: Input<'_>,
+    budget: &tp_budget_t,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    let outcome = text_policy::scripts_present(input, budget_from_ffi(budget));
+    let Ok(json) = serialize_scripts_json(&outcome) else {
+        return TP_STATUS_ALLOCATION_FAILED;
+    };
+    // SAFETY: The caller validated `out_buf`/`out_len` and guarantees their validity.
+    unsafe { write_out_bytes(json.as_bytes(), out_buf, out_cap, out_len) }
+}
+
+/// Write canonical JSON counting the scripts that encoded `input` uses, within `budget`.
+///
+/// # Safety
+/// - `budget` must be non-null and valid for reads.
+/// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
+/// - `out_len` must be non-null and writable.
+/// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_scripts_bytes(
+    encoding: TpEncoding,
+    input_ptr: *const u8,
+    input_len: usize,
+    budget: *const tp_budget_t,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        if budget.is_null() {
+            return TP_STATUS_INVALID_ARGUMENT;
+        }
+        if let Err(status) = validate_out_buf(out_buf, out_cap, out_len) {
+            return status;
+        }
+        // SAFETY: Caller guarantees `input_ptr` is valid for `input_len` bytes when `input_len > 0`.
+        let Some(bytes) = (unsafe { slice_from_raw_bytes(input_ptr, input_len) }) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        let input = match encoding {
+            TP_ENCODING_UTF8 => Input::Utf8Bytes(bytes),
+            TP_ENCODING_UTF16_LE => Input::Utf16LeBytes(bytes),
+            TP_ENCODING_UTF16_BE => Input::Utf16BeBytes(bytes),
+            TP_ENCODING_UTF16_NATIVE => return TP_STATUS_UNSUPPORTED,
+            _ => return TP_STATUS_INVALID_ARGUMENT,
+        };
+        // SAFETY: `budget` is non-null and valid for reads for this call.
+        let budget_ref = unsafe { &*budget };
+        write_scripts(input, budget_ref, out_buf, out_cap, out_len)
+    })
+}
+
+/// Write canonical JSON counting the scripts that native-endian UTF-16 `units` use, within `budget`.
+///
+/// # Safety
+/// - `budget` must be non-null and valid for reads.
+/// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
+/// - `out_len` must be non-null and writable.
+/// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_scripts_utf16(
+    units_ptr: *const u16,
+    units_len: usize,
+    budget: *const tp_budget_t,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        if budget.is_null() {
+            return TP_STATUS_INVALID_ARGUMENT;
+        }
+        if let Err(status) = validate_out_buf(out_buf, out_cap, out_len) {
+            return status;
+        }
+        // SAFETY: Caller guarantees `units_ptr` is aligned and valid for `units_len` units when `units_len > 0`.
+        let Some(units) = (unsafe { slice_from_raw_u16(units_ptr, units_len) }) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        // SAFETY: `budget` is non-null and valid for reads for this call.
+        let budget_ref = unsafe { &*budget };
+        write_scripts(
+            Input::Utf16Units(units),
+            budget_ref,
+            out_buf,
+            out_cap,
+            out_len,
+        )
     })
 }
 
