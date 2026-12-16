@@ -57,7 +57,7 @@ Optional reporting limits are configured separately via `ReportOptions::new()`, 
 
 ### Linear ledger growth vs. coalescing
 
-Adjacent edits in the same repair pass coalesce into a single `RepairRecord`, whereas non-adjacent edits retain one record per edit. Even when coalesced (`"\r"` repeated 10,000 times yields 1 ledger record instead of 10,000), `core@1` structural validation and the correspondence `EditMap` still record each elementary edit prior to coalescing. On pathological repair-dense inputs (one CR repair every 1–2 bytes), working storage grows linearly at roughly `171` bytes per input byte for coalesced `"\r"` runs (`1,705,120` bytes peak at 10,000 CRs) and `191`–`233` bytes per input byte for alternating `"a\r"` pairs (`381,928` bytes peak at 1,000 pairs; `4,661,608` bytes peak at 10,000 pairs), exceeding `Budget::for_max_input`'s `64 * max + 65_536` heuristic once inputs reach ~1,000 dense repairs. Callers can rely on `Budget::for_max_input` to fail closed with `Incomplete(WorkingStorage)` on pathological repair storms, or explicitly raise `.with_working_storage_bytes(...)` if dense multi-thousand-repair payloads must pass.
+Adjacent edits in the same repair pass coalesce into a single `RepairRecord`, whereas non-adjacent edits retain one record per edit. Even when coalesced (`"\r"` repeated 10,000 times yields 1 ledger record instead of 10,000), `core@1` structural validation and the correspondence `EditMap` still record each elementary edit prior to coalescing. On pathological repair-dense inputs (one CR repair every 1–2 bytes), working storage grows linearly at roughly `76` bytes per input byte for coalesced `"\r"` runs (`763,536` bytes peak at 10,000 CRs) and `73`–`74` bytes per input byte for alternating `"a\r"` pairs (`146,592` bytes peak at 1,000 pairs; `1,473,312` bytes peak at 10,000 pairs), exceeding `Budget::for_max_input`'s `64 * max + 65_536` heuristic once inputs reach several thousand dense repairs. Callers can rely on `Budget::for_max_input` to fail closed with `Incomplete(WorkingStorage)` on pathological repair storms, or explicitly raise `.with_working_storage_bytes(...)` if dense multi-thousand-repair payloads must pass.
 
 ### Observed `--release` measurements
 
@@ -65,12 +65,12 @@ Measured via `CARGO_HOME="$PWD/target/gate/cargo" cargo run -p text-policy --loc
 
 | Scenario | Input bytes | Outcome | `RepairLedger::len()` | `work` | `optional_work` | Live / peak working storage (bytes) | Retained `Workspace` (bytes) | Live / peak optional storage (bytes) | `for_max_input(len)` headroom (`work` / `working_storage`) |
 | --- | ---: | --- | ---: | ---: | ---: | --- | ---: | --- | --- |
-| 1. Clean ASCII prose (`prose@1` + `latin@1`) | 34 | `Pass` | 0 | 886 | 34 | 296 / 360 | 64 | 0 / 0 | `+73,354` / `+67,352` |
-| 2. Multilingual NFD + CJK (`prose@1` + `MULTILINGUAL_LIMITED`) | 58 | `Pass` | 2 | 1,485 | 218 | 648 / 1,864 | 128 | 0 / 122 | `+78,899` / `+67,384` |
-| 3a. Non-adjacent `"a\r"` x 100 | 200 | `Pass` | 100 | 5,703 | 400 | 6,920 / 42,280 | 256 | 0 / 0 | `+111,033` / `+36,056` |
-| 3b. Non-adjacent `"a\r"` x 1,000 | 2,000 | `Pass` | 1,000 | 57,003 | 4,000 | 64,520 / 381,928 | 2,048 | 0 / 0 | `+520,533` / `-188,392` (raised cap) |
-| 3c. Non-adjacent `"a\r"` x 10,000 | 20,000 | `Pass` | 10,000 | 570,003 | 40,000 | 640,520 / 4,661,608 | 32,768 | 0 / 0 | `+4,615,533` / `-3,316,072` (raised cap) |
-| 3d. Coalesced `"\r"` x 10,000 | 10,000 | `Pass` | 1 | 300,004 | 20,000 | 640,520 / 1,705,120 | 16,384 | 0 / 0 | `+2,325,532` / `-999,584` (raised cap) |
-| 4. Combining-mark DoS (`"a"` + U+0301 x 4,096, `work=256`) | 8,193 | `Incomplete(Work)` | n/a | 256 | 0 | 160 / 160 | 0 | 0 / 0 | `work=256` cap / `+851,872` (`for_max_input(12_289)`) |
-| 5. UTF-16LE BOM + NFC + mandatory `EditMap` | 18 | `Pass` (`Exact([3..8))`) | 1 | 339 | 15 | 744 / 2,168 | 64 | 0 / 0 | `+69,805` / `+64,520` |
-| 6. Two-field composite `Execution` + `Workspace` reuse | 51 | `Pass + Pass` | 5 (`3 + 2`) | 1,392 | 119 | 1,280 / 2,432 | 128 (`ws_after_1=128`) | 0 / 77 | `+77,200` / `+66,368` |
+| 1. Clean ASCII prose (`prose@1` + `latin@1`) | 34 | `Pass` | 0 | 70 | 34 | 296 / 360 | 64 | 0 / 0 | `+74,170` / `+67,352` |
+| 2. Multilingual NFD + CJK (`prose@1` + `MULTILINGUAL_LIMITED`) | 58 | `Pass` | 2 | 1,430 | 218 | 648 / 1,090 | 128 | 0 / 122 | `+78,954` / `+68,158` |
+| 3a. Non-adjacent `"a\r"` x 100 | 200 | `Pass` | 100 | 5,504 | 400 | 6,920 / 15,200 | 256 | 0 / 0 | `+111,232` / `+63,136` |
+| 3b. Non-adjacent `"a\r"` x 1,000 | 2,000 | `Pass` | 1,000 | 53,261 | 4,000 | 64,520 / 146,592 | 2,048 | 0 / 0 | `+524,275` / `+46,944` (raised cap) |
+| 3c. Non-adjacent `"a\r"` x 10,000 | 20,000 | `Pass` | 10,000 | 530,261 | 40,000 | 640,520 / 1,473,312 | 32,768 | 0 / 0 | `+4,655,275` / `-127,776` (raised cap) |
+| 3d. Coalesced `"\r"` x 10,000 | 10,000 | `Pass` | 1 | 280,005 | 20,000 | 727,048 / 763,536 | 16,384 | 0 / 0 | `+2,345,531` / `-58,000` (raised cap) |
+| 4. Combining-mark DoS (`"a"` + U+0301 x 4,096, `work=256`) | 8,193 | `Incomplete(Work)` | n/a | 3 | 0 | 160 / 160 | 0 | 0 / 0 | `work=256` cap / `+851,872` (`for_max_input(12_289)`) |
+| 5. UTF-16LE BOM + NFC + mandatory `EditMap` | 18 | `Pass` (`Exact([3..8))`) | 1 | 205 | 15 | 744 / 1,432 | 64 | 0 / 0 | `+69,939` / `+65,256` |
+| 6. Two-field composite `Execution` + `Workspace` reuse | 51 | `Pass + Pass` | 5 (`3 + 2`) | 1,232 | 119 | 1,280 / 1,640 | 128 (`ws_after_1=128`) | 0 / 77 | `+77,360` / `+67,160` |
