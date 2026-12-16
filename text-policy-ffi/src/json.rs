@@ -572,6 +572,12 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
             }
             out.write_str("{\"attribution\":")?;
             write_attribution(&mut out, f.attribution())?;
+            out.write_str(",\"decomposition_tag\":")?;
+            let tag = match f.kind() {
+                FindingKind::StyledCompatibility { tag, .. } => Some(tag.name()),
+                _ => None,
+            };
+            write_opt_str_val(&mut out, tag)?;
             out.write_str(",\"kind\":")?;
             write_str_val(&mut out, finding_kind_str(f.kind()))?;
             out.write_str(",\"matcher\":")?;

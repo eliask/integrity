@@ -362,7 +362,9 @@ tp_status_t tp_evaluation_ledger_json(
  * `incomplete` (a budget ran out, named by `exhaustion`) or `omitted` (not
  * requested). Each finding and observation has `name`, the Unicode name of its
  * `scalar` (a control's Unicode 1.0 name, or a label such as `PRIVATE USE`),
- * or `null` when it has no single scalar.
+ * or `null` when it has no single scalar. A styled letter or digit finding
+ * gives its compatibility `decomposition_tag` (`<font>`, `<super>`, `<sub>`,
+ * `<circle>` or `<square>`); other findings give `null`.
  * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with required length in `*out_len`) if
  * `out_cap < *out_len`, without mutating the evaluation.
  */

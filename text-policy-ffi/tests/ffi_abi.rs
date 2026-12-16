@@ -995,8 +995,8 @@ fn policy_strings_compile_format_and_refuse_like_the_vectors() {
 
 const SPACES_AND_DIRECTION_JSON: &[u8] = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"bidi-controls@1","action":"reject","stages":["candidate-rejection","output-rejection"]},{"id":"space-variants@1","action":"reject","stages":["candidate-rejection","output-rejection"]}]}"#;
 
-fn report_with_findings_cap(text: &str, findings: u32) -> (String, String) {
-    let compiled = compile_policy(SPACES_AND_DIRECTION_JSON);
+fn report_with_findings_cap(doc: &[u8], text: &str, findings: u32) -> (String, String) {
+    let compiled = compile_policy(doc);
     assert!(compiled.is_ok(), "{compiled:?}");
     let policy = compiled.unwrap_or(ptr::null_mut());
     let mut budget = tp_budget_t::default();
@@ -1036,7 +1036,7 @@ fn report_with_findings_cap(text: &str, findings: u32) -> (String, String) {
 #[test]
 fn a_capped_findings_list_reads_truncated_and_findings_name_their_characters() {
     let text = "a\u{00A0}b\u{00A0}c\u{202E}d";
-    let (whole, refusal) = report_with_findings_cap(text, 8);
+    let (whole, refusal) = report_with_findings_cap(SPACES_AND_DIRECTION_JSON, text, 8);
     assert!(JcsValue::parse_str(&whole).is_ok(), "{whole}");
     assert!(
         whole.contains("\"findings_state\":{\"kind\":\"complete\"}"),
@@ -1059,18 +1059,27 @@ fn a_capped_findings_list_reads_truncated_and_findings_name_their_characters() {
         "{refusal}"
     );
 
-    let (capped, _) = report_with_findings_cap(text, 1);
+    let (capped, _) = report_with_findings_cap(SPACES_AND_DIRECTION_JSON, text, 1);
     assert!(
         capped.contains("\"findings_state\":{\"kind\":\"truncated\"}"),
         "{capped}"
     );
     assert!(capped.contains("\"omitted_findings\":2"), "{capped}");
 
-    let (omitted, _) = report_with_findings_cap(text, 0);
+    let (omitted, _) = report_with_findings_cap(SPACES_AND_DIRECTION_JSON, text, 0);
     assert!(
         omitted.contains("\"findings_state\":{\"kind\":\"omitted\"}"),
         "{omitted}"
     );
+
+    let styled = String::from_utf8_lossy(SPACES_AND_DIRECTION_JSON)
+        .replace("bidi-controls@1", "styled-alphanumerics@1");
+    let (squared, _) = report_with_findings_cap(styled.as_bytes(), "m\u{00B2}", 8);
+    assert!(
+        squared.contains("{\"attribution\":{\"kind\":\"exact\",\"source\":1,\"span\":[1,3]},\"decomposition_tag\":\"<super>\",\"kind\":\"styled_compatibility\",\"matcher\":\"styled-alphanumerics@1\",\"name\":\"SUPERSCRIPT TWO\",\"scalar\":178}"),
+        "{squared}"
+    );
+    assert!(whole.contains("\"decomposition_tag\":null"), "{whole}");
 }
 
 fn scripts_utf16(text: &str, budget: &tp_budget_t) -> String {
