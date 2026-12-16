@@ -27,7 +27,7 @@ The chain it started from: text copied from an arXiv PDF in Firefox carried the 
 - **What a shell can do today.** One file to source for Bash or zsh keeps pasted lines out of the prompt after an interrupt, within measured limits. [Prevent pasted commands](paste/README.md)
 - **Upstream.** A report for each component, with its status and next step. [Reports](paste/reports/README.md)
 
-The lasting fix is to keep paste, keystrokes and control actions distinct all the way to the program, and to deliver a paste only to the program it was meant for. [Paste model](paste/docs/model.md) · [Design and verify a text interface](docs/framework.md)
+The lasting fix is to keep paste, keystrokes and control actions distinct all the way to the program, and to deliver a paste only to the program it was meant for. [Paste model](paste/docs/model.md) · [Design and verify a text interface](docs/framework.md) · [Limits of local guarantees](docs/limits-of-local-integrity.md)
 
 ## Check text before you pass it on
 

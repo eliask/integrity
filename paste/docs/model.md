@@ -1,6 +1,6 @@
 # What terminal paste must guarantee
 
-Pasted text, keystrokes and control actions share a byte stream, so the next program can inherit whatever the first leaves unread. Send paste as a distinct operation bound to the program selected when the user pastes. Keep unread text with that reader or discard it before another program takes over. [PDF-to-terminal case](../cases/pdf-to-terminal.md)
+Pasted text, keystrokes and control actions share a byte stream, so the next program can inherit whatever the first leaves unread. Send paste as a distinct operation bound to the program selected when the user pastes. Keep unread text with that reader or discard it before another program takes over. [PDF-to-terminal case](../cases/pdf-to-terminal.md) · [Limits of local guarantees](../../docs/limits-of-local-integrity.md)
 
 When `head -n1` reads a line and exits, the shell must receive none of the remaining paste. It waits for fresh input.
 
