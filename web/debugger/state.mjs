@@ -686,7 +686,7 @@ function buildMarkerDetails({
 }
 
 // The engine reports each list's state: "complete", "truncated" (it found more entries than the
-// page asked it to keep, and counts the rest), "incomplete" (a budget ran out first) or "omitted".
+// page asked it to keep, and counts the rest) or "omitted".
 function reportList(report, name) {
   const shown = report?.[name]?.length ?? 0;
   return Object.freeze({
@@ -745,13 +745,11 @@ function deriveReportCompleteness(state) {
     !findingsIncomplete;
   const hasTruncatedScan =
     isIncompleteEval || isInvalidEncoding || obsIncomplete || findingsIncomplete;
-  // A list was cut at its cap and none ran out of budget, so the check saw all of the text.
+  // A list was cut at its cap, so the check saw all of the text.
   const onlyTruncated =
     !isIncompleteEval &&
     !isInvalidEncoding &&
-    (findingsTruncated || obsTruncated || repairsTruncated) &&
-    findings.state !== "incomplete" &&
-    observations.state !== "incomplete";
+    (findingsTruncated || obsTruncated || repairsTruncated);
 
   return {
     vm,
@@ -1508,8 +1506,7 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     return Object.freeze({
       kind: "incomplete",
       heading: "Could not finish",
-      summary:
-        "The inspection stopped before reaching a final answer because this input required more checking than the page's checking limit allows.",
+      summary: "The inspection stopped before reaching a final answer.",
       orderNote: null,
       refusalLocation: null,
       overlapSentence: null,
@@ -1958,8 +1955,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     } else if (state.phase === "error") {
       emptyReason = "Inspection did not complete, so whether rules matched is not known.";
     } else if (isIncompleteEval) {
-      emptyReason =
-        "Checking ran out of allowed steps before finishing; rules that did not run may still apply.";
+      emptyReason = "Checking did not finish; rules that did not run may still apply.";
     } else if (isInvalidEncoding) {
       emptyReason =
         sourceMap?.kind === "utf16-units"

@@ -8,19 +8,16 @@ use std::ops::Range;
 use crate::Edition;
 use bounded_unicode::grapheme;
 
-use crate::accounting::{Accounting, MatchControl, WorkMeter, require_output_bytes};
-use crate::execution::{
-    ExecutionUsage, StorageAccount, TrackedString, TrackedVec, input_byte_len,
-    merge_spans_to_attribution,
-};
+use crate::accounting::{Accounting, MatchControl, require_output_bytes};
+use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to_attribution};
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
 use crate::ledger::replay_entries_tracked;
-use crate::location::{EditMap, EditPass, SourceList, SpanComputeError};
+use crate::location::{EditMap, EditPass, SourceList};
 use crate::profile::{RepairConflictCause, rewrite};
 use crate::{
-    Attribution, BomMode, Budget, Classes, Counts, EncodingFailure, FindingKind, IngressConfig,
-    Input, Offset, OffsetUnit, Policy, PolicyMatcher, RepairLedger, RepairRecord, RuleId,
-    SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit, scan,
+    Attribution, BomMode, Classes, Counts, EncodingFailure, FindingKind, IngressConfig, Input,
+    Offset, OffsetUnit, OperationError, Options, Policy, PolicyMatcher, RepairLedger, RepairRecord,
+    RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit, scan,
 };
 
 const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -28,7 +25,7 @@ const DECODED_SOURCE: SourceId = SourceId::new(2);
 const OUTPUT_SOURCE: SourceId = SourceId::new(3);
 const REFUSED_CANDIDATE_SOURCE: SourceId = SourceId::new(4);
 
-/// Complete result of an infallible [`Policy::evaluate_with_options`] call.
+/// Complete result of a [`Policy::evaluate_with_options`] call.
 #[must_use]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evaluation<'a> {
@@ -39,7 +36,7 @@ pub struct Evaluation<'a> {
 }
 
 impl<'a> Evaluation<'a> {
-    /// Borrow the exhaustive three-way admission outcome.
+    /// Borrow the admission outcome.
     pub const fn outcome(&self) -> &Outcome<'a> {
         &self.outcome
     }
@@ -53,7 +50,7 @@ impl<'a> Evaluation<'a> {
     pub const fn accepted(&self) -> Option<&Accepted<'a>> {
         match &self.outcome {
             Outcome::Pass(accepted) => Some(accepted),
-            Outcome::Refuse(_) | Outcome::Incomplete(_) => None,
+            Outcome::Refuse(_) => None,
         }
     }
 
@@ -72,16 +69,16 @@ impl<'a> Evaluation<'a> {
         static EMPTY_LEDGER: RepairLedger = RepairLedger::new(Vec::new());
         match &self.outcome {
             Outcome::Pass(accepted) => accepted.ledger(),
-            Outcome::Refuse(_) | Outcome::Incomplete(_) => &EMPTY_LEDGER,
+            Outcome::Refuse(_) => &EMPTY_LEDGER,
         }
     }
 
-    /// Convert any borrowed input slices into owned storage fallibly without cloning reports.
-    pub fn try_into_owned(self) -> Result<Evaluation<'static>, Exhaustion> {
+    /// Copy any borrowed input into owned storage, failing rather than aborting when an
+    /// allocation fails.
+    pub fn try_into_owned(self) -> Result<Evaluation<'static>, OperationError> {
         let outcome = match self.outcome {
             Outcome::Pass(accepted) => Outcome::Pass(accepted.try_into_owned()?),
             Outcome::Refuse(refused) => Outcome::Refuse(refused.try_into_owned()?),
-            Outcome::Incomplete(ex) => Outcome::Incomplete(ex),
         };
         Ok(Evaluation {
             outcome,
@@ -92,12 +89,11 @@ impl<'a> Evaluation<'a> {
     }
 }
 
-/// Exhaustive admission outcome (`Pass`, `Refuse`, or `Incomplete`).
+/// Admission outcome: the policy accepts the text, possibly repaired, or refuses it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome<'a> {
     Pass(Accepted<'a>),
     Refuse(Refused<'a>),
-    Incomplete(Exhaustion),
 }
 
 /// Text accepted by a policy evaluation, bound to the edition of its policy.
@@ -106,7 +102,6 @@ pub struct Accepted<'a> {
     text: Cow<'a, str>,
     edition: Edition,
     ledger: RepairLedger,
-    edit_map: Option<EditMap>,
     consumed_signature: Option<Span>,
 }
 
@@ -136,12 +131,11 @@ impl<'a> Accepted<'a> {
         self.consumed_signature
     }
 
-    fn try_into_owned(self) -> Result<Accepted<'static>, Exhaustion> {
+    fn try_into_owned(self) -> Result<Accepted<'static>, OperationError> {
         Ok(Accepted {
             text: try_cow_into_owned(self.text)?,
             edition: self.edition,
             ledger: self.ledger,
-            edit_map: self.edit_map,
             consumed_signature: self.consumed_signature,
         })
     }
@@ -183,7 +177,7 @@ impl<'a> Refused<'a> {
         self.consumed_signature
     }
 
-    fn try_into_owned(self) -> Result<Refused<'static>, Exhaustion> {
+    fn try_into_owned(self) -> Result<Refused<'static>, OperationError> {
         let diagnostic_candidate = match self.diagnostic_candidate {
             Some(candidate) => Some(try_cow_into_owned(candidate)?),
             None => None,
@@ -198,14 +192,14 @@ impl<'a> Refused<'a> {
     }
 }
 
-fn try_cow_into_owned(cow: Cow<'_, str>) -> Result<Cow<'static, str>, Exhaustion> {
+fn try_cow_into_owned(cow: Cow<'_, str>) -> Result<Cow<'static, str>, OperationError> {
     match cow {
         Cow::Owned(owned) => Ok(Cow::Owned(owned)),
         Cow::Borrowed(borrowed) => {
             let mut owned = String::new();
             owned
                 .try_reserve_exact(borrowed.len())
-                .map_err(|_| Exhaustion::AllocationFailed)?;
+                .map_err(|_| OperationError::AllocationFailed)?;
             owned.push_str(borrowed);
             Ok(Cow::Owned(owned))
         }
@@ -275,7 +269,7 @@ pub enum FitBoundary {
     FitsThrough(Offset),
     /// Even the smallest non-empty unit or zero bound leaves no fitting prefix.
     NoFit,
-    /// Prefix boundary could not be determined within available resources or does not apply.
+    /// No prefix boundary applies: the unit has no maximum, or its count is not known.
     Unavailable,
 }
 
@@ -415,29 +409,15 @@ impl fmt::Display for DescribedRefusal<'_> {
     }
 }
 
-/// Reason an evaluation or measurement could not complete within bounds.
+/// Why an internal step stopped; [`Options::error`] turns it into the public
+/// [`OperationError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Exhaustion {
+pub(crate) enum Exhaustion {
     InputBytes,
     OutputBytes,
     WorkingStorage,
-    Work,
     AllocationFailed,
     Internal,
-}
-
-impl fmt::Display for Exhaustion {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(match self {
-            Self::InputBytes => "input byte budget exhausted",
-            Self::OutputBytes => "output byte budget exhausted",
-            Self::WorkingStorage => "working storage budget exhausted",
-            Self::Work => "work budget exhausted",
-            Self::AllocationFailed => "memory allocation failed",
-            Self::Internal => "internal evaluation failure",
-        })
-    }
 }
 
 /// Completeness status of an optional report section.
@@ -453,8 +433,6 @@ pub enum SectionState {
     /// The section finished but kept only the entries the report options allow; the report
     /// counts the entries it left out.
     Truncated,
-    /// A budget ran out before the section finished, so further entries may exist uncounted.
-    Incomplete(Exhaustion),
     /// The section was not requested.
     Omitted,
 }
@@ -470,21 +448,12 @@ impl SectionState {
         }
     }
 
-    /// Lowercase identifier for reports: `complete`, `truncated`, `incomplete` or `omitted`.
+    /// Lowercase identifier for reports: `complete`, `truncated` or `omitted`.
     pub const fn id(self) -> &'static str {
         match self {
             Self::Complete => "complete",
             Self::Truncated => "truncated",
-            Self::Incomplete(_) => "incomplete",
             Self::Omitted => "omitted",
-        }
-    }
-
-    /// The state of a section that stopped in `state` after leaving out `omitted` entries.
-    const fn after_cap(state: Self, omitted: usize) -> Self {
-        match state {
-            Self::Complete => Self::finished(omitted),
-            other => other,
         }
     }
 }
@@ -515,7 +484,7 @@ impl LimitReport {
         self.max
     }
 
-    /// Measured output length in `unit`, if counting completed.
+    /// Measured output length in `unit`, if it was counted.
     pub const fn actual(&self) -> Option<u64> {
         self.actual
     }
@@ -585,6 +554,8 @@ impl TextObservation {
 /// Caller preferences for optional report sections.
 ///
 /// Reporting options never alter the admission [`Outcome`], accepted text, or [`DecidingRefusal`].
+/// The counts here bound retained detail; a section with more entries than its count keeps the
+/// first ones, counts the rest and is [`SectionState::Truncated`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportOptions {
     counts: bool,
@@ -721,9 +692,7 @@ pub struct Report {
     omitted_findings: usize,
     observations: Vec<TextObservation>,
     omitted_observations: usize,
-    edit_map: Option<EditMap>,
     limits: LimitList,
-    usage: ExecutionUsage,
 }
 
 impl Report {
@@ -791,20 +760,14 @@ impl Report {
     pub fn limits(&self) -> &[LimitReport] {
         self.limits.as_slice()
     }
-
-    /// Resource usage observed during this evaluation.
-    pub const fn usage(&self) -> ExecutionUsage {
-        self.usage
-    }
 }
 
-/// Exhaustive outcome of infallible [`measure_input`] and [`inspect_input`].
+/// Outcome of [`measure_input`] and [`inspect_input`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)]
 pub enum MeasureOutcome {
     Complete(MeasureReport),
     InvalidEncoding(EncodingFailure),
-    Incomplete(Exhaustion),
 }
 
 /// Measurements, sources, and neutral scalar observations from [`measure_input`] / [`inspect_input`].
@@ -818,7 +781,6 @@ pub struct MeasureReport {
     omitted_observations: usize,
     sources: SourceList,
     consumed_signature: Option<Span>,
-    usage: ExecutionUsage,
 }
 
 impl MeasureReport {
@@ -866,35 +828,31 @@ impl MeasureReport {
     pub const fn consumed_signature(&self) -> Option<Span> {
         self.consumed_signature
     }
-
-    /// Resource usage observed during this measurement or inspection.
-    pub const fn usage(&self) -> ExecutionUsage {
-        self.usage
-    }
 }
 
-/// Infallibly decode and measure all four length units of `input` under `edition`, which
-/// segments grapheme clusters.
+/// Decode and measure all four length units of `input` under `edition`, which segments
+/// grapheme clusters.
 pub fn measure_input<'a>(
     edition: Edition,
     input: impl Into<Input<'a>>,
-    budget: Budget,
-) -> MeasureOutcome {
-    let options = ReportOptions::new().counts(true).observations(0);
-    inspect_input(edition, input, budget, &options)
+    options: Options,
+) -> Result<MeasureOutcome, OperationError> {
+    let report = ReportOptions::new().counts(true).observations(0);
+    inspect_input(edition, input, options, &report)
 }
 
-/// Infallibly decode, measure, and optionally inspect neutral scalar observations of `input`
-/// under `edition`.
+/// Decode, measure, and optionally inspect neutral scalar observations of `input` under
+/// `edition`.
 pub fn inspect_input<'a>(
     edition: Edition,
     input: impl Into<Input<'a>>,
-    budget: Budget,
-    options: &ReportOptions,
-) -> MeasureOutcome {
+    options: Options,
+    report: &ReportOptions,
+) -> Result<MeasureOutcome, OperationError> {
     let input = input.into();
-    let mut mandatory_storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut mandatory_storage));
+    options.admit_input(input)?;
+    let mut mandatory_storage = StorageAccount::new(options.storage_bytes());
+    let mut acct = Accounting::new(Some(&mut mandatory_storage));
     let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
     let dec_info = SourceInfo::new(
         DECODED_SOURCE,
@@ -908,41 +866,22 @@ pub fn inspect_input<'a>(
         IngressConfig::default(),
         ORIGINAL_SOURCE,
         DECODED_SOURCE,
-        budget.input_bytes(),
-        budget.output_bytes(),
+        options.output_bytes(),
         &mut acct,
     ) {
         TrackedIngressDecode::Decoded(decoded) => decoded,
         TrackedIngressDecode::InvalidEncoding(failure) => {
-            return MeasureOutcome::InvalidEncoding(failure);
+            return Ok(MeasureOutcome::InvalidEncoding(failure));
         }
-        TrackedIngressDecode::Incomplete(ex) => return MeasureOutcome::Incomplete(ex),
+        TrackedIngressDecode::Failed(ex) => return Err(options.error(ex)),
     };
 
     let (text, ingress_map, consumed_signature) = decoded.into_parts();
-    let input_bytes = input_byte_len(input).unwrap_or(0);
-    let output_bytes = match text {
-        Cow::Owned(ref owned) => u64::try_from(owned.len()).unwrap_or(u64::MAX),
-        Cow::Borrowed(_) => 0,
-    };
-    let (counts, counts_state) = if options.counts {
-        match measure_str(edition, &text, &mut acct.work) {
-            Ok(counts) => (Some(counts), SectionState::Complete),
-            Err(ex) => return MeasureOutcome::Incomplete(ex),
-        }
+    let (counts, counts_state) = if report.counts {
+        (Some(measure_str(edition, &text)), SectionState::Complete)
     } else {
         (None, SectionState::Omitted)
     };
-
-    let mandatory_work_spent = acct.work.spent();
-    let remaining_mandatory_work = acct.work.remaining();
-    let remaining_mandatory_storage = mandatory_storage.remaining();
-    let opt_work_limit = budget.optional_work().unwrap_or(remaining_mandatory_work);
-    let opt_storage_limit = budget
-        .optional_storage_bytes()
-        .unwrap_or(remaining_mandatory_storage);
-    let mut opt_storage = StorageAccount::new(opt_storage_limit);
-    let mut opt_acct = Accounting::new(WorkMeter::new(opt_work_limit), Some(&mut opt_storage));
 
     let output_info = SourceInfo::new(
         OUTPUT_SOURCE,
@@ -950,39 +889,22 @@ pub fn inspect_input<'a>(
         OffsetUnit::Bytes,
         SourceStage::Output,
     );
-    let (observations, observations_state, omitted_observations) = if options.observations > 0 {
-        if let Some(edit_map) = EditMap::with_ingress(ingress_map, output_info) {
-            collect_observations(
-                edition,
-                &text,
-                &edit_map,
-                options.observations,
-                options.exclude_plain_ascii_whitespace,
-                &mut opt_acct,
-            )
-        } else {
-            (
-                Vec::new(),
-                SectionState::Incomplete(Exhaustion::Internal),
-                0,
-            )
-        }
+    let (observations, observations_state, omitted_observations) = if report.observations > 0 {
+        let edit_map =
+            EditMap::with_ingress(ingress_map, output_info).ok_or(OperationError::Internal)?;
+        collect_observations(
+            edition,
+            &text,
+            &edit_map,
+            report.observations,
+            report.exclude_plain_ascii_whitespace,
+        )
+        .map_err(|ex| options.error(ex))?
     } else {
         (Vec::new(), SectionState::Omitted, 0)
     };
 
-    let usage = ExecutionUsage {
-        input_bytes,
-        output_bytes,
-        work: mandatory_work_spent,
-        optional_work: opt_acct.work.spent(),
-        live_working_storage_bytes: 0,
-        peak_working_storage_bytes: mandatory_storage.peak_bytes(),
-        live_optional_storage_bytes: 0,
-        peak_optional_storage_bytes: opt_storage.peak_bytes(),
-    };
-
-    MeasureOutcome::Complete(MeasureReport {
+    Ok(MeasureOutcome::Complete(MeasureReport {
         edition,
         counts,
         counts_state,
@@ -991,8 +913,7 @@ pub fn inspect_input<'a>(
         omitted_observations,
         sources: SourceList::from_2(orig_info, dec_info),
         consumed_signature,
-        usage,
-    })
+    }))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1060,48 +981,40 @@ impl Provenance {
         let mut cur_pass_idx = usize::MAX;
         let mut arena_cursor = 0usize;
         let replacements = &self.replacements;
-        let res = self
-            .edit_map
-            .visit_coalesced_spans_tracked(
-                &mut acct.work,
-                acct.storage.as_deref_mut(),
-                |pass_idx, rule, pass_input, pass_output, attribution, surviving, work, storage| {
-                    work.charge_u64(1).map_err(SpanComputeError::Meter)?;
-                    if pass_idx != cur_pass_idx {
-                        cur_pass_idx = pass_idx;
-                        arena_cursor = 0;
-                    }
-                    let pass_repl = replacements
-                        .get(pass_idx)
-                        .ok_or(SpanComputeError::Meter(Exhaustion::Internal))?;
-                    let repl_len = pass_output
-                        .end
-                        .checked_sub(pass_output.start)
-                        .and_then(|len| usize::try_from(len).ok())
-                        .ok_or(SpanComputeError::Meter(Exhaustion::Internal))?;
-                    let repl_str = pass_repl
-                        .slice_for_len(&mut arena_cursor, repl_len)
-                        .ok_or(SpanComputeError::Meter(Exhaustion::Internal))?;
-                    let (Ok(start), Ok(end)) = (
-                        usize::try_from(pass_input.start),
-                        usize::try_from(pass_input.end),
-                    ) else {
-                        return Err(SpanComputeError::Meter(Exhaustion::Internal));
-                    };
-                    let record = RepairRecord::try_new_tracked(
-                        rule,
-                        start..end,
-                        repl_str,
-                        attribution,
-                        surviving,
-                        storage,
-                    )
-                    .map_err(SpanComputeError::Meter)?;
-                    records.push(record);
-                    Ok(())
-                },
-            )
-            .map_err(map_span_compute_err);
+        let res = self.edit_map.visit_coalesced_spans_tracked(
+            acct.storage.as_deref_mut(),
+            |pass_idx, rule, pass_input, pass_output, attribution, surviving, storage| {
+                if pass_idx != cur_pass_idx {
+                    cur_pass_idx = pass_idx;
+                    arena_cursor = 0;
+                }
+                let pass_repl = replacements.get(pass_idx).ok_or(Exhaustion::Internal)?;
+                let repl_len = pass_output
+                    .end
+                    .checked_sub(pass_output.start)
+                    .and_then(|len| usize::try_from(len).ok())
+                    .ok_or(Exhaustion::Internal)?;
+                let repl_str = pass_repl
+                    .slice_for_len(&mut arena_cursor, repl_len)
+                    .ok_or(Exhaustion::Internal)?;
+                let (Ok(start), Ok(end)) = (
+                    usize::try_from(pass_input.start),
+                    usize::try_from(pass_input.end),
+                ) else {
+                    return Err(Exhaustion::Internal);
+                };
+                let record = RepairRecord::try_new_tracked(
+                    rule,
+                    start..end,
+                    repl_str,
+                    attribution,
+                    surviving,
+                    storage,
+                )?;
+                records.push(record);
+                Ok(())
+            },
+        );
 
         if let Err(ex) = res {
             acct.release_tracked_vec(&mut records, &mut records_cap);
@@ -1224,37 +1137,26 @@ impl OutputMeter {
         acct: &mut Accounting<'_>,
     ) -> Result<LimitOutcome, Exhaustion> {
         let total_bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
-        let mut deciding: Option<DecidingMax> = self.max_limits[Unit::Bytes as usize]
-            .filter(|&max| total_bytes > max)
-            .map(|max| DecidingMax {
-                unit: Unit::Bytes,
-                max,
-                over_by: total_bytes - max,
-                fit_boundary: bytes_fit_boundary(text, max),
-            });
-        let mut decided_attr = if deciding.is_some() {
-            Some(whole_output_attribution_tracked(
-                edit_map, cand_bytes, acct,
-            )?)
-        } else {
-            None
-        };
-
         if !needs_counts {
-            if let Some(d) = deciding {
+            if let Some(max) =
+                self.max_limits[Unit::Bytes as usize].filter(|&max| total_bytes > max)
+            {
+                let deciding = DecidingMax {
+                    unit: Unit::Bytes,
+                    max,
+                    over_by: total_bytes - max,
+                    fit_boundary: bytes_fit_boundary(text, max),
+                };
                 let mut exceeded = [None; 4];
                 exceeded[Unit::Bytes as usize] = Some(MaxLimitViolation {
-                    unit: d.unit,
-                    max: d.max,
-                    over_by: d.over_by,
-                    fit_boundary: d.fit_boundary,
+                    unit: deciding.unit,
+                    max: deciding.max,
+                    over_by: deciding.over_by,
+                    fit_boundary: deciding.fit_boundary,
                 });
-                let attribution = match decided_attr {
-                    Some(attr) => attr,
-                    None => whole_output_attribution_tracked(edit_map, cand_bytes, acct)?,
-                };
+                let attribution = whole_output_attribution_tracked(edit_map, cand_bytes, acct)?;
                 return Ok(LimitOutcome::RefuseMax {
-                    deciding: d,
+                    deciding,
                     exceeded,
                     attribution,
                     counts: None,
@@ -1275,71 +1177,8 @@ impl OutputMeter {
             return Ok(LimitOutcome::Pass { counts: None });
         }
 
-        let mut chars = text.char_indices();
-        loop {
-            let next = match acct.work.next_char_index(&mut chars) {
-                Ok(pair) => pair,
-                Err(ex) => {
-                    if let Some(d) = deciding
-                        && let Some(attribution) = decided_attr
-                    {
-                        let mut exceeded = [None; 4];
-                        exceeded[d.unit as usize] = Some(MaxLimitViolation {
-                            unit: d.unit,
-                            max: d.max,
-                            over_by: d.over_by,
-                            fit_boundary: d.fit_boundary,
-                        });
-                        return Ok(LimitOutcome::RefuseMax {
-                            deciding: d,
-                            exceeded,
-                            attribution,
-                            counts: None,
-                        });
-                    }
-                    return Err(ex);
-                }
-            };
-            let Some((offset, scalar)) = next else {
-                break;
-            };
+        for (offset, scalar) in text.char_indices() {
             self.scalar(offset, scalar);
-            if deciding.is_none() {
-                let remaining_bytes = total_bytes.saturating_sub(self.bytes);
-                for (unit, max) in Unit::ALL.into_iter().zip(self.max_limits) {
-                    let Some(max) = max else {
-                        continue;
-                    };
-                    let actual = if unit == Unit::Bytes {
-                        total_bytes
-                    } else {
-                        self.unit_value(unit)
-                    };
-                    if actual > max {
-                        let fit_boundary = if unit == Unit::Bytes {
-                            bytes_fit_boundary(text, max)
-                        } else if max == 0 {
-                            FitBoundary::NoFit
-                        } else {
-                            FitBoundary::Unavailable
-                        };
-                        deciding = Some(DecidingMax {
-                            unit,
-                            max,
-                            over_by: actual.saturating_sub(max).max(1),
-                            fit_boundary,
-                        });
-                        decided_attr = Some(whole_output_attribution_tracked(
-                            edit_map, cand_bytes, acct,
-                        )?);
-                        break;
-                    }
-                    // Do not decide a lower-priority unit early while a higher-priority unit can still exceed.
-                    if unit != Unit::Bytes && actual.saturating_add(remaining_bytes) > max {
-                        break;
-                    }
-                }
-            }
         }
 
         let mut exceeded = [None; 4];
@@ -1384,13 +1223,10 @@ impl OutputMeter {
             unicode_version: edition.unicode_version(),
         };
 
-        if let Some(d) = first_exceeded.or(deciding) {
-            let attribution = match decided_attr {
-                Some(attr) => attr,
-                None => whole_output_attribution_tracked(edit_map, cand_bytes, acct)?,
-            };
+        if let Some(deciding) = first_exceeded {
+            let attribution = whole_output_attribution_tracked(edit_map, cand_bytes, acct)?;
             return Ok(LimitOutcome::RefuseMax {
-                deciding: d,
+                deciding,
                 exceeded,
                 attribution,
                 counts: Some(counts),
@@ -1479,39 +1315,39 @@ enum CoreOutcome {
         changed: bool,
         detail: RefusalDetail,
     },
-    Incomplete(Exhaustion),
+    Failed(Exhaustion),
 }
 
 pub(crate) fn evaluate_one_shot<'a>(
     profile: &Policy,
     input: Input<'a>,
-    budget: Budget,
-    options: &ReportOptions,
-) -> Evaluation<'a> {
-    evaluate_one_shot_with_modes(profile, input, budget, options, true, true)
+    options: Options,
+    report: &ReportOptions,
+) -> Result<Evaluation<'a>, OperationError> {
+    evaluate_one_shot_with_modes(profile, input, options, report, true, true)
 }
 
 fn evaluate_one_shot_with_modes<'a>(
     profile: &Policy,
     input: Input<'a>,
-    budget: Budget,
-    options: &ReportOptions,
+    options: Options,
+    report: &ReportOptions,
     allow_fast_path: bool,
     allow_nfc_closure_skip: bool,
-) -> Evaluation<'a> {
+) -> Result<Evaluation<'a>, OperationError> {
+    options.admit_input(input)?;
     let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
     let policy_edition = profile.edition();
 
-    let mut mandatory_storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut mandatory_storage));
+    let mut mandatory_storage = StorageAccount::new(options.storage_bytes());
+    let mut acct = Accounting::new(Some(&mut mandatory_storage));
 
     let decoded_ingress = match decode_ingress_tracked(
         input,
         profile.plan().ingress,
         ORIGINAL_SOURCE,
         DECODED_SOURCE,
-        budget.input_bytes(),
-        budget.output_bytes(),
+        options.output_bytes(),
         &mut acct,
     ) {
         TrackedIngressDecode::Decoded(d) => d,
@@ -1522,87 +1358,30 @@ fn evaluate_one_shot_with_modes<'a>(
                 failure,
                 ORIGINAL_SOURCE,
             );
-            let scanned = match input {
-                Input::Utf16Units(_) => failure.span().end().saturating_mul(2),
-                _ => failure.span().end(),
-            };
-            let usage = ExecutionUsage {
-                input_bytes: scanned,
-                output_bytes: 0,
-                work: acct.work.spent(),
-                optional_work: 0,
-                live_working_storage_bytes: 0,
-                peak_working_storage_bytes: mandatory_storage.peak_bytes(),
-                live_optional_storage_bytes: 0,
-                peak_optional_storage_bytes: 0,
-            };
-            return invalid_encoding_evaluation(
+            return Ok(invalid_encoding_evaluation(
                 failure,
                 consumed_signature,
                 orig_info,
                 policy_edition,
-                usage,
-            );
+            ));
         }
-        TrackedIngressDecode::Incomplete(ex) => {
-            let usage = ExecutionUsage {
-                input_bytes: 0,
-                output_bytes: 0,
-                work: acct.work.spent(),
-                optional_work: 0,
-                live_working_storage_bytes: 0,
-                peak_working_storage_bytes: mandatory_storage.peak_bytes(),
-                live_optional_storage_bytes: 0,
-                peak_optional_storage_bytes: 0,
-            };
-            return incomplete_evaluation(
-                ex,
-                policy_edition,
-                SourceList::from_1(orig_info),
-                options,
-                usage,
-            );
-        }
+        TrackedIngressDecode::Failed(ex) => return Err(options.error(ex)),
     };
     let (decoded, ingress_map, consumed_signature) = decoded_ingress.into_parts();
 
-    let input_bytes = input_byte_len(input).unwrap_or(0);
-    let decoded_output_bytes = match decoded {
-        Cow::Owned(ref owned) => u64::try_from(owned.len()).unwrap_or(u64::MAX),
-        Cow::Borrowed(_) => 0,
-    };
     let dec_info = decoded_info(DECODED_SOURCE);
     let out_info = output_info(OUTPUT_SOURCE);
 
-    let Some(edit_map) = EditMap::with_ingress(ingress_map, out_info) else {
-        let usage = ExecutionUsage {
-            input_bytes,
-            output_bytes: decoded_output_bytes,
-            work: acct.work.spent(),
-            optional_work: 0,
-            live_working_storage_bytes: 0,
-            peak_working_storage_bytes: mandatory_storage.peak_bytes(),
-            live_optional_storage_bytes: 0,
-            peak_optional_storage_bytes: 0,
-        };
-        return incomplete_evaluation(
-            Exhaustion::Internal,
-            policy_edition,
-            SourceList::from_2(orig_info, dec_info),
-            options,
-            usage,
-        );
-    };
+    let edit_map = EditMap::with_ingress(ingress_map, out_info).ok_or(OperationError::Internal)?;
     let mut provenance = Provenance::new(edit_map);
     let mut output_buf = TrackedString::new();
     let mut temporary_buf = TrackedString::new();
-    let output_limit = budget.output_bytes();
+    let output_limit = options.output_bytes();
 
     let core_out = run_core_with_modes(
         profile,
         decoded.as_ref(),
         output_limit,
-        false,
         &mut provenance,
         &mut output_buf,
         &mut temporary_buf,
@@ -1611,6 +1390,8 @@ fn evaluate_one_shot_with_modes<'a>(
         allow_nfc_closure_skip,
     );
 
+    // Retained detail draws on no storage cap: counts in `report` bound it.
+    let mut detail_acct = Accounting::new(None);
     match core_out {
         CoreOutcome::Pass {
             changed,
@@ -1623,28 +1404,6 @@ fn evaluate_one_shot_with_modes<'a>(
                 (Some(decoded), Cow::Owned(output_buf.inner))
             } else {
                 (None, decoded)
-            };
-            let mandatory_work_spent = acct.work.spent();
-            let rem_work = acct.work.remaining();
-            let rem_storage = mandatory_storage.remaining();
-            let opt_work_limit = budget.optional_work().unwrap_or(rem_work);
-            let opt_storage_limit = budget.optional_storage_bytes().unwrap_or(rem_storage);
-            let mut opt_storage = StorageAccount::new(opt_storage_limit);
-            let mut opt_acct =
-                Accounting::new(WorkMeter::new(opt_work_limit), Some(&mut opt_storage));
-            let mut usage = ExecutionUsage {
-                input_bytes,
-                output_bytes: decoded_output_bytes.saturating_add(if changed {
-                    output_bytes
-                } else {
-                    0
-                }),
-                work: mandatory_work_spent,
-                optional_work: 0,
-                live_working_storage_bytes: 0,
-                peak_working_storage_bytes: mandatory_storage.peak_bytes(),
-                live_optional_storage_bytes: 0,
-                peak_optional_storage_bytes: 0,
             };
             finish_pass_evaluation(
                 profile,
@@ -1660,43 +1419,17 @@ fn evaluate_one_shot_with_modes<'a>(
                 orig_info,
                 dec_info,
                 out_info,
-                options,
-                &mut opt_acct,
-                &mut usage,
+                report,
+                &mut detail_acct,
             )
         }
         CoreOutcome::Refuse { changed, detail } => {
-            let mandatory_work_spent = acct.work.spent();
-            let opt_work_limit = budget.optional_work().unwrap_or(acct.work.remaining());
-            let opt_storage_limit = budget
-                .optional_storage_bytes()
-                .unwrap_or(mandatory_storage.remaining());
-            let mut opt_storage = StorageAccount::new(opt_storage_limit);
-            let mut opt_acct =
-                Accounting::new(WorkMeter::new(opt_work_limit), Some(&mut opt_storage));
             let (decoded_backup, owned_cand): (Option<Cow<'a, str>>, Option<Cow<'a, str>>) =
                 if changed {
-                    let cand = if u64::try_from(output_buf.inner.len()).unwrap_or(u64::MAX)
-                        <= output_limit
-                    {
-                        Some(Cow::Owned(output_buf.inner))
-                    } else {
-                        None
-                    };
-                    (Some(decoded), cand)
+                    (Some(decoded), Some(Cow::Owned(output_buf.inner)))
                 } else {
                     (None, Some(decoded))
                 };
-            let mut usage = ExecutionUsage {
-                input_bytes,
-                output_bytes: decoded_output_bytes,
-                work: mandatory_work_spent,
-                optional_work: 0,
-                live_working_storage_bytes: 0,
-                peak_working_storage_bytes: mandatory_storage.peak_bytes(),
-                live_optional_storage_bytes: 0,
-                peak_optional_storage_bytes: 0,
-            };
             finish_refusal_evaluation(
                 profile,
                 detail,
@@ -1708,32 +1441,14 @@ fn evaluate_one_shot_with_modes<'a>(
                 orig_info,
                 dec_info,
                 REFUSED_CANDIDATE_SOURCE,
-                options,
+                report,
                 output_limit,
-                &mut opt_acct,
-                &mut usage,
+                &mut detail_acct,
             )
         }
-        CoreOutcome::Incomplete(ex) => {
-            let usage = ExecutionUsage {
-                input_bytes,
-                output_bytes: decoded_output_bytes,
-                work: acct.work.spent(),
-                optional_work: 0,
-                live_working_storage_bytes: 0,
-                peak_working_storage_bytes: mandatory_storage.peak_bytes(),
-                live_optional_storage_bytes: 0,
-                peak_optional_storage_bytes: 0,
-            };
-            incomplete_evaluation(
-                ex,
-                policy_edition,
-                SourceList::from_2(orig_info, dec_info),
-                options,
-                usage,
-            )
-        }
+        CoreOutcome::Failed(ex) => Err(ex),
     }
+    .map_err(|ex| options.error(ex))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1741,7 +1456,6 @@ fn run_core_with_modes(
     profile: &Policy,
     decoded: &str,
     output_limit: u64,
-    decoded_already_charged: bool,
     provenance: &mut Provenance,
     output_buf: &mut TrackedString,
     temporary_buf: &mut TrackedString,
@@ -1753,14 +1467,7 @@ fn run_core_with_modes(
     let edition = plan.edition;
     let packs = profile.repertoire().pack_set();
     if allow_fast_path && plan.supports_clean_fast_path() {
-        match crate::fast_path::try_clean_fast_path(
-            plan,
-            packs,
-            decoded,
-            output_limit,
-            decoded_already_charged,
-            &mut acct.work,
-        ) {
+        match crate::fast_path::try_clean_fast_path(plan, packs, decoded, output_limit) {
             Ok(Some(cert)) => {
                 return CoreOutcome::Pass {
                     changed: false,
@@ -1772,7 +1479,7 @@ fn run_core_with_modes(
             }
             Ok(None) => {}
             Err(ex) => {
-                return CoreOutcome::Incomplete(ex);
+                return CoreOutcome::Failed(ex);
             }
         }
     }
@@ -1796,7 +1503,7 @@ fn run_core_with_modes(
                 Ok(rewrite::PassOutcome::Unchanged) => {}
                 Ok(rewrite::PassOutcome::Changed { pass, replacements }) => {
                     if let Err(ex) = provenance.push_pass(pass, replacements, acct) {
-                        return CoreOutcome::Incomplete(ex);
+                        return CoreOutcome::Failed(ex);
                     }
                     std::mem::swap(output_buf, temporary_buf);
                     candidate = temporary_buf.inner.as_str();
@@ -1812,7 +1519,7 @@ fn run_core_with_modes(
                         Ok(attr) => attr,
                         Err(ex) => {
                             sources.release(acct);
-                            return CoreOutcome::Incomplete(ex);
+                            return CoreOutcome::Failed(ex);
                         }
                     };
                     sources.release(acct);
@@ -1830,7 +1537,7 @@ fn run_core_with_modes(
                     };
                 }
                 Err(ex) => {
-                    return CoreOutcome::Incomplete(ex);
+                    return CoreOutcome::Failed(ex);
                 }
             }
         }
@@ -1853,7 +1560,7 @@ fn run_core_with_modes(
                     match attribute_pass_span(&provenance.edit_map, cand_pass_idx, &m.span, acct) {
                         Ok(attr) => attr,
                         Err(ex) => {
-                            return CoreOutcome::Incomplete(ex);
+                            return CoreOutcome::Failed(ex);
                         }
                     };
                 if changed {
@@ -1871,7 +1578,7 @@ fn run_core_with_modes(
             }
             Ok(None) => {}
             Err(ex) => {
-                return CoreOutcome::Incomplete(ex);
+                return CoreOutcome::Failed(ex);
             }
         }
     }
@@ -1891,7 +1598,7 @@ fn run_core_with_modes(
             Ok(rewrite::PassOutcome::Unchanged) => {}
             Ok(rewrite::PassOutcome::Changed { pass, replacements }) => {
                 if let Err(ex) = provenance.push_pass(pass, replacements, acct) {
-                    return CoreOutcome::Incomplete(ex);
+                    return CoreOutcome::Failed(ex);
                 }
                 std::mem::swap(output_buf, temporary_buf);
                 candidate = temporary_buf.inner.as_str();
@@ -1900,10 +1607,10 @@ fn run_core_with_modes(
             }
             Ok(rewrite::PassOutcome::Conflict { mut sources, .. }) => {
                 sources.release(acct);
-                return CoreOutcome::Incomplete(Exhaustion::Internal);
+                return CoreOutcome::Failed(Exhaustion::Internal);
             }
             Err(ex) => {
-                return CoreOutcome::Incomplete(ex);
+                return CoreOutcome::Failed(ex);
             }
         }
     }
@@ -1951,7 +1658,7 @@ fn run_core_with_modes(
                     ) {
                         Ok(attr) => attr,
                         Err(ex) => {
-                            return CoreOutcome::Incomplete(ex);
+                            return CoreOutcome::Failed(ex);
                         }
                     };
                     if changed {
@@ -1959,7 +1666,7 @@ fn run_core_with_modes(
                     }
                     let detail = if m.is_repair_postcondition {
                         let PolicyMatcher::Rule(rule) = m.matcher else {
-                            return CoreOutcome::Incomplete(Exhaustion::Internal);
+                            return CoreOutcome::Failed(Exhaustion::Internal);
                         };
                         RefusalDetail::RepairConflict {
                             rule,
@@ -1979,7 +1686,7 @@ fn run_core_with_modes(
                 }
                 Ok(None) => {}
                 Err(ex) => {
-                    return CoreOutcome::Incomplete(ex);
+                    return CoreOutcome::Failed(ex);
                 }
             }
         }
@@ -2005,15 +1712,13 @@ fn run_core_with_modes(
         acct,
     ) {
         Ok(LimitOutcome::Pass { counts }) => {
-            if (changed || !decoded_already_charged)
-                && let Err(ex) = require_output_bytes(cand_bytes, output_limit)
-            {
-                return CoreOutcome::Incomplete(ex);
+            if let Err(ex) = require_output_bytes(cand_bytes, output_limit) {
+                return CoreOutcome::Failed(ex);
             }
             let ledger = match provenance.build_ledger(acct) {
                 Ok(ledger) => ledger,
                 Err(ex) => {
-                    return CoreOutcome::Incomplete(ex);
+                    return CoreOutcome::Failed(ex);
                 }
             };
             CoreOutcome::Pass {
@@ -2056,7 +1761,7 @@ fn run_core_with_modes(
                 cand_bytes,
             },
         },
-        Err(ex) => CoreOutcome::Incomplete(ex),
+        Err(ex) => CoreOutcome::Failed(ex),
     }
 }
 
@@ -2066,15 +1771,9 @@ pub(crate) fn check_matchers_for_test(
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
     packs: Option<&crate::PackSet>,
     candidate: &str,
-    work: &mut WorkMeter,
 ) -> Result<Option<DecidingMatch>, Exhaustion> {
-    let mut acct = Accounting::new(WorkMeter::new(work.remaining()), None);
-    let res = check_matchers(edition, matchers, packs, candidate, &mut acct);
-    let spent = acct.work.spent();
-    if spent > 0 {
-        let _ = work.charge_u64(spent);
-    }
-    res
+    let mut acct = Accounting::new(None);
+    check_matchers(edition, matchers, packs, candidate, &mut acct)
 }
 
 #[cfg(all(test, feature = "edition-u18", feature = "emoji-data"))]
@@ -2108,9 +1807,8 @@ fn check_matchers_with_triggers(
                     edition,
                     packs,
                     candidate,
-                    &mut acct.work,
                     saw_trigger,
-                    |span, kind, _| {
+                    |span, kind| {
                         if let Some(span) = span {
                             decided = Some(DecidingMatch {
                                 matcher: entry.matcher,
@@ -2127,7 +1825,7 @@ fn check_matchers_with_triggers(
                 )
             }
             PolicyMatcher::Rule(RuleId::NON_NFC_V1) => {
-                scan::run_non_nfc(edition, candidate, true, acct, |span, _| {
+                scan::run_non_nfc(edition, candidate, acct, |span, _| {
                     decided = Some(DecidingMatch {
                         matcher: entry.matcher,
                         kind: pending_kind.unwrap_or(FindingKind::NonNfc),
@@ -2137,27 +1835,20 @@ fn check_matchers_with_triggers(
                     Ok(MatchControl::Decided(()))
                 })
             }
-            PolicyMatcher::Rule(rule) => scan::run_rule(
-                edition,
-                candidate,
-                true,
-                rule,
-                &mut acct.work,
-                |span, kind, _| {
-                    if let Some(span) = span {
-                        decided = Some(DecidingMatch {
-                            matcher: entry.matcher,
-                            kind: pending_kind.unwrap_or(kind),
-                            is_repair_postcondition: entry.is_repair_postcondition,
-                            span,
-                        });
-                        Ok(MatchControl::Decided(()))
-                    } else {
-                        pending_kind.get_or_insert(kind);
-                        Ok(MatchControl::Continue)
-                    }
-                },
-            ),
+            PolicyMatcher::Rule(rule) => scan::run_rule(edition, candidate, rule, |span, kind| {
+                if let Some(span) = span {
+                    decided = Some(DecidingMatch {
+                        matcher: entry.matcher,
+                        kind: pending_kind.unwrap_or(kind),
+                        is_repair_postcondition: entry.is_repair_postcondition,
+                        span,
+                    });
+                    Ok(MatchControl::Decided(()))
+                } else {
+                    pending_kind.get_or_insert(kind);
+                    Ok(MatchControl::Continue)
+                }
+            }),
         };
         match res {
             Ok(control) => {
@@ -2189,9 +1880,8 @@ fn finish_pass_evaluation<'a>(
     dec_info: SourceInfo,
     output_info: SourceInfo,
     options: &ReportOptions,
-    opt_acct: &mut Accounting<'_>,
-    usage: &mut ExecutionUsage,
-) -> Evaluation<'a> {
+    detail_acct: &mut Accounting<'_>,
+) -> Result<Evaluation<'a>, Exhaustion> {
     let edition = profile.edition();
     let resolved = profile;
     let decoded = decoded_override.unwrap_or(&output_text);
@@ -2203,8 +1893,8 @@ fn finish_pass_evaluation<'a>(
             &ledger,
             fast_counts,
             resolved,
-            opt_acct,
-        )
+            detail_acct,
+        )?
     } else {
         (None, None, None, SectionState::Omitted)
     };
@@ -2216,8 +1906,7 @@ fn finish_pass_evaluation<'a>(
             edit_map,
             options.observations,
             options.exclude_plain_ascii_whitespace,
-            opt_acct,
-        )
+        )?
     } else {
         (Vec::new(), SectionState::Omitted, 0)
     };
@@ -2229,28 +1918,10 @@ fn finish_pass_evaluation<'a>(
         Some(output_bytes),
     );
 
-    let (accepted_edit_map, report_edit_map, edit_map_state) = if options.edit_map {
-        if let Err(ex) = opt_acct.work.charge_u64(1) {
-            (None, None, SectionState::Incomplete(ex))
-        } else {
-            match edit_map.try_clone_tracked(opt_acct.storage.as_deref_mut()) {
-                Ok(acc_map) => match edit_map.try_clone_tracked(opt_acct.storage.as_deref_mut()) {
-                    Ok(rep_map) => (Some(acc_map), Some(rep_map), SectionState::Complete),
-                    Err(sf) => (
-                        None,
-                        None,
-                        SectionState::Incomplete(Accounting::map_storage_fail(sf)),
-                    ),
-                },
-                Err(sf) => (
-                    None,
-                    None,
-                    SectionState::Incomplete(Accounting::map_storage_fail(sf)),
-                ),
-            }
-        }
+    let edit_map_state = if options.edit_map {
+        SectionState::Complete
     } else {
-        (None, None, SectionState::Omitted)
+        SectionState::Omitted
     };
 
     let findings_state = if options.findings == 0 {
@@ -2259,17 +1930,10 @@ fn finish_pass_evaluation<'a>(
         SectionState::Complete
     };
 
-    usage.optional_work = usage.optional_work.saturating_add(opt_acct.work.spent());
-    if let Some(storage) = opt_acct.storage.as_deref() {
-        usage.peak_optional_storage_bytes =
-            usage.peak_optional_storage_bytes.max(storage.peak_bytes());
-    }
-
     let accepted = Accepted {
         text: output_text,
         edition: policy_edition,
         ledger,
-        edit_map: accepted_edit_map,
         consumed_signature,
     };
     let report = Report {
@@ -2285,16 +1949,14 @@ fn finish_pass_evaluation<'a>(
         omitted_findings: 0,
         observations,
         omitted_observations,
-        edit_map: report_edit_map,
         limits,
-        usage: *usage,
     };
-    Evaluation {
+    Ok(Evaluation {
         outcome: Outcome::Pass(accepted),
         report,
         edition: policy_edition,
         _borrow: PhantomData,
-    }
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2311,9 +1973,8 @@ fn finish_refusal_evaluation<'a>(
     refused_cand_id: SourceId,
     options: &ReportOptions,
     output_limit: u64,
-    opt_acct: &mut Accounting<'_>,
-    usage: &mut ExecutionUsage,
-) -> Evaluation<'a> {
+    detail_acct: &mut Accounting<'_>,
+) -> Result<Evaluation<'a>, Exhaustion> {
     let orig_id = orig_info.id();
     let edition = profile.edition();
     let resolved = profile;
@@ -2435,7 +2096,6 @@ fn finish_refusal_evaluation<'a>(
         || options.counts
         || (options.findings > 0 && stage_for_findings.is_some());
     let mut reconstructed_cand: Option<TrackedString> = None;
-    let mut reconstruct_err: Option<Exhaustion> = None;
     let (candidate_str_opt, prelim_decoded_holder): (Option<Cow<'a, str>>, Option<Cow<'a, str>>) =
         if is_prelim_conflict {
             (None, owned_candidate)
@@ -2444,17 +2104,9 @@ fn finish_refusal_evaluation<'a>(
                 Some(c) => Some(c),
                 None if needs_candidate_text && !provenance.edit_map.passes().is_empty() => {
                     let dec = decoded_override.unwrap_or("");
-                    match reconstruct_stage_text(dec, provenance, resolved, false, opt_acct) {
-                        Ok(Some(ts)) => {
-                            reconstructed_cand = Some(ts);
-                            None
-                        }
-                        Ok(None) => None,
-                        Err(ex) => {
-                            reconstruct_err = Some(ex);
-                            None
-                        }
-                    }
+                    reconstructed_cand =
+                        reconstruct_stage_text(dec, provenance, resolved, false, detail_acct)?;
+                    None
                 }
                 None => None,
             };
@@ -2474,14 +2126,13 @@ fn finish_refusal_evaluation<'a>(
             edition,
             decoded,
             candidate_as_str,
-            reconstruct_err,
             stage_for_findings,
             &reason,
             provenance,
             resolved,
             mandatory_counts,
-            opt_acct,
-        )
+            detail_acct,
+        )?
     } else {
         (None, None, None, SectionState::Omitted)
     };
@@ -2489,52 +2140,46 @@ fn finish_refusal_evaluation<'a>(
     let (findings, findings_state, omitted_findings) = if options.findings == 0 {
         (Vec::new(), SectionState::Omitted, 0)
     } else if let Some(stage) = stage_for_findings {
-        if let Some(ex) = reconstruct_err
-            && candidate_as_str.is_none()
-        {
-            (Vec::new(), SectionState::Incomplete(ex), 0)
-        } else {
-            let stage_text = candidate_as_str.unwrap_or(decoded);
-            let pass_idx = provenance.edit_map.passes().len();
-            let nfc_changed = provenance
-                .edit_map
-                .passes()
-                .last()
-                .is_some_and(|p| p.rule() == RuleId::NON_NFC_V1);
-            let packs = resolved.repertoire().pack_set();
-            let cap = options.findings;
-            match stage {
-                StageKind::Candidate => collect_policy_findings(
-                    edition,
-                    plan.candidate_matchers(),
-                    packs,
-                    stage_text,
-                    pass_idx,
-                    &provenance.edit_map,
-                    cap,
-                    opt_acct,
-                ),
-                StageKind::Output if nfc_changed => collect_policy_findings(
-                    edition,
-                    plan.output_matchers_after_nfc(),
-                    packs,
-                    stage_text,
-                    pass_idx,
-                    &provenance.edit_map,
-                    cap,
-                    opt_acct,
-                ),
-                StageKind::Output => collect_policy_findings(
-                    edition,
-                    plan.postcondition_matchers(),
-                    packs,
-                    stage_text,
-                    pass_idx,
-                    &provenance.edit_map,
-                    cap,
-                    opt_acct,
-                ),
-            }
+        let stage_text = candidate_as_str.unwrap_or(decoded);
+        let pass_idx = provenance.edit_map.passes().len();
+        let nfc_changed = provenance
+            .edit_map
+            .passes()
+            .last()
+            .is_some_and(|p| p.rule() == RuleId::NON_NFC_V1);
+        let packs = resolved.repertoire().pack_set();
+        let cap = options.findings;
+        match stage {
+            StageKind::Candidate => collect_policy_findings(
+                edition,
+                plan.candidate_matchers(),
+                packs,
+                stage_text,
+                pass_idx,
+                &provenance.edit_map,
+                cap,
+                detail_acct,
+            )?,
+            StageKind::Output if nfc_changed => collect_policy_findings(
+                edition,
+                plan.output_matchers_after_nfc(),
+                packs,
+                stage_text,
+                pass_idx,
+                &provenance.edit_map,
+                cap,
+                detail_acct,
+            )?,
+            StageKind::Output => collect_policy_findings(
+                edition,
+                plan.postcondition_matchers(),
+                packs,
+                stage_text,
+                pass_idx,
+                &provenance.edit_map,
+                cap,
+                detail_acct,
+            )?,
         }
     } else {
         (Vec::new(), SectionState::Complete, 0)
@@ -2547,8 +2192,7 @@ fn finish_refusal_evaluation<'a>(
             &provenance.edit_map,
             options.observations,
             options.exclude_plain_ascii_whitespace,
-            opt_acct,
-        )
+        )?
     } else {
         (Vec::new(), SectionState::Omitted, 0)
     };
@@ -2564,47 +2208,34 @@ fn finish_refusal_evaluation<'a>(
         known_output_bytes,
     );
 
+    // The candidate is optional evidence: one longer than the output cap is left out rather
+    // than turning the refusal into a capacity error.
+    let fits = |text: &str| u64::try_from(text.len()).is_ok_and(|len| len <= output_limit);
     let diagnostic_candidate = if options.refused_candidate && !is_prelim_conflict {
         if let Some(ts) = reconstructed_cand.take() {
-            if u64::try_from(ts.inner.len()).unwrap_or(u64::MAX) <= output_limit {
-                Some(Cow::Owned(ts.inner))
-            } else {
-                let mut ts = ts;
-                ts.release(opt_acct.storage.as_deref_mut());
-                None
-            }
-        } else if let Some(cand) = candidate_str_opt.as_ref() {
-            if u64::try_from(cand.len()).unwrap_or(u64::MAX) <= output_limit {
-                match cand {
-                    Cow::Borrowed(s) => Some(Cow::Borrowed(*s)),
-                    Cow::Owned(s) => {
-                        let mut owned = String::new();
-                        let mut cap = 0usize;
-                        opt_acct
-                            .push_str_tracked(&mut owned, &mut cap, s)
-                            .ok()
-                            .map(|()| Cow::Owned(owned))
-                    }
+            fits(&ts.inner).then_some(Cow::Owned(ts.inner))
+        } else if let Some(cand) = candidate_str_opt.as_ref().filter(|cand| fits(cand)) {
+            match cand {
+                Cow::Borrowed(s) => Some(Cow::Borrowed(*s)),
+                Cow::Owned(s) => {
+                    let mut owned = String::new();
+                    let mut cap = 0usize;
+                    detail_acct.push_str_tracked(&mut owned, &mut cap, s)?;
+                    Some(Cow::Owned(owned))
                 }
-            } else {
-                None
             }
-        } else if provenance.edit_map.passes().is_empty()
-            && u64::try_from(decoded.len()).unwrap_or(u64::MAX) <= output_limit
+        } else if candidate_str_opt.is_none()
+            && provenance.edit_map.passes().is_empty()
+            && fits(decoded)
         {
             let mut owned = String::new();
             let mut cap = 0usize;
-            opt_acct
-                .push_str_tracked(&mut owned, &mut cap, decoded)
-                .ok()
-                .map(|()| Cow::Owned(owned))
+            detail_acct.push_str_tracked(&mut owned, &mut cap, decoded)?;
+            Some(Cow::Owned(owned))
         } else {
             None
         }
     } else {
-        if let Some(mut ts) = reconstructed_cand.take() {
-            ts.release(opt_acct.storage.as_deref_mut());
-        }
         None
     };
     if diagnostic_candidate.is_some() {
@@ -2614,12 +2245,6 @@ fn finish_refusal_evaluation<'a>(
             OffsetUnit::Bytes,
             SourceStage::RefusedCandidate,
         ));
-    }
-
-    usage.optional_work = usage.optional_work.saturating_add(opt_acct.work.spent());
-    if let Some(storage) = opt_acct.storage.as_deref() {
-        usage.peak_optional_storage_bytes =
-            usage.peak_optional_storage_bytes.max(storage.peak_bytes());
     }
 
     let refused = Refused {
@@ -2642,16 +2267,14 @@ fn finish_refusal_evaluation<'a>(
         omitted_findings,
         observations,
         omitted_observations,
-        edit_map: None,
         limits,
-        usage: *usage,
     };
-    Evaluation {
+    Ok(Evaluation {
         outcome: Outcome::Refuse(refused),
         report,
         edition: policy_edition,
         _borrow: PhantomData,
-    }
+    })
 }
 
 const fn decoded_info(id: SourceId) -> SourceInfo {
@@ -2677,7 +2300,6 @@ fn invalid_encoding_evaluation<'a>(
     consumed_signature: Option<Span>,
     orig_info: SourceInfo,
     policy_edition: Edition,
-    usage: ExecutionUsage,
 ) -> Evaluation<'a> {
     let orig_id = orig_info.id();
     let refused = Refused {
@@ -2704,60 +2326,10 @@ fn invalid_encoding_evaluation<'a>(
         omitted_findings: 0,
         observations: Vec::new(),
         omitted_observations: 0,
-        edit_map: None,
         limits: LimitList::empty(),
-        usage,
     };
     Evaluation {
         outcome: Outcome::Refuse(refused),
-        report,
-        edition: policy_edition,
-        _borrow: PhantomData,
-    }
-}
-
-fn incomplete_evaluation<'a>(
-    exhaustion: Exhaustion,
-    policy_edition: Edition,
-    sources: SourceList,
-    options: &ReportOptions,
-    usage: ExecutionUsage,
-) -> Evaluation<'a> {
-    let report = Report {
-        counts_state: if options.counts {
-            SectionState::Incomplete(exhaustion)
-        } else {
-            SectionState::Omitted
-        },
-        findings_state: if options.findings > 0 {
-            SectionState::Incomplete(exhaustion)
-        } else {
-            SectionState::Omitted
-        },
-        observations_state: if options.observations > 0 {
-            SectionState::Incomplete(exhaustion)
-        } else {
-            SectionState::Omitted
-        },
-        edit_map_state: if options.edit_map {
-            SectionState::Incomplete(exhaustion)
-        } else {
-            SectionState::Omitted
-        },
-        input_counts: None,
-        candidate_counts: None,
-        output_counts: None,
-        sources,
-        findings: Vec::new(),
-        omitted_findings: 0,
-        observations: Vec::new(),
-        omitted_observations: 0,
-        edit_map: None,
-        limits: LimitList::empty(),
-        usage,
-    };
-    Evaluation {
-        outcome: Outcome::Incomplete(exhaustion),
         report,
         edition: policy_edition,
         _borrow: PhantomData,
@@ -2788,14 +2360,6 @@ fn consumed_signature_on_invalid_encoding(
     }
 }
 
-fn map_span_compute_err(err: SpanComputeError<Exhaustion>) -> Exhaustion {
-    match err {
-        SpanComputeError::Meter(ex) => ex,
-        SpanComputeError::AllocationFailed => Exhaustion::AllocationFailed,
-        SpanComputeError::WorkingStorage => Exhaustion::WorkingStorage,
-    }
-}
-
 fn attribute_pass_span(
     edit_map: &EditMap,
     pass_idx: usize,
@@ -2805,15 +2369,7 @@ fn attribute_pass_span(
     let (Ok(start), Ok(end)) = (Offset::try_from(span.start), Offset::try_from(span.end)) else {
         return Err(Exhaustion::Internal);
     };
-    edit_map
-        .try_attribute_pass_range_tracked(
-            pass_idx,
-            start,
-            end,
-            &mut acct.work,
-            acct.storage.as_deref_mut(),
-        )
-        .map_err(map_span_compute_err)
+    edit_map.try_attribute_pass_range_tracked(pass_idx, start, end, acct.storage.as_deref_mut())
 }
 
 fn attribute_pass_ranges(
@@ -2832,13 +2388,12 @@ fn attribute_pass_ranges(
             pass_idx,
             r.start,
             r.end,
-            &mut acct.work,
             acct.storage.as_deref_mut(),
         ) {
             Ok(out) => out,
             Err(err) => {
                 exact_spans.release(acct.storage.as_deref_mut());
-                return Err(map_span_compute_err(err));
+                return Err(err);
             }
         };
         match mapped {
@@ -2892,14 +2447,8 @@ fn whole_output_attribution_tracked(
         )
         .map_or(Attribution::Unavailable, Attribution::Covering));
     }
-    let attr = edit_map
-        .attribute_output_range_tracked(
-            0,
-            output_bytes,
-            &mut acct.work,
-            acct.storage.as_deref_mut(),
-        )
-        .map_err(map_span_compute_err)?;
+    let attr =
+        edit_map.attribute_output_range_tracked(0, output_bytes, acct.storage.as_deref_mut())?;
     if matches!(attr, Attribution::Unavailable) {
         Ok(Span::new(
             edit_map.original_source().id(),
@@ -2912,13 +2461,12 @@ fn whole_output_attribution_tracked(
     }
 }
 
-fn measure_str(edition: Edition, text: &str, work: &mut WorkMeter) -> Result<Counts, Exhaustion> {
+fn measure_str(edition: Edition, text: &str) -> Counts {
     let mut meter = OutputMeter::new(edition, [None; 4]);
-    let mut chars = text.char_indices();
-    while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
+    for (offset, scalar) in text.char_indices() {
         meter.scalar(offset, scalar);
     }
-    Ok(meter.into_counts())
+    meter.into_counts()
 }
 
 struct ProvenanceReplayEntries<'a> {
@@ -3030,6 +2578,9 @@ fn reconstruct_stage_text(
     replay_entries_tracked(entries, decoded, resolved, acct).map(Some)
 }
 
+/// Input, candidate and output counts, and the counts section's state.
+type SectionCounts = (Option<Counts>, Option<Counts>, Option<Counts>, SectionState);
+
 fn compute_pass_counts(
     edition: Edition,
     decoded: &str,
@@ -3038,34 +2589,22 @@ fn compute_pass_counts(
     fast_counts: Option<Counts>,
     resolved: &Policy,
     acct: &mut Accounting<'_>,
-) -> (Option<Counts>, Option<Counts>, Option<Counts>, SectionState) {
+) -> Result<SectionCounts, Exhaustion> {
     if ledger.is_empty()
         && let Some(counts) = fast_counts
     {
-        if let Err(ex) = acct
-            .work
-            .charge_u64(u64::try_from(counts.scalars).unwrap_or(u64::MAX))
-        {
-            return (None, None, None, SectionState::Incomplete(ex));
-        }
-        return (
+        return Ok((
             Some(counts),
             Some(counts),
             Some(counts),
             SectionState::Complete,
-        );
+        ));
     }
-    let input_counts = match measure_str(edition, decoded, &mut acct.work) {
-        Ok(counts) => counts,
-        Err(ex) => return (None, None, None, SectionState::Incomplete(ex)),
-    };
+    let input_counts = measure_str(edition, decoded);
     let output_counts = if ledger.is_empty() {
         input_counts
     } else {
-        match measure_str(edition, output, &mut acct.work) {
-            Ok(counts) => counts,
-            Err(ex) => return (Some(input_counts), None, None, SectionState::Incomplete(ex)),
-        }
+        measure_str(edition, output)
     };
     let has_nfc = ledger
         .records()
@@ -3078,10 +2617,8 @@ fn compute_pass_counts(
             .records()
             .iter()
             .any(|r| r.rule() != RuleId::NON_NFC_V1);
-        if !has_non_nfc {
-            input_counts
-        } else {
-            let mut pre_nfc = match RepairLedger::replay_records_tracked(
+        if has_non_nfc {
+            let mut pre_nfc = RepairLedger::replay_records_tracked(
                 ledger
                     .records()
                     .iter()
@@ -3089,38 +2626,20 @@ fn compute_pass_counts(
                 decoded,
                 resolved,
                 acct,
-            ) {
-                Ok(pre_nfc) => pre_nfc,
-                Err(ex) => {
-                    return (
-                        Some(input_counts),
-                        None,
-                        Some(output_counts),
-                        SectionState::Incomplete(ex),
-                    );
-                }
-            };
-            let res = measure_str(edition, pre_nfc.as_str(), &mut acct.work);
+            )?;
+            let counts = measure_str(edition, pre_nfc.as_str());
             pre_nfc.release(acct.storage.as_deref_mut());
-            match res {
-                Ok(counts) => counts,
-                Err(ex) => {
-                    return (
-                        Some(input_counts),
-                        None,
-                        Some(output_counts),
-                        SectionState::Incomplete(ex),
-                    );
-                }
-            }
+            counts
+        } else {
+            input_counts
         }
     };
-    (
+    Ok((
         Some(input_counts),
         Some(candidate_counts),
         Some(output_counts),
         SectionState::Complete,
-    )
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3128,18 +2647,14 @@ fn compute_refuse_counts(
     edition: Edition,
     decoded: &str,
     candidate_text: Option<&str>,
-    reconstruct_err: Option<Exhaustion>,
     stage: Option<StageKind>,
     reason: &RefusalReason,
     provenance: &Provenance,
     resolved: &Policy,
     mandatory_counts: Option<Counts>,
     acct: &mut Accounting<'_>,
-) -> (Option<Counts>, Option<Counts>, Option<Counts>, SectionState) {
-    let input_counts = match measure_str(edition, decoded, &mut acct.work) {
-        Ok(counts) => counts,
-        Err(ex) => return (None, None, None, SectionState::Incomplete(ex)),
-    };
+) -> Result<SectionCounts, Exhaustion> {
+    let input_counts = measure_str(edition, decoded);
 
     if matches!(
         reason,
@@ -3149,47 +2664,29 @@ fn compute_refuse_counts(
             ..
         }
     ) {
-        return (Some(input_counts), None, None, SectionState::Complete);
+        return Ok((Some(input_counts), None, None, SectionState::Complete));
     }
 
     if stage == Some(StageKind::Candidate) {
         let cand_counts = if provenance.edit_map.passes().is_empty() {
             Some(input_counts)
-        } else if let Some(cand) = candidate_text {
-            match measure_str(edition, cand, &mut acct.work) {
-                Ok(counts) => Some(counts),
-                Err(ex) => {
-                    return (Some(input_counts), None, None, SectionState::Incomplete(ex));
-                }
-            }
-        } else if let Some(ex) = reconstruct_err {
-            return (Some(input_counts), None, None, SectionState::Incomplete(ex));
         } else {
-            None
+            candidate_text.map(|cand| measure_str(edition, cand))
         };
-        return (
+        return Ok((
             Some(input_counts),
             cand_counts,
             None,
             SectionState::Complete,
-        );
+        ));
     }
 
     let output_counts = if let Some(counts) = mandatory_counts {
         Some(counts)
     } else if provenance.edit_map.passes().is_empty() {
         Some(input_counts)
-    } else if let Some(cand) = candidate_text {
-        match measure_str(edition, cand, &mut acct.work) {
-            Ok(counts) => Some(counts),
-            Err(ex) => {
-                return (Some(input_counts), None, None, SectionState::Incomplete(ex));
-            }
-        }
-    } else if let Some(ex) = reconstruct_err {
-        return (Some(input_counts), None, None, SectionState::Incomplete(ex));
     } else {
-        None
+        candidate_text.map(|cand| measure_str(edition, cand))
     };
 
     let passes = provenance.edit_map.passes();
@@ -3201,42 +2698,26 @@ fn compute_refuse_counts(
     } else if passes.len() == 1 {
         Some(input_counts)
     } else {
-        match reconstruct_stage_text(decoded, provenance, resolved, true, acct) {
-            Ok(Some(mut pre_nfc)) => {
-                let res = measure_str(edition, pre_nfc.as_str(), &mut acct.work);
+        match reconstruct_stage_text(decoded, provenance, resolved, true, acct)? {
+            Some(mut pre_nfc) => {
+                let counts = measure_str(edition, pre_nfc.as_str());
                 pre_nfc.release(acct.storage.as_deref_mut());
-                match res {
-                    Ok(counts) => Some(counts),
-                    Err(ex) => {
-                        return (
-                            Some(input_counts),
-                            None,
-                            output_counts,
-                            SectionState::Incomplete(ex),
-                        );
-                    }
-                }
+                Some(counts)
             }
-            Ok(None) => None,
-            Err(ex) => {
-                return (
-                    Some(input_counts),
-                    None,
-                    output_counts,
-                    SectionState::Incomplete(ex),
-                );
-            }
+            None => None,
         }
     };
 
-    (
+    Ok((
         Some(input_counts),
         candidate_counts,
         output_counts,
         SectionState::Complete,
-    )
+    ))
 }
 
+/// Keep a finding while fewer than `cap` are kept, and count the rest in `omitted`. Findings are
+/// detail: they draw on no storage cap.
 #[allow(clippy::too_many_arguments)]
 fn record_collected_finding(
     matcher: PolicyMatcher,
@@ -3248,9 +2729,6 @@ fn record_collected_finding(
     findings: &mut Vec<PolicyFinding>,
     findings_cap: &mut usize,
     omitted: &mut usize,
-    state: &mut SectionState,
-    work: &mut WorkMeter,
-    mut storage: Option<&mut StorageAccount>,
 ) -> Result<MatchControl, Exhaustion> {
     let Some(span) = span else {
         return Ok(MatchControl::Continue);
@@ -3261,28 +2739,13 @@ fn record_collected_finding(
     }
     let attribution = match (Offset::try_from(span.start), Offset::try_from(span.end)) {
         (Ok(start), Ok(end)) => {
-            match edit_map.try_attribute_pass_range_tracked(
-                pass_idx,
-                start,
-                end,
-                work,
-                storage.as_deref_mut(),
-            ) {
-                Ok(attr) => attr,
-                Err(err) => {
-                    *state = SectionState::Incomplete(map_span_compute_err(err));
-                    Attribution::Unavailable
-                }
-            }
+            edit_map.try_attribute_pass_range_tracked(pass_idx, start, end, None)?
         }
         _ => Attribution::Unavailable,
     };
-    let needed = findings
-        .len()
-        .checked_add(1)
-        .ok_or(Exhaustion::WorkingStorage)?;
+    let needed = findings.len().checked_add(1).ok_or(Exhaustion::Internal)?;
     if needed > *findings_cap {
-        crate::execution::grow_tracked_vec(findings, findings_cap, needed, true, storage)
+        crate::execution::grow_tracked_vec(findings, findings_cap, needed, true, None)
             .map_err(Accounting::map_storage_fail)?;
     }
     findings.push(PolicyFinding {
@@ -3303,115 +2766,56 @@ fn collect_policy_findings(
     edit_map: &EditMap,
     cap: usize,
     acct: &mut Accounting<'_>,
-) -> (Vec<PolicyFinding>, SectionState, usize) {
+) -> Result<(Vec<PolicyFinding>, SectionState, usize), Exhaustion> {
     let mut findings = Vec::new();
     let mut findings_cap = 0usize;
     let mut omitted = 0usize;
-    let mut state = SectionState::Complete;
 
     for entry in matchers {
-        let res = match entry.matcher {
+        let mut record = |span: Option<Range<usize>>, kind: FindingKind| {
+            record_collected_finding(
+                entry.matcher,
+                span,
+                kind,
+                pass_idx,
+                edit_map,
+                cap,
+                &mut findings,
+                &mut findings_cap,
+                &mut omitted,
+            )
+        };
+        match entry.matcher {
             PolicyMatcher::Repertoire => {
-                let Some(packs) = packs else {
-                    return (
-                        findings,
-                        SectionState::Incomplete(Exhaustion::Internal),
-                        omitted,
-                    );
-                };
-                crate::profile::repertoire::matches(
-                    edition,
-                    packs,
-                    stage_text,
-                    &mut acct.work,
-                    |span, kind, work| {
-                        record_collected_finding(
-                            entry.matcher,
-                            span,
-                            kind,
-                            pass_idx,
-                            edit_map,
-                            cap,
-                            &mut findings,
-                            &mut findings_cap,
-                            &mut omitted,
-                            &mut state,
-                            work,
-                            acct.storage.as_deref_mut(),
-                        )
-                    },
-                )
+                let packs = packs.ok_or(Exhaustion::Internal)?;
+                crate::profile::repertoire::matches(edition, packs, stage_text, record)?
             }
             PolicyMatcher::Rule(RuleId::NON_NFC_V1) => {
-                scan::run_non_nfc(edition, stage_text, true, acct, |span, acct| {
-                    record_collected_finding(
-                        entry.matcher,
-                        Some(span),
-                        FindingKind::NonNfc,
-                        pass_idx,
-                        edit_map,
-                        cap,
-                        &mut findings,
-                        &mut findings_cap,
-                        &mut omitted,
-                        &mut state,
-                        &mut acct.work,
-                        acct.storage.as_deref_mut(),
-                    )
-                })
+                scan::run_non_nfc(edition, stage_text, acct, |span, _| {
+                    record(Some(span), FindingKind::NonNfc)
+                })?
             }
-            PolicyMatcher::Rule(rule) => scan::run_rule(
-                edition,
-                stage_text,
-                true,
-                rule,
-                &mut acct.work,
-                |span, kind, work| {
-                    record_collected_finding(
-                        entry.matcher,
-                        span,
-                        kind,
-                        pass_idx,
-                        edit_map,
-                        cap,
-                        &mut findings,
-                        &mut findings_cap,
-                        &mut omitted,
-                        &mut state,
-                        work,
-                        acct.storage.as_deref_mut(),
-                    )
-                },
-            ),
+            PolicyMatcher::Rule(rule) => scan::run_rule(edition, stage_text, rule, record)?,
         };
-
-        if let Err(ex) = res {
-            return (findings, SectionState::Incomplete(ex), omitted);
-        }
     }
 
-    (findings, SectionState::after_cap(state, omitted), omitted)
+    Ok((findings, SectionState::finished(omitted), omitted))
 }
 
+/// Observations are detail: `cap` bounds them, and they draw on no storage cap.
 fn collect_observations(
     edition: Edition,
     decoded: &str,
     edit_map: &EditMap,
     cap: usize,
     exclude_plain_ascii_whitespace: bool,
-    acct: &mut Accounting<'_>,
-) -> (Vec<TextObservation>, SectionState, usize) {
+) -> Result<(Vec<TextObservation>, SectionState, usize), Exhaustion> {
     let mut observations = Vec::new();
     let mut observations_cap = 0usize;
     let mut omitted = 0usize;
-    let mut chars = decoded.char_indices();
+    let mut acct = Accounting::new(None);
 
-    loop {
-        let (offset, scalar) = match acct.work.next_char_index(&mut chars) {
-            Ok(Some(pair)) => pair,
-            Ok(None) => break,
-            Err(ex) => return (observations, SectionState::Incomplete(ex), omitted),
-        };
+    for (offset, scalar) in decoded.char_indices() {
         if exclude_plain_ascii_whitespace && matches!(scalar, ' ' | '\n') {
             continue;
         }
@@ -3423,22 +2827,10 @@ fn collect_observations(
             omitted += 1;
             continue;
         }
-        let Ok(start) = Offset::try_from(offset) else {
-            return (
-                observations,
-                SectionState::Incomplete(Exhaustion::Internal),
-                omitted,
-            );
-        };
-        let Ok(end) = Offset::try_from(offset + scalar.len_utf8()) else {
-            return (
-                observations,
-                SectionState::Incomplete(Exhaustion::Internal),
-                omitted,
-            );
-        };
-        let attribution = edit_map.attribute_decoded_range(start, end);
-        if let Err(ex) = acct.push_tracked(
+        let start = Offset::try_from(offset).map_err(|_| Exhaustion::Internal)?;
+        let end = Offset::try_from(offset + scalar.len_utf8()).map_err(|_| Exhaustion::Internal)?;
+        let attribution = edit_map.try_attribute_pass_range_tracked(0, start, end, None)?;
+        acct.push_tracked(
             &mut observations,
             &mut observations_cap,
             TextObservation {
@@ -3447,12 +2839,10 @@ fn collect_observations(
                 classes,
                 attribution,
             },
-        ) {
-            return (observations, SectionState::Incomplete(ex), omitted);
-        }
+        )?;
     }
 
-    (observations, SectionState::finished(omitted), omitted)
+    Ok((observations, SectionState::finished(omitted), omitted))
 }
 
 #[allow(clippy::indexing_slicing)] // Unit selects fixed 4-element array slots.
@@ -3514,7 +2904,18 @@ mod slice_b_tests {
     use super::*;
     use crate::{Action, LimitBounds, PackId, PackSet, PolicyBuilder, PresetId, Repertoire};
 
-    fn assert_eval_parity(actual: &Evaluation<'_>, oracle: &Evaluation<'_>, ctx: &str) {
+    fn assert_eval_parity(
+        actual: &Result<Evaluation<'_>, OperationError>,
+        oracle: &Result<Evaluation<'_>, OperationError>,
+        ctx: &str,
+    ) {
+        let (actual, oracle) = match (actual, oracle) {
+            (Ok(actual), Ok(oracle)) => (actual, oracle),
+            (actual, oracle) => {
+                assert_eq!(actual.as_ref().err(), oracle.as_ref().err(), "{ctx}: error");
+                return;
+            }
+        };
         assert_eq!(actual.edition(), oracle.edition(), "{ctx}: edition");
         assert_eq!(actual.outcome(), oracle.outcome(), "{ctx}: outcome");
         let ar = actual.report();
@@ -3558,24 +2959,8 @@ mod slice_b_tests {
             or.edit_map_state(),
             "{ctx}: edit_map_state"
         );
-        assert_eq!(ar.edit_map, or.edit_map, "{ctx}: edit_map");
         assert_eq!(ar.limits(), or.limits(), "{ctx}: limits");
         assert_eq!(ar.sources(), or.sources(), "{ctx}: sources");
-        assert_eq!(
-            ar.usage().input_bytes(),
-            or.usage().input_bytes(),
-            "{ctx}: input_bytes"
-        );
-        assert_eq!(
-            ar.usage().output_bytes(),
-            or.usage().output_bytes(),
-            "{ctx}: output_bytes"
-        );
-        assert_eq!(
-            ar.usage().optional_work(),
-            or.usage().optional_work(),
-            "{ctx}: optional_work"
-        );
     }
 
     #[test]
@@ -3680,7 +3065,7 @@ mod slice_b_tests {
             ReportOptions::new().counts(false).observations(2),
         ];
 
-        let budget = Budget::for_max_input(65_536);
+        let budget = Options::for_max_input(65_536);
 
         for &edition in Edition::installed() {
             for field in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
@@ -3753,7 +3138,7 @@ mod slice_b_tests {
             ),
         ];
 
-        let budget = Budget::for_max_input(1024);
+        let budget = Options::for_max_input(1024);
         let opts = ReportOptions::new()
             .counts(true)
             .findings(16)
@@ -3818,8 +3203,10 @@ mod slice_b_tests {
         }
     }
 
+    /// Every storage cap gives the complete result or the storage capacity error, never a
+    /// partial result, and a larger cap never turns a result back into an error.
     #[test]
-    fn fast_path_work_budgets_are_strictly_monotonic_from_zero() {
+    fn storage_caps_give_the_complete_result_or_the_capacity_error() {
         let prose_lat = PolicyBuilder::new(Edition::U18_0_2026)
             .preset(PresetId::PROSE_V1)
             .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
@@ -3851,48 +3238,60 @@ mod slice_b_tests {
         ];
 
         let opts = ReportOptions::new();
+        let options = Options::for_max_input(65_536);
         for (idx, &(profile, text)) in cases.iter().enumerate() {
+            let units = text.encode_utf16().collect::<Vec<_>>();
             for input in [
                 Input::str(text),
                 Input::utf8_bytes(text.as_bytes()),
-                Input::utf16_units(&text.encode_utf16().collect::<Vec<_>>()),
+                Input::utf16_units(&units),
             ] {
-                let full_ev =
-                    profile.evaluate_with_options(input, Budget::for_max_input(65_536), &opts);
-                let ceiling = full_ev.report().usage().work() + 16;
-                let mut decided: Option<Outcome<'_>> = None;
-                for w in 0..=ceiling {
-                    let b = Budget::for_max_input(65_536).with_work(w);
-                    let ev = profile.evaluate_with_options(input, b, &opts);
-                    match ev.outcome() {
-                        Outcome::Incomplete(Exhaustion::Work) => {
+                let full = profile
+                    .evaluate_with_options(input, options, &opts)
+                    .unwrap();
+                let at = |storage: u64| {
+                    profile.evaluate_with_options(input, options.with_storage_bytes(storage), &opts)
+                };
+                let (mut low, mut high) = (0u64, options.storage_bytes());
+                while low < high {
+                    let middle = low + (high - low) / 2;
+                    if at(middle).is_ok() {
+                        high = middle;
+                    } else {
+                        low = middle + 1;
+                    }
+                }
+                let mut caps: Vec<u64> = (0..20).map(|shift| 1u64 << shift).collect();
+                caps.extend([0, low.saturating_sub(1), low, low + 1]);
+                for storage in caps {
+                    match at(storage) {
+                        Ok(ev) => {
                             assert!(
-                                decided.is_none(),
-                                "case {idx} regressed at work={w} after deciding {decided:?}"
+                                storage >= low,
+                                "case {idx}: result below the boundary {low}"
                             );
+                            assert_eq!(ev, full, "case {idx}: storage={storage}");
                         }
-                        other => {
+                        Err(error) => {
+                            assert!(storage < low, "case {idx}: error above the boundary {low}");
                             assert_eq!(
-                                other,
-                                full_ev.outcome(),
-                                "case {idx} changed outcome at work={w}"
+                                error,
+                                OperationError::Capacity {
+                                    resource: crate::Resource::Storage,
+                                    limit: storage,
+                                },
+                                "case {idx}"
                             );
-                            if let Some(prev) = &decided {
-                                assert_eq!(other, prev, "case {idx} changed outcome at work={w}");
-                            } else {
-                                decided = Some(other.clone());
-                            }
                         }
                     }
                 }
-                assert!(decided.is_some(), "case {idx} never decided by {ceiling}");
             }
         }
     }
 
     #[test]
     fn differential_nfc_closure_skip_and_zwsp_witness() {
-        let budget = Budget::for_max_input(65_536);
+        let budget = Options::for_max_input(65_536);
         let opts = ReportOptions::new()
             .counts(true)
             .findings(64)
@@ -4000,7 +3399,9 @@ mod slice_b_tests {
             .action(RuleId::INVISIBLES_V1, Action::Reject)
             .build()
             .unwrap();
-        let ev_witness = custom_unrestricted.evaluate_with_options(witness, budget, &opts);
+        let ev_witness = custom_unrestricted
+            .evaluate_with_options(witness, budget, &opts)
+            .unwrap();
         let Outcome::Refuse(refused) = ev_witness.outcome() else {
             panic!(
                 "expected Refuse on ZWSP witness, got {:?}",
@@ -4018,7 +3419,7 @@ mod slice_b_tests {
             .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
             .build()
             .unwrap();
-        let ev_restricted = multi.evaluate_with_options(witness, budget, &opts);
+        let ev_restricted = multi.evaluate_with_options(witness, budget, &opts).unwrap();
         assert!(matches!(ev_restricted.outcome(), Outcome::Refuse(_)));
     }
 
@@ -4034,7 +3435,7 @@ mod slice_b_tests {
             .repertoire(Repertoire::unrestricted())
             .build()
             .unwrap();
-        let budget = Budget::for_max_input(1024);
+        let budget = Options::for_max_input(1024);
         let opts = ReportOptions::new().counts(false).findings(0);
 
         let mut latin_count = 0usize;
@@ -4057,7 +3458,8 @@ mod slice_b_tests {
                     &opts,
                     false,
                     false,
-                );
+                )
+                .unwrap();
                 let acc_p = ev_p.accepted().unwrap_or_else(|| {
                     panic!(
                         "prose@1 refused clean singleton {scalar:?}: {:?}",
@@ -4075,7 +3477,8 @@ mod slice_b_tests {
                         &opts,
                         false,
                         false,
-                    );
+                    )
+                    .unwrap();
                     let acc_l = ev_l.accepted().unwrap_or_else(|| {
                         panic!(
                             "label@1 refused clean singleton {scalar:?}: {:?}",

@@ -12,12 +12,23 @@ extern "C" {
  * text-policy C11 ABI (version 1)
  *
  * Design invariants:
- * - Zero C `enum` types: all status, outcome, encoding, exhaustion, refusal,
- *   action, unit and BOM discriminants use fixed-width `uint32_t` typedefs with
- *   explicit `#define` constants. Zero values fail closed: `TP_OUTCOME_INVALID`
- *   is `0`, a zero action, unit or BOM mode is `TP_STATUS_INVALID_ARGUMENT`,
- *   and a zeroed `tp_budget_t` returns `TP_OUTCOME_INCOMPLETE` with
- *   `TP_EXHAUSTION_INPUT_BYTES` for any non-empty input.
+ * - Zero C `enum` types: all status, outcome, encoding, refusal, action, unit
+ *   and BOM discriminants use fixed-width `uint32_t` typedefs with explicit
+ *   `#define` constants. Zero values fail closed: `TP_OUTCOME_INVALID` is `0`,
+ *   a zero action, unit or BOM mode is `TP_STATUS_INVALID_ARGUMENT`, and a
+ *   zeroed `tp_options_t` returns `TP_STATUS_INPUT_TOO_LARGE` for any
+ *   non-empty input.
+ * - Resource caps: `tp_options_t` caps the input, the output and the working
+ *   storage of one call. An input longer than its cap (counting 2 bytes per
+ *   UTF-16 code unit) is not evaluated: the call returns
+ *   `TP_STATUS_INPUT_TOO_LARGE` before decoding or copying anything. A call
+ *   that needs more output or storage than its cap returns
+ *   `TP_STATUS_OUTPUT_CAPACITY` or `TP_STATUS_STORAGE_CAPACITY` and no result;
+ *   a failed allocation returns `TP_STATUS_ALLOCATION_FAILED`. A call that
+ *   returns `TP_STATUS_OK` has evaluated the whole input.
+ * - JSON writers measure their output before writing it: a buffer too small
+ *   for all of it gets `TP_STATUS_BUFFER_TOO_SMALL`, the needed length in
+ *   `*out_len` and no bytes.
  * - Pointer-and-length inputs allow embedded NUL bytes. Output byte slices and
  *   UTF-8 buffers are exact byte ranges without implicit NUL termination.
  * - Thread safety:
@@ -55,27 +66,20 @@ typedef uint32_t tp_status_t;
 #define TP_STATUS_BUFFER_TOO_SMALL UINT32_C(4)
 #define TP_STATUS_UNSUPPORTED UINT32_C(5)
 #define TP_STATUS_INTERNAL_ERROR UINT32_C(6)
+#define TP_STATUS_INPUT_TOO_LARGE UINT32_C(7)
+#define TP_STATUS_OUTPUT_CAPACITY UINT32_C(8)
+#define TP_STATUS_STORAGE_CAPACITY UINT32_C(9)
 
 typedef uint32_t tp_outcome_t;
 #define TP_OUTCOME_INVALID UINT32_C(0)
 #define TP_OUTCOME_PASS UINT32_C(1)
 #define TP_OUTCOME_REFUSE UINT32_C(2)
-#define TP_OUTCOME_INCOMPLETE UINT32_C(3)
 
 typedef uint32_t tp_encoding_t;
 #define TP_ENCODING_UTF8 UINT32_C(1)
 #define TP_ENCODING_UTF16_NATIVE UINT32_C(2)
 #define TP_ENCODING_UTF16_LE UINT32_C(3)
 #define TP_ENCODING_UTF16_BE UINT32_C(4)
-
-typedef uint32_t tp_exhaustion_t;
-#define TP_EXHAUSTION_NONE UINT32_C(0)
-#define TP_EXHAUSTION_INPUT_BYTES UINT32_C(1)
-#define TP_EXHAUSTION_OUTPUT_BYTES UINT32_C(2)
-#define TP_EXHAUSTION_WORK UINT32_C(3)
-#define TP_EXHAUSTION_WORKING_STORAGE UINT32_C(4)
-#define TP_EXHAUSTION_ALLOCATION_FAILED UINT32_C(5)
-#define TP_EXHAUSTION_INTERNAL UINT32_C(6)
 
 typedef uint32_t tp_refusal_class_t;
 #define TP_REFUSAL_NONE UINT32_C(0)
@@ -101,17 +105,17 @@ typedef uint32_t tp_bom_t;
 #define TP_BOM_TEXT UINT32_C(1)
 #define TP_BOM_STRIP UINT32_C(2)
 
-typedef struct tp_budget_t {
+/*
+ * Caps for one call, in bytes: the input (2 bytes per UTF-16 code unit), the
+ * UTF-8 length of each text the call produces (the decoded text of a UTF-16
+ * input and each repaired or accepted text) and the working storage the call
+ * holds at once. A refused candidate longer than the output cap is left out.
+ */
+typedef struct tp_options_t {
     uint64_t input_bytes;
     uint64_t output_bytes;
-    uint64_t working_storage_bytes;
-    uint64_t work;
-    uint8_t has_optional_work;
-    uint8_t has_optional_storage_bytes;
-    uint8_t _reserved[6];
-    uint64_t optional_work;
-    uint64_t optional_storage_bytes;
-} tp_budget_t;
+    uint64_t storage_bytes;
+} tp_options_t;
 
 typedef struct tp_report_options_t {
     uint8_t counts;
@@ -138,13 +142,15 @@ uint32_t tp_abi_version(void);
 tp_status_t tp_editions_json(uint8_t *out_buf, size_t out_cap, size_t *out_len);
 
 /*
- * Populate `*out_budget` with the documented default budget sized for
- * `max_input_bytes` (never pass an untrusted input's own length here).
+ * Populate `*out_options` with the default caps for inputs up to
+ * `max_input_bytes`: enough output and storage that every such input gets its
+ * result. Size it from what the application accepts, never from an untrusted
+ * input's own length.
  */
-tp_status_t tp_budget_for_max_input(uint64_t max_input_bytes, tp_budget_t *out_budget);
+tp_status_t tp_options_for_max_input(uint64_t max_input_bytes, tp_options_t *out_options);
 
-/* Populate `*out_options` with the default report options. */
-tp_status_t tp_report_options_default(tp_report_options_t *out_options);
+/* Populate `*out_report` with the default report options. */
+tp_status_t tp_report_options_default(tp_report_options_t *out_report);
 
 /*
  * Parse a pinned policy string, `tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK`, as
@@ -289,17 +295,20 @@ void tp_policy_builder_free(TpPolicyBuilder *builder);
  * `TP_STATUS_UNSUPPORTED`; use `tp_evaluate_utf16()` for native code units.
  *
  * `input_ptr` may be `NULL` only when `input_len == 0`.
- * `options` may be `NULL` to use `tp_report_options_default()`.
- * On success, `*out_eval` receives an owned evaluation handle (even when the
- * evaluation outcome itself is `TP_OUTCOME_REFUSE` or `TP_OUTCOME_INCOMPLETE`).
+ * `options` caps the call; `report` may be `NULL` to use
+ * `tp_report_options_default()`.
+ * On success, `*out_eval` receives an owned evaluation handle whose outcome is
+ * `TP_OUTCOME_PASS` or `TP_OUTCOME_REFUSE`. A cap the call needs more than
+ * returns its status (`TP_STATUS_INPUT_TOO_LARGE`, `TP_STATUS_OUTPUT_CAPACITY`
+ * or `TP_STATUS_STORAGE_CAPACITY`) with `*out_eval = NULL`.
  */
 tp_status_t tp_evaluate_bytes(
     const TpPolicy *policy,
     tp_encoding_t encoding,
     const uint8_t *input_ptr,
     size_t input_len,
-    const tp_budget_t *budget,
-    const tp_report_options_t *options,
+    const tp_options_t *options,
+    const tp_report_options_t *report,
     TpEvaluation **out_eval
 );
 
@@ -307,15 +316,15 @@ tp_status_t tp_evaluate_bytes(
  * Evaluate native-endian UTF-16 code units (`units_ptr` must be 2-byte aligned
  * when `units_len > 0`; lone surrogates are strictly refused).
  *
- * `units_ptr` may be `NULL` only when `units_len == 0`.
- * `options` may be `NULL` to use `tp_report_options_default()`.
+ * `units_ptr` may be `NULL` only when `units_len == 0`. `options`, `report`
+ * and the results follow `tp_evaluate_bytes()`.
  */
 tp_status_t tp_evaluate_utf16(
     const TpPolicy *policy,
     const uint16_t *units_ptr,
     size_t units_len,
-    const tp_budget_t *budget,
-    const tp_report_options_t *options,
+    const tp_options_t *options,
+    const tp_report_options_t *report,
     TpEvaluation **out_eval
 );
 
@@ -324,21 +333,22 @@ tp_status_t tp_evaluate_utf16(
  * installed edition whose ID is the `edition_len` bytes at `edition_ptr`, and
  * write canonical JSON into `out_buf`:
  * `counts` (`[{"scalars":N,"scripts":[{"code":"Thai","name":"Thai"}]}]`, most
- * scalars first), `edition` (the ID counted with), `encoding`, `exhaustion`, `outcome`
- * (`complete`, `incomplete` or `invalid-encoding`) and `usage`.
+ * scalars first), `edition` (the ID counted with), `encoding` (where a
+ * malformed input stops being well formed, or `null`) and `outcome`
+ * (`complete` or `invalid-encoding`).
  *
  * Each scalar counts once, under its whole Script_Extensions value: a character
  * several scripts share, such as the Arabic comma, counts under the set of
  * them, never under each. Common, Inherited and Unknown scalars (digits,
  * spaces, most punctuation and accents, unassigned code points) are not
- * counted. `budget` bounds decoding, one unit of work per scalar and the
- * storage for the counts, like an evaluation.
+ * counted. `options` caps the input, the decoded text and the storage for the
+ * counts, with the statuses of an evaluation.
  *
  * Encodings and `input_ptr` follow `tp_evaluate_bytes()`. Returns
  * `TP_STATUS_UNSUPPORTED` for an edition this build does not install, and
- * `TP_STATUS_BUFFER_TOO_SMALL` with the required length in `*out_len` if
- * `out_cap < *out_len`; a second call with a larger buffer recounts and writes
- * the same JSON.
+ * `TP_STATUS_BUFFER_TOO_SMALL` with the required length in `*out_len` and no
+ * bytes if `out_cap < *out_len`; a second call with a larger buffer recounts
+ * and writes the same JSON.
  */
 tp_status_t tp_scripts_bytes(
     const uint8_t *edition_ptr,
@@ -346,7 +356,7 @@ tp_status_t tp_scripts_bytes(
     tp_encoding_t encoding,
     const uint8_t *input_ptr,
     size_t input_len,
-    const tp_budget_t *budget,
+    const tp_options_t *options,
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len
@@ -358,7 +368,7 @@ tp_status_t tp_scripts_utf16(
     size_t edition_len,
     const uint16_t *units_ptr,
     size_t units_len,
-    const tp_budget_t *budget,
+    const tp_options_t *options,
     uint8_t *out_buf,
     size_t out_cap,
     size_t *out_len
@@ -369,12 +379,6 @@ void tp_evaluation_free(TpEvaluation *eval);
 
 /* Return the outcome discriminant, or `TP_OUTCOME_INVALID` if `eval == NULL`. */
 tp_outcome_t tp_evaluation_outcome(const TpEvaluation *eval);
-
-/*
- * Return the exhaustion reason for `TP_OUTCOME_INCOMPLETE`, or
- * `TP_EXHAUSTION_NONE` for other outcomes or `eval == NULL`.
- */
-tp_exhaustion_t tp_evaluation_exhaustion(const TpEvaluation *eval);
 
 /*
  * Borrow the accepted UTF-8 text (`TP_OUTCOME_PASS` only).
@@ -399,8 +403,8 @@ tp_refusal_class_t tp_evaluation_refusal_class(const TpEvaluation *eval);
  * and refusal-specific `matcher`/`conflict`/`limit`/`encoding` details; a rule
  * refusal at one character adds its `scalar` and Unicode `name`.
  * Returns `TP_STATUS_UNSUPPORTED` if the outcome is not `TP_OUTCOME_REFUSE`.
- * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with required length in `*out_len`) if
- * `out_cap < *out_len`, without mutating the evaluation.
+ * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with required length in `*out_len`) and
+ * no bytes if `out_cap < *out_len`, without mutating the evaluation.
  */
 tp_status_t tp_evaluation_refusal_json(
     const TpEvaluation *eval,
@@ -412,7 +416,8 @@ tp_status_t tp_evaluation_refusal_json(
 /*
  * Write canonical JSON array of coalesced repair ledger records into `out_buf`.
  * Each record contains `impact`, `original_attribution`, `output_span`,
- * `pass_range`, `replacement`, and `rule`.
+ * `pass_range`, `replacement`, and `rule`. A too-small buffer gets
+ * `TP_STATUS_BUFFER_TOO_SMALL`, the required length and no bytes.
  */
 tp_status_t tp_evaluation_ledger_json(
     const TpEvaluation *eval,
@@ -423,21 +428,20 @@ tp_status_t tp_evaluation_ledger_json(
 
 /*
  * Write canonical JSON report into `out_buf`, including `sources`,
- * `consumed_signature`, `usage`, `counts_state`/`counts`,
+ * `consumed_signature`, `counts_state`/`counts`,
  * `findings_state`/`findings`/`omitted_findings`,
  * `observations_state`/`observations`/`omitted_observations`,
  * `edit_map_state`, `limits`, `outcome`, `policy` (its `edition` and
  * `edition_digest`), and `diagnostic_candidate`.
  * Each `*_state` has `kind`: `complete` (lists everything found), `truncated`
- * (kept up to the report options' cap; `omitted_*` counts the rest),
- * `incomplete` (a budget ran out, named by `exhaustion`) or `omitted` (not
- * requested). Each finding and observation has `name`, the Unicode name of its
+ * (kept up to the report options' cap; `omitted_*` counts the rest) or
+ * `omitted` (not requested). Each finding and observation has `name`, the Unicode name of its
  * `scalar` (a control's Unicode 1.0 name, or a label such as `PRIVATE USE`),
  * or `null` when it has no single scalar. A styled letter or digit finding
  * gives its compatibility `decomposition_tag` (`<font>`, `<super>`, `<sub>`,
  * `<circle>` or `<square>`); other findings give `null`.
- * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with required length in `*out_len`) if
- * `out_cap < *out_len`, without mutating the evaluation.
+ * Returns `TP_STATUS_BUFFER_TOO_SMALL` (with required length in `*out_len`) and
+ * no bytes if `out_cap < *out_len`, without mutating the evaluation.
  */
 tp_status_t tp_evaluation_report_json(
     const TpEvaluation *eval,

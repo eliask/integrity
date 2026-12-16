@@ -10,10 +10,10 @@ use std::path::Path;
 use text_policy::inspection::{
     INSPECTION_FORMAT, Inspection, InspectionOutcome, InspectionPlan, Population, scalar_inventory,
 };
-use text_policy::{Budget, Class, Edition, Input};
+use text_policy::{Class, Edition, Input, OperationError, Options};
 
 use crate::json::{JcsValue, ParseLimits};
-use crate::render::{exhaustion_id, json_string};
+use crate::render::{error_id, json_error, json_string, stop_outcome};
 use crate::sha256::{Sha256, hex_digest, sha256};
 
 const SUMMARY_FORMAT: &str = "inspection-summary-experimental-1";
@@ -22,6 +22,25 @@ const INVENTORY_FORMAT: &str = "inspection-inventory-experimental-1";
 const DEFAULT_SPANS: usize = 4;
 const DEFAULT_WITNESSES: usize = 5;
 const HISTOGRAM_BOUNDS: [u64; 5] = [16, 64, 256, 1024, 4096];
+const DEFAULT_INPUT_BYTES: u64 = 131_072;
+
+/// Aggregate bounds on what a run over samples retains, far above the corpus in
+/// `text-policy/tools/corpus` (7,976 records in 13 strata).
+#[derive(Clone, Copy)]
+struct Bounds {
+    /// Sample IDs, kept to refuse duplicates.
+    ids: usize,
+    /// Bytes of those sample IDs.
+    id_bytes: usize,
+    /// Strata in one summary.
+    strata: usize,
+}
+
+const DEFAULT_BOUNDS: Bounds = Bounds {
+    ids: 1_000_000,
+    id_bytes: 67_108_864,
+    strata: 4_096,
+};
 
 pub(crate) const HELP: &str = "\
 Count what texts contain under one edition. The format is experimental.
@@ -43,9 +62,13 @@ options.
 Counts are complete for every completed text; --spans (default 4) bounds the spans kept per
 feature and --witnesses (default 5) the lowest-hash spans a summary keeps per feature.
 --inventory counts every Unicode scalar value; --ranges lists one population's ranges.
-Budgets per text: --input-bytes 131072, --work 8388608.
+Caps per text: --input-bytes 131072 (a longer text is not inspected) and --storage-bytes
+(working storage; the default scales with --input-bytes).
+Bounds per run: --max-ids 1000000 and --max-id-bytes 67108864 (sample IDs kept), --max-strata
+4096 (strata in a summary, also when merging). Exceeding a bound is an error.
 A match is not a refusal. Exit status: 0 complete, 1 invalid encoding of FILE,
-2 usage, input or output error, 3 a text ran out of budget.
+2 usage, input or output error or an exceeded bound, 3 a text not inspected or stopped at a
+cap.
 ";
 
 type CliResult<T> = Result<T, (u8, String)>;
@@ -71,15 +94,16 @@ enum Mode {
     Ranges(String),
 }
 
-struct Options {
+struct Args {
     mode: Mode,
     edition: Edition,
     spans: usize,
     witnesses: usize,
-    budget: Budget,
+    caps: Options,
+    bounds: Bounds,
 }
 
-fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
+fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Args>> {
     let mut args = args.peekable();
     let mut text: Option<OsString> = None;
     let mut samples = None;
@@ -91,8 +115,9 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
     let mut ranges = None;
     let mut spans = DEFAULT_SPANS;
     let mut witnesses = DEFAULT_WITNESSES;
-    let mut input_bytes = 131_072u64;
-    let mut work = 8_388_608u64;
+    let mut input_bytes = DEFAULT_INPUT_BYTES;
+    let mut storage_bytes = None;
+    let mut bounds = DEFAULT_BOUNDS;
     let mut edition: Option<OsString> = None;
     let mut positional = false;
     let mut words = 0usize;
@@ -123,7 +148,16 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
             Some("--input-bytes") => {
                 input_bytes = number(value("--input-bytes")?, "--input-bytes")?
             }
-            Some("--work") => work = number(value("--work")?, "--work")?,
+            Some("--storage-bytes") => {
+                storage_bytes = Some(number(value("--storage-bytes")?, "--storage-bytes")?);
+            }
+            Some("--max-ids") => bounds.ids = to_usize(number(value("--max-ids")?, "--max-ids")?),
+            Some("--max-id-bytes") => {
+                bounds.id_bytes = to_usize(number(value("--max-id-bytes")?, "--max-id-bytes")?);
+            }
+            Some("--max-strata") => {
+                bounds.strata = to_usize(number(value("--max-strata")?, "--max-strata")?);
+            }
             Some("--merge") => merge = Some(Vec::new()),
             Some("--edition") => {
                 if edition.replace(value("--edition")?).is_some() {
@@ -180,10 +214,11 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
     } else {
         Mode::Text(text.unwrap_or_else(|| "-".into()))
     };
-    let budget = Budget::new()
-        .with_input_bytes(input_bytes)
-        .with_output_bytes(input_bytes.saturating_mul(4))
-        .with_work(work);
+    let caps = Options::for_max_input(input_bytes);
+    let caps = match storage_bytes {
+        Some(bytes) => caps.with_storage_bytes(bytes),
+        None => caps,
+    };
     let edition = match edition {
         None => Edition::newest().ok_or_else(|| usage("this build installs no Unicode edition"))?,
         Some(raw) => raw.to_str().and_then(Edition::from_id).ok_or_else(|| {
@@ -194,12 +229,13 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
             ))
         })?,
     };
-    Ok(Some(Options {
+    Ok(Some(Args {
         mode,
         edition,
         spans,
         witnesses,
-        budget,
+        caps,
+        bounds,
     }))
 }
 
@@ -231,13 +267,13 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
             0
         }
         Mode::Text(path) => {
-            let bytes = read_file(path, to_usize(options.budget.input_bytes()))?;
-            let outcome = plan.inspect(Input::utf8_bytes(&bytes), options.budget);
+            let bytes = read_file(path, to_usize(options.caps.input_bytes()))?;
+            let outcome = plan.inspect(Input::utf8_bytes(&bytes), options.caps);
             write_result(&mut out, &plan, None, None, &outcome).map_err(output_error)?;
             match outcome {
-                InspectionOutcome::Complete(_) => 0,
-                InspectionOutcome::InvalidEncoding(_) => 1,
-                InspectionOutcome::Incomplete(_) => 3,
+                Ok(InspectionOutcome::Complete(_)) => 0,
+                Ok(InspectionOutcome::InvalidEncoding(_)) => 1,
+                Err(_) => 3,
             }
         }
         Mode::Samples { path, by, results } => {
@@ -255,7 +291,7 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
                 &plan,
                 path,
                 by.as_deref(),
-                options.budget,
+                &options,
                 &mut summary,
                 results.as_mut(),
             )?;
@@ -271,15 +307,21 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
                 let bytes = read_file(path, usize::MAX)?;
                 let summary = Summary::parse(&bytes, &plan)
                     .map_err(|message| (2, format!("{}: {message}", Path::new(path).display())))?;
-                merged = Some(match merged {
+                let at = |message: String| (2, format!("{}: {message}", Path::new(path).display()));
+                let summary = match merged {
                     None => summary,
                     Some(mut merged) => {
-                        merged.merge(summary).map_err(|message| {
-                            (2, format!("{}: {message}", Path::new(path).display()))
-                        })?;
+                        merged.merge(summary).map_err(at)?;
                         merged
                     }
-                });
+                };
+                if summary.strata.len() > options.bounds.strata {
+                    return Err(at(format!(
+                        "more strata than --max-strata {}",
+                        options.bounds.strata
+                    )));
+                }
+                merged = Some(summary);
             }
             if let Some(merged) = merged {
                 merged.write(&mut out, &plan).map_err(output_error)?;
@@ -291,8 +333,8 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
             0
         }
         Mode::Ranges(id) => {
-            let inventory = scalar_inventory(&plan)
-                .map_err(|ex| (2, format!("inventory incomplete: {}", exhaustion_id(ex))))?;
+            let inventory =
+                scalar_inventory(&plan).map_err(|error| (2, format!("inventory: {error}")))?;
             let population = plan
                 .feature_index(id)
                 .and_then(|index| inventory.features().get(index))
@@ -334,12 +376,13 @@ fn read_file(path: &OsString, limit: usize) -> CliResult<Vec<u8>> {
     })
 }
 
-/// Inspect each record of a JSON Lines file. Returns whether any text was incomplete.
+/// Inspect each record of a JSON Lines file. Returns whether any text was not inspected or
+/// stopped at a cap.
 fn run_samples(
     plan: &InspectionPlan,
     path: &OsString,
     by: Option<&str>,
-    budget: Budget,
+    options: &Args,
     summary: &mut Summary,
     mut results: Option<&mut BufWriter<File>>,
 ) -> CliResult<bool> {
@@ -351,11 +394,13 @@ fn run_samples(
     })?;
     let mut reader = BufReader::new(file);
     // A JSON escape spells a scalar in at most 12 bytes.
-    let max_line = to_usize(budget.input_bytes())
+    let bounds = options.bounds;
+    let max_line = to_usize(options.caps.input_bytes())
         .saturating_mul(12)
         .saturating_add(65_536);
     let limits = ParseLimits::new(max_line, 8, 256, 4096);
     let mut seen = BTreeSet::new();
+    let mut id_bytes = 0usize;
     let mut line = Vec::new();
     let mut number = 0usize;
     let mut incomplete = false;
@@ -377,7 +422,10 @@ fn run_samples(
         if line.last() == Some(&b'\n') {
             line.pop();
         } else if line.len() > max_line {
-            return Err(at("record exceeds the input byte budget"));
+            return Err(at(&format!(
+                "record too long for --input-bytes {}",
+                options.caps.input_bytes()
+            )));
         }
         let record = JcsValue::parse_with_limits(&line, limits)
             .map_err(|error| at(&format!("invalid JSON record ({error})")))?;
@@ -396,11 +444,33 @@ fn run_samples(
             Some(field) => string(field)?,
             None => "all",
         };
-        if !seen.insert(id.to_owned()) {
+        if seen.contains(id) {
             return Err(at(&format!("duplicate sample id {id:?}")));
         }
-        let outcome = plan.inspect(text, budget);
-        incomplete |= matches!(outcome, InspectionOutcome::Incomplete(_));
+        if seen.len() >= bounds.ids {
+            return Err(at(&format!(
+                "more sample IDs than --max-ids {}",
+                bounds.ids
+            )));
+        }
+        id_bytes = id_bytes
+            .checked_add(id.len())
+            .filter(|&total| total <= bounds.id_bytes)
+            .ok_or_else(|| {
+                at(&format!(
+                    "sample IDs longer in total than --max-id-bytes {}",
+                    bounds.id_bytes
+                ))
+            })?;
+        if !summary.strata.contains_key(stratum) && summary.strata.len() >= bounds.strata {
+            return Err(at(&format!(
+                "more strata than --max-strata {}",
+                bounds.strata
+            )));
+        }
+        seen.insert(id.to_owned());
+        let outcome = plan.inspect(text, options.caps);
+        incomplete |= outcome.is_err();
         if let Some(results) = results.as_deref_mut() {
             write_result(results, plan, Some(id), Some(stratum), &outcome).map_err(output_error)?;
         }
@@ -419,7 +489,7 @@ fn write_result(
     plan: &InspectionPlan,
     id: Option<&str>,
     stratum: Option<&str>,
-    outcome: &InspectionOutcome,
+    outcome: &Result<InspectionOutcome, OperationError>,
 ) -> io::Result<()> {
     write!(out, "{{\"format\":")?;
     json_string(out, RESULT_FORMAT)?;
@@ -434,7 +504,7 @@ fn write_result(
         json_string(out, stratum)?;
     }
     match outcome {
-        InspectionOutcome::Complete(inspection) => {
+        Ok(InspectionOutcome::Complete(inspection)) => {
             write!(
                 out,
                 ",\"outcome\":\"complete\",\"length\":{{\"utf8_bytes\":{},\"scalars\":{},\"utf16_units\":{}}},\"counts\":{{",
@@ -473,14 +543,14 @@ fn write_result(
                 inspection.detail_complete()
             )?;
         }
-        InspectionOutcome::InvalidEncoding(failure) => {
+        Ok(InspectionOutcome::InvalidEncoding(failure)) => {
             write!(out, ",\"outcome\":\"invalid-encoding\",\"reason\":")?;
             json_string(out, &failure.to_string())?;
             write!(out, ",\"counts_complete\":false}}")?;
         }
-        InspectionOutcome::Incomplete(ex) => {
-            write!(out, ",\"outcome\":\"incomplete\",\"exhaustion\":")?;
-            json_string(out, exhaustion_id(*ex))?;
+        Err(error) => {
+            write!(out, ",\"outcome\":\"{}\"", stop_outcome(*error))?;
+            json_error(out, *error)?;
             write!(out, ",\"counts_complete\":false}}")?;
         }
     }
@@ -614,21 +684,21 @@ impl Summary {
         plan: &InspectionPlan,
         id: &str,
         stratum: &str,
-        outcome: &InspectionOutcome,
+        outcome: &Result<InspectionOutcome, OperationError>,
     ) {
         let keep = self.witnesses;
         let entry = self.strata.entry(stratum.to_owned()).or_default();
         entry.attempted += 1;
         let inspection: &Inspection = match outcome {
-            InspectionOutcome::Complete(inspection) => inspection,
-            InspectionOutcome::Incomplete(ex) => {
+            Ok(InspectionOutcome::Complete(inspection)) => inspection,
+            Err(error) => {
                 *entry
                     .incomplete
-                    .entry(exhaustion_id(*ex).to_owned())
+                    .entry(error_id(*error).to_owned())
                     .or_default() += 1;
                 return;
             }
-            InspectionOutcome::InvalidEncoding(_) => {
+            Ok(InspectionOutcome::InvalidEncoding(_)) => {
                 *entry
                     .incomplete
                     .entry("invalid_encoding".to_owned())
@@ -995,8 +1065,7 @@ fn write_population(out: &mut impl Write, population: &Population) -> io::Result
 }
 
 fn write_inventory(out: &mut impl Write, plan: &InspectionPlan) -> CliResult<()> {
-    let inventory = scalar_inventory(plan)
-        .map_err(|ex| (2, format!("inventory incomplete: {}", exhaustion_id(ex))))?;
+    let inventory = scalar_inventory(plan).map_err(|error| (2, format!("inventory: {error}")))?;
     inventory_json(out, plan, &inventory).map_err(output_error)
 }
 

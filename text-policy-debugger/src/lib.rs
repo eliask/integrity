@@ -19,7 +19,7 @@ pub mod wasm_abi;
 
 pub use catalogue::demo_catalogue_json;
 pub use codec::{
-    MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS,
-    PROTOCOL_FAMILY, PROTOCOL_MAJOR, PROTOCOL_MINOR,
+    CORE_OPTIONS, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES,
+    MAX_SPECIMEN_UTF16_UNITS, PROTOCOL_FAMILY, PROTOCOL_MAJOR, PROTOCOL_MINOR,
 };
-pub use ops::{DemoEngine, EngineReply, OutboundBuffer};
+pub use ops::{DemoEngine, EngineReply, MAX_RETAINED_RUN_BYTES, OutboundBuffer};

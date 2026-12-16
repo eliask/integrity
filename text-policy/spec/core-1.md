@@ -96,7 +96,7 @@ With signature stripping enabled, the UTF-16LE bytes `FF FE 61 00 62` report the
 
 ### Executed refusal examples
 
-Each row was run with the current inspector, UTF-8 ingress, default budgets and the pinned UCD 18 tables. `P` is `--field prose@1 --allow latin@1`. `L` is `--field label@1 --allow latin@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`. Every rule or pack name in that column has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. A bare matcher ID in a tuple means `Rule(id)`. The final column is the current inspector's original byte evidence, half-open.
+Each row was run with the current inspector, UTF-8 ingress, default caps and the pinned UCD 18 tables. `P` is `--field prose@1 --allow latin@1`. `L` is `--field label@1 --allow latin@1`. In the options column `-R` expands to `--reject`, `-E` to `--repair`, `-A` to `--allow` and `-M` to `--limit`. Every rule or pack name in that column has suffix `@1`. Input spells bytes using Bash `printf '%b'` escapes in a UTF-8 locale, with `\uXXXX` and `\UXXXXXXXX` for scalars. A bare matcher ID in a tuple means `Rule(id)`. The final column is the current inspector's original byte evidence, half-open.
 
 The guard annotations in rows 12, 17 and 18 give the normative evaluation stage. On row 12, the schema-5 inspector reports `deciding_refusal.source: 1` (referencing source `1`, `"stage":"original"`) and `attribution: {"kind":"exact","source":1,"span":[0,3]}` because `[0,3)` is in the original input. The candidate guard decides the refusal, and the tuple's source is `input`.
 
@@ -138,10 +138,10 @@ printf '%b' '\x03a\u202e' |
 
 ### Known change from pre-1.0 behaviour
 
-With `repair(cr@1)` and maxima `scalars=2` and `utf16=0`, `"ab\r"` and `"ab\n"` both have `"ab\n"` as their measured output. `core@1` decides `(MaxLimitExceeded, (scalars, 2), input)` for both at sufficient budget, since scalars precede UTF-16 in final-output unit order. In the pre-1.0 baseline, `"ab\r"` decided the UTF-16 maximum when the repaired recount reached `a`, while unchanged `"ab\n"` decided the scalar maximum; at `--work 12`, the pre-1.0 inspector reported `unavailable_limit_count: {"unit":"utf16","max":0}` (and `{"unit":"scalars","max":0}` with `scalars=0`), whereas the current `core@1` inspector returns `"outcome":"incomplete","exhaustion":"work"` at `--work 12` and decides `(MaxLimitExceeded, (scalars, 2), input)` once enough work is available.
+With `repair(cr@1)` and maxima `scalars=2` and `utf16=0`, `"ab\r"` and `"ab\n"` both have `"ab\n"` as their measured output. `core@1` decides `(MaxLimitExceeded, (scalars, 2), input)` for both, since scalars precede UTF-16 in final-output unit order. In the pre-1.0 baseline, `"ab\r"` decided the UTF-16 maximum when the repaired recount reached `a`, while unchanged `"ab\n"` decided the scalar maximum.
 
 ```sh
-printf '%b' 'ab\r' | target/debug/text-inspect --json --detail --findings 0 --work 12 \
+printf '%b' 'ab\r' | target/debug/text-inspect --json --detail --findings 0 \
   --repair cr@1 --limit scalars=2 --limit utf16=0 -
 printf '%b' 'ab\n' | target/debug/text-inspect --json --detail \
   --repair cr@1 --limit scalars=2 --limit utf16=0 -
@@ -153,7 +153,7 @@ The `a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_
 
 Replay reconstructs the output from decoded UTF-8 `x`, the selected policy and its ledger. Read the records in the order supplied. Each rule occupies a single consecutive group and the groups must be in repair priority order. A rule with no edits has no group. Reject records for rules the policy did not select for repair. Require strictly ascending ranges within each group. Reject a range that is out of bounds, divides a UTF-8 scalar, is empty, or overlaps or is adjacent to the previous range. Adjacent edits in the same pass belong in one record. All ranges for a rule refer to the same pass input, the text left by the preceding passes. Copy the gaps and apply the replacements in range order to obtain that pass's output.
 
-Decoded `x` is sufficient to reconstruct `y` by replay. To verify a claimed successful evaluation and its complete ledger, independently evaluate under the same policy and edition with sufficient budget. Use the original encoded input and its ingress protocol, or use decoded `x` with a separately verified ingress map and its original source metadata. Require a pass with the claimed `y` and an identical complete ledger, including original attribution. This verifies that every applied edit was authorized and recorded, and that the structural checks and guards passed.
+Decoded `x` is sufficient to reconstruct `y` by replay. To verify a claimed successful evaluation and its complete ledger, independently evaluate under the same policy and edition within sufficient caps. Use the original encoded input and its ingress protocol, or use decoded `x` with a separately verified ingress map and its original source metadata. Require a pass with the claimed `y` and an identical complete ledger, including original attribution. This verifies that every applied edit was authorized and recorded, and that the structural checks and guards passed.
 
 For `repair(non-nfc@1)`, decoded `"e\u{0301}"` has the pass-input byte range `[0,3)` and the replacement `"\u{00E9}"` in all three cases. Its original attribution is `[0,3)` bytes for UTF-8, `[0,2)` units for native UTF-16, and `[2,6)` bytes for UTF-16LE after a consumed byte-order mark. [Ingress and source coordinates](#ingress-and-source-coordinates)
 
@@ -284,7 +284,7 @@ The examples use the same `P` and `L` as the refusal table. All ranges count UTF
 
 ## Idempotence
 
-Only the preset rule maps (`prose@1`, `label@1`) guarantee idempotence, with any repertoire, limits and BOM mode. Given a fresh, sufficient budget, re-entering their accepted output as decoded text under the same policy passes with identical output and an empty repair ledger.
+Only the preset rule maps (`prose@1`, `label@1`) guarantee idempotence, with any repertoire, limits and BOM mode. Within sufficient caps, re-entering their accepted output as decoded text under the same policy passes with identical output and an empty repair ledger.
 
 An unrestricted policy with only `line-end-whitespace@1=repair` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end. The second pass refuses with `ChangesGraphemeSegmentation`. Unrestricted `prose@1` refuses `"a \u{0301} \n"`—as well as non-mark grapheme extenders after whitespace or start-of-field such as `" \u{0E33}\u{3000}"`, `"a \u{0EB3} \nb"`, `"a \u{FF9E} \n"`, and `"\u{00A0}\u{1F3FB}\u{2009}"`—on the first pass via `detached-marks@1`, preserving idempotence.
 

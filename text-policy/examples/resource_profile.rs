@@ -5,8 +5,8 @@ use std::fmt;
 
 use text_policy::Edition;
 use text_policy::{
-    ACCOUNTING_EDITION, BomMode, Budget, Exhaustion, Input, Outcome, PackId, PackSet, Policy,
-    PolicyBuilder, PresetId, Repertoire, ReportOptions,
+    BomMode, Input, OperationError, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Repertoire, ReportOptions, Resource,
 };
 
 #[derive(Debug)]
@@ -29,19 +29,17 @@ struct Measurement {
     input_bytes: u64,
     outcome_label: String,
     ledger_len: Option<usize>,
-    work: u64,
-    optional_work: u64,
-    peak_working_storage_bytes: u64,
-    peak_optional_storage_bytes: u64,
-    budget: Budget,
+    /// The smallest storage cap under which the evaluation completes.
+    storage_bytes: u64,
+    options: Options,
 }
 
 fn measure_single(
     scenario: &str,
     profile: &Policy,
     input: Input<'_>,
-    budget: Budget,
-    options: &ReportOptions,
+    options: Options,
+    report: &ReportOptions,
 ) -> Result<(Measurement, Option<String>), Box<dyn Error>> {
     let input_bytes = match input {
         Input::Str(s) => u64::try_from(s.len())?,
@@ -51,7 +49,7 @@ fn measure_single(
         Input::Utf16Units(u) => u64::try_from(u.len())?.saturating_mul(2),
     };
 
-    let eval = profile.evaluate_with_options(input, budget, options);
+    let eval = profile.evaluate_with_options(input, options, report)?;
 
     let (outcome_label, ledger_len, accepted_preview) = match eval.outcome() {
         Outcome::Pass(accepted) => (
@@ -64,10 +62,26 @@ fn measure_single(
             None,
             None,
         ),
-        Outcome::Incomplete(exhaustion) => (format!("Incomplete({exhaustion})"), None, None),
     };
 
-    let usage = eval.report().usage();
+    // Every storage cap below the smallest that completes gives the storage capacity error.
+    let (mut low, mut high) = (0, options.storage_bytes());
+    while low < high {
+        let mid = low + (high - low) / 2;
+        match profile.evaluate_with_options(input, options.with_storage_bytes(mid), report) {
+            Ok(_) => high = mid,
+            Err(OperationError::Capacity {
+                resource: Resource::Storage,
+                ..
+            }) => low = mid + 1,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    if profile.evaluate_with_options(input, options.with_storage_bytes(low), report)? != eval {
+        return fail(format!(
+            "{scenario}: the result at the smallest storage cap differs"
+        ));
+    }
 
     Ok((
         Measurement {
@@ -75,52 +89,25 @@ fn measure_single(
             input_bytes,
             outcome_label,
             ledger_len,
-            work: usage.work(),
-            optional_work: usage.optional_work(),
-            peak_working_storage_bytes: usage.peak_working_storage_bytes(),
-            peak_optional_storage_bytes: usage.peak_optional_storage_bytes(),
-            budget,
+            storage_bytes: low,
+            options,
         },
         accepted_preview,
     ))
 }
 
-fn format_budget_cmp(
-    label: &str,
-    used: u64,
-    run_budget: u64,
-    default_budget: u64,
-    len: u64,
-) -> String {
-    let diff = i128::from(default_budget) - i128::from(used);
-    if run_budget == default_budget {
-        format!("{label}: {used} (for_max_input({len}): {default_budget}, headroom: {diff:+})")
-    } else {
-        format!(
-            "{label}: {used} (run_budget: {run_budget}; for_max_input({len}): {default_budget}, diff: {diff:+})"
-        )
-    }
-}
-
-fn print_measurement(m: &Measurement, default_budget: Budget, budget_len: u64) {
+fn print_measurement(m: &Measurement, default_options: Options, len: u64) {
     let ledger_text = match m.ledger_len {
         Some(len) => len.to_string(),
         None => String::from("n/a"),
     };
-    let work_line = format_budget_cmp(
-        "work",
-        m.work,
-        m.budget.work(),
-        default_budget.work(),
-        budget_len,
-    );
-    let storage_line = format_budget_cmp(
-        "peak",
-        m.peak_working_storage_bytes,
-        m.budget.working_storage_bytes(),
-        default_budget.working_storage_bytes(),
-        budget_len,
-    );
+    let default_storage = default_options.storage_bytes();
+    let headroom = i128::from(default_storage) - i128::from(m.storage_bytes);
+    let run_cap = if m.options == default_options {
+        String::new()
+    } else {
+        format!("run cap: {}; ", m.options.storage_bytes())
+    };
 
     println!("[{}]", m.scenario);
     println!(
@@ -128,25 +115,14 @@ fn print_measurement(m: &Measurement, default_budget: Budget, budget_len: u64) {
         m.input_bytes, m.outcome_label, ledger_text
     );
     println!(
-        "  {work_line} | optional_work: {} (budget: {:?})",
-        m.optional_work,
-        m.budget.optional_work(),
-    );
-    println!("  working_storage_bytes: {storage_line}");
-    println!(
-        "  optional_storage_bytes: peak={} (budget: {:?})",
-        m.peak_optional_storage_bytes,
-        m.budget.optional_storage_bytes(),
+        "  storage needed: {} ({run_cap}for_max_input({len}): {default_storage}, headroom: {headroom:+})",
+        m.storage_bytes
     );
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("text-policy resource profile");
-    println!(
-        "edition: {} | accounting: {}",
-        Edition::U18_0_2026.id(),
-        ACCOUNTING_EDITION
-    );
+    println!("edition: {}", Edition::U18_0_2026.id());
     println!();
 
     let default_opts = ReportOptions::new();
@@ -162,13 +138,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         "1. Clean ASCII prose (prose@1 + latin@1)",
         &prose_latin,
         Input::str(ascii_input),
-        Budget::for_max_input(ascii_len),
+        Options::for_max_input(ascii_len),
         &default_opts,
     )?;
     if m1.outcome_label != "Pass" || m1.ledger_len != Some(0) {
         return fail("expected scenario 1 to Pass with 0 ledger records");
     }
-    print_measurement(&m1, Budget::for_max_input(ascii_len), ascii_len);
+    print_measurement(&m1, Options::for_max_input(ascii_len), ascii_len);
     println!();
 
     // 2. Multilingual NFD + CJK input under prose@1 + MULTILINGUAL_LIMITED
@@ -182,7 +158,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "2. Multilingual NFD + CJK (prose@1 + MULTILINGUAL_LIMITED)",
         &prose_multi,
         Input::str(multi_input),
-        Budget::for_max_input(multi_len),
+        Options::for_max_input(multi_len),
         &default_opts,
     )?;
     if m2.outcome_label != "Pass" {
@@ -191,7 +167,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             m2.outcome_label
         ));
     }
-    print_measurement(&m2, Budget::for_max_input(multi_len), multi_len);
+    print_measurement(&m2, Options::for_max_input(multi_len), multi_len);
     println!();
 
     // 3. Worst-case non-adjacent repair ledger scaling vs coalesced CR run
@@ -218,51 +194,57 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
     ] {
         let len = u64::try_from(input.len())?;
-        let default_b = Budget::for_max_input(len);
-        let run_b = if raise_storage {
-            default_b.with_working_storage_bytes(8 * 1024 * 1024)
+        let defaults = Options::for_max_input(len);
+        let run_options = if raise_storage {
+            defaults.with_storage_bytes(8 * 1024 * 1024)
         } else {
-            default_b
+            defaults
         };
         let (m, _) = measure_single(
             label,
             &prose_latin,
             Input::str(input.as_str()),
-            run_b,
+            run_options,
             &default_opts,
         )?;
         if m.outcome_label != "Pass" {
             return fail(format!("expected {label} to Pass, got {}", m.outcome_label));
         }
-        print_measurement(&m, default_b, len);
+        print_measurement(&m, defaults, len);
         println!();
     }
 
-    // 4. Combining-mark DoS input under tight budget
+    // 4. Combining-mark flood: bounded storage under its default caps, and not evaluated one
+    // byte over the input cap.
     let mut dos_input = String::with_capacity(1 + 4_096 * 2);
     dos_input.push('a');
     for _ in 0..4_096 {
         dos_input.push('\u{0301}');
     }
-    let dos_default = Budget::for_max_input(12_289);
-    let dos_budget = dos_default.with_work(256);
-    let (m4, accepted_dos) = measure_single(
-        "4. Combining-mark DoS (\"a\" + U+0301 * 4_096, work=256)",
+    let dos_len = u64::try_from(dos_input.len())?;
+    let (m4, _) = measure_single(
+        "4. Combining-mark flood (\"a\" + U+0301 * 4_096)",
         &prose_latin,
         Input::str(dos_input.as_str()),
-        dos_budget,
+        Options::for_max_input(dos_len),
         &default_opts,
     )?;
-    if accepted_dos.is_some() {
-        return fail("combining-mark DoS evaluation must not expose accepted text");
+    print_measurement(&m4, Options::for_max_input(dos_len), dos_len);
+    let limit = dos_len - 1;
+    match prose_latin.evaluate_with_options(
+        dos_input.as_str(),
+        Options::for_max_input(limit),
+        &default_opts,
+    ) {
+        Err(err @ OperationError::InputTooLarge { .. }) => {
+            println!("  one byte over the cap: {err}")
+        }
+        other => {
+            return fail(format!(
+                "expected scenario 4 over the input cap to be refused, got {other:?}"
+            ));
+        }
     }
-    if m4.outcome_label != format!("Incomplete({})", Exhaustion::Work) {
-        return fail(format!(
-            "expected scenario 4 to return Incomplete(Work), got {}",
-            m4.outcome_label
-        ));
-    }
-    print_measurement(&m4, dos_default, 12_289);
     println!();
 
     // 5. UTF-16LE BOM + NFC
@@ -281,7 +263,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "5. UTF-16LE BOM + NFC (prose@1 + strip_encoded_signature)",
         &utf16_profile,
         Input::utf16_le_bytes(&utf16le_bytes),
-        Budget::for_max_input(utf16_len),
+        Options::for_max_input(utf16_len),
         &default_opts,
     )?;
     if m5.outcome_label != "Pass" {
@@ -290,7 +272,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             m5.outcome_label
         ));
     }
-    print_measurement(&m5, Budget::for_max_input(utf16_len), utf16_len);
+    print_measurement(&m5, Options::for_max_input(utf16_len), utf16_len);
 
     Ok(())
 }

@@ -92,8 +92,8 @@ int main() {
         [](uint8_t* buf, size_t cap, size_t* len) { return tp_editions_json(buf, cap, len); });
     require(editions.find("u18.0.0-e18.0-cldr49-r1") != std::string::npos, "compiled edition");
 
-    tp_budget_t budget{};
-    require(tp_budget_for_max_input(4096, &budget) == TP_STATUS_OK, "budget init");
+    tp_options_t options{};
+    require(tp_options_for_max_input(4096, &options) == TP_STATUS_OK, "options init");
 
     tp_report_options_t opts{};
     require(tp_report_options_default(&opts) == TP_STATUS_OK, "report options init");
@@ -121,7 +121,7 @@ int main() {
             TP_ENCODING_UTF8,
             reinterpret_cast<const uint8_t*>(repair_input.data()),
             repair_input.size(),
-            &budget,
+            &options,
             &opts,
             &ev_raw) == TP_STATUS_OK,
         "evaluate utf8");
@@ -143,7 +143,7 @@ int main() {
             prose.get(),
             reinterpret_cast<const uint16_t*>(bad_u16.data()),
             bad_u16.size(),
-            &budget,
+            &options,
             &opts,
             &u16_raw) == TP_STATUS_OK,
         "evaluate utf16");
@@ -162,7 +162,7 @@ int main() {
                 TP_ENCODING_UTF8,
                 reinterpret_cast<const uint8_t*>(valid_vs),
                 std::strlen(valid_vs),
-                &budget,
+                &options,
                 &opts,
                 &vs_raw) == TP_STATUS_OK,
             "evaluate registered vs");
@@ -178,13 +178,29 @@ int main() {
             TP_ENCODING_UTF8,
             reinterpret_cast<const uint8_t*>(bad_vs),
             std::strlen(bad_vs),
-            &budget,
+            &options,
             &opts,
             &bad_vs_raw) == TP_STATUS_OK,
         "evaluate unregistered vs");
     const EvalPtr ev_bad_vs(bad_vs_raw);
     require(tp_evaluation_outcome(ev_bad_vs.get()) == TP_OUTCOME_REFUSE, "unregistered vs refuse");
     require(tp_evaluation_refusal_class(ev_bad_vs.get()) == TP_REFUSAL_RULE, "unregistered vs rule");
+
+    // An output cap below the repaired text stops the call with no evaluation.
+    tp_options_t short_output = options;
+    short_output.output_bytes = 4;
+    TpEvaluation* capped_raw = nullptr;
+    require(
+        tp_evaluate_bytes(
+            label.get(),
+            TP_ENCODING_UTF8,
+            reinterpret_cast<const uint8_t*>(repair_input.data()),
+            repair_input.size(),
+            &short_output,
+            &opts,
+            &capped_raw) == TP_STATUS_OUTPUT_CAPACITY,
+        "output cap");
+    require(capped_raw == nullptr, "no evaluation past the output cap");
 
     return 0;
 }

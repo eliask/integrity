@@ -10,17 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use bounded_unicode::MajorCategory;
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, Budget, BuildError, Class, DecidingTarget, DecompositionTag,
-    EncodingErrorKind, Evaluation, Exhaustion, FindingKind, Input, LimitBounds, MeasureOutcome,
-    Outcome, PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire,
-    ReportOptions, RuleId, SectionState, Unit, escape, inspect_input, measure_input,
+    Action, Attribution, BuildError, Class, DecidingTarget, DecompositionTag, EncodingErrorKind,
+    Evaluation, FindingKind, Input, LimitBounds, MeasureOutcome, OperationError, Options, Outcome,
+    PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire, ReportOptions,
+    Resource, RuleId, SectionState, Unit, escape, inspect_input, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
-const FULL: Budget = Budget::new()
-    .with_input_bytes(10_000_000)
-    .with_work(100_000_000)
-    .with_output_bytes(10_000_000);
+const FULL: Options = Options::for_max_input(10_000_000);
 
 const ALL_FINDINGS: ReportOptions = ReportOptions::new().findings(100_000);
 const ALL_OBSERVATIONS: ReportOptions = ReportOptions::new().observations(100_000);
@@ -58,17 +55,17 @@ fn exact_range(attr: &Attribution) -> std::ops::Range<usize> {
     }
 }
 
-fn checked(input: &[u8], rule: RuleId, budget: Budget) -> Evaluation<'_> {
+fn checked(input: &[u8], rule: RuleId, options: Options) -> Result<Evaluation<'_>, OperationError> {
     PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(rule, Action::Reject)
         .build()
         .unwrap()
-        .evaluate_with_options(Input::utf8_bytes(input), budget, &ALL_FINDINGS)
+        .evaluate_with_options(Input::utf8_bytes(input), options, &ALL_FINDINGS)
 }
 
 fn refusals(text: &str, rule: RuleId) -> Vec<(std::ops::Range<usize>, FindingKind)> {
-    let eval = checked(text.as_bytes(), rule, FULL);
+    let eval = checked(text.as_bytes(), rule, FULL).unwrap();
     assert!(matches!(
         eval.outcome(),
         Outcome::Pass(_) | Outcome::Refuse(_)
@@ -83,24 +80,27 @@ fn refusals(text: &str, rule: RuleId) -> Vec<(std::ops::Range<usize>, FindingKin
         .collect()
 }
 
-fn edited(input: &str, edit: RuleId, budget: Budget) -> Evaluation<'_> {
+fn edited(input: &str, edit: RuleId, options: Options) -> Result<Evaluation<'_>, OperationError> {
     PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(edit, Action::Repair)
         .build()
         .unwrap()
-        .evaluate_with_options(Input::str(input), budget, &ALL_FINDINGS)
+        .evaluate_with_options(Input::str(input), options, &ALL_FINDINGS)
 }
 
 fn hidden_passes(text: &str) -> bool {
     matches!(
-        checked(text.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL).outcome(),
+        checked(text.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL)
+            .unwrap()
+            .outcome(),
         Outcome::Pass(_)
     )
 }
 
 fn emoji(text: &str) -> Vec<std::ops::Range<usize>> {
     checked(text.as_bytes(), RuleId::EMOJI_V1, FULL)
+        .unwrap()
         .report()
         .findings()
         .iter()
@@ -140,13 +140,13 @@ fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
                     FULL,
                     &ALL_OBSERVATIONS
                 ),
-                MeasureOutcome::Complete(_)
+                Ok(MeasureOutcome::Complete(_))
             ),
             "{s:?}"
         );
         assert!(hidden_passes(s), "{s:?}");
     }
-    let MeasureOutcome::Complete(report) = inspect_input(
+    let Ok(MeasureOutcome::Complete(report)) = inspect_input(
         Edition::U18_0_2026,
         Input::str("é\u{202E}x"),
         FULL,
@@ -264,7 +264,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
     let mut tested = 0;
     for start in (0..0x110000).step_by(4096) {
         let text: String = (start..start + 4096).filter_map(char::from_u32).collect();
-        let MeasureOutcome::Complete(report) = inspect_input(
+        let Ok(MeasureOutcome::Complete(report)) = inspect_input(
             Edition::U18_0_2026,
             Input::str(&text),
             FULL,
@@ -584,7 +584,7 @@ fn complete_flag_and_legacy_tag_contexts() {
     ] {
         let encoded = tag(payload);
         let input = format!("{before}{encoded}{after}");
-        let decision = checked(input.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL);
+        let decision = checked(input.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL).unwrap();
         let extra = usize::from(after == "\u{E007E}") * after.len();
         let expected_range = before.len()..before.len() + encoded.len() + extra;
         let Outcome::Refuse(refused) = decision.outcome() else {
@@ -673,6 +673,7 @@ fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks()
             assert_eq!(
                 prose_unrestricted
                     .evaluate_with_options(s.as_str(), FULL, &ReportOptions::default())
+                    .unwrap()
                     .accepted()
                     .unwrap()
                     .as_str(),
@@ -800,6 +801,7 @@ fn emoji_repair_is_rejected_by_builder() {
 fn nfc_lines_and_count_units() {
     let input = "\u{1100}\u{1161} e\u{301} \u{16D63}\u{16D68} \u{0344}";
     let normalized = edited(input, RuleId::NON_NFC_V1, FULL)
+        .unwrap()
         .accepted()
         .unwrap()
         .as_str()
@@ -808,12 +810,13 @@ fn nfc_lines_and_count_units() {
     assert_eq!(normalized, input.nfc().collect::<String>());
     assert_eq!(
         edited(&normalized, RuleId::NON_NFC_V1, FULL)
+            .unwrap()
             .accepted()
             .unwrap()
             .as_str(),
         normalized
     );
-    let decision = checked(input.as_bytes(), RuleId::NON_NFC_V1, FULL);
+    let decision = checked(input.as_bytes(), RuleId::NON_NFC_V1, FULL).unwrap();
     let refused: Vec<_> = decision
         .report()
         .findings()
@@ -830,11 +833,15 @@ fn nfc_lines_and_count_units() {
         ]
     );
     assert!(matches!(
-        checked(normalized.as_bytes(), RuleId::NON_NFC_V1, FULL).outcome(),
+        checked(normalized.as_bytes(), RuleId::NON_NFC_V1, FULL)
+            .unwrap()
+            .outcome(),
         Outcome::Pass(_)
     ));
     assert!(matches!(
-        checked("\u{0301}".as_bytes(), RuleId::NON_NFC_V1, FULL).outcome(),
+        checked("\u{0301}".as_bytes(), RuleId::NON_NFC_V1, FULL)
+            .unwrap()
+            .outcome(),
         Outcome::Pass(_)
     ));
 
@@ -846,7 +853,7 @@ fn nfc_lines_and_count_units() {
             vec![0..2, 2..3, 4..5, 5..6, 6..7, 7..9, 9..12, 12..15],
         ),
     ] {
-        let decision = checked(input.as_bytes(), rule, FULL);
+        let decision = checked(input.as_bytes(), rule, FULL).unwrap();
         let Outcome::Refuse(refused) = decision.outcome() else {
             panic!("expected refusal for {rule}");
         };
@@ -864,6 +871,7 @@ fn nfc_lines_and_count_units() {
         assert_eq!(breaks, expected);
     }
     let lf = edited(input, RuleId::CR_V1, FULL)
+        .unwrap()
         .accepted()
         .unwrap()
         .as_str()
@@ -871,18 +879,21 @@ fn nfc_lines_and_count_units() {
     assert_eq!(lf, "\n\na\n\x0B\x0C\u{0085}\u{2028}\u{2029}");
     assert_eq!(
         edited(&lf, RuleId::CR_V1, FULL)
+            .unwrap()
             .accepted()
             .unwrap()
             .as_str(),
         lf
     );
     assert!(matches!(
-        checked(lf.as_bytes(), RuleId::CR_V1, FULL).outcome(),
+        checked(lf.as_bytes(), RuleId::CR_V1, FULL)
+            .unwrap()
+            .outcome(),
         Outcome::Pass(_)
     ));
     let text = "👩\u{200D}🔬";
     let MeasureOutcome::Complete(report) =
-        measure_input(Edition::U18_0_2026, Input::str(text), FULL)
+        measure_input(Edition::U18_0_2026, Input::str(text), FULL).unwrap()
     else {
         panic!("expected complete measurement");
     };
@@ -898,7 +909,8 @@ fn nfc_lines_and_count_units() {
     );
     assert_eq!(counts.unicode_version, "18.0.0");
     assert_eq!(report.edition(), Edition::U18_0_2026);
-    let MeasureOutcome::Complete(empty) = measure_input(Edition::U18_0_2026, Input::str(""), FULL)
+    let MeasureOutcome::Complete(empty) =
+        measure_input(Edition::U18_0_2026, Input::str(""), FULL).unwrap()
     else {
         panic!("expected complete measurement");
     };
@@ -924,21 +936,48 @@ fn normalization_budgets_cover_alternating_classes_and_decomposition() {
         ),
         ("\u{0344}".repeat(1024), "\u{0308}\u{0301}".repeat(1024)),
     ] {
-        let short = FULL.with_work(3 * input.len() as u64);
-        assert_eq!(
-            edited(&input, RuleId::NON_NFC_V1, short).outcome(),
-            &Outcome::Incomplete(Exhaustion::Work)
-        );
-        let full = edited(&input, RuleId::NON_NFC_V1, FULL);
+        let full = edited(&input, RuleId::NON_NFC_V1, FULL).unwrap();
         assert_eq!(full.accepted().unwrap().as_str(), normalized);
+
+        // The smallest storage cap that completes gives the full result; one byte less refuses.
+        let with_storage =
+            |storage| edited(&input, RuleId::NON_NFC_V1, FULL.with_storage_bytes(storage));
+        let (mut low, mut high) = (0, FULL.storage_bytes());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if with_storage(mid).is_ok() {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        assert!(low > 0);
+        assert_eq!(with_storage(low).unwrap(), full);
+        assert_eq!(
+            with_storage(low - 1),
+            Err(OperationError::Capacity {
+                resource: Resource::Storage,
+                limit: low - 1,
+            })
+        );
+
+        // The output cap bounds the normalized text before it is materialized.
+        let limit = normalized.len() as u64 - 1;
+        assert_eq!(
+            edited(&input, RuleId::NON_NFC_V1, FULL.with_output_bytes(limit)),
+            Err(OperationError::Capacity {
+                resource: Resource::Output,
+                limit,
+            })
+        );
     }
 }
 
 #[test]
-fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
+fn a_single_cluster_passes_a_grapheme_limit_but_not_a_byte_limit() {
     let input = "\u{1100}".repeat(4096);
     let MeasureOutcome::Complete(measured) =
-        measure_input(Edition::U18_0_2026, Input::str(&input), FULL)
+        measure_input(Edition::U18_0_2026, Input::str(&input), FULL).unwrap()
     else {
         panic!("expected complete measurement");
     };
@@ -946,11 +985,6 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
     assert_eq!(
         (counts.bytes, counts.scalars, counts.graphemes),
         (12288, 4096, 1)
-    );
-    let short = FULL.with_work((counts.scalars - 1) as u64);
-    assert_eq!(
-        measure_input(Edition::U18_0_2026, Input::str(&input), short),
-        MeasureOutcome::Incomplete(Exhaustion::Work)
     );
 
     let limit = PolicyBuilder::new(Edition::U18_0_2026)
@@ -966,6 +1000,7 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
     assert!(matches!(
         graphemes
             .evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default())
+            .unwrap()
             .outcome(),
         Outcome::Pass(_)
     ));
@@ -979,7 +1014,9 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
         )
         .build()
         .unwrap();
-    let eval = bytes.evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default());
+    let eval = bytes
+        .evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refused) = eval.outcome() else {
         panic!("expected limit refusal");
     };
@@ -994,9 +1031,9 @@ fn surrogate_encodings_are_invalid_utf8() {
     for bytes in [b"\xED\xA0\x80", b"\xED\xBF\xBF"] {
         assert!(matches!(
             inspect_input(Edition::U18_0_2026, Input::utf8_bytes(bytes), FULL, &ALL_OBSERVATIONS),
-            MeasureOutcome::InvalidEncoding(failure) if failure.kind() == EncodingErrorKind::InvalidUtf8
+            Ok(MeasureOutcome::InvalidEncoding(failure)) if failure.kind() == EncodingErrorKind::InvalidUtf8
         ));
-        let check = checked(bytes, RuleId::CONTROLS_V1, FULL);
+        let check = checked(bytes, RuleId::CONTROLS_V1, FULL).unwrap();
         let Outcome::Refuse(refused) = check.outcome() else {
             panic!("expected invalid encoding refusal");
         };
@@ -1052,7 +1089,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
             &ALL_OBSERVATIONS,
         );
         assert_eq!(
-            matches!(outcome, MeasureOutcome::Complete(_)),
+            matches!(outcome, Ok(MeasureOutcome::Complete(_))),
             std::str::from_utf8(&bytes).is_ok()
         );
         let ascii = escape(&bytes).to_string();
@@ -1071,15 +1108,17 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     ];
     for text in fixtures {
         for cut in 0..text.len() {
-            let budget = FULL.with_input_bytes(cut as u64);
+            let limit = cut as u64;
+            let too_large = OperationError::InputTooLarge { limit };
+            let options = FULL.with_input_bytes(limit);
             assert_eq!(
                 inspect_input(
                     Edition::U18_0_2026,
                     Input::utf8_bytes(text.as_bytes()),
-                    budget,
+                    options,
                     &ALL_OBSERVATIONS
                 ),
-                MeasureOutcome::Incomplete(Exhaustion::InputBytes)
+                Err(too_large)
             );
             for rule in [
                 RuleId::TAG_PAYLOADS_V1,
@@ -1089,8 +1128,8 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
                 RuleId::LINE_BREAKS_V1,
             ] {
                 assert_eq!(
-                    checked(text.as_bytes(), rule, budget).outcome(),
-                    &Outcome::Incomplete(Exhaustion::InputBytes)
+                    checked(text.as_bytes(), rule, options).err(),
+                    Some(too_large)
                 );
             }
             if !text.is_char_boundary(cut) {
@@ -1101,7 +1140,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
                         FULL,
                         &ALL_OBSERVATIONS
                     ),
-                    MeasureOutcome::InvalidEncoding(_)
+                    Ok(MeasureOutcome::InvalidEncoding(_))
                 ));
             }
         }
@@ -1109,9 +1148,9 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     let overlong = b"\xC0\xAF";
     assert!(matches!(
         inspect_input(Edition::U18_0_2026, Input::utf8_bytes(overlong), FULL, &ALL_OBSERVATIONS),
-        MeasureOutcome::InvalidEncoding(failure) if failure.kind() == EncodingErrorKind::InvalidUtf8
+        Ok(MeasureOutcome::InvalidEncoding(failure)) if failure.kind() == EncodingErrorKind::InvalidUtf8
     ));
-    let overlong_check = checked(overlong, RuleId::CONTROLS_V1, FULL);
+    let overlong_check = checked(overlong, RuleId::CONTROLS_V1, FULL).unwrap();
     let Outcome::Refuse(refused) = overlong_check.outcome() else {
         panic!("expected invalid encoding refusal");
     };
@@ -1124,14 +1163,14 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     assert_eq!(unescape(&escape(raw).to_string()), raw);
     assert!(matches!(
         inspect_input(Edition::U18_0_2026, Input::utf8_bytes(raw), FULL, &ALL_OBSERVATIONS),
-        MeasureOutcome::InvalidEncoding(failure) if failure.span().as_usize_range() == Some(1..4)
+        Ok(MeasureOutcome::InvalidEncoding(failure)) if failure.span().as_usize_range() == Some(1..4)
     ));
     let separated = format!("🇫{}🇮", char::REPLACEMENT_CHARACTER);
     let mut split = "🇫".as_bytes().to_vec();
     split.push(0xFF);
     split.extend_from_slice("🇮".as_bytes());
     assert!(emoji(&separated).is_empty());
-    let split_eval = checked(&split, RuleId::EMOJI_V1, FULL);
+    let split_eval = checked(&split, RuleId::EMOJI_V1, FULL).unwrap();
     assert!(matches!(
         split_eval.outcome(),
         Outcome::Refuse(refused)
@@ -1145,18 +1184,23 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
         .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
         .build()
         .unwrap();
-    let observed =
-        profile.evaluate_with_options(Input::utf8_bytes(encoded.as_bytes()), FULL, &ALL_FINDINGS);
-    let capped = profile.evaluate_with_options(
-        Input::utf8_bytes(encoded.as_bytes()),
-        FULL,
-        &ReportOptions::new().findings(1),
-    );
-    let omitted = profile.evaluate_with_options(
-        Input::utf8_bytes(encoded.as_bytes()),
-        FULL,
-        &ReportOptions::new().findings(0),
-    );
+    let observed = profile
+        .evaluate_with_options(Input::utf8_bytes(encoded.as_bytes()), FULL, &ALL_FINDINGS)
+        .unwrap();
+    let capped = profile
+        .evaluate_with_options(
+            Input::utf8_bytes(encoded.as_bytes()),
+            FULL,
+            &ReportOptions::new().findings(1),
+        )
+        .unwrap();
+    let omitted = profile
+        .evaluate_with_options(
+            Input::utf8_bytes(encoded.as_bytes()),
+            FULL,
+            &ReportOptions::new().findings(0),
+        )
+        .unwrap();
     assert_eq!(capped.outcome(), observed.outcome());
     assert_eq!(omitted.outcome(), observed.outcome());
     assert_eq!(capped.report().findings().len(), 1);
@@ -1169,28 +1213,15 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     assert_eq!(omitted.report().findings_state(), SectionState::Omitted);
     assert!(omitted.report().findings().is_empty());
 
-    let short = FULL.with_work(1);
-    assert_eq!(
-        inspect_input(
-            Edition::U18_0_2026,
-            Input::utf8_bytes(raw),
-            short,
-            &ALL_OBSERVATIONS
-        ),
-        MeasureOutcome::Incomplete(Exhaustion::Work)
-    );
-    assert!(matches!(
-        edited("é", RuleId::NON_NFC_V1, FULL.with_output_bytes(0)).outcome(),
-        &Outcome::Incomplete(Exhaustion::OutputBytes)
-    ));
-    assert!(matches!(
-        edited("\u{0344}", RuleId::NON_NFC_V1, FULL.with_output_bytes(3)).outcome(),
-        &Outcome::Incomplete(Exhaustion::OutputBytes)
-    ));
-    assert!(matches!(
-        edited("a\r\ntext", RuleId::CR_V1, FULL.with_work(2)).outcome(),
-        &Outcome::Incomplete(Exhaustion::Work)
-    ));
+    for (input, limit) in [("é", 0), ("\u{0344}", 3)] {
+        assert_eq!(
+            edited(input, RuleId::NON_NFC_V1, FULL.with_output_bytes(limit)),
+            Err(OperationError::Capacity {
+                resource: Resource::Output,
+                limit,
+            })
+        );
+    }
 }
 
 #[test]
@@ -1212,7 +1243,7 @@ fn arbitrary_text_without_tag_payload_passes_hidden_content() {
                 FULL,
                 &ALL_OBSERVATIONS
             ),
-            MeasureOutcome::Complete(_)
+            Ok(MeasureOutcome::Complete(_))
         ));
     }
 }

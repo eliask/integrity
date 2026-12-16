@@ -9,8 +9,8 @@ use text_policy::inspection::{
     CountUnit, FeatureKind, Inspection, InspectionOutcome, InspectionPlan,
 };
 use text_policy::{
-    Action, Attribution, Budget, Exhaustion, Outcome, PackId, PackSet, PolicyBuilder, Repertoire,
-    ReportOptions, RuleId,
+    Action, Attribution, OperationError, Options, Outcome, PackId, PackSet, PolicyBuilder,
+    Repertoire, ReportOptions, RuleId,
 };
 
 fn plan(spans: usize) -> InspectionPlan {
@@ -19,14 +19,12 @@ fn plan(spans: usize) -> InspectionPlan {
         .with_spans_per_feature(spans)
 }
 
-fn budget() -> Budget {
-    Budget::for_max_input(1 << 16)
-}
+const OPTIONS: Options = Options::for_max_input(1 << 16);
 
 fn inspect(plan: &InspectionPlan, text: &str) -> Inspection {
-    match plan.inspect(text, budget()) {
+    match plan.inspect(text, OPTIONS).unwrap() {
         InspectionOutcome::Complete(inspection) => inspection,
-        other => panic!("{text:?}: {other:?}"),
+        other @ InspectionOutcome::InvalidEncoding(_) => panic!("{text:?}: {other:?}"),
     }
 }
 
@@ -274,7 +272,9 @@ fn finding_spans(rule_or_pack: Result<RuleId, PackId>, text: &str) -> Option<BTr
     };
     let profile = builder.build().unwrap();
     let options = ReportOptions::new().findings(4096);
-    let evaluation = profile.evaluate_with_options(text, budget(), &options);
+    let evaluation = profile
+        .evaluate_with_options(text, OPTIONS, &options)
+        .unwrap();
     match evaluation.outcome() {
         Outcome::Pass(_) => None,
         Outcome::Refuse(_) => Some(
@@ -288,7 +288,6 @@ fn finding_spans(rule_or_pack: Result<RuleId, PackId>, text: &str) -> Option<BTr
                 })
                 .collect(),
         ),
-        Outcome::Incomplete(ex) => panic!("{text:?}: {ex:?}"),
     }
 }
 
@@ -377,19 +376,13 @@ fn scalar_features_partition_the_text() {
 #[test]
 fn budgets_and_encoding_give_explicit_outcomes() {
     let plan = plan(4);
-    let tight = Budget::for_max_input(1 << 16).with_work(20);
     assert_eq!(
-        plan.inspect("enough text to need more than twenty units", tight),
-        InspectionOutcome::Incomplete(Exhaustion::Work)
-    );
-    let small = Budget::for_max_input(4);
-    assert_eq!(
-        plan.inspect("five!", small),
-        InspectionOutcome::Incomplete(Exhaustion::InputBytes)
+        plan.inspect("five!", Options::for_max_input(4)),
+        Err(OperationError::InputTooLarge { limit: 4 })
     );
     assert!(matches!(
-        plan.inspect(&b"a\xFFb"[..], budget()),
-        InspectionOutcome::InvalidEncoding(_)
+        plan.inspect(&b"a\xFFb"[..], OPTIONS),
+        Ok(InspectionOutcome::InvalidEncoding(_))
     ));
     // A byte-order mark is part of the original text.
     let bom = counts(&plan, "\u{FEFF}a");

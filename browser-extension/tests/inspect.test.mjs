@@ -33,7 +33,7 @@ function assertVerified(result, text) {
   assert.equal(result.status, "complete");
   const handle = tp.Policy.build(inspector.policyOptions(result.policy.rules));
   try {
-    const ev = handle.evaluate(text, tp.Budget.forMaxInput(MAX_UNITS * 2));
+    const ev = handle.evaluate(text, tp.Options.forMaxInput(MAX_UNITS * 2));
     try {
       assert.equal(ev.outcome, tp.OUTCOME_PASS);
       assert.equal(ev.accepted, text);
@@ -353,27 +353,19 @@ test("truncated findings never give an ordinary verdict", () => {
   assert.match(view.items.map((item) => `${item.title} (${item.atLeast ? "at least " : ""}${item.count})`).join(), /at least/);
 });
 
-test("an exhausted work budget says it could not finish", () => {
-  const small = createInspector(tp, catalogue, { work: 50 });
+test("a check that needs more memory than its caps says it could not finish", () => {
+  // The packaged engine, with caps that hold no working storage.
+  const Options = { forMaxInput: (bytes) => new tp.Options({ ...tp.Options.forMaxInput(bytes), storageBytes: 0 }) };
+  const small = createInspector({ ...tp, Options }, catalogue);
   try {
-    const text = "A sentence that needs more than fifty units of work to check.";
+    const text = "A sentence to check.";
     const result = small.inspect(text);
     assert.equal(result.status, "incomplete");
-    assert.equal(result.reason, "budget");
-    assert.equal(presentInspection(result, text, catalogue).headline, "Could not finish checking this text");
-  } finally {
-    small.dispose();
-  }
-});
-
-test("findings cut short by the reporting budget never give an ordinary verdict", () => {
-  const small = createInspector(tp, catalogue, { optionalWork: 20 });
-  try {
-    const text = "pass​word ".repeat(40);
-    const result = small.inspect(text);
-    assert.equal(result.status, "incomplete");
-    assert.equal(result.reason, "budget");
-    assert.equal(presentInspection(result, text, catalogue).headline, "Could not finish checking this text");
+    assert.equal(result.reason, "capacity");
+    assert.equal(result.detail.status, tp.STATUS_STORAGE_CAPACITY);
+    const view = presentInspection(result, text, catalogue);
+    assert.equal(view.headline, "Could not finish checking this text");
+    assert.equal(view.incomplete, "It needs more memory to check than the extension allows.");
   } finally {
     small.dispose();
   }

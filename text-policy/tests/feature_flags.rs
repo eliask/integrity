@@ -11,7 +11,7 @@ mod sha256;
 
 #[cfg(feature = "edition-u18")]
 use text_policy::{
-    Action, Budget, BuildError, Input, Outcome, PackSet, PolicyBuilder, PolicyMatcher,
+    Action, BuildError, Input, Options, Outcome, PackSet, PolicyBuilder, PolicyMatcher,
     RefusalReason, Repertoire, ReportOptions,
 };
 use text_policy::{Edition, PackId, Policy, PolicyStringErrorKind, PresetId, RuleId};
@@ -280,21 +280,25 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     assert_eq!(Policy::parse(profile.as_str()).unwrap(), profile);
 
     // Passing evaluation with repair (NFD -> NFC).
-    let pass_eval = profile.evaluate_with_options(
-        "hie\u{0301}",
-        Budget::for_max_input(64),
-        &ReportOptions::default(),
-    );
+    let pass_eval = profile
+        .evaluate_with_options(
+            "hie\u{0301}",
+            Options::for_max_input(64),
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let accepted = pass_eval.accepted().unwrap();
     assert_eq!(accepted.as_str(), "hié");
     assert_eq!(accepted.ledger().records().len(), 1);
 
     // CR repair runs before controls@1 rejects the resulting LF.
-    let cr_eval = profile.evaluate_with_options(
-        "hi\re\u{0301}",
-        Budget::for_max_input(64),
-        &ReportOptions::default(),
-    );
+    let cr_eval = profile
+        .evaluate_with_options(
+            "hi\re\u{0301}",
+            Options::for_max_input(64),
+            &ReportOptions::default(),
+        )
+        .unwrap();
     assert!(matches!(
         cr_eval.outcome(),
         Outcome::Refuse(refused) if matches!(
@@ -307,11 +311,13 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     ));
 
     // Scalar refusal formatting through RefusalReason::Display.
-    let bidi_eval = profile.evaluate_with_options(
-        "a\u{202E}b",
-        Budget::for_max_input(64),
-        &ReportOptions::default(),
-    );
+    let bidi_eval = profile
+        .evaluate_with_options(
+            "a\u{202E}b",
+            Options::for_max_input(64),
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let Outcome::Refuse(refused) = bidi_eval.outcome() else {
         panic!("expected Refuse for bidi control");
     };
@@ -329,11 +335,13 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
         assert_eq!(desc, "bidi-controls@1 matched U+202E");
     }
 
-    let ctrl_eval = profile.evaluate_with_options(
-        Input::Str("a\x07b"),
-        Budget::for_max_input(64),
-        &ReportOptions::default(),
-    );
+    let ctrl_eval = profile
+        .evaluate_with_options(
+            Input::Str("a\x07b"),
+            Options::for_max_input(64),
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let Outcome::Refuse(ctrl_refused) = ctrl_eval.outcome() else {
         panic!("expected Refuse for BEL control");
     };
@@ -375,7 +383,8 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
     ] {
         assert_eq!(
             profile
-                .evaluate_with_options(ok, Budget::for_max_input(64), &ReportOptions::default())
+                .evaluate_with_options(ok, Options::for_max_input(64), &ReportOptions::default())
+                .unwrap()
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -397,11 +406,9 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
         ),
         ("\u{2800}", RuleId::BLANK_V1),
     ] {
-        let ev = profile.evaluate_with_options(
-            bad,
-            Budget::for_max_input(64),
-            &ReportOptions::default(),
-        );
+        let ev = profile
+            .evaluate_with_options(bad, Options::for_max_input(64), &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse on {bad:?}");
         };

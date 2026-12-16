@@ -632,17 +632,22 @@ impl Policy {
         &self.plan
     }
 
-    /// Infallibly evaluate `input` under this policy and explicit [`ReportOptions`].
+    /// Evaluate `input` under this policy within the operational caps of `options`, keeping the
+    /// detail `report` asks for.
     ///
-    /// Reporting preferences in `options` never alter the admission [`crate::Outcome`], accepted
-    /// text, or [`crate::DecidingRefusal`].
+    /// # Errors
+    ///
+    /// [`OperationError`](crate::OperationError) when `input` is over the input cap, the
+    /// evaluation needs more output or storage than `options` allows, or an allocation fails.
+    /// Neither `options` nor `report` ever alters a completed evaluation's admission
+    /// [`crate::Outcome`], accepted text, or [`crate::DecidingRefusal`].
     pub fn evaluate_with_options<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        budget: crate::Budget,
-        options: &ReportOptions,
-    ) -> Evaluation<'a> {
-        evaluate_one_shot(self, input.into(), budget, options)
+        options: crate::Options,
+        report: &ReportOptions,
+    ) -> Result<Evaluation<'a>, crate::OperationError> {
+        evaluate_one_shot(self, input.into(), options, report)
     }
 }
 

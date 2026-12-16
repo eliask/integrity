@@ -1,8 +1,6 @@
-//! Unified work metering and engine-requested storage accounting.
+//! Mandatory storage accounting at allocation boundaries, and matcher control flow.
 
 use std::mem::size_of;
-use std::slice;
-use std::str::CharIndices;
 
 use bounded_unicode::{Meter, grapheme, normalization};
 
@@ -43,120 +41,25 @@ impl From<normalization::NormalizationError> for MatchBreak {
     }
 }
 
-/// Deterministic work counter.
-pub(crate) struct WorkMeter {
-    remaining: u64,
-    spent: u64,
-    #[cfg(debug_assertions)]
-    initial: u64,
-    #[cfg(debug_assertions)]
-    reads: u64,
-    #[cfg(debug_assertions)]
-    peak_scratch_bytes: usize,
-}
+/// A `bounded_unicode` meter for traversals that allocate nothing: it charges nothing.
+pub(crate) struct Unmetered;
 
-impl WorkMeter {
-    pub(crate) fn new(work: u64) -> Self {
-        Self {
-            remaining: work,
-            spent: 0,
-            #[cfg(debug_assertions)]
-            initial: work,
-            #[cfg(debug_assertions)]
-            reads: 0,
-            #[cfg(debug_assertions)]
-            peak_scratch_bytes: 0,
-        }
-    }
-
-    pub(crate) const fn remaining(&self) -> u64 {
-        self.remaining
-    }
-
-    pub(crate) const fn spent(&self) -> u64 {
-        self.spent
-    }
-
-    pub(crate) fn charge_u64(&mut self, units: u64) -> Result<(), Exhaustion> {
-        self.remaining = self.remaining.checked_sub(units).ok_or(Exhaustion::Work)?;
-        self.spent = self.spent.saturating_add(units);
-        Ok(())
-    }
-
-    pub(crate) fn charge_usize(&mut self, units: usize) -> Result<(), Exhaustion> {
-        self.charge_u64(u64::try_from(units).unwrap_or(u64::MAX))
-    }
-
-    pub(crate) fn read(&mut self, units: usize) -> Result<(), Exhaustion> {
-        self.charge_usize(units)?;
-        self.record_reads(units);
-        Ok(())
-    }
-
-    pub(crate) fn record_reads(&mut self, _units: usize) {
-        #[cfg(debug_assertions)]
-        {
-            self.reads = self.reads.saturating_add(_units as u64);
-            debug_assert!(self.reads <= Self::read_bound(self.initial - self.remaining));
-        }
-    }
-
-    pub(crate) fn record_scratch_bytes(&mut self, _bytes: usize) {
-        #[cfg(debug_assertions)]
-        {
-            self.peak_scratch_bytes = self.peak_scratch_bytes.max(_bytes);
-        }
-    }
-
-    #[cfg(debug_assertions)]
-    fn read_bound(charged: u64) -> u64 {
-        // A step can inspect two UTF-8 scalars. Allow fixed-size probes at a cutoff.
-        charged.saturating_mul(8).saturating_add(8)
-    }
-
-    pub(crate) fn next_char_index(
-        &mut self,
-        chars: &mut CharIndices<'_>,
-    ) -> Result<Option<(usize, char)>, Exhaustion> {
-        if chars.as_str().is_empty() {
-            return Ok(None);
-        }
-        self.charge_u64(1)?;
-        let next = chars.next();
-        self.record_reads(next.map_or(0, |(_, scalar)| scalar.len_utf8()));
-        Ok(next)
-    }
-
-    pub(crate) fn next_entry<'b, T>(
-        &mut self,
-        entries: &mut slice::Iter<'b, T>,
-    ) -> Result<Option<&'b T>, Exhaustion> {
-        if entries.as_slice().is_empty() {
-            return Ok(None);
-        }
-        self.charge_u64(1)?;
-        let next = entries.next();
-        self.record_reads(usize::from(next.is_some()));
-        Ok(next)
-    }
-}
-
-impl Meter for WorkMeter {
+impl Meter for Unmetered {
     type Error = Exhaustion;
 
-    fn charge(&mut self, units: u64) -> Result<(), Exhaustion> {
-        self.charge_u64(units)
+    fn charge(&mut self, _units: u64) -> Result<(), Exhaustion> {
+        Ok(())
     }
 }
 
-/// `bounded_unicode::Meter` adapter that charges both work and storage via `Accounting`.
+/// `bounded_unicode::Meter` adapter that reserves scratch storage via `Accounting`.
 pub(crate) struct AccountingMatchMeter<'a, 'b>(pub(crate) &'a mut Accounting<'b>);
 
 impl Meter for AccountingMatchMeter<'_, '_> {
     type Error = MatchBreak;
 
-    fn charge(&mut self, units: u64) -> Result<(), MatchBreak> {
-        self.0.work.charge_u64(units).map_err(MatchBreak::Exhausted)
+    fn charge(&mut self, _units: u64) -> Result<(), MatchBreak> {
+        Ok(())
     }
 
     fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), MatchBreak> {
@@ -173,8 +76,8 @@ impl Meter for AccountingMatchMeter<'_, '_> {
 impl Meter for Accounting<'_> {
     type Error = Exhaustion;
 
-    fn charge(&mut self, units: u64) -> Result<(), Exhaustion> {
-        self.work.charge_u64(units)
+    fn charge(&mut self, _units: u64) -> Result<(), Exhaustion> {
+        Ok(())
     }
 
     fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Exhaustion> {
@@ -202,19 +105,15 @@ impl From<grapheme::InvalidCluster> for Exhaustion {
     }
 }
 
-/// Combined work meter and optional engine-requested storage account.
-///
-/// Keeping `work` and `storage` as disjoint fields allows `bounded_unicode` operations
-/// and `EditMap` traversals to borrow `&mut acct.work` and `acct.storage.as_deref_mut()`
-/// simultaneously without wrapper adapters.
+/// The mandatory storage account that allocations of one operation draw on. Without one,
+/// allocations are fallible but uncounted: retained detail, which counts bound instead.
 pub(crate) struct Accounting<'a> {
-    pub(crate) work: WorkMeter,
     pub(crate) storage: Option<&'a mut StorageAccount>,
 }
 
 impl<'a> Accounting<'a> {
-    pub(crate) fn new(work: WorkMeter, storage: Option<&'a mut StorageAccount>) -> Self {
-        Self { work, storage }
+    pub(crate) const fn new(storage: Option<&'a mut StorageAccount>) -> Self {
+        Self { storage }
     }
 
     pub(crate) const fn map_storage_fail(fail: StorageFail) -> Exhaustion {
@@ -228,7 +127,6 @@ impl<'a> Accounting<'a> {
         if delta_bytes == 0 {
             return Ok(());
         }
-        self.work.record_scratch_bytes(delta_bytes);
         let bytes = u64::try_from(delta_bytes).map_err(|_| Exhaustion::WorkingStorage)?;
         if let Some(acc) = self.storage.as_deref_mut() {
             acc.reserve(bytes)
@@ -388,10 +286,7 @@ impl<'a> Accounting<'a> {
         if next_len > output_limit {
             return Err(Exhaustion::OutputBytes);
         }
-        self.work.read(text.len())?;
-        self.push_str_tracked(output, requested_cap, text)?;
-        self.work.record_scratch_bytes(output.len());
-        Ok(())
+        self.push_str_tracked(output, requested_cap, text)
     }
 }
 
@@ -401,20 +296,4 @@ pub(crate) const fn require_output_bytes(actual: u64, limit: u64) -> Result<(), 
     } else {
         Ok(())
     }
-}
-
-#[cfg(test)]
-#[test]
-fn exhausted_work_leaves_the_next_scalar_unread() {
-    let mut chars = "\ré".char_indices();
-    let mut work = WorkMeter::new(1);
-    assert!(matches!(
-        work.next_char_index(&mut chars),
-        Ok(Some((0, '\r')))
-    ));
-    assert!(matches!(
-        work.next_char_index(&mut chars),
-        Err(Exhaustion::Work)
-    ));
-    assert_eq!(chars.as_str(), "é");
 }

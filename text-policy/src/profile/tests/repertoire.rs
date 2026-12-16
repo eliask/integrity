@@ -387,7 +387,8 @@ fn canonical_spellings_require_admitted_source_scalars() {
             .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
             .unwrap()
-            .evaluate_with_options(input, FULL, &ReportOptions::default());
+            .evaluate_with_options(input, FULL, &ReportOptions::default())
+            .unwrap();
         assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
         assert_eq!(eval.accepted().unwrap().as_str(), nfc, "{input:?}");
     }
@@ -470,7 +471,8 @@ fn canonical_spellings_require_admitted_source_scalars() {
             .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
             .unwrap()
-            .evaluate_with_options(input, FULL, &ReportOptions::default());
+            .evaluate_with_options(input, FULL, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = eval.outcome() else {
             panic!("expected refusal for {pack:?}: {input:?}, got {eval:?}");
         };
@@ -616,7 +618,9 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
             matches(&PackSet::MULTILINGUAL_LIMITED, input).is_empty(),
             "{input:?}"
         );
-        let eval = profile.evaluate_with_options(input, FULL, &ReportOptions::default());
+        let eval = profile
+            .evaluate_with_options(input, FULL, &ReportOptions::default())
+            .unwrap();
         assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
         assert_eq!(eval.accepted().unwrap().as_str(), input);
     }
@@ -638,8 +642,7 @@ fn ideographic_space_context_agrees_for_every_admitted_scalar() {
                     Edition::U18_0_2026,
                     &packs,
                     &input,
-                    &mut crate::accounting::WorkMeter::new(u64::MAX),
-                    |span, kind, _| {
+                    |span, kind| {
                         actual.push((span.unwrap(), kind));
                         Ok(crate::accounting::MatchControl::Continue)
                     },
@@ -733,8 +736,9 @@ fn generated_spellings_agree_with_pinned_inputs() {
                 .iter()
                 .filter(|_| pack == PackId::CJK_LIMITED_V1),
         ) {
-            let eval =
-                profile.evaluate_with_options(spelling.as_str(), FULL, &ReportOptions::default());
+            let eval = profile
+                .evaluate_with_options(spelling.as_str(), FULL, &ReportOptions::default())
+                .unwrap();
             assert!(
                 matches!(eval.outcome(), Outcome::Pass(_)),
                 "{pack:?}: {spelling:?}"
@@ -822,8 +826,9 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
                 additions.push((atomic_number, ch));
             }
             let name = ch.to_string();
-            let eval =
-                profile.evaluate_with_options(name.as_str(), FULL, &ReportOptions::default());
+            let eval = profile
+                .evaluate_with_options(name.as_str(), FULL, &ReportOptions::default())
+                .unwrap();
             assert!(
                 matches!(eval.outcome(), Outcome::Pass(_)),
                 "element {atomic_number} {name:?}"
@@ -847,6 +852,7 @@ fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
         assert_eq!(
             latin
                 .evaluate_with_options(word, FULL, &ReportOptions::default())
+                .unwrap()
                 .accepted()
                 .unwrap()
                 .as_str(),

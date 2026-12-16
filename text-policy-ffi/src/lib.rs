@@ -15,20 +15,20 @@ mod jcs;
 mod json;
 
 use std::alloc::{Layout, alloc, dealloc};
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::mem::{align_of, size_of};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::{
-    Action, BomMode, Budget, BuildError, Edition, Evaluation, Exhaustion, Input, LimitBounds,
+    Action, BomMode, BuildError, Edition, Evaluation, Input, LimitBounds, OperationError, Options,
     Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyStringErrorKind, PresetId, RefusalClass,
-    RepairConflictCause, Repertoire, ReportOptions, RuleId, Unit,
+    RepairConflictCause, Repertoire, ReportOptions, Resource, RuleId, Unit,
 };
 
 use json::{
-    FallibleString, serialize_editions_json, serialize_ledger_json, serialize_refusal_json,
+    FallibleString, Sink, serialize_editions_json, serialize_ledger_json, serialize_refusal_json,
     serialize_report_json, serialize_scripts_json,
 };
 
@@ -42,27 +42,20 @@ pub const TP_STATUS_ALLOCATION_FAILED: TpStatus = 3;
 pub const TP_STATUS_BUFFER_TOO_SMALL: TpStatus = 4;
 pub const TP_STATUS_UNSUPPORTED: TpStatus = 5;
 pub const TP_STATUS_INTERNAL_ERROR: TpStatus = 6;
+pub const TP_STATUS_INPUT_TOO_LARGE: TpStatus = 7;
+pub const TP_STATUS_OUTPUT_CAPACITY: TpStatus = 8;
+pub const TP_STATUS_STORAGE_CAPACITY: TpStatus = 9;
 
 pub type TpOutcome = u32;
 pub const TP_OUTCOME_INVALID: TpOutcome = 0;
 pub const TP_OUTCOME_PASS: TpOutcome = 1;
 pub const TP_OUTCOME_REFUSE: TpOutcome = 2;
-pub const TP_OUTCOME_INCOMPLETE: TpOutcome = 3;
 
 pub type TpEncoding = u32;
 pub const TP_ENCODING_UTF8: TpEncoding = 1;
 pub const TP_ENCODING_UTF16_NATIVE: TpEncoding = 2;
 pub const TP_ENCODING_UTF16_LE: TpEncoding = 3;
 pub const TP_ENCODING_UTF16_BE: TpEncoding = 4;
-
-pub type TpExhaustion = u32;
-pub const TP_EXHAUSTION_NONE: TpExhaustion = 0;
-pub const TP_EXHAUSTION_INPUT_BYTES: TpExhaustion = 1;
-pub const TP_EXHAUSTION_OUTPUT_BYTES: TpExhaustion = 2;
-pub const TP_EXHAUSTION_WORK: TpExhaustion = 3;
-pub const TP_EXHAUSTION_WORKING_STORAGE: TpExhaustion = 4;
-pub const TP_EXHAUSTION_ALLOCATION_FAILED: TpExhaustion = 5;
-pub const TP_EXHAUSTION_INTERNAL: TpExhaustion = 6;
 
 pub type TpRefusalClass = u32;
 pub const TP_REFUSAL_NONE: TpRefusalClass = 0;
@@ -90,16 +83,10 @@ pub const TP_BOM_STRIP: TpBom = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct tp_budget_t {
+pub struct tp_options_t {
     pub input_bytes: u64,
     pub output_bytes: u64,
-    pub working_storage_bytes: u64,
-    pub work: u64,
-    pub has_optional_work: u8,
-    pub has_optional_storage_bytes: u8,
-    pub _reserved: [u8; 6],
-    pub optional_work: u64,
-    pub optional_storage_bytes: u64,
+    pub storage_bytes: u64,
 }
 
 #[repr(C)]
@@ -139,7 +126,7 @@ pub struct TpEvaluation {
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<TpPolicy>();
-    assert!(size_of::<tp_budget_t>() == 56);
+    assert!(size_of::<tp_options_t>() == 24);
     assert!(size_of::<tp_report_options_t>() == 12);
 };
 
@@ -217,30 +204,50 @@ fn validate_out_buf(out_buf: *mut u8, out_cap: usize, out_len: *mut usize) -> Re
     Ok(())
 }
 
-unsafe fn write_out_bytes(
-    bytes: &[u8],
+/// Write the JSON that `write` produces into the caller's buffer and its length into `*out_len`.
+/// A first pass only counts bytes; the second writes them once the buffer is known to hold them
+/// all. A too-small buffer gets `TP_STATUS_BUFFER_TOO_SMALL` and no bytes, and no allocation the
+/// size of the JSON is made either way.
+///
+/// # Safety
+/// `out_len` must be `NULL` or writable, and `out_buf` writable for `out_cap` bytes when
+/// `out_cap > 0`.
+unsafe fn write_json(
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
+    write: impl Fn(&mut Sink<'_>) -> fmt::Result,
 ) -> TpStatus {
     if let Err(status) = validate_out_buf(out_buf, out_cap, out_len) {
         return status;
     }
     // SAFETY: `out_len` was checked non-null above and caller guarantees valid writable `usize`.
     unsafe {
-        *out_len = bytes.len();
+        *out_len = 0;
     }
-    if out_cap < bytes.len() {
+    let mut counter = Sink::counter();
+    if write(&mut counter).is_err() {
+        return TP_STATUS_ALLOCATION_FAILED;
+    }
+    let needed = counter.len();
+    // SAFETY: As above.
+    unsafe {
+        *out_len = needed;
+    }
+    if out_cap < needed {
         return TP_STATUS_BUFFER_TOO_SMALL;
     }
-    if !bytes.is_empty() {
-        // SAFETY: `out_buf` is non-null (since `out_cap >= bytes.len() > 0`) and valid for
-        // `bytes.len()` non-overlapping bytes.
-        unsafe {
-            ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, bytes.len());
-        }
+    if needed == 0 {
+        return TP_STATUS_OK;
     }
-    TP_STATUS_OK
+    // SAFETY: `out_buf` is non-null (since `out_cap >= needed > 0`) and the caller guarantees it
+    // is writable for `out_cap >= needed` bytes that nothing else references during the call.
+    let buf = unsafe { slice::from_raw_parts_mut(out_buf, needed) };
+    let mut sink = Sink::buffer(buf);
+    match write(&mut sink) {
+        Ok(()) if sink.len() == needed => TP_STATUS_OK,
+        _ => TP_STATUS_INTERNAL_ERROR,
+    }
 }
 
 unsafe fn write_diagnostic(msg: &str, err_buf: *mut u8, err_cap: usize, err_len: *mut usize) {
@@ -262,22 +269,29 @@ unsafe fn write_diagnostic(msg: &str, err_buf: *mut u8, err_cap: usize, err_len:
     }
 }
 
-fn budget_from_ffi(raw: &tp_budget_t) -> Budget {
-    let mut b = Budget::new()
-        .with_input_bytes(raw.input_bytes)
+fn options_from_ffi(raw: &tp_options_t) -> Options {
+    Options::for_max_input(raw.input_bytes)
         .with_output_bytes(raw.output_bytes)
-        .with_working_storage_bytes(raw.working_storage_bytes)
-        .with_work(raw.work);
-    if raw.has_optional_work != 0 {
-        b = b.with_optional_work(raw.optional_work);
-    }
-    if raw.has_optional_storage_bytes != 0 {
-        b = b.with_optional_storage_bytes(raw.optional_storage_bytes);
-    }
-    b
+        .with_storage_bytes(raw.storage_bytes)
 }
 
-fn options_from_ffi(raw: &tp_report_options_t) -> ReportOptions {
+fn operation_status(err: OperationError) -> TpStatus {
+    match err {
+        OperationError::InputTooLarge { .. } => TP_STATUS_INPUT_TOO_LARGE,
+        OperationError::Capacity {
+            resource: Resource::Output,
+            ..
+        } => TP_STATUS_OUTPUT_CAPACITY,
+        OperationError::Capacity {
+            resource: Resource::Storage,
+            ..
+        } => TP_STATUS_STORAGE_CAPACITY,
+        OperationError::AllocationFailed => TP_STATUS_ALLOCATION_FAILED,
+        _ => TP_STATUS_INTERNAL_ERROR,
+    }
+}
+
+fn report_from_ffi(raw: &tp_report_options_t) -> ReportOptions {
     ReportOptions::new()
         .counts(raw.counts != 0)
         .refused_candidate(raw.refused_candidate != 0)
@@ -293,17 +307,15 @@ fn run_status_ffi(f: impl FnOnce() -> TpStatus) -> TpStatus {
 fn evaluate_input(
     policy: &TpPolicy,
     input: Input<'_>,
-    budget: &tp_budget_t,
-    options: Option<&tp_report_options_t>,
+    options: &tp_options_t,
+    report: Option<&tp_report_options_t>,
 ) -> Result<*mut TpEvaluation, TpStatus> {
-    let budget = budget_from_ffi(budget);
-    let report_options = options.map_or_else(ReportOptions::default, options_from_ffi);
+    let report = report.map_or_else(ReportOptions::default, report_from_ffi);
     let eval = policy
         .policy
-        .evaluate_with_options(input, budget, &report_options);
-    let owned = eval
-        .try_into_owned()
-        .map_err(|_| TP_STATUS_ALLOCATION_FAILED)?;
+        .evaluate_with_options(input, options_from_ffi(options), &report)
+        .map_err(operation_status)?;
+    let owned = eval.try_into_owned().map_err(operation_status)?;
     try_box(TpEvaluation { eval: owned }).ok_or(TP_STATUS_ALLOCATION_FAILED)
 }
 
@@ -325,60 +337,48 @@ pub unsafe extern "C" fn tp_editions_json(
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if let Err(status) = validate_out_buf(out_buf, out_cap, out_len) {
-            return status;
-        }
-        let Ok(json) = serialize_editions_json() else {
-            return TP_STATUS_ALLOCATION_FAILED;
-        };
-        // SAFETY: Pointer validity checked by `validate_out_buf` and upheld by caller.
-        unsafe { write_out_bytes(json.as_bytes(), out_buf, out_cap, out_len) }
+        // SAFETY: Pointer validity upheld by the caller.
+        unsafe { write_json(out_buf, out_cap, out_len, serialize_editions_json) }
     })
 }
 
-/// Populate `out_budget` with the documented default budget for `max_input_bytes`.
+/// Populate `out_options` with the default caps for inputs up to `max_input_bytes`.
 ///
 /// # Safety
-/// `out_budget` must be non-null and aligned/writable for `tp_budget_t`.
+/// `out_options` must be non-null and aligned/writable for `tp_options_t`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_budget_for_max_input(
+pub unsafe extern "C" fn tp_options_for_max_input(
     max_input_bytes: u64,
-    out_budget: *mut tp_budget_t,
+    out_options: *mut tp_options_t,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if out_budget.is_null() {
+        if out_options.is_null() {
             return TP_STATUS_INVALID_ARGUMENT;
         }
-        let b = Budget::for_max_input(max_input_bytes);
-        let ffi_budget = tp_budget_t {
-            input_bytes: b.input_bytes(),
-            output_bytes: b.output_bytes(),
-            working_storage_bytes: b.working_storage_bytes(),
-            work: b.work(),
-            has_optional_work: u8::from(b.optional_work().is_some()),
-            has_optional_storage_bytes: u8::from(b.optional_storage_bytes().is_some()),
-            _reserved: [0; 6],
-            optional_work: b.optional_work().unwrap_or(0),
-            optional_storage_bytes: b.optional_storage_bytes().unwrap_or(0),
+        let options = Options::for_max_input(max_input_bytes);
+        let raw = tp_options_t {
+            input_bytes: options.input_bytes(),
+            output_bytes: options.output_bytes(),
+            storage_bytes: options.storage_bytes(),
         };
-        // SAFETY: `out_budget` is non-null and caller guarantees valid writable storage.
+        // SAFETY: `out_options` is non-null and caller guarantees valid writable storage.
         unsafe {
-            out_budget.write(ffi_budget);
+            out_options.write(raw);
         }
         TP_STATUS_OK
     })
 }
 
-/// Populate `out_options` with default report options.
+/// Populate `out_report` with default report options.
 ///
 /// # Safety
-/// `out_options` must be non-null and aligned/writable for `tp_report_options_t`.
+/// `out_report` must be non-null and aligned/writable for `tp_report_options_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_report_options_default(
-    out_options: *mut tp_report_options_t,
+    out_report: *mut tp_report_options_t,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if out_options.is_null() {
+        if out_report.is_null() {
             return TP_STATUS_INVALID_ARGUMENT;
         }
         let defaults = tp_report_options_t {
@@ -389,9 +389,9 @@ pub unsafe extern "C" fn tp_report_options_default(
             findings: 64,
             observations: 0,
         };
-        // SAFETY: `out_options` is non-null and caller guarantees valid writable storage.
+        // SAFETY: `out_report` is non-null and caller guarantees valid writable storage.
         unsafe {
-            out_options.write(defaults);
+            out_report.write(defaults);
         }
         TP_STATUS_OK
     })
@@ -478,11 +478,9 @@ unsafe fn policy_error(
     if write!(msg, "{err}").is_err() {
         return TP_STATUS_ALLOCATION_FAILED;
     }
-    if let Ok(msg_str) = std::str::from_utf8(msg.as_bytes()) {
-        // SAFETY: Upheld by the caller.
-        unsafe {
-            write_diagnostic(msg_str, err_buf, err_cap, err_len);
-        }
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        write_diagnostic(msg.as_str(), err_buf, err_cap, err_len);
     }
     TP_STATUS_POLICY_ERROR
 }
@@ -846,21 +844,21 @@ pub unsafe extern "C" fn tp_policy_builder_free(builder: *mut TpPolicyBuilder) {
     }));
 }
 
-/// Evaluate raw encoded bytes under `policy`.
+/// Evaluate raw encoded bytes under `policy` within the caps in `options`.
 ///
 /// # Safety
-/// - `policy` and `budget` must be non-null and valid for reads.
+/// - `policy` and `options` must be non-null and valid for reads.
 /// - `out_eval` must be non-null and writable.
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
-/// - If `options` is non-null, it must be valid for reads.
+/// - If `report` is non-null, it must be valid for reads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_evaluate_bytes(
     policy: *const TpPolicy,
     encoding: TpEncoding,
     input_ptr: *const u8,
     input_len: usize,
-    budget: *const tp_budget_t,
-    options: *const tp_report_options_t,
+    options: *const tp_options_t,
+    report: *const tp_report_options_t,
     out_eval: *mut *mut TpEvaluation,
 ) -> TpStatus {
     run_status_ffi(|| {
@@ -871,7 +869,7 @@ pub unsafe extern "C" fn tp_evaluate_bytes(
         unsafe {
             *out_eval = ptr::null_mut();
         }
-        if policy.is_null() || budget.is_null() {
+        if policy.is_null() || options.is_null() {
             return TP_STATUS_INVALID_ARGUMENT;
         }
         // SAFETY: Caller guarantees `input_ptr` is valid for `input_len` bytes when `input_len > 0`.
@@ -885,19 +883,10 @@ pub unsafe extern "C" fn tp_evaluate_bytes(
             TP_ENCODING_UTF16_NATIVE => return TP_STATUS_UNSUPPORTED,
             _ => return TP_STATUS_INVALID_ARGUMENT,
         };
-        // SAFETY: `policy`, `budget`, and non-null `options` are valid for reads for this call.
-        let (policy_ref, budget_ref, options_ref) = unsafe {
-            (
-                &*policy,
-                &*budget,
-                if options.is_null() {
-                    None
-                } else {
-                    Some(&*options)
-                },
-            )
-        };
-        match evaluate_input(policy_ref, input, budget_ref, options_ref) {
+        // SAFETY: `policy`, `options`, and non-null `report` are valid for reads for this call.
+        let (policy_ref, options_ref, report_ref) =
+            unsafe { (&*policy, &*options, report.as_ref()) };
+        match evaluate_input(policy_ref, input, options_ref, report_ref) {
             Ok(handle) => {
                 // SAFETY: `out_eval` is non-null and writable.
                 unsafe {
@@ -910,20 +899,20 @@ pub unsafe extern "C" fn tp_evaluate_bytes(
     })
 }
 
-/// Evaluate native-endian UTF-16 code units under `policy`.
+/// Evaluate native-endian UTF-16 code units under `policy` within the caps in `options`.
 ///
 /// # Safety
-/// - `policy` and `budget` must be non-null and valid for reads.
+/// - `policy` and `options` must be non-null and valid for reads.
 /// - `out_eval` must be non-null and writable.
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
-/// - If `options` is non-null, it must be valid for reads.
+/// - If `report` is non-null, it must be valid for reads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_evaluate_utf16(
     policy: *const TpPolicy,
     units_ptr: *const u16,
     units_len: usize,
-    budget: *const tp_budget_t,
-    options: *const tp_report_options_t,
+    options: *const tp_options_t,
+    report: *const tp_report_options_t,
     out_eval: *mut *mut TpEvaluation,
 ) -> TpStatus {
     run_status_ffi(|| {
@@ -934,30 +923,21 @@ pub unsafe extern "C" fn tp_evaluate_utf16(
         unsafe {
             *out_eval = ptr::null_mut();
         }
-        if policy.is_null() || budget.is_null() {
+        if policy.is_null() || options.is_null() {
             return TP_STATUS_INVALID_ARGUMENT;
         }
         // SAFETY: Caller guarantees `units_ptr` is aligned and valid for `units_len` units when `units_len > 0`.
         let Some(units) = (unsafe { slice_from_raw_u16(units_ptr, units_len) }) else {
             return TP_STATUS_INVALID_ARGUMENT;
         };
-        // SAFETY: `policy`, `budget`, and non-null `options` are valid for reads for this call.
-        let (policy_ref, budget_ref, options_ref) = unsafe {
-            (
-                &*policy,
-                &*budget,
-                if options.is_null() {
-                    None
-                } else {
-                    Some(&*options)
-                },
-            )
-        };
+        // SAFETY: `policy`, `options`, and non-null `report` are valid for reads for this call.
+        let (policy_ref, options_ref, report_ref) =
+            unsafe { (&*policy, &*options, report.as_ref()) };
         match evaluate_input(
             policy_ref,
             Input::Utf16Units(units),
-            budget_ref,
             options_ref,
+            report_ref,
         ) {
             Ok(handle) => {
                 // SAFETY: `out_eval` is non-null and writable.
@@ -971,29 +951,40 @@ pub unsafe extern "C" fn tp_evaluate_utf16(
     })
 }
 
-fn write_scripts(
+/// # Safety
+/// `out_len` must be non-null and writable, and `out_buf` writable for `out_cap` bytes when
+/// `out_cap > 0`.
+unsafe fn write_scripts(
     edition: Edition,
     input: Input<'_>,
-    budget: &tp_budget_t,
+    options: &tp_options_t,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
 ) -> TpStatus {
-    let outcome = text_policy::scripts_present(edition, input, budget_from_ffi(budget));
-    let Ok(json) = serialize_scripts_json(edition, &outcome) else {
-        return TP_STATUS_ALLOCATION_FAILED;
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        *out_len = 0;
+    }
+    let outcome = match text_policy::scripts_present(edition, input, options_from_ffi(options)) {
+        Ok(outcome) => outcome,
+        Err(err) => return operation_status(err),
     };
-    // SAFETY: The caller validated `out_buf`/`out_len` and guarantees their validity.
-    unsafe { write_out_bytes(json.as_bytes(), out_buf, out_cap, out_len) }
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        write_json(out_buf, out_cap, out_len, |sink| {
+            serialize_scripts_json(sink, edition, &outcome)
+        })
+    }
 }
 
 /// Write canonical JSON counting the scripts that encoded `input` uses under the installed
-/// edition `edition`, within `budget`. An edition this build does not install returns
-/// `TP_STATUS_UNSUPPORTED`.
+/// edition `edition`, within the caps in `options`. An edition this build does not install
+/// returns `TP_STATUS_UNSUPPORTED`.
 ///
 /// # Safety
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
-/// - `budget` must be non-null and valid for reads.
+/// - `options` must be non-null and valid for reads.
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
@@ -1004,13 +995,13 @@ pub unsafe extern "C" fn tp_scripts_bytes(
     encoding: TpEncoding,
     input_ptr: *const u8,
     input_len: usize,
-    budget: *const tp_budget_t,
+    options: *const tp_options_t,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if budget.is_null() {
+        if options.is_null() {
             return TP_STATUS_INVALID_ARGUMENT;
         }
         if let Err(status) = validate_out_buf(out_buf, out_cap, out_len) {
@@ -1032,18 +1023,18 @@ pub unsafe extern "C" fn tp_scripts_bytes(
             Ok(edition) => edition,
             Err(status) => return status,
         };
-        // SAFETY: `budget` is non-null and valid for reads for this call.
-        let budget_ref = unsafe { &*budget };
-        write_scripts(edition, input, budget_ref, out_buf, out_cap, out_len)
+        // SAFETY: `options` is non-null and valid for reads for this call; the output pointers
+        // were validated above.
+        unsafe { write_scripts(edition, input, &*options, out_buf, out_cap, out_len) }
     })
 }
 
 /// Write canonical JSON counting the scripts that native-endian UTF-16 `units` use under the
-/// installed edition `edition`, within `budget`, as in [`tp_scripts_bytes`].
+/// installed edition `edition`, within the caps in `options`, as in [`tp_scripts_bytes`].
 ///
 /// # Safety
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
-/// - `budget` must be non-null and valid for reads.
+/// - `options` must be non-null and valid for reads.
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
@@ -1053,13 +1044,13 @@ pub unsafe extern "C" fn tp_scripts_utf16(
     edition_len: usize,
     units_ptr: *const u16,
     units_len: usize,
-    budget: *const tp_budget_t,
+    options: *const tp_options_t,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if budget.is_null() {
+        if options.is_null() {
             return TP_STATUS_INVALID_ARGUMENT;
         }
         if let Err(status) = validate_out_buf(out_buf, out_cap, out_len) {
@@ -1074,16 +1065,18 @@ pub unsafe extern "C" fn tp_scripts_utf16(
             Ok(edition) => edition,
             Err(status) => return status,
         };
-        // SAFETY: `budget` is non-null and valid for reads for this call.
-        let budget_ref = unsafe { &*budget };
-        write_scripts(
-            edition,
-            Input::Utf16Units(units),
-            budget_ref,
-            out_buf,
-            out_cap,
-            out_len,
-        )
+        // SAFETY: `options` is non-null and valid for reads for this call; the output pointers
+        // were validated above.
+        unsafe {
+            write_scripts(
+                edition,
+                Input::Utf16Units(units),
+                &*options,
+                out_buf,
+                out_cap,
+                out_len,
+            )
+        }
     })
 }
 
@@ -1117,38 +1110,9 @@ pub unsafe extern "C" fn tp_evaluation_outcome(eval: *const TpEvaluation) -> TpO
         match eval_ref.eval.outcome() {
             Outcome::Pass(_) => TP_OUTCOME_PASS,
             Outcome::Refuse(_) => TP_OUTCOME_REFUSE,
-            Outcome::Incomplete(_) => TP_OUTCOME_INCOMPLETE,
         }
     }))
     .unwrap_or(TP_OUTCOME_INVALID)
-}
-
-/// Return the exhaustion reason for an incomplete evaluation, or `TP_EXHAUSTION_NONE`.
-///
-/// # Safety
-/// If `eval` is non-null, it must point to a live `TpEvaluation`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_evaluation_exhaustion(eval: *const TpEvaluation) -> TpExhaustion {
-    if eval.is_null() {
-        return TP_EXHAUSTION_NONE;
-    }
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: `eval` is non-null and caller guarantees it points to a live `TpEvaluation`.
-        let eval_ref = unsafe { &*eval };
-        match eval_ref.eval.outcome() {
-            Outcome::Incomplete(ex) => match ex {
-                Exhaustion::InputBytes => TP_EXHAUSTION_INPUT_BYTES,
-                Exhaustion::OutputBytes => TP_EXHAUSTION_OUTPUT_BYTES,
-                Exhaustion::Work => TP_EXHAUSTION_WORK,
-                Exhaustion::WorkingStorage => TP_EXHAUSTION_WORKING_STORAGE,
-                Exhaustion::AllocationFailed => TP_EXHAUSTION_ALLOCATION_FAILED,
-                Exhaustion::Internal => TP_EXHAUSTION_INTERNAL,
-                _ => TP_EXHAUSTION_INTERNAL,
-            },
-            Outcome::Pass(_) | Outcome::Refuse(_) => TP_EXHAUSTION_NONE,
-        }
-    }))
-    .unwrap_or(TP_EXHAUSTION_INTERNAL)
 }
 
 /// Borrow the accepted UTF-8 text (`TP_OUTCOME_PASS` only).
@@ -1217,7 +1181,7 @@ pub unsafe extern "C" fn tp_evaluation_refusal_class(eval: *const TpEvaluation) 
                 RefusalClass::MinLimitNotMet => TP_REFUSAL_MIN_LIMIT,
                 _ => TP_REFUSAL_NONE,
             },
-            Outcome::Pass(_) | Outcome::Incomplete(_) => TP_REFUSAL_NONE,
+            Outcome::Pass(_) => TP_REFUSAL_NONE,
         }
     }))
     .unwrap_or(TP_REFUSAL_NONE)
@@ -1245,18 +1209,29 @@ pub unsafe extern "C" fn tp_evaluation_refusal_json(
         }
         // SAFETY: `eval` is non-null and caller guarantees it points to a live `TpEvaluation`.
         let eval_ref = unsafe { &*eval };
-        if !matches!(eval_ref.eval.outcome(), Outcome::Refuse(_)) {
+        let Outcome::Refuse(refused) = eval_ref.eval.outcome() else {
             // SAFETY: `out_len` is non-null and writable.
             unsafe {
                 *out_len = 0;
             }
             return TP_STATUS_UNSUPPORTED;
-        }
-        let Ok(json) = serialize_refusal_json(&eval_ref.eval) else {
-            return TP_STATUS_ALLOCATION_FAILED;
         };
+        let mut message = FallibleString::new();
+        if write!(
+            message,
+            "{}",
+            refused.reason().describe(eval_ref.eval.edition())
+        )
+        .is_err()
+        {
+            return TP_STATUS_ALLOCATION_FAILED;
+        }
         // SAFETY: `out_buf`/`out_len` validity checked above and upheld by caller.
-        unsafe { write_out_bytes(json.as_bytes(), out_buf, out_cap, out_len) }
+        unsafe {
+            write_json(out_buf, out_cap, out_len, |sink| {
+                serialize_refusal_json(sink, &eval_ref.eval, refused, message.as_str())
+            })
+        }
     })
 }
 
@@ -1277,16 +1252,14 @@ pub unsafe extern "C" fn tp_evaluation_ledger_json(
         if eval.is_null() {
             return TP_STATUS_INVALID_ARGUMENT;
         }
-        if let Err(status) = validate_out_buf(out_buf, out_cap, out_len) {
-            return status;
-        }
         // SAFETY: `eval` is non-null and caller guarantees it points to a live `TpEvaluation`.
         let eval_ref = unsafe { &*eval };
-        let Ok(json) = serialize_ledger_json(eval_ref.eval.ledger()) else {
-            return TP_STATUS_ALLOCATION_FAILED;
-        };
-        // SAFETY: `out_buf`/`out_len` validity checked by `validate_out_buf` and upheld by caller.
-        unsafe { write_out_bytes(json.as_bytes(), out_buf, out_cap, out_len) }
+        // SAFETY: `out_buf`/`out_len` validity upheld by caller.
+        unsafe {
+            write_json(out_buf, out_cap, out_len, |sink| {
+                serialize_ledger_json(sink, eval_ref.eval.ledger())
+            })
+        }
     })
 }
 
@@ -1307,16 +1280,14 @@ pub unsafe extern "C" fn tp_evaluation_report_json(
         if eval.is_null() {
             return TP_STATUS_INVALID_ARGUMENT;
         }
-        if let Err(status) = validate_out_buf(out_buf, out_cap, out_len) {
-            return status;
-        }
         // SAFETY: `eval` is non-null and caller guarantees it points to a live `TpEvaluation`.
         let eval_ref = unsafe { &*eval };
-        let Ok(json) = serialize_report_json(&eval_ref.eval) else {
-            return TP_STATUS_ALLOCATION_FAILED;
-        };
-        // SAFETY: `out_buf`/`out_len` validity checked by `validate_out_buf` and upheld by caller.
-        unsafe { write_out_bytes(json.as_bytes(), out_buf, out_cap, out_len) }
+        // SAFETY: `out_buf`/`out_len` validity upheld by caller.
+        unsafe {
+            write_json(out_buf, out_cap, out_len, |sink| {
+                serialize_report_json(sink, &eval_ref.eval)
+            })
+        }
     })
 }
 

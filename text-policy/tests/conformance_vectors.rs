@@ -1,4 +1,4 @@
-//! Portable semantic (`core@1`) and accounting (`text-policy-accounting-v1`) conformance runner.
+//! Portable semantic (`core@1`) conformance runner.
 #![forbid(unsafe_code)]
 
 #[allow(dead_code)]
@@ -15,11 +15,10 @@ mod support {
 use support::replay::{RawReplayRecord, Replay, replay_raw};
 use text_policy::Edition;
 use text_policy::{
-    ACCOUNTING_EDITION, Attribution, Budget, DecidingTarget, EncodingErrorKind, Exhaustion,
-    FindingKind, FitBoundary, IngressConfig, IngressDecode, IngressMode, Input, OffsetUnit,
-    Outcome, Policy, PolicyMatcher, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact,
-    ReportOptions, RuleId, SectionState, SourceEncoding, SourceId, SourceStage, Span, SpanSet,
-    Unit, decode_ingress, inspect_input,
+    Attribution, DecidingTarget, EncodingErrorKind, Evaluation, FindingKind, FitBoundary,
+    IngressConfig, IngressDecode, IngressMode, Input, OffsetUnit, Options, Outcome, Policy,
+    PolicyMatcher, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, ReportOptions,
+    RuleId, SourceEncoding, SourceId, SourceStage, Span, SpanSet, Unit, decode_ingress,
 };
 
 const ORIG: SourceId = SourceId::new(1);
@@ -48,8 +47,17 @@ fn vector_parse_limits() -> ParseLimits {
     ParseLimits::new(8 * 1024 * 1024, 32, 100_000, 200_000)
 }
 
-fn large_semantic_budget() -> Budget {
-    Budget::for_max_input(65_536)
+const OPTIONS: Options = Options::for_max_input(65_536);
+
+fn evaluate<'a>(
+    policy: &Policy,
+    input: Input<'a>,
+    report: &ReportOptions,
+    ctx: &str,
+) -> Result<Evaluation<'a>, String> {
+    policy
+        .evaluate_with_options(input, OPTIONS, report)
+        .map_err(|err| format!("{ctx}: {err}"))
 }
 
 fn full_report_options() -> ReportOptions {
@@ -99,33 +107,6 @@ fn jcs_u64(obj: &json::JcsObject, key: &str, ctx: &str) -> Result<u64, String> {
     jcs_field(obj, key, ctx)?
         .as_u64()
         .ok_or_else(|| format!("{ctx}.{key}: expected integer"))
-}
-
-fn jcs_bool(obj: &json::JcsObject, key: &str, ctx: &str) -> Result<bool, String> {
-    match jcs_field(obj, key, ctx)? {
-        json::JcsValue::Bool(b) => Ok(*b),
-        _ => Err(format!("{ctx}.{key}: expected boolean")),
-    }
-}
-
-fn jcs_opt_u64(obj: &json::JcsObject, key: &str, ctx: &str) -> Result<Option<u64>, String> {
-    match jcs_field(obj, key, ctx)? {
-        json::JcsValue::Null => Ok(None),
-        json::JcsValue::Integer(n) => Ok(Some(n.value())),
-        _ => Err(format!("{ctx}.{key}: expected integer or null")),
-    }
-}
-
-fn contains_key_recursive(val: &json::JcsValue, target: &str) -> bool {
-    match val {
-        json::JcsValue::Array(items) => items
-            .iter()
-            .any(|item| contains_key_recursive(item, target)),
-        json::JcsValue::Object(obj) => obj
-            .iter()
-            .any(|(k, v)| k == target || contains_key_recursive(v, target)),
-        _ => false,
-    }
 }
 
 fn parse_span(val: &json::JcsValue, source: SourceId, ctx: &str) -> Result<Span, String> {
@@ -254,18 +235,6 @@ fn parse_encoding_error_kind(s: &str, ctx: &str) -> Result<EncodingErrorKind, St
     }
 }
 
-fn parse_exhaustion(s: &str, ctx: &str) -> Result<Exhaustion, String> {
-    match s {
-        "input_bytes" => Ok(Exhaustion::InputBytes),
-        "output_bytes" => Ok(Exhaustion::OutputBytes),
-        "working_storage" => Ok(Exhaustion::WorkingStorage),
-        "work" => Ok(Exhaustion::Work),
-        "allocation_failed" => Ok(Exhaustion::AllocationFailed),
-        "internal" => Ok(Exhaustion::Internal),
-        other => Err(format!("{ctx}: unknown exhaustion {other:?}")),
-    }
-}
-
 enum OwnedInput {
     Str(String),
     Utf8Bytes(Vec<u8>),
@@ -357,42 +326,10 @@ fn load_policy(policy_val: &json::JcsValue, ctx: &str) -> Result<Policy, String>
     Ok(policy)
 }
 
-fn parse_budget(val: &json::JcsValue, ctx: &str) -> Result<Budget, String> {
-    let obj = jcs_obj(val, ctx)?;
-    let mut budget = Budget::new()
-        .with_input_bytes(jcs_u64(obj, "input_bytes", ctx)?)
-        .with_output_bytes(jcs_u64(obj, "output_bytes", ctx)?)
-        .with_work(jcs_u64(obj, "work", ctx)?);
-    if let Some(ws) = jcs_opt_u64(obj, "working_storage_bytes", ctx)? {
-        budget = budget.with_working_storage_bytes(ws);
-    }
-    if let Some(ow) = jcs_opt_u64(obj, "optional_work", ctx)? {
-        budget = budget.with_optional_work(ow);
-    }
-    if let Some(os) = jcs_opt_u64(obj, "optional_storage_bytes", ctx)? {
-        budget = budget.with_optional_storage_bytes(os);
-    }
-    Ok(budget)
-}
-
-fn parse_report_options(val: &json::JcsValue, ctx: &str) -> Result<ReportOptions, String> {
-    let obj = jcs_obj(val, ctx)?;
-    let findings = usize::try_from(jcs_u64(obj, "findings", ctx)?)
-        .map_err(|_| format!("{ctx}.findings overflows usize"))?;
-    let observations = usize::try_from(jcs_u64(obj, "observations", ctx)?)
-        .map_err(|_| format!("{ctx}.observations overflows usize"))?;
-    Ok(ReportOptions::new()
-        .counts(jcs_bool(obj, "counts", ctx)?)
-        .findings(findings)
-        .observations(observations)
-        .refused_candidate(jcs_bool(obj, "refused_candidate", ctx)?)
-        .edit_map(jcs_bool(obj, "edit_map", ctx)?))
-}
-
 fn verify_pass_expectations(
     policy: &Policy,
     input: Input<'_>,
-    ev: &text_policy::Evaluation<'_>,
+    ev: &Evaluation<'_>,
     expected: &json::JcsObject,
     ctx: &str,
 ) -> Result<(), String> {
@@ -500,10 +437,12 @@ fn verify_pass_expectations(
         IngressConfig::new(IngressMode::Strict, policy.bom()),
         ORIG,
         SourceId::new(2),
-        large_semantic_budget(),
-    ) {
+        OPTIONS,
+    )
+    .map_err(|err| format!("{ctx}: {err}"))?
+    {
         IngressDecode::Decoded(d) => d,
-        other => {
+        other @ IngressDecode::InvalidEncoding(_) => {
             return Err(format!(
                 "{ctx}: decode_ingress failed for passing case: {other:?}"
             ));
@@ -532,7 +471,7 @@ fn verify_pass_expectations(
 }
 
 fn verify_refuse_expectations(
-    ev: &text_policy::Evaluation<'_>,
+    ev: &Evaluation<'_>,
     expected: &json::JcsObject,
     ctx: &str,
 ) -> Result<(), String> {
@@ -759,11 +698,10 @@ fn verify_refuse_expectations(
 fn verify_report_options_invariance(
     policy: &Policy,
     input: Input<'_>,
-    budget: Budget,
     ctx: &str,
 ) -> Result<(), String> {
-    let min_ev = policy.evaluate_with_options(input, budget, &minimal_report_options());
-    let full_ev = policy.evaluate_with_options(input, budget, &full_report_options());
+    let min_ev = evaluate(policy, input, &minimal_report_options(), ctx)?;
+    let full_ev = evaluate(policy, input, &full_report_options(), ctx)?;
     match (min_ev.outcome(), full_ev.outcome()) {
         (Outcome::Pass(a), Outcome::Pass(b)) => {
             ensure_eq(&a.as_str(), &b.as_str(), &format!("{ctx}.opts_pass_text"))?;
@@ -782,9 +720,6 @@ fn verify_report_options_invariance(
                 &format!("{ctx}.opts_refuse_attr"),
             )?;
         }
-        (Outcome::Incomplete(a), Outcome::Incomplete(b)) => {
-            ensure_eq(a, b, &format!("{ctx}.opts_incomplete"))?;
-        }
         (a, b) => {
             return Err(format!(
                 "{ctx}: ReportOptions altered outcome: {a:?} vs {b:?}"
@@ -799,9 +734,6 @@ fn semantic_conformance_suite() -> Result<(), String> {
     let raw = include_bytes!("../spec/vectors/semantic-core-1.json");
     let root = json::JcsValue::parse_with_limits(raw, vector_parse_limits())
         .map_err(|err| format!("parse semantic-core-1.json failed: {err}"))?;
-    ensure(!contains_key_recursive(&root, "budget"), || {
-        "semantic-core-1.json must not contain any `budget` field".to_owned()
-    })?;
 
     let obj = jcs_obj(&root, "semantic-core-1")?;
     ensure_eq(
@@ -830,7 +762,6 @@ fn semantic_conformance_suite() -> Result<(), String> {
         "semantic.edition_digest",
     )?;
 
-    let budget = large_semantic_budget();
     let full_opts = full_report_options();
 
     // 1. Curated evaluation vectors
@@ -844,14 +775,14 @@ fn semantic_conformance_suite() -> Result<(), String> {
         let policy = load_policy(jcs_field(vobj, "policy", id)?, id)?;
         let owned_input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
         let input = owned_input.as_input();
-        let ev = policy.evaluate_with_options(input, budget, &full_opts);
+        let ev = evaluate(&policy, input, &full_opts, id)?;
         let expected = jcs_obj(jcs_field(vobj, "expected", id)?, id)?;
         match jcs_str(expected, "outcome", id)? {
             "pass" => verify_pass_expectations(&policy, input, &ev, expected, id)?,
             "refuse" => verify_refuse_expectations(&ev, expected, id)?,
             other => return Err(format!("{id}: unsupported semantic outcome {other:?}")),
         }
-        verify_report_options_invariance(&policy, input, budget, id)?;
+        verify_report_options_invariance(&policy, input, id)?;
     }
 
     // 2. Declared equivalence pairs & counterexamples
@@ -868,8 +799,8 @@ fn semantic_conformance_suite() -> Result<(), String> {
         let policy = load_policy(jcs_field(pobj, "policy", id)?, id)?;
         let first_in = OwnedInput::from_jcs(jcs_field(pobj, "first", id)?, id)?;
         let second_in = OwnedInput::from_jcs(jcs_field(pobj, "second", id)?, id)?;
-        let ev1 = policy.evaluate_with_options(first_in.as_input(), budget, &full_opts);
-        let ev2 = policy.evaluate_with_options(second_in.as_input(), budget, &full_opts);
+        let ev1 = evaluate(&policy, first_in.as_input(), &full_opts, id)?;
+        let ev2 = evaluate(&policy, second_in.as_input(), &full_opts, id)?;
         let acc1 = ev1
             .accepted()
             .ok_or_else(|| format!("{id}: expected first input to pass"))?;
@@ -896,7 +827,7 @@ fn semantic_conformance_suite() -> Result<(), String> {
         let id = jcs_str(cobj, "id", &format!("reentry_cases[{idx}]"))?;
         let policy = load_policy(jcs_field(cobj, "policy", id)?, id)?;
         let owned_input = OwnedInput::from_jcs(jcs_field(cobj, "input", id)?, id)?;
-        let ev1 = policy.evaluate_with_options(owned_input.as_input(), budget, &full_opts);
+        let ev1 = evaluate(&policy, owned_input.as_input(), &full_opts, id)?;
         let first_exp = jcs_obj(jcs_field(cobj, "first_pass", id)?, id)?;
         verify_pass_expectations(
             &policy,
@@ -909,7 +840,7 @@ fn semantic_conformance_suite() -> Result<(), String> {
             .accepted()
             .ok_or_else(|| format!("{id}: expected first pass"))?;
         let re_input = Input::str(acc1.as_str());
-        let ev2 = policy.evaluate_with_options(re_input, budget, &full_opts);
+        let ev2 = evaluate(&policy, re_input, &full_opts, id)?;
         let re_exp = jcs_obj(jcs_field(cobj, "reentry", id)?, id)?;
         match jcs_str(re_exp, "outcome", id)? {
             "pass" => {
@@ -917,269 +848,6 @@ fn semantic_conformance_suite() -> Result<(), String> {
             }
             "refuse" => verify_refuse_expectations(&ev2, re_exp, &format!("{id}.reentry"))?,
             other => return Err(format!("{id}.reentry: unexpected outcome {other:?}")),
-        }
-    }
-
-    Ok(())
-}
-
-fn verify_work_boundary(vobj: &json::JcsObject, id: &str) -> Result<(), String> {
-    let policy = load_policy(jcs_field(vobj, "policy", id)?, id)?;
-    let owned_input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
-    let input = owned_input.as_input();
-    let opts = minimal_report_options();
-
-    let steps = jcs_arr(jcs_field(vobj, "steps", id)?, id)?;
-    for (idx, step_val) in steps.iter().enumerate() {
-        let sctx = format!("{id}.steps[{idx}]");
-        let sobj = jcs_obj(step_val, &sctx)?;
-        let budget = parse_budget(jcs_field(sobj, "budget", &sctx)?, &sctx)?;
-        let expected = jcs_obj(jcs_field(sobj, "expected", &sctx)?, &sctx)?;
-        let ev = policy.evaluate_with_options(input, budget, &opts);
-        match jcs_str(expected, "outcome", &sctx)? {
-            "incomplete" => {
-                ensure(ev.accepted().is_none(), || {
-                    format!("{sctx}: Incomplete must never expose Accepted")
-                })?;
-                let exp_ex = parse_exhaustion(jcs_str(expected, "exhaustion", &sctx)?, &sctx)?;
-                ensure_eq(ev.outcome(), &Outcome::Incomplete(exp_ex), &sctx)?;
-            }
-            "pass" => {
-                let acc = ev
-                    .accepted()
-                    .ok_or_else(|| format!("{sctx}: expected Pass, got {:?}", ev.outcome()))?;
-                ensure_eq(
-                    &acc.as_str(),
-                    &jcs_str(expected, "output", &sctx)?,
-                    &format!("{sctx}.output"),
-                )?;
-                let exp_len = usize::try_from(jcs_u64(expected, "ledger_len", &sctx)?)
-                    .map_err(|_| format!("{sctx}: ledger_len overflow"))?;
-                ensure_eq(&acc.ledger().len(), &exp_len, &format!("{sctx}.ledger_len"))?;
-                let decoded = match decode_ingress(
-                    input,
-                    IngressConfig::new(IngressMode::Strict, policy.bom()),
-                    ORIG,
-                    SourceId::new(2),
-                    large_semantic_budget(),
-                ) {
-                    IngressDecode::Decoded(d) => d,
-                    other => {
-                        return Err(format!("{sctx}: decode_ingress failed: {other:?}"));
-                    }
-                };
-                let replayed = acc
-                    .ledger()
-                    .replay(decoded.text(), &policy)
-                    .map_err(|err| format!("{sctx}: replay failed: {err}"))?;
-                ensure_eq(
-                    &replayed.as_str(),
-                    &jcs_str(expected, "output", &sctx)?,
-                    &format!("{sctx}.replay"),
-                )?;
-            }
-            "refuse" => verify_refuse_expectations(&ev, expected, &sctx)?,
-            other => return Err(format!("{sctx}: unsupported step outcome {other:?}")),
-        }
-        verify_report_options_invariance(&policy, input, budget, &sctx)?;
-    }
-    Ok(())
-}
-
-fn verify_work_monotonicity_sweep(vobj: &json::JcsObject, id: &str) -> Result<(), String> {
-    let policy = load_policy(jcs_field(vobj, "policy", id)?, id)?;
-    let owned_input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
-    let input = owned_input.as_input();
-    let base_budget = parse_budget(jcs_field(vobj, "budget", id)?, id)?;
-    let work_start = jcs_u64(vobj, "work_start", id)?;
-    let work_end = jcs_u64(vobj, "work_end_inclusive", id)?;
-    let first_decided = jcs_u64(vobj, "first_decided_work", id)?;
-    let exp_ex = parse_exhaustion(jcs_str(vobj, "expected_incomplete_exhaustion", id)?, id)?;
-    let exp_refusal = jcs_obj(jcs_field(vobj, "expected_refusal", id)?, id)?;
-    let exp_matcher = jcs_str(
-        jcs_obj(jcs_field(exp_refusal, "deciding_refusal", id)?, id)?,
-        "matcher",
-        id,
-    )?;
-    let exp_rule = parse_rule_id(exp_matcher, id)?;
-    let exp_attr = parse_attribution(jcs_field(exp_refusal, "attribution", id)?, ORIG, id)?;
-
-    let option_sets = [
-        ("minimal", minimal_report_options()),
-        ("default", ReportOptions::new()),
-        ("full", full_report_options()),
-    ];
-
-    for (label, opts) in &option_sets {
-        let mut saw_incomplete = false;
-        let mut saw_refuse = false;
-        for w in work_start..=work_end {
-            let b = base_budget.with_work(w);
-            let ev = policy.evaluate_with_options(input, b, opts);
-            if w < first_decided {
-                ensure(ev.accepted().is_none(), || {
-                    format!("{id}/{label} work={w}: Incomplete must not return Accepted")
-                })?;
-                ensure_eq(
-                    ev.outcome(),
-                    &Outcome::Incomplete(exp_ex),
-                    &format!("{id}/{label} work={w}"),
-                )?;
-                saw_incomplete = true;
-            } else {
-                let Outcome::Refuse(refused) = ev.outcome() else {
-                    return Err(format!(
-                        "{id}/{label} work={w}: expected Refuse, got {:?}",
-                        ev.outcome()
-                    ));
-                };
-                ensure_eq(
-                    &refused.deciding_refusal().class(),
-                    &RefusalClass::Rule,
-                    &format!("{id}/{label} work={w}.deciding_refusal.class"),
-                )?;
-                ensure_eq(
-                    refused.deciding_refusal().target(),
-                    &DecidingTarget::Rule(exp_rule),
-                    &format!("{id}/{label} work={w}.deciding_refusal.target"),
-                )?;
-                ensure_eq(
-                    &refused.deciding_refusal().source(),
-                    &ORIG,
-                    &format!("{id}/{label} work={w}.deciding_refusal.source"),
-                )?;
-                ensure_eq(
-                    refused.attribution(),
-                    &exp_attr,
-                    &format!("{id}/{label} work={w}.attribution"),
-                )?;
-                saw_refuse = true;
-            }
-        }
-        ensure(saw_incomplete && saw_refuse, || {
-            format!("{id}/{label}: sweep did not observe both Incomplete and Refuse")
-        })?;
-    }
-    Ok(())
-}
-
-fn verify_inspect_input_case(vobj: &json::JcsObject, id: &str) -> Result<(), String> {
-    let owned_input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
-    let budget = parse_budget(jcs_field(vobj, "budget", id)?, id)?;
-    let opts = parse_report_options(jcs_field(vobj, "report_options", id)?, id)?;
-    let expected = jcs_obj(jcs_field(vobj, "expected", id)?, id)?;
-    ensure_eq(&jcs_str(expected, "outcome", id)?, &"complete", id)?;
-
-    let text_policy::MeasureOutcome::Complete(report) =
-        inspect_input(Edition::U18_0_2026, owned_input.as_input(), budget, &opts)
-    else {
-        return Err(format!("{id}: expected MeasureOutcome::Complete"));
-    };
-
-    let obs_state_obj = jcs_obj(jcs_field(expected, "observations_state", id)?, id)?;
-    let exp_obs_state = match jcs_str(obs_state_obj, "state", id)? {
-        "complete" => SectionState::Complete,
-        "truncated" => SectionState::Truncated,
-        "omitted" => SectionState::Omitted,
-        "incomplete" => SectionState::Incomplete(parse_exhaustion(
-            jcs_str(obs_state_obj, "exhaustion", id)?,
-            id,
-        )?),
-        other => return Err(format!("{id}: unknown observations_state {other:?}")),
-    };
-    ensure_eq(
-        &report.observations_state(),
-        &exp_obs_state,
-        &format!("{id}.observations_state"),
-    )?;
-
-    let exp_ret = usize::try_from(jcs_u64(expected, "retained_observations", id)?)
-        .map_err(|_| format!("{id}: retained_observations overflow"))?;
-    let exp_omit = usize::try_from(jcs_u64(expected, "omitted_observations", id)?)
-        .map_err(|_| format!("{id}: omitted_observations overflow"))?;
-    ensure_eq(
-        &report.observations().len(),
-        &exp_ret,
-        &format!("{id}.retained_observations"),
-    )?;
-    ensure_eq(
-        &report.omitted_observations(),
-        &exp_omit,
-        &format!("{id}.omitted_observations"),
-    )?;
-    if let Some(first_scalar_val) = expected.get("first_observation_scalar") {
-        let s = first_scalar_val
-            .as_str()
-            .ok_or_else(|| format!("{id}.first_observation_scalar: expected string"))?;
-        let mut chars = s.chars();
-        let ch = chars
-            .next()
-            .filter(|_| chars.next().is_none())
-            .ok_or_else(|| format!("{id}.first_observation_scalar: expected single char"))?;
-        let first_obs = report
-            .observations()
-            .first()
-            .ok_or_else(|| format!("{id}: expected at least one observation"))?;
-        ensure_eq(
-            &first_obs.scalar(),
-            &Some(ch),
-            &format!("{id}.first_observation_scalar"),
-        )?;
-    }
-    Ok(())
-}
-
-#[test]
-fn accounting_conformance_suite() -> Result<(), String> {
-    let raw = include_bytes!("../spec/vectors/accounting-v1.json");
-    let root = json::JcsValue::parse_with_limits(raw, vector_parse_limits())
-        .map_err(|err| format!("parse accounting-v1.json failed: {err}"))?;
-    let obj = jcs_obj(&root, "accounting-v1")?;
-
-    ensure_eq(
-        &jcs_u64(obj, "schema", "accounting-v1")?,
-        &1,
-        "accounting.schema",
-    )?;
-    ensure_eq(
-        &jcs_str(obj, "kind", "accounting-v1")?,
-        &"accounting-conformance",
-        "accounting.kind",
-    )?;
-    ensure_eq(
-        &jcs_str(obj, "accounting_edition", "accounting-v1")?,
-        &ACCOUNTING_EDITION,
-        "accounting.accounting_edition",
-    )?;
-    ensure_eq(
-        &jcs_str(obj, "semantics", "accounting-v1")?,
-        &"core@1",
-        "accounting.semantics",
-    )?;
-    ensure_eq(
-        &jcs_str(obj, "edition", "accounting-v1")?,
-        &Edition::U18_0_2026.id(),
-        "accounting.edition",
-    )?;
-    ensure_eq(
-        &jcs_str(obj, "edition_digest", "accounting-v1")?,
-        &Edition::U18_0_2026.digest(),
-        "accounting.edition_digest",
-    )?;
-
-    let vectors = jcs_arr(jcs_field(obj, "vectors", "accounting-v1")?, "vectors")?;
-    ensure(!vectors.is_empty(), || {
-        "accounting vectors must not be empty".to_owned()
-    })?;
-
-    for (idx, vec_val) in vectors.iter().enumerate() {
-        let vobj = jcs_obj(vec_val, &format!("vectors[{idx}]"))?;
-        let id = jcs_str(vobj, "id", &format!("vectors[{idx}]"))?;
-        match jcs_str(vobj, "kind", id)? {
-            "work_boundary" => verify_work_boundary(vobj, id)?,
-            "work_monotonicity_sweep" => verify_work_monotonicity_sweep(vobj, id)?,
-            "inspect_input" => verify_inspect_input_case(vobj, id)?,
-            other => return Err(format!("{id}: unknown accounting vector kind {other:?}")),
         }
     }
 

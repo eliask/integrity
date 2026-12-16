@@ -1,16 +1,14 @@
-//! Strict metered ingress decoding for UTF-8, UTF-16LE, UTF-16BE, and native UTF-16 inputs.
+//! Strict ingress decoding for UTF-8, UTF-16LE, UTF-16BE, and native UTF-16 inputs.
 
 use std::borrow::Cow;
 use std::fmt;
 
-use bounded_unicode::Meter;
-
-use crate::accounting::{Accounting, WorkMeter};
+use crate::accounting::Accounting;
 use crate::execution::{StorageAccount, grow_tracked_string};
 use crate::location::{IngressMap, IngressMapBuildError, IngressMapBuilder, IngressTrackFail};
 use crate::{
-    BomMode, Budget, Exhaustion, IngressConfig, IngressMode, Offset, OffsetUnit, SourceEncoding,
-    SourceId, SourceInfo, SourceStage, Span,
+    BomMode, Exhaustion, IngressConfig, IngressMode, Offset, OffsetUnit, OperationError, Options,
+    SourceEncoding, SourceId, SourceInfo, SourceStage, Span,
 };
 
 /// Encoded text input supplied to strict policy ingress.
@@ -200,140 +198,60 @@ impl<'a> DecodedIngress<'a> {
     }
 }
 
-/// Outcome of strict metered ingress decoding.
+/// Outcome of strict ingress decoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IngressDecode<'a> {
     Decoded(DecodedIngress<'a>),
     InvalidEncoding(EncodingFailure),
-    Incomplete(Exhaustion),
 }
 
 /// Outcome of internal tracked strict ingress decoding preserving exact [`Exhaustion`].
 pub(crate) enum TrackedIngressDecode<'a> {
     Decoded(DecodedIngress<'a>),
     InvalidEncoding(EncodingFailure),
-    Incomplete(Exhaustion),
+    Failed(Exhaustion),
 }
 
-/// Decode `input` strictly under `config` using `budget` limits and distinct `original_id` /
+/// Decode `input` strictly under `config` within `options`, with distinct `original_id` and
 /// `decoded_id` source identifiers.
 pub fn decode_ingress<'a>(
     input: Input<'a>,
     config: IngressConfig,
     original_id: SourceId,
     decoded_id: SourceId,
-    budget: Budget,
-) -> IngressDecode<'a> {
-    let mut storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut storage));
-    map_public_decode(decode_ingress_tracked(
+    options: Options,
+) -> Result<IngressDecode<'a>, OperationError> {
+    options.admit_input(input)?;
+    let mut storage = StorageAccount::new(options.storage_bytes());
+    let mut acct = Accounting::new(Some(&mut storage));
+    match decode_ingress_tracked(
         input,
         config,
         original_id,
         decoded_id,
-        budget.input_bytes(),
-        budget.output_bytes(),
+        options.output_bytes(),
         &mut acct,
-    ))
+    ) {
+        TrackedIngressDecode::Decoded(d) => Ok(IngressDecode::Decoded(d)),
+        TrackedIngressDecode::InvalidEncoding(f) => Ok(IngressDecode::InvalidEncoding(f)),
+        TrackedIngressDecode::Failed(ex) => Err(options.error(ex)),
+    }
 }
 
-/// Decode `input` strictly under `config` using explicit `input_limit`, `output_limit`, and
-/// caller-supplied [`Meter`] work meter.
-///
-/// `original_id` and `decoded_id` must be distinct [`SourceId`]s.
-pub fn decode_ingress_with_accounting<'a, M: Meter + ?Sized>(
-    input: Input<'a>,
-    config: IngressConfig,
-    original_id: SourceId,
-    decoded_id: SourceId,
-    input_limit: usize,
-    output_limit: usize,
-    accounting: &mut M,
-) -> IngressDecode<'a> {
-    let mut sink = MeterOnlySink(accounting);
-    map_public_decode(decode_ingress_impl(
-        input,
-        config,
-        original_id,
-        decoded_id,
-        u64::try_from(input_limit).unwrap_or(u64::MAX),
-        u64::try_from(output_limit).unwrap_or(u64::MAX),
-        &mut sink,
-    ))
-}
-
+/// Decode `input`, which the caller has checked against its input cap.
 pub(crate) fn decode_ingress_tracked<'a>(
     input: Input<'a>,
     config: IngressConfig,
     original_id: SourceId,
     decoded_id: SourceId,
-    input_limit: u64,
     output_limit: u64,
-    acct: &mut Accounting<'_>,
-) -> TrackedIngressDecode<'a> {
-    let mut sink = AccountingSink(acct);
-    decode_ingress_impl(
-        input,
-        config,
-        original_id,
-        decoded_id,
-        input_limit,
-        output_limit,
-        &mut sink,
-    )
-}
-
-fn map_public_decode(res: TrackedIngressDecode<'_>) -> IngressDecode<'_> {
-    match res {
-        TrackedIngressDecode::Decoded(d) => IngressDecode::Decoded(d),
-        TrackedIngressDecode::InvalidEncoding(f) => IngressDecode::InvalidEncoding(f),
-        TrackedIngressDecode::Incomplete(ex) => IngressDecode::Incomplete(ex),
-    }
-}
-
-trait IngressSink {
-    fn charge_unit(&mut self) -> Result<(), Exhaustion>;
-    fn storage(&mut self) -> Option<&mut StorageAccount>;
-}
-
-struct MeterOnlySink<'a, M: Meter + ?Sized>(&'a mut M);
-
-impl<M: Meter + ?Sized> IngressSink for MeterOnlySink<'_, M> {
-    fn charge_unit(&mut self) -> Result<(), Exhaustion> {
-        self.0.charge(1).map_err(|_| Exhaustion::Work)
-    }
-
-    fn storage(&mut self) -> Option<&mut StorageAccount> {
-        None
-    }
-}
-
-struct AccountingSink<'a, 'b>(&'a mut Accounting<'b>);
-
-impl IngressSink for AccountingSink<'_, '_> {
-    fn charge_unit(&mut self) -> Result<(), Exhaustion> {
-        self.0.work.charge_u64(1)
-    }
-
-    fn storage(&mut self) -> Option<&mut StorageAccount> {
-        self.0.storage.as_deref_mut()
-    }
-}
-
-fn decode_ingress_impl<'a, S: IngressSink + ?Sized>(
-    input: Input<'a>,
-    config: IngressConfig,
-    original_id: SourceId,
-    decoded_id: SourceId,
-    input_limit: u64,
-    output_limit: u64,
-    accounting: &mut S,
+    accounting: &mut Accounting<'_>,
 ) -> TrackedIngressDecode<'a> {
     match config.mode {
         IngressMode::Strict => {}
     }
     if original_id == decoded_id {
-        return TrackedIngressDecode::Incomplete(Exhaustion::Internal);
+        return TrackedIngressDecode::Failed(Exhaustion::Internal);
     }
 
     let orig_info = input.source_info(original_id, SourceStage::Original);
@@ -345,22 +263,14 @@ fn decode_ingress_impl<'a, S: IngressSink + ?Sized>(
     );
 
     match input {
-        Input::Str(text) => decode_str(text, orig_info, dec_info, input_limit, accounting),
-        Input::Utf8Bytes(bytes) => decode_utf8_bytes(
-            bytes,
-            config.bom,
-            orig_info,
-            dec_info,
-            input_limit,
-            accounting,
-        ),
+        Input::Str(text) => decode_str(text, orig_info, dec_info),
+        Input::Utf8Bytes(bytes) => decode_utf8_bytes(bytes, config.bom, orig_info, dec_info),
         Input::Utf16LeBytes(bytes) => decode_utf16_bytes(
             bytes,
             Utf16Endian::Little,
             config.bom,
             orig_info,
             dec_info,
-            input_limit,
             output_limit,
             accounting,
         ),
@@ -370,42 +280,25 @@ fn decode_ingress_impl<'a, S: IngressSink + ?Sized>(
             config.bom,
             orig_info,
             dec_info,
-            input_limit,
             output_limit,
             accounting,
         ),
-        Input::Utf16Units(units) => decode_utf16_units(
-            units,
-            orig_info,
-            dec_info,
-            input_limit,
-            output_limit,
-            accounting,
-        ),
+        Input::Utf16Units(units) => {
+            decode_utf16_units(units, orig_info, dec_info, output_limit, accounting)
+        }
     }
 }
 
-fn decode_str<'a, S: IngressSink + ?Sized>(
+fn decode_str<'a>(
     text: &'a str,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
-    input_limit: u64,
-    accounting: &mut S,
 ) -> TrackedIngressDecode<'a> {
-    let text_len = u64::try_from(text.len()).unwrap_or(u64::MAX);
-    if text_len > input_limit {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-    }
-    if !text.is_empty()
-        && let Err(ex) = accounting.charge_unit()
-    {
-        return TrackedIngressDecode::Incomplete(ex);
-    }
     let Ok(len) = Offset::try_from(text.len()) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
+        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Some(map) = IngressMap::utf8_identity(orig_info, dec_info, len) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::Internal);
+        return TrackedIngressDecode::Failed(Exhaustion::Internal);
     };
     TrackedIngressDecode::Decoded(DecodedIngress {
         text: Cow::Borrowed(text),
@@ -414,13 +307,11 @@ fn decode_str<'a, S: IngressSink + ?Sized>(
     })
 }
 
-fn decode_utf8_bytes<'a, S: IngressSink + ?Sized>(
+fn decode_utf8_bytes<'a>(
     bytes: &'a [u8],
     bom: BomMode,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
-    input_limit: u64,
-    accounting: &mut S,
 ) -> TrackedIngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
@@ -428,13 +319,6 @@ fn decode_utf8_bytes<'a, S: IngressSink + ?Sized>(
     let mut consumed_signature: Option<Span> = None;
 
     while let Some(&b0) = bytes.get(pos) {
-        if u64::try_from(pos).unwrap_or(u64::MAX) >= input_limit {
-            return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-        }
-        if let Err(ex) = accounting.charge_unit() {
-            return TrackedIngressDecode::Incomplete(ex);
-        }
-
         let (expected_cont, second_range) = match b0 {
             0x00..=0x7F => {
                 pos += 1;
@@ -457,12 +341,6 @@ fn decode_utf8_bytes<'a, S: IngressSink + ?Sized>(
             let Some(&bk) = bytes.get(cont_pos) else {
                 return utf8_failure(original_id, pos, cont_pos);
             };
-            if u64::try_from(cont_pos).unwrap_or(u64::MAX) >= input_limit {
-                return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-            }
-            if let Err(ex) = accounting.charge_unit() {
-                return TrackedIngressDecode::Incomplete(ex);
-            }
 
             let valid = if k == 1 {
                 second_range.contains(&bk)
@@ -486,21 +364,21 @@ fn decode_utf8_bytes<'a, S: IngressSink + ?Sized>(
     }
 
     let Some(tail) = bytes.get(text_start..) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
+        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Ok(text) = std::str::from_utf8(tail) else {
         return utf8_failure(original_id, text_start, bytes.len());
     };
     let Ok(decoded_len) = Offset::try_from(text.len()) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
+        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Ok(signature_len) = Offset::try_from(text_start) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
+        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Some(map) =
         IngressMap::utf8_with_signature(orig_info, dec_info, decoded_len, signature_len)
     else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::Internal);
+        return TrackedIngressDecode::Failed(Exhaustion::Internal);
     };
 
     TrackedIngressDecode::Decoded(DecodedIngress {
@@ -512,10 +390,10 @@ fn decode_utf8_bytes<'a, S: IngressSink + ?Sized>(
 
 fn utf8_failure<'a>(original_id: SourceId, start: usize, end: usize) -> TrackedIngressDecode<'a> {
     let (Ok(start_off), Ok(end_off)) = (Offset::try_from(start), Offset::try_from(end)) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
+        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Some(span) = Span::new(original_id, start_off, end_off) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
+        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
     };
     TrackedIngressDecode::InvalidEncoding(EncodingFailure::new(
         span,
@@ -539,15 +417,14 @@ impl Utf16Endian {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
+fn decode_utf16_bytes<'a>(
     bytes: &'a [u8],
     endian: Utf16Endian,
     bom: BomMode,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
-    input_limit: u64,
     output_limit: u64,
-    accounting: &mut S,
+    accounting: &mut Accounting<'_>,
 ) -> TrackedIngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
@@ -562,12 +439,6 @@ fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
             break;
         };
         let Some(b1) = bytes.get(pos + 1).copied() else {
-            if u64::try_from(pos).unwrap_or(u64::MAX) >= input_limit {
-                return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-            }
-            if let Err(ex) = accounting.charge_unit() {
-                return TrackedIngressDecode::Incomplete(ex);
-            }
             return utf16_failure(
                 original_id,
                 pos,
@@ -575,16 +446,6 @@ fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
                 EncodingErrorKind::OddUtf16ByteLength,
             );
         };
-
-        let Some(unit_end) = pos.checked_add(2) else {
-            return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-        };
-        if u64::try_from(unit_end).unwrap_or(u64::MAX) > input_limit {
-            return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-        }
-        if let Err(ex) = accounting.charge_unit() {
-            return TrackedIngressDecode::Incomplete(ex);
-        }
 
         let unit = endian.decode_unit([b0, b1]);
         if pos == 0 && bom == BomMode::StripEncodedSignature && unit == 0xFEFF {
@@ -598,7 +459,7 @@ fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
             Some(builder) => builder,
             None => {
                 let Some(created) = IngressMap::builder(orig_info, dec_info, signature_len) else {
-                    return TrackedIngressDecode::Incomplete(Exhaustion::Internal);
+                    return TrackedIngressDecode::Failed(Exhaustion::Internal);
                 };
                 map_builder.insert(created)
             }
@@ -624,12 +485,6 @@ fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
                 );
             };
             let Some(lo_b1) = bytes.get(next_pos + 1).copied() else {
-                if u64::try_from(next_pos).unwrap_or(u64::MAX) >= input_limit {
-                    return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-                }
-                if let Err(ex) = accounting.charge_unit() {
-                    return TrackedIngressDecode::Incomplete(ex);
-                }
                 return utf16_failure(
                     original_id,
                     pos,
@@ -637,15 +492,6 @@ fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
                     EncodingErrorKind::UnpairedHighSurrogate,
                 );
             };
-            let Some(pair_end) = next_pos.checked_add(2) else {
-                return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-            };
-            if u64::try_from(pair_end).unwrap_or(u64::MAX) > input_limit {
-                return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-            }
-            if let Err(ex) = accounting.charge_unit() {
-                return TrackedIngressDecode::Incomplete(ex);
-            }
 
             let lo = endian.decode_unit([lo_b0, lo_b1]);
             let Some(ch) = decode_surrogate_pair(unit, lo) else {
@@ -680,7 +526,7 @@ fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
             output_limit,
             accounting,
         ) {
-            return TrackedIngressDecode::Incomplete(ex);
+            return TrackedIngressDecode::Failed(ex);
         }
     }
 
@@ -694,37 +540,22 @@ fn decode_utf16_bytes<'a, S: IngressSink + ?Sized>(
     )
 }
 
-fn decode_utf16_units<'a, S: IngressSink + ?Sized>(
+fn decode_utf16_units<'a>(
     units: &'a [u16],
     orig_info: SourceInfo,
     dec_info: SourceInfo,
-    input_limit: u64,
     output_limit: u64,
-    accounting: &mut S,
+    accounting: &mut Accounting<'_>,
 ) -> TrackedIngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
     let mut out = String::new();
     let mut out_cap = 0usize;
     let Some(mut builder) = IngressMap::builder(orig_info, dec_info, 0) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::Internal);
+        return TrackedIngressDecode::Failed(Exhaustion::Internal);
     };
 
     while let Some(&unit) = units.get(pos) {
-        let Some(unit_bytes_end) = u64::try_from(pos)
-            .ok()
-            .and_then(|n| n.checked_add(1))
-            .and_then(|n| n.checked_mul(2))
-        else {
-            return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-        };
-        if unit_bytes_end > input_limit {
-            return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-        }
-        if let Err(ex) = accounting.charge_unit() {
-            return TrackedIngressDecode::Incomplete(ex);
-        }
-
         if (0xDC00..=0xDFFF).contains(&unit) {
             return utf16_failure(
                 original_id,
@@ -744,19 +575,6 @@ fn decode_utf16_units<'a, S: IngressSink + ?Sized>(
                     EncodingErrorKind::UnpairedHighSurrogate,
                 );
             };
-            let Some(pair_bytes_end) = u64::try_from(next_pos)
-                .ok()
-                .and_then(|n| n.checked_add(1))
-                .and_then(|n| n.checked_mul(2))
-            else {
-                return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-            };
-            if pair_bytes_end > input_limit {
-                return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
-            }
-            if let Err(ex) = accounting.charge_unit() {
-                return TrackedIngressDecode::Incomplete(ex);
-            }
 
             let Some(ch) = decode_surrogate_pair(unit, lo) else {
                 return utf16_failure(
@@ -790,7 +608,7 @@ fn decode_utf16_units<'a, S: IngressSink + ?Sized>(
             output_limit,
             accounting,
         ) {
-            return TrackedIngressDecode::Incomplete(ex);
+            return TrackedIngressDecode::Failed(ex);
         }
     }
 
@@ -806,14 +624,14 @@ fn decode_surrogate_pair(hi: u16, lo: u16) -> Option<char> {
     char::from_u32(0x10000 + ((hi_bits << 10) | lo_bits))
 }
 
-fn push_decoded_char<S: IngressSink + ?Sized>(
+fn push_decoded_char(
     out: &mut String,
     out_cap: &mut usize,
     builder: &mut IngressMapBuilder,
     ch: char,
     orig_step: Offset,
     output_limit: u64,
-    accounting: &mut S,
+    accounting: &mut Accounting<'_>,
 ) -> Result<(), Exhaustion> {
     let utf8_len = ch.len_utf8();
     let new_len = out
@@ -824,12 +642,18 @@ fn push_decoded_char<S: IngressSink + ?Sized>(
         return Err(Exhaustion::OutputBytes);
     }
     if new_len > *out_cap {
-        grow_tracked_string(out, out_cap, new_len, true, accounting.storage())
-            .map_err(Accounting::map_storage_fail)?;
+        grow_tracked_string(
+            out,
+            out_cap,
+            new_len,
+            true,
+            accounting.storage.as_deref_mut(),
+        )
+        .map_err(Accounting::map_storage_fail)?;
     }
     let dec_step = Offset::try_from(utf8_len).map_err(|_| Exhaustion::OutputBytes)?;
     builder
-        .try_push_scalar_tracked(dec_step, orig_step, accounting.storage())
+        .try_push_scalar_tracked(dec_step, orig_step, accounting.storage.as_deref_mut())
         .map_err(|err| match err {
             IngressTrackFail::Build(
                 IngressMapBuildError::InvalidStep | IngressMapBuildError::Overflow,
@@ -852,7 +676,7 @@ fn finalize_utf16<'a>(
         Some(builder) => builder.finish(),
         None => {
             let Some(builder) = IngressMap::builder(orig_info, dec_info, signature_len) else {
-                return TrackedIngressDecode::Incomplete(Exhaustion::Internal);
+                return TrackedIngressDecode::Failed(Exhaustion::Internal);
             };
             builder.finish()
         }
@@ -876,10 +700,10 @@ fn utf16_failure<'a>(
     kind: EncodingErrorKind,
 ) -> TrackedIngressDecode<'a> {
     let (Ok(start_off), Ok(end_off)) = (Offset::try_from(start), Offset::try_from(end)) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
+        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Some(span) = Span::new(original_id, start_off, end_off) else {
-        return TrackedIngressDecode::Incomplete(Exhaustion::InputBytes);
+        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
     };
     TrackedIngressDecode::InvalidEncoding(EncodingFailure::new(span, kind))
 }

@@ -4,16 +4,13 @@
 use std::collections::BTreeSet;
 
 use text_policy::{
-    Attribution, Budget, DecidingRefusal, Edition, Outcome, PackId, PackSet, Policy, PolicyBuilder,
-    PresetId, Repertoire, ReportOptions, SectionState,
+    Attribution, DecidingRefusal, Edition, Options, Outcome, PackId, PackSet, Policy,
+    PolicyBuilder, PresetId, Repertoire, ReportOptions, SectionState,
 };
 use unicode_normalization::UnicodeNormalization;
 
 const FINDINGS_CAP: usize = 100;
-const BUDGET: Budget = Budget::new()
-    .with_input_bytes(4096)
-    .with_work(1_048_576)
-    .with_output_bytes(4096);
+const OPTIONS: Options = Options::for_max_input(4096);
 const FIELDS: [PresetId; 2] = [PresetId::PROSE_V1, PresetId::LABEL_V1];
 const PACKS: [PackId; 4] = [
     PackId::LATIN_V1,
@@ -244,7 +241,9 @@ enum Decision {
 
 fn evaluate_decision(profile: &Policy, input: &str, findings: usize) -> (Decision, Option<String>) {
     let opts = ReportOptions::new().findings(findings);
-    let ev = profile.evaluate_with_options(input, BUDGET, &opts);
+    let ev = profile
+        .evaluate_with_options(input, OPTIONS, &opts)
+        .unwrap();
     if findings > 0 {
         // A findings list is complete exactly when nothing was left out at the cap.
         let state = ev.report().findings_state();
@@ -260,7 +259,6 @@ fn evaluate_decision(profile: &Policy, input: &str, findings: usize) -> (Decisio
     match ev.outcome() {
         Outcome::Pass(acc) => (Decision::Pass, Some(acc.as_str().to_owned())),
         Outcome::Refuse(refused) => (Decision::Refuse(*refused.deciding_refusal()), None),
-        Outcome::Incomplete(ex) => panic!("{profile:?} on {input:?} incomplete: {ex}"),
     }
 }
 
@@ -312,10 +310,14 @@ fn accepted_output_passes_unchanged_on_reapplication() {
     for field in FIELDS {
         for profile in configurations(field) {
             for input in &inputs {
-                let ev = profile.evaluate_with_options(input.as_str(), BUDGET, &opts);
+                let ev = profile
+                    .evaluate_with_options(input.as_str(), OPTIONS, &opts)
+                    .unwrap();
                 if let Some(acc) = ev.accepted() {
                     let output = acc.as_str();
-                    let again = profile.evaluate_with_options(output, BUDGET, &opts);
+                    let again = profile
+                        .evaluate_with_options(output, OPTIONS, &opts)
+                        .unwrap();
                     assert!(
                         again.accepted().is_some(),
                         "{profile:?}: {input:?} -> {output:?} failed on reapplication"
@@ -362,7 +364,9 @@ fn repair_ranges_slice_the_original_input() {
     for field in FIELDS {
         for profile in configurations(field) {
             for input in &inputs {
-                let ev = profile.evaluate_with_options(input.as_str(), BUDGET, &opts);
+                let ev = profile
+                    .evaluate_with_options(input.as_str(), OPTIONS, &opts)
+                    .unwrap();
                 if let Some(acc) = ev.accepted() {
                     for record in acc.ledger().records() {
                         match record.attribution() {

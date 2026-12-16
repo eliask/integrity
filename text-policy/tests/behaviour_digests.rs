@@ -42,7 +42,7 @@
 //!   (`any`) or with `latin@1`. A probe accepted unchanged has no line. Otherwise the line goes
 //!   on with `repair` and the accepted text escaped; with `refuse`, the deciding rule ID or
 //!   `repertoire@1` (a repair conflict adds its cause, such as `still-matches`) and the span of
-//!   the original that the refusal points to; or with `incomplete`.
+//!   the original that the refusal points to.
 //!
 //! Only behaviour enters: rule and pack IDs as strings, spans in bytes of the probe, verdicts
 //! and accepted text. An API change that keeps behaviour keeps every digest.
@@ -72,8 +72,8 @@ use std::path::{Path, PathBuf};
 use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan, Probes, for_each_probe};
 use text_policy::{
-    Attribution, Budget, DecidingTarget, Outcome, PackId, PackSet, Policy, PolicyBuilder, PresetId,
-    RefusalClass, RepairConflictCause, Repertoire, ReportOptions,
+    Attribution, DecidingTarget, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, RefusalClass, RepairConflictCause, Repertoire, ReportOptions,
 };
 
 const COVERAGE: &str = "coverage/u18.0.0-e18.0-cldr49-r1";
@@ -119,7 +119,7 @@ impl Group {
 }
 
 /// Every probe is far below this.
-const BUDGET: Budget = Budget::for_max_input(1 << 16);
+const OPTIONS: Options = Options::for_max_input(1 << 16);
 
 /// Write `text` escaped as the module documentation describes.
 fn escape(out: &mut String, text: &str) {
@@ -249,7 +249,8 @@ impl Matchers {
         let mut line = String::new();
         let mut escaped = String::new();
         probes(&mut |text| {
-            let InspectionOutcome::Complete(inspection) = self.plan.inspect(text, BUDGET) else {
+            let InspectionOutcome::Complete(inspection) = self.plan.inspect(text, OPTIONS).unwrap()
+            else {
                 panic!("inspection of {text:?} did not complete");
             };
             assert!(inspection.detail_complete(), "spans of {text:?} were cut");
@@ -384,7 +385,9 @@ fn field_digest(
     let mut listing = Listing::new(subject, group);
     let mut line = String::new();
     probes(&mut |text| {
-        let evaluation = profile.evaluate_with_options(text, BUDGET, &options);
+        let evaluation = profile
+            .evaluate_with_options(text, OPTIONS, &options)
+            .unwrap();
         line.clear();
         match evaluation.outcome() {
             Outcome::Pass(accepted) if accepted.as_str() == text => return,
@@ -402,10 +405,6 @@ fn field_digest(
                     decider(deciding.class(), *deciding.target()),
                     span_of(refused.attribution())
                 );
-            }
-            Outcome::Incomplete(_) => {
-                escape(&mut line, text);
-                line.push_str(" incomplete");
             }
         }
         listing.line(&line);

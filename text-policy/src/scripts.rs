@@ -1,14 +1,12 @@
 //! The writing systems a text uses, from an edition's `Script_Extensions` data.
 
-use std::borrow::Cow;
-
 use crate::Edition;
 use bounded_unicode::ScriptExtensions;
 
-use crate::accounting::{Accounting, WorkMeter};
-use crate::execution::{ExecutionUsage, StorageAccount, input_byte_len};
+use crate::accounting::Accounting;
+use crate::execution::StorageAccount;
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
-use crate::{Budget, EncodingFailure, Exhaustion, IngressConfig, Input, SourceId};
+use crate::{EncodingFailure, Exhaustion, IngressConfig, Input, OperationError, Options, SourceId};
 
 const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
 const DECODED_SOURCE: SourceId = SourceId::new(2);
@@ -38,7 +36,6 @@ impl ScriptCount {
 pub struct ScriptsReport {
     edition: Edition,
     counts: Vec<ScriptCount>,
-    usage: ExecutionUsage,
 }
 
 impl ScriptsReport {
@@ -52,11 +49,6 @@ impl ScriptsReport {
     pub fn counts(&self) -> &[ScriptCount] {
         &self.counts
     }
-
-    /// Resources this call used.
-    pub const fn usage(&self) -> ExecutionUsage {
-        self.usage
-    }
 }
 
 /// Outcome of [`scripts_present`].
@@ -64,10 +56,9 @@ impl ScriptsReport {
 pub enum ScriptsOutcome {
     Complete(ScriptsReport),
     InvalidEncoding(EncodingFailure),
-    Incomplete(Exhaustion),
 }
 
-/// Count the scripts `input` uses under `edition`, within `budget`.
+/// Count the scripts `input` uses under `edition`, within `options`.
 ///
 /// Each scalar counts once, under its whole `Script_Extensions` value. A character used by a
 /// single script, such as a Thai letter, counts under that script. A character that several
@@ -79,54 +70,32 @@ pub enum ScriptsOutcome {
 /// Many combining accents are not Inherited: the acute accent counts under the eight scripts
 /// that use it.
 ///
-/// Decoding charges `input_bytes` and `output_bytes` like [`crate::inspect_input`]; each scalar
-/// charges one unit of `work`, and the table of counts charges `working_storage_bytes`.
+/// `options` caps the input, the decoded text and the storage of the table of counts.
 pub fn scripts_present<'a>(
     edition: Edition,
     input: impl Into<Input<'a>>,
-    budget: Budget,
-) -> ScriptsOutcome {
+    options: Options,
+) -> Result<ScriptsOutcome, OperationError> {
     let input = input.into();
-    let mut storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut storage));
+    options.admit_input(input)?;
+    let mut storage = StorageAccount::new(options.storage_bytes());
+    let mut acct = Accounting::new(Some(&mut storage));
     let text = match decode_ingress_tracked(
         input,
         IngressConfig::default(),
         ORIGINAL_SOURCE,
         DECODED_SOURCE,
-        budget.input_bytes(),
-        budget.output_bytes(),
+        options.output_bytes(),
         &mut acct,
     ) {
         TrackedIngressDecode::Decoded(decoded) => decoded.into_parts().0,
         TrackedIngressDecode::InvalidEncoding(failure) => {
-            return ScriptsOutcome::InvalidEncoding(failure);
+            return Ok(ScriptsOutcome::InvalidEncoding(failure));
         }
-        TrackedIngressDecode::Incomplete(ex) => return ScriptsOutcome::Incomplete(ex),
+        TrackedIngressDecode::Failed(ex) => return Err(options.error(ex)),
     };
-    let counts = match count_scripts(edition, &text, &mut acct) {
-        Ok(counts) => counts,
-        Err(ex) => return ScriptsOutcome::Incomplete(ex),
-    };
-    let work = acct.work.spent();
-    let usage = ExecutionUsage {
-        input_bytes: input_byte_len(input).unwrap_or(0),
-        output_bytes: match text {
-            Cow::Owned(ref owned) => u64::try_from(owned.len()).unwrap_or(u64::MAX),
-            Cow::Borrowed(_) => 0,
-        },
-        work,
-        optional_work: 0,
-        live_working_storage_bytes: 0,
-        peak_working_storage_bytes: storage.peak_bytes(),
-        live_optional_storage_bytes: 0,
-        peak_optional_storage_bytes: 0,
-    };
-    ScriptsOutcome::Complete(ScriptsReport {
-        edition,
-        counts,
-        usage,
-    })
+    let counts = count_scripts(edition, &text, &mut acct).map_err(|ex| options.error(ex))?;
+    Ok(ScriptsOutcome::Complete(ScriptsReport { edition, counts }))
 }
 
 fn count_scripts(
@@ -137,8 +106,7 @@ fn count_scripts(
     // Kept sorted by value while counting, so each scalar costs one binary search.
     let mut counts: Vec<ScriptCount> = Vec::new();
     let mut requested_cap = 0usize;
-    let mut chars = text.char_indices();
-    while let Some((_, scalar)) = acct.work.next_char_index(&mut chars)? {
+    for scalar in text.chars() {
         let scripts = edition
             .script_extensions(scalar)
             .ok_or(Exhaustion::Internal)?;

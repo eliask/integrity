@@ -269,7 +269,7 @@ fn cli_loads_policy_files_and_rejects_conflicting_flags() {
 }
 
 #[test]
-fn measure_operation_reports_counts_and_invalid_encoding_exhaustion() {
+fn measure_operation_reports_counts_invalid_encoding_and_an_input_over_its_cap() {
     let output = pipe(&["measure", "--json"], "Cafe\u{0301}".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
@@ -289,11 +289,12 @@ fn measure_operation_reports_counts_and_invalid_encoding_exhaustion() {
     assert_eq!(report.field("counts"), &Json::Null);
     assert_eq!(report.field("attribution").field("span").span(), 2..3);
 
-    let output = pipe(&["measure", "--work", "1", "--json"], b"abcd");
+    let output = pipe(&["measure", "--input-bytes", "3", "--json"], b"abcd");
     assert_eq!(output.status.code(), Some(3));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("outcome").text(), "incomplete");
-    assert_eq!(report.field("exhaustion").text(), "work");
+    assert_eq!(report.field("outcome").text(), "not-evaluated");
+    assert_eq!(report.field("limit").num(), 3);
+    assert!(report.get("counts").is_none());
 }
 
 #[test]
@@ -377,7 +378,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
 }
 
 #[test]
-fn refused_multiline_candidate_reports_counts_when_work_allows() {
+fn refused_multiline_candidate_reports_counts() {
     let input = b"a\r\nb\x01";
     let args = [
         "--field", "prose@1", "--allow", "latin@1", "--detail", "--json",
@@ -543,27 +544,6 @@ fn escaped_json_recovers_source_and_uses_original_ranges() {
 }
 
 #[test]
-fn malformed_utf8_stays_decided_when_the_scan_runs_out_of_budget() {
-    let input = b"a\xFFbcd";
-    let output = pipe(&["--work", "2", "--detail", "--json"], input);
-    assert_eq!(output.status.code(), Some(1));
-    let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("outcome").text(), "refuse");
-    assert!(report.field("reason").text().contains("invalid UTF-8"));
-    assert_eq!(report.field("attribution").field("span").span(), 1..2);
-    assert_eq!(
-        report
-            .field("sections")
-            .field("observations")
-            .field("incomplete")
-            .text(),
-        "work"
-    );
-    assert_eq!(report.field("detail_unavailable"), &Json::Bool(true));
-    assert!(report.get("source").is_none());
-}
-
-#[test]
 fn code_bidi_refuses_all_literal_controls_including_balanced_isolates() {
     let balanced = "let s = \"\u{2066}abc\u{2069}\";".as_bytes();
     let output = pipe(&["target", "code-bidi", "-", "--json"], balanced);
@@ -619,7 +599,7 @@ fn equal_invalid_files_compare_as_bytes_and_difference_is_precise() {
 }
 
 #[test]
-fn compare_keeps_a_length_decision_when_source_detail_is_unaffordable() {
+fn compare_reports_a_length_difference_with_source_detail() {
     let a = temp_file("cmp-len-a");
     let b = temp_file("cmp-len-b");
     std::fs::write(&a, b"abcd").unwrap();
@@ -628,163 +608,118 @@ fn compare_keeps_a_length_decision_when_source_detail_is_unaffordable() {
     let b_s = b.to_str().unwrap();
 
     let output = command()
-        .args(["compare", a_s, b_s, "--work", "10", "--detail", "--json"])
+        .args(["compare", a_s, b_s, "--detail", "--json"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("first_difference").num(), 4);
-    assert_eq!(report.field("detail_unavailable"), &Json::Bool(true));
-    assert!(report.get("before_source").is_none());
-    assert!(report.get("after_source").is_none());
+    assert_eq!(report.field("before_source").text(), "abcd");
+    assert_eq!(report.field("after_source").text(), "abcdef");
 
     let _ = std::fs::remove_file(a);
     let _ = std::fs::remove_file(b);
 }
 
 #[test]
-fn incomplete_json_omits_detailed_source_for_every_report_operation() {
-    let file = temp_file("incomplete");
+fn every_operation_reports_an_input_over_its_cap_as_not_evaluated() {
+    let file = temp_file("over-cap");
     std::fs::write(&file, b"hello world\n").unwrap();
     let f = file.to_str().unwrap();
+    let cap = ["--input-bytes", "4", "--detail", "--json"];
 
     for (args, expected_op) in [
-        (&["--work", "2", "--detail", "--json", f][..], "inspect"),
+        (&[f][..], "inspect"),
+        (&["measure", f][..], "measure"),
+        (&["anatomy", f][..], "anatomy"),
+        (&["explain", "--reject", "controls@1", f][..], "explain"),
         (
-            &["measure", "--work", "2", "--detail", "--json", f][..],
-            "measure",
-        ),
-        (
-            &[
-                "--field", "prose@1", "--allow", "latin@1", "--work", "2", "--detail", "--json", f,
-            ][..],
+            &["--field", "prose@1", "--allow", "latin@1", f][..],
             "prose@1",
         ),
-        (
-            &[
-                "target",
-                "code-bidi",
-                "--work",
-                "2",
-                "--detail",
-                "--json",
-                f,
-            ][..],
-            "code-bidi",
-        ),
-        (
-            &["target", "terminal", "--work", "2", "--detail", "--json", f][..],
-            "terminal",
-        ),
+        (&["target", "code-bidi", f][..], "code-bidi"),
+        (&["target", "terminal", f][..], "terminal"),
+        (&["compare", f, f][..], "compare"),
     ] {
-        let output = command().args(args).output().unwrap();
-        assert_eq!(output.status.code(), Some(3));
+        let output = command().args(cap).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(3), "{expected_op}");
         let report = Json::parse(&output.stdout);
         assert_eq!(report.field("operation").text(), expected_op);
-        assert_eq!(report.field("outcome").text(), "incomplete");
-        assert_eq!(report.field("exhaustion").text(), "work");
-        assert!(report.get("source").is_none());
-    }
+        assert_eq!(report.field("outcome").text(), "not-evaluated");
+        assert_eq!(report.field("limit").num(), 4);
+        assert!(report.get("error").is_none());
+        for detail in ["source", "before_source", "counts", "findings", "scalars"] {
+            assert!(report.get(detail).is_none(), "{expected_op} {detail}");
+        }
 
-    let output = command()
-        .args(["compare", f, f, "--work", "2", "--detail", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(3));
-    let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("operation").text(), "compare");
-    assert_eq!(report.field("outcome").text(), "incomplete");
-    assert!(report.get("before_source").is_none());
-    assert!(report.get("after_source").is_none());
+        let human = command()
+            .args(["--input-bytes", "4"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(human.status.code(), Some(3));
+        let stdout = std::str::from_utf8(&human.stdout).unwrap();
+        assert!(
+            stdout.to_lowercase().contains(&format!(
+                "{expected_op}: not evaluated (input longer than the 4-byte input cap)"
+            )),
+            "{stdout}"
+        );
+    }
 
     let _ = std::fs::remove_file(file);
 }
 
 #[test]
-fn completed_checks_use_remaining_work_for_detail_and_raw_output() {
-    let output = pipe(&["--repair", "cr@1", "--work", "8", "--write"], b"abcd\ref");
-    assert_eq!(output.status.code(), Some(3));
-    assert!(output.stdout.is_empty());
+fn an_operation_that_needs_more_storage_than_its_cap_stops_with_no_result() {
+    let input = b"a\r\nb";
+    for (args, expected_op) in [
+        (&["--repair", "cr@1"][..], "Custom"),
+        (&["--field", "prose@1", "--allow", "latin@1"][..], "prose@1"),
+        (&["explain", "--repair", "cr@1"][..], "explain"),
+    ] {
+        let json = pipe(
+            &[args, &["--storage-bytes", "0", "--detail", "--json"]].concat(),
+            input,
+        );
+        assert_eq!(json.status.code(), Some(3), "{expected_op}");
+        let report = Json::parse(&json.stdout);
+        assert_eq!(report.field("operation").text(), expected_op);
+        assert_eq!(report.field("outcome").text(), "stopped");
+        assert_eq!(report.field("error").text(), "storage_capacity");
+        assert_eq!(report.field("limit").num(), 0);
+        for detail in ["source", "output", "accepted", "repairs", "findings"] {
+            assert!(report.get(detail).is_none(), "{expected_op} {detail}");
+        }
 
-    // Passing evaluation renders the repaired output when --detail is enabled.
-    let output = pipe(
-        &["--repair", "cr@1", "--work", "200", "--detail", "--json"],
-        b"ab\rcd",
-    );
+        let human = pipe(&[args, &["--storage-bytes", "0"]].concat(), input);
+        assert_eq!(human.status.code(), Some(3));
+        let stdout = std::str::from_utf8(&human.stdout).unwrap();
+        assert!(
+            stdout
+                .to_lowercase()
+                .contains("stopped (needs more storage than its 0-byte cap)"),
+            "{stdout}"
+        );
+
+        // The default storage cap completes the same check.
+        let full = pipe(args, input);
+        assert_eq!(full.status.code(), Some(0), "{expected_op}");
+    }
+}
+
+#[test]
+fn completed_checks_show_source_and_output_detail() {
+    let output = pipe(&["--repair", "cr@1", "--detail", "--json"], b"ab\rcd");
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("outcome").text(), "pass");
+    assert_eq!(report.field("source").text(), "ab\\u{000D}cd");
     assert_eq!(report.field("output").text(), "ab\\u{000A}cd");
-
-    // Exhausted work during evaluation omits detail and stops cleanly at exit 3.
-    let output = pipe(
-        &["--repair", "cr@1", "--work", "20", "--detail", "--json"],
-        b"ab\rcd",
-    );
-    assert_eq!(output.status.code(), Some(3));
-    let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("outcome").text(), "incomplete");
-    assert!(report.get("output").is_none());
 }
 
 #[test]
-fn write_and_detail_draw_only_from_remaining_work_after_evaluation() {
-    // Evaluation of `abc` under `reject(controls@1)` consumes 6 mandatory work units.
-    // Copying 3 output bytes for `--write` requires 3 more (9 total).
-    for work in ["6", "8"] {
-        let output = pipe(
-            &["--reject", "controls@1", "--write", "--work", work],
-            b"abc",
-        );
-        assert_eq!(output.status.code(), Some(3), "work={work}");
-        assert!(output.stdout.is_empty(), "work={work}");
-    }
-
-    let output = pipe(
-        &["--reject", "controls@1", "--write", "--work", "9"],
-        b"abc",
-    );
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(output.stdout, b"abc");
-
-    // `--detail` draws only from remaining work after evaluation + optional reporting:
-    // eval (6) + counts (3) + observations (3) = 12; at 14 only 2 remain (< 3 source bytes).
-    let output = pipe(
-        &[
-            "--reject",
-            "controls@1",
-            "--work",
-            "14",
-            "--detail",
-            "--json",
-        ],
-        b"abc",
-    );
-    assert_eq!(output.status.code(), Some(0));
-    let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("detail_unavailable"), &Json::Bool(true));
-    assert!(report.get("source").is_none());
-
-    // With 18 work units (12 eval+report + 3 source + 3 output), `--detail` includes source & output.
-    let output = pipe(
-        &[
-            "--reject",
-            "controls@1",
-            "--work",
-            "18",
-            "--detail",
-            "--json",
-        ],
-        b"abc",
-    );
-    assert_eq!(output.status.code(), Some(0));
-    let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("source").text(), "abc");
-    assert_eq!(report.field("output").text(), "abc");
-}
-
-#[test]
-fn edits_check_before_writing_and_report_budgets_are_visible() {
+fn edits_check_before_writing_and_the_output_cap_bounds_written_bytes() {
     let output = pipe(
         &["--repair", "cr@1", "--reject", "line-breaks@1", "--write"],
         b"a\rb",
@@ -794,15 +729,23 @@ fn edits_check_before_writing_and_report_budgets_are_visible() {
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
     assert!(stderr.contains("refused"));
 
-    // Output byte budget exceeded on --write fails with incomplete exit 3.
-    let output = pipe(
-        &["--repair", "non-nfc@1", "--output-bytes", "3", "--write"],
-        "Cafe\u{0301}".as_bytes(),
-    );
-    assert_eq!(output.status.code(), Some(3));
-    assert!(output.stdout.is_empty());
+    // Output longer than the output cap is not written, whether the engine materializes it
+    // (a repair) or the CLI writes the input as accepted.
+    for (args, input) in [
+        (&["--repair", "non-nfc@1"][..], "Cafe\u{0301}".as_bytes()),
+        (&["--reject", "controls@1"][..], b"abcd"),
+    ] {
+        let output = pipe(&[args, &["--output-bytes", "3", "--write"]].concat(), input);
+        assert_eq!(output.status.code(), Some(3));
+        assert!(output.stdout.is_empty());
+        let stderr = std::str::from_utf8(&output.stderr).unwrap();
+        assert!(
+            stderr.contains("stopped (needs more output than its 3-byte cap)"),
+            "{stderr}"
+        );
+    }
 
-    // Output byte budget exceeded on --json emits compact summary or stderr headline.
+    // A report longer than the output cap is shortened; the verdict stays.
     let output = pipe(&["--output-bytes", "300", "--json"], b"a");
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
@@ -834,7 +777,7 @@ fn report_overflow_keeps_the_profile_verdict_and_any_fitting_location() {
     assert!(
         std::str::from_utf8(&tiny.stderr)
             .unwrap()
-            .contains("report exceeds output byte budget")
+            .contains("(report longer than the 30-byte output cap)")
     );
 }
 
@@ -871,7 +814,7 @@ fn refusal_text_reports_that_remaining_findings_are_unavailable() {
     assert_eq!(output.status.code(), Some(1));
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
     assert!(
-        stdout.contains("1 finding omitted by the findings budget"),
+        stdout.contains("1 finding omitted by the findings cap"),
         "{stdout}"
     );
 }
@@ -904,7 +847,7 @@ fn a_capped_list_reads_truncated_never_complete() {
 }
 
 #[test]
-fn compact_reports_keep_incomplete_findings_at_each_fitting_size() {
+fn compact_reports_keep_truncated_findings_at_each_fitting_size() {
     let full = pipe(
         &["--reject", "controls@1", "--findings", "1", "--json"],
         b"\x01\x02",
@@ -931,28 +874,7 @@ fn compact_reports_keep_incomplete_findings_at_each_fitting_size() {
 }
 
 #[test]
-fn compact_reports_keep_unavailable_detail_for_a_completed_repair() {
-    // Malformed UTF-8 with --work 2 completes encoding refusal while raw recovery runs out of work.
-    let full = pipe(&["--work", "2", "--detail", "--json"], b"a\xFFbcd");
-    assert_eq!(full.status.code(), Some(1));
-    let compact = pipe(
-        &[
-            "--work",
-            "2",
-            "--detail",
-            "--output-bytes",
-            &(full.stdout.len() - 20).to_string(),
-            "--json",
-        ],
-        b"a\xFFbcd",
-    );
-    assert_eq!(compact.status.code(), Some(1));
-    let report = Json::parse(&compact.stdout);
-    assert_eq!(report.field("detail_unavailable"), &Json::Bool(true));
-}
-
-#[test]
-fn compact_reports_can_keep_both_incomplete_findings_and_unavailable_detail() {
+fn compact_reports_keep_truncated_findings_with_detail_requested() {
     let args = [
         "--reject",
         "controls@1",
@@ -1105,33 +1027,6 @@ fn full_reports_keep_the_decision_at_zero_findings() {
 }
 
 #[test]
-fn json_keeps_the_same_reason_when_mapping_runs_out_of_work() {
-    let input = b"\r\r\r\r\r\x01";
-    let full = pipe(
-        &["--repair", "cr@1", "--reject", "controls@1", "--json"],
-        input,
-    );
-    assert_eq!(full.status.code(), Some(1));
-    let full_reason = Json::parse(&full.stdout).field("reason").text().to_owned();
-
-    // Very small work still runs out cleanly as incomplete (3), while medium work completes.
-    let low = pipe(
-        &[
-            "--repair",
-            "cr@1",
-            "--reject",
-            "controls@1",
-            "--work",
-            "2",
-            "--json",
-        ],
-        input,
-    );
-    assert_eq!(low.status.code(), Some(3));
-    assert!(!full_reason.is_empty());
-}
-
-#[test]
 fn profile_refusal_describes_the_edited_line_or_explains_the_edit_conflict() {
     // cr@1 normalizes \r to \n, then line-breaks@1 refuses the repaired newline.
     let output = pipe(
@@ -1178,11 +1073,12 @@ fn the_cli_requires_one_current_operation() {
         assert_eq!(output.status.code(), Some(2), "args {args:?}");
     }
 
-    // Bounded stdin stops once --input-bytes is exceeded without waiting for EOF.
+    // Stdin is read to one byte past --input-bytes, without waiting for EOF.
     let output = run_with_stdin_open(&["--input-bytes", "4", "--json"], b"12345");
     assert_eq!(output.status.code(), Some(3));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("exhaustion").text(), "input_bytes");
+    assert_eq!(report.field("outcome").text(), "not-evaluated");
+    assert_eq!(report.field("limit").num(), 4);
 }
 
 #[test]
@@ -1581,7 +1477,7 @@ fn anatomy_stops_cleanly_at_malformed_utf8_and_utf16le_lone_surrogate() {
 }
 
 #[test]
-fn anatomy_validates_and_preserves_original_coordinates_with_range_and_budgets() {
+fn anatomy_validates_and_preserves_original_coordinates_with_range_and_input_cap() {
     // --range 1..3 on "ae\u{0301}z" (bytes: a=[0..1), e=[1..2), \u{0301}=[2..4), z=[4..5))
     // Straddling byte 2 selects e [1..2) and \u{0301} [2..4) with original coordinates preserved.
     let input = "ae\u{0301}z".as_bytes();
@@ -1606,24 +1502,17 @@ fn anatomy_validates_and_preserves_original_coordinates_with_range_and_budgets()
         assert_eq!(out.status.code(), Some(2), "range={bad_range}");
     }
 
-    // Tight --work -> exit 3 incomplete
-    let out = pipe(&["anatomy", "--work", "2", "--json"], b"abcdef");
-    assert_eq!(out.status.code(), Some(3));
-    let report = Json::parse(&out.stdout);
-    assert_eq!(report.field("outcome").text(), "incomplete");
-    assert_eq!(report.field("decode_status").text(), "incomplete");
-    assert_eq!(report.field("exhaustion").text(), "work");
-
-    // Tight --input-bytes -> exit 3 incomplete
+    // An input over --input-bytes is not decoded: exit 3
     let out = pipe(&["anatomy", "--input-bytes", "3", "--json"], b"abcdef");
     assert_eq!(out.status.code(), Some(3));
     let report = Json::parse(&out.stdout);
-    assert_eq!(report.field("decode_status").text(), "incomplete");
-    assert_eq!(report.field("exhaustion").text(), "input_bytes");
+    assert_eq!(report.field("outcome").text(), "not-evaluated");
+    assert_eq!(report.field("limit").num(), 3);
+    assert!(report.get("decode_status").is_none());
 }
 
 #[test]
-fn explain_reports_pass_repairs_no_single_interval_refuse_and_incomplete() {
+fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     // 1. PASS with non-nfc@1 repair on "e\u{0301}"
     let nfd = "e\u{0301}".as_bytes();
     let human = pipe(&["explain", "--repair", "non-nfc@1"], nfd);
@@ -1635,7 +1524,6 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_incomplete() {
     assert!(stdout.contains("C3 A9"), "{stdout}");
     assert!(stdout.contains("[0..3)"), "{stdout}");
     assert!(stdout.contains("[0..2)"), "{stdout}");
-    assert!(stdout.contains("accounting"), "{stdout}");
 
     let json = pipe(&["explain", "--repair", "non-nfc@1", "--json"], nfd);
     assert_eq!(json.status.code(), Some(0));
@@ -1656,7 +1544,6 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_incomplete() {
     assert_eq!(r0.field("final_span_status").text(), "exact");
     assert_eq!(report.field("accepted").field("span").span(), 0..2);
     assert_eq!(report.field("accepted").field("hex").text(), "C3 A9");
-    assert!(report.field("usage").field("mandatory_work").num() > 0);
 
     // 2. PASS with outer-whitespace@1 -> explicit no-single-interval (never claiming deletion)
     let ws = b" a ";
@@ -1739,31 +1626,35 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_incomplete() {
     assert_eq!(ctrl_ev.field("original_hex").text(), "07");
     assert_eq!(ctrl_ev.field("attribution").field("span").span(), 1..2);
 
-    // 4. Tight --work -> INCOMPLETE exit 3
-    let inc_out = pipe(
-        &[
-            "explain", "--field", "prose@1", "--allow", "latin@1", "--work", "2",
-        ],
-        b"hello world",
+    // 4. Too little storage -> STOPPED exit 3, with no result
+    let stop_args = [
+        "explain",
+        "--field",
+        "prose@1",
+        "--allow",
+        "latin@1",
+        "--storage-bytes",
+        "0",
+    ];
+    let stop_out = pipe(&stop_args, b"hello\r\nworld");
+    assert_eq!(stop_out.status.code(), Some(3));
+    let stop_stdout = std::str::from_utf8(&stop_out.stdout).unwrap();
+    assert!(
+        stop_stdout.contains("explain: STOPPED (needs more storage than its 0-byte cap)"),
+        "{stop_stdout}"
     );
-    assert_eq!(inc_out.status.code(), Some(3));
-    let inc_stdout = std::str::from_utf8(&inc_out.stdout).unwrap();
-    assert!(inc_stdout.contains("INCOMPLETE (work)"), "{inc_stdout}");
 
-    let inc_json = pipe(
-        &[
-            "explain", "--field", "prose@1", "--allow", "latin@1", "--work", "2", "--detail",
-            "--json",
-        ],
-        b"hello world",
+    let stop_json = pipe(
+        &[&stop_args[..], &["--detail", "--json"]].concat(),
+        b"hello\r\nworld",
     );
-    assert_eq!(inc_json.status.code(), Some(3));
-    let inc_r = Json::parse(&inc_json.stdout);
-    assert_eq!(inc_r.field("outcome").text(), "incomplete");
-    assert_eq!(inc_r.field("exhaustion").text(), "work");
-    assert_eq!(inc_r.field("exhaustion_detail").text(), "work");
-    assert_eq!(inc_r.field("accepted"), &Json::Null);
-    assert!(inc_r.get("source").is_none());
+    assert_eq!(stop_json.status.code(), Some(3));
+    let stop_r = Json::parse(&stop_json.stdout);
+    assert_eq!(stop_r.field("outcome").text(), "stopped");
+    assert_eq!(stop_r.field("error").text(), "storage_capacity");
+    assert_eq!(stop_r.field("limit").num(), 0);
+    assert!(stop_r.get("accepted").is_none());
+    assert!(stop_r.get("source").is_none());
 
     // 5. Missing policy selector or invalid range -> exit 2 usage error
     let no_pol = pipe(&["explain"], b"hello");
@@ -1774,15 +1665,23 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_incomplete() {
     );
     assert_eq!(bad_range.status.code(), Some(2));
 
-    // 6. Tight --input-bytes -> INCOMPLETE (input-bytes) exit 3
+    // 6. An input over --input-bytes -> NOT EVALUATED exit 3, even with an out-of-bounds range
     let ib_out = pipe(
-        &["explain", "--repair", "non-nfc@1", "--input-bytes", "2"],
+        &[
+            "explain",
+            "--repair",
+            "non-nfc@1",
+            "--input-bytes",
+            "2",
+            "--range",
+            "10..20",
+        ],
         b"abcdef",
     );
     assert_eq!(ib_out.status.code(), Some(3));
     let ib_stdout = std::str::from_utf8(&ib_out.stdout).unwrap();
     assert!(
-        ib_stdout.contains("INCOMPLETE (input-bytes)"),
+        ib_stdout.contains("explain: NOT EVALUATED (input longer than the 2-byte input cap)"),
         "{ib_stdout}"
     );
 
@@ -1810,31 +1709,22 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_incomplete() {
 }
 
 #[test]
-fn explain_detail_enforces_budget_for_refused_candidate_and_caps_excerpt() {
-    // Tight --work 60 on 17-byte refused input consumes all work in mandatory + optional
-    // reporting, leaving 0 detail allowance: must set detail_unavailable and omit full refused_candidate.
+fn explain_detail_gives_the_whole_refused_candidate_and_otherwise_an_excerpt() {
     let medium = b"abcdefgh\x01ijklmnop";
-    let tight = pipe(
-        &[
-            "explain",
-            "--reject",
-            "controls@1",
-            "--work",
-            "60",
-            "--detail",
-            "--json",
-        ],
+    let full = pipe(
+        &["explain", "--reject", "controls@1", "--detail", "--json"],
         medium,
     );
-    assert_eq!(tight.status.code(), Some(1));
-    let tight_r = Json::parse(&tight.stdout);
-    assert_eq!(tight_r.field("outcome").text(), "refuse");
-    assert_eq!(tight_r.field("detail_unavailable"), &Json::Bool(true));
-    assert!(tight_r.get("refused_candidate").is_none());
-    assert!(tight_r.get("refused_candidate_span").is_none());
-    assert!(tight_r.get("source").is_none());
+    assert_eq!(full.status.code(), Some(1));
+    let full_r = Json::parse(&full.stdout);
+    assert_eq!(full_r.field("source").text(), "abcdefgh\\u{0001}ijklmnop");
     assert_eq!(
-        tight_r
+        full_r.field("refused_candidate").text(),
+        "abcdefgh\\u{0001}ijklmnop"
+    );
+    assert_eq!(full_r.field("refused_candidate_span").span(), 0..17);
+    assert_eq!(
+        full_r
             .field("deciding_evidence")
             .field("candidate_excerpt")
             .field("span")
@@ -1842,62 +1732,14 @@ fn explain_detail_enforces_budget_for_refused_candidate_and_caps_excerpt() {
         0..17
     );
 
-    // Smaller input ("a\x01b") under the same --work 60 budget has sufficient remaining work
-    // to emit both "source" and full "refused_candidate".
-    let small = b"a\x01b";
-    let small_out = pipe(
-        &[
-            "explain",
-            "--reject",
-            "controls@1",
-            "--work",
-            "60",
-            "--detail",
-            "--json",
-        ],
-        small,
-    );
-    assert_eq!(small_out.status.code(), Some(1));
-    let small_r = Json::parse(&small_out.stdout);
-    assert!(small_r.get("detail_unavailable").is_none());
-    assert_eq!(small_r.field("source").text(), "a\\u{0001}b");
-    assert_eq!(small_r.field("refused_candidate").text(), "a\\u{0001}b");
-    assert_eq!(small_r.field("refused_candidate_span").span(), 0..3);
-
-    // Full default --work on the 17-byte input emits full "refused_candidate" cleanly.
-    let full = pipe(
-        &["explain", "--reject", "controls@1", "--detail", "--json"],
-        medium,
-    );
-    assert_eq!(full.status.code(), Some(1));
-    let full_r = Json::parse(&full.stdout);
-    assert!(full_r.get("detail_unavailable").is_none());
-    assert_eq!(
-        full_r.field("refused_candidate").text(),
-        "abcdefgh\\u{0001}ijklmnop"
-    );
-    assert_eq!(full_r.field("refused_candidate_span").span(), 0..17);
-
-    // On a 200-byte input when detail budget is exhausted, candidate_excerpt stays capped at 128 bytes.
+    // Without --detail, the candidate excerpt stays within 128 bytes.
     let mut long = vec![b'x'; 200];
     if let Some(slot) = long.get_mut(5) {
         *slot = 0x01;
     }
-    let long_tight = pipe(
-        &[
-            "explain",
-            "--reject",
-            "controls@1",
-            "--work",
-            "500",
-            "--detail",
-            "--json",
-        ],
-        &long,
-    );
-    assert_eq!(long_tight.status.code(), Some(1));
-    let long_r = Json::parse(&long_tight.stdout);
-    assert_eq!(long_r.field("detail_unavailable"), &Json::Bool(true));
+    let long_out = pipe(&["explain", "--reject", "controls@1", "--json"], &long);
+    assert_eq!(long_out.status.code(), Some(1));
+    let long_r = Json::parse(&long_out.stdout);
     assert!(long_r.get("refused_candidate").is_none());
     assert_eq!(
         long_r
@@ -1906,6 +1748,26 @@ fn explain_detail_enforces_budget_for_refused_candidate_and_caps_excerpt() {
             .field("span")
             .span(),
         0..128
+    );
+
+    // A refused candidate longer than the output cap is left out and the refusal stands. This
+    // cap also leaves the report too long, so only its headline is written.
+    let capped = pipe(
+        &[
+            "explain",
+            "--reject",
+            "controls@1",
+            "--output-bytes",
+            "16",
+            "--json",
+        ],
+        medium,
+    );
+    assert_eq!(capped.status.code(), Some(1));
+    let stderr = std::str::from_utf8(&capped.stderr).unwrap();
+    assert!(
+        stderr.contains("explain: REFUSE (report longer than the 16-byte output cap)"),
+        "{stderr}"
     );
 }
 

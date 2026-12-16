@@ -156,23 +156,24 @@ fn abi_version_and_null_fail_closed_defaults() {
     // SAFETY: Null pointers are explicitly valid and fail closed.
     unsafe {
         assert_eq!(tp_evaluation_outcome(ptr::null()), TP_OUTCOME_INVALID);
-        assert_eq!(tp_evaluation_exhaustion(ptr::null()), TP_EXHAUSTION_NONE);
         assert_eq!(tp_evaluation_refusal_class(ptr::null()), TP_REFUSAL_NONE);
         tp_policy_free(ptr::null_mut());
         tp_policy_builder_free(ptr::null_mut());
         tp_evaluation_free(ptr::null_mut());
     }
 
-    let mut budget = tp_budget_t::default();
-    // SAFETY: `budget` is a valid stack slot.
+    let mut options = tp_options_t::default();
+    // SAFETY: `options` is a valid stack slot.
     assert_eq!(
-        unsafe { tp_budget_for_max_input(1024, &raw mut budget) },
+        unsafe { tp_options_for_max_input(1024, &raw mut options) },
         TP_STATUS_OK
     );
-    assert_eq!(budget.input_bytes, 1024);
-    assert_eq!(budget.output_bytes, 4096);
-    assert_eq!(budget.has_optional_work, 1);
-    assert_eq!(budget.has_optional_storage_bytes, 1);
+    assert_eq!(options.input_bytes, 1024);
+    assert_eq!(options.output_bytes, 4096);
+    assert_eq!(
+        options.storage_bytes,
+        text_policy::Options::for_max_input(1024).storage_bytes()
+    );
 
     let mut opts = tp_report_options_t::default();
     // SAFETY: `opts` is a valid stack slot.
@@ -187,10 +188,10 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!(opts.edit_map, 0);
 
     let policy = build(&[Set::Preset("prose@1"), Set::Any]);
-    let zero_budget = tp_budget_t::default();
+    let zero_options = tp_options_t::default();
     let mut eval_empty: *mut TpEvaluation = ptr::null_mut();
-    let mut eval_non_empty: *mut TpEvaluation = ptr::null_mut();
-    // SAFETY: `policy`, `zero_budget`, and evaluation slots are valid.
+    let mut eval_non_empty: *mut TpEvaluation = ptr::dangling_mut();
+    // SAFETY: `policy`, `zero_options`, and evaluation slots are valid.
     unsafe {
         assert_eq!(
             tp_evaluate_bytes(
@@ -198,7 +199,7 @@ fn abi_version_and_null_fail_closed_defaults() {
                 TP_ENCODING_UTF8,
                 ptr::null(),
                 0,
-                &raw const zero_budget,
+                &raw const zero_options,
                 ptr::null(),
                 &raw mut eval_empty,
             ),
@@ -211,18 +212,13 @@ fn abi_version_and_null_fail_closed_defaults() {
                 TP_ENCODING_UTF8,
                 b"a".as_ptr(),
                 1,
-                &raw const zero_budget,
+                &raw const zero_options,
                 ptr::null(),
                 &raw mut eval_non_empty,
             ),
-            TP_STATUS_OK
+            TP_STATUS_INPUT_TOO_LARGE
         );
-        assert_eq!(tp_evaluation_outcome(eval_non_empty), TP_OUTCOME_INCOMPLETE);
-        assert_eq!(
-            tp_evaluation_exhaustion(eval_non_empty),
-            TP_EXHAUSTION_INPUT_BYTES
-        );
-        tp_evaluation_free(eval_non_empty);
+        assert!(eval_non_empty.is_null());
         tp_evaluation_free(eval_empty);
         tp_policy_free(policy);
     }
@@ -461,11 +457,14 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
 #[test]
 fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
     let policy = build(PROSE_STRIP);
-    let mut budget = tp_budget_t::default();
+    let mut options = tp_options_t::default();
     let mut opts = tp_report_options_t::default();
     // SAFETY: Stack pointers valid.
     unsafe {
-        assert_eq!(tp_budget_for_max_input(1024, &raw mut budget), TP_STATUS_OK);
+        assert_eq!(
+            tp_options_for_max_input(1024, &raw mut options),
+            TP_STATUS_OK
+        );
         assert_eq!(tp_report_options_default(&raw mut opts), TP_STATUS_OK);
     }
     opts.edit_map = 1;
@@ -483,7 +482,7 @@ fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
             TP_ENCODING_UTF8,
             input_buf.as_ptr(),
             input_buf.len(),
-            &raw const budget,
+            &raw const options,
             &raw const opts,
             &raw mut eval,
         )
@@ -498,7 +497,6 @@ fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
     // SAFETY: `eval` is live.
     unsafe {
         assert_eq!(tp_evaluation_outcome(eval), TP_OUTCOME_PASS);
-        assert_eq!(tp_evaluation_exhaustion(eval), TP_EXHAUSTION_NONE);
         assert_eq!(tp_evaluation_refusal_class(eval), TP_REFUSAL_NONE);
 
         let mut acc_ptr: *const u8 = ptr::null();
@@ -548,7 +546,7 @@ fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
     assert!(JcsValue::parse_str(&report_json).is_ok());
     assert!(report_json.contains("\"consumed_signature\":[0,3]"));
     assert!(report_json.contains("\"sources\""));
-    assert!(report_json.contains("\"usage\""));
+    assert!(!report_json.contains("\"usage\""));
     assert!(report_json.contains("\"counts_state\":{\"kind\":\"complete\"}"));
     assert!(report_json.contains("\"findings_state\":{\"kind\":\"complete\"}"));
     assert!(report_json.contains("\"observations_state\":{\"kind\":\"complete\"}"));
@@ -607,7 +605,7 @@ fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
                 TP_ENCODING_UTF16_LE,
                 utf16le_bom_nfc.as_ptr(),
                 utf16le_bom_nfc.len(),
-                &raw const budget,
+                &raw const options,
                 &raw const opts,
                 &raw mut eval_le,
             ),
@@ -624,7 +622,7 @@ fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
                 TP_ENCODING_UTF8,
                 ptr::null(),
                 0,
-                &raw const budget,
+                &raw const options,
                 ptr::null(),
                 &raw mut eval_empty,
             ),
@@ -640,11 +638,14 @@ fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
 fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
     let prose = build(PROSE_STRIP);
     let allow_nul = build(&[Set::Any]);
-    let mut budget = tp_budget_t::default();
+    let mut options = tp_options_t::default();
     let mut opts = tp_report_options_t::default();
     // SAFETY: Stack pointers valid.
     unsafe {
-        assert_eq!(tp_budget_for_max_input(1024, &raw mut budget), TP_STATUS_OK);
+        assert_eq!(
+            tp_options_for_max_input(1024, &raw mut options),
+            TP_STATUS_OK
+        );
         assert_eq!(tp_report_options_default(&raw mut opts), TP_STATUS_OK);
     }
     opts.refused_candidate = 1;
@@ -659,7 +660,7 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
                 prose,
                 lone_high.as_ptr(),
                 lone_high.len(),
-                &raw const budget,
+                &raw const options,
                 &raw const opts,
                 &raw mut eval,
             ),
@@ -719,7 +720,7 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
                 prose,
                 nul_units.as_ptr(),
                 nul_units.len(),
-                &raw const budget,
+                &raw const options,
                 &raw const opts,
                 &raw mut eval_ref,
             ),
@@ -733,7 +734,7 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
                 allow_nul,
                 nul_units.as_ptr(),
                 nul_units.len(),
-                &raw const budget,
+                &raw const options,
                 &raw const opts,
                 &raw mut eval_pass,
             ),
@@ -762,7 +763,7 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
                 TP_ENCODING_UTF16_BE,
                 odd_be.as_ptr(),
                 odd_be.len(),
-                &raw const budget,
+                &raw const options,
                 &raw const opts,
                 &raw mut eval_odd,
             ),
@@ -776,9 +777,9 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
         tp_evaluation_free(eval_odd);
     }
 
-    // 4. Incomplete work exhaustion & zero-initialized budget fails closed.
-    let zero_budget = tp_budget_t::default();
-    let mut eval_inc: *mut TpEvaluation = ptr::null_mut();
+    // 4. Zero-initialized options fail closed.
+    let zero_options = tp_options_t::default();
+    let mut eval_zero: *mut TpEvaluation = ptr::dangling_mut();
     // SAFETY: Pointers valid.
     unsafe {
         assert_eq!(
@@ -787,18 +788,13 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
                 TP_ENCODING_UTF8,
                 b"hello".as_ptr(),
                 5,
-                &raw const zero_budget,
+                &raw const zero_options,
                 ptr::null(),
-                &raw mut eval_inc,
+                &raw mut eval_zero,
             ),
-            TP_STATUS_OK
+            TP_STATUS_INPUT_TOO_LARGE
         );
-        assert_eq!(tp_evaluation_outcome(eval_inc), TP_OUTCOME_INCOMPLETE);
-        assert_eq!(
-            tp_evaluation_exhaustion(eval_inc),
-            TP_EXHAUSTION_INPUT_BYTES
-        );
-        tp_evaluation_free(eval_inc);
+        assert!(eval_zero.is_null());
 
         // Encoding UTF16_NATIVE rejected on tp_evaluate_bytes.
         let mut dummy: *mut TpEvaluation = ptr::null_mut();
@@ -808,7 +804,7 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
                 TP_ENCODING_UTF16_NATIVE,
                 ptr::null(),
                 0,
-                &raw const budget,
+                &raw const options,
                 ptr::null(),
                 &raw mut dummy,
             ),
@@ -823,7 +819,7 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
                 prose,
                 unaligned,
                 1,
-                &raw const budget,
+                &raw const options,
                 ptr::null(),
                 &raw mut dummy,
             ),
@@ -843,10 +839,13 @@ fn refusal_classes_and_wasm_allocator() {
         Set::Action("line-end-whitespace@1", TP_ACTION_REPAIR),
         Set::Limit(TP_UNIT_BYTES, Some(2), Some(4)),
     ]);
-    let mut budget = tp_budget_t::default();
+    let mut options = tp_options_t::default();
     // SAFETY: Stack pointer valid.
     unsafe {
-        assert_eq!(tp_budget_for_max_input(1024, &raw mut budget), TP_STATUS_OK);
+        assert_eq!(
+            tp_options_for_max_input(1024, &raw mut options),
+            TP_STATUS_OK
+        );
     }
 
     let mut eval_min: *mut TpEvaluation = ptr::null_mut();
@@ -860,7 +859,7 @@ fn refusal_classes_and_wasm_allocator() {
                 TP_ENCODING_UTF8,
                 b"a".as_ptr(),
                 1,
-                &raw const budget,
+                &raw const options,
                 ptr::null(),
                 &raw mut eval_min,
             ),
@@ -874,7 +873,7 @@ fn refusal_classes_and_wasm_allocator() {
                 TP_ENCODING_UTF8,
                 b"abcdef".as_ptr(),
                 6,
-                &raw const budget,
+                &raw const options,
                 ptr::null(),
                 &raw mut eval_max,
             ),
@@ -889,7 +888,7 @@ fn refusal_classes_and_wasm_allocator() {
                 TP_ENCODING_UTF8,
                 conflict_in.as_ptr(),
                 conflict_in.len(),
-                &raw const budget,
+                &raw const options,
                 ptr::null(),
                 &raw mut eval_conf,
             ),
@@ -1164,11 +1163,14 @@ fn report_with_findings_cap(rules: [&str; 2], text: &str, findings: u32) -> (Str
         Set::Action(first, TP_ACTION_REJECT),
         Set::Action(second, TP_ACTION_REJECT),
     ]);
-    let mut budget = tp_budget_t::default();
+    let mut options = tp_options_t::default();
     let mut opts = tp_report_options_t::default();
     // SAFETY: Stack pointers valid.
     unsafe {
-        assert_eq!(tp_budget_for_max_input(1024, &raw mut budget), TP_STATUS_OK);
+        assert_eq!(
+            tp_options_for_max_input(1024, &raw mut options),
+            TP_STATUS_OK
+        );
         assert_eq!(tp_report_options_default(&raw mut opts), TP_STATUS_OK);
     }
     opts.findings = findings;
@@ -1180,7 +1182,7 @@ fn report_with_findings_cap(rules: [&str; 2], text: &str, findings: u32) -> (Str
             TP_ENCODING_UTF8,
             text.as_ptr(),
             text.len(),
-            &raw const budget,
+            &raw const options,
             &raw const opts,
             &raw mut eval,
         )
@@ -1246,17 +1248,17 @@ fn a_capped_findings_list_reads_truncated_and_findings_name_their_characters() {
     assert!(whole.contains("\"decomposition_tag\":null"), "{whole}");
 }
 
-fn scripts_utf16(text: &str, budget: &tp_budget_t) -> String {
+fn scripts_utf16(text: &str, options: &tp_options_t) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
     read_sized_json(|b, c, l| {
-        // SAFETY: `units` and `budget` outlive the call; `b`, `c` and `l` follow the probe protocol.
+        // SAFETY: `units` and `options` outlive the call; `b`, `c` and `l` follow the probe protocol.
         unsafe {
             tp_scripts_utf16(
                 EDITION.as_ptr(),
                 EDITION.len(),
                 units.as_ptr(),
                 units.len(),
-                budget,
+                options,
                 b,
                 c,
                 l,
@@ -1267,28 +1269,31 @@ fn scripts_utf16(text: &str, budget: &tp_budget_t) -> String {
 }
 
 #[test]
-fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
-    let mut budget = tp_budget_t::default();
+fn scripts_json_counts_each_script_extensions_value_within_the_caps() {
+    let mut options = tp_options_t::default();
     // SAFETY: Stack pointer valid.
     unsafe {
-        assert_eq!(tp_budget_for_max_input(4096, &raw mut budget), TP_STATUS_OK);
+        assert_eq!(
+            tp_options_for_max_input(4096, &raw mut options),
+            TP_STATUS_OK
+        );
     }
 
     // "ภาษาไทย" and an Arabic word with a comma.
     let thai = scripts_utf16(
         "\u{0E20}\u{0E32}\u{0E29}\u{0E32}\u{0E44}\u{0E17}\u{0E22}",
-        &budget,
+        &options,
     );
     assert!(JcsValue::parse_str(&thai).is_ok(), "{thai}");
     assert!(
         thai.starts_with(
-            "{\"counts\":[{\"scalars\":7,\"scripts\":[{\"code\":\"Thai\",\"name\":\"Thai\"}]}],\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"encoding\":null,\"exhaustion\":null,\"outcome\":\"complete\",\"usage\":{"
+            "{\"counts\":[{\"scalars\":7,\"scripts\":[{\"code\":\"Thai\",\"name\":\"Thai\"}]}],\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"encoding\":null,\"outcome\":\"complete\"}"
         ),
         "{thai}"
     );
     let arabic = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}\u{060C} ok";
     let from_bytes = read_sized_json(|b, c, l| {
-        // SAFETY: `arabic` and `budget` outlive the call.
+        // SAFETY: `arabic` and `options` outlive the call.
         unsafe {
             tp_scripts_bytes(
                 EDITION.as_ptr(),
@@ -1296,7 +1301,7 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
                 TP_ENCODING_UTF8,
                 arabic.as_ptr(),
                 arabic.len(),
-                &raw const budget,
+                &raw const options,
                 b,
                 c,
                 l,
@@ -1310,25 +1315,45 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
         ),
         "{from_bytes}"
     );
-    // The same counts from UTF-16; only the decoding usage differs.
-    let counts = |json: &str| {
-        json.split(",\"usage\"")
-            .next()
-            .unwrap_or_default()
-            .to_owned()
-    };
-    assert_eq!(counts(&scripts_utf16(arabic, &budget)), counts(&from_bytes));
+    // The same counts from UTF-16.
+    assert_eq!(scripts_utf16(arabic, &options), from_bytes);
 
-    // A budget that runs out reports where, with no counts.
-    let mut short = budget;
-    short.work = 3;
-    let cut = scripts_utf16(arabic, &short);
-    assert!(
-        cut.starts_with("{\"counts\":[],\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"encoding\":null,\"exhaustion\":\"work\",\"outcome\":\"incomplete\",\"usage\":null}"),
-        "{cut}"
-    );
+    // Caps too small for the input or the counts give their status and no JSON.
+    let units: Vec<u16> = arabic.encode_utf16().collect();
+    let input_bytes = 2 * units.len() as u64;
+    for (input_cap, storage_cap, expected) in [
+        (
+            input_bytes - 1,
+            options.storage_bytes,
+            TP_STATUS_INPUT_TOO_LARGE,
+        ),
+        (input_bytes, 0, TP_STATUS_STORAGE_CAPACITY),
+    ] {
+        let short = tp_options_t {
+            input_bytes: input_cap,
+            storage_bytes: storage_cap,
+            ..options
+        };
+        let mut out = [0u8; 4096];
+        let mut len = usize::MAX;
+        // SAFETY: `units`, `short` and `out` outlive the call.
+        let status = unsafe {
+            tp_scripts_utf16(
+                EDITION.as_ptr(),
+                EDITION.len(),
+                units.as_ptr(),
+                units.len(),
+                &raw const short,
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut len,
+            )
+        };
+        assert_eq!((status, len), (expected, 0));
+        assert!(out.iter().all(|&b| b == 0));
+    }
     let invalid = read_sized_json(|b, c, l| {
-        // SAFETY: The literal and `budget` outlive the call.
+        // SAFETY: The literal and `options` outlive the call.
         unsafe {
             tp_scripts_bytes(
                 EDITION.as_ptr(),
@@ -1336,7 +1361,7 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
                 TP_ENCODING_UTF8,
                 b"a\xFF".as_ptr(),
                 2,
-                &raw const budget,
+                &raw const options,
                 b,
                 c,
                 l,
@@ -1378,7 +1403,7 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
                 TP_ENCODING_UTF16_NATIVE,
                 ptr::null(),
                 0,
-                &raw const budget,
+                &raw const options,
                 small.as_mut_ptr(),
                 8,
                 &raw mut needed
@@ -1394,7 +1419,7 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
                 TP_ENCODING_UTF8,
                 ptr::null(),
                 0,
-                &raw const budget,
+                &raw const options,
                 small.as_mut_ptr(),
                 8,
                 &raw mut needed
@@ -1408,7 +1433,7 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
                 TP_ENCODING_UTF8,
                 ptr::null(),
                 0,
-                &raw const budget,
+                &raw const options,
                 small.as_mut_ptr(),
                 8,
                 &raw mut needed
@@ -1423,10 +1448,10 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
 /// listed edition, and each counts scripts.
 #[test]
 fn every_listed_edition_builds_a_policy() {
-    let mut budget = tp_budget_t::default();
+    let mut options = tp_options_t::default();
     // SAFETY: Stack pointer valid.
     unsafe {
-        assert_eq!(tp_budget_for_max_input(64, &raw mut budget), TP_STATUS_OK);
+        assert_eq!(tp_options_for_max_input(64, &raw mut options), TP_STATUS_OK);
     }
     let json = read_sized_json(|buf, cap, len| unsafe {
         // SAFETY: Buffer pointers come from `read_sized_json`.
@@ -1452,7 +1477,7 @@ fn every_listed_edition_builds_a_policy() {
         // SAFETY: The handle came from `build_in` and is freed once.
         unsafe { tp_policy_free(policy) };
         let mut needed = 0usize;
-        // SAFETY: `id` and `budget` outlive the call; a zero-capacity probe writes only `needed`.
+        // SAFETY: `id` and `options` outlive the call; a zero-capacity probe writes only `needed`.
         let status = unsafe {
             tp_scripts_bytes(
                 id.as_ptr(),
@@ -1460,7 +1485,7 @@ fn every_listed_edition_builds_a_policy() {
                 TP_ENCODING_UTF8,
                 b"a".as_ptr(),
                 1,
-                &raw const budget,
+                &raw const options,
                 ptr::null_mut(),
                 0,
                 &raw mut needed,
@@ -1470,5 +1495,212 @@ fn every_listed_edition_builds_a_policy() {
             status, TP_STATUS_BUFFER_TOO_SMALL,
             "{id} does not count scripts"
         );
+    }
+}
+
+/// One evaluation of `len` bytes at `input` (as `len / 2` native units for `None`) within
+/// `options`: its status, and whether it made a handle.
+fn evaluate_status(
+    policy: *const TpPolicy,
+    encoding: Option<TpEncoding>,
+    input: *const u8,
+    len: usize,
+    options: &tp_options_t,
+) -> (TpStatus, bool) {
+    let mut eval: *mut TpEvaluation = ptr::dangling_mut();
+    // SAFETY: The caller passes `len` bytes at `input` that stay mapped for the call.
+    let status = unsafe {
+        match encoding {
+            Some(encoding) => tp_evaluate_bytes(
+                policy,
+                encoding,
+                input,
+                len,
+                options,
+                ptr::null(),
+                &raw mut eval,
+            ),
+            None => tp_evaluate_utf16(
+                policy,
+                input.cast::<u16>(),
+                len / 2,
+                options,
+                ptr::null(),
+                &raw mut eval,
+            ),
+        }
+    };
+    let made = !eval.is_null();
+    // SAFETY: `eval` is null or a handle this call made.
+    unsafe { tp_evaluation_free(eval) };
+    (status, made)
+}
+
+/// The status of counting the scripts of `len` bytes at `input` (as `len / 2` native units for
+/// `None`) within `options`.
+fn scripts_status(
+    encoding: Option<TpEncoding>,
+    input: *const u8,
+    len: usize,
+    options: &tp_options_t,
+) -> TpStatus {
+    let mut out = [0u8; 4096];
+    let mut out_len = 0usize;
+    // SAFETY: The caller passes `len` bytes at `input` that stay mapped for the call.
+    unsafe {
+        match encoding {
+            Some(encoding) => tp_scripts_bytes(
+                EDITION.as_ptr(),
+                EDITION.len(),
+                encoding,
+                input,
+                len,
+                options,
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut out_len,
+            ),
+            None => tp_scripts_utf16(
+                EDITION.as_ptr(),
+                EDITION.len(),
+                input.cast::<u16>(),
+                len / 2,
+                options,
+                out.as_mut_ptr(),
+                out.len(),
+                &raw mut out_len,
+            ),
+        }
+    }
+}
+
+const ENCODINGS: [Option<TpEncoding>; 4] = [
+    Some(TP_ENCODING_UTF8),
+    Some(TP_ENCODING_UTF16_LE),
+    Some(TP_ENCODING_UTF16_BE),
+    None,
+];
+
+/// 64 bytes, aligned for UTF-16 units.
+#[repr(align(2))]
+struct Input64([u8; 64]);
+
+/// 64 bytes of text, then 64 bytes malformed from their first byte in `encoding`.
+fn sixty_four_bytes(encoding: Option<TpEncoding>) -> [Input64; 2] {
+    let malformed = match encoding {
+        Some(TP_ENCODING_UTF8) => [0xFF; 64],
+        // A lone low surrogate, U+DC00, in the encoding's byte order.
+        Some(TP_ENCODING_UTF16_BE) => [[0xDC, 0x00]; 32].concat().try_into().unwrap_or([0; 64]),
+        Some(TP_ENCODING_UTF16_LE) => [[0x00, 0xDC]; 32].concat().try_into().unwrap_or([0; 64]),
+        _ => [0xDC00u16.to_ne_bytes(); 32]
+            .concat()
+            .try_into()
+            .unwrap_or([0; 64]),
+    };
+    [Input64([b'a'; 64]), Input64(malformed)]
+}
+
+/// An input one byte longer than its cap is not evaluated, however it starts; at the cap it is.
+#[test]
+fn an_input_over_its_cap_is_not_evaluated_and_one_at_its_cap_is() {
+    let policy = build(PROSE_STRIP);
+    let mut options = tp_options_t::default();
+    // SAFETY: Stack pointer valid.
+    unsafe {
+        assert_eq!(tp_options_for_max_input(64, &raw mut options), TP_STATUS_OK);
+    }
+    let over = tp_options_t {
+        input_bytes: 63,
+        ..options
+    };
+    for encoding in ENCODINGS {
+        for input in sixty_four_bytes(encoding) {
+            let at = input.0.as_ptr();
+            assert_eq!(
+                evaluate_status(policy, encoding, at, 64, &over),
+                (TP_STATUS_INPUT_TOO_LARGE, false),
+                "{encoding:?}"
+            );
+            assert_eq!(
+                scripts_status(encoding, at, 64, &over),
+                TP_STATUS_INPUT_TOO_LARGE,
+                "{encoding:?}"
+            );
+            assert_eq!(
+                evaluate_status(policy, encoding, at, 64, &options),
+                (TP_STATUS_OK, true),
+                "{encoding:?}"
+            );
+            assert_eq!(
+                scripts_status(encoding, at, 64, &options),
+                TP_STATUS_OK,
+                "{encoding:?}"
+            );
+        }
+    }
+    // SAFETY: Built above and freed once.
+    unsafe { tp_policy_free(policy) };
+}
+
+/// The input cap is checked before the input is read: an input over its cap may lie on pages
+/// that fault when touched.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_input_over_its_cap_is_refused_before_any_byte_of_it_is_read() {
+    use std::ffi::{c_int, c_void};
+    unsafe extern "C" {
+        fn mmap(
+            addr: *mut c_void,
+            len: usize,
+            prot: c_int,
+            flags: c_int,
+            fd: c_int,
+            offset: i64,
+        ) -> *mut c_void;
+        fn munmap(addr: *mut c_void, len: usize) -> c_int;
+    }
+    const PROT_NONE: c_int = 0;
+    const MAP_PRIVATE: c_int = 0x02;
+    const MAP_ANONYMOUS: c_int = 0x20;
+    const LEN: usize = 1 << 16;
+
+    // SAFETY: An anonymous private mapping with no access; checked for failure below.
+    let pages = unsafe {
+        mmap(
+            ptr::null_mut(),
+            LEN,
+            PROT_NONE,
+            MAP_PRIVATE | MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    assert_ne!(pages as isize, -1, "mmap failed");
+    let policy = build(PROSE_STRIP);
+    let mut options = tp_options_t::default();
+    // SAFETY: Stack pointer valid.
+    unsafe {
+        assert_eq!(
+            tp_options_for_max_input(LEN as u64 - 1, &raw mut options),
+            TP_STATUS_OK
+        );
+    }
+    let input = pages.cast::<u8>().cast_const();
+    for encoding in ENCODINGS {
+        assert_eq!(
+            evaluate_status(policy, encoding, input, LEN, &options),
+            (TP_STATUS_INPUT_TOO_LARGE, false),
+            "{encoding:?}"
+        );
+        assert_eq!(
+            scripts_status(encoding, input, LEN, &options),
+            TP_STATUS_INPUT_TOO_LARGE,
+            "{encoding:?}"
+        );
+    }
+    // SAFETY: Built above and freed once; the mapping is unmapped once.
+    unsafe {
+        tp_policy_free(policy);
+        assert_eq!(munmap(pages, LEN), 0);
     }
 }

@@ -1,10 +1,10 @@
 use text_policy::{
-    Action, Budget, Edition, LimitBounds, Outcome, PolicyBuilder, Repertoire, ReportOptions,
+    Action, Edition, LimitBounds, Options, Outcome, PolicyBuilder, Repertoire, ReportOptions,
     RuleId, Unit,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let budget = Budget::for_max_input(4096);
+    let options = Options::for_max_input(4096);
     let policy = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .build()?;
     let eval =
-        policy.evaluate_with_options("Cafe\u{301} at noon", budget, &ReportOptions::default());
+        policy.evaluate_with_options("Cafe\u{301} at noon", options, &ReportOptions::default())?;
     if let Outcome::Pass(accepted) = eval.outcome() {
         println!("{}", accepted.as_str());
     }

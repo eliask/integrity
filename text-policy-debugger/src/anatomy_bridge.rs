@@ -5,7 +5,7 @@ use std::mem::size_of;
 
 use bounded_unicode::{
     DecodePrefixOutcome, Meter, NormalizationError, RawSource, ScalarClasses, ScalarName,
-    WorkBudget, WorkExhausted, grapheme::InvalidCluster, observe_verified_prefix,
+    grapheme::InvalidCluster, observe_verified_prefix,
 };
 use text_policy::Edition;
 
@@ -103,22 +103,50 @@ pub(crate) struct RetainedAnatomy {
     pub(crate) nfc_complete: bool,
     pub(crate) valid_prefix_end: usize,
     pub(crate) stop_reason: Option<String>,
-    pub(crate) work_used: u64,
     pub(crate) retained_bytes: u64,
+}
+
+impl RetainedAnatomy {
+    /// Bytes this run holds: its own fields, its tokens and its grapheme records.
+    pub(crate) fn held_bytes(&self) -> u64 {
+        let strings = [
+            &self.run_id,
+            &self.worker_epoch,
+            &self.specimen_id,
+            &self.specimen_rev,
+            &self.snapshot_id,
+            &self.orig_val_id,
+            &self.orig_space_id,
+            &self.grapheme_space_id,
+        ]
+        .iter()
+        .map(|s| s.capacity())
+        .sum::<usize>()
+            + self.stop_reason.as_ref().map_or(0, String::capacity);
+        let raw_units = self
+            .tokens
+            .iter()
+            .map(|t| match &t.kind {
+                CompactTokenKind::InvalidUnit { raw_units, .. } => {
+                    raw_units.capacity() * size_of::<u32>()
+                }
+                _ => 0,
+            })
+            .sum::<usize>();
+        let total = size_of::<Self>()
+            + strings
+            + self.tokens.capacity() * size_of::<CompactAnatomyToken>()
+            + raw_units
+            + self.graphemes.capacity() * size_of::<GraphemeSpanRecord>();
+        u64::try_from(total).unwrap_or(u64::MAX)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 enum BridgeMeterErr {
-    WorkExhausted,
     RetainedExhausted,
     InvalidCluster,
     Normalization,
-}
-
-impl From<WorkExhausted> for BridgeMeterErr {
-    fn from(_: WorkExhausted) -> Self {
-        Self::WorkExhausted
-    }
 }
 
 impl From<InvalidCluster> for BridgeMeterErr {
@@ -133,23 +161,14 @@ impl From<NormalizationError> for BridgeMeterErr {
     }
 }
 
-struct BridgeMeter {
-    budget: WorkBudget,
-}
+/// The anatomy has no work limit: the retained-byte budget and the specimen cap bound it.
+struct Unmetered;
 
-impl BridgeMeter {
-    const fn new(limit: u64) -> Self {
-        Self {
-            budget: WorkBudget::new(limit),
-        }
-    }
-}
-
-impl Meter for BridgeMeter {
+impl Meter for Unmetered {
     type Error = BridgeMeterErr;
 
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-        self.budget.charge(units).map_err(BridgeMeterErr::from)
+    fn charge(&mut self, _units: u64) -> Result<(), Self::Error> {
+        Ok(())
     }
 }
 
@@ -227,9 +246,8 @@ pub(crate) fn analyze_anatomy(
     };
 
     if check_decoded_utf16_only && let SpecimenPayload::Utf16Units(u) = payload {
-        let mut unlimited = WorkBudget::new(u64::MAX);
-        match observe_verified_prefix(RawSource::utf16_units(u), &mut unlimited, |_, _| {
-            Ok::<(), WorkExhausted>(())
+        match observe_verified_prefix(RawSource::utf16_units(u), &mut Unmetered, |_, _| {
+            Ok::<(), BridgeMeterErr>(())
         }) {
             Ok(DecodePrefixOutcome::Complete { .. }) => {}
             _ => {
@@ -241,7 +259,7 @@ pub(crate) fn analyze_anatomy(
         }
     }
 
-    let mut meter = BridgeMeter::new(budget.work);
+    let mut meter = Unmetered;
     let mut tokens = Vec::<CompactAnatomyToken>::new();
     let mut scalar_offsets = Vec::<ScalarOffsetMap>::new();
     let mut valid_runs = Vec::<(usize, usize)>::new();
@@ -434,28 +452,6 @@ pub(crate) fn analyze_anatomy(
                 }
                 cursor = abs_end;
             }
-            Err(BridgeMeterErr::WorkExhausted) => {
-                if last_orig_end < scan_limit {
-                    tokens.try_reserve(1).map_err(|_| {
-                        (
-                            "resource-limit",
-                            "allocation failed recording unexamined anatomy token".to_owned(),
-                        )
-                    })?;
-                    tokens.push(CompactAnatomyToken {
-                        start: u64::try_from(last_orig_end).unwrap_or(u64::MAX),
-                        end: u64::try_from(scan_limit).unwrap_or(u64::MAX),
-                        kind: CompactTokenKind::Unexamined {
-                            reason: "debug-budget-work-exhausted",
-                        },
-                    });
-                }
-                if stop_reason.is_none() {
-                    stop_reason = Some("debug budget work exhausted".to_owned());
-                }
-                hit_budget = true;
-                break;
-            }
             Err(BridgeMeterErr::RetainedExhausted) => {
                 if last_orig_end < scan_limit {
                     tokens.try_reserve(1).map_err(|_| {
@@ -580,7 +576,6 @@ pub(crate) fn analyze_anatomy(
         }
     }
 
-    let work_used = meter.budget.consumed();
     let grapheme_space_id = format!("space-{}-grapheme", key.run);
 
     Ok(RetainedAnatomy {
@@ -603,7 +598,6 @@ pub(crate) fn analyze_anatomy(
         nfc_complete,
         valid_prefix_end,
         stop_reason,
-        work_used,
         retained_bytes,
     })
 }
@@ -1249,8 +1243,8 @@ pub(crate) fn write_inspect_range_frame_json(
     write_str(out, query_id)?;
     write!(
         out,
-        ",\"usage\":{{\"debugger_retained_bytes\":\"{}\",\"debugger_work\":\"{}\",\"page_items\":{}}}",
-        anat.retained_bytes, anat.work_used, budget.page_items
+        ",\"usage\":{{\"debugger_retained_bytes\":\"{}\",\"page_items\":{}}}",
+        anat.retained_bytes, budget.page_items
     )?;
     out.write_str(
         "},\"normalization\":{\"reason\":\"not-recorded-until-s4\",\"status\":\"unsupported\"}",

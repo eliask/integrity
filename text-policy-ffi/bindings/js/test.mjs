@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
-  Budget,
-  EXHAUSTION_INPUT_BYTES,
-  OUTCOME_INCOMPLETE,
   OUTCOME_PASS,
   OUTCOME_REFUSE,
   REFUSAL_INVALID_ENCODING,
   REFUSAL_RULE,
   ReportOptions,
+  Options,
+  STATUS_INPUT_TOO_LARGE,
   STATUS_INVALID_ARGUMENT,
+  STATUS_OUTPUT_CAPACITY,
   STATUS_POLICY_ERROR,
+  STATUS_STORAGE_CAPACITY,
   STATUS_UNSUPPORTED,
   TextPolicyError,
   loadTextPolicy,
@@ -28,6 +29,8 @@ const EDITION_DIGEST = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a8
 const PROSE_STRIP = { edition: EDITION_ID, preset: "prose@1", repertoire: "any", bom: "strip" };
 const LABEL_ANY = { edition: EDITION_ID, preset: "label@1", repertoire: "any" };
 const NO_RULES = { edition: EDITION_ID, repertoire: "any" };
+/** Working storage the default options allow per input byte, above a fixed 64 KiB. */
+const STORAGE_PER_INPUT_BYTE = 160;
 
 const tp = await loadTextPolicy(await readFile(WASM_URL));
 
@@ -49,7 +52,7 @@ function checkAttribution(actual, expected, ctx) {
   }
 }
 
-test("ABI metadata, editions, budgets, report options, and wasm alloc(0)", async () => {
+test("ABI metadata, editions, default options, report options, and wasm alloc(0)", async () => {
   assert.equal(tp.abiVersion, 1);
 
   // Also verify loadTextPolicy() default path and WebAssembly.Module instantiation.
@@ -63,13 +66,10 @@ test("ABI metadata, editions, budgets, report options, and wasm alloc(0)", async
   assert.ok(Array.isArray(eds) && eds.length >= 1);
   assert.ok(eds.some((e) => e.id === EDITION_ID && e.digest === EDITION_DIGEST));
 
-  const budget = tp.Budget.forMaxInput(1024);
-  assert.equal(budget.inputBytes, 1024);
-  assert.equal(budget.outputBytes, 4096);
-  assert.equal(budget.workingStorageBytes, 64 * 1024 + 65_536);
-  assert.equal(budget.work, 256 * 1024 + 65_536);
-  assert.equal(budget.hasOptionalWork, true);
-  assert.equal(budget.hasOptionalStorageBytes, true);
+  const options = tp.Options.forMaxInput(1024);
+  assert.equal(options.inputBytes, 1024);
+  assert.equal(options.outputBytes, 4096);
+  assert.equal(options.storageBytes, STORAGE_PER_INPUT_BYTE * 1024 + 65_536);
 
   const opts = tp.ReportOptions.default();
   assert.equal(opts.counts, true);
@@ -89,13 +89,13 @@ test("a capped findings list reads truncated and findings name their characters"
     ...NO_RULES,
     actions: { "bidi-controls@1": "reject", "space-variants@1": "reject" },
   });
-  const budget = tp.Budget.forMaxInput(1024);
+  const options = tp.Options.forMaxInput(1024);
   const text = "a\u00A0b\u00A0c\u202Ed";
   const reports = {};
   let refusal = null;
   try {
     for (const findings of [0, 1, 8]) {
-      const ev = policy.evaluate(text, budget, new ReportOptions({ findings }));
+      const ev = policy.evaluate(text, options, new ReportOptions({ findings }));
       try {
         reports[findings] = ev.report;
         if (findings === 8) {
@@ -123,11 +123,11 @@ test("a capped findings list reads truncated and findings name their characters"
   assert.deepEqual(reports[0].findings_state, { kind: "omitted" });
 });
 
-test("scripts counts each Script_Extensions value within the budget", () => {
-  const budget = tp.Budget.forMaxInput(4096);
+test("scripts counts each Script_Extensions value within the caps", () => {
+  const options = tp.Options.forMaxInput(4096);
   // "ภาษาไทย" (Thai) beside an Arabic word with a comma.
   const text = "\u0E20\u0E32\u0E29\u0E32\u0E44\u0E17\u0E22 \u0645\u0631\u062D\u0628\u0627\u060C";
-  const result = tp.scripts(EDITION_ID, text, budget);
+  const result = tp.scripts(EDITION_ID, text, options);
   assert.equal(result.outcome, "complete");
   assert.equal(result.edition, EDITION_ID);
   assert.deepEqual(
@@ -139,18 +139,25 @@ test("scripts counts each Script_Extensions value within the budget", () => {
     ],
   );
   assert.deepEqual(result.counts[1].scripts, [{ code: "Arab", name: "Arabic" }]);
-  assert.ok(result.usage.work >= 15);
-  assert.deepEqual(tp.scripts(EDITION_ID, new TextEncoder().encode(text), budget).counts, result.counts);
+  assert.deepEqual(Object.keys(result), ["counts", "edition", "encoding", "outcome"]);
+  assert.deepEqual(tp.scripts(EDITION_ID, new TextEncoder().encode(text), options), result);
 
-  const short = new tp.Budget({ ...budget, work: 3 });
-  const cut = tp.scripts(EDITION_ID, text, short);
-  assert.deepEqual([cut.outcome, cut.exhaustion, cut.counts, cut.usage], ["incomplete", "work", [], null]);
-  const invalid = tp.scripts(EDITION_ID, "a\uDC00", budget);
+  // Caps too small for the input or the counts throw their status.
+  for (const [caps, status] of [
+    [{ inputBytes: text.length * 2 - 1 }, STATUS_INPUT_TOO_LARGE],
+    [{ storageBytes: 0 }, STATUS_STORAGE_CAPACITY],
+  ]) {
+    assert.throws(
+      () => tp.scripts(EDITION_ID, text, new Options({ ...options, ...caps })),
+      (err) => err instanceof TextPolicyError && err.status === status,
+    );
+  }
+  const invalid = tp.scripts(EDITION_ID, "a\uDC00", options);
   assert.equal(invalid.outcome, "invalid-encoding");
   assert.equal(invalid.encoding.kind, "unpaired_low_surrogate");
   assert.throws(() => tp.scripts(EDITION_ID, text, {}), TextPolicyError);
   assert.throws(
-    () => tp.scripts("u99.0.0-e99.0-cldr99-r1", text, budget),
+    () => tp.scripts("u99.0.0-e99.0-cldr99-r1", text, options),
     (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
   );
 });
@@ -317,11 +324,11 @@ test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer det
     // Exceed initial WASM memory (~1.8 MB) to force WebAssembly.Memory.grow during evaluation.
     const size = 2_500_000;
     const largeText = "a".repeat(size);
-    const budget = tp.Budget.forMaxInput(size * 2);
+    const options = tp.Options.forMaxInput(size * 2);
     const opts = tp.ReportOptions.default();
     opts.editMap = true;
 
-    const ev = policy.evaluate(largeText, budget, opts);
+    const ev = policy.evaluate(largeText, options, opts);
     try {
       assert.ok(
         tp.wasm.memory.buffer.byteLength > initialBytes,
@@ -342,13 +349,13 @@ test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer det
 
 test("JS string lone surrogates are preserved verbatim with exact utf16-units spans", () => {
   const policy = tp.Policy.build(PROSE_STRIP);
-  const budget = tp.Budget.forMaxInput(1024);
+  const options = tp.Options.forMaxInput(1024);
   try {
     for (const [sample, expectedKind, expectedSpan] of [
       ["\uD800", "unpaired_high_surrogate", [0, 1]],
       ["a\uDC00b", "unpaired_low_surrogate", [1, 2]],
     ]) {
-      const ev = policy.evaluate(sample, budget);
+      const ev = policy.evaluate(sample, options);
       try {
         assert.equal(ev.outcome, OUTCOME_REFUSE);
         assert.equal(ev.refusalClass, REFUSAL_INVALID_ENCODING);
@@ -376,7 +383,7 @@ test("JS string lone surrogates are preserved verbatim with exact utf16-units sp
 test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
   const prose = tp.Policy.build(PROSE_STRIP);
   const allowNul = tp.Policy.build(NO_RULES);
-  const budget = tp.Budget.forMaxInput(1024);
+  const options = tp.Options.forMaxInput(1024);
   const opts = tp.ReportOptions.default();
   opts.editMap = true;
 
@@ -385,7 +392,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
     const utf8Bom = new Uint8Array([
       0xef, 0xbb, 0xbf, 0x65, 0xcc, 0x81, 0x20, 0x40, 0x6e, 0x61, 0x6d, 0x65,
     ]);
-    const ev8 = prose.evaluate(utf8Bom, { budget, options: opts, encoding: "utf-8" });
+    const ev8 = prose.evaluate(utf8Bom, { options, report: opts, encoding: "utf-8" });
     try {
       assert.equal(ev8.outcome, OUTCOME_PASS);
       assert.equal(ev8.accepted, "\u00e9 @name");
@@ -398,7 +405,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
     const utf16Le = new Uint8Array([
       0xff, 0xfe, 0x65, 0x00, 0x01, 0x03, 0x20, 0x00, 0x40, 0x00, 0x6e, 0x00, 0x61, 0x00, 0x6d, 0x00, 0x65, 0x00,
     ]);
-    const evLe = prose.evaluate(utf16Le, { budget, options: opts, encoding: "utf-16-le" });
+    const evLe = prose.evaluate(utf16Le, { options, report: opts, encoding: "utf-16-le" });
     try {
       assert.equal(evLe.outcome, OUTCOME_PASS);
       assert.equal(evLe.accepted, "\u00e9 @name");
@@ -411,7 +418,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
     const utf16Be = new Uint8Array([
       0xfe, 0xff, 0x00, 0x65, 0x03, 0x01, 0x00, 0x20, 0x00, 0x40, 0x00, 0x6e, 0x00, 0x61, 0x00, 0x6d, 0x00, 0x65,
     ]);
-    const evBe = prose.evaluate(utf16Be, { budget, options: opts, encoding: "utf-16-be" });
+    const evBe = prose.evaluate(utf16Be, { options, report: opts, encoding: "utf-16-be" });
     try {
       assert.equal(evBe.outcome, OUTCOME_PASS);
       assert.equal(evBe.accepted, "\u00e9 @name");
@@ -422,7 +429,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
 
     // Embedded NUL bytes preserved when allowed, refused on prose@1.
     const nulBytes = new Uint8Array([0x61, 0x00, 0x62]);
-    const evNulOk = allowNul.evaluate(nulBytes, { budget, encoding: "utf-8" });
+    const evNulOk = allowNul.evaluate(nulBytes, { options, encoding: "utf-8" });
     try {
       assert.equal(evNulOk.outcome, OUTCOME_PASS);
       assert.equal(evNulOk.accepted, "a\x00b");
@@ -430,7 +437,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
       evNulOk.dispose();
     }
 
-    const evNulRef = prose.evaluate(nulBytes, { budget, encoding: "utf-8" });
+    const evNulRef = prose.evaluate(nulBytes, { options, encoding: "utf-8" });
     try {
       assert.equal(evNulRef.outcome, OUTCOME_REFUSE);
       assert.equal(evNulRef.refusalClass, REFUSAL_RULE);
@@ -439,33 +446,25 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
       evNulRef.dispose();
     }
 
-    // Zero-initialized Budget passes empty input when the policy permits empty, and fails closed
-    // with Incomplete(InputBytes) for any non-empty input.
-    const evEmpty = prose.evaluate("", new Budget());
+    // Zero-initialized Options pass empty input when the policy permits empty, and refuse any
+    // non-empty input unevaluated.
+    const evEmpty = prose.evaluate("", new Options());
     try {
       assert.equal(evEmpty.outcome, OUTCOME_PASS);
     } finally {
       evEmpty.dispose();
     }
-    const evInc = prose.evaluate("hello", new Budget());
-    try {
-      assert.equal(evInc.outcome, OUTCOME_INCOMPLETE);
-      assert.equal(evInc.exhaustion, EXHAUSTION_INPUT_BYTES);
-      assert.equal(evInc.refusal, null);
-      assert.throws(
-        () => evInc.accepted,
-        (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
-      );
-    } finally {
-      evInc.dispose();
-    }
+    assert.throws(
+      () => prose.evaluate("hello", new Options()),
+      (err) => err instanceof TextPolicyError && err.status === STATUS_INPUT_TOO_LARGE,
+    );
 
-    // Repeated invalid-budget calls must not leak WASM linear memory.
+    // Repeated calls refused after their options are written must not leak WASM linear memory.
     const memBefore = tp.wasm.memory.buffer.byteLength;
     for (let i = 0; i < 10_000; i += 1) {
-      const badBudget = new Budget();
-      badBudget.work = -1;
-      assert.throws(() => prose.evaluate("a", badBudget), (err) => err instanceof TextPolicyError);
+      const badReport = new ReportOptions();
+      badReport.findings = -1;
+      assert.throws(() => prose.evaluate("a", options, badReport), (err) => err instanceof TextPolicyError);
     }
     assert.equal(tp.wasm.memory.buffer.byteLength, memBefore);
   } finally {
@@ -477,11 +476,11 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
 test("label@1 unrestricted multilingual display names and prose@1", () => {
   const label = tp.Policy.build(LABEL_ANY);
   const prose = tp.Policy.build(PROSE_STRIP);
-  const budget = tp.Budget.forMaxInput(4096);
+  const options = tp.Options.forMaxInput(4096);
 
   try {
     for (const sample of ["𠮷田", "محمد", "Kalāʻau", "สวัสดี\u{200B}ครับ"]) {
-      const ev = label.evaluate(sample, budget);
+      const ev = label.evaluate(sample, options);
       try {
         assert.equal(ev.outcome, OUTCOME_PASS);
         assert.equal(ev.accepted, sample);
@@ -490,7 +489,7 @@ test("label@1 unrestricted multilingual display names and prose@1", () => {
       }
     }
 
-    const evTrim = label.evaluate("  Café de Paris  ", budget);
+    const evTrim = label.evaluate("  Café de Paris  ", options);
     try {
       assert.equal(evTrim.outcome, OUTCOME_PASS);
       assert.equal(evTrim.accepted, "Café de Paris");
@@ -498,7 +497,7 @@ test("label@1 unrestricted multilingual display names and prose@1", () => {
       evTrim.dispose();
     }
 
-    const evProse = prose.evaluate("Hyvää päivää!\r\nKuinka voit?", budget);
+    const evProse = prose.evaluate("Hyvää päivää!\r\nKuinka voit?", options);
     try {
       assert.equal(evProse.outcome, OUTCOME_PASS);
       assert.equal(evProse.accepted, "Hyvää päivää!\nKuinka voit?");
@@ -518,7 +517,7 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
   assert.equal(doc.semantics, "core@1");
   assert.ok(doc.vectors.length >= 44);
 
-  const budget = tp.Budget.forMaxInput(65_536);
+  const options = tp.Options.forMaxInput(65_536);
   const opts = new ReportOptions({
     counts: true,
     findings: 64,
@@ -557,7 +556,7 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
         assert.fail(`${vid}: unsupported input kind ${inp.kind}`);
       }
 
-      const ev = policy.evaluate(inputBytes, { budget, options: opts, encoding });
+      const ev = policy.evaluate(inputBytes, { options, report: opts, encoding });
       try {
         const report = ev.report;
         if (exp.source !== undefined) {
@@ -657,7 +656,7 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
 
       // Also evaluate native JS `string` directly via tp_evaluate_utf16 for `str` vectors.
       if (inp.kind === "str") {
-        const evStr = policy.evaluate(inp.text, budget, opts);
+        const evStr = policy.evaluate(inp.text, options, opts);
         try {
           assert.deepEqual(evStr.report.sources[0], {
             encoding: "utf-16-native",
@@ -719,5 +718,87 @@ test("browser demo.html stays offline and imports valid bindings", async () => {
   assert.ok(importedNames.length > 0, "demo.html must import at least one symbol");
   for (const name of importedNames) {
     assert.ok(name in moduleExports, `missing export ${name} in text-policy.mjs`);
+  }
+});
+
+/** A Uint8Array that fails the test when any of its bytes is read. */
+function unreadable(bytes) {
+  return new Proxy(bytes, {
+    get(target, key) {
+      if (typeof key === "string" && /^[0-9]+$/.test(key)) {
+        throw new Error("the binding read an input over its cap");
+      }
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+test("an input over its cap is refused before it is copied, however it starts", () => {
+  const policy = tp.Policy.build(PROSE_STRIP);
+  const tooLarge = (err) => err instanceof TextPolicyError && err.status === STATUS_INPUT_TOO_LARGE;
+  try {
+    const malformed = {
+      "utf-8": new Uint8Array(64).fill(0xff),
+      "utf-16-le": new Uint8Array(64).map((_, i) => (i % 2 === 0 ? 0x00 : 0xdc)),
+      "utf-16-be": new Uint8Array(64).map((_, i) => (i % 2 === 0 ? 0xdc : 0x00)),
+      "utf-16-native": new Uint8Array(new Uint16Array(32).fill(0xdc00).buffer),
+    };
+    const over = new Options({ ...tp.Options.forMaxInput(64), inputBytes: 63 });
+    const at = tp.Options.forMaxInput(64);
+    for (const [encoding, bytes] of Object.entries(malformed)) {
+      for (const input of [bytes, new Uint8Array(64).fill(0x61)]) {
+        assert.throws(() => policy.evaluate(unreadable(input), { options: over, encoding }), tooLarge, encoding);
+        assert.throws(() => tp.scripts(EDITION_ID, unreadable(input), over, encoding), tooLarge, encoding);
+        const ev = policy.evaluate(input, { options: at, encoding });
+        ev.dispose();
+        assert.ok(["complete", "invalid-encoding"].includes(tp.scripts(EDITION_ID, input, at, encoding).outcome));
+      }
+    }
+
+    // A string twice the size of WASM memory, starting with a lone surrogate, one unit over its
+    // cap: copying it would have to grow the memory.
+    const memory = tp.wasm.memory.buffer.byteLength;
+    const units = memory + 1;
+    const text = `\uDC00${"a".repeat(units - 1)}`;
+    const cap = new Options({ ...tp.Options.forMaxInput(64), inputBytes: units * 2 - 1 });
+    assert.throws(() => policy.evaluate(text, cap), tooLarge);
+    assert.throws(() => tp.scripts(EDITION_ID, text, cap), tooLarge);
+    assert.equal(tp.wasm.memory.buffer.byteLength, memory);
+    const short = `\uDC00${"a".repeat(31)}`;
+    assert.throws(() => policy.evaluate(short, new Options({ ...at, inputBytes: 63 })), tooLarge);
+    const evShort = policy.evaluate(short, at);
+    try {
+      assert.equal(evShort.refusalClass, REFUSAL_INVALID_ENCODING);
+    } finally {
+      evShort.dispose();
+    }
+  } finally {
+    policy.dispose();
+  }
+});
+
+test("output and storage caps stop a call with their status and no evaluation", () => {
+  const policy = tp.Policy.build({ ...NO_RULES, actions: { "space-variants@1": "repair" } });
+  try {
+    const caps = tp.Options.forMaxInput(64);
+    const bytes = new TextEncoder().encode("a\u00A0b");
+    const ev = policy.evaluate(bytes, { options: new Options({ ...caps, outputBytes: 3 }), encoding: "utf-8" });
+    try {
+      assert.equal(ev.accepted, "a b");
+    } finally {
+      ev.dispose();
+    }
+    for (const [limits, status] of [
+      [{ outputBytes: 2 }, STATUS_OUTPUT_CAPACITY],
+      [{ storageBytes: 0 }, STATUS_STORAGE_CAPACITY],
+    ]) {
+      assert.throws(
+        () => policy.evaluate(bytes, { options: new Options({ ...caps, ...limits }), encoding: "utf-8" }),
+        (err) => err instanceof TextPolicyError && err.status === status,
+      );
+    }
+  } finally {
+    policy.dispose();
   }
 });

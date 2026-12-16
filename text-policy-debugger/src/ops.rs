@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
+use std::mem::size_of;
 
 use text_policy::{
-    Affinity, Attribution, Budget, DecidingTarget, Edition, Evaluation, Exhaustion, FitBoundary,
-    Input, Outcome, Policy, PolicyMatcher, RefusalClass, RefusalReason, RepairImpact, RepairRecord,
-    ReportOptions, SectionState,
+    Affinity, Attribution, DecidingTarget, Edition, Evaluation, FitBoundary, Input, OperationError,
+    Options, Outcome, Policy, PolicyFinding, PolicyMatcher, RefusalClass, RefusalReason,
+    RepairImpact, RepairRecord, ReportOptions, SectionState, TextObservation,
 };
 
 use crate::json::JcsValue;
@@ -19,7 +20,7 @@ use crate::anatomy_bridge::{
 use crate::catalogue::{ProviderConfig, write_capabilities_json, write_provider_identity};
 use crate::codec::{
     BufferResidency, ByteEncoding, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
-    PageKind, ParsedAnalysisKey, ParsedBufferRef, ParsedCoreBudget, ParsedDebugBudget,
+    PageKind, ParsedAnalysisKey, ParsedBufferRef, ParsedCoreOptions, ParsedDebugBudget,
     ParsedInterpretation, ParsedPageRef, ParsedRequest, ParsedRunKey, ParsedSpan, ParsedSpecimen,
     PolicySource, RequestError, RequestOp, RetainedRunRef, RpcErrorCode, SpecimenKind, SpecimenRef,
     finalize_serialized_page_json, parse_request_envelope, serialize_error_response,
@@ -33,6 +34,10 @@ const MAX_RETAINED_SPECIMENS: usize = 32;
 const MAX_RETAINED_POLICIES: usize = 64;
 const MAX_RETAINED_RUNS: usize = 32;
 const MAX_TOTAL_SPECIMEN_BYTES: usize = 16 * 1024 * 1024;
+/// Bytes all retained runs may hold together, as [`DemoEngine::retained_run_bytes`] counts them:
+/// 128 MiB. That keeps two runs of the largest specimen with a repair at every other character,
+/// the costliest measured at about 59 MB each, and many ordinary runs.
+pub const MAX_RETAINED_RUN_BYTES: u64 = 128 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutboundBuffer {
@@ -87,6 +92,100 @@ impl RetainedRun {
             Self::Anatomy(a) => &a.worker_epoch,
         }
     }
+
+    /// Bytes this run holds, with its entry in the run map under `run_id`.
+    fn held_bytes(&self, run_id: &str) -> u64 {
+        let entry = 2 * size_of::<(String, (u64, u64, Self))>() + run_id.len();
+        let run = match self {
+            Self::Evaluate(e) => e.held_bytes(),
+            Self::Anatomy(a) => a.held_bytes(),
+        };
+        u64::try_from(entry).unwrap_or(u64::MAX).saturating_add(run)
+    }
+}
+
+/// Bytes a vector whose capacity the debugger cannot see may hold for `len` elements of `T`:
+/// text-policy grows its vectors by doubling, from four.
+fn grown_bytes<T>(len: usize) -> usize {
+    len.max(4).saturating_mul(2).saturating_mul(size_of::<T>())
+}
+
+fn attribution_heap_bytes(attribution: &Attribution) -> usize {
+    match attribution {
+        Attribution::Disjoint(set) => grown_bytes::<text_policy::Span>(set.spans().len()),
+        _ => 0,
+    }
+}
+
+impl RetainedEval {
+    /// Bytes this run holds: its own fields, the specimen copy and the owned evaluation, counted
+    /// from lengths and never below what it holds.
+    pub(crate) fn held_bytes(&self) -> u64 {
+        let strings = [
+            &self.run_id,
+            &self.worker_epoch,
+            &self.specimen_id,
+            &self.specimen_rev,
+            &self.snapshot_id,
+            &self.orig_val_id,
+            &self.orig_space_id,
+            &self.accepted_val_id,
+            &self.accepted_space_id,
+            &self.candidate_val_id,
+            &self.edition_id,
+        ]
+        .iter()
+        .map(|s| s.capacity())
+        .sum::<usize>();
+        let payload = match &self.orig_payload {
+            SpecimenPayload::Bytes(b) => b.capacity(),
+            SpecimenPayload::Utf16Units(u) => u.capacity().saturating_mul(2),
+        };
+        let replacements = self.replacements.capacity() * size_of::<(String, String)>()
+            + self
+                .replacements
+                .iter()
+                .map(|(id, text)| id.capacity() + text.capacity())
+                .sum::<usize>();
+        let outcome = match self.eval.outcome() {
+            Outcome::Pass(accepted) => {
+                let records = accepted.ledger().records();
+                accepted.as_str().len().saturating_mul(2)
+                    + grown_bytes::<RepairRecord>(records.len())
+                    + records
+                        .iter()
+                        .map(|r| r.replacement().len() + attribution_heap_bytes(r.attribution()))
+                        .sum::<usize>()
+            }
+            Outcome::Refuse(refused) => {
+                refused
+                    .diagnostic_candidate()
+                    .map_or(0, |c| c.len().saturating_mul(2))
+                    + attribution_heap_bytes(refused.attribution())
+            }
+        };
+        let report = self.eval.report();
+        let findings = grown_bytes::<PolicyFinding>(report.findings().len())
+            + report
+                .findings()
+                .iter()
+                .map(|f| attribution_heap_bytes(f.attribution()))
+                .sum::<usize>();
+        let observations = grown_bytes::<TextObservation>(report.observations().len())
+            + report
+                .observations()
+                .iter()
+                .map(|o| attribution_heap_bytes(o.attribution()))
+                .sum::<usize>();
+        let total = size_of::<Self>()
+            + strings
+            + payload
+            + replacements
+            + outcome
+            + findings
+            + observations;
+        u64::try_from(total).unwrap_or(u64::MAX)
+    }
 }
 
 pub struct DemoEngine {
@@ -94,7 +193,9 @@ pub struct DemoEngine {
     specimens: BTreeMap<(String, String), RetainedSpecimen>,
     /// Compiled policies by pinned string.
     policies: BTreeMap<String, Policy>,
-    runs: BTreeMap<String, (u64, RetainedRun)>,
+    /// Retained runs by ID: the sequence number of their last use, the bytes they hold and the
+    /// run.
+    runs: BTreeMap<String, (u64, u64, RetainedRun)>,
     next_seq: u64,
 }
 
@@ -274,34 +375,74 @@ impl DemoEngine {
         }
     }
 
-    fn insert_run(&mut self, run_id: String, run: RetainedRun) {
+    /// Bytes all retained runs hold: each run's own fields, its specimen copy and its owned
+    /// result, counted from lengths and never below what it holds.
+    pub fn retained_run_bytes(&self) -> u64 {
+        self.runs
+            .values()
+            .fold(0u64, |sum, (_, bytes, _)| sum.saturating_add(*bytes))
+    }
+
+    /// The oldest retained run of the kind `anatomy` names, or of either kind when `anatomy` is
+    /// `None`.
+    fn oldest_run(&self, anatomy: Option<bool>) -> Option<String> {
+        self.runs
+            .iter()
+            .filter(|(_, (_, _, entry))| {
+                anatomy.is_none_or(|a| matches!(entry, RetainedRun::Anatomy(_)) == a)
+            })
+            .min_by_key(|(_, (seq, _, _))| *seq)
+            .map(|(k, _)| k.clone())
+    }
+
+    /// Retain `run` under `run_id`, replacing a run with that ID. Past the count ceiling of its
+    /// kind, or the byte ceiling of all runs, the oldest runs of its kind go first, then the
+    /// oldest of the other kind. `Err` with the bytes the run holds when it alone exceeds the
+    /// byte ceiling; it is then not retained.
+    fn insert_run(&mut self, run_id: String, run: RetainedRun) -> Result<(), u64> {
+        let bytes = run.held_bytes(&run_id);
+        if bytes > MAX_RETAINED_RUN_BYTES {
+            return Err(bytes);
+        }
+        self.runs.remove(&run_id);
         let is_anatomy = matches!(run, RetainedRun::Anatomy(_));
-        if !self.runs.contains_key(&run_id) {
-            loop {
-                let count = self
-                    .runs
-                    .values()
-                    .filter(|(_, entry)| matches!(entry, RetainedRun::Anatomy(_)) == is_anatomy)
-                    .count();
-                if count < MAX_RETAINED_RUNS {
-                    break;
-                }
-                let oldest = self
-                    .runs
-                    .iter()
-                    .filter(|(_, (_, entry))| {
-                        matches!(entry, RetainedRun::Anatomy(_)) == is_anatomy
-                    })
-                    .min_by_key(|(_, (seq, _))| *seq)
-                    .map(|(k, _)| k.clone());
-                let Some(k) = oldest else {
-                    break;
-                };
-                self.runs.remove(&k);
-            }
+        while self
+            .runs
+            .values()
+            .filter(|(_, _, entry)| matches!(entry, RetainedRun::Anatomy(_)) == is_anatomy)
+            .count()
+            >= MAX_RETAINED_RUNS
+        {
+            let Some(k) = self.oldest_run(Some(is_anatomy)) else {
+                break;
+            };
+            self.runs.remove(&k);
+        }
+        while self.retained_run_bytes().saturating_add(bytes) > MAX_RETAINED_RUN_BYTES {
+            let Some(k) = self
+                .oldest_run(Some(is_anatomy))
+                .or_else(|| self.oldest_run(None))
+            else {
+                break;
+            };
+            self.runs.remove(&k);
         }
         let seq = self.alloc_seq();
-        self.runs.insert(run_id, (seq, run));
+        self.runs.insert(run_id, (seq, bytes, run));
+        Ok(())
+    }
+
+    /// The error for a run that alone holds more than the retained-run byte ceiling.
+    fn run_too_large(req: &ParsedRequest, bytes: u64) -> RequestError {
+        RequestError::new(
+            &req.request_id,
+            &req.worker_epoch,
+            req.op_name,
+            RpcErrorCode::ResourceLimit,
+            format!(
+                "Not kept: this run holds {bytes} bytes, more than the debugger's {MAX_RETAINED_RUN_BYTES}-byte ceiling on retained runs."
+            ),
+        )
     }
 
     fn op_register_specimen(
@@ -664,14 +805,12 @@ impl DemoEngine {
                 msg,
             )
         })?;
-        let budget = budget_from_core(&key.core_budget);
-
         self.execute_evaluation(
             req,
             key,
             &specimen,
             &policy,
-            budget,
+            options_from_core(key.core_options),
             &report_options,
             report_flags,
         )
@@ -684,7 +823,7 @@ impl DemoEngine {
         key: &ParsedRunKey,
         specimen: &RetainedSpecimen,
         policy: &Policy,
-        budget: Budget,
+        options: Options,
         report_options: &ReportOptions,
         report_flags: ReportFlags,
     ) -> Result<EngineReply, RequestError> {
@@ -738,17 +877,9 @@ impl DemoEngine {
             };
 
         let eval_owned = policy
-            .evaluate_with_options(input, budget, report_options)
-            .try_into_owned()
-            .map_err(|_| {
-                RequestError::new(
-                    &req.request_id,
-                    &req.worker_epoch,
-                    req.op_name,
-                    RpcErrorCode::InternalError,
-                    "failed to materialize owned evaluation",
-                )
-            })?;
+            .evaluate_with_options(input, options, report_options)
+            .and_then(Evaluation::try_into_owned)
+            .map_err(|err| operation_error(req, err))?;
 
         let run_id = key.analysis.run.clone();
         let orig_val_id = format!("val-{run_id}-orig");
@@ -811,7 +942,8 @@ impl DemoEngine {
             ));
         }
 
-        self.insert_run(run_id, RetainedRun::Evaluate(Box::new(retained)));
+        self.insert_run(run_id, RetainedRun::Evaluate(Box::new(retained)))
+            .map_err(|bytes| Self::run_too_large(req, bytes))?;
 
         let mut out = FallibleString::new();
         let env_res = (|| -> fmt::Result {
@@ -867,12 +999,12 @@ impl DemoEngine {
                 )
                 .map_err(|(_, msg)| (RpcErrorCode::ResourceLimit, msg))?,
             ),
-            Outcome::Refuse(_) | Outcome::Incomplete(_) => None,
+            Outcome::Refuse(_) => None,
         };
 
         let domain_scan = match eval.outcome() {
             Outcome::Pass(_) => "complete",
-            Outcome::Refuse(_) | Outcome::Incomplete(_) => "partial",
+            Outcome::Refuse(_) => "partial",
         };
 
         let mut total_outbound_bytes = 0usize;
@@ -912,7 +1044,7 @@ impl DemoEngine {
             Outcome::Refuse(refused) => refused.diagnostic_candidate().and_then(|cand| {
                 try_attach_utf8_chunk(format!("buf-{}-candidate", ev.run_id), cand.as_bytes())
             }),
-            _ => None,
+            Outcome::Pass(_) => None,
         };
 
         let fmt_res = (|| -> fmt::Result {
@@ -977,7 +1109,7 @@ impl DemoEngine {
                     } else if matches!(refused.reason(), RefusalReason::InvalidEncoding(_)) {
                         out.write_str("{\"reason\":\"invalid encoding stopped before candidate\",\"status\":\"not-applicable\"}")?;
                     } else {
-                        out.write_str("{\"reason\":\"refused_candidate omitted due to pre-candidate limit or optional budget\",\"status\":\"incomplete\"}")?;
+                        out.write_str("{\"reason\":\"the refusal came before a candidate was built, or the candidate is longer than the output cap\",\"status\":\"not-applicable\"}")?;
                     }
                     out.write_str(",\"kind\":\"refuse\",\"refusal\":{\"attribution\":")?;
                     write_backward_attribution_json(
@@ -1000,22 +1132,13 @@ impl DemoEngine {
                     write_deciding_target_json(refused.deciding_refusal().target(), out)?;
                     out.write_str("}}}")?;
                 }
-                Outcome::Incomplete(ex) => {
-                    out.write_str("{\"evidence\":")?;
-                    write_str(out, ev_core_id)?;
-                    out.write_str(",\"status\":\"available\",\"value\":{\"evidence\":")?;
-                    write_str(out, ev_core_id)?;
-                    out.write_str(",\"exhaustion\":")?;
-                    write_str(out, exhaustion_str(*ex))?;
-                    out.write_str(",\"kind\":\"incomplete\"}}")?;
-                }
             }
 
-            // Host + RunKey + Usage
+            // Host + RunKey
             out.write_str(",\"host\":{\"kind\":\"finished\"},\"key\":{\"analysis_options\":")?;
             key.analysis.analysis_options.write_canonical(out)?;
-            out.write_str(",\"core_budget\":")?;
-            write_core_budget_json(&key.core_budget, out)?;
+            out.write_str(",\"core_options\":")?;
+            write_core_options_json(key.core_options, out)?;
             out.write_str(",\"interpretation\":")?;
             write_interpretation_json(key.analysis.interpretation, out)?;
             out.write_str(",\"policy\":")?;
@@ -1033,60 +1156,12 @@ impl DemoEngine {
             out.write_str("},\"worker_epoch\":")?;
             write_str(out, &ev.worker_epoch)?;
 
-            let u = eval.report().usage();
-            out.write_str("},\"retired_worker_pages\":[],\"retained_host_bytes\":\"0\",\"usage\":{\"evidence\":")?;
-            write_str(out, ev_core_id)?;
-            out.write_str(",\"status\":\"available\",\"value\":{\"accounting_id\":")?;
-            write_str(out, text_policy::ACCOUNTING_EDITION)?;
-            write!(out, ",\"debugger_retained_bytes\":{{\"evidence\":",)?;
-            write_str(out, ev_core_id)?;
-            write!(
-                out,
-                ",\"status\":\"available\",\"value\":\"0\"}},\"debugger_work\":{{\"evidence\":",
-            )?;
-            write_str(out, ev_core_id)?;
-            write!(
-                out,
-                ",\"status\":\"available\",\"value\":\"0\"}},\"input_bytes\":{{\"evidence\":",
-            )?;
-            write_str(out, ev_core_id)?;
-            write!(
-                out,
-                ",\"status\":\"available\",\"value\":\"{}\"}},\"mandatory_work\":\"{}\",\"optional_peak_storage_bytes\":{{\"evidence\":",
-                u.input_bytes(),
-                u.work()
-            )?;
-            write_str(out, ev_opt_id)?;
-            write!(
-                out,
-                ",\"status\":\"available\",\"value\":\"{}\"}},\"optional_work\":{{\"evidence\":",
-                u.peak_optional_storage_bytes()
-            )?;
-            write_str(out, ev_opt_id)?;
-            write!(
-                out,
-                ",\"status\":\"available\",\"value\":\"{}\"}},\"output_bytes\":{{\"evidence\":",
-                u.optional_work()
-            )?;
-            write_str(out, ev_core_id)?;
-            write!(
-                out,
-                ",\"status\":\"available\",\"value\":\"{}\"}},\"peak_working_storage_bytes\":{{\"evidence\":",
-                u.output_bytes()
-            )?;
-            write_str(out, ev_core_id)?;
-            write!(
-                out,
-                ",\"status\":\"available\",\"value\":\"{}\"}},\"wall_time_ms\":{{\"reason\":\"deterministic engine does not measure wall time\",\"status\":\"unobserved\"}},\"wasm_linear_memory_bytes\":",
-                u.peak_working_storage_bytes()
-            )?;
-            write_wasm_memory_available(ev_core_id, out)?;
-            out.write_str("}}}]")?;
+            out.write_str("},\"retired_worker_pages\":[],\"retained_host_bytes\":\"0\"}]")?;
 
             // Evidence records
             let report = eval.report();
             // The engine's section state decides completeness: a section is partial when it
-            // was truncated at its cap or ran out of budget, or when it was requested but omitted.
+            // was truncated at its cap, or when it was requested but omitted.
             let section_partial = |requested: bool, state: SectionState| match state {
                 SectionState::Complete => false,
                 SectionState::Omitted => requested,
@@ -1094,19 +1169,11 @@ impl DemoEngine {
             };
             let any_section_partial = section_partial(report_flags.counts, report.counts_state())
                 || section_partial(report_flags.findings, report.findings_state())
-                || section_partial(report_flags.observations, report.observations_state())
-                || section_partial(report_flags.edit_map, report.edit_map_state());
-            let candidate_missing = report_flags.refused_candidate
-                && matches!(
-                    eval.outcome(),
-                    Outcome::Refuse(r)
-                        if r.diagnostic_candidate().is_none()
-                            && !matches!(r.reason(), RefusalReason::InvalidEncoding(_))
-                );
-            let (opt_claim_support, opt_domain_scan) = match eval.outcome() {
-                Outcome::Incomplete(_) => ("unestablished", "partial"),
-                _ if any_section_partial || candidate_missing => ("partial", "partial"),
-                _ => ("established", domain_scan),
+                || section_partial(report_flags.observations, report.observations_state());
+            let (opt_claim_support, opt_domain_scan) = if any_section_partial {
+                ("partial", "partial")
+            } else {
+                ("established", domain_scan)
             };
 
             out.write_str(",\"evidence_records\":[")?;
@@ -1416,7 +1483,8 @@ impl DemoEngine {
             frame_buf.write_str(",\"op\":\"inspect-range\"}}")
         })();
 
-        self.insert_run(key.run.clone(), RetainedRun::Anatomy(Box::new(anat)));
+        self.insert_run(key.run.clone(), RetainedRun::Anatomy(Box::new(anat)))
+            .map_err(|bytes| Self::run_too_large(req, bytes))?;
 
         res.map(|()| EngineReply {
             json: frame_buf.into_string(),
@@ -1453,7 +1521,7 @@ impl DemoEngine {
         }
 
         let next_seq = self.alloc_seq();
-        if let Some((seq, entry)) = self.runs.get_mut(&run_ref.run) {
+        if let Some((seq, _, entry)) = self.runs.get_mut(&run_ref.run) {
             if entry.worker_epoch() != req.worker_epoch {
                 return Err(RequestError::new(
                     &req.request_id,
@@ -1465,7 +1533,7 @@ impl DemoEngine {
             }
             *seq = next_seq;
         }
-        let Some((_, entry)) = self.runs.get(&run_ref.run) else {
+        let Some((_, _, entry)) = self.runs.get(&run_ref.run) else {
             return Err(RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
@@ -1817,7 +1885,7 @@ impl DemoEngine {
         }
 
         let next_seq = self.alloc_seq();
-        if let Some((seq, entry)) = self.runs.get_mut(&run_ref.run) {
+        if let Some((seq, _, entry)) = self.runs.get_mut(&run_ref.run) {
             if entry.worker_epoch() != req.worker_epoch {
                 return Err(RequestError::new(
                     &req.request_id,
@@ -1829,7 +1897,7 @@ impl DemoEngine {
             }
             *seq = next_seq;
         }
-        let Some((_, entry)) = self.runs.get(&run_ref.run) else {
+        let Some((_, _, entry)) = self.runs.get(&run_ref.run) else {
             return Err(RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
@@ -2105,16 +2173,13 @@ pub(crate) fn write_eval_core_evidence_record(
     out: &mut FallibleString,
 ) -> fmt::Result {
     let orig_len = u64::try_from(ev.orig_payload.len()).unwrap_or(u64::MAX);
-    let claim_support = match ev.eval.outcome() {
-        Outcome::Pass(_) | Outcome::Refuse(_) => "established",
-        Outcome::Incomplete(_) => "unestablished",
-    };
     let domain_scan = match ev.eval.outcome() {
         Outcome::Pass(_) => "complete",
-        Outcome::Refuse(_) | Outcome::Incomplete(_) => "partial",
+        Outcome::Refuse(_) => "partial",
     };
-    out.write_str("{\"assumptions\":[],\"basis\":\"engine-result\",\"claim_support\":")?;
-    write_str(out, claim_support)?;
+    out.write_str(
+        "{\"assumptions\":[],\"basis\":\"engine-result\",\"claim_support\":\"established\"",
+    )?;
     out.write_str(",\"domain\":[")?;
     write_span(out, &ev.orig_val_id, &ev.orig_space_id, 0, orig_len)?;
     out.write_str("],\"domain_scan\":")?;
@@ -2154,19 +2219,38 @@ pub(crate) fn write_ok_envelope_prefix(
     out.write_str(",\"operation\":")
 }
 
-pub(crate) fn budget_from_core(cb: &ParsedCoreBudget) -> Budget {
-    let mut b = Budget::new()
-        .with_input_bytes(cb.input_bytes)
-        .with_output_bytes(cb.output_bytes)
-        .with_working_storage_bytes(cb.working_storage_bytes)
-        .with_work(cb.work);
-    if let Some(ow) = cb.optional_work {
-        b = b.with_optional_work(ow);
-    }
-    if let Some(os) = cb.optional_storage_bytes {
-        b = b.with_optional_storage_bytes(os);
-    }
-    b
+pub(crate) const fn options_from_core(core: ParsedCoreOptions) -> Options {
+    Options::for_max_input(core.input_bytes)
+        .with_output_bytes(core.output_bytes)
+        .with_storage_bytes(core.storage_bytes)
+}
+
+/// The error for an evaluation that gave no result, naming the cap it needed more than.
+fn operation_error(req: &ParsedRequest, err: OperationError) -> RequestError {
+    let (code, message) = match err {
+        OperationError::InputTooLarge { limit } => (
+            RpcErrorCode::ResourceLimit,
+            format!("Not checked: this text is longer than the {limit}-byte input cap."),
+        ),
+        OperationError::Capacity { resource, limit } => (
+            RpcErrorCode::ResourceLimit,
+            format!(
+                "Not checked: this text needs more {resource} than the {limit}-byte {resource} cap."
+            ),
+        ),
+        OperationError::AllocationFailed => (
+            RpcErrorCode::ResourceLimit,
+            "Not checked: memory ran out while checking this text.".to_owned(),
+        ),
+        _ => (RpcErrorCode::InternalError, format!("Not checked: {err}.")),
+    };
+    RequestError::new(
+        &req.request_id,
+        &req.worker_epoch,
+        req.op_name,
+        code,
+        message,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -2175,7 +2259,6 @@ pub(crate) struct ReportFlags {
     pub(crate) findings: bool,
     pub(crate) observations: bool,
     pub(crate) refused_candidate: bool,
-    pub(crate) edit_map: bool,
 }
 
 impl Default for ReportFlags {
@@ -2185,7 +2268,6 @@ impl Default for ReportFlags {
             findings: true,
             observations: false,
             refused_candidate: false,
-            edit_map: false,
         }
     }
 }
@@ -2216,13 +2298,6 @@ pub(crate) fn parse_report_options_with_flags(
                 };
                 opts = opts.refused_candidate(*b);
                 flags.refused_candidate = *b;
-            }
-            "edit_map" => {
-                let JcsValue::Bool(b) = v else {
-                    return Err("report_options.edit_map must be boolean".to_owned());
-                };
-                opts = opts.edit_map(*b);
-                flags.edit_map = *b;
             }
             "findings" => {
                 let Some(n) = v.as_u64() else {
@@ -2273,18 +2348,6 @@ pub(crate) fn refusal_class_str(c: RefusalClass) -> &'static str {
         RefusalClass::MinLimitNotMet => "min-limit-not-met",
         RefusalClass::InvalidEncoding => "invalid-encoding",
         _ => "rule",
-    }
-}
-
-pub(crate) fn exhaustion_str(e: Exhaustion) -> &'static str {
-    match e {
-        Exhaustion::InputBytes => "input-bytes",
-        Exhaustion::OutputBytes => "output-bytes",
-        Exhaustion::WorkingStorage => "working-storage",
-        Exhaustion::Work => "work",
-        Exhaustion::AllocationFailed => "allocation-failed",
-        Exhaustion::Internal => "internal",
-        _ => "internal",
     }
 }
 
@@ -2587,28 +2650,14 @@ pub(crate) fn write_interpretation_json(
     }
 }
 
-pub(crate) fn write_core_budget_json(
-    cb: &ParsedCoreBudget,
+pub(crate) fn write_core_options_json(
+    core: ParsedCoreOptions,
     out: &mut FallibleString,
 ) -> fmt::Result {
     write!(
         out,
-        "{{\"input_bytes\":\"{}\",\"optional_storage_bytes\":",
-        cb.input_bytes
-    )?;
-    match cb.optional_storage_bytes {
-        Some(v) => write!(out, "\"{v}\"")?,
-        None => out.write_str("null")?,
-    }
-    out.write_str(",\"optional_work\":")?;
-    match cb.optional_work {
-        Some(v) => write!(out, "\"{v}\"")?,
-        None => out.write_str("null")?,
-    }
-    write!(
-        out,
-        ",\"output_bytes\":\"{}\",\"work\":\"{}\",\"working_storage_bytes\":\"{}\"}}",
-        cb.output_bytes, cb.work, cb.working_storage_bytes
+        "{{\"input_bytes\":\"{}\",\"output_bytes\":\"{}\",\"storage_bytes\":\"{}\"}}",
+        core.input_bytes, core.output_bytes, core.storage_bytes
     )
 }
 
@@ -2633,22 +2682,6 @@ pub(crate) fn write_space_json(
     out.write_str(",\"value\":")?;
     write_str(out, value)?;
     out.write_char('}')
-}
-
-pub(crate) fn write_wasm_memory_available(ev_id: &str, out: &mut FallibleString) -> fmt::Result {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let pages = u64::try_from(core::arch::wasm32::memory_size(0)).unwrap_or(0);
-        let bytes = pages.saturating_mul(65_536);
-        out.write_str("{\"evidence\":")?;
-        write_str(out, ev_id)?;
-        write!(out, ",\"status\":\"available\",\"value\":\"{bytes}\"}}")
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = ev_id;
-        out.write_str("{\"reason\":\"native target (not wasm32)\",\"status\":\"not-applicable\"}")
-    }
 }
 
 fn write_counts_opt(c: Option<&text_policy::Counts>, out: &mut FallibleString) -> fmt::Result {
@@ -2678,9 +2711,6 @@ pub(crate) fn write_report_metadata_json(
     write_counts_opt(report.output_counts(), out)?;
     out.write_str("},\"counts_state\":")?;
     write_section_state(report.counts_state(), out)?;
-
-    out.write_str(",\"edit_map_state\":")?;
-    write_section_state(report.edit_map_state(), out)?;
 
     out.write_str(",\"findings\":[")?;
     for (idx, f) in report.findings().iter().enumerate() {
@@ -2781,13 +2811,46 @@ pub(crate) fn write_report_metadata_json(
 }
 
 /// Writes the engine's state for a report section: `complete`, `truncated` (cut at the report
-/// options' cap, with the rest counted), `incomplete` (with the exhausted budget) or `omitted`.
+/// options' cap, with the rest counted) or `omitted`.
 fn write_section_state(state: SectionState, out: &mut FallibleString) -> fmt::Result {
     out.write_str("{\"kind\":")?;
     write_str(out, state.id())?;
-    if let SectionState::Incomplete(ex) = state {
-        out.write_str(",\"exhaustion\":")?;
-        write_str(out, exhaustion_str(ex))?;
-    }
     out.write_char('}')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::anatomy_bridge::{CompactAnatomyToken, RetainedAnatomy};
+
+    #[test]
+    fn a_run_larger_than_the_byte_ceiling_is_not_retained() {
+        let ceiling = usize::try_from(MAX_RETAINED_RUN_BYTES).unwrap_or(usize::MAX);
+        let anat = RetainedAnatomy {
+            edition: Edition::U18_0_2026,
+            run_id: "big".to_owned(),
+            worker_epoch: "1".to_owned(),
+            specimen_id: "s".to_owned(),
+            specimen_rev: "1".to_owned(),
+            snapshot_id: "snap".to_owned(),
+            orig_val_id: "val".to_owned(),
+            orig_space_id: "space".to_owned(),
+            orig_unit: "byte",
+            orig_encoding: Some("utf-8"),
+            orig_length: 0,
+            grapheme_space_id: "graphemes".to_owned(),
+            tokens: Vec::with_capacity(ceiling / size_of::<CompactAnatomyToken>() + 1),
+            graphemes: Vec::new(),
+            decode_complete: true,
+            grapheme_complete: true,
+            nfc_complete: true,
+            valid_prefix_end: 0,
+            stop_reason: None,
+            retained_bytes: 0,
+        };
+        let mut engine = DemoEngine::new();
+        let held = engine.insert_run("big".to_owned(), RetainedRun::Anatomy(Box::new(anat)));
+        assert!(held.is_err_and(|bytes| bytes > MAX_RETAINED_RUN_BYTES));
+        assert_eq!(engine.retained_run_bytes(), 0);
+    }
 }

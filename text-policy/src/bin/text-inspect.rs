@@ -10,9 +10,9 @@ use std::process::ExitCode;
 
 use bounded_unicode::anatomy::RawSource;
 use text_policy::{
-    Action, Budget, BuildError, Edition, Exhaustion, FindingKind, Input, LimitBounds,
-    MeasureOutcome, Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError, PresetId,
-    Repertoire, ReportOptions, RuleId, SectionState, Unit, inspect_input, measure_input,
+    Action, BuildError, Edition, FindingKind, Input, LimitBounds, MeasureOutcome, OperationError,
+    Options, Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError, PresetId,
+    Repertoire, ReportOptions, Resource, RuleId, SectionState, Unit, inspect_input, measure_input,
 };
 
 #[path = "inspector/anatomy.rs"]
@@ -42,10 +42,8 @@ const DEFAULT_FINDINGS: usize = 100;
 /// The longest policy file read. A pinned string with every rule and limit set is under 1 KiB.
 const POLICY_FILE_BYTES: usize = 65_536;
 
-const DEFAULTS: Budget = Budget::new()
-    .with_input_bytes(131_072)
-    .with_work(8_388_608)
-    .with_output_bytes(2_097_152);
+const DEFAULT_INPUT_BYTES: u64 = 131_072;
+const DEFAULT_OUTPUT_BYTES: u64 = 2_097_152;
 
 const HELP: &str = "\
 Inspect source bytes or run one named operation.
@@ -70,16 +68,14 @@ Inspection reads stdin by default. Use - for stdin or -- before a literal path.
 anatomy decodes the verified scalar prefix (stopping cleanly at malformed UTF-8 or unpaired
 UTF-16 surrogates) and prints per-scalar spans, hex, UCD properties, raw scripts, and graphemes.
 explain requires a policy selector (--policy, --policy-string, --field, --allow, --reject,
---repair, or --limit) and emits compiler-diagnostic admission evidence, repairs/provenance, and
-resource accounting.
+--repair, or --limit) and emits compiler-diagnostic admission evidence and repairs/provenance.
 --range START..END restricts anatomy display or highlights/filters explain output using half-open
 original byte coordinates (validated against the input length).
 --encoding selects input decoding for anatomy or explain: utf8 (default), utf16le, utf16be.
 Report options: --detail, --json (schema 5).
-Detail uses remaining optional/work allowance and marks unavailable text.
-Incomplete JSON reports give the exhaustion reason and omit detailed source strings.
-Budgets: --input-bytes 131072 (intake to EOF or cap), --work 8388608 (processing),
-         --findings 100, --output-bytes 2097152.
+";
+
+const HELP_POLICY: &str = "\
 Length limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
 --policy FILE loads a pinned tp1: policy string from a file, optionally followed by one newline.
 --policy-string STRING loads a pinned tp1: string, or a short form such as label@1:any or
@@ -98,8 +94,26 @@ Repairs run in fixed core@1 order: cr@1, paste-debris@1, space-variants@1, hyphe
 line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the candidate before NFC
 and every selected rule must pass on the output.
 --write writes passing accepted output bytes to stdout and a status headline to stderr.
-Exit status: 0 pass, 1 refuse/invalid/different/attention, 2 usage or system error, 3 incomplete.
+Exit status: 0 pass, 1 refuse/invalid/different/attention, 2 usage or system error,
+3 not evaluated or stopped at a cap.
 ";
+
+/// The caps paragraph of the help, which names the default storage cap this build computes.
+fn write_caps_help(out: &mut impl Write) -> io::Result<()> {
+    let storage = Options::for_max_input(DEFAULT_INPUT_BYTES).storage_bytes();
+    write!(
+        out,
+        "\
+Caps: --input-bytes {DEFAULT_INPUT_BYTES} (each input; both together for compare),
+      --output-bytes {DEFAULT_OUTPUT_BYTES} (text an operation produces, and the whole report),
+      --storage-bytes {storage} (working storage; the default scales with --input-bytes),
+      --findings {DEFAULT_FINDINGS} (entries listed per report section).
+An input longer than the input cap is not evaluated. An operation that needs more output or
+storage than its cap stops with no result. JSON reports give the outcome \"not-evaluated\" or
+\"stopped\", the \"error\" and the \"limit\"; a report longer than the output cap is shortened.
+"
+    )
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputEncoding {
@@ -145,7 +159,7 @@ impl InputEncoding {
 
 struct Args {
     operation: Operation,
-    budget: Budget,
+    caps: Options,
     findings_cap: usize,
     json: bool,
     detail: bool,
@@ -184,15 +198,6 @@ enum Operation {
 enum Target {
     CodeBidi,
     Terminal,
-}
-
-impl Target {
-    const fn id(self) -> &'static str {
-        match self {
-            Self::CodeBidi => "code-bidi",
-            Self::Terminal => "terminal",
-        }
-    }
 }
 
 fn quote(s: &OsStr) -> String {
@@ -389,7 +394,7 @@ impl PolicySelectors {
 fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let mut options = Args {
         operation: Operation::Help,
-        budget: DEFAULTS,
+        caps: Options::for_max_input(DEFAULT_INPUT_BYTES),
         findings_cap: DEFAULT_FINDINGS,
         json: false,
         detail: false,
@@ -407,6 +412,9 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let mut range: Option<ByteSpan> = None;
     let mut encoding: Option<InputEncoding> = None;
     let mut edition: Option<OsString> = None;
+    let mut input_bytes = DEFAULT_INPUT_BYTES;
+    let mut output_bytes = DEFAULT_OUTPUT_BYTES;
+    let mut storage_bytes: Option<u64> = None;
     let mut positional = false;
     let mut words = Vec::new();
     while let Some(arg) = args.next() {
@@ -526,18 +534,16 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                 };
                 return Ok(options);
             }
-            Some("--input-bytes" | "--work" | "--findings" | "--output-bytes") => {
+            Some("--input-bytes" | "--output-bytes" | "--storage-bytes" | "--findings") => {
                 let value = args
                     .next()
-                    .and_then(|value| value.to_str()?.parse::<usize>().ok())
+                    .and_then(|value| value.to_str()?.parse::<u64>().ok())
                     .ok_or_else(|| format!("{} requires a nonnegative integer", quote(&arg)))?;
                 match arg.to_str() {
-                    Some("--input-bytes") => {
-                        options.budget = options.budget.with_input_bytes(value as u64);
-                    }
-                    Some("--work") => options.budget = options.budget.with_work(value as u64),
-                    Some("--findings") => options.findings_cap = value,
-                    _ => options.budget = options.budget.with_output_bytes(value as u64),
+                    Some("--input-bytes") => input_bytes = value,
+                    Some("--output-bytes") => output_bytes = value,
+                    Some("--storage-bytes") => storage_bytes = Some(value),
+                    _ => options.findings_cap = usize::try_from(value).unwrap_or(usize::MAX),
                 }
             }
             _ if arg != "-" && arg.as_encoded_bytes().starts_with(b"-") => {
@@ -549,6 +555,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             return Err("too many arguments".into());
         }
     }
+    let caps = Options::for_max_input(input_bytes).with_output_bytes(output_bytes);
+    options.caps = match storage_bytes {
+        Some(bytes) => caps.with_storage_bytes(bytes),
+        None => caps,
+    };
     if options.write && (options.json || options.detail) {
         return Err("--write requires stdout for the result bytes".into());
     }
@@ -728,7 +739,9 @@ enum Status {
     Refused,
     Attention,
     Different,
-    Incomplete(Exhaustion),
+    /// The operation gave no result: its input was over the input cap, or it needed more output
+    /// or storage than its cap, or it failed.
+    Stopped(OperationError),
 }
 
 impl Status {
@@ -736,7 +749,7 @@ impl Status {
         match self {
             Self::Clear => 0,
             Self::Invalid | Self::Refused | Self::Attention | Self::Different => 1,
-            Self::Incomplete(_) => 3,
+            Self::Stopped(_) => 3,
         }
     }
 
@@ -744,9 +757,25 @@ impl Status {
         match self {
             Self::Clear => "pass",
             Self::Invalid | Self::Refused | Self::Attention | Self::Different => "refuse",
-            Self::Incomplete(_) => "incomplete",
+            Self::Stopped(error) => render::stop_outcome(error),
         }
     }
+}
+
+/// `Err` when an input of `len` bytes is longer than the input cap. Operations the CLI runs
+/// itself check this before they examine the input; library operations check it themselves.
+fn admit(len: usize, caps: Options) -> Result<(), OperationError> {
+    match u64::try_from(len) {
+        Ok(len) if len <= caps.input_bytes() => Ok(()),
+        _ => Err(OperationError::InputTooLarge {
+            limit: caps.input_bytes(),
+        }),
+    }
+}
+
+/// The input cap as a read limit.
+fn input_cap(caps: Options) -> usize {
+    usize::try_from(caps.input_bytes()).unwrap_or(usize::MAX)
 }
 
 struct Finding {
@@ -804,15 +833,15 @@ impl Check {
     }
 }
 
-/// Bounded raw-byte diagnostic recovery used only by the CLI when strict `inspect_input`
-/// reports `InvalidEncoding` so bytes after the first invalid UTF-8 sequence can still be
-/// escaped and diagnosed without retaining a second policy engine in `text-policy`.
+/// Raw-byte diagnostics used only by the CLI when strict `inspect_input` reports
+/// `InvalidEncoding`, so bytes after the first invalid UTF-8 sequence can still be escaped and
+/// diagnosed without a second policy engine in `text-policy`. The input is within the input cap
+/// and the observations kept within the findings cap.
 struct RawDiagnostics {
     scanned_end: usize,
     observations: Vec<RawObservation>,
     omitted_observations: usize,
     observations_state: SectionState,
-    work_remaining: usize,
 }
 
 struct RawObservation {
@@ -820,86 +849,43 @@ struct RawObservation {
     kind: FindingKind,
 }
 
-fn raw_diagnostics(
-    edition: Edition,
-    bytes: &[u8],
-    input_cap: usize,
-    work_cap: usize,
-    findings_cap: usize,
-) -> RawDiagnostics {
-    let limit = bytes.len().min(input_cap);
-    let mut work_remaining = work_cap;
+fn raw_diagnostics(edition: Edition, bytes: &[u8], findings_cap: usize) -> RawDiagnostics {
     let mut observations = Vec::new();
     let mut omitted = 0usize;
+    let mut keep = |observation: RawObservation| {
+        if observations.len() < findings_cap {
+            observations.push(observation);
+        } else {
+            omitted += 1;
+        }
+    };
     let mut at = 0usize;
-    let mut incomplete: Option<Exhaustion> = None;
-
-    for chunk in bytes.get(..limit).unwrap_or_default().utf8_chunks() {
-        let base = at;
-        let valid = chunk.valid();
-        for (offset, scalar) in valid.char_indices() {
-            let len = scalar.len_utf8();
-            if work_remaining < len {
-                incomplete = Some(Exhaustion::Work);
-                break;
-            }
-            work_remaining -= len;
-            let span_start = base + offset;
-            let span_end = span_start + len;
-            at = span_end;
+    for chunk in bytes.utf8_chunks() {
+        for (offset, scalar) in chunk.valid().char_indices() {
             let classes = edition.classes(scalar);
             if !classes.is_empty() {
-                if observations.len() < findings_cap {
-                    observations.push(RawObservation {
-                        span: span_start..span_end,
-                        kind: FindingKind::Scalar { scalar, classes },
-                    });
-                } else {
-                    omitted += 1;
-                }
-            }
-        }
-        if incomplete.is_some() {
-            break;
-        }
-        let invalid = chunk.invalid();
-        if !invalid.is_empty() {
-            if work_remaining < invalid.len() {
-                let take = work_remaining;
-                at += take;
-                work_remaining = 0;
-                incomplete = Some(Exhaustion::Work);
-                break;
-            }
-            work_remaining -= invalid.len();
-            let span_start = at;
-            let span_end = span_start + invalid.len();
-            at = span_end;
-            if observations.len() < findings_cap {
-                observations.push(RawObservation {
-                    span: span_start..span_end,
-                    kind: FindingKind::MalformedUtf8,
+                let start = at + offset;
+                keep(RawObservation {
+                    span: start..start + scalar.len_utf8(),
+                    kind: FindingKind::Scalar { scalar, classes },
                 });
-            } else {
-                omitted += 1;
             }
         }
+        at += chunk.valid().len();
+        let invalid = chunk.invalid().len();
+        if invalid > 0 {
+            keep(RawObservation {
+                span: at..at + invalid,
+                kind: FindingKind::MalformedUtf8,
+            });
+            at += invalid;
+        }
     }
-
-    if incomplete.is_none() && limit < bytes.len() {
-        incomplete = Some(Exhaustion::InputBytes);
-    }
-    let observations_state = match incomplete {
-        Some(ex) => SectionState::Incomplete(ex),
-        None => SectionState::finished(omitted),
-    };
-
     RawDiagnostics {
         scanned_end: at,
         observations,
         omitted_observations: omitted,
-        observations_state,
-        work_remaining,
+        observations_state: SectionState::finished(omitted),
     }
 }
 
@@ -929,23 +915,17 @@ fn eval_report_options(args: &Args) -> ReportOptions {
     }
 }
 
-fn remaining_detail_budget(budget: Budget, usage: text_policy::ExecutionUsage) -> usize {
-    let raw = match budget.optional_work() {
-        Some(opt) => opt.saturating_sub(usage.optional_work()),
-        None => budget
-            .work()
-            .saturating_sub(usage.work())
-            .saturating_sub(usage.optional_work()),
-    };
-    usize::try_from(raw).unwrap_or(usize::MAX)
-}
-
-fn remaining_write_budget(budget: Budget, usage: text_policy::ExecutionUsage) -> usize {
-    let raw = budget
-        .work()
-        .saturating_sub(usage.work())
-        .saturating_sub(usage.optional_work());
-    usize::try_from(raw).unwrap_or(usize::MAX)
+/// Report an operation that gave no result, and return its exit status.
+fn stop(
+    out: &mut render::Output,
+    args: &Args,
+    op_name: &str,
+    paths: &[(&str, &OsStr)],
+    error: OperationError,
+) -> Result<u8, (u8, String)> {
+    let status = Status::Stopped(error);
+    render::stopped(out, args, op_name, paths, status)?;
+    Ok(status.exit())
 }
 
 fn run_policy_evaluation(
@@ -955,47 +935,46 @@ fn run_policy_evaluation(
     policy: &Policy,
     file: &OsStr,
 ) -> Result<u8, (u8, String)> {
-    let budget = args.budget;
-    let input_cap = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-    let output_cap = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
-    let input = read(file, input_cap)?;
+    let input = read(file, input_cap(args.caps))?;
     let report_options = eval_report_options(args);
     let evaluation =
-        policy.evaluate_with_options(Input::utf8_bytes(&input), budget, &report_options);
+        match policy.evaluate_with_options(Input::utf8_bytes(&input), args.caps, &report_options) {
+            Ok(evaluation) => evaluation,
+            Err(error) => return stop(out, args, op_name, &[("path", file)], error),
+        };
 
-    let mut status = match evaluation.outcome() {
+    let status = match evaluation.outcome() {
         Outcome::Pass(_) => Status::Clear,
         Outcome::Refuse(refused) => match refused.reason() {
             text_policy::RefusalReason::InvalidEncoding(_) => Status::Invalid,
             _ => Status::Refused,
         },
-        Outcome::Incomplete(ex) => Status::Incomplete(*ex),
     };
 
     if let Some(accepted) = evaluation.accepted()
         && args.write
-        && status == Status::Clear
     {
         let bytes = accepted.as_str().as_bytes();
-        let write_work_cap = remaining_write_budget(budget, evaluation.report().usage());
-        if bytes.len() > output_cap {
-            status = Status::Incomplete(Exhaustion::OutputBytes);
-        } else if bytes.len() > write_work_cap {
-            status = Status::Incomplete(Exhaustion::Work);
-        } else {
-            let mut stdout = io::stdout().lock();
-            stdout
-                .write_all(bytes)
-                .and_then(|()| stdout.flush())
-                .map_err(output_error)?;
-            eprintln!(
-                "{op_name}: pass | {} output byte{} | edition {}",
-                bytes.len(),
-                render::plural(bytes.len()),
-                accepted.edition().id()
-            );
-            return Ok(status.exit());
+        let limit = args.caps.output_bytes();
+        if u64::try_from(bytes.len()).map_or(true, |len| len > limit) {
+            let error = OperationError::Capacity {
+                resource: Resource::Output,
+                limit,
+            };
+            return stop(out, args, op_name, &[("path", file)], error);
         }
+        let mut stdout = io::stdout().lock();
+        stdout
+            .write_all(bytes)
+            .and_then(|()| stdout.flush())
+            .map_err(output_error)?;
+        eprintln!(
+            "{op_name}: pass | {} output byte{} | edition {}",
+            bytes.len(),
+            render::plural(bytes.len()),
+            accepted.edition().id()
+        );
+        return Ok(status.exit());
     }
 
     render::evaluation(
@@ -1007,16 +986,14 @@ fn run_policy_evaluation(
         policy,
         &evaluation,
         status,
-        remaining_detail_budget(budget, evaluation.report().usage()),
     )?;
     Ok(status.exit())
 }
 
 fn run(args: Args) -> Result<u8, (u8, String)> {
-    let budget = args.budget;
-    let input_cap = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-    let work_cap = usize::try_from(budget.work()).unwrap_or(usize::MAX);
-    let output_cap = usize::try_from(budget.output_bytes()).unwrap_or(usize::MAX);
+    let caps = args.caps;
+    let input_cap = input_cap(caps);
+    let output_cap = usize::try_from(caps.output_bytes()).unwrap_or(usize::MAX);
     let mut out = render::Output::new(output_cap);
     if let Some(pinned) = &args.announce {
         writeln!(io::stderr().lock(), "policy: {pinned}").map_err(output_error)?;
@@ -1029,7 +1006,14 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
         }
         Operation::Help => {
             let mut stdout = io::stdout().lock();
-            writeln!(stdout, "{HELP}Rules (asterisk marks a repairable rule)")
+            write!(stdout, "{HELP}")
+                .and_then(|()| write_caps_help(&mut stdout))
+                .and_then(|()| {
+                    writeln!(
+                        stdout,
+                        "{HELP_POLICY}Rules (asterisk marks a repairable rule)"
+                    )
+                })
                 .map_err(output_error)?;
             for rule in RuleId::ALL {
                 let mark = if rule.descriptor().is_repairable() {
@@ -1064,8 +1048,8 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             let options = ReportOptions::new()
                 .counts(true)
                 .observations(args.findings_cap);
-            match inspect_input(*edition, Input::utf8_bytes(&input), budget, &options) {
-                MeasureOutcome::Complete(report) => {
+            match inspect_input(*edition, Input::utf8_bytes(&input), caps, &options) {
+                Ok(MeasureOutcome::Complete(report)) => {
                     let status = Status::Clear;
                     render::measure_report(
                         &mut out,
@@ -1078,14 +1062,12 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                         None,
                         None,
                         status,
-                        remaining_detail_budget(budget, report.usage()),
                     )?;
                     status.exit()
                 }
-                MeasureOutcome::InvalidEncoding(failure) => {
+                Ok(MeasureOutcome::InvalidEncoding(failure)) => {
                     let status = Status::Invalid;
-                    let raw =
-                        raw_diagnostics(*edition, &input, input_cap, work_cap, args.findings_cap);
+                    let raw = raw_diagnostics(*edition, &input, args.findings_cap);
                     render::measure_report(
                         &mut out,
                         &args,
@@ -1097,24 +1079,16 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                         Some(&failure),
                         Some(&raw),
                         status,
-                        raw.work_remaining,
                     )?;
                     status.exit()
                 }
-                MeasureOutcome::Incomplete(ex) => {
-                    let status = Status::Incomplete(ex);
-                    render::measure_report(
-                        &mut out, &args, *edition, "inspect", file, &input, None, None, None,
-                        status, 0,
-                    )?;
-                    status.exit()
-                }
+                Err(error) => stop(&mut out, &args, "inspect", &[("path", file)], error)?,
             }
         }
         Operation::Measure(file, edition) => {
             let input = read(file, input_cap)?;
-            match measure_input(*edition, Input::utf8_bytes(&input), budget) {
-                MeasureOutcome::Complete(report) => {
+            match measure_input(*edition, Input::utf8_bytes(&input), caps) {
+                Ok(MeasureOutcome::Complete(report)) => {
                     let status = Status::Clear;
                     render::measure_report(
                         &mut out,
@@ -1127,11 +1101,10 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                         None,
                         None,
                         status,
-                        remaining_detail_budget(budget, report.usage()),
                     )?;
                     status.exit()
                 }
-                MeasureOutcome::InvalidEncoding(failure) => {
+                Ok(MeasureOutcome::InvalidEncoding(failure)) => {
                     let status = Status::Invalid;
                     render::measure_report(
                         &mut out,
@@ -1144,18 +1117,10 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                         Some(&failure),
                         None,
                         status,
-                        0,
                     )?;
                     status.exit()
                 }
-                MeasureOutcome::Incomplete(ex) => {
-                    let status = Status::Incomplete(ex);
-                    render::measure_report(
-                        &mut out, &args, *edition, "measure", file, &input, None, None, None,
-                        status, 0,
-                    )?;
-                    status.exit()
-                }
+                Err(error) => stop(&mut out, &args, "measure", &[("path", file)], error)?,
             }
         }
         Operation::Policy { policy, path } => {
@@ -1179,29 +1144,35 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             );
         }
         Operation::Compare(before, after) => {
+            // The input cap bounds both inputs together.
             let a = read(before, input_cap)?;
-            let left = input_cap.saturating_sub(a.len());
-            let b = read(after, left)?;
-            let (status, difference, remaining) = if a.len() > input_cap || b.len() > left {
-                (Status::Incomplete(Exhaustion::InputBytes), None, work_cap)
-            } else {
-                let common = a.len().min(b.len());
-                let compared = common.min(work_cap);
-                let mismatch = a.iter().zip(&b).take(compared).position(|(a, b)| a != b);
-                if let Some(offset) = mismatch {
-                    (Status::Different, Some(offset), work_cap - offset - 1)
-                } else if compared < common {
-                    (Status::Incomplete(Exhaustion::Work), None, 0)
-                } else if a.len() != b.len() {
-                    (Status::Different, Some(common), work_cap - common)
-                } else {
-                    (Status::Clear, None, work_cap - common)
-                }
+            let b = match input_cap.checked_sub(a.len()) {
+                Some(left) => read(after, left)?,
+                None => Vec::new(),
             };
-            render::compare(
-                &mut out, &args, before, after, &a, &b, status, difference, remaining,
-            )?;
-            status.exit()
+            match admit(a.len().saturating_add(b.len()), caps) {
+                Ok(()) => {
+                    let common = a.len().min(b.len());
+                    let difference = a
+                        .iter()
+                        .zip(&b)
+                        .position(|(a, b)| a != b)
+                        .or((a.len() != b.len()).then_some(common));
+                    let status = match difference {
+                        Some(_) => Status::Different,
+                        None => Status::Clear,
+                    };
+                    render::compare(&mut out, &args, before, after, &a, &b, status, difference)?;
+                    status.exit()
+                }
+                Err(error) => stop(
+                    &mut out,
+                    &args,
+                    "compare",
+                    &[("before", before), ("after", after)],
+                    error,
+                )?,
+            }
         }
         Operation::Target(Target::CodeBidi, file, edition) => {
             let policy = PolicyBuilder::new(*edition)
@@ -1231,22 +1202,14 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
         } => explain::run_explain(&mut out, &args, policy, path, range.clone(), *encoding)?,
         Operation::Target(Target::Terminal, file, edition) => {
             let bytes = read(file, input_cap)?;
-            let cost = 2usize;
-            let reserved = bytes.len().min(input_cap).min(work_cap / cost);
-            let check = terminal_check(*edition, &bytes, budget, args.findings_cap, reserved)?;
-            let remaining = work_cap - reserved * cost;
-            render::terminal(
-                &mut out,
-                &args,
-                Target::Terminal,
-                *edition,
-                file,
-                &bytes,
-                &check,
-                reserved,
-                remaining,
-            )?;
-            check.status.exit()
+            match admit(bytes.len(), caps) {
+                Ok(()) => {
+                    let check = terminal::check(*edition, &bytes, args.findings_cap);
+                    render::terminal(&mut out, &args, *edition, file, &bytes, &check)?;
+                    check.status.exit()
+                }
+                Err(error) => stop(&mut out, &args, "terminal", &[("path", file)], error)?,
+            }
         }
     };
 
@@ -1258,56 +1221,6 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
     }
     .map_err(output_error)?;
     Ok(exit)
-}
-
-fn terminal_check(
-    edition: Edition,
-    bytes: &[u8],
-    budget: Budget,
-    findings_cap: usize,
-    reserved: usize,
-) -> Result<Check, (u8, String)> {
-    let complete = reserved == bytes.len();
-    if complete {
-        return Ok(terminal::check(edition, bytes, findings_cap));
-    }
-    let mut check = Check::new(findings_cap);
-    let prefix = bytes
-        .get(..reserved)
-        .ok_or_else(|| (2, "internal bounds failure".into()))?;
-    let mut tail = prefix;
-    loop {
-        let error = match std::str::from_utf8(tail) {
-            Ok(_) => break,
-            Err(error) => error,
-        };
-        let start = reserved - tail.len() + error.valid_up_to();
-        let end = match error.error_len() {
-            Some(len) => start + len,
-            None => break,
-        };
-        check.push(
-            Finding::new(
-                "malformed_utf8",
-                Stage::Terminal,
-                Some(start..end),
-                "These bytes are malformed UTF-8.",
-            ),
-            Status::Invalid,
-        );
-        tail = prefix
-            .get(end..)
-            .ok_or_else(|| (2, "internal bounds failure".into()))?;
-    }
-    let input_cap = usize::try_from(budget.input_bytes()).unwrap_or(usize::MAX);
-    if check.status == Status::Clear {
-        check.status = Status::Incomplete(if reserved < bytes.len().min(input_cap) {
-            Exhaustion::Work
-        } else {
-            Exhaustion::InputBytes
-        });
-    }
-    Ok(check)
 }
 
 fn main() -> ExitCode {

@@ -1,61 +1,26 @@
-//! Integration tests for strict metered UTF-8, UTF-16LE, UTF-16BE, and native UTF-16 ingress.
+//! Integration tests for strict UTF-8, UTF-16LE, UTF-16BE, and native UTF-16 ingress.
 #![allow(clippy::panic, clippy::unwrap_used)]
 
-use bounded_unicode::Meter;
 use text_policy::{
-    Action, Attribution, BomMode, Budget, DecodedIngress, Edition, EncodingErrorKind,
-    EncodingFailure, Exhaustion, IngressConfig, IngressDecode, Input, Offset, OffsetUnit, Outcome,
-    PolicyBuilder, Repertoire, ReportOptions, RuleId, SourceEncoding, SourceId, Span,
-    decode_ingress, decode_ingress_with_accounting,
+    Action, Attribution, BomMode, DecodedIngress, Edition, EncodingErrorKind, EncodingFailure,
+    IngressConfig, IngressDecode, Input, Offset, OffsetUnit, OperationError, Options, Outcome,
+    PolicyBuilder, Repertoire, ReportOptions, Resource, RuleId, SourceEncoding, SourceId, Span,
+    decode_ingress,
 };
 
 const ORIG: SourceId = SourceId::new(1);
 const DEC: SourceId = SourceId::new(2);
 
-fn full_budget() -> Budget {
-    Budget::new()
-        .with_input_bytes(1_000_000)
-        .with_work(1_000_000)
-        .with_output_bytes(1_000_000)
-}
+const OPTIONS: Options = Options::for_max_input(1_000_000);
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
     Span::new(source, start, end).unwrap()
 }
 
-#[derive(Debug)]
-struct TestAccounting {
-    remaining: usize,
-    charged: usize,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct Exhausted;
-
-impl TestAccounting {
-    fn new(limit: usize) -> Self {
-        Self {
-            remaining: limit,
-            charged: 0,
-        }
-    }
-}
-
-impl Meter for TestAccounting {
-    type Error = Exhausted;
-
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-        let steps = usize::try_from(units).map_err(|_| Exhausted)?;
-        self.remaining = self.remaining.checked_sub(steps).ok_or(Exhausted)?;
-        self.charged += steps;
-        Ok(())
-    }
-}
-
-fn unwrap_decoded(res: IngressDecode<'_>) -> DecodedIngress<'_> {
-    match res {
+fn unwrap_decoded(res: Result<IngressDecode<'_>, OperationError>) -> DecodedIngress<'_> {
+    match res.unwrap() {
         IngressDecode::Decoded(decoded) => decoded,
-        other => panic!("expected Decoded, got {other:?}"),
+        other @ IngressDecode::InvalidEncoding(_) => panic!("expected Decoded, got {other:?}"),
     }
 }
 
@@ -109,13 +74,7 @@ fn decodes_all_five_variants_cleanly() {
 
     // 1. Str (zero-copy borrowed)
     let s = "abc";
-    let d_str = unwrap_decoded(decode_ingress(
-        Input::Str(s),
-        strip,
-        ORIG,
-        DEC,
-        full_budget(),
-    ));
+    let d_str = unwrap_decoded(decode_ingress(Input::Str(s), strip, ORIG, DEC, OPTIONS));
     assert_eq!(d_str.text().as_ptr(), s.as_ptr());
     assert_eq!(d_str.consumed_signature(), None);
 
@@ -126,7 +85,7 @@ fn decodes_all_five_variants_cleanly() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_u8.text().as_ptr(), raw.as_ptr());
     assert_eq!(d_u8.consumed_signature(), None);
@@ -138,7 +97,7 @@ fn decodes_all_five_variants_cleanly() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_le.text(), "abc");
     assert_eq!(d_le.consumed_signature(), Some(span(ORIG, 0, 2)));
@@ -150,7 +109,7 @@ fn decodes_all_five_variants_cleanly() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_be.text(), "abc");
     assert_eq!(d_be.consumed_signature(), Some(span(ORIG, 0, 2)));
@@ -162,7 +121,7 @@ fn decodes_all_five_variants_cleanly() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_units.text(), "abc");
     assert_eq!(d_units.consumed_signature(), None);
@@ -175,13 +134,7 @@ fn core1_malformed_utf16_examples() {
     // FF FE 61 00 62 -> signature [0, 2), error OddUtf16ByteLength [4, 5).
     let odd_le = [0xFF, 0xFE, 0x61, 0x00, 0x62];
     assert_eq!(
-        decode_ingress(
-            Input::Utf16LeBytes(&odd_le),
-            strip,
-            ORIG,
-            DEC,
-            full_budget()
-        ),
+        decode_ingress(Input::Utf16LeBytes(&odd_le), strip, ORIG, DEC, OPTIONS).unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 4, 5),
             EncodingErrorKind::OddUtf16ByteLength,
@@ -195,8 +148,9 @@ fn core1_malformed_utf16_examples() {
             IngressConfig::strict_text(),
             ORIG,
             DEC,
-            full_budget(),
-        ),
+            OPTIONS,
+        )
+        .unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 4, 5),
             EncodingErrorKind::OddUtf16ByteLength,
@@ -206,13 +160,7 @@ fn core1_malformed_utf16_examples() {
     // FE FF D8 00 DC -> signature [0, 2), error UnpairedHighSurrogate [2, 4).
     let unpaired_be = [0xFE, 0xFF, 0xD8, 0x00, 0xDC];
     assert_eq!(
-        decode_ingress(
-            Input::Utf16BeBytes(&unpaired_be),
-            strip,
-            ORIG,
-            DEC,
-            full_budget()
-        ),
+        decode_ingress(Input::Utf16BeBytes(&unpaired_be), strip, ORIG, DEC, OPTIONS).unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 2, 4),
             EncodingErrorKind::UnpairedHighSurrogate,
@@ -227,8 +175,9 @@ fn core1_malformed_utf16_examples() {
             strip,
             ORIG,
             DEC,
-            full_budget(),
-        ),
+            OPTIONS,
+        )
+        .unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 0, 2),
             EncodingErrorKind::UnpairedLowSurrogate,
@@ -242,21 +191,16 @@ fn core1_malformed_utf16_examples() {
             strip,
             ORIG,
             DEC,
-            full_budget(),
-        ),
+            OPTIONS,
+        )
+        .unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 1, 2),
             EncodingErrorKind::UnpairedHighSurrogate,
         ))
     );
     assert_eq!(
-        decode_ingress(
-            Input::Utf16Units(&[0xD800]),
-            strip,
-            ORIG,
-            DEC,
-            full_budget(),
-        ),
+        decode_ingress(Input::Utf16Units(&[0xD800]), strip, ORIG, DEC, OPTIONS,).unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 0, 1),
             EncodingErrorKind::UnpairedHighSurrogate,
@@ -268,8 +212,9 @@ fn core1_malformed_utf16_examples() {
             strip,
             ORIG,
             DEC,
-            full_budget(),
-        ),
+            OPTIONS,
+        )
+        .unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 0, 1),
             EncodingErrorKind::UnpairedLowSurrogate,
@@ -289,7 +234,7 @@ fn bom_swapped_double_and_text_preservation() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_le_swapped.text(), "\u{FFFE}a");
     assert_eq!(d_le_swapped.consumed_signature(), None);
@@ -300,7 +245,7 @@ fn bom_swapped_double_and_text_preservation() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_be_swapped.text(), "\u{FFFE}a");
     assert_eq!(d_be_swapped.consumed_signature(), None);
@@ -312,7 +257,7 @@ fn bom_swapped_double_and_text_preservation() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_double_le.text(), "\u{FEFF}a");
     assert_eq!(d_double_le.consumed_signature(), Some(span(ORIG, 0, 2)));
@@ -323,7 +268,7 @@ fn bom_swapped_double_and_text_preservation() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_double_be.text(), "\u{FEFF}a");
     assert_eq!(d_double_be.consumed_signature(), Some(span(ORIG, 0, 2)));
@@ -334,7 +279,7 @@ fn bom_swapped_double_and_text_preservation() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_double_utf8.text(), "\u{FEFF}a");
     assert_eq!(d_double_utf8.consumed_signature(), Some(span(ORIG, 0, 3)));
@@ -345,7 +290,7 @@ fn bom_swapped_double_and_text_preservation() {
         keep,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_keep_le.text(), "\u{FEFF}a");
     assert_eq!(d_keep_le.consumed_signature(), None);
@@ -355,7 +300,7 @@ fn bom_swapped_double_and_text_preservation() {
         keep,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_keep_utf8.text(), "\u{FEFF}a");
     assert_eq!(d_keep_utf8.consumed_signature(), None);
@@ -366,7 +311,7 @@ fn bom_swapped_double_and_text_preservation() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_str_bom.text(), "\u{FEFF}a");
     assert_eq!(d_str_bom.consumed_signature(), None);
@@ -376,7 +321,7 @@ fn bom_swapped_double_and_text_preservation() {
         strip,
         ORIG,
         DEC,
-        full_budget(),
+        OPTIONS,
     ));
     assert_eq!(d_units_bom.text(), "\u{FEFF}a");
     assert_eq!(d_units_bom.consumed_signature(), None);
@@ -391,10 +336,12 @@ fn supplementary_scalar_attributes_to_its_utf16_code_units() {
         .build()
         .unwrap();
     let refusal_attribution = |input: Input<'_>| {
-        let ev = profile.evaluate_with_options(input, full_budget(), &ReportOptions::default());
+        let ev = profile
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         match ev.outcome() {
             Outcome::Refuse(refused) => refused.attribution().clone(),
-            other => panic!("expected Refuse, got {other:?}"),
+            other @ Outcome::Pass(_) => panic!("expected Refuse, got {other:?}"),
         }
     };
 
@@ -418,71 +365,37 @@ fn supplementary_scalar_attributes_to_its_utf16_code_units() {
 }
 
 #[test]
-fn budget_cuts_return_incomplete_not_encoding_failure() {
+fn caps_give_errors_not_encoding_failures() {
     let strip = IngressConfig::strip_encoded_signature();
+    let decode =
+        |input: Input<'_>, options: Options| decode_ingress(input, strip, ORIG, DEC, options).err();
+    let too_large = |limit: u64| Some(OperationError::InputTooLarge { limit });
 
-    // 1. UTF-8 multibyte sequence cut mid-scalar by input_bytes and by work.
+    // 1. A UTF-8 multibyte sequence or BOM longer than the input cap.
     let utf8_emoji = "\u{1F600}".as_bytes(); // 4 bytes
     for limit in 0..4 {
         assert_eq!(
-            decode_ingress(
+            decode(
                 Input::Utf8Bytes(utf8_emoji),
-                strip,
-                ORIG,
-                DEC,
-                full_budget().with_input_bytes(limit),
+                OPTIONS.with_input_bytes(limit)
             ),
-            IngressDecode::Incomplete(Exhaustion::InputBytes)
-        );
-        assert_eq!(
-            decode_ingress(
-                Input::Utf8Bytes(utf8_emoji),
-                strip,
-                ORIG,
-                DEC,
-                full_budget().with_work(limit),
-            ),
-            IngressDecode::Incomplete(Exhaustion::Work)
-        );
-        let mut acc = TestAccounting::new(usize::try_from(limit).unwrap());
-        assert_eq!(
-            decode_ingress_with_accounting(
-                Input::Utf8Bytes(utf8_emoji),
-                strip,
-                ORIG,
-                DEC,
-                100,
-                100,
-                &mut acc,
-            ),
-            IngressDecode::Incomplete(Exhaustion::Work)
+            too_large(limit)
         );
     }
-
-    // UTF-8 BOM prefix cut at 1 or 2 bytes.
     let utf8_bom_a = b"\xEF\xBB\xBFa";
     for limit in [1, 2, 3] {
         assert_eq!(
-            decode_ingress(
+            decode(
                 Input::Utf8Bytes(utf8_bom_a),
-                strip,
-                ORIG,
-                DEC,
-                full_budget().with_input_bytes(limit),
+                OPTIONS.with_input_bytes(limit)
             ),
-            IngressDecode::Incomplete(Exhaustion::InputBytes)
+            too_large(limit)
         );
     }
 
     // Genuine EOF truncation IS InvalidUtf8.
     assert_eq!(
-        decode_ingress(
-            Input::Utf8Bytes(b"a\xE2\x82"),
-            strip,
-            ORIG,
-            DEC,
-            full_budget()
-        ),
+        decode_ingress(Input::Utf8Bytes(b"a\xE2\x82"), strip, ORIG, DEC, OPTIONS).unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 1, 3),
             EncodingErrorKind::InvalidUtf8,
@@ -495,52 +408,35 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            full_budget(),
-        ),
+            OPTIONS,
+        )
+        .unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 3, 4),
             EncodingErrorKind::InvalidUtf8,
         ))
     );
 
-    // 2. UTF-16BE surrogate pair cut between high and low surrogates by input_bytes and work.
+    // 2. A UTF-16BE surrogate pair longer than the input cap.
     let be_emoji = [0xD8, 0x3D, 0xDE, 0x00];
     for limit in 0..4 {
         assert_eq!(
-            decode_ingress(
+            decode(
                 Input::Utf16BeBytes(&be_emoji),
-                strip,
-                ORIG,
-                DEC,
-                full_budget().with_input_bytes(limit),
+                OPTIONS.with_input_bytes(limit)
             ),
-            IngressDecode::Incomplete(Exhaustion::InputBytes)
-        );
-    }
-    for work in [0, 1] {
-        assert_eq!(
-            decode_ingress(
-                Input::Utf16BeBytes(&be_emoji),
-                strip,
-                ORIG,
-                DEC,
-                full_budget().with_work(work),
-            ),
-            IngressDecode::Incomplete(Exhaustion::Work)
+            too_large(limit)
         );
     }
 
-    // High surrogate + 1 trailing byte cut by input_limit before the trailing byte -> Incomplete.
+    // An input that ends in malformed UTF-16 is not decoded when it is over the input cap.
     let be_high_odd = [0xFE, 0xFF, 0xD8, 0x00, 0xDC];
     assert_eq!(
-        decode_ingress(
+        decode(
             Input::Utf16BeBytes(&be_high_odd),
-            strip,
-            ORIG,
-            DEC,
-            full_budget().with_input_bytes(4),
+            OPTIONS.with_input_bytes(4)
         ),
-        IngressDecode::Incomplete(Exhaustion::InputBytes)
+        too_large(4)
     );
     // With input_bytes: 5 it reads the trailing byte and reports UnpairedHighSurrogate [2, 4).
     assert_eq!(
@@ -549,51 +445,37 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            full_budget().with_input_bytes(5),
-        ),
+            OPTIONS.with_input_bytes(5),
+        )
+        .unwrap(),
         IngressDecode::InvalidEncoding(EncodingFailure::new(
             span(ORIG, 2, 4),
             EncodingErrorKind::UnpairedHighSurrogate,
         ))
     );
 
-    // 3. Native UTF-16 surrogate pair cut by input_bytes (including odd byte cap) and work.
+    // 3. Native UTF-16 counts two supplied bytes per unit, so an odd cap also refuses.
     let native_emoji = [0xD83Du16, 0xDE00];
     for limit in 0..4 {
         assert_eq!(
-            decode_ingress(
+            decode(
                 Input::Utf16Units(&native_emoji),
-                strip,
-                ORIG,
-                DEC,
-                full_budget().with_input_bytes(limit),
+                OPTIONS.with_input_bytes(limit)
             ),
-            IngressDecode::Incomplete(Exhaustion::InputBytes)
-        );
-    }
-    for work in [0, 1] {
-        assert_eq!(
-            decode_ingress(
-                Input::Utf16Units(&native_emoji),
-                strip,
-                ORIG,
-                DEC,
-                full_budget().with_work(work),
-            ),
-            IngressDecode::Incomplete(Exhaustion::Work)
+            too_large(limit)
         );
     }
 
-    // 4. OutputBytes limit enforced during UTF-16 transcoding, not on zero-copy UTF-8/Str.
+    // 4. The output cap bounds UTF-16 transcoding, not zero-copy UTF-8/Str.
     assert_eq!(
-        decode_ingress(
+        decode(
             Input::Utf16Units(&[0x0061, 0x0062]),
-            strip,
-            ORIG,
-            DEC,
-            full_budget().with_output_bytes(1),
+            OPTIONS.with_output_bytes(1)
         ),
-        IngressDecode::Incomplete(Exhaustion::OutputBytes)
+        Some(OperationError::Capacity {
+            resource: Resource::Output,
+            limit: 1,
+        })
     );
     assert!(matches!(
         decode_ingress(
@@ -601,9 +483,9 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            full_budget().with_output_bytes(0),
+            OPTIONS.with_output_bytes(0)
         ),
-        IngressDecode::Decoded(_)
+        Ok(IngressDecode::Decoded(_))
     ));
     assert!(matches!(
         decode_ingress(
@@ -611,9 +493,9 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
             strip,
             ORIG,
             DEC,
-            full_budget().with_output_bytes(0),
+            OPTIONS.with_output_bytes(0)
         ),
-        IngressDecode::Decoded(_)
+        Ok(IngressDecode::Decoded(_))
     ));
 }
 
@@ -621,10 +503,7 @@ fn budget_cuts_return_incomplete_not_encoding_failure() {
 fn empty_and_bom_only_inputs() {
     let strip = IngressConfig::strip_encoded_signature();
     let keep = IngressConfig::strict_text();
-    let zero = Budget::new()
-        .with_input_bytes(0)
-        .with_work(0)
-        .with_output_bytes(0);
+    let zero = Options::for_max_input(0);
 
     for input in [
         Input::Utf8Bytes(b""),
@@ -641,7 +520,7 @@ fn empty_and_bom_only_inputs() {
     }
 
     // BOM-only with StripEncodedSignature (succeeds even with output_bytes = 0).
-    let out_zero = full_budget().with_output_bytes(0);
+    let out_zero = OPTIONS.with_output_bytes(0);
 
     let d_u8_bom = unwrap_decoded(decode_ingress(
         Input::Utf8Bytes(b"\xEF\xBB\xBF"),

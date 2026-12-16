@@ -4,29 +4,29 @@ Use `prose@1` for multiline body text and `label@1` for single-line titles, tags
 
 ## Use it in Rust
 
-Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size a [processing budget](docs/design.md#set-processing-budgets) with `Budget::for_max_input` and evaluate drafts with `Policy::evaluate_with_options`.
+Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size its [resource caps](docs/design.md#set-resource-caps) with `Options::for_max_input` from the longest input you accept and evaluate drafts with `Policy::evaluate_with_options`.
 
 ```rust
-use text_policy::{Budget, Edition, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions, Repertoire};
+use text_policy::{Edition, Options, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions, Repertoire};
 
-let budget = Budget::for_max_input(4096);
+let caps = Options::for_max_input(4096);
 let prose = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::PROSE_V1)
     .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
     .build()?;
-let eval = prose.evaluate_with_options("Hyvää päivää!\nKuinka voit?", budget, &ReportOptions::default());
+let eval = prose.evaluate_with_options("Hyvää päivää!\nKuinka voit?", caps, &ReportOptions::default())?;
 assert!(matches!(eval.outcome(), Outcome::Pass(_)));
 ```
 
 ```rust
-use text_policy::{Budget, Edition, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions, Repertoire};
+use text_policy::{Edition, Options, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions, Repertoire};
 
-let budget = Budget::for_max_input(4096);
+let caps = Options::for_max_input(4096);
 let label = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
     .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
     .build()?;
-let eval = label.evaluate_with_options("  Café de Paris  ", budget, &ReportOptions::default());
+let eval = label.evaluate_with_options("  Café de Paris  ", caps, &ReportOptions::default())?;
 if let Outcome::Pass(accepted) = eval.outcome() {
     assert_eq!(accepted.as_str(), "Café de Paris");
 }

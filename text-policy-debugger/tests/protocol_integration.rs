@@ -9,7 +9,7 @@ use json::JcsValue;
 mod sha256;
 use sha256::sha256_hex;
 
-use text_policy::{Budget, Edition, Policy, PresetId, RuleId};
+use text_policy::{Edition, Options, Policy, PresetId, RuleId};
 use text_policy_debugger::{
     DemoEngine, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS,
     demo_catalogue_json, wasm_abi,
@@ -142,17 +142,17 @@ fn provider_stub_json(edition_id: &str, edition_digest: &str) -> String {
     )
 }
 
-fn default_core_budget_json(max_input: u64) -> String {
-    let b = Budget::for_max_input(max_input);
+fn core_options_json(options: Options) -> String {
     format!(
-        "{{\"input_bytes\":\"{}\",\"output_bytes\":\"{}\",\"working_storage_bytes\":\"{}\",\"work\":\"{}\",\"optional_work\":\"{}\",\"optional_storage_bytes\":\"{}\"}}",
-        b.input_bytes(),
-        b.output_bytes(),
-        b.working_storage_bytes(),
-        b.work(),
-        b.optional_work().unwrap(),
-        b.optional_storage_bytes().unwrap(),
+        "{{\"input_bytes\":\"{}\",\"output_bytes\":\"{}\",\"storage_bytes\":\"{}\"}}",
+        options.input_bytes(),
+        options.output_bytes(),
+        options.storage_bytes(),
     )
+}
+
+fn default_core_options_json(max_input: u64) -> String {
+    core_options_json(Options::for_max_input(max_input))
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn protocol_envelope_validation_and_fail_closed_errors() {
         "r6",
         "1",
         &format!(
-            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-x\",\"worker_epoch\":\"1\"}},\"value\":\"v\",\"range\":{{\"value\":\"v\",\"space\":\"s\",\"start\":0,\"end\":1}},\"query\":\"q\",\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"100\",\"serialized_bytes\":\"1000\",\"events\":0,\"page_items\":{}}}}}",
+            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-x\",\"worker_epoch\":\"1\"}},\"value\":\"v\",\"range\":{{\"value\":\"v\",\"space\":\"s\",\"start\":0,\"end\":1}},\"query\":\"q\",\"budget\":{{\"retained_bytes\":\"100\",\"serialized_bytes\":\"1000\",\"events\":0,\"page_items\":{}}}}}",
             MAX_PAGE_ITEMS + 1
         ),
     );
@@ -422,7 +422,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
     let _ = register_bytes(&mut engine, "f07", "1", "1", b"\x03\xff\xfe");
     let op_f07 = |edition: &str, run: &str| {
         format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"{edition}\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f07\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f07-r1-orig\",\"space\":\"space-f07-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f07\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"{edition}\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f07\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f07-r1-orig\",\"space\":\"space-f07-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f07\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         )
     };
     // An edition this build does not install is refused, never replaced by another.
@@ -562,7 +562,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-f04",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-f04\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f04\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"native-utf16\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f04-r1-orig\",\"space\":\"space-f04-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f04\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-f04\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f04\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"native-utf16\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f04-r1-orig\",\"space\":\"space-f04-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f04\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_f04));
@@ -612,7 +612,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-ae",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-ae\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"ae\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-ae-r1-orig\",\"space\":\"space-ae-r1-orig\",\"start\":0,\"end\":{ae_len}}},\"query\":\"q-ae\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"10000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-ae\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"ae\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-ae-r1-orig\",\"space\":\"space-ae-r1-orig\",\"start\":0,\"end\":{ae_len}}},\"query\":\"q-ae\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_ae));
@@ -688,7 +688,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-10k",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k\",\"space\":\"space-10k\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"500000\",\"retained_bytes\":\"4194304\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k\",\"space\":\"space-10k\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"4194304\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_10k));
@@ -740,7 +740,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-10k-p2",
         "1",
         &format!(
-            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-10k\",\"worker_epoch\":\"1\"}},\"reference\":{},\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}",
+            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-10k\",\"worker_epoch\":\"1\"}},\"reference\":{},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}",
             p1_ref.to_canonical_string()
         ),
     );
@@ -790,12 +790,13 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         .unwrap();
     assert_eq!(p2_first_start, p1_last_end);
 
-    // 5. Tight-budget inspect-range on 10k combining marks stops cleanly with partial + unexamined tail
+    // 5. A tight retained-bytes budget stops inspect-range on 10k combining marks cleanly, with
+    // a partial result and an unexamined tail
     let insp_10k_tight = envelope(
         "anat-10k-tight",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k-tight\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k-t\",\"space\":\"space-10k-t\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"10\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k-tight\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k-t\",\"space\":\"space-10k-t\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"256\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}"
         ),
     );
     let tight_res = parse_json(&engine.handle_json_only(&insp_10k_tight));
@@ -1110,7 +1111,7 @@ fn a_run_names_its_policy_by_the_pinned_string() {
     let mut engine = DemoEngine::new();
     let ed = Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
-    let cb = default_core_budget_json(4096);
+    let cb = default_core_options_json(4096);
     register_bytes(
         &mut engine,
         "named",
@@ -1123,7 +1124,7 @@ fn a_run_names_its_policy_by_the_pinned_string() {
             "eval-named",
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-named\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"named\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy},\"core_budget\":{cb},\"report_options\":{{}}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-named\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"named\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy},\"core_options\":{cb},\"report_options\":{{}}}}}}"
             ),
         )))
     };
@@ -1156,7 +1157,7 @@ fn a_run_names_its_policy_by_the_pinned_string() {
 }
 
 #[test]
-fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
+fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
@@ -1166,13 +1167,13 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
     // 1. Pass with repairs: "a\r\ne\u{0301}" -> "a\n\u{00e9}" (CRLF -> LF, many-to-one e + U+0301 -> U+00E9)
     let pass_input = b"a\r\ne\xcc\x81"; // bytes: 0..1 'a', 1..3 "\r\n", 3..6 "e\u{0301}"
     let _ = register_bytes(&mut engine, "pass-1", "1", "1", pass_input);
-    let cb = default_core_budget_json(65_536);
+    let cb = default_core_options_json(65_536);
 
     let eval_req = envelope(
         "eval-pass",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pass\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":16,\"refused_candidate\":true,\"edit_map\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pass\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":16,\"refused_candidate\":true}}}}}}"
         ),
     );
     let eval_reply = engine.handle_json(&eval_req, None);
@@ -1229,17 +1230,17 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
         .unwrap();
     assert_eq!(ledger.get("items").unwrap().as_array().unwrap().len(), 2);
 
-    // 2. ReportOptions isolation check: compare mandatory_work + ledger + accepted bytes
+    // 2. ReportOptions isolation check: the accepted bytes do not depend on the report options
     let eval_min_req = envelope(
         "eval-min",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-min\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":false,\"findings\":0,\"observations\":0,\"refused_candidate\":false,\"edit_map\":false}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-min\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":false,\"findings\":0,\"observations\":0,\"refused_candidate\":false}}}}}}"
         ),
     );
     let min_reply = engine.handle_json(&eval_min_req, None);
     let min_json = parse_json(&min_reply.json);
-    let min_ev = min_json
+    let _min_ev = min_json
         .as_object()
         .unwrap()
         .get("operation")
@@ -1256,31 +1257,6 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
         .unwrap()[0]
         .as_object()
         .unwrap();
-    let full_work = ev_res
-        .get("usage")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("mandatory_work")
-        .unwrap()
-        .as_str();
-    let min_work = min_ev
-        .get("usage")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("mandatory_work")
-        .unwrap()
-        .as_str();
-    assert_eq!(full_work, min_work);
     assert_eq!(
         min_reply
             .buffers
@@ -1303,7 +1279,7 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
         "eval-obs-filtered",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-obs-filtered\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"obs-prose\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":64,\"exclude_plain_whitespace\":true,\"refused_candidate\":false,\"edit_map\":false}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-obs-filtered\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"obs-prose\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":64,\"exclude_plain_whitespace\":true,\"refused_candidate\":false}}}}}}"
         ),
     );
     let obs_reply = engine.handle_json(&obs_req, None);
@@ -1363,7 +1339,7 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
         "eval-refuse",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-refuse\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true,\"edit_map\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-refuse\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true}}}}}}"
         ),
     );
     let ref_reply = engine.handle_json(&ref_req, None);
@@ -1421,44 +1397,60 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
         Some("available")
     );
 
-    // 4. Tight budget -> Incomplete(Work)
-    let tight_budget = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"1\",\"optional_work\":\"0\",\"optional_storage_bytes\":\"0\"}";
-    let inc_req = envelope(
-        "eval-inc",
-        "1",
-        &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-inc\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{tight_budget},\"report_options\":{{}}}}}}"
+    // 4. An evaluation past a cap stops with an error naming the resource and its cap, and keeps
+    // no run.
+    for (run, caps, needle) in [
+        (
+            "run-cap-input",
+            "{\"input_bytes\":\"2\",\"output_bytes\":\"65536\",\"storage_bytes\":\"65536\"}",
+            "longer than the 2-byte input cap",
         ),
-    );
-    let inc_raw = engine.handle_json_only(&inc_req);
-    let inc_res = parse_json(&inc_raw);
-    let inc_core = inc_res
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap_or_else(|| panic!("expected operation in inc_res, got: {inc_raw}"))
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("evaluations")
-        .unwrap()
-        .as_array()
-        .unwrap()[0]
-        .as_object()
-        .unwrap()
-        .get("core")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(inc_core.get("kind").unwrap().as_str(), Some("incomplete"));
-    assert_eq!(inc_core.get("exhaustion").unwrap().as_str(), Some("work"));
+        (
+            "run-cap-output",
+            "{\"input_bytes\":\"65536\",\"output_bytes\":\"1\",\"storage_bytes\":\"65536\"}",
+            "needs more output than the 1-byte output cap",
+        ),
+        (
+            "run-cap-storage",
+            "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"storage_bytes\":\"64\"}",
+            "needs more storage than the 64-byte storage cap",
+        ),
+    ] {
+        let cap_req = envelope(
+            &format!("eval-{run}"),
+            "1",
+            &format!(
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{caps},\"report_options\":{{}}}}}}"
+            ),
+        );
+        let cap_reply = engine.handle_json(&cap_req, None);
+        assert!(
+            cap_reply.buffers.is_empty(),
+            "{run}: a stopped run sends no buffers"
+        );
+        let cap_res = parse_json(&cap_reply.json);
+        assert_eq!(at(&cap_res, &["status"]).as_str(), Some("error"), "{run}");
+        assert_eq!(
+            at(&cap_res, &["error", "code"]).as_str(),
+            Some("resource-limit"),
+            "{run}"
+        );
+        let message = at(&cap_res, &["error", "message"]).as_str().unwrap();
+        assert!(message.contains(needle), "{run}: {message}");
+        let read_stopped = envelope(
+            &format!("rv-{run}"),
+            "1",
+            &format!(
+                "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run}-orig\",\"range\":{{\"value\":\"val-{run}-orig\",\"space\":\"space-{run}-orig\",\"start\":0,\"end\":1}},\"query\":\"q-{run}\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            ),
+        );
+        let read_res = parse_json(&engine.handle_json_only(&read_stopped));
+        assert_eq!(
+            at(&read_res, &["error", "code"]).as_str(),
+            Some("released-run"),
+            "{run}: a stopped run is not retained"
+        );
+    }
 
     // 5. Release run -> subsequent read-value returns released-run
     let rel_req = envelope(
@@ -1474,7 +1466,7 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
     let post_rel_req = envelope(
         "rv-rel",
         "1",
-        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-pass\",\"worker_epoch\":\"1\"},\"value\":\"val-run-pass-accepted\",\"range\":{\"value\":\"val-run-pass-accepted\",\"space\":\"space-run-pass-accepted\",\"start\":0,\"end\":1},\"query\":\"q-rv-rel\",\"budget\":{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
+        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-pass\",\"worker_epoch\":\"1\"},\"value\":\"val-run-pass-accepted\",\"range\":{\"value\":\"val-run-pass-accepted\",\"space\":\"space-run-pass-accepted\",\"start\":0,\"end\":1},\"query\":\"q-rv-rel\",\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
     );
     let post_rel = parse_json(&engine.handle_json_only(&post_rel_req));
     assert_eq!(
@@ -1495,7 +1487,7 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
     let read_req = envelope(
         "rv-1",
         "1",
-        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-min\",\"worker_epoch\":\"1\"},\"value\":\"val-run-min-accepted\",\"range\":{\"value\":\"val-run-min-accepted\",\"space\":\"space-run-min-accepted\",\"start\":0,\"end\":4},\"query\":\"q-rv\",\"budget\":{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
+        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-min\",\"worker_epoch\":\"1\"},\"value\":\"val-run-min-accepted\",\"range\":{\"value\":\"val-run-min-accepted\",\"space\":\"space-run-min-accepted\",\"start\":0,\"end\":4},\"query\":\"q-rv\",\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}",
     );
     let rv_reply = engine.handle_json(&read_req, None);
     let rv_json = parse_json(&rv_reply.json);
@@ -1553,12 +1545,13 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
     let big_len = 300_000usize;
     let big_bytes = vec![b'a'; big_len];
     let _ = register_bytes(&mut engine, "big", "1", "1", &big_bytes);
-    let cb = "{\"input_bytes\":\"1048576\",\"output_bytes\":\"1048576\",\"working_storage_bytes\":\"1048576\",\"work\":\"2000000\",\"optional_work\":\"2000000\",\"optional_storage_bytes\":\"1048576\"}";
+    let cb =
+        "{\"input_bytes\":\"1048576\",\"output_bytes\":\"1048576\",\"storage_bytes\":\"1048576\"}";
     let eval_req = envelope(
         "eval-big",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"big\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"big\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
     let ev_res = parse_json(&engine.handle_json_only(&eval_req));
@@ -1572,7 +1565,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "rv-big-1",
         "1",
         &format!(
-            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\"}},\"value\":\"val-run-big-accepted\",\"range\":{{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":0,\"end\":{big_len}}},\"query\":\"q-big-1\",\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\"}},\"value\":\"val-run-big-accepted\",\"range\":{{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":0,\"end\":{big_len}}},\"query\":\"q-big-1\",\"budget\":{{\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let rv1_reply = engine.handle_json(&rv1_req, None);
@@ -1640,7 +1633,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "rv-big-2",
         "1",
         &format!(
-            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\"}},\"value\":\"val-run-big-accepted\",\"range\":{{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":{MAX_PAGE_BYTES},\"end\":{big_len}}},\"query\":\"q-big-2\",\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"read-value\",\"run\":{{\"run\":\"run-big\",\"worker_epoch\":\"1\"}},\"value\":\"val-run-big-accepted\",\"range\":{{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":{MAX_PAGE_BYTES},\"end\":{big_len}}},\"query\":\"q-big-2\",\"budget\":{{\"retained_bytes\":\"1048576\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let rv2_reply = engine.handle_json(&rv2_req, None);
@@ -1682,7 +1675,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
     let rv_tiny = envelope(
         "rv-tiny",
         "1",
-        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-big\",\"worker_epoch\":\"1\"},\"value\":\"val-run-big-accepted\",\"range\":{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":0,\"end\":10},\"query\":\"q-tiny\",\"budget\":{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"64\",\"events\":0,\"page_items\":64}}",
+        "{\"op\":\"read-value\",\"run\":{\"run\":\"run-big\",\"worker_epoch\":\"1\"},\"value\":\"val-run-big-accepted\",\"range\":{\"value\":\"val-run-big-accepted\",\"space\":\"space-run-big-accepted\",\"start\":0,\"end\":10},\"query\":\"q-tiny\",\"budget\":{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"64\",\"events\":0,\"page_items\":64}}",
     );
     let rv_tiny_res = parse_json(&engine.handle_json_only(&rv_tiny));
     assert_eq!(
@@ -1714,7 +1707,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "eval-rep-p",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"rep-p\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"rep-p\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
     let eval_rep_res = parse_json(&engine.handle_json_only(&eval_rep));
@@ -1743,7 +1736,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "pg-rep-ok",
         "1",
         &format!(
-            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\"}},\"reference\":{ledger_ref},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\"}},\"reference\":{ledger_ref},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let page_rep_json = parse_json(&engine.handle_json_only(&page_rep_ok));
@@ -1785,7 +1778,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "pg-rep-tiny",
         "1",
         &format!(
-            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\"}},\"reference\":{ledger_ref},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"64\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-rep-p\",\"worker_epoch\":\"1\"}},\"reference\":{ledger_ref},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"64\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let page_rep_tiny_json = parse_json(&engine.handle_json_only(&page_rep_tiny));
@@ -1808,7 +1801,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "anat-pg",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-anat-pg\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"rep-p\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-rep-p\",\"space\":\"space-rep-p\",\"start\":0,\"end\":5}},\"query\":\"q-anat-pg\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-anat-pg\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"rep-p\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-rep-p\",\"space\":\"space-rep-p\",\"start\":0,\"end\":5}},\"query\":\"q-anat-pg\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let insp_json = parse_json(&engine.handle_json_only(&insp_req));
@@ -1838,7 +1831,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "pg-anat-ok",
         "1",
         &format!(
-            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-anat-pg\",\"worker_epoch\":\"1\"}},\"reference\":{anat_ref},\"budget\":{{\"work\":\"100\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"page\",\"run\":{{\"run\":\"run-anat-pg\",\"worker_epoch\":\"1\"}},\"reference\":{anat_ref},\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let page_anat_json = parse_json(&engine.handle_json_only(&page_anat_ok));
@@ -1931,13 +1924,13 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
 
     // 5. Verify ("imm-1", "1") still contains original b"alpha" under an independent policy run
     let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
-    let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"100000\",\"optional_work\":\"100000\",\"optional_storage_bytes\":\"65536\"}";
+    let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"storage_bytes\":\"65536\"}";
 
     let eval_imm = envelope(
         "eval-imm",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-imm\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"imm-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-imm\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"imm-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
     let imm_reply = engine.handle_json(&eval_imm, None);
@@ -1950,7 +1943,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
 }
 
 #[test]
-fn policy_cache_cap_and_optional_report_states() {
+fn policy_cache_cap_and_refused_candidate_report() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
@@ -1959,7 +1952,7 @@ fn policy_cache_cap_and_optional_report_states() {
     // 1. Exercise resolve_policy_for_run across 70 distinct policies (> MAX_RETAINED_POLICIES=64)
     // Compile in a separate engine so `engine.resolve_policy_for_run` experiences cache misses & eviction.
     let mut compiler_engine = DemoEngine::new();
-    let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"100000\",\"optional_work\":\"100000\",\"optional_storage_bytes\":\"65536\"}";
+    let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"storage_bytes\":\"65536\"}";
     for i in 0..70u64 {
         let max_bytes = 100 + i;
         let pol_ident = run_key_policy(&mut compiler_engine, &format!("any:bytes=..{max_bytes}"));
@@ -1967,7 +1960,7 @@ fn policy_cache_cap_and_optional_report_states() {
             &format!("eval-pol-{i}"),
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pol-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"p-spec\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{}}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pol-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"p-spec\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
             ),
         );
         let res = parse_json(&engine.handle_json_only(&eval_req));
@@ -1977,7 +1970,7 @@ fn policy_cache_cap_and_optional_report_states() {
         );
     }
 
-    // 2. Zero optional budget with refused_candidate=true reports incomplete candidate and non-established ev-eval-opt
+    // 2. A requested refused candidate is reported whole, and the optional evidence is established
     let pol0_ident = run_key_policy(&mut engine, "any:bidi-controls@1=reject");
     let _ = register_bytes(
         &mut engine,
@@ -1986,12 +1979,12 @@ fn policy_cache_cap_and_optional_report_states() {
         "1",
         "\u{202e}txt.exe".as_bytes(),
     );
-    let zero_opt_cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"100000\",\"optional_work\":\"0\",\"optional_storage_bytes\":\"0\"}";
+    let opt_cb = default_core_options_json(65_536);
     let opt_req = envelope(
         "eval-zero-opt",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-zero-opt\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01-opt\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol0_ident},\"core_budget\":{zero_opt_cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true,\"edit_map\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-zero-opt\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01-opt\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol0_ident},\"core_options\":{opt_cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true}}}}}}"
         ),
     );
     let opt_json = parse_json(&engine.handle_json_only(&opt_req));
@@ -2021,25 +2014,21 @@ fn policy_cache_cap_and_optional_report_states() {
         .unwrap()
         .as_object()
         .unwrap();
-    assert_ne!(cand.get("status").unwrap().as_str(), Some("not-requested"));
-    if cand.get("status").unwrap().as_str() != Some("available") {
-        let ev_opt = opt_frame
-            .get("evidence_records")
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| {
-                e.as_object().unwrap().get("id").and_then(|v| v.as_str()) == Some("ev-eval-opt")
-            })
-            .unwrap()
-            .as_object()
-            .unwrap();
-        assert_ne!(
-            ev_opt.get("claim_support").unwrap().as_str(),
-            Some("established")
-        );
-    }
+    assert_eq!(cand.get("status").unwrap().as_str(), Some("available"));
+    let ev_opt = opt_frame
+        .get("evidence_records")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e.as_object().unwrap().get("id").and_then(|v| v.as_str()) == Some("ev-eval-opt"))
+        .unwrap()
+        .as_object()
+        .unwrap();
+    assert_eq!(
+        ev_opt.get("claim_support").unwrap().as_str(),
+        Some("established")
+    );
 }
 
 #[test]
@@ -2077,14 +2066,14 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
 
     register_bytes(&mut engine, "spec-lru", "1", "1", b"Cafe\xcc\x81");
     let pol_ident = run_key_policy(&mut engine, "prose@1:any");
-    let cb = default_core_budget_json(4096);
+    let cb = default_core_options_json(4096);
 
     let eval_req = |run_id: &str| {
         envelope(
             run_id,
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"refused_candidate\":true,\"edit_map\":true,\"findings\":16,\"observations\":16}}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"refused_candidate\":true,\"findings\":16,\"observations\":16}}}}}}"
             ),
         )
     };
@@ -2125,7 +2114,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
             &format!("anat-req-{i}"),
             "1",
             &format!(
-                "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"anat-1-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"query\":\"q-{i}\",\"lenses\":[\"scalars\",\"graphemes\"],\"budget\":{{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
+                "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"anat-1-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"query\":\"q-{i}\",\"lenses\":[\"scalars\",\"graphemes\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
             ),
         );
         let anat_res = parse_json(&engine.handle_json_only(&req));
@@ -2145,7 +2134,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
             qid,
             "1",
             &format!(
-                "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run_id}-accepted\",\"range\":{{\"value\":\"val-{run_id}-accepted\",\"space\":\"space-{run_id}-accepted\",\"start\":0,\"end\":1}},\"query\":\"q-{qid}\",\"budget\":{{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
+                "{{\"op\":\"read-value\",\"run\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\"}},\"value\":\"val-{run_id}-accepted\",\"range\":{{\"value\":\"val-{run_id}-accepted\",\"space\":\"space-{run_id}-accepted\",\"start\":0,\"end\":1}},\"query\":\"q-{qid}\",\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
             ),
         )
     };
@@ -2222,7 +2211,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-mal-e1",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-mal-e1\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-mal-e1\",\"lenses\":[\"anatomy\",\"grapheme\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-mal-e1\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-mal-e1\",\"lenses\":[\"anatomy\",\"grapheme\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_req));
@@ -2312,12 +2301,12 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
 
     // Admission evaluation STILL stops strictly at first invalid byte [1, 2)
     let pol_ident = run_key_policy(&mut engine, "prose@1:any");
-    let cb = default_core_budget_json(65536);
+    let cb = default_core_options_json(65536);
     let eval_req = envelope(
         "eval-mal-e1",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-eval-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":16,\"observations\":64,\"refused_candidate\":false,\"edit_map\":false}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-eval-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":16,\"observations\":64,\"refused_candidate\":false}}}}}}"
         ),
     );
     let eval_res = parse_json(&engine.handle_json_only(&eval_req));
@@ -2364,7 +2353,8 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     assert_eq!(ref_span.get("start").unwrap().as_u64(), Some(1));
     assert_eq!(ref_span.get("end").unwrap().as_u64(), Some(2));
 
-    // 2. UTF-16LE bytes with two unpaired surrogates + valid tail + tiny work budget yielding unexamined
+    // 2. UTF-16LE bytes with two unpaired surrogates + valid tail + tiny retained-bytes budget
+    // yielding unexamined
     let utf16_mal: Vec<u8> = [0x41u16, 0xD800u16, 0x42u16, 0xDC00u16, 0x43u16]
         .iter()
         .flat_map(|u| u.to_le_bytes())
@@ -2374,7 +2364,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-u16",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-u16-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-u16-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res_u16 = parse_json(&engine.handle_json_only(&insp_u16));
@@ -2420,7 +2410,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-u16-tiny",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-u16-tiny\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"3\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-u16-tiny\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"100\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res_tiny = parse_json(&engine.handle_json_only(&insp_u16_tiny));
@@ -2471,7 +2461,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-win",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-win-32k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"win-32k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003}},\"query\":\"q-win\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":16}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-win-32k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"win-32k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003}},\"query\":\"q-win\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":16}}}}"
         ),
     );
     let win_res = parse_json(&engine.handle_json_only(&win_req));
@@ -2518,7 +2508,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-bad-scan",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-bad-scan\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"bogus\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-bad\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-bad-scan\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"bogus\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-bad\",\"lenses\":[\"anatomy\"],\"budget\":{{\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let bad_res = parse_json(&engine.handle_json_only(&bad_scan));
@@ -2551,7 +2541,7 @@ fn findings_and_observations_cut_at_their_caps_report_truncated() {
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
     let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
-    let cb = default_core_budget_json(65_536);
+    let cb = default_core_options_json(65_536);
 
     // 300 right-to-left overrides, each refused by the direction-control rule, the
     // invisible-character rule and the Latin pack, and each an observation: more than the
@@ -2562,7 +2552,7 @@ fn findings_and_observations_cut_at_their_caps_report_truncated() {
         "eval-many-rlo",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-many-rlo\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"many-rlo\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_budget\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":256,\"exclude_plain_whitespace\":true,\"refused_candidate\":true,\"edit_map\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-many-rlo\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"many-rlo\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":256,\"exclude_plain_whitespace\":true,\"refused_candidate\":true}}}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&req));

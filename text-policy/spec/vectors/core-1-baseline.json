@@ -7,9 +7,8 @@
     "These examples record the pre-1.0 implementation. See ../core-1.md.",
     "Fields ending in _hex contain hexadecimal bytes. All source ranges are half-open byte offsets in the original input.",
     "A named field uses its built-in rules and the listed packs. A custom policy starts with no rules and has an unrestricted repertoire if no packs are listed. The reject and repair lists select custom actions. Limits specify inclusive maxima on the final output.",
-    "Refusals all refer to the original input. The repertoire is a matcher. An unavailable limit count records a proven violation whose count did not finish. Reported exceeded limits are in report order.",
-    "Equivalence pairs require both inputs to pass unless first_refusal is specified. The second input always passes.",
-    "A missing budget means sufficient resources. Explicit work and findings caps use the pre-1.0 Rust implementation's accounting."
+    "Refusals all refer to the original input. The repertoire is a matcher. Reported exceeded limits are in report order.",
+    "Equivalence pairs require both inputs to pass unless first_refusal is specified. The second input always passes."
   ],
   "refusals": [
     {
@@ -341,18 +340,10 @@
   ],
   "limit_cases": [
     {
-      "id": "repaired-limit-priority",
-      "input_hex": "61620d",
-      "policy": {"repair": ["cr@1"], "limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}]},
-      "budget": {"findings": 0, "work": 12},
-      "expected": {"outcome": "incomplete", "resource": "work"}
-    },
-    {
       "id": "repaired-limit-priority-scalars",
       "input_hex": "61620d63",
       "policy": {"repair": ["cr@1"], "limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}]},
-      "budget": {"findings": 0, "work": 17},
-      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [], "unavailable_limit_count": {"unit": "scalars", "max": 2}, "deciding_limit": {"unit": "scalars", "max": 2}}
+      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "scalars", "max": 2}, {"unit": "utf16", "max": 0}], "deciding_limit": {"unit": "scalars", "max": 2}}
     },
     {
       "id": "unchanged-unit-order",
@@ -370,15 +361,13 @@
       "id": "recount-tie-break",
       "input_hex": "61620d",
       "policy": {"repair": ["cr@1"], "limits": [{"unit": "scalars", "max": 0}, {"unit": "utf16", "max": 0}]},
-      "budget": {"findings": 0, "work": 12},
-      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [], "unavailable_limit_count": {"unit": "scalars", "max": 0}, "deciding_limit": {"unit": "scalars", "max": 0}}
+      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "scalars", "max": 0}, {"unit": "utf16", "max": 0}], "deciding_limit": {"unit": "scalars", "max": 0}}
     },
     {
       "id": "byte-cap-before-recount",
       "input_hex": "61620d",
       "policy": {"repair": ["cr@1"], "limits": [{"unit": "bytes", "max": 2}, {"unit": "utf16", "max": 0}]},
-      "budget": {"findings": 0, "work": 11},
-      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "bytes", "max": 2}], "deciding_limit": {"unit": "bytes", "max": 2}}
+      "expected": {"outcome": "max_limit_exceeded", "exceeded_limits": [{"unit": "bytes", "max": 2}, {"unit": "utf16", "max": 0}], "deciding_limit": {"unit": "bytes", "max": 2}}
     }
   ]
 }

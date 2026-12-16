@@ -2,18 +2,17 @@ use std::ops::Range;
 
 use crate::Edition;
 
-use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl, WorkMeter};
+use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl};
 use crate::{Class, Exhaustion, FindingKind, RuleId, checks, emoji};
 
 pub(crate) fn run_non_nfc(
     edition: Edition,
     text: &str,
-    closed: bool,
     acct: &mut Accounting<'_>,
     mut emit: impl FnMut(Range<usize>, &mut Accounting<'_>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut match_acct = AccountingMatchMeter(acct);
-    let res = edition.normalization_changes(text, closed, &mut match_acct, |change, match_acct| {
+    let res = edition.normalization_changes(text, true, &mut match_acct, |change, match_acct| {
         let span = change.start()..change.start() + change.source().len();
         match emit(span, match_acct.0)? {
             MatchControl::Continue => Ok(()),
@@ -30,35 +29,21 @@ pub(crate) fn run_non_nfc(
 pub(super) fn run_rule(
     edition: Edition,
     text: &str,
-    closed: bool,
     rule: RuleId,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(
-        Option<Range<usize>>,
-        FindingKind,
-        &mut WorkMeter,
-    ) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Option<Range<usize>>, FindingKind) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     match rule {
-        RuleId::TAG_PAYLOADS_V1 => tags(edition, text, closed, work, |span, kind, work| {
-            emit(Some(span), kind, work)
-        }),
+        RuleId::TAG_PAYLOADS_V1 => tags(edition, text, |span, kind| emit(Some(span), kind)),
         RuleId::EMOJI_V1 => {
             if !edition.has_emoji_data() {
                 return Err(Exhaustion::Internal);
             }
-            let res = emoji::matches(
-                edition,
-                text,
-                closed,
-                work,
-                |_, matched, work| -> Result<(), MatchBreak> {
-                    match emit(Some(matched), FindingKind::Emoji, work)? {
-                        MatchControl::Continue => Ok(()),
-                        MatchControl::Decided(()) => Err(MatchBreak::Decided),
-                    }
-                },
-            );
+            let res = emoji::matches(edition, text, |_, matched| -> Result<(), MatchBreak> {
+                match emit(Some(matched), FindingKind::Emoji)? {
+                    MatchControl::Continue => Ok(()),
+                    MatchControl::Decided(()) => Err(MatchBreak::Decided),
+                }
+            });
             match res {
                 Ok(()) => Ok(MatchControl::Continue),
                 Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
@@ -72,9 +57,7 @@ pub(super) fn run_rule(
         | RuleId::STYLED_ALPHANUMERICS_V1
         | RuleId::PRIVATE_USE_V1
         | RuleId::UNASSIGNED_V1 => {
-            checks::scalar_rule(edition, text, closed, rule, work, |span, kind, work| {
-                emit(Some(span), kind, work)
-            })
+            checks::scalar_rule(edition, text, rule, |span, kind| emit(Some(span), kind))
         }
         RuleId::INVISIBLES_V1 => {
             if !edition.has_emoji_data() {
@@ -83,76 +66,53 @@ pub(super) fn run_rule(
             checks::invisible(
                 edition,
                 text,
-                closed,
-                work,
-                |span, kind, work| emit(Some(span), kind, work),
+                |span, kind| emit(Some(span), kind),
                 |_, _| Ok(()),
             )
         }
         // NFC normalization allocates scratch and must run through `run_non_nfc` with `Accounting`.
         RuleId::NON_NFC_V1 => Err(Exhaustion::Internal),
-        RuleId::CR_V1 => line_breaks(text, closed, work, |span, kind, work| {
+        RuleId::CR_V1 => line_breaks(text, |span, kind| {
             if matches!(kind, FindingKind::HardBreak { .. }) {
                 Ok(MatchControl::Continue)
             } else {
-                emit(Some(span), kind, work)
+                emit(Some(span), kind)
             }
         }),
-        RuleId::LINE_BREAKS_V1 => line_breaks(text, closed, work, |span, kind, work| {
-            emit(Some(span), kind, work)
-        }),
+        RuleId::LINE_BREAKS_V1 => line_breaks(text, |span, kind| emit(Some(span), kind)),
         RuleId::PASTE_DEBRIS_V1 | RuleId::SPACE_VARIANTS_V1 | RuleId::HYPHEN_VARIANTS_V1 => {
-            paste_scalars(
-                edition,
-                rule,
-                text,
-                closed,
-                work,
-                |span, scalar, _, work| {
-                    let kind = FindingKind::Scalar {
-                        scalar,
-                        classes: edition.classes(scalar),
-                    };
-                    emit(Some(span), kind, work)
-                },
-            )
+            paste_scalars(edition, rule, text, |span, scalar, _| {
+                let kind = FindingKind::Scalar {
+                    scalar,
+                    classes: edition.classes(scalar),
+                };
+                emit(Some(span), kind)
+            })
         }
         RuleId::NONSTANDARD_SEPARATORS_V1 => {
-            checks::nonstandard_separators(edition, text, closed, work, |span, kind, work| {
-                emit(Some(span), kind, work)
-            })
+            checks::nonstandard_separators(edition, text, |span, kind| emit(Some(span), kind))
         }
-        RuleId::LINE_END_WHITESPACE_V1 => {
-            line_end_whitespace(edition, text, closed, work, |span, work| {
-                emit(Some(span), FindingKind::LineEndWhitespace, work)
-            })
-        }
-        RuleId::OUTER_WHITESPACE_V1 => {
-            outer_whitespace(edition, text, closed, work, |span, work| {
-                emit(span, FindingKind::OuterWhitespace, work)
-            })
-        }
-        RuleId::REPEATED_SPACES_V1 => repeated_spaces(edition, text, closed, work, |span, work| {
-            emit(span, FindingKind::RepeatedSpaces, work)
+        RuleId::LINE_END_WHITESPACE_V1 => line_end_whitespace(edition, text, |span| {
+            emit(Some(span), FindingKind::LineEndWhitespace)
         }),
-        RuleId::DETACHED_MARKS_V1 => {
-            checks::detached_marks(edition, text, closed, work, |span, work| {
-                emit(span, FindingKind::InvalidMarkSequence, work)
-            })
-        }
-        RuleId::EXCESSIVE_MARKS_V1 => {
-            checks::excessive_marks(edition, text, closed, work, |span, work| {
-                emit(span, FindingKind::ExcessiveMarks, work)
-            })
-        }
-        RuleId::BLANK_V1 => checks::blank(edition, text, closed, work, |span, work| {
-            emit(Some(span), FindingKind::BlankField, work)
+        RuleId::OUTER_WHITESPACE_V1 => outer_whitespace(edition, text, |span| {
+            emit(span, FindingKind::OuterWhitespace)
         }),
-        RuleId::MIXED_SCRIPT_WORDS_V1 => {
-            checks::mixed_script_words(edition, text, closed, work, |span, work| {
-                emit(span, FindingKind::MixedScriptWord, work)
-            })
-        }
+        RuleId::REPEATED_SPACES_V1 => repeated_spaces(edition, text, |span| {
+            emit(span, FindingKind::RepeatedSpaces)
+        }),
+        RuleId::DETACHED_MARKS_V1 => checks::detached_marks(edition, text, |span| {
+            emit(span, FindingKind::InvalidMarkSequence)
+        }),
+        RuleId::EXCESSIVE_MARKS_V1 => checks::excessive_marks(edition, text, |span| {
+            emit(span, FindingKind::ExcessiveMarks)
+        }),
+        RuleId::BLANK_V1 => checks::blank(edition, text, |span| {
+            emit(Some(span), FindingKind::BlankField)
+        }),
+        RuleId::MIXED_SCRIPT_WORDS_V1 => checks::mixed_script_words(edition, text, |span| {
+            emit(span, FindingKind::MixedScriptWord)
+        }),
     }
 }
 
@@ -160,25 +120,18 @@ pub(super) fn paste_scalars(
     edition: Edition,
     rule: RuleId,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(
-        Range<usize>,
-        char,
-        &'static str,
-        &mut WorkMeter,
-    ) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Range<usize>, char, &'static str) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut prev = None;
     let mut non_joiners = checks::NonJoinerScan::new();
     let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    while let Some((at, scalar)) = chars.next() {
         let previous = prev;
         if !checks::is_unconditional_paste_debris(scalar) {
             prev = Some(scalar);
         }
         let non_joiner = if rule == RuleId::PASTE_DEBRIS_V1 && scalar == '\u{200C}' {
-            non_joiners.classify(edition, text, at + scalar.len_utf8(), closed, work)?
+            Some(non_joiners.classify(edition, text, at + scalar.len_utf8())?)
         } else {
             None
         };
@@ -188,9 +141,7 @@ pub(super) fn paste_scalars(
         let replacement = match (rule, scalar) {
             (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
             (RuleId::PASTE_DEBRIS_V1, '\u{200B}') => {
-                if checks::se_asian_zwsp_context(edition, previous, chars.as_str(), closed, work)?
-                    != Some(false)
-                {
+                if checks::se_asian_zwsp_context(edition, previous, chars.as_str()) {
                     continue;
                 }
                 ""
@@ -209,7 +160,7 @@ pub(super) fn paste_scalars(
             _ => continue,
         };
         if matches!(
-            emit(at..at + scalar.len_utf8(), scalar, replacement, work)?,
+            emit(at..at + scalar.len_utf8(), scalar, replacement)?,
             MatchControl::Decided(())
         ) {
             return Ok(MatchControl::Decided(()));
@@ -229,24 +180,21 @@ pub(super) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
 pub(super) fn line_end_whitespace(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Range<usize>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Range<usize>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut run = None;
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    for (at, scalar) in text.char_indices() {
         if is_horizontal_whitespace(edition, scalar) {
             run.get_or_insert(at);
         } else if let Some(start) = run.take()
             && is_line_break(scalar)
-            && matches!(emit(start..at, work)?, MatchControl::Decided(()))
+            && matches!(emit(start..at)?, MatchControl::Decided(()))
         {
             return Ok(MatchControl::Decided(()));
         }
     }
-    if let Some(start) = run.filter(|_| closed)
-        && matches!(emit(start..text.len(), work)?, MatchControl::Decided(()))
+    if let Some(start) = run
+        && matches!(emit(start..text.len())?, MatchControl::Decided(()))
     {
         return Ok(MatchControl::Decided(()));
     }
@@ -256,29 +204,21 @@ pub(super) fn line_end_whitespace(
 pub(super) fn outer_whitespace(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Option<Range<usize>>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut run = None;
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    for (at, scalar) in text.char_indices() {
         if edition.classes(scalar).contains(Class::WhiteSpace) {
-            if at == 0 && matches!(emit(None, work)?, MatchControl::Decided(())) {
+            if at == 0 && matches!(emit(None)?, MatchControl::Decided(())) {
                 return Ok(MatchControl::Decided(()));
             }
             run.get_or_insert(at);
-        } else if run.take() == Some(0)
-            && matches!(emit(Some(0..at), work)?, MatchControl::Decided(()))
-        {
+        } else if run.take() == Some(0) && matches!(emit(Some(0..at))?, MatchControl::Decided(())) {
             return Ok(MatchControl::Decided(()));
         }
     }
-    if let Some(start) = run.filter(|_| closed)
-        && matches!(
-            emit(Some(start..text.len()), work)?,
-            MatchControl::Decided(())
-        )
+    if let Some(start) = run
+        && matches!(emit(Some(start..text.len()))?, MatchControl::Decided(()))
     {
         return Ok(MatchControl::Decided(()));
     }
@@ -288,17 +228,14 @@ pub(super) fn outer_whitespace(
 fn repeated_spaces(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Option<Range<usize>>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut run: Option<(usize, bool)> = None;
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    for (at, scalar) in text.char_indices() {
         if is_horizontal_whitespace(edition, scalar) {
             if let Some((_, multiple)) = &mut run {
                 if !*multiple {
-                    if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                    if matches!(emit(None)?, MatchControl::Decided(())) {
                         return Ok(MatchControl::Decided(()));
                     }
                     *multiple = true;
@@ -307,16 +244,13 @@ fn repeated_spaces(
                 run = Some((at, false));
             }
         } else if let Some((start, true)) = run.take()
-            && matches!(emit(Some(start..at), work)?, MatchControl::Decided(()))
+            && matches!(emit(Some(start..at))?, MatchControl::Decided(()))
         {
             return Ok(MatchControl::Decided(()));
         }
     }
-    if let Some((start, true)) = run.filter(|_| closed)
-        && matches!(
-            emit(Some(start..text.len()), work)?,
-            MatchControl::Decided(())
-        )
+    if let Some((start, true)) = run
+        && matches!(emit(Some(start..text.len()))?, MatchControl::Decided(()))
     {
         return Ok(MatchControl::Decided(()));
     }
@@ -333,13 +267,11 @@ fn payload(c: char) -> Option<u8> {
 fn tags(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Range<usize>, FindingKind) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut previous = None;
     let mut chars = text.char_indices();
-    while let Some((at, c)) = work.next_char_index(&mut chars)? {
+    while let Some((at, c)) = chars.next() {
         let Some(mut byte) = payload(c) else {
             previous = Some((at, c));
             continue;
@@ -349,7 +281,6 @@ fn tags(
         let mut language_valid = true;
         let mut primary = true;
         let mut part_len = 0;
-        work.charge_u64(1)?;
         loop {
             if let Some(slot) = ascii.get_mut(len) {
                 *slot = byte;
@@ -370,31 +301,23 @@ fn tags(
             // UTF-8 byte order lets us recognize another payload scalar
             // without advancing past the run's boundary.
             let lookahead = chars.as_str().as_bytes().get(..4);
-            work.record_reads(lookahead.map_or(0, <[u8]>::len));
             if !lookahead.is_some_and(|bytes| {
                 ("\u{E0020}".as_bytes()..="\u{E007E}".as_bytes()).contains(&bytes)
             }) {
                 break;
             }
-            work.charge_u64(1)?;
             byte = chars
                 .next()
                 .and_then(|(_, c)| payload(c))
                 .ok_or(Exhaustion::Internal)?;
         }
         let rest = chars.as_str();
-        if rest.is_empty() && !closed {
-            break;
-        }
         let end = text.len() - rest.len();
         let legacy = matches!(previous, Some((_, '\u{E0001}')))
             && language_valid
             && (1..=8).contains(&part_len);
         let flag = matches!(previous, Some((_, '🏴')))
-            && {
-                work.record_reads(rest.len().min(4));
-                rest.starts_with("\u{E007F}")
-            }
+            && rest.starts_with("\u{E007F}")
             && ascii
                 .get(..len)
                 .and_then(|id| std::str::from_utf8(id).ok())
@@ -402,7 +325,7 @@ fn tags(
         if !flag
             && !legacy
             && matches!(
-                emit(at..end, FindingKind::TagPayload, work)?,
+                emit(at..end, FindingKind::TagPayload)?,
                 MatchControl::Decided(())
             )
         {
@@ -415,21 +338,15 @@ fn tags(
 
 pub(super) fn line_breaks(
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut visit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut visit: impl FnMut(Range<usize>, FindingKind) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut chars = text.char_indices();
-    while let Some((at, c)) = work.next_char_index(&mut chars)? {
+    while let Some((at, c)) = chars.next() {
         let (end, kind) = match c {
             '\r' => {
-                let next = chars.as_str().as_bytes().first();
-                work.record_reads(usize::from(next.is_some()));
-                if next == Some(&b'\n') {
-                    work.next_char_index(&mut chars)?;
+                if chars.as_str().starts_with('\n') {
+                    chars.next();
                     (at + 2, FindingKind::CrLf)
-                } else if next.is_none() && !closed {
-                    break;
                 } else {
                     (at + 1, FindingKind::Cr)
                 }
@@ -437,7 +354,7 @@ pub(super) fn line_breaks(
             _ if is_line_break(c) => (at + c.len_utf8(), FindingKind::HardBreak { scalar: c }),
             _ => continue,
         };
-        if matches!(visit(at..end, kind, work)?, MatchControl::Decided(())) {
+        if matches!(visit(at..end, kind)?, MatchControl::Decided(())) {
             return Ok(MatchControl::Decided(()));
         }
     }

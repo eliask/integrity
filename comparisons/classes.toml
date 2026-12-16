@@ -3,7 +3,7 @@
 
 gaps = [
     "Pick a pack or unrestricted field profile (`prose@1` or `label@1`) for the writing and renderer you support. Limited packs can refuse legitimate text including polytonic Greek and some Japanese names; use `Repertoire::unrestricted()` for multilingual display names and prose.",
-    "Set input, work and output budgets for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.",
+    "Set input, output and storage caps for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.",
     "Paste guards and the experimental broker cover particular paths. Recipient binding across forwarders, cancellation and fresh keystrokes need end-to-end checks.",
 ]
 
@@ -71,7 +71,7 @@ class = "NFC output expansion"
 description = "A canonical decomposition can increase UTF-8 size."
 example = "\\u{0344} → \\u{0308}\\u{0301}"
 consequence = "The normalized value exceeds the caller’s output allowance."
-handling = "With text-policy, repair non-nfc@1 with Budget.output_bytes. An over-cap result is Incomplete."
+handling = "With text-policy, repair non-nfc@1 under an output cap. An over-cap result is an output capacity error with no text."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", rule = "non-nfc@1", scalar = "U+0344" },
@@ -186,13 +186,13 @@ class = "Starterless mark floods"
 description = "Long runs of combining marks can start without a base."
 example = "\\u{0301} × 100000"
 consequence = "NFC scans, orders and compares a large run."
-handling = "Set text-policy’s work budget when rejecting or repairing non-nfc@1."
+handling = "With text-policy, rejecting or repairing non-nfc@1 normalizes the run in working storage, checked against the storage cap at each allocation. The default caps for the run’s length admit it."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/core_rules.rs::nfc_reject_and_repair_meter_long_combining_run_comparison", rule = "non-nfc@1", scalar = "U+0301" },
+    { test = "text-policy/tests/core_rules.rs::nfc_reject_and_repair_fit_a_long_combining_run_in_default_storage", rule = "non-nfc@1", scalar = "U+0301" },
 ]
 incidents = []
-gaps = "Metered normalization uses growable scratch. There is no fixed-cap streaming normalizer."
+gaps = "Normalization scratch grows up to the storage cap, and the worst-case suites check its growth up to the input cap. There is no fixed-cap streaming normalizer."
 
 [[classes]]
 family = "Resource exhaustion"
@@ -200,13 +200,13 @@ class = "Alternating combining classes"
 description = "In NFC, different canonical combining classes determine the order of marks."
 example = "(\\u{0315}\\u{0300}) × 1024"
 consequence = "Ordering the run consumes work before a verdict is available."
-handling = "Set `Budget.work` with non-nfc@1 repair. The fixture returns `Incomplete` at three work units per input byte and produces canonically ordered output at 100 million units."
+handling = "With non-nfc@1 repair, the storage cap bounds the ordering scratch. One byte below the smallest cap that completes, the fixture gives a storage capacity error with no result; at that cap it gives the canonically ordered output."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::normalization_budgets_cover_alternating_classes_and_decomposition", rule = "non-nfc@1", scalar = "U+0315" },
 ]
 incidents = [{ label = "Related incident in Django URLField (CVE-2026-25673)", url = "https://www.djangoproject.com/weblog/2026/mar/03/security-releases/", limitation = "The advisory documents slow NFKC on Windows." }]
-gaps = "The test measures the total work budget for repair. Individual normalization steps have no separate measurement."
+gaps = "The test measures the storage the whole repair needs. Individual normalization steps have no separate measurement."
 
 [[classes]]
 family = "Resource exhaustion"
@@ -214,13 +214,13 @@ class = "Decomposition expansion"
 description = "One source scalar can produce multiple intermediate scalars."
 example = "\\u{0344} × 1024"
 consequence = "Normalization scratch can exceed the source scalar count."
-handling = "Set `Budget.work` with non-nfc@1 repair. The fixture returns `Incomplete` at three work units per input byte and produces the decomposed output at 100 million units."
+handling = "With non-nfc@1 repair, the storage cap bounds the decomposition scratch and the output cap bounds the decomposed text. An output cap one byte below its length gives an output capacity error with no text."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::normalization_budgets_cover_alternating_classes_and_decomposition", rule = "non-nfc@1", scalar = "U+0344" },
 ]
 incidents = []
-gaps = "The test measures total repair work. Budget.output_bytes separately caps the returned text."
+gaps = "The caps bound the whole repair. Individual normalization steps have no separate cap."
 
 [[classes]]
 family = "Resource exhaustion"
@@ -228,10 +228,10 @@ class = "Very long clusters"
 description = "A single grapheme can contain many scalars, even with combining class zero."
 example = "\\u{1100} × 4096"
 consequence = "A grapheme-only limit can admit a large value."
-handling = "With text-policy, pair the grapheme limit with a byte limit and set `Budget.work`."
+handling = "With text-policy, pair the grapheme limit with a byte limit. The input cap bounds the whole call."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/conformance.rs::a_single_cluster_can_exhaust_a_byte_or_work_budget", scalar = "U+1100" },
+    { test = "text-policy/tests/conformance.rs::a_single_cluster_passes_a_grapheme_limit_but_not_a_byte_limit", scalar = "U+1100" },
 ]
 incidents = [{ label = "Ash grapheme length limit (CVE-2026-82752)", url = "https://cna.erlef.org/cves/CVE-2026-82752.html" }]
 gaps = "No per-cluster maximum or fixed-cap streaming guarantee."
@@ -242,7 +242,7 @@ class = "Finding amplification"
 description = "Overlapping checks can produce many diagnostics."
 example = "One \\xFF followed by 100000 NULs"
 consequence = "Retaining every finding can dominate memory or report size."
-handling = "With text-policy, set ReportOptions::findings and Budget.work. A known refusal survives a zero findings cap."
+handling = "With text-policy, set ReportOptions::findings. Retained findings stop at that count, with exact totals. A known refusal survives a zero findings cap, and a malformed prefix refuses without storage."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::finding_amplification_refuses_malformed_bytes_and_caps_retained_findings", bytes = "\\xFF" },
@@ -257,7 +257,7 @@ class = "Repair output growth"
 description = "A replacement or assembled result can exceed the remaining output allowance."
 example = "NFC of \\u{0344} × 50000"
 consequence = "Materializing a large replacement can exceed the caller’s budget."
-handling = "With text-policy, cap Budget.output_bytes and check remaining capacity before materializing replacements."
+handling = "With text-policy, set the output cap. Repairs check it before materializing a replacement, and a result over it gives an output capacity error with no text."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::repairs_preflight_output_capacity_before_materialization", rule = "non-nfc@1", scalar = "U+0344" },
@@ -271,7 +271,7 @@ class = "Stalled streaming"
 description = "A stream stops providing or accepting chunks mid-operation."
 example = "One input byte, then no progress"
 consequence = "A caller can hold state indefinitely."
-handling = "No streaming normalization API or stream deadline. text-policy meters work on supplied input."
+handling = "No streaming normalization API or stream deadline. text-policy caps the supplied input before decoding it."
 status = "unsupported"
 incidents = []
 gaps = "Fixed-cap streaming and progress under backpressure remain open."
@@ -535,7 +535,7 @@ class = "Truncated or split UTF-8"
 description = "A read or byte budget can stop inside a scalar."
 example = "The first UTF-8 byte of \\u{00E9} at EOF or at an input budget boundary"
 consequence = "A broken value can be mistaken for a valid prefix."
-handling = "With text-policy, inspection distinguishes malformed EOF from an incomplete input-budget scan."
+handling = "With text-policy, inspection reports malformed EOF as invalid encoding and does not decode an input longer than the input cap, so it never inspects a cut prefix."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", scalar = "U+00E9" },

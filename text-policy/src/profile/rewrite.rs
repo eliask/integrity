@@ -6,7 +6,7 @@ use std::{
 use crate::Edition;
 use bounded_unicode::grapheme;
 
-use crate::accounting::{Accounting, WorkMeter, require_output_bytes};
+use crate::accounting::{Accounting, require_output_bytes};
 use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
 use crate::location::{EditBlock, EditPass};
 use crate::{Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId, checks, scan};
@@ -131,7 +131,6 @@ impl Rewrite<'_> {
         bytes: usize,
         acct: &mut Accounting<'_>,
     ) -> Result<usize, Exhaustion> {
-        acct.work.charge_u64(1)?;
         if self.blocks.is_empty() {
             self.output.clear();
         }
@@ -144,10 +143,8 @@ impl Rewrite<'_> {
             .saturating_add(u64::try_from(prefix.len()).unwrap_or(u64::MAX))
             .saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         require_output_bytes(needed, self.limit)?;
-        acct.work.read(prefix.len())?;
         acct.push_str_tracked(self.output, self.output_cap, prefix)?;
         let out_start = self.output.len();
-        acct.work.read(bytes)?;
         acct.reserve_str_tracked(self.output, self.output_cap, bytes)?;
         Ok(out_start)
     }
@@ -157,9 +154,7 @@ impl Rewrite<'_> {
         before: Range<usize>,
         out_start: usize,
         bytes: usize,
-        acct: &mut Accounting<'_>,
     ) -> Result<(Range<Offset>, Range<Offset>), Exhaustion> {
-        acct.work.record_scratch_bytes(self.output.len());
         debug_assert_eq!(self.output.len() - out_start, bytes);
         self.cursor = before.end;
 
@@ -179,7 +174,7 @@ impl Rewrite<'_> {
     ) -> Result<(Range<Offset>, Range<Offset>), Exhaustion> {
         let out_start = self.write_prefix(&before, bytes, acct)?;
         self.output.extend(replacement);
-        self.finish_replacement(before, out_start, bytes, acct)
+        self.finish_replacement(before, out_start, bytes)
     }
 
     fn write_replacement_str(
@@ -191,7 +186,7 @@ impl Rewrite<'_> {
         let bytes = replacement.len();
         let out_start = self.write_prefix(&before, bytes, acct)?;
         self.output.push_str(replacement);
-        self.finish_replacement(before, out_start, bytes, acct)
+        self.finish_replacement(before, out_start, bytes)
     }
 
     fn replace(
@@ -221,17 +216,11 @@ impl Rewrite<'_> {
         )?;
         let out_start = usize::try_from(rec_out.start).map_err(|_| Exhaustion::Internal)?;
         let nfc = self.output.get(out_start..).ok_or(Exhaustion::Internal)?;
-        let prefix = common_edge(
-            original.chars(),
-            nfc.chars(),
-            |chars| chars.next(),
-            &mut acct.work,
-        )?;
+        let prefix = common_edge(original.chars(), nfc.chars(), |chars| chars.next())?;
         let suffix = common_edge(
             original.get(prefix..).ok_or(Exhaustion::Internal)?.chars(),
             nfc.get(prefix..).ok_or(Exhaustion::Internal)?.chars(),
             |chars| chars.next_back(),
-            &mut acct.work,
         )?;
         let prefix_off = Offset::try_from(prefix).map_err(|_| Exhaustion::Internal)?;
         let suffix_off = Offset::try_from(suffix).map_err(|_| Exhaustion::Internal)?;
@@ -257,14 +246,11 @@ fn common_edge(
     mut before: Chars<'_>,
     mut after: Chars<'_>,
     next: impl Fn(&mut Chars<'_>) -> Option<char>,
-    work: &mut WorkMeter,
 ) -> Result<usize, Exhaustion> {
     let mut bytes = 0;
     while !before.as_str().is_empty() && !after.as_str().is_empty() {
-        work.charge_u64(1)?;
         let from = next(&mut before).ok_or(Exhaustion::Internal)?;
         let to = next(&mut after).ok_or(Exhaustion::Internal)?;
-        work.record_reads(from.len_utf8() + to.len_utf8());
         if from != to {
             break;
         }
@@ -355,13 +341,11 @@ fn run_rewrite(
     match rule {
         RuleId::CR_V1 => {
             let mut chars = input.char_indices();
-            while let Some((at, c)) = acct.work.next_char_index(&mut chars)? {
+            while let Some((at, c)) = chars.next() {
                 let span = match c {
                     '\r' => {
-                        let next = chars.as_str().as_bytes().first();
-                        acct.work.record_reads(usize::from(next.is_some()));
-                        if next == Some(&b'\n') {
-                            acct.work.next_char_index(&mut chars)?;
+                        if chars.as_str().starts_with('\n') {
+                            chars.next();
                             at..at + 2
                         } else {
                             at..at + 1
@@ -376,19 +360,13 @@ fn run_rewrite(
             let mut prev = None;
             let mut non_joiners = checks::NonJoinerScan::new();
             let mut chars = input.char_indices();
-            while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
+            while let Some((at, scalar)) = chars.next() {
                 let previous = prev;
                 if !checks::is_unconditional_paste_debris(scalar) {
                     prev = Some(scalar);
                 }
                 let non_joiner = if rule == RuleId::PASTE_DEBRIS_V1 && scalar == '\u{200C}' {
-                    non_joiners.classify(
-                        edition,
-                        input,
-                        at + scalar.len_utf8(),
-                        true,
-                        &mut acct.work,
-                    )?
+                    Some(non_joiners.classify(edition, input, at + scalar.len_utf8())?)
                 } else {
                     None
                 };
@@ -398,14 +376,7 @@ fn run_rewrite(
                 let replacement = match (rule, scalar) {
                     (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
                     (RuleId::PASTE_DEBRIS_V1, '\u{200B}') => {
-                        if checks::se_asian_zwsp_context(
-                            edition,
-                            previous,
-                            chars.as_str(),
-                            true,
-                            &mut acct.work,
-                        )? == Some(true)
-                        {
+                        if checks::se_asian_zwsp_context(edition, previous, chars.as_str()) {
                             continue;
                         }
                         ""
@@ -429,8 +400,7 @@ fn run_rewrite(
         RuleId::LINE_END_WHITESPACE_V1 => {
             check_line_end_marks(edition, input, acct)?;
             let mut run = None;
-            let mut chars = input.char_indices();
-            while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
+            for (at, scalar) in input.char_indices() {
                 if scan::is_horizontal_whitespace(edition, scalar) {
                     run.get_or_insert(at);
                 } else if let Some(start) = run.take()
@@ -445,8 +415,7 @@ fn run_rewrite(
         }
         RuleId::OUTER_WHITESPACE_V1 => {
             let mut run = None;
-            let mut chars = input.char_indices();
-            while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
+            for (at, scalar) in input.char_indices() {
                 if edition.classes(scalar).contains(crate::Class::WhiteSpace) {
                     run.get_or_insert(at);
                 } else if run.take() == Some(0) {
@@ -498,7 +467,6 @@ fn extract_coalesced_replacements(
     let mut max_run_len = 0usize;
     let mut total_bytes = 0usize;
     while let Some(first) = edits.get(cursor) {
-        acct.work.charge_u64(1)?;
         let out_start =
             usize::try_from(first.record_after().start).map_err(|_| Exhaustion::Internal)?;
         let mut in_end = first.record_before().end;
@@ -510,7 +478,6 @@ fn extract_coalesced_replacements(
             if next.record_before().start != in_end {
                 break;
             }
-            acct.work.charge_u64(1)?;
             in_end = next.record_before().end;
             out_end = usize::try_from(next.record_after().end).map_err(|_| Exhaustion::Internal)?;
             cursor += 1;
@@ -520,7 +487,6 @@ fn extract_coalesced_replacements(
         if out_end > pass_output.len() {
             return Err(Exhaustion::Internal);
         }
-        acct.work.read(repl_len)?;
         max_run_len = max_run_len.max(repl_len);
         total_bytes = total_bytes
             .checked_add(repl_len)
@@ -599,8 +565,7 @@ fn check_line_end_marks(
     let mut whitespace = None;
     let mut conflict = None;
     let mut end = input.len();
-    let mut chars = input.char_indices();
-    while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
+    for (at, scalar) in input.char_indices() {
         if scan::is_line_break(scalar) && conflict.is_some() {
             end = at;
             break;
@@ -664,21 +629,21 @@ impl<'a> BoundaryCursor<'a> {
         }
     }
 
-    fn has_boundary(&mut self, offset: usize, work: &mut WorkMeter) -> Result<bool, Exhaustion> {
+    fn has_boundary(&mut self, offset: usize) -> bool {
         while self.chars.offset() <= offset {
-            let Some((at, scalar)) = work.next_char_index(&mut self.chars)? else {
-                return Ok(true);
+            let Some((at, scalar)) = self.chars.next() else {
+                return true;
             };
             if self.boundaries.starts_cluster(scalar) {
                 self.cluster_start = at;
             }
         }
-        Ok(self.cluster_start == offset)
+        self.cluster_start == offset
     }
 
-    fn cluster(&mut self, work: &mut WorkMeter) -> Result<Range<Offset>, Exhaustion> {
+    fn cluster(&mut self) -> Result<Range<Offset>, Exhaustion> {
         let start = self.cluster_start;
-        while let Some((at, scalar)) = work.next_char_index(&mut self.chars)? {
+        for (at, scalar) in self.chars.by_ref() {
             if self.boundaries.starts_cluster(scalar) {
                 let s = Offset::try_from(start).map_err(|_| Exhaustion::Internal)?;
                 let e = Offset::try_from(at).map_err(|_| Exhaustion::Internal)?;
@@ -703,7 +668,7 @@ fn check_segmentation(
     let mut edits = blocks.iter();
     let (mut start, mut mapped_start) = (0usize, 0usize);
     loop {
-        let block = acct.work.next_entry(&mut edits)?;
+        let block = edits.next();
         let end = match block {
             Some(b) => usize::try_from(b.before().start).map_err(|_| Exhaustion::Internal)?,
             None => input.len(),
@@ -722,17 +687,17 @@ fn check_segmentation(
             // the two source edges map to the same output position.
             let mut offset = start;
             loop {
-                let old = before.has_boundary(offset, &mut acct.work)?;
-                let new = after.has_boundary(mapped_start + (offset - start), &mut acct.work)?;
+                let old = before.has_boundary(offset);
+                let new = after.has_boundary(mapped_start + (offset - start));
                 if old != new && !(offset == end && new && shortens_cluster) {
                     let mut sources = ConflictSources::new();
                     let res = if old {
-                        match after.cluster(&mut acct.work) {
+                        match after.cluster() {
                             Ok(cluster) => visit_sources(cluster, blocks, &mut sources, acct),
                             Err(ex) => Err(ex),
                         }
                     } else {
-                        match before.cluster(&mut acct.work) {
+                        match before.cluster() {
                             Ok(cluster) => sources.push(cluster, acct),
                             Err(ex) => Err(ex),
                         }
@@ -763,9 +728,8 @@ fn source_edge(
     offset: Offset,
     start: bool,
     blocks: &[EditBlock],
-    work: &mut WorkMeter,
 ) -> Result<(usize, Offset), Exhaustion> {
-    let (index, previous, next) = adjacent_blocks(blocks, work, |block| {
+    let (index, previous, next) = adjacent_blocks(blocks, |block| {
         let after = block.after();
         after.end < offset || (start && after.end == offset)
     })?;
@@ -783,16 +747,14 @@ fn source_edge(
 }
 
 // Keep the neighbours from the search so mapping needs no second lookup.
-fn adjacent_blocks<'a>(
-    blocks: &'a [EditBlock],
-    work: &mut WorkMeter,
+fn adjacent_blocks(
+    blocks: &[EditBlock],
     mut before: impl FnMut(&EditBlock) -> bool,
-) -> Result<(usize, Option<&'a EditBlock>, Option<&'a EditBlock>), Exhaustion> {
+) -> Result<(usize, Option<&EditBlock>, Option<&EditBlock>), Exhaustion> {
     let (mut lo, mut hi) = (0, blocks.len());
     let (mut previous, mut next) = (None, None);
     while lo < hi {
         let middle = lo + (hi - lo) / 2;
-        work.read(1)?;
         let block = blocks.get(middle).ok_or(Exhaustion::Internal)?;
         if before(block) {
             previous = Some(block);
@@ -812,10 +774,9 @@ fn visit_sources(
     acct: &mut Accounting<'_>,
 ) -> Result<(), Exhaustion> {
     let mut start = span.start;
-    let (index, mut source) = source_edge(start, true, blocks, &mut acct.work)?;
+    let (index, mut source) = source_edge(start, true, blocks)?;
     let mut remaining = blocks.get(index..).ok_or(Exhaustion::Internal)?;
     while !remaining.is_empty() {
-        acct.work.read(1)?;
         let (block, rest) = remaining.split_first().ok_or(Exhaustion::Internal)?;
         let after = block.after();
         let before = block.before();

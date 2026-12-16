@@ -33,11 +33,10 @@ mod scripts;
 mod sha256;
 
 pub use evaluation::*;
-pub use execution::{ACCOUNTING_EDITION, Budget, ExecutionUsage};
+pub use execution::Options;
 pub use ids::{PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
-    decode_ingress_with_accounting,
 };
 pub use ledger::{RepairLedger, RepairRecord};
 pub use location::{
@@ -58,7 +57,6 @@ pub use bounded_unicode::RawScript;
 
 use bounded_unicode::ScalarClasses;
 
-pub use bounded_unicode::{Meter, WorkBudget, WorkExhausted};
 pub use editions::Edition;
 
 const fn str_eq(a: &str, b: &str) -> bool {
@@ -77,23 +75,59 @@ const fn str_eq(a: &str, b: &str) -> bool {
     true
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// A capacity an [`Options`] cap bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum Resource {
-    InputBytes,
-    Work,
-    OutputBytes,
+    /// Bytes of UTF-8 text the call materializes.
+    Output,
+    /// Mandatory working storage held at once.
+    Storage,
 }
 
 impl fmt::Display for Resource {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
-            Self::InputBytes => "input byte",
-            Self::Work => "work",
-            Self::OutputBytes => "output byte",
+            Self::Output => "output",
+            Self::Storage => "storage",
         })
     }
 }
+
+/// Why an operation gave no result.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[non_exhaustive]
+pub enum OperationError {
+    /// The input is longer than the input cap of `limit` bytes, so it was not decoded or
+    /// evaluated.
+    InputTooLarge { limit: u64 },
+    /// The operation needed more of `resource` than its cap of `limit` bytes.
+    Capacity { resource: Resource, limit: u64 },
+    /// An allocation failed.
+    AllocationFailed,
+    /// An internal consistency check failed.
+    Internal,
+}
+
+impl fmt::Display for OperationError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InputTooLarge { limit } => {
+                write!(
+                    out,
+                    "input not evaluated: longer than the {limit}-byte input cap"
+                )
+            }
+            Self::Capacity { resource, limit } => {
+                write!(out, "needs more {resource} than its {limit}-byte cap")
+            }
+            Self::AllocationFailed => out.write_str("memory allocation failed"),
+            Self::Internal => out.write_str("internal evaluation failure"),
+        }
+    }
+}
+
+impl std::error::Error for OperationError {}
 
 /// Measurements of one valid UTF-8 spelling.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

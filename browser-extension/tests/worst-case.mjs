@@ -1,6 +1,6 @@
 // The extension's inspection on adversarial text up to its 524,288-unit cap: CPU time grows
 // within n log n as the text doubles, the WebAssembly memory stays within n log n and under its
-// ceiling, and every inspection ends as the text implies. The same thirteen input classes and
+// ceiling, and every inspection ends as the text implies. The same fourteen input classes and
 // CPU growth rules as text-policy/tests/worst_case.rs, run on the packaged engine; that test
 // counts heap use exactly, so it also checks memory between neighbouring sizes.
 //
@@ -23,7 +23,7 @@ const { createInspector, MAX_UNITS, FINDINGS_CAP } = await import(new URL("src/i
 const wasm = await readFile(new URL("engine/text_policy_ffi.wasm", PACKAGE));
 const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", PACKAGE), "utf8"));
 
-/** Each class is `prefix` followed by `unit` repeated to fill the size in UTF-16 units. */
+/** Each class is `prefix`, `unit` repeated to fill the size in UTF-16 units, then `suffix`. */
 const CLASSES = [
   ["mark-run", "a", "\u0301"],
   ["unsorted-marks", "a", "\u0301\u0316"],
@@ -38,6 +38,7 @@ const CLASSES = [
   ["decomposed-e", "", "e\u0301 "],
   ["hangul-jamo", "", "\u1100\u1161"],
   ["repeated-spaces", "a", " "],
+  ["spaces-before-crs", "a", " \r", "a"],
 ];
 
 /**
@@ -58,6 +59,7 @@ const AT_CAP = {
   "decomposed-e": `too-many-findings non-nfc@1=${FINDINGS_CAP}`,
   "hangul-jamo": `too-many-findings non-nfc@1=${FINDINGS_CAP}`,
   "repeated-spaces": "complete line-end-whitespace@1=1",
+  "spaces-before-crs": `too-many-findings controls-except-tab-lf@1=${FINDINGS_CAP}`,
 };
 
 const SIZES = [MAX_UNITS / 8, MAX_UNITS / 4, MAX_UNITS / 2, MAX_UNITS];
@@ -68,8 +70,9 @@ const MEMORY_SLACK = 1.2;
 const CPU_CEILING_MS = 2800;
 const MEMORY_CEILING = 96 * 2 ** 20;
 
-function text([, prefix, unit], units) {
-  return prefix + unit.repeat(Math.max(1, Math.floor((units - prefix.length) / unit.length)));
+function text([, prefix, unit, suffix = ""], units) {
+  const repeats = Math.max(1, Math.floor((units - prefix.length - suffix.length) / unit.length));
+  return prefix + unit.repeat(repeats) + suffix;
 }
 
 function describe(result) {

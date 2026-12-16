@@ -14,7 +14,6 @@ import {
 import { createSpecimen } from "../shared/specimen.mjs";
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { CURATED_EXAMPLES } from "../debugger/parts/engine-session.mjs";
-import { deriveBudgetPolicyForSpecimen } from "../debugger/budget.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
 import { compilePolicyDraft } from "../debugger/policy.mjs";
 import { buildCompactContextLine } from "../debugger/present.mjs";
@@ -953,15 +952,12 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     const client = getSharedEngineClient({ workerUrl: "${originPrefix}text-policy/worker.mjs" });
     const app = mountDebuggerPage(document.getElementById("mount-root"), {
       client,
-      sessionId: "inc-budget-test",
-      initialText: "Plain text long enough to exhaust tiny checking work budget immediately",
-      coreBudgetOverride: {
-        input_bytes: "65536",
-        output_bytes: "65536",
-        working_storage_bytes: "65536",
-        work: "5",
-        optional_work: "0",
-        optional_storage_bytes: "0",
+      sessionId: "inc-capacity-test",
+      initialText: "Plain text that needs more storage than a 64-byte storage cap",
+      coreOptionsOverride: {
+        input_bytes: "1048576",
+        output_bytes: "4194304",
+        storage_bytes: "64",
       },
     });
     await app.init();
@@ -976,8 +972,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       document.close();
     })()`);
     await cdp.waitFor(
-      "() => window.__INC_READY__ === true && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Could not finish')",
-      "Real WASM incomplete verdict via tiny coreBudgetOverride",
+      "() => window.__INC_READY__ === true && document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('storage cap')",
+      "Real WASM capacity stop via a tiny storage cap",
     );
     const incCheck = await cdp.evaluate(`({
       decText: document.querySelector('[data-part="decision"]').textContent,
@@ -987,21 +983,18 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
       scopeHidden: document.querySelector('[data-role="scope-bar"]')?.hidden ?? true,
       scopeText: document.querySelector('[data-role="scope-bar"]')?.textContent ?? '',
     })`);
-    assert.match(incCheck.decText, /Could not finish/);
-    assert.match(incCheck.decText, /than the page's checking limit allows/i);
-    assert.doesNotMatch(incCheck.markedText, /No marked characters/i);
-    assert.doesNotMatch(incCheck.markedText, /UTF-16 units/);
-    assert.equal(incCheck.markedHidden, true, "Incomplete state must hide redundant marked-list strip");
-    assert.equal(incCheck.scopeHidden, true, "Incomplete unwindowed state must hide redundant scope bar");
-    assert.match(incCheck.rulesEmptyText, /Checking ran out of allowed steps/);
-    await checkInvariants("Incomplete Could not finish 1280x800");
-    await capture("increment-e-incomplete-1280x800");
+    assert.match(incCheck.decText, /Could not inspect input/);
+    assert.match(incCheck.decText, /Not checked: this text needs more storage than the 64-byte storage cap\./);
+    assert.match(incCheck.markedText, /Inspection did not complete; characters were not scanned/);
+    assert.match(incCheck.rulesEmptyText, /Inspection did not complete, so whether rules matched is not known/);
+    await checkInvariants("Capacity stop 1280x800");
+    await capture("increment-e-capacity-stop-1280x800");
     await setViewport(1900, 1850);
-    await checkInvariants("Incomplete Could not finish 1900x1850");
-    await capture("increment-e-incomplete-1900x1850");
+    await checkInvariants("Capacity stop 1900x1850");
+    await capture("increment-e-capacity-stop-1900x1850");
     await setViewport(390, 844);
-    await checkInvariants("Incomplete Could not finish 390x844");
-    await capture("increment-e-incomplete-390x844");
+    await checkInvariants("Capacity stop 390x844");
+    await capture("increment-e-capacity-stop-390x844");
     await setViewport(1280, 800);
 
     // This host has no other-rules slot, so the full rule list stays inside the disclosure.
@@ -1070,6 +1063,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
 
     const capRes = await client.runPrimary({ op: "capabilities" });
     const capabilities = capRes.response.operation.capabilities;
+    const evaluateLimits = capabilities.capabilities.find((cap) => cap.id === "evaluate").limits;
     const repertoireSettings = [
       { label: "unrestricted", rep: { mode: "unrestricted" } },
       { label: "latin@1", rep: { mode: "pack-union", packs: ["latin@1"] } },
@@ -1129,7 +1123,6 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
               ? { mode: "packs", packs: setting.rep.packs }
               : { mode: "unrestricted" },
         });
-        const polBudget = deriveBudgetPolicyForSpecimen(spec).recommendedBudget;
         const evalRes = await client.runPrimary({
           op: "evaluate",
           key: {
@@ -1140,14 +1133,17 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
             provider: capabilities.provider,
             analysis_options: {},
             policy: compiled.policy.pinned,
-            core_budget: polBudget,
+            core_options: {
+              input_bytes: evaluateLimits.input_bytes,
+              output_bytes: evaluateLimits.output_bytes,
+              storage_bytes: evaluateLimits.storage_bytes,
+            },
             report_options: {
               counts: true,
               findings: 64,
               observations: 256,
               exclude_plain_whitespace: true,
               refused_candidate: true,
-              edit_map: true,
             },
           },
         });

@@ -4,15 +4,12 @@
 use std::collections::{BTreeSet, HashSet};
 
 use text_policy::{
-    Action, Budget, BuildError, DecidingTarget, Edition, Outcome, PackId, PackSet, PolicyBuilder,
+    Action, BuildError, DecidingTarget, Edition, Options, Outcome, PackId, PackSet, PolicyBuilder,
     PolicyMatcher, PresetId, RefusalClass, RefusalReason, RepairImpact, Repertoire, ReportOptions,
     RuleId, UnknownId,
 };
 
-const BUDGET: Budget = Budget::new()
-    .with_input_bytes(4096)
-    .with_work(262_144)
-    .with_output_bytes(4096);
+const OPTIONS: Options = Options::for_max_input(4096);
 
 #[test]
 fn rule_ids_round_trip_and_sort_lexically() {
@@ -176,13 +173,16 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
     assert!(policy.repertoire().is_unrestricted());
     assert_eq!(
         policy
-            .evaluate_with_options("こんにちは", BUDGET, &ReportOptions::default())
+            .evaluate_with_options("こんにちは", OPTIONS, &ReportOptions::default())
+            .unwrap()
             .accepted()
             .unwrap()
             .as_str(),
         "こんにちは"
     );
-    let ev_bidi = policy.evaluate_with_options("a\u{202E}b", BUDGET, &ReportOptions::default());
+    let ev_bidi = policy
+        .evaluate_with_options("a\u{202E}b", OPTIONS, &ReportOptions::default())
+        .unwrap();
     assert!(matches!(
         ev_bidi.outcome(),
         Outcome::Refuse(refused) if refused.deciding_refusal().class() == RefusalClass::Rule
@@ -205,13 +205,16 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
     assert_eq!(latin_policy.rules().count(), 0);
     assert_eq!(
         latin_policy
-            .evaluate_with_options("hello", BUDGET, &ReportOptions::default())
+            .evaluate_with_options("hello", OPTIONS, &ReportOptions::default())
+            .unwrap()
             .accepted()
             .unwrap()
             .as_str(),
         "hello"
     );
-    let ev_rep = latin_policy.evaluate_with_options("pаypal", BUDGET, &ReportOptions::default());
+    let ev_rep = latin_policy
+        .evaluate_with_options("pаypal", OPTIONS, &ReportOptions::default())
+        .unwrap();
     assert!(matches!(
         ev_rep.outcome(),
         Outcome::Refuse(refused) if refused.deciding_refusal().class() == RefusalClass::Rule

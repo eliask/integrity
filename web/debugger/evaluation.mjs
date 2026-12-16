@@ -4,17 +4,13 @@
  * Derives what the page shows from a settled Worker evaluation response, checked
  * against the expected `(specimenId, revision, interpretation, policy, providerBuild,
  * workerEpoch)`, where `policy` is the pinned tp1: string. It separates HostStatus from CoreOutcome (`Pass` /
- * `Refuse` / `Incomplete`), labels refused candidates as `"Candidate — not
- * admitted"`, discloses partial `ReportOptions`, and keeps stage work breakdown
- * explicitly `"not recorded until S4"` when absent.
+ * `Refuse`), labels refused candidates as `"Candidate — not admitted"` and
+ * discloses partial `ReportOptions`.
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
 
 import { validateFrame } from "../shared/protocol.mjs";
-
-export const STAGE_WORK_BREAKDOWN_S3_NOTICE =
-  "Stage work breakdown not recorded until S4; showing total mandatory core work only.";
 
 export class EvaluationError extends Error {
   constructor(code, message, details = undefined) {
@@ -175,14 +171,12 @@ export function deriveEvaluationViewModel({
 
   const evalHost = evaluation.host;
   const coreAvail = evaluation.core;
-  const usageAvail = evaluation.usage;
 
   let verdictKind = "unavailable";
   let compactVerdict = `Core unavailable (${coreAvail.status})`;
   let acceptedOutput = null;
   let refusedCandidate = null;
   let refusalSummary = null;
-  let incompleteSummary = null;
   let ledgerRef = null;
 
   if (coreAvail.status === "available" || coreAvail.status === "partial") {
@@ -231,20 +225,10 @@ export function deriveEvaluationViewModel({
           reason: core.candidate.reason,
         });
       }
-    } else {
-      // incomplete (engine budget/work exhaustion, distinct from host timeout and invalid-encoding!)
-      verdictKind = "incomplete";
-      compactVerdict = `Incomplete — ${core.exhaustion}`;
-      incompleteSummary = Object.freeze({
-        exhaustion: core.exhaustion,
-        evidenceId: core.evidence,
-        evidence: resolveEvidence(frame, core.evidence),
-        note: "Resource exhaustion prevented proof; not an encoding refusal or Pass.",
-      });
     }
   }
 
-  // Partial ReportOptions & stage work breakdown honesty
+  // Partial ReportOptions
   const partialReportDisclosures = Object.freeze({
     stages: summarizeAvailableField(frame.stages, "stages"),
     anatomy: summarizeAvailableField(frame.anatomy, "anatomy"),
@@ -252,25 +236,7 @@ export function deriveEvaluationViewModel({
     glyphs: summarizeAvailableField(frame.glyphs, "glyphs"),
     comparisons: summarizeAvailableField(frame.comparisons, "comparisons"),
     counterfactuals: summarizeAvailableField(frame.counterfactuals, "counterfactuals"),
-    optionalWork:
-      usageAvail.status === "available" || usageAvail.status === "partial"
-        ? summarizeAvailableField(usageAvail.value.optional_work, "optional_work")
-        : Object.freeze({ label: "optional_work", status: usageAvail.status, reason: usageAvail.reason }),
-    optionalStorage:
-      usageAvail.status === "available" || usageAvail.status === "partial"
-        ? summarizeAvailableField(usageAvail.value.optional_peak_storage_bytes, "optional_peak_storage_bytes")
-        : Object.freeze({ label: "optional_peak_storage_bytes", status: usageAvail.status, reason: usageAvail.reason }),
   });
-
-  const hasStageBreakdown =
-    frame.stages.status === "available" || frame.stages.status === "partial";
-  const stageBreakdownHonesty = hasStageBreakdown
-    ? Object.freeze({ recorded: true, stages: frame.stages.value })
-    : Object.freeze({
-        recorded: false,
-        reason: frame.stages.reason,
-        notice: STAGE_WORK_BREAKDOWN_S3_NOTICE,
-      });
 
   return Object.freeze({
     status: "evaluated",
@@ -294,11 +260,8 @@ export function deriveEvaluationViewModel({
     acceptedOutput,
     refusedCandidate,
     refusalSummary,
-    incompleteSummary,
     ledgerRef,
-    usage: usageAvail,
     partialReportDisclosures,
-    stageBreakdownHonesty,
     frame,
   });
 }

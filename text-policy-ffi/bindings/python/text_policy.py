@@ -22,13 +22,15 @@ class Status(IntEnum):
     BUFFER_TOO_SMALL = 4
     UNSUPPORTED = 5
     INTERNAL_ERROR = 6
+    INPUT_TOO_LARGE = 7
+    OUTPUT_CAPACITY = 8
+    STORAGE_CAPACITY = 9
 
 
 class Outcome(IntEnum):
     INVALID = 0
     PASS = 1
     REFUSE = 2
-    INCOMPLETE = 3
 
 
 class Encoding(IntEnum):
@@ -36,16 +38,6 @@ class Encoding(IntEnum):
     UTF16_NATIVE = 2
     UTF16_LE = 3
     UTF16_BE = 4
-
-
-class Exhaustion(IntEnum):
-    NONE = 0
-    INPUT_BYTES = 1
-    OUTPUT_BYTES = 2
-    WORK = 3
-    WORKING_STORAGE = 4
-    ALLOCATION_FAILED = 5
-    INTERNAL = 6
 
 
 class RefusalClass(IntEnum):
@@ -65,24 +57,18 @@ STATUS_ALLOCATION_FAILED = int(Status.ALLOCATION_FAILED)
 STATUS_BUFFER_TOO_SMALL = int(Status.BUFFER_TOO_SMALL)
 STATUS_UNSUPPORTED = int(Status.UNSUPPORTED)
 STATUS_INTERNAL_ERROR = int(Status.INTERNAL_ERROR)
+STATUS_INPUT_TOO_LARGE = int(Status.INPUT_TOO_LARGE)
+STATUS_OUTPUT_CAPACITY = int(Status.OUTPUT_CAPACITY)
+STATUS_STORAGE_CAPACITY = int(Status.STORAGE_CAPACITY)
 
 OUTCOME_INVALID = int(Outcome.INVALID)
 OUTCOME_PASS = int(Outcome.PASS)
 OUTCOME_REFUSE = int(Outcome.REFUSE)
-OUTCOME_INCOMPLETE = int(Outcome.INCOMPLETE)
 
 ENCODING_UTF8 = int(Encoding.UTF8)
 ENCODING_UTF16_NATIVE = int(Encoding.UTF16_NATIVE)
 ENCODING_UTF16_LE = int(Encoding.UTF16_LE)
 ENCODING_UTF16_BE = int(Encoding.UTF16_BE)
-
-EXHAUSTION_NONE = int(Exhaustion.NONE)
-EXHAUSTION_INPUT_BYTES = int(Exhaustion.INPUT_BYTES)
-EXHAUSTION_OUTPUT_BYTES = int(Exhaustion.OUTPUT_BYTES)
-EXHAUSTION_WORK = int(Exhaustion.WORK)
-EXHAUSTION_WORKING_STORAGE = int(Exhaustion.WORKING_STORAGE)
-EXHAUSTION_ALLOCATION_FAILED = int(Exhaustion.ALLOCATION_FAILED)
-EXHAUSTION_INTERNAL = int(Exhaustion.INTERNAL)
 
 REFUSAL_NONE = int(RefusalClass.NONE)
 REFUSAL_INVALID_ENCODING = int(RefusalClass.INVALID_ENCODING)
@@ -125,19 +111,17 @@ _TpPolicyBuilderPtr = ctypes.POINTER(_TpPolicyBuilder)
 _TpEvaluationPtr = ctypes.POINTER(_TpEvaluation)
 
 
-class tp_budget_t(ctypes.Structure):
-    """C ABI `tp_budget_t` (56 bytes). Zero-initialized defaults fail closed."""
+class tp_options_t(ctypes.Structure):
+    """C ABI `tp_options_t` (24 bytes): caps in bytes for one call's input, output and storage.
+
+    The input cap counts the bytes passed, 2 per UTF-16 code unit. Zero caps refuse every
+    non-empty input.
+    """
 
     _fields_ = [
         ("input_bytes", ctypes.c_uint64),
         ("output_bytes", ctypes.c_uint64),
-        ("working_storage_bytes", ctypes.c_uint64),
-        ("work", ctypes.c_uint64),
-        ("has_optional_work", ctypes.c_uint8),
-        ("has_optional_storage_bytes", ctypes.c_uint8),
-        ("_reserved", ctypes.c_uint8 * 6),
-        ("optional_work", ctypes.c_uint64),
-        ("optional_storage_bytes", ctypes.c_uint64),
+        ("storage_bytes", ctypes.c_uint64),
     ]
 
     @classmethod
@@ -145,33 +129,17 @@ class tp_budget_t(ctypes.Structure):
         cls,
         max_input_bytes: int,
         lib_path: str | os.PathLike[str] | None = None,
-    ) -> tp_budget_t:
-        """Populate a default budget sized for the configured maximum input bytes."""
-        if not isinstance(max_input_bytes, int) or isinstance(max_input_bytes, bool):
-            raise TextPolicyError(STATUS_INVALID_ARGUMENT, "max_input_bytes must be an integer")
-        if max_input_bytes < 0 or max_input_bytes > _U64_MAX:
-            raise TextPolicyError(STATUS_INVALID_ARGUMENT, "max_input_bytes out of u64 range")
+    ) -> tp_options_t:
+        """The default caps for inputs up to `max_input_bytes`, which every such input fits.
+
+        Size it from what the application accepts, never from an untrusted input's own length.
+        """
+        _check_u64(max_input_bytes, "max_input_bytes")
         lib = _get_library(lib_path)
         out = cls()
-        status = lib.tp_budget_for_max_input(ctypes.c_uint64(max_input_bytes), ctypes.byref(out))
-        _check_status(status, "tp_budget_for_max_input")
+        status = lib.tp_options_for_max_input(ctypes.c_uint64(max_input_bytes), ctypes.byref(out))
+        _check_status(status, "tp_options_for_max_input")
         return out
-
-    def set_optional_work(self, value: int | None) -> None:
-        if value is None:
-            self.has_optional_work = 0
-            self.optional_work = 0
-        else:
-            self.has_optional_work = 1
-            self.optional_work = _check_u64(value, "optional_work")
-
-    def set_optional_storage_bytes(self, value: int | None) -> None:
-        if value is None:
-            self.has_optional_storage_bytes = 0
-            self.optional_storage_bytes = 0
-        else:
-            self.has_optional_storage_bytes = 1
-            self.optional_storage_bytes = _check_u64(value, "optional_storage_bytes")
 
 
 class tp_report_options_t(ctypes.Structure):
@@ -199,7 +167,7 @@ class tp_report_options_t(ctypes.Structure):
         return out
 
 
-Budget = tp_budget_t
+Options = tp_options_t
 ReportOptions = tp_report_options_t
 
 
@@ -271,8 +239,8 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     u8_ptr = ctypes.POINTER(ctypes.c_uint8)
     u16_ptr = ctypes.POINTER(ctypes.c_uint16)
     size_ptr = ctypes.POINTER(ctypes.c_size_t)
-    budget_ptr = ctypes.POINTER(tp_budget_t)
-    opts_ptr = ctypes.POINTER(tp_report_options_t)
+    options_ptr = ctypes.POINTER(tp_options_t)
+    report_ptr = ctypes.POINTER(tp_report_options_t)
 
     cdll.tp_abi_version.argtypes = []
     cdll.tp_abi_version.restype = ctypes.c_uint32
@@ -280,10 +248,10 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     cdll.tp_editions_json.argtypes = [u8_ptr, ctypes.c_size_t, size_ptr]
     cdll.tp_editions_json.restype = ctypes.c_uint32
 
-    cdll.tp_budget_for_max_input.argtypes = [ctypes.c_uint64, budget_ptr]
-    cdll.tp_budget_for_max_input.restype = ctypes.c_uint32
+    cdll.tp_options_for_max_input.argtypes = [ctypes.c_uint64, options_ptr]
+    cdll.tp_options_for_max_input.restype = ctypes.c_uint32
 
-    cdll.tp_report_options_default.argtypes = [opts_ptr]
+    cdll.tp_report_options_default.argtypes = [report_ptr]
     cdll.tp_report_options_default.restype = ctypes.c_uint32
 
     cdll.tp_policy_parse.argtypes = [
@@ -342,8 +310,8 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         ctypes.c_uint32,
         u8_ptr,
         ctypes.c_size_t,
-        budget_ptr,
-        opts_ptr,
+        options_ptr,
+        report_ptr,
         ctypes.POINTER(_TpEvaluationPtr),
     ]
     cdll.tp_evaluate_bytes.restype = ctypes.c_uint32
@@ -352,8 +320,8 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         _TpPolicyPtr,
         u16_ptr,
         ctypes.c_size_t,
-        budget_ptr,
-        opts_ptr,
+        options_ptr,
+        report_ptr,
         ctypes.POINTER(_TpEvaluationPtr),
     ]
     cdll.tp_evaluate_utf16.restype = ctypes.c_uint32
@@ -364,7 +332,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         ctypes.c_uint32,
         u8_ptr,
         ctypes.c_size_t,
-        budget_ptr,
+        options_ptr,
         u8_ptr,
         ctypes.c_size_t,
         size_ptr,
@@ -376,7 +344,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         ctypes.c_size_t,
         u16_ptr,
         ctypes.c_size_t,
-        budget_ptr,
+        options_ptr,
         u8_ptr,
         ctypes.c_size_t,
         size_ptr,
@@ -388,9 +356,6 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
 
     cdll.tp_evaluation_outcome.argtypes = [_TpEvaluationPtr]
     cdll.tp_evaluation_outcome.restype = ctypes.c_uint32
-
-    cdll.tp_evaluation_exhaustion.argtypes = [_TpEvaluationPtr]
-    cdll.tp_evaluation_exhaustion.restype = ctypes.c_uint32
 
     cdll.tp_evaluation_accepted_utf8.argtypes = [
         _TpEvaluationPtr,
@@ -590,11 +555,6 @@ class Evaluation:
     def outcome(self) -> Outcome:
         ptr = self._require_ptr()
         return Outcome(self._lib.tp_evaluation_outcome(ptr))
-
-    @property
-    def exhaustion(self) -> Exhaustion:
-        ptr = self._require_ptr()
-        return Exhaustion(self._lib.tp_evaluation_exhaustion(ptr))
 
     @property
     def accepted_bytes(self) -> bytes:
@@ -801,28 +761,33 @@ class Policy:
     def evaluate(
         self,
         input_data: str | bytes | bytearray | memoryview,
-        budget: tp_budget_t,
-        options: tp_report_options_t | None = None,
+        options: tp_options_t,
+        report: tp_report_options_t | None = None,
         *,
         encoding: str | int | None = None,
     ) -> Evaluation:
-        """Evaluate text (`str` via native UTF-16 code units) or encoded bytes under this policy."""
+        """Evaluate text (`str` via native UTF-16 code units) or encoded bytes under this policy.
+
+        A call that needs more than a cap in `options` raises `TextPolicyError` with
+        `STATUS_INPUT_TOO_LARGE` (checked before the input is copied), `STATUS_OUTPUT_CAPACITY`
+        or `STATUS_STORAGE_CAPACITY`, and gives no result.
+        """
         ptr = self._require_ptr()
-        _check_budget(budget)
-        if options is not None and not isinstance(options, tp_report_options_t):
-            raise TypeError(f"options must be tp_report_options_t or None, got {type(options).__name__}")
-        opts_ref = ctypes.byref(options) if options is not None else None
+        _check_options(options)
+        if report is not None and not isinstance(report, tp_report_options_t):
+            raise TypeError(f"report must be tp_report_options_t or None, got {type(report).__name__}")
+        report_ref = ctypes.byref(report) if report is not None else None
         out_eval = _TpEvaluationPtr()
 
-        units, enc, buf, length = _input_buffer(input_data, encoding)
+        units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
         if units:
             status = self._lib.tp_evaluate_utf16(
-                ptr, buf, length, ctypes.byref(budget), opts_ref, ctypes.byref(out_eval)
+                ptr, buf, length, ctypes.byref(options), report_ref, ctypes.byref(out_eval)
             )
             _check_status(status, "tp_evaluate_utf16")
         else:
             status = self._lib.tp_evaluate_bytes(
-                ptr, int(enc), buf, length, ctypes.byref(budget), opts_ref, ctypes.byref(out_eval)
+                ptr, int(enc), buf, length, ctypes.byref(options), report_ref, ctypes.byref(out_eval)
             )
             _check_status(status, "tp_evaluate_bytes")
 
@@ -831,75 +796,101 @@ class Policy:
         return Evaluation(self._lib, out_eval)
 
 
-def _check_budget(budget: Any) -> None:
-    if not isinstance(budget, tp_budget_t):
-        raise TypeError(f"budget must be tp_budget_t, got {type(budget).__name__}")
+def _check_options(options: Any) -> None:
+    if not isinstance(options, tp_options_t):
+        raise TypeError(f"options must be tp_options_t, got {type(options).__name__}")
+
+
+def _input_size(input_data: str | memoryview) -> int:
+    """The bytes the call passes for `input_data`, counted without copying it.
+
+    A `str` passes as UTF-16: 2 bytes per code unit, and a scalar above U+FFFF takes two units.
+    """
+    if isinstance(input_data, memoryview):
+        return input_data.nbytes
+    scalars = len(input_data)
+    if input_data.isascii() or max(input_data, default="\0") <= "\uffff":
+        return 2 * scalars
+    return 2 * (scalars + sum(1 for ch in input_data if ch > "\uffff"))
+
+
+def _encode_utf16(text: str) -> bytes:
+    """`text` as native UTF-16 code units, lone surrogates included."""
+    return text.encode("utf-16-le" if sys.byteorder == "little" else "utf-16-be", "surrogatepass")
+
+
+def _copy_input(raw: bytes | memoryview, units: bool) -> Any:
+    """A ctypes copy of `raw`, as code units when `units`; `NULL` for no bytes."""
+    if units:
+        return (ctypes.c_uint16 * (len(raw) // 2)).from_buffer_copy(raw) if raw else None
+    return (ctypes.c_uint8 * len(raw)).from_buffer_copy(raw) if raw else None
 
 
 def _input_buffer(
-    input_data: str | bytes | bytearray | memoryview, encoding: str | int | None
+    input_data: str | bytes | bytearray | memoryview, encoding: str | int | None, input_cap: int
 ) -> tuple[bool, Encoding, Any, int]:
     """`(units, encoding, buffer, length)`: native UTF-16 code units when `units`, else encoded bytes.
 
     A `str` passes as native UTF-16 code units (`surrogatepass`), so lone surrogates reach the engine.
+    An input longer than `input_cap` bytes raises `STATUS_INPUT_TOO_LARGE` before it is encoded or
+    copied.
     """
+    data: str | memoryview
     if isinstance(input_data, str):
         if encoding is not None and _normalize_encoding(encoding) != Encoding.UTF16_NATIVE:
             raise TextPolicyError(
                 STATUS_INVALID_ARGUMENT,
                 "str inputs use native UTF-16 code units; encode to bytes for explicit byte encodings",
             )
-        codec = "utf-16-le" if sys.byteorder == "little" else "utf-16-be"
-        raw: Any = input_data.encode(codec, "surrogatepass")
         enc = Encoding.UTF16_NATIVE
+        data = input_data
     elif isinstance(input_data, (bytes, bytearray, memoryview)):
         enc = _normalize_encoding(encoding)
-        raw = memoryview(input_data).cast("B")
+        data = memoryview(input_data).cast("B")
     else:
         raise TypeError(
             f"input_data must be str, bytes, bytearray, or memoryview, got {type(input_data).__name__}"
         )
+    if _input_size(data) > input_cap:
+        raise TextPolicyError(
+            STATUS_INPUT_TOO_LARGE,
+            f"input not evaluated: longer than the {input_cap}-byte input cap",
+        )
+    raw = _encode_utf16(data) if isinstance(data, str) else data
     if enc == Encoding.UTF16_NATIVE:
         if len(raw) % 2 != 0:
             raise TextPolicyError(
                 STATUS_INVALID_ARGUMENT,
                 "utf-16-native byte input must have an even byte length",
             )
-        units_len = len(raw) // 2
-        units_buf = (ctypes.c_uint16 * units_len).from_buffer_copy(raw) if units_len > 0 else None
-        return True, enc, units_buf, units_len
-    byte_len = len(raw)
-    byte_buf = (ctypes.c_uint8 * byte_len).from_buffer_copy(raw) if byte_len > 0 else None
-    return False, enc, byte_buf, byte_len
+        return True, enc, _copy_input(raw, True), len(raw) // 2
+    return False, enc, _copy_input(raw, False), len(raw)
 
 
 def scripts(
     edition: str,
     input_data: str | bytes | bytearray | memoryview,
-    budget: tp_budget_t,
+    options: tp_options_t,
     *,
     encoding: str | int | None = None,
     lib_path: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
     """Count the scripts a text uses, from the Script_Extensions data of installed `edition`.
 
-    Returns the `tp_scripts_*` JSON as a dict: `outcome`, `counts` (most scalars first, each with
-    `scalars` and the `scripts` of one Script_Extensions value), `edition`, `encoding`,
-    `exhaustion` and `usage`. A character several scripts share counts once, under all of them.
-    An edition the library does not install raises `TextPolicyError` with `STATUS_UNSUPPORTED`.
+    Returns the `tp_scripts_*` JSON as a dict: `outcome` (`complete` or `invalid-encoding`),
+    `counts` (most scalars first, each with `scalars` and the `scripts` of one Script_Extensions
+    value), `edition` and `encoding`. A character several scripts share counts once, under all
+    of them. An edition the library does not install raises `TextPolicyError` with
+    `STATUS_UNSUPPORTED`; the caps in `options` raise as in `Policy.evaluate`.
     """
     lib = _get_library(lib_path)
-    _check_budget(budget)
-    edition_bytes = edition.encode("utf-8")
-    edition_buf = (
-        (ctypes.c_uint8 * len(edition_bytes)).from_buffer_copy(edition_bytes) if edition_bytes else None
-    )
-    edition_len = len(edition_bytes)
-    units, enc, buf, length = _input_buffer(input_data, encoding)
+    _check_options(options)
+    units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
+    edition_buf, edition_len = _bytes_arg(edition.encode("utf-8"))
     if units:
         raw = _read_sized_bytes(
             lambda out, cap, out_l: lib.tp_scripts_utf16(
-                edition_buf, edition_len, buf, length, ctypes.byref(budget), out, cap, out_l
+                edition_buf, edition_len, buf, length, ctypes.byref(options), out, cap, out_l
             ),
             "tp_scripts_utf16",
             1024,
@@ -907,7 +898,7 @@ def scripts(
     else:
         raw = _read_sized_bytes(
             lambda out, cap, out_l: lib.tp_scripts_bytes(
-                edition_buf, edition_len, int(enc), buf, length, ctypes.byref(budget), out, cap, out_l
+                edition_buf, edition_len, int(enc), buf, length, ctypes.byref(options), out, cap, out_l
             ),
             "tp_scripts_bytes",
             1024,
@@ -923,25 +914,16 @@ def iter_u16_units(units: list[int] | tuple[int, ...]) -> bytes:
 
 __all__ = [
     "ABI_VERSION",
-    "Budget",
     "ENCODING_UTF16_BE",
     "ENCODING_UTF16_LE",
     "ENCODING_UTF16_NATIVE",
     "ENCODING_UTF8",
-    "EXHAUSTION_ALLOCATION_FAILED",
-    "EXHAUSTION_INPUT_BYTES",
-    "EXHAUSTION_INTERNAL",
-    "EXHAUSTION_NONE",
-    "EXHAUSTION_OUTPUT_BYTES",
-    "EXHAUSTION_WORK",
-    "EXHAUSTION_WORKING_STORAGE",
     "Encoding",
     "Evaluation",
-    "Exhaustion",
-    "OUTCOME_INCOMPLETE",
     "OUTCOME_INVALID",
     "OUTCOME_PASS",
     "OUTCOME_REFUSE",
+    "Options",
     "Outcome",
     "Policy",
     "REFUSAL_INVALID_ENCODING",
@@ -955,15 +937,18 @@ __all__ = [
     "ReportOptions",
     "STATUS_ALLOCATION_FAILED",
     "STATUS_BUFFER_TOO_SMALL",
+    "STATUS_INPUT_TOO_LARGE",
     "STATUS_INTERNAL_ERROR",
     "STATUS_INVALID_ARGUMENT",
     "STATUS_OK",
+    "STATUS_OUTPUT_CAPACITY",
     "STATUS_POLICY_ERROR",
+    "STATUS_STORAGE_CAPACITY",
     "STATUS_UNSUPPORTED",
     "Status",
     "TextPolicyError",
     "editions",
     "scripts",
-    "tp_budget_t",
+    "tp_options_t",
     "tp_report_options_t",
 ]

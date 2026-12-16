@@ -11,7 +11,6 @@
 //! real corpora. [`InspectionPlan::feature_digest`] identifies the exact vocabulary, so a consumer
 //! trained on one edition's features cannot silently read another's.
 
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt;
 use std::ops::Range;
@@ -19,17 +18,17 @@ use std::ops::Range;
 use crate::Edition;
 use bounded_unicode::{GeneralCategory, RawScript};
 
-use crate::accounting::{Accounting, WorkMeter};
+use crate::accounting::{Accounting, MatchControl};
 use crate::checks;
-use crate::execution::{ExecutionUsage, StorageAccount, grow_tracked_vec, input_byte_len};
+use crate::execution::{StorageAccount, grow_tracked_vec};
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
 use crate::json::{JcsObject, JcsValue};
 use crate::policy::check_rule_feature;
 use crate::profile::repertoire;
 use crate::sha256::{hex_digest, sha256};
 use crate::{
-    Budget, BuildError, Class, EncodingFailure, Exhaustion, IngressConfig, Input, PackId, PackSet,
-    RuleId, SourceId, scan,
+    BuildError, Class, EncodingFailure, Exhaustion, IngressConfig, Input, OperationError, Options,
+    PackId, PackSet, RuleId, SourceId, scan,
 };
 
 mod inventory;
@@ -409,52 +408,37 @@ impl InspectionPlan {
         self.spans_per_feature
     }
 
-    /// Count every feature over the strictly decoded original text, within `budget`.
+    /// Count every feature over the strictly decoded original text, within `options`.
     ///
-    /// Decoding charges `input_bytes` and `output_bytes` like [`crate::inspect_input`]. The
-    /// scalar pass charges one unit of `work` per scalar and one per `Script_Extensions` member;
-    /// each matcher charges as it does in policy evaluation. Counts and retained spans charge
-    /// `working_storage_bytes`. Running out of any of them gives
-    /// [`InspectionOutcome::Incomplete`], never partial counts.
-    pub fn inspect<'a>(&self, input: impl Into<Input<'a>>, budget: Budget) -> InspectionOutcome {
+    /// `options` caps the input, the decoded text and the storage of the counts. Retained spans
+    /// are bounded by [`InspectionPlan::spans_per_feature`] instead: a feature with more
+    /// occurrences keeps its exact count and leaves [`Inspection::detail_complete`] false.
+    pub fn inspect<'a>(
+        &self,
+        input: impl Into<Input<'a>>,
+        options: Options,
+    ) -> Result<InspectionOutcome, OperationError> {
         let input = input.into();
-        let mut storage = StorageAccount::new(budget.working_storage_bytes());
-        let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut storage));
+        options.admit_input(input)?;
+        let mut storage = StorageAccount::new(options.storage_bytes());
+        let mut acct = Accounting::new(Some(&mut storage));
         let text = match decode_ingress_tracked(
             input,
             IngressConfig::default(),
             ORIGINAL_SOURCE,
             DECODED_SOURCE,
-            budget.input_bytes(),
-            budget.output_bytes(),
+            options.output_bytes(),
             &mut acct,
         ) {
             TrackedIngressDecode::Decoded(decoded) => decoded.into_parts().0,
             TrackedIngressDecode::InvalidEncoding(failure) => {
-                return InspectionOutcome::InvalidEncoding(failure);
+                return Ok(InspectionOutcome::InvalidEncoding(failure));
             }
-            TrackedIngressDecode::Incomplete(ex) => return InspectionOutcome::Incomplete(ex),
+            TrackedIngressDecode::Failed(ex) => return Err(options.error(ex)),
         };
-        let counted = self.count(&text, &mut acct);
-        let work = acct.work.spent();
-        let mut inspection = match counted {
-            Ok(inspection) => inspection,
-            Err(ex) => return InspectionOutcome::Incomplete(ex),
-        };
-        inspection.usage = ExecutionUsage {
-            input_bytes: input_byte_len(input).unwrap_or(0),
-            output_bytes: match text {
-                Cow::Owned(ref owned) => u64::try_from(owned.len()).unwrap_or(u64::MAX),
-                Cow::Borrowed(_) => 0,
-            },
-            work,
-            optional_work: 0,
-            live_working_storage_bytes: 0,
-            peak_working_storage_bytes: storage.peak_bytes(),
-            live_optional_storage_bytes: 0,
-            peak_optional_storage_bytes: 0,
-        };
-        InspectionOutcome::Complete(inspection)
+        self.count(&text, &mut acct)
+            .map(InspectionOutcome::Complete)
+            .map_err(|ex| options.error(ex))
     }
 
     fn count(&self, text: &str, acct: &mut Accounting<'_>) -> Result<Inspection, Exhaustion> {
@@ -464,13 +448,10 @@ impl InspectionPlan {
         counts.resize(self.features.len(), 0u64);
         let mut scalars = 0u64;
         let mut utf16_units = 0u64;
-        let mut chars = text.char_indices();
-        while let Some((_, scalar)) = acct.work.next_char_index(&mut chars)? {
+        for scalar in text.chars() {
             scalars += 1;
             utf16_units += u64::from(u8::try_from(scalar.len_utf16()).unwrap_or(2));
-            for index in self.scalar_features(scalar, &mut acct.work)? {
-                bump(&mut counts, index)?;
-            }
+            self.count_scalar_features(scalar, &mut counts)?;
         }
         let mut collector = Collector {
             counts,
@@ -484,12 +465,11 @@ impl InspectionPlan {
         }
         for &(pack, index) in &self.packs {
             let packs = PackSet::single(pack);
-            let Accounting { work, storage } = &mut *acct;
-            repertoire::matches(self.edition, &packs, text, work, |span, _, _| {
+            repertoire::matches(self.edition, &packs, text, |span, _| {
                 if let Some(span) = span {
-                    collector.record(index, span, storage.as_deref_mut())?;
+                    collector.record(index, span)?;
                 }
-                Ok(crate::accounting::MatchControl::Continue)
+                Ok(MatchControl::Continue)
             })?;
         }
         let Collector {
@@ -498,8 +478,9 @@ impl InspectionPlan {
             detail_complete,
             ..
         } = collector;
-        acct.work.charge_usize(spans.len())?;
-        spans.sort_by_key(|span| (span.feature, span.span.start, span.span.end));
+        // Spans with equal keys are equal, so the unstable sort, which allocates nothing, gives
+        // the one order.
+        spans.sort_unstable_by_key(|span| (span.feature, span.span.start, span.span.end));
         Ok(Inspection {
             edition: self.edition,
             utf8_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
@@ -508,17 +489,12 @@ impl InspectionPlan {
             counts,
             spans,
             detail_complete,
-            usage: ExecutionUsage::default(),
         })
     }
 
-    /// Indices of the scalar features of `scalar`: its category, classes, script and script
-    /// extensions. Charges one unit of work per script extension.
-    fn scalar_features(
-        &self,
-        scalar: char,
-        work: &mut WorkMeter,
-    ) -> Result<impl Iterator<Item = usize> + use<>, Exhaustion> {
+    /// Count the scalar features of `scalar`: its category, classes, script and script
+    /// extensions.
+    fn count_scalar_features(&self, scalar: char, counts: &mut [u64]) -> Result<(), Exhaustion> {
         let edition = self.edition;
         let gc = edition
             .general_category(scalar)
@@ -529,27 +505,22 @@ impl InspectionPlan {
             .copied()
             .flatten()
             .ok_or(Exhaustion::Internal)?;
+        bump(counts, category)?;
         let classes = edition.classes(scalar);
-        let class_indices: Vec<usize> = self
-            .classes
-            .iter()
-            .filter(|&&(class, _)| classes.contains(class))
-            .map(|&(_, index)| index)
-            .collect();
+        for &(class, index) in &self.classes {
+            if classes.contains(class) {
+                bump(counts, index)?;
+            }
+        }
         let script = edition.raw_script(scalar).ok_or(Exhaustion::Internal)?;
-        let script = self.script_offset(script)? + self.script_base;
+        bump(counts, self.script_offset(script)? + self.script_base)?;
         let extensions = edition
             .script_extensions(scalar)
             .ok_or(Exhaustion::Internal)?;
-        work.charge_usize(extensions.len())?;
-        let mut extension_indices = Vec::with_capacity(extensions.len());
         for extension in extensions.iter() {
-            extension_indices.push(self.script_offset(extension)? + self.extension_base);
+            bump(counts, self.script_offset(extension)? + self.extension_base)?;
         }
-        Ok(std::iter::once(category)
-            .chain(class_indices)
-            .chain(std::iter::once(script))
-            .chain(extension_indices))
+        Ok(())
     }
 
     fn script_offset(&self, script: RawScript) -> Result<usize, Exhaustion> {
@@ -567,52 +538,45 @@ impl InspectionPlan {
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
         let edition = self.edition;
-        let continue_ = || Ok(crate::accounting::MatchControl::Continue);
         match rule {
             RuleId::NON_NFC_V1 => {
-                scan::run_non_nfc(edition, text, true, acct, |span, acct| {
-                    collector.record(index, span, acct.storage.as_deref_mut())?;
-                    continue_()
+                scan::run_non_nfc(edition, text, acct, |span, _| {
+                    collector.record(index, span)?;
+                    Ok(MatchControl::Continue)
                 })?;
             }
             RuleId::INVISIBLES_V1 => {
-                let Accounting { work, storage } = &mut *acct;
-                let shared = RefCell::new((collector, storage));
+                let shared = RefCell::new(collector);
                 checks::invisible(
                     edition,
                     text,
-                    true,
-                    work,
-                    |span, _, _| {
-                        let mut guard =
+                    |span, _| {
+                        let mut collector =
                             shared.try_borrow_mut().map_err(|_| Exhaustion::Internal)?;
-                        let (collector, storage) = &mut *guard;
-                        collector.record(index, span, storage.as_deref_mut())?;
-                        continue_()
+                        collector.record(index, span)?;
+                        Ok(MatchControl::Continue)
                     },
                     |span, exemption| {
-                        let mut guard =
+                        let mut collector =
                             shared.try_borrow_mut().map_err(|_| Exhaustion::Internal)?;
-                        let (collector, storage) = &mut *guard;
                         let exempt = self
                             .exemptions
                             .get(exemption.index())
                             .copied()
                             .flatten()
                             .ok_or(Exhaustion::Internal)?;
-                        collector.record(exempt, span, storage.as_deref_mut())
+                        collector.record(exempt, span)
                     },
                 )?;
             }
             _ => {
-                let Accounting { work, storage } = &mut *acct;
-                scan::run_rule(edition, text, true, rule, work, |span, _, _| {
+                scan::run_rule(edition, text, rule, |span, _| {
                     // A matcher reports `None` when a match becomes certain and the completed
                     // span later; only completed spans count.
                     if let Some(span) = span {
-                        collector.record(index, span, storage.as_deref_mut())?;
+                        collector.record(index, span)?;
                     }
-                    continue_()
+                    Ok(MatchControl::Continue)
                 })?;
             }
         }
@@ -635,12 +599,9 @@ struct Collector {
 }
 
 impl Collector {
-    fn record(
-        &mut self,
-        feature: usize,
-        span: Range<usize>,
-        storage: Option<&mut StorageAccount>,
-    ) -> Result<(), Exhaustion> {
+    /// Count an occurrence of `feature` and keep its span while the feature has fewer than
+    /// `per_feature` spans. Retained spans are detail: they draw on no storage cap.
+    fn record(&mut self, feature: usize, span: Range<usize>) -> Result<(), Exhaustion> {
         let count = self
             .counts
             .get(feature)
@@ -655,9 +616,9 @@ impl Collector {
             .spans
             .len()
             .checked_add(1)
-            .ok_or(Exhaustion::WorkingStorage)?;
+            .ok_or(Exhaustion::Internal)?;
         if needed > self.spans_cap {
-            grow_tracked_vec(&mut self.spans, &mut self.spans_cap, needed, true, storage)
+            grow_tracked_vec(&mut self.spans, &mut self.spans_cap, needed, true, None)
                 .map_err(Accounting::map_storage_fail)?;
         }
         self.spans.push(FeatureSpan { feature, span });
@@ -745,7 +706,6 @@ pub struct Inspection {
     counts: Vec<u64>,
     spans: Vec<FeatureSpan>,
     detail_complete: bool,
-    usage: ExecutionUsage,
 }
 
 impl Inspection {
@@ -779,11 +739,6 @@ impl Inspection {
     pub const fn detail_complete(&self) -> bool {
         self.detail_complete
     }
-
-    /// Resources this call used.
-    pub const fn usage(&self) -> ExecutionUsage {
-        self.usage
-    }
 }
 
 /// Outcome of [`InspectionPlan::inspect`].
@@ -793,8 +748,6 @@ pub enum InspectionOutcome {
     Complete(Inspection),
     /// The input is not valid in its declared encoding; nothing was counted.
     InvalidEncoding(EncodingFailure),
-    /// A budget ran out; no counts are reported.
-    Incomplete(Exhaustion),
 }
 
 impl fmt::Display for CountUnit {

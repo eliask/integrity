@@ -2,9 +2,9 @@ use std::fmt::{self, Write as _};
 
 use text_policy::{
     Affinity, Anchor, Attribution, Counts, Edition, EncodingErrorKind, EncodingFailure, Evaluation,
-    ExecutionUsage, Exhaustion, FindingKind, FitBoundary, LimitReport, Outcome, PolicyMatcher,
-    RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger, RepairRecord,
-    ScriptsOutcome, SectionState, SourceEncoding, SourceInfo, SourceStage, Span, Unit,
+    FindingKind, FitBoundary, LimitReport, Outcome, PolicyMatcher, RefusalClass, RefusalReason,
+    Refused, RepairConflictCause, RepairImpact, RepairLedger, RepairRecord, ScriptsOutcome,
+    SectionState, SourceEncoding, SourceInfo, SourceStage, Span, Unit,
 };
 
 use crate::jcs::write_jcs_string;
@@ -44,10 +44,6 @@ impl FallibleString {
     pub(crate) fn as_str(&self) -> &str {
         &self.buf
     }
-
-    pub(crate) fn as_bytes(&self) -> &[u8] {
-        self.buf.as_bytes()
-    }
 }
 
 impl fmt::Write for FallibleString {
@@ -56,11 +52,48 @@ impl fmt::Write for FallibleString {
     }
 }
 
-fn write_str_val(out: &mut FallibleString, s: &str) -> fmt::Result {
+/// Where a JSON writer puts its bytes: nowhere, only counting them, or a caller's buffer, which
+/// it never writes past.
+pub(crate) struct Sink<'a> {
+    buf: Option<&'a mut [u8]>,
+    len: usize,
+}
+
+impl<'a> Sink<'a> {
+    pub(crate) const fn counter() -> Self {
+        Self { buf: None, len: 0 }
+    }
+
+    pub(crate) const fn buffer(buf: &'a mut [u8]) -> Self {
+        Self {
+            buf: Some(buf),
+            len: 0,
+        }
+    }
+
+    pub(crate) const fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl fmt::Write for Sink<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let end = self.len.checked_add(s.len()).ok_or(fmt::Error)?;
+        if let Some(buf) = &mut self.buf {
+            buf.get_mut(self.len..end)
+                .ok_or(fmt::Error)?
+                .copy_from_slice(s.as_bytes());
+        }
+        self.len = end;
+        Ok(())
+    }
+}
+
+fn write_str_val(out: &mut Sink<'_>, s: &str) -> fmt::Result {
     write_jcs_string(s, out)
 }
 
-fn write_opt_str_val(out: &mut FallibleString, s: Option<&str>) -> fmt::Result {
+fn write_opt_str_val(out: &mut Sink<'_>, s: Option<&str>) -> fmt::Result {
     match s {
         Some(v) => write_str_val(out, v),
         None => out.write_str("null"),
@@ -69,27 +102,23 @@ fn write_opt_str_val(out: &mut FallibleString, s: Option<&str>) -> fmt::Result {
 
 /// The Unicode name of `scalar` under `edition`: its formal name, a control's Unicode 1.0 name,
 /// or a category label such as `PRIVATE USE`. `null` without a scalar or name tables.
-fn write_scalar_name(
-    out: &mut FallibleString,
-    edition: Edition,
-    scalar: Option<char>,
-) -> fmt::Result {
+fn write_scalar_name(out: &mut Sink<'_>, edition: Edition, scalar: Option<char>) -> fmt::Result {
     let name = scalar.and_then(|scalar| edition.scalar_display_name(scalar));
     write_opt_str_val(out, name.as_deref())
 }
 
-fn write_opt_u64(out: &mut FallibleString, val: Option<u64>) -> fmt::Result {
+fn write_opt_u64(out: &mut Sink<'_>, val: Option<u64>) -> fmt::Result {
     match val {
         Some(v) => write!(out, "{v}"),
         None => out.write_str("null"),
     }
 }
 
-fn write_span_pair(out: &mut FallibleString, start: u64, end: u64) -> fmt::Result {
+fn write_span_pair(out: &mut Sink<'_>, start: u64, end: u64) -> fmt::Result {
     write!(out, "[{start},{end}]")
 }
 
-fn write_opt_span_pair(out: &mut FallibleString, span: Option<Span>) -> fmt::Result {
+fn write_opt_span_pair(out: &mut Sink<'_>, span: Option<Span>) -> fmt::Result {
     match span {
         Some(s) => write_span_pair(out, s.start(), s.end()),
         None => out.write_str("null"),
@@ -103,7 +132,7 @@ fn affinity_str(affinity: Affinity) -> &'static str {
     }
 }
 
-fn write_anchor(out: &mut FallibleString, anchor: Anchor) -> fmt::Result {
+fn write_anchor(out: &mut Sink<'_>, anchor: Anchor) -> fmt::Result {
     out.write_str("{\"affinity\":")?;
     write_str_val(out, affinity_str(anchor.affinity()))?;
     write!(
@@ -114,7 +143,7 @@ fn write_anchor(out: &mut FallibleString, anchor: Anchor) -> fmt::Result {
     )
 }
 
-fn write_attribution(out: &mut FallibleString, attr: &Attribution) -> fmt::Result {
+fn write_attribution(out: &mut Sink<'_>, attr: &Attribution) -> fmt::Result {
     match attr {
         Attribution::Exact(span) => {
             out.write_str("{\"kind\":\"exact\",\"source\":")?;
@@ -149,7 +178,7 @@ fn write_attribution(out: &mut FallibleString, attr: &Attribution) -> fmt::Resul
     }
 }
 
-fn write_attribution_spans_array(out: &mut FallibleString, attr: &Attribution) -> fmt::Result {
+fn write_attribution_spans_array(out: &mut Sink<'_>, attr: &Attribution) -> fmt::Result {
     out.write_char('[')?;
     match attr {
         Attribution::Exact(span) | Attribution::Covering(span) => {
@@ -210,18 +239,6 @@ fn stage_str(stage: SourceStage) -> &'static str {
         SourceStage::Candidate => "candidate",
         SourceStage::Output => "output",
         SourceStage::RefusedCandidate => "refused-candidate",
-        _ => "unknown",
-    }
-}
-
-fn exhaustion_str(ex: Exhaustion) -> &'static str {
-    match ex {
-        Exhaustion::InputBytes => "input_bytes",
-        Exhaustion::OutputBytes => "output_bytes",
-        Exhaustion::WorkingStorage => "working_storage",
-        Exhaustion::Work => "work",
-        Exhaustion::AllocationFailed => "allocation_failed",
-        Exhaustion::Internal => "internal",
         _ => "unknown",
     }
 }
@@ -303,7 +320,7 @@ fn finding_kind_str(kind: FindingKind) -> &'static str {
     }
 }
 
-fn write_fit_boundary(out: &mut FallibleString, fb: FitBoundary) -> fmt::Result {
+fn write_fit_boundary(out: &mut Sink<'_>, fb: FitBoundary) -> fmt::Result {
     match fb {
         FitBoundary::FitsThrough(offset) => {
             write!(out, "{{\"kind\":\"fits_through\",\"offset\":{offset}}}")
@@ -314,19 +331,13 @@ fn write_fit_boundary(out: &mut FallibleString, fb: FitBoundary) -> fmt::Result 
     }
 }
 
-fn write_section_state(out: &mut FallibleString, state: SectionState) -> fmt::Result {
-    out.write_char('{')?;
-    if let SectionState::Incomplete(ex) = state {
-        out.write_str("\"exhaustion\":")?;
-        write_str_val(out, exhaustion_str(ex))?;
-        out.write_char(',')?;
-    }
-    out.write_str("\"kind\":")?;
+fn write_section_state(out: &mut Sink<'_>, state: SectionState) -> fmt::Result {
+    out.write_str("{\"kind\":")?;
     write_str_val(out, state.id())?;
     out.write_char('}')
 }
 
-fn write_counts(out: &mut FallibleString, counts: Option<&Counts>) -> fmt::Result {
+fn write_counts(out: &mut Sink<'_>, counts: Option<&Counts>) -> fmt::Result {
     let Some(c) = counts else {
         return out.write_str("null");
     };
@@ -339,7 +350,7 @@ fn write_counts(out: &mut FallibleString, counts: Option<&Counts>) -> fmt::Resul
     write!(out, ",\"utf16_units\":{}}}", c.utf16_units)
 }
 
-fn write_source_info(out: &mut FallibleString, src: &SourceInfo) -> fmt::Result {
+fn write_source_info(out: &mut Sink<'_>, src: &SourceInfo) -> fmt::Result {
     out.write_str("{\"encoding\":")?;
     write_str_val(out, encoding_str(src.encoding()))?;
     write!(out, ",\"id\":{},\"offset_unit\":", src.id().raw())?;
@@ -349,7 +360,7 @@ fn write_source_info(out: &mut FallibleString, src: &SourceInfo) -> fmt::Result 
     out.write_char('}')
 }
 
-fn write_limit_report(out: &mut FallibleString, limit: &LimitReport) -> fmt::Result {
+fn write_limit_report(out: &mut Sink<'_>, limit: &LimitReport) -> fmt::Result {
     out.write_str("{\"actual\":")?;
     write_opt_u64(out, limit.actual())?;
     out.write_str(",\"fit_boundary\":")?;
@@ -363,106 +374,99 @@ fn write_limit_report(out: &mut FallibleString, limit: &LimitReport) -> fmt::Res
     out.write_char('}')
 }
 
-pub(crate) fn serialize_editions_json() -> Result<FallibleString, ()> {
-    let mut out = FallibleString::new();
-    let res = (|| -> fmt::Result {
-        out.write_char('[')?;
-        for (idx, edition) in Edition::installed().iter().enumerate() {
-            if idx > 0 {
-                out.write_char(',')?;
-            }
-            out.write_str("{\"digest\":")?;
-            write_str_val(&mut out, edition.digest())?;
-            out.write_str(",\"id\":")?;
-            write_str_val(&mut out, edition.id())?;
-            out.write_char('}')?;
+pub(crate) fn serialize_editions_json(out: &mut Sink<'_>) -> fmt::Result {
+    out.write_char('[')?;
+    for (idx, edition) in Edition::installed().iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
         }
-        out.write_char(']')
-    })();
-    res.map(|()| out).map_err(|_| ())
+        out.write_str("{\"digest\":")?;
+        write_str_val(out, edition.digest())?;
+        out.write_str(",\"id\":")?;
+        write_str_val(out, edition.id())?;
+        out.write_char('}')?;
+    }
+    out.write_char(']')
 }
 
-pub(crate) fn serialize_refusal_json(eval: &Evaluation<'static>) -> Result<FallibleString, ()> {
-    let Outcome::Refuse(refused) = eval.outcome() else {
-        return Err(());
-    };
-    let mut out = FallibleString::new();
-    let res = (|| -> fmt::Result {
-        let deciding = refused.deciding_refusal();
-        let attr = refused.attribution();
-        let mut msg = FallibleString::new();
-        write!(msg, "{}", refused.reason().describe(eval.edition()))?;
+/// The deciding refusal of `eval`, which is `refused`, with `message`, its reason in words.
+pub(crate) fn serialize_refusal_json(
+    out: &mut Sink<'_>,
+    eval: &Evaluation<'static>,
+    refused: &Refused<'static>,
+    message: &str,
+) -> fmt::Result {
+    let deciding = refused.deciding_refusal();
+    let attr = refused.attribution();
 
-        out.write_str("{\"attribution\":")?;
-        write_attribution(&mut out, attr)?;
-        out.write_str(",\"class\":")?;
-        write_str_val(&mut out, refusal_class_str(deciding.class()))?;
+    out.write_str("{\"attribution\":")?;
+    write_attribution(out, attr)?;
+    out.write_str(",\"class\":")?;
+    write_str_val(out, refusal_class_str(deciding.class()))?;
 
-        if let RefusalReason::RepairConflict { rule, cause } = refused.reason() {
-            out.write_str(",\"conflict\":{\"cause\":")?;
-            write_str_val(&mut out, repair_conflict_cause_str(*cause))?;
-            out.write_str(",\"rule\":")?;
-            write_str_val(&mut out, rule.as_str())?;
+    if let RefusalReason::RepairConflict { rule, cause } = refused.reason() {
+        out.write_str(",\"conflict\":{\"cause\":")?;
+        write_str_val(out, repair_conflict_cause_str(*cause))?;
+        out.write_str(",\"rule\":")?;
+        write_str_val(out, rule.as_str())?;
+        out.write_char('}')?;
+    }
+
+    out.write_str(",\"consumed_signature\":")?;
+    write_opt_span_pair(out, refused.consumed_signature())?;
+    out.write_str(",\"diagnostic_candidate\":")?;
+    write_opt_str_val(out, refused.diagnostic_candidate())?;
+
+    if let RefusalReason::InvalidEncoding(failure) = refused.reason() {
+        out.write_str(",\"encoding\":")?;
+        write_encoding_failure(out, failure)?;
+    }
+
+    match refused.reason() {
+        RefusalReason::MaxLimitExceeded(v) => {
+            write!(out, ",\"limit\":{{\"bound\":{},\"fit_boundary\":", v.max())?;
+            write_fit_boundary(out, v.fit_boundary())?;
+            write!(out, ",\"over_by\":{},\"unit\":", v.over_by())?;
+            write_str_val(out, unit_str(v.unit()))?;
             out.write_char('}')?;
         }
-
-        out.write_str(",\"consumed_signature\":")?;
-        write_opt_span_pair(&mut out, refused.consumed_signature())?;
-        out.write_str(",\"diagnostic_candidate\":")?;
-        write_opt_str_val(&mut out, refused.diagnostic_candidate())?;
-
-        if let RefusalReason::InvalidEncoding(failure) = refused.reason() {
-            out.write_str(",\"encoding\":")?;
-            write_encoding_failure(&mut out, failure)?;
+        RefusalReason::MinLimitNotMet(v) => {
+            write!(
+                out,
+                ",\"limit\":{{\"actual\":{},\"bound\":{},\"unit\":",
+                v.actual(),
+                v.min()
+            )?;
+            write_str_val(out, unit_str(v.unit()))?;
+            out.write_char('}')?;
         }
+        _ => {}
+    }
 
-        match refused.reason() {
-            RefusalReason::MaxLimitExceeded(v) => {
-                write!(out, ",\"limit\":{{\"bound\":{},\"fit_boundary\":", v.max())?;
-                write_fit_boundary(&mut out, v.fit_boundary())?;
-                write!(out, ",\"over_by\":{},\"unit\":", v.over_by())?;
-                write_str_val(&mut out, unit_str(v.unit()))?;
-                out.write_char('}')?;
-            }
-            RefusalReason::MinLimitNotMet(v) => {
-                write!(
-                    out,
-                    ",\"limit\":{{\"actual\":{},\"bound\":{},\"unit\":",
-                    v.actual(),
-                    v.min()
-                )?;
-                write_str_val(&mut out, unit_str(v.unit()))?;
-                out.write_char('}')?;
-            }
-            _ => {}
-        }
+    if let RefusalReason::Rule { matcher, kind } = refused.reason() {
+        out.write_str(",\"match_kind\":")?;
+        write_str_val(out, finding_kind_str(*kind))?;
+        out.write_str(",\"matcher\":")?;
+        write_str_val(out, matcher_str(*matcher))?;
+    }
 
-        if let RefusalReason::Rule { matcher, kind } = refused.reason() {
-            out.write_str(",\"match_kind\":")?;
-            write_str_val(&mut out, finding_kind_str(*kind))?;
-            out.write_str(",\"matcher\":")?;
-            write_str_val(&mut out, matcher_str(*matcher))?;
-        }
+    out.write_str(",\"message\":")?;
+    write_str_val(out, message)?;
 
-        out.write_str(",\"message\":")?;
-        write_str_val(&mut out, msg.as_str())?;
+    if let RefusalReason::Rule { kind, .. } = refused.reason()
+        && let Some(ch) = kind.scalar()
+    {
+        out.write_str(",\"name\":")?;
+        write_scalar_name(out, eval.edition(), Some(ch))?;
+        write!(out, ",\"scalar\":{}", u32::from(ch))?;
+    }
 
-        if let RefusalReason::Rule { kind, .. } = refused.reason()
-            && let Some(ch) = kind.scalar()
-        {
-            out.write_str(",\"name\":")?;
-            write_scalar_name(&mut out, eval.edition(), Some(ch))?;
-            write!(out, ",\"scalar\":{}", u32::from(ch))?;
-        }
-
-        write!(out, ",\"source\":{},\"spans\":", deciding.source().raw())?;
-        write_attribution_spans_array(&mut out, attr)?;
-        out.write_char('}')
-    })();
-    res.map(|()| out).map_err(|_| ())
+    write!(out, ",\"source\":{},\"spans\":", deciding.source().raw())?;
+    write_attribution_spans_array(out, attr)?;
+    out.write_char('}')
 }
 
-fn write_ledger_record(out: &mut FallibleString, rec: &RepairRecord) -> fmt::Result {
+fn write_ledger_record(out: &mut Sink<'_>, rec: &RepairRecord) -> fmt::Result {
     let range = rec.pass_input_range();
     let start = u64::try_from(range.start).map_err(|_| fmt::Error)?;
     let end = u64::try_from(range.end).map_err(|_| fmt::Error)?;
@@ -481,170 +485,141 @@ fn write_ledger_record(out: &mut FallibleString, rec: &RepairRecord) -> fmt::Res
     out.write_char('}')
 }
 
-pub(crate) fn serialize_ledger_json(ledger: &RepairLedger) -> Result<FallibleString, ()> {
-    let mut out = FallibleString::new();
-    let res = (|| -> fmt::Result {
-        out.write_char('[')?;
-        for (idx, rec) in ledger.records().iter().enumerate() {
-            if idx > 0 {
-                out.write_char(',')?;
-            }
-            write_ledger_record(&mut out, rec)?;
+pub(crate) fn serialize_ledger_json(out: &mut Sink<'_>, ledger: &RepairLedger) -> fmt::Result {
+    out.write_char('[')?;
+    for (idx, rec) in ledger.records().iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
         }
-        out.write_char(']')
-    })();
-    res.map(|()| out).map_err(|_| ())
+        write_ledger_record(out, rec)?;
+    }
+    out.write_char(']')
 }
 
-pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<FallibleString, ()> {
-    let mut out = FallibleString::new();
-    let res = (|| -> fmt::Result {
-        let report = eval.report();
-        let edition = eval.edition();
-        let consumed_signature = match eval.outcome() {
-            Outcome::Pass(acc) => acc.consumed_signature(),
-            Outcome::Refuse(refused) => refused.consumed_signature(),
-            Outcome::Incomplete(_) => None,
-        };
-        let diagnostic_candidate = match eval.outcome() {
-            Outcome::Refuse(refused) => refused.diagnostic_candidate(),
-            Outcome::Pass(_) | Outcome::Incomplete(_) => None,
-        };
-        let outcome_str = match eval.outcome() {
-            Outcome::Pass(_) => "pass",
-            Outcome::Refuse(_) => "refuse",
-            Outcome::Incomplete(_) => "incomplete",
-        };
-        out.write_str("{\"consumed_signature\":")?;
-        write_opt_span_pair(&mut out, consumed_signature)?;
+pub(crate) fn serialize_report_json(out: &mut Sink<'_>, eval: &Evaluation<'static>) -> fmt::Result {
+    let report = eval.report();
+    let edition = eval.edition();
+    let consumed_signature = match eval.outcome() {
+        Outcome::Pass(acc) => acc.consumed_signature(),
+        Outcome::Refuse(refused) => refused.consumed_signature(),
+    };
+    let diagnostic_candidate = match eval.outcome() {
+        Outcome::Refuse(refused) => refused.diagnostic_candidate(),
+        Outcome::Pass(_) => None,
+    };
+    let outcome_str = match eval.outcome() {
+        Outcome::Pass(_) => "pass",
+        Outcome::Refuse(_) => "refuse",
+    };
+    out.write_str("{\"consumed_signature\":")?;
+    write_opt_span_pair(out, consumed_signature)?;
 
-        out.write_str(",\"counts\":{\"candidate\":")?;
-        write_counts(&mut out, report.candidate_counts())?;
-        out.write_str(",\"input\":")?;
-        write_counts(&mut out, report.input_counts())?;
-        out.write_str(",\"output\":")?;
-        write_counts(&mut out, report.output_counts())?;
+    out.write_str(",\"counts\":{\"candidate\":")?;
+    write_counts(out, report.candidate_counts())?;
+    out.write_str(",\"input\":")?;
+    write_counts(out, report.input_counts())?;
+    out.write_str(",\"output\":")?;
+    write_counts(out, report.output_counts())?;
+    out.write_char('}')?;
+
+    out.write_str(",\"counts_state\":")?;
+    write_section_state(out, report.counts_state())?;
+
+    out.write_str(",\"diagnostic_candidate\":")?;
+    write_opt_str_val(out, diagnostic_candidate)?;
+
+    out.write_str(",\"edit_map_state\":")?;
+    write_section_state(out, report.edit_map_state())?;
+
+    out.write_str(",\"findings\":[")?;
+    for (idx, f) in report.findings().iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"attribution\":")?;
+        write_attribution(out, f.attribution())?;
+        out.write_str(",\"decomposition_tag\":")?;
+        let tag = match f.kind() {
+            FindingKind::StyledCompatibility { tag, .. } => Some(tag.name()),
+            _ => None,
+        };
+        write_opt_str_val(out, tag)?;
+        out.write_str(",\"kind\":")?;
+        write_str_val(out, finding_kind_str(f.kind()))?;
+        out.write_str(",\"matcher\":")?;
+        write_str_val(out, matcher_str(f.matcher()))?;
+        out.write_str(",\"name\":")?;
+        write_scalar_name(out, edition, f.kind().scalar())?;
+        out.write_str(",\"scalar\":")?;
+        write_opt_u64(out, f.kind().scalar().map(|c| u64::from(u32::from(c))))?;
         out.write_char('}')?;
+    }
+    out.write_char(']')?;
 
-        out.write_str(",\"counts_state\":")?;
-        write_section_state(&mut out, report.counts_state())?;
+    out.write_str(",\"findings_state\":")?;
+    write_section_state(out, report.findings_state())?;
 
-        out.write_str(",\"diagnostic_candidate\":")?;
-        write_opt_str_val(&mut out, diagnostic_candidate)?;
+    out.write_str(",\"limits\":[")?;
+    for (idx, lim) in report.limits().iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        write_limit_report(out, lim)?;
+    }
+    out.write_char(']')?;
 
-        out.write_str(",\"edit_map_state\":")?;
-        write_section_state(&mut out, report.edit_map_state())?;
-
-        out.write_str(",\"findings\":[")?;
-        for (idx, f) in report.findings().iter().enumerate() {
-            if idx > 0 {
+    out.write_str(",\"observations\":[")?;
+    for (idx, obs) in report.observations().iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"attribution\":")?;
+        write_attribution(out, obs.attribution())?;
+        out.write_str(",\"classes\":[")?;
+        for (c_idx, cls) in obs.classes().iter().enumerate() {
+            if c_idx > 0 {
                 out.write_char(',')?;
             }
-            out.write_str("{\"attribution\":")?;
-            write_attribution(&mut out, f.attribution())?;
-            out.write_str(",\"decomposition_tag\":")?;
-            let tag = match f.kind() {
-                FindingKind::StyledCompatibility { tag, .. } => Some(tag.name()),
-                _ => None,
-            };
-            write_opt_str_val(&mut out, tag)?;
-            out.write_str(",\"kind\":")?;
-            write_str_val(&mut out, finding_kind_str(f.kind()))?;
-            out.write_str(",\"matcher\":")?;
-            write_str_val(&mut out, matcher_str(f.matcher()))?;
-            out.write_str(",\"name\":")?;
-            write_scalar_name(&mut out, edition, f.kind().scalar())?;
-            out.write_str(",\"scalar\":")?;
-            write_opt_u64(&mut out, f.kind().scalar().map(|c| u64::from(u32::from(c))))?;
-            out.write_char('}')?;
+            write_str_val(out, cls.name())?;
         }
-        out.write_char(']')?;
-
-        out.write_str(",\"findings_state\":")?;
-        write_section_state(&mut out, report.findings_state())?;
-
-        out.write_str(",\"limits\":[")?;
-        for (idx, lim) in report.limits().iter().enumerate() {
-            if idx > 0 {
-                out.write_char(',')?;
-            }
-            write_limit_report(&mut out, lim)?;
-        }
-        out.write_char(']')?;
-
-        out.write_str(",\"observations\":[")?;
-        for (idx, obs) in report.observations().iter().enumerate() {
-            if idx > 0 {
-                out.write_char(',')?;
-            }
-            out.write_str("{\"attribution\":")?;
-            write_attribution(&mut out, obs.attribution())?;
-            out.write_str(",\"classes\":[")?;
-            for (c_idx, cls) in obs.classes().iter().enumerate() {
-                if c_idx > 0 {
-                    out.write_char(',')?;
-                }
-                write_str_val(&mut out, cls.name())?;
-            }
-            out.write_str("],\"kind\":")?;
-            write_str_val(&mut out, finding_kind_str(obs.kind()))?;
-            out.write_str(",\"name\":")?;
-            write_scalar_name(&mut out, edition, obs.scalar())?;
-            out.write_str(",\"scalar\":")?;
-            write_opt_u64(&mut out, obs.scalar().map(|c| u64::from(u32::from(c))))?;
-            out.write_char('}')?;
-        }
-        out.write_char(']')?;
-
-        out.write_str(",\"observations_state\":")?;
-        write_section_state(&mut out, report.observations_state())?;
-
-        write!(
-            out,
-            ",\"omitted_findings\":{},\"omitted_observations\":{},\"outcome\":",
-            report.omitted_findings(),
-            report.omitted_observations()
-        )?;
-        write_str_val(&mut out, outcome_str)?;
-
-        out.write_str(",\"policy\":{\"edition\":")?;
-        write_str_val(&mut out, edition.id())?;
-        out.write_str(",\"edition_digest\":")?;
-        write_str_val(&mut out, edition.digest())?;
+        out.write_str("],\"kind\":")?;
+        write_str_val(out, finding_kind_str(obs.kind()))?;
+        out.write_str(",\"name\":")?;
+        write_scalar_name(out, edition, obs.scalar())?;
+        out.write_str(",\"scalar\":")?;
+        write_opt_u64(out, obs.scalar().map(|c| u64::from(u32::from(c))))?;
         out.write_char('}')?;
+    }
+    out.write_char(']')?;
 
-        out.write_str(",\"sources\":[")?;
-        for (idx, src) in report.sources().iter().enumerate() {
-            if idx > 0 {
-                out.write_char(',')?;
-            }
-            write_source_info(&mut out, src)?;
-        }
-        out.write_char(']')?;
+    out.write_str(",\"observations_state\":")?;
+    write_section_state(out, report.observations_state())?;
 
-        out.write_str(",\"usage\":")?;
-        write_usage(&mut out, report.usage())?;
-        out.write_char('}')
-    })();
-    res.map(|()| out).map_err(|_| ())
-}
-
-fn write_usage(out: &mut FallibleString, u: ExecutionUsage) -> fmt::Result {
     write!(
         out,
-        "{{\"input_bytes\":{},\"live_optional_storage_bytes\":{},\"live_working_storage_bytes\":{},\"optional_work\":{},\"output_bytes\":{},\"peak_optional_storage_bytes\":{},\"peak_working_storage_bytes\":{},\"work\":{}}}",
-        u.input_bytes(),
-        u.live_optional_storage_bytes(),
-        u.live_working_storage_bytes(),
-        u.optional_work(),
-        u.output_bytes(),
-        u.peak_optional_storage_bytes(),
-        u.peak_working_storage_bytes(),
-        u.work()
-    )
+        ",\"omitted_findings\":{},\"omitted_observations\":{},\"outcome\":",
+        report.omitted_findings(),
+        report.omitted_observations()
+    )?;
+    write_str_val(out, outcome_str)?;
+
+    out.write_str(",\"policy\":{\"edition\":")?;
+    write_str_val(out, edition.id())?;
+    out.write_str(",\"edition_digest\":")?;
+    write_str_val(out, edition.digest())?;
+    out.write_char('}')?;
+
+    out.write_str(",\"sources\":[")?;
+    for (idx, src) in report.sources().iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        write_source_info(out, src)?;
+    }
+    out.write_str("]}")
 }
 
-fn write_encoding_failure(out: &mut FallibleString, failure: &EncodingFailure) -> fmt::Result {
+fn write_encoding_failure(out: &mut Sink<'_>, failure: &EncodingFailure) -> fmt::Result {
     out.write_str("{\"kind\":")?;
     write_str_val(out, encoding_error_kind_str(failure.kind()))?;
     write!(
@@ -657,61 +632,47 @@ fn write_encoding_failure(out: &mut FallibleString, failure: &EncodingFailure) -
 }
 
 /// `{"counts":[{"scalars":N,"scripts":[{"code":"Thai","name":"Thai"}]}],"edition":...,
-/// "encoding":null,"exhaustion":null,"outcome":"complete","usage":{...}}`. A refused or cut-off
-/// call has no counts and no usage, with `encoding` or `exhaustion` saying why.
+/// "encoding":null,"outcome":"complete"}`. Invalid encoding has no counts, and `encoding` says
+/// where the input stops being well formed.
 pub(crate) fn serialize_scripts_json(
+    out: &mut Sink<'_>,
     edition: Edition,
     outcome: &ScriptsOutcome,
-) -> Result<FallibleString, ()> {
-    let mut out = FallibleString::new();
-    let res = (|| -> fmt::Result {
-        out.write_str("{\"counts\":[")?;
-        if let ScriptsOutcome::Complete(report) = outcome {
-            for (idx, count) in report.counts().iter().enumerate() {
-                if idx > 0 {
+) -> fmt::Result {
+    out.write_str("{\"counts\":[")?;
+    if let ScriptsOutcome::Complete(report) = outcome {
+        for (idx, count) in report.counts().iter().enumerate() {
+            if idx > 0 {
+                out.write_char(',')?;
+            }
+            write!(out, "{{\"scalars\":{},\"scripts\":[", count.scalars())?;
+            for (s_idx, script) in count.scripts().iter().enumerate() {
+                if s_idx > 0 {
                     out.write_char(',')?;
                 }
-                write!(out, "{{\"scalars\":{},\"scripts\":[", count.scalars())?;
-                for (s_idx, script) in count.scripts().iter().enumerate() {
-                    if s_idx > 0 {
-                        out.write_char(',')?;
-                    }
-                    out.write_str("{\"code\":")?;
-                    write_str_val(&mut out, script.code())?;
-                    out.write_str(",\"name\":")?;
-                    write_str_val(&mut out, script.name())?;
-                    out.write_char('}')?;
-                }
-                out.write_str("]}")?;
+                out.write_str("{\"code\":")?;
+                write_str_val(out, script.code())?;
+                out.write_str(",\"name\":")?;
+                write_str_val(out, script.name())?;
+                out.write_char('}')?;
             }
+            out.write_str("]}")?;
         }
-        out.write_str("],\"edition\":")?;
-        write_str_val(&mut out, edition.id())?;
-        out.write_str(",\"encoding\":")?;
+    }
+    out.write_str("],\"edition\":")?;
+    write_str_val(out, edition.id())?;
+    out.write_str(",\"encoding\":")?;
+    match outcome {
+        ScriptsOutcome::InvalidEncoding(failure) => write_encoding_failure(out, failure)?,
+        ScriptsOutcome::Complete(_) => out.write_str("null")?,
+    }
+    out.write_str(",\"outcome\":")?;
+    write_str_val(
+        out,
         match outcome {
-            ScriptsOutcome::InvalidEncoding(failure) => write_encoding_failure(&mut out, failure)?,
-            _ => out.write_str("null")?,
-        }
-        out.write_str(",\"exhaustion\":")?;
-        match outcome {
-            ScriptsOutcome::Incomplete(ex) => write_str_val(&mut out, exhaustion_str(*ex))?,
-            _ => out.write_str("null")?,
-        }
-        out.write_str(",\"outcome\":")?;
-        write_str_val(
-            &mut out,
-            match outcome {
-                ScriptsOutcome::Complete(_) => "complete",
-                ScriptsOutcome::InvalidEncoding(_) => "invalid-encoding",
-                ScriptsOutcome::Incomplete(_) => "incomplete",
-            },
-        )?;
-        out.write_str(",\"usage\":")?;
-        match outcome {
-            ScriptsOutcome::Complete(report) => write_usage(&mut out, report.usage())?,
-            _ => out.write_str("null")?,
-        }
-        out.write_char('}')
-    })();
-    res.map(|()| out).map_err(|_| ())
+            ScriptsOutcome::Complete(_) => "complete",
+            ScriptsOutcome::InvalidEncoding(_) => "invalid-encoding",
+        },
+    )?;
+    out.write_char('}')
 }

@@ -100,13 +100,10 @@ function makeTestRunKey({
     provider: createStubProviderIdentity(buildIdChar.repeat(64), "d".repeat(64)),
     analysis_options: {},
     policy: TEST_POLICY,
-    core_budget: {
-      input_bytes: "65536",
-      output_bytes: "262144",
-      working_storage_bytes: "4259840",
-      work: "16842752",
-      optional_work: null,
-      optional_storage_bytes: null,
+    core_options: {
+      input_bytes: "1048576",
+      output_bytes: "4194304",
+      storage_bytes: "167837696",
     },
     report_options: {},
   };
@@ -212,7 +209,6 @@ test("T014 & F42: Empty source is representable and literal markup stays verbati
   const empty = instantiateFixture("F35");
   assert.equal(empty.length, 0);
   assert.equal(empty.storageBytes, 0);
-  assert.equal(empty.autoEvaluationEligible, true);
   assert.equal(sha256Hex(empty.serializePayloadBytes()), FIXTURES.get("F35").raw_payload_sha256);
 
   const emptyUnits = createSpecimen({ kind: "utf16-units", data: [], origin: "editor-observation" });
@@ -428,7 +424,6 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
       result: "satisfied",
       deciding_role: "does-not-decide",
       findings: { status: "available", value: 0, evidence: "ev-1" },
-      exclusive_mandatory_work: { status: "available", value: "10", evidence: "ev-1" },
       evidence: "ev-1",
     }),
   };
@@ -726,7 +721,6 @@ test("T010: Stale-response filtering drops mismatched epoch, requestId, specimen
               key: makeTestRunKey({ specimenRevision: "1" }),
               host: { kind: "finished" },
               core: { status: "not-requested", reason: "stub" },
-              usage: { status: "not-requested", reason: "stub" },
               retained_host_bytes: "0",
               retired_worker_pages: [],
             },
