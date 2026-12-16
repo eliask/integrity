@@ -6,6 +6,7 @@ use crate::canonical::{
     self, CANONICAL_POLICY_DIGEST_DOMAIN, ParseLimits, PolicyDocumentError, PolicySpec, Sha256,
     hex_digest, try_vec_from_slice,
 };
+use crate::ids::{IndexSet, index_set_words};
 use crate::profile::repertoire::check_repertoire_features;
 use crate::{BuildError, FieldId, PackSet, Profile, Repertoire, RuleId, Unit, UnknownId};
 
@@ -319,27 +320,27 @@ impl Limits {
 
 /// A set of versioned rule IDs accepted by [`PolicyBuilder`] rule methods.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct RuleIdSet(u32);
+pub struct RuleIdSet(IndexSet<{ index_set_words(RuleId::ALL.len()) }>);
 
 impl RuleIdSet {
     pub const fn new() -> Self {
-        Self(0)
+        Self(IndexSet::EMPTY)
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.0 == 0
+        self.0.is_empty()
     }
 
     pub const fn len(&self) -> usize {
-        self.0.count_ones() as usize
+        self.0.len()
     }
 
     pub(crate) const fn contains(&self, rule: RuleId) -> bool {
-        (self.0 & (1u32 << rule.index())) != 0
+        self.0.contains(rule.index())
     }
 
     pub(crate) const fn insert(&mut self, rule: RuleId) {
-        self.0 |= 1u32 << rule.index();
+        self.0.insert(rule.index());
     }
 
     pub fn iter(&self) -> impl Iterator<Item = RuleId> + '_ {

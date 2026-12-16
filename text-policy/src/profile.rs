@@ -154,42 +154,32 @@ pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 6] = [
     RuleId::OUTER_WHITESPACE_V1,
 ];
 
-const ALL_MATCHERS: [PolicyMatcher; 25] = [
-    PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
-    PolicyMatcher::Rule(RuleId::EMOJI_V1),
-    PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
-    PolicyMatcher::Rule(RuleId::INVISIBLES_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
-    PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
-    PolicyMatcher::Rule(RuleId::PRIVATE_USE_V1),
-    PolicyMatcher::Rule(RuleId::UNASSIGNED_V1),
-    PolicyMatcher::Rule(RuleId::NON_NFC_V1),
-    PolicyMatcher::Rule(RuleId::CR_V1),
-    PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1),
-    PolicyMatcher::Rule(RuleId::PASTE_DEBRIS_V1),
-    PolicyMatcher::Rule(RuleId::SPACE_VARIANTS_V1),
-    PolicyMatcher::Rule(RuleId::HYPHEN_VARIANTS_V1),
-    PolicyMatcher::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
-    PolicyMatcher::Rule(RuleId::LINE_END_WHITESPACE_V1),
-    PolicyMatcher::Rule(RuleId::OUTER_WHITESPACE_V1),
-    PolicyMatcher::Rule(RuleId::REPEATED_SPACES_V1),
-    PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
-    PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
-    PolicyMatcher::Rule(RuleId::BLANK_V1),
-    PolicyMatcher::Repertoire,
-    PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
-];
-
-const _: () = {
-    let mut i = 0usize;
-    while i < ALL_MATCHERS.len() {
-        #[allow(clippy::indexing_slicing)]
-        let matcher = ALL_MATCHERS[i];
-        assert!(matcher.matcher_priority() as usize == i + 1);
+/// Every matcher in `core@1` priority order: each catalogue rule at its descriptor's priority
+/// and the repertoire at its own.
+const ALL_MATCHERS: [PolicyMatcher; RuleId::ALL.len() + 1] = {
+    let mut priorities = [PolicyMatcher::REPERTOIRE_MATCHER_PRIORITY; RuleId::ALL.len() + 1];
+    let mut rules = RuleId::ALL;
+    let mut i = 0;
+    while let [rule, rest @ ..] = rules {
+        #[allow(clippy::indexing_slicing)] // `i` counts the rules, one fewer than the slots.
+        {
+            priorities[i] = rule.matcher_priority();
+        }
         i += 1;
+        rules = rest;
     }
+    let order = crate::ids::priority_order(priorities);
+    let mut matchers = [PolicyMatcher::Repertoire; RuleId::ALL.len() + 1];
+    let mut slot = 0;
+    while slot < matchers.len() {
+        // `order` holds indices below its own length; the last index is the repertoire's.
+        #[allow(clippy::indexing_slicing)]
+        if order[slot] < RuleId::ALL.len() {
+            matchers[slot] = PolicyMatcher::Rule(RuleId::ALL[order[slot]]);
+        }
+        slot += 1;
+    }
+    matchers
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -219,7 +209,7 @@ pub(crate) struct CompiledPlan {
 }
 
 impl CompiledPlan {
-    #[allow(clippy::indexing_slicing)] // Priorities 1..=25 and Unit::ALL 0..4 are compile-time bounded.
+    #[allow(clippy::indexing_slicing)] // Priorities 1..=ALL_MATCHERS.len() and Unit::ALL 0..4 are compile-time bounded.
     fn from_resolved(resolved: &ResolvedPolicy) -> Self {
         let mut rejects = [false; ALL_MATCHERS.len()];
         let mut repairs = [false; ALL_MATCHERS.len()];

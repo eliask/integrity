@@ -5,6 +5,7 @@ use std::ops::Range;
 use crate::Edition;
 use crate::accounting::{MatchControl, WorkMeter};
 use crate::editions::PolicyTables;
+use crate::ids::{IndexSet, index_set_words};
 #[cfg(any(
     feature = "pack-latin",
     feature = "pack-greek",
@@ -51,8 +52,8 @@ impl PackId {
         }
     }
 
-    const fn bit(self) -> u8 {
-        1u8 << (self.0 as u8)
+    const fn index(self) -> usize {
+        self.0 as usize
     }
 
     pub const fn from_id(id: &str) -> Option<Self> {
@@ -360,7 +361,7 @@ const _: () = {
 /// A non-empty union of pack selections in canonical ASCII ID order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct PackSet {
-    mask: u8,
+    mask: IndexSet<{ index_set_words(PackId::ALL.len()) }>,
 }
 
 impl From<PackId> for PackSet {
@@ -369,50 +370,50 @@ impl From<PackId> for PackSet {
     }
 }
 
-const EUROPEAN_LIMITED_MASK: u8 =
-    PackId::CYRILLIC_LIMITED_V1.bit() | PackId::GREEK_LIMITED_V1.bit() | PackId::LATIN_V1.bit();
-
-const MULTILINGUAL_LIMITED_MASK: u8 = PackId::CJK_LIMITED_V1.bit() | EUROPEAN_LIMITED_MASK;
-
 impl PackSet {
     /// Latin, Greek and Cyrillic.
-    pub const EUROPEAN_LIMITED: Self = Self {
-        mask: EUROPEAN_LIMITED_MASK,
-    };
+    pub const EUROPEAN_LIMITED: Self = Self::single(PackId::CYRILLIC_LIMITED_V1)
+        .with(PackId::GREEK_LIMITED_V1)
+        .with(PackId::LATIN_V1);
 
     /// Latin, Greek, Cyrillic and CJK.
-    pub const MULTILINGUAL_LIMITED: Self = Self {
-        mask: MULTILINGUAL_LIMITED_MASK,
-    };
+    pub const MULTILINGUAL_LIMITED: Self = Self::EUROPEAN_LIMITED.with(PackId::CJK_LIMITED_V1);
 
     /// Construct a non-empty pack set, sorting and deduplicating IDs.
     pub fn new(packs: impl IntoIterator<Item = PackId>) -> Result<Self, BuildError> {
-        let mut mask = 0u8;
+        let mut mask = IndexSet::EMPTY;
         for pack in packs {
-            mask |= pack.bit();
+            mask.insert(pack.index());
         }
-        if mask == 0 {
+        if mask.is_empty() {
             return Err(BuildError::EmptyPacks);
         }
         Ok(Self { mask })
     }
 
     pub const fn single(pack: PackId) -> Self {
-        Self { mask: pack.bit() }
+        Self {
+            mask: IndexSet::EMPTY.with(pack.index()),
+        }
+    }
+
+    const fn with(mut self, pack: PackId) -> Self {
+        self.insert(pack);
+        self
     }
 
     pub const fn insert(&mut self, pack: PackId) {
-        self.mask |= pack.bit();
+        self.mask.insert(pack.index());
     }
 
     pub const fn union(&self, other: &Self) -> Self {
         Self {
-            mask: self.mask | other.mask,
+            mask: self.mask.union(&other.mask),
         }
     }
 
     pub const fn contains(&self, pack: PackId) -> bool {
-        (self.mask & pack.bit()) != 0
+        self.mask.contains(pack.index())
     }
 
     pub fn iter(&self) -> impl Iterator<Item = PackId> + '_ {
@@ -423,20 +424,16 @@ impl PackSet {
     }
 
     pub const fn len(&self) -> usize {
-        self.mask.count_ones() as usize
+        self.mask.len()
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.mask == 0
-    }
-
-    pub(crate) const fn mask(self) -> u8 {
-        self.mask
+        self.mask.is_empty()
     }
 
     #[cfg(feature = "pack-latin")]
-    pub(crate) const fn is_latin_only(self) -> bool {
-        self.mask == PackId::LATIN_V1.bit()
+    pub(crate) fn is_latin_only(self) -> bool {
+        self == Self::single(PackId::LATIN_V1)
     }
 }
 

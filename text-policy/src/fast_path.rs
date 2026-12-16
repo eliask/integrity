@@ -262,6 +262,15 @@ pub(crate) fn latin_clean_contains(tables: &PolicyTables, scalar: char) -> bool 
     (byte & (1u8 << (cp & 7))) != 0
 }
 
+/// The packs whose clean singletons a row marks, by bit (the row layout of
+/// tools/generate_policy.py).
+const ROW_PACKS: [PackId; 4] = [
+    PackId::CJK_LIMITED_V1,
+    PackId::CYRILLIC_LIMITED_V1,
+    PackId::GREEK_LIMITED_V1,
+    PackId::LATIN_V1,
+];
+
 #[inline]
 pub(crate) fn singleton_clean_row(tables: &PolicyTables, scalar: char) -> u16 {
     let cp = u32::from(scalar);
@@ -330,7 +339,13 @@ fn scan_singleton_from(
         return Ok(Some((scalars, utf16_units)));
     }
 
-    let selected_mask = u16::from(packs.map_or(0x0F, |p| p.mask()));
+    // Letters of a selected pack the rows do not mark leave the fast path.
+    let mut selected_mask = 0u16;
+    for (bit, pack) in ROW_PACKS.into_iter().enumerate() {
+        if packs.is_none_or(|p| p.contains(pack)) {
+            selected_mask |= 1 << bit;
+        }
+    }
     let mut family_mask = if prev_byte.is_some_and(|b| b.is_ascii_alphabetic()) {
         LATIN_FAMILY_MASK
     } else {
