@@ -305,8 +305,8 @@ function describeIncomplete(result) {
       return `It has more than ${result.detail.shown.toLocaleString("en")} findings. Those found before the check stopped are listed.`;
     case "invalid-encoding":
       return `It contains a broken character (an unpaired surrogate) at position ${result.detail.span[0].toLocaleString("en")}.`;
-    case "budget":
-      return "The check used up its work allowance before it finished.";
+    case "capacity":
+      return "It needs more memory to check than the extension allows.";
     default:
       return "The check could not confirm its own result.";
   }

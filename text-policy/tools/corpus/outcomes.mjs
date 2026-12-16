@@ -5,12 +5,13 @@
  * Preset decisions evaluate the original text under `prose@1` and `label@1` with an unrestricted
  * repertoire and, for varieties written in Latin script (`*_Latn`), with `latin@1`. Each gives
  * "unchanged", "repaired" with the repairs it made, "refused" with the deciding rule, or
- * "incomplete". A passing decision also records the SHA-256 of the accepted UTF-8 bytes, so two
- * runs can be compared on what each policy wrote, not only on which repairs it made. The
- * notification runs the extension's own inspection and presentation code (src/inspect.mjs and
- * src/present.mjs) with its WebAssembly engine and catalogue, all loaded from the built package,
- * and records whether the headline warns, names ordinary typography, names only the writing
- * system, or says the check could not finish.
+ * "incomplete" when the text or the evaluation needs more than its caps. A passing decision
+ * also records the SHA-256 of the accepted UTF-8 bytes, so two runs can be compared on what
+ * each policy wrote, not only on which repairs it made. The notification runs the extension's
+ * own inspection and presentation code (src/inspect.mjs and src/present.mjs) with its
+ * WebAssembly engine and catalogue, all loaded from the built package, and records whether
+ * the headline warns, names ordinary typography, names only the writing system, or says the
+ * check could not finish.
  *
  * Offline. Build the package first with scripts/build-extension.py. Each output line holds a
  * sample's ID, its variety and the results, including the extension's headline and the word it
@@ -59,10 +60,24 @@ for (const preset of PRESETS) {
 }
 const NO_FINDINGS = new tp.ReportOptions({ counts: false, findings: 0 });
 // Sized for the longest text the extension inspects, as the extension sizes each evaluation.
-const BUDGET = tp.Budget.forMaxInput(MAX_UNITS * 2);
+const CAPS = tp.Options.forMaxInput(MAX_UNITS * 2);
+const CAPACITY = new Set([
+  tp.STATUS_INPUT_TOO_LARGE,
+  tp.STATUS_OUTPUT_CAPACITY,
+  tp.STATUS_STORAGE_CAPACITY,
+  tp.STATUS_ALLOCATION_FAILED,
+]);
 
 function decide(handle, text) {
-  const ev = handle.evaluate(text, BUDGET, NO_FINDINGS);
+  let ev;
+  try {
+    ev = handle.evaluate(text, CAPS, NO_FINDINGS);
+  } catch (error) {
+    if (error instanceof tp.TextPolicyError && CAPACITY.has(error.status)) {
+      return { decision: "incomplete" };
+    }
+    throw error;
+  }
   try {
     if (ev.outcome === tp.OUTCOME_PASS) {
       const repairs = [...new Set(ev.ledger.map((record) => record.rule))].sort();
@@ -74,7 +89,7 @@ function decide(handle, text) {
       const by = refusal.class === "rule" ? (refusal.matcher === "repertoire" ? "repertoire@1" : refusal.matcher) : refusal.class;
       return { decision: "refused", by };
     }
-    return { decision: "incomplete" };
+    throw new Error(`unknown outcome ${ev.outcome}`);
   } finally {
     ev.dispose();
   }

@@ -14,7 +14,7 @@ The check uses the [text-policy](../text-policy/README.md) engine, compiled to W
 2. Count the scripts the text uses from Unicode's Script_Extensions data. A character that several scripts share, such as the Arabic comma, adds no name when the text uses one of those scripts on its own, and stays ambiguous otherwise ("Arabic/Thaana/Yezidi"). Digits, punctuation and spaces belong to no script and are not named. Script names are not languages: Japanese text reads as Hiragana, Katakana and Han.
 3. Confirm that the policy made of the rules that found nothing accepts the text unchanged.
 
-Repairs are never applied, so the text is described as it is. Text longer than 524,288 UTF-16 code units (1 MiB), a findings list the engine reports as truncated or incomplete (more than 65,536 findings, for example) or an exhausted work allowance gives "Could not finish checking this text", never an ordinary result. [`createInspector` in inspect.mjs](src/inspect.mjs)
+Repairs are never applied, so the text is described as it is. Text longer than 524,288 UTF-16 code units (1 MiB), a findings list the engine reports as truncated (more than 65,536 findings) or a check that needs more memory than its caps gives "Could not finish checking this text", never an ordinary result. [`createInspector` in inspect.mjs](src/inspect.mjs)
 
 A text at the cap takes at most about 0.7 seconds of CPU time and 60 MiB of WebAssembly memory to inspect in Node.js, measured on thirteen adversarial texts such as a zero-width space after every character. `scripts/gate.sh --full` keeps them under 2.8 seconds and 96 MiB and checks that both grow no faster than n log n as the text doubles. [Worst-case check](tests/worst-case.mjs)
 
@@ -41,7 +41,7 @@ uv run --offline --no-project python -I scripts/build-extension.py
 node --test browser-extension/tests/*.test.mjs
 ```
 
-The build writes the unpacked extension to `target/extension/`, the same files to `target/extension.zip`, and their SHA-256 digests to `target/extension.SHA256SUMS`. The tests check the packaged engine on ordinary and suspicious text, the input cap and the work budget. To try the extension, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and pick `target/extension/manifest.json`. Firefox removes an unsigned add-on when it restarts.
+The build writes the unpacked extension to `target/extension/`, the same files to `target/extension.zip`, and their SHA-256 digests to `target/extension.SHA256SUMS`. The tests check the packaged engine on ordinary and suspicious text, the input cap and a check that needs more memory than its caps. To try the extension, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and pick `target/extension/manifest.json`. Firefox removes an unsigned add-on when it restarts.
 
 `harness/run-in-vm.sh` copies every page in [harness/fixtures](harness/fixtures) in a real Firefox inside a virtual machine. It reads the clipboard with `xclip`, compares it with the selection and with what the badge, tooltip, popup and paste box report, and saves a screenshot with the popup open and a close-up of the badge for each page. It then grants the notifications permission and copies one page with a warning to show the notification. Pass window widths as arguments, for example `1280 640`. The expected result of each page is in [harness/fixtures.json](harness/fixtures.json). The VM needs Firefox and geckodriver unpacked under `~/ffx`, and Xvfb, openbox, xclip, xdotool and ImageMagick installed.
 

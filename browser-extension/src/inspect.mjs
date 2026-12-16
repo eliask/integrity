@@ -10,9 +10,9 @@
  *    unchanged.
  *
  * Repairs are never enabled, so the text is classified as it is, not as a repair left it.
- * The whole inspection shares one work budget; any shortfall, any findings list the engine
- * does not report complete, or a failed verification gives status "incomplete" rather than an
- * ordinary description.
+ * Every engine call gets the caps for the longest text inspected. A call that needs more than
+ * its caps, any findings list the engine does not report complete, or a failed verification
+ * gives status "incomplete" rather than an ordinary description.
  *
  * Pure ES module: pass in the loaded text-policy binding and the generated catalogue.
  */
@@ -331,50 +331,40 @@ export function createInspector(tp, catalogue, options = {}) {
     };
   }
 
-  // Each evaluation is sized for the longest allowed input, never for the input at hand.
-  // The whole inspection may spend what one such evaluation may spend.
-  const perEvaluation = tp.Budget.forMaxInput(maxUnits * 2);
-  const workTotal = options.work ?? Number(perEvaluation.work);
-  const optionalWorkTotal = options.optionalWork ?? Number(perEvaluation.optionalWork);
+  // Each call's caps are sized for the longest allowed input, never for the input at hand.
+  const caps = tp.Options.forMaxInput(maxUnits * 2);
+  const capacityStatuses = new Set([
+    tp.STATUS_INPUT_TOO_LARGE,
+    tp.STATUS_OUTPUT_CAPACITY,
+    tp.STATUS_STORAGE_CAPACITY,
+    tp.STATUS_ALLOCATION_FAILED,
+  ]);
+
+  /** Run one engine call; one that needs more than its caps stops the inspection. */
+  function withinCaps(call) {
+    try {
+      return call();
+    } catch (error) {
+      if (error instanceof tp.TextPolicyError && capacityStatuses.has(error.status)) {
+        throw new Incomplete("capacity", { status: error.status });
+      }
+      throw error;
+    }
+  }
 
   function session() {
-    let work = workTotal;
-    let optionalWork = optionalWorkTotal;
     let evaluations = 0;
     // Scripts of single characters already looked up in this inspection.
     const letterScripts = new Map();
 
-    function budget(optional = {}) {
-      return new tp.Budget({
-        inputBytes: perEvaluation.inputBytes,
-        outputBytes: perEvaluation.outputBytes,
-        workingStorageBytes: perEvaluation.workingStorageBytes,
-        work: Math.min(Number(perEvaluation.work), work),
-        ...optional,
-      });
-    }
-
     function evaluate(handle, text, findings) {
-      if (work <= 0 || optionalWork <= 0) {
-        throw new Incomplete("budget", { evaluations });
-      }
-      const ev = handle.evaluate(
-        text,
-        budget({
-          optionalWork: Math.min(Number(perEvaluation.optionalWork), optionalWork),
-          optionalStorageBytes: perEvaluation.optionalStorageBytes,
-        }),
-        new tp.ReportOptions({ counts: false, findings }),
-      );
       evaluations += 1;
+      const ev = withinCaps(() =>
+        handle.evaluate(text, caps, new tp.ReportOptions({ counts: false, findings })),
+      );
       try {
         const outcome = ev.outcome;
         const report = ev.report;
-        work -= report.usage?.work ?? 0;
-        optionalWork -= report.usage?.optional_work ?? 0;
-        if (outcome === tp.OUTCOME_INCOMPLETE) {
-          throw new Incomplete("budget", { evaluations, exhaustion: ev.exhaustion });
-        }
         if (outcome === tp.OUTCOME_REFUSE && ev.refusalClass === tp.REFUSAL_INVALID_ENCODING) {
           throw new Incomplete("invalid-encoding", { span: ev.refusal.spans[0] });
         }
@@ -394,20 +384,16 @@ export function createInspector(tp, catalogue, options = {}) {
       }
     }
 
-    /** Script_Extensions counts for `text`, charged to the same work budget. */
+    /** Script_Extensions counts for `text`. */
     function scripts(text) {
-      if (work <= 0) {
-        throw new Incomplete("budget", { evaluations });
-      }
-      const result = tp.scripts(EDITION, text, budget());
       evaluations += 1;
+      const result = withinCaps(() => tp.scripts(EDITION, text, caps));
       if (result.outcome === "invalid-encoding") {
         throw new Incomplete("invalid-encoding", { span: result.encoding.span });
       }
       if (result.outcome !== "complete") {
-        throw new Incomplete("budget", { evaluations, exhaustion: result.exhaustion });
+        throw new Incomplete("engine", { outcome: result.outcome });
       }
-      work -= result.usage.work;
       return scriptCounts(result.counts);
     }
 
@@ -438,7 +424,7 @@ export function createInspector(tp, catalogue, options = {}) {
       throw new Incomplete("too-many-findings", { shown: evaluation.findings.length, omitted: evaluation.omitted });
     }
     if (evaluation.findingsState !== "complete") {
-      throw new Incomplete("budget", { findings: evaluation.findingsState });
+      throw new Incomplete("engine", { findings: evaluation.findingsState });
     }
     return evaluation;
   }
