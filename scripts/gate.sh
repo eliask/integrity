@@ -75,6 +75,12 @@ if ! { command -v rustup >/dev/null && rustup target list --installed | grep -qx
     echo "The wasm32-unknown-unknown Rust target is required: rustup target add wasm32-unknown-unknown" >&2
     exit 1
 fi
+for compiler in gcc g++; do
+    if ! command -v "$compiler" >/dev/null; then
+        echo "$compiler is required for the C11 and C++17 FFI smoke tests." >&2
+        exit 1
+    fi
+done
 
 echo "== Paste conformance self-test =="
 "${run_python[@]}" paste/tests/conformance.py --self-test
@@ -218,38 +224,30 @@ cargo test --workspace --locked --offline --message-format=json-render-diagnosti
 
 echo "== FFI native library, C11 smoke, and Python ctypes bindings =="
 cargo build -p text-policy-ffi --locked --offline
-if command -v gcc >/dev/null; then
-    (
-        c_smoke_bin=$(mktemp "$TMPDIR/c_smoke.XXXXXX")
-        trap 'rm -f -- "$c_smoke_bin"' EXIT
-        ffi_lib="target/debug/libtext_policy_ffi.so"
-        if [[ -f "target/debug/libtext_policy_ffi.dylib" ]]; then
-            ffi_lib="target/debug/libtext_policy_ffi.dylib"
-        fi
-        gcc -std=c11 -Wall -Wextra -Werror -Itext-policy-ffi/include \
-            text-policy-ffi/tests/c_smoke.c "$ffi_lib" \
-            -Wl,-rpath,"$PWD/target/debug" -o "$c_smoke_bin"
-        "$c_smoke_bin"
-    )
-else
-    echo "Skipped C11 smoke test because gcc is not installed."
-fi
-if command -v g++ >/dev/null; then
-    (
-        cpp_smoke_bin=$(mktemp "$TMPDIR/cpp_smoke.XXXXXX")
-        trap 'rm -f -- "$cpp_smoke_bin"' EXIT
-        ffi_lib="target/debug/libtext_policy_ffi.so"
-        if [[ -f "target/debug/libtext_policy_ffi.dylib" ]]; then
-            ffi_lib="target/debug/libtext_policy_ffi.dylib"
-        fi
-        g++ -std=c++17 -Wall -Wextra -Werror -Itext-policy-ffi/include \
-            text-policy-ffi/tests/cpp_smoke.cpp "$ffi_lib" \
-            -Wl,-rpath,"$PWD/target/debug" -o "$cpp_smoke_bin"
-        "$cpp_smoke_bin"
-    )
-else
-    echo "Skipped C++17 smoke test because g++ is not installed."
-fi
+(
+    c_smoke_bin=$(mktemp "$TMPDIR/c_smoke.XXXXXX")
+    trap 'rm -f -- "$c_smoke_bin"' EXIT
+    ffi_lib="target/debug/libtext_policy_ffi.so"
+    if [[ -f "target/debug/libtext_policy_ffi.dylib" ]]; then
+        ffi_lib="target/debug/libtext_policy_ffi.dylib"
+    fi
+    gcc -std=c11 -Wall -Wextra -Werror -Itext-policy-ffi/include \
+        text-policy-ffi/tests/c_smoke.c "$ffi_lib" \
+        -Wl,-rpath,"$PWD/target/debug" -o "$c_smoke_bin"
+    "$c_smoke_bin"
+)
+(
+    cpp_smoke_bin=$(mktemp "$TMPDIR/cpp_smoke.XXXXXX")
+    trap 'rm -f -- "$cpp_smoke_bin"' EXIT
+    ffi_lib="target/debug/libtext_policy_ffi.so"
+    if [[ -f "target/debug/libtext_policy_ffi.dylib" ]]; then
+        ffi_lib="target/debug/libtext_policy_ffi.dylib"
+    fi
+    g++ -std=c++17 -Wall -Wextra -Werror -Itext-policy-ffi/include \
+        text-policy-ffi/tests/cpp_smoke.cpp "$ffi_lib" \
+        -Wl,-rpath,"$PWD/target/debug" -o "$cpp_smoke_bin"
+    "$cpp_smoke_bin"
+)
 "${run_python[@]}" text-policy-ffi/bindings/python/test_text_policy.py -v
 
 echo "== WebAssembly build and JS/WASM bindings =="

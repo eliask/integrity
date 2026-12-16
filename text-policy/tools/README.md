@@ -4,10 +4,10 @@ Run `./scripts/gate.sh` from the repository root to verify the pinned data and r
 
 ## Prepare the offline gate
 
-Run these commands from the repository root on a connected machine. Put `uv`, local Python 3.11 or newer, and `sha256sum` on `PATH`. The gate keeps its caches under `target/gate/`.
+Run these commands from the repository root on a connected machine. Put `uv`, local Python 3.11 or newer, `sha256sum`, Node.js 22 or newer, Chromium, `gcc` and `g++` on `PATH`. The gate stops at the start if any is missing. The gate keeps its caches under `target/gate/`.
 
 ```sh
-rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy --no-self-update
+rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
 CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked
 ```
 
