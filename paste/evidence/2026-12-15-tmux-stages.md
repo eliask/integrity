@@ -1,6 +1,6 @@
 # tmux paste handling, stage by stage
 
-tmux master already treats a pasted `^C` as text: nicm's change escapes control characters in pasted text it writes to a pane. The rest of tmux still parses a paste as keys. A four-patch series on top of master passes every probe below: prompts, menus, dead panes, terminal replies, recipients, detach, a remapped `intr` and `ISTRIP`. Each patch passes tmux's own full regress suite.
+tmux master already treats a pasted `^C` as text: nicm's change escapes control characters in pasted text it writes to a pane. The rest of tmux still parses a paste as keys. A four-patch series on top of master passes every probe below: prompts, menus, dead panes, terminal replies, recipients, detach, a remapped `intr` and `ISTRIP`. Each patch passes tmux's own full regress suite, apart from single failures of upstream tests that do not involve paste and pass when rerun.
 
 This page measures each property at each build with a small probe of its own. [The conformance suite](2026-12-14-conformance.md#tmux-stage-by-stage) measures the same builds against the cases it shares with other multiplexers.
 
@@ -9,10 +9,10 @@ This page measures each property at each build with a small probe of its own. [T
 - **Pre-import**: upstream [`8f014184`](https://github.com/tmux/tmux/commit/8f014184), master before nicm's change.
 - **Import**: [`739921da`](https://github.com/tmux/tmux/commit/739921da), which merged nicm's [`44854257`](https://github.com/tmux/tmux/commit/44854257). Host pastes reach the pane with C0 controls and DEL escaped.
 - **Master**: upstream [`b0b0698d`](https://github.com/tmux/tmux/commit/b0b0698d).
-- **+PR1** [`b284fc57`](https://github.com/eliask/tmux/commits/paste-pr1-text): bracketed paste is text in key handling. It sits on [`a006d802`](https://github.com/eliask/tmux/commit/a006d802), nicm's regress tests from #6006.
-- **+PR2** [`5ffe49b6`](https://github.com/eliask/tmux/commits/paste-pr2-timeout): a paste ends after five seconds without input.
-- **+PR3** [`a33625fa`](https://github.com/eliask/tmux/commits/paste-pr3-recipients): a paste stays with the panes that received its start.
-- **+PR4** [`f00c99aa`](https://github.com/eliask/tmux/commits/paste-pr4-signals): a paste is refused when the pane's tty settings could turn it into a signal.
+- **+PR1** [`c95c14c8`](https://github.com/eliask/tmux/commits/paste-pr1-text): bracketed paste is text in key handling. It sits on [`a006d802`](https://github.com/eliask/tmux/commit/a006d802), nicm's regress tests from #6006.
+- **+PR2** [`fbafe16c`](https://github.com/eliask/tmux/commits/paste-pr2-timeout): a paste ends after five seconds without input.
+- **+PR3** [`3b28ca14`](https://github.com/eliask/tmux/commits/paste-pr3-recipients): a paste stays with the panes that received its start.
+- **+PR4** [`ca0b8c90`](https://github.com/eliask/tmux/commits/paste-pr4-signals): a paste is refused when the pane's tty settings could turn it into a signal.
 
 ## Properties
 
@@ -61,12 +61,23 @@ Each probe runs one trial in a fresh pair of tmux servers: the build under test,
 - **nicm's import** fixes rows 01–03 and 06. Before it, two pasted clicks still go through click detection and run the `DoubleClick1Pane` binding after the paste ends.
 - **Row 07 passes at every build, for different reasons.** Before PR1, the prefix table swallows the paste start marker. No binding runs, but the pane reads `x\e[201~`, an end without a start. From PR1 on, the pane reads `\e[200~x\e[201~`.
 - **PR1 alone fails rows 16 and 29.**
-  - Its five-second limit runs from the paste start, so a paste still arriving after five seconds is cut there. Its later `^C` then arrives as a raw byte, as on master: the pane reads `\e[200~abc\e[201~`, then `\x03d`.
+  - Its five-second limit runs from the paste start, so a paste still arriving after five seconds is cut there. The rest then arrives as a second paste: the pane reads `\e[200~abc\e[201~\e[200~^Cd\e[201~`.
   - While `wait-for` blocks the queue, a double click queued just before a paste holds that paste's timed-out end until the wait ends (`\e[200~abD\e[201~`).
   - PR2 fixes both.
 - **PR2 sends the timed-out end to the active pane** (row 18), so after a pane switch the pane that read the start never gets it. PR3 sends it to the panes that read the start.
 - **Row 29 is invalid at pre-import**, because there the double click never runs its binding, which is the probe's control.
 - **Row 30.** Before PR3, `paste-buffer -p` into a pane receiving a client's paste exits 0 and nests its frame inside: the pane reads `\e[200~ab\e[200~XY\e[201~c\e[201~`, so the paste's own `c` arrives after an end marker. From PR3 on, `paste-buffer` exits 1 with "target pane is receiving a paste", and the pane reads `\e[200~abc\e[201~`.
+
+## A start marker split between reads
+
+When the terminal's input splits the start marker `\e[200~` between reads further apart than `escape-time`, tmux reads the start as typed keys, which reach the pane. The program there then waits for an end marker.
+- Keys cannot produce an end marker. So from PR1 on, tmux sends one it reads outside a paste to the pane the typed keys reached, if that pane has bracketed paste on. It never goes to a prompt, menu or binding.
+- PR3 does not send it to a pane that is receiving another client's paste. PR4 does not send it where the pane's tty would turn the marker into a signal.
+- tmux drops such a marker only as the late end of a paste that its five-second limit already ended.
+
+`paste-split-start.sh` splits the start after `\e`, `\e[` and `\e[200`. Each time the pane reads one closed paste, and a key prompt opened afterwards waits for a typed key. Master already sends the marker on, so the script passes there too. The conformance suite's `split-points` case tries every split position ([results](2026-12-14-conformance.md#tmux-stage-by-stage)).
+
+**What remains.** Once a paste has timed out, the next end marker that arrives on its own, before another paste starts, counts as that paste's late end and is dropped. So if the next paste's start marker is split and its end marker comes in a read of its own, the pane stays inside that paste.
 
 ## What each probe does
 
@@ -130,23 +141,25 @@ Every script in +PR4's `regress/` that mentions paste, most only to set `assume-
 | `mode-kill.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `output-commands.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `pane-ops.sh` | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
-| `paste-prompt.sh` | 0/3 | 0/3 | 0/3 | 3/3 | 2/3 | 3/3 | 3/3 |
-| `paste-recipients.sh` | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 | 4/5 | 5/5 |
+| `paste-late-rest.sh` | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `paste-prompt.sh` | 0/3 | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| `paste-recipients.sh` | 0/5 | 0/5 | 0/5 | 0/5 | 0/5 | 5/5 | 5/5 |
 | `paste-sanitize.sh` | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `paste-signals.sh` | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 3/3 |
+| `paste-split-start.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `paste-timeout-activity.sh` | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 |
 | `paste-wait-popup.sh` | 0/5 | 0/5 | 0/5 | 5/5 | 5/5 | 5/5 | 5/5 |
 | `prompt-keys.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `rotate-window.sh` | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `side-status-motion.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `sync-output-copy-mode.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
-| `sync-output-state.sh` | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 2/3 | 3/3 |
+| `sync-output-state.sh` | 0/3 | 0/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `tty-keys-backtab.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `tty-keys-colours-redraw.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `tty-keys-extended-escape.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `tty-keys-focus-escape.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `tty-keys-mouse-escape.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
-| `tty-keys-paste.sh` | 0/5 | 0/5 | 0/5 | 0/5 | 5/5 | 4/5 | 4/5 |
+| `tty-keys-paste.sh` | 0/5 | 0/5 | 0/5 | 0/5 | 5/5 | 5/5 | 4/5 |
 | `tty-keys-refresh-size.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `tty-keys-replies.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | `tty-keys-reply-escape.sh` | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
@@ -158,23 +171,19 @@ Every script in +PR4's `regress/` that mentions paste, most only to set `assume-
 
 - **Each paste script passes from the patch that brings it:**
   - `paste-sanitize.sh` from the import (nicm's tests);
-  - `paste-prompt.sh`, `paste-wait-popup.sh` and `tty-keys.sh` from PR1;
+  - `paste-prompt.sh`, `paste-wait-popup.sh`, `paste-late-rest.sh` and `tty-keys.sh` from PR1;
   - `tty-keys-paste.sh` from PR2;
   - `paste-recipients.sh` from PR3;
   - `paste-signals.sh` at PR4.
+- `paste-split-start.sh`, also from PR1, passes everywhere. It checks behaviour that master already has and PR1 keeps; see [below](#a-start-marker-split-between-reads).
 - `paste-timeout-activity.sh` passes everywhere. It guards a side effect of a synthesized end, which only PR1 and later produce.
 - `pane-ops.sh`, `rotate-window.sh` and `sync-output-state.sh` test upstream changes merged after the import, so they fail before master.
-- The builds up to +PR2 ran an earlier `paste-recipients.sh` without the `paste-buffer` check. They fail that script before reaching it, at the competing-client case.
 
-**The single failed runs at +PR2, +PR3 and +PR4.** Each ran slower than the same script's other runs (1.3 to 25 times), on a guest shared with other test jobs. Each script then passed 10 of 10 reruns, except `tty-keys-paste.sh` at +PR4, which passed 9 of 10 ([reruns](tmux-stages/results/reruns/)):
-- `tty-keys-paste.sh`, once at +PR3 and once at +PR4. Its split end-marker check sends the two halves of an end marker 3 s apart, 2 s inside the idle limit. The stalled guest let the limit end the paste between the halves. Reruns passed 10/10 at +PR3 and 9/10 at +PR4.
-- `paste-recipients.sh` at +PR3. Its revoked-write-access case found the paste already ended by the idle limit. Reruns: 10/10.
-- `sync-output-state.sh` at +PR3, which does not involve paste. Reruns: 10/10.
-- `paste-prompt.sh` at +PR2 timed out waiting for its key prompt. Reruns: 10/10.
+**The single failed run, `tty-keys-paste.sh` at +PR4.** Its check that a partial end marker restarts the idle timer sends `\e[20` 3 s into a paste and `1~a` 3 s later. In the failed run the pane read `\e[200~a\e[201~\e[201~A`: the idle limit had ended the paste before `\e[20` arrived, so `\e[20` and `1~` came as typed keys. Sending `\e[20` 5.5 s into the paste gives exactly those bytes ([`late-partial-end.sh`](tmux-stages/results/reruns/late-partial-end.sh)), so the guest delayed that write by more than 2 s. The script passed 10 of 10 [reruns](tmux-stages/results/reruns/).
 
 ## tmux's full regress suite
 
-`make -C regress` once per build, with that build's own scripts. The 54 skips are the image tests and `tty-keys-winsize.sh`, which need image support that the default build leaves out.
+`make -C regress` once per build, with that build's own scripts. +PR1 to +PR4 ran at the same time, each as its own user so that the scripts' fixed socket names could not collide. The 54 skips are the image tests and `tty-keys-winsize.sh`, which need image support that the default build leaves out.
 
 <!-- BEGIN TABLE: tmux-own-suite -->
 
@@ -183,14 +192,19 @@ Every script in +PR4's `regress/` that mentions paste, most only to set `assume-
 | Pre-import | 342 | 54 | 2 | `pane-ops.sh`, `rotate-window.sh` |
 | Import | 342 | 54 | 2 | `pane-ops.sh`, `rotate-window.sh` |
 | Master | 346 | 54 | 0 | none |
-| +PR1 | 350 | 54 | 0 | none |
-| +PR2 | 350 | 54 | 0 | none |
-| +PR3 | 351 | 54 | 0 | none |
-| +PR4 | 352 | 54 | 0 | none |
+| +PR1 | 352 | 54 | 0 | none |
+| +PR2 | 352 | 54 | 0 | none |
+| +PR3 | 352 | 54 | 1 | `utf8-test.sh` |
+| +PR4 | 354 | 54 | 0 | none |
 
 <!-- END TABLE: tmux-own-suite -->
 
 `pane-ops.sh` and `rotate-window.sh` reached the tree at pre-import, ahead of the upstream code they test.
+
+**+PR3's failure.** None of these scripts involves paste ([reruns](tmux-stages/results/reruns/)):
+- `utf8-test.sh` failed in the run above. The whole suite, run again alone, passed it but failed `copy-mode-search-count.sh` and `side-status-mouse.sh` once each.
+- Run five times alone, `utf8-test.sh` and `side-status-mouse.sh` passed every run and `copy-mode-search-count.sh` four.
+- `copy-mode-search-count.sh` starts searching a new window without waiting for its output. It fails 4 of 20 runs on master too.
 
 ## Rerun
 
@@ -211,7 +225,7 @@ cd regress && env -i LC_CTYPE=C.UTF-8 SHELL=/bin/sh TEST_TMUX=/path/to/tmux \
   - pre-import `4126ac045682af3a525997a0f23b0d38ad0d6034aa2e1ab0e426e99a99999627`
   - import `7c5d32b395c5c54369e09e4ef88e829d80b869f36c1ffd0f8ef8013d854855c2`
   - master `e6f8d447821a12a16ada13af3fd74687f5f20e70e6ba3b5a30f6e56b928f6737`
-  - +PR1 `6a2888951f62cd5245fa98547fc33b4769c77b80697e9b3f341e5bffccc6a13a`
-  - +PR2 `9f4ef9399019ede94bf5362731cb1ac1ca0bf126fbdf20bcea4b8ec8c17c5c0b`
-  - +PR3 `e0f1bf57f8394bd4c3306e317b13bce376d963511443f0cde0612084335ff3c7`
-  - +PR4 `aa4ec5956cf5aae4e44ddb7d34be9fce37f685a7537d3b5ac96b5739481a48ca`
+  - +PR1 `4a4efb582609cf523132afb7a4ee427ce59ff50d646d3435d7c18d467ea42419`
+  - +PR2 `75c3c5cd811a1f442ab0b9b3b3ec1121900926e836649848b0196f16b156447a`
+  - +PR3 `e4d8555edbecaaebac2028177be686f857a74b097aad62030665b00fff5cf58f`
+  - +PR4 `f394206adafc01897bb00e1cb3e40dc4608b10408093238f8123b8611258f8a5`

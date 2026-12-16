@@ -5,10 +5,10 @@ columns = [
     { stage = "pre", label = "Pre-import" },
     { stage = "import", label = "Import" },
     { stage = "current", label = "Master" },
-    { stage = "pr1", label = "+PR1" },
-    { stage = "pr2", label = "+PR2" },
-    { stage = "pr3", label = "+PR3" },
-    { stage = "pr4", label = "+PR4" },
+    { stage = "pr1v6", label = "+PR1" },
+    { stage = "pr2v6", label = "+PR2" },
+    { stage = "pr3v6", label = "+PR3" },
+    { stage = "pr4v6", label = "+PR4" },
 ]
 
 [[probes]]

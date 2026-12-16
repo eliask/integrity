@@ -1,0 +1,113 @@
+pr1v6	buffers.sh	1	0	2	/work/tmux/pr1v6/tmux -LtestA1123936 -f/dev/null load-buffer -b stdinbuf -
+pr1v6	buffers.sh	2	0	1	two
+pr1v6	buffers.sh	3	0	1	two
+pr1v6	choose-buffer.sh	1	0	0	[aaa] 0:cat*                              "integrity-u2604-tmux" 03:44 16-Dec-26
+pr1v6	choose-buffer.sh	2	0	1	[aaa] 0:cat*                              "integrity-u2604-tmux" 03:44 16-Dec-26
+pr1v6	choose-buffer.sh	3	0	1	[aaa] 0:cat*                              "integrity-u2604-tmux" 03:44 16-Dec-26
+pr1v6	format-variables.sh	1	0	6	line> ]
+pr1v6	format-variables.sh	2	0	6	line> ]
+pr1v6	format-variables.sh	3	0	6	line> ]
+pr1v6	input-keys.sh	1	0	6	printf %s ^[[3;_~
+pr1v6	input-keys.sh	2	0	7	printf %s ^[[1;_A
+pr1v6	input-keys.sh	3	0	7	sed -e s/;_/;4/
+pr1v6	input-reflow-stress.sh	1	0	10	  } /tmp/input-reflow-stress.kYGMoE
+pr1v6	input-reflow-stress.sh	2	0	10	  } /tmp/input-reflow-stress.oC2T9m
+pr1v6	input-reflow-stress.sh	3	0	10	  } /tmp/input-reflow-stress.90zM2K
+pr1v6	input-replies.sh	1	0	7	
+pr1v6	input-replies.sh	2	0	7	 -LtestA1134187 -f/dev/null load-buffer -
+pr1v6	input-replies.sh	3	0	8	
+pr1v6	input-requests.sh	1	0	6	
+pr1v6	input-requests.sh	2	0	6	
+pr1v6	input-requests.sh	3	0	8	
+pr1v6	mode-kill.sh	1	0	1	
+pr1v6	mode-kill.sh	2	0	0	grep -q -x %6
+pr1v6	mode-kill.sh	3	0	1	grep -F -q BUFMARK
+pr1v6	output-commands.sh	1	0	17	two ]
+pr1v6	output-commands.sh	2	0	17	two ]
+pr1v6	output-commands.sh	3	0	17	two ]
+pr1v6	pane-ops.sh	1	0	2	
+pr1v6	pane-ops.sh	2	0	2	
+pr1v6	pane-ops.sh	3	0	2	 P:3.0
+pr1v6	paste-late-rest.sh	1	0	16	 -p
+pr1v6	paste-late-rest.sh	2	0	15	/work/tmux/pr1v6/tmux -LtestI1140265 -f/dev/null capture-pane -p
+pr1v6	paste-late-rest.sh	3	0	16	
+pr1v6	paste-prompt.sh	1	0	1	Blocking>
+pr1v6	paste-prompt.sh	2	0	1	Blocking>
+pr1v6	paste-prompt.sh	3	0	0	Blocking>
+pr1v6	paste-recipients.sh	1	1	19	timed out: output_has Pane already receiving a paste /work/tmux/pr1v6/tmux -LtestO1140871 -f/dev/null capture-pane -pt two
+pr1v6	paste-recipients.sh	2	1	18	timed out: output_has Pane already receiving a paste /work/tmux/pr1v6/tmux -LtestO1141990 -f/dev/null capture-pane -pt two
+pr1v6	paste-recipients.sh	3	1	15	timed out: output_has Pane already receiving a paste /work/tmux/pr1v6/tmux -LtestO1143060 -f/dev/null capture-pane -pt two
+pr1v6	paste-recipients.sh	4	1	15	timed out: output_has Pane already receiving a paste /work/tmux/pr1v6/tmux -LtestO1144188 -f/dev/null capture-pane -pt two
+pr1v6	paste-recipients.sh	5	1	17	timed out: output_has Pane already receiving a paste /work/tmux/pr1v6/tmux -LtestO1145253 -f/dev/null capture-pane -pt two
+pr1v6	paste-sanitize.sh	1	0	2	tr -d \n
+pr1v6	paste-sanitize.sh	2	0	1	 30 31 7e
+pr1v6	paste-sanitize.sh	3	0	1	 30 31 7e
+pr1v6	paste-signals.sh	1	1	17	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr1v6/tmux -LtestO1146832 -f/dev/null capture-pane -pt one
+pr1v6	paste-signals.sh	2	1	15	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr1v6/tmux -LtestO1147897 -f/dev/null capture-pane -pt one
+pr1v6	paste-signals.sh	3	1	22	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr1v6/tmux -LtestO1149022 -f/dev/null capture-pane -pt one
+pr1v6	paste-split-start.sh	1	0	3	key-3:
+pr1v6	paste-split-start.sh	2	0	4	key-3:
+pr1v6	paste-split-start.sh	3	0	4	key-3:
+pr1v6	paste-timeout-activity.sh	1	0	9	x
+pr1v6	paste-timeout-activity.sh	2	0	8	x
+pr1v6	paste-timeout-activity.sh	3	0	9	x
+pr1v6	paste-timeout-activity.sh	4	0	9	x
+pr1v6	paste-timeout-activity.sh	5	0	8	grep -c x
+pr1v6	paste-wait-popup.sh	1	0	5	Held> xyzabc
+pr1v6	paste-wait-popup.sh	2	0	5	Held> xyzabc
+pr1v6	paste-wait-popup.sh	3	0	5	printf %b \003
+pr1v6	paste-wait-popup.sh	4	0	5	Held> xyzabc
+pr1v6	paste-wait-popup.sh	5	0	6	Held> xyzabc
+pr1v6	prompt-keys.sh	1	0	25	tail -1
+pr1v6	prompt-keys.sh	2	0	25	grep -q >
+pr1v6	prompt-keys.sh	3	0	25	grep -qF (search) alpha
+pr1v6	rotate-window.sh	1	0	1	%6:1:0:16:8:18:6 ]
+pr1v6	rotate-window.sh	2	0	1	%6:1:0:16:8:18:6 ]
+pr1v6	rotate-window.sh	3	0	0	%6:1:0:16:8:18:6 ]
+pr1v6	side-status-motion.sh	1	0	5	                                                                  │
+pr1v6	side-status-motion.sh	2	0	4	                                                                  │
+pr1v6	side-status-motion.sh	3	0	5	                                                                  │
+pr1v6	sync-output-copy-mode.sh	1	0	2	update
+pr1v6	sync-output-copy-mode.sh	2	0	1	update
+pr1v6	sync-output-copy-mode.sh	3	0	2	update
+pr1v6	sync-output-state.sh	1	0	20	nobce state checks passed
+pr1v6	sync-output-state.sh	2	0	22	nobce state checks passed
+pr1v6	sync-output-state.sh	3	0	23	nobce state checks passed
+pr1v6	tty-keys-backtab.sh	1	0	1	/work/tmux/pr1v6/tmux -LtestI1179816 -f/dev/null capture-pane -p
+pr1v6	tty-keys-backtab.sh	2	0	2	printf %s [27;4;9~
+pr1v6	tty-keys-backtab.sh	3	0	1	 -LtestI1180718 -f/dev/null capture-pane -p
+pr1v6	tty-keys-colours-redraw.sh	1	0	2	
+pr1v6	tty-keys-colours-redraw.sh	2	0	1	
+pr1v6	tty-keys-colours-redraw.sh	3	0	2	
+pr1v6	tty-keys-extended-escape.sh	1	0	1	od -An -v -tx1
+pr1v6	tty-keys-extended-escape.sh	2	0	2	printf %s 5u
+pr1v6	tty-keys-extended-escape.sh	3	0	2	tr -d \n
+pr1v6	tty-keys-focus-escape.sh	1	0	2	/work/tmux/pr1v6/tmux -LtestI1181859 -f/dev/null capture-pane -p
+pr1v6	tty-keys-focus-escape.sh	2	0	2	
+pr1v6	tty-keys-focus-escape.sh	3	0	2	
+pr1v6	tty-keys-mouse-escape.sh	1	0	3	/work/tmux/pr1v6/tmux -LtestI1182548 -f/dev/null capture-pane -p
+pr1v6	tty-keys-mouse-escape.sh	2	0	3	/work/tmux/pr1v6/tmux -LtestI1182839 -f/dev/null capture-pane -p
+pr1v6	tty-keys-mouse-escape.sh	3	0	3	/work/tmux/pr1v6/tmux -LtestI1183130 -f/dev/null capture-pane -p
+pr1v6	tty-keys-paste.sh	1	1	20	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[20^[[201~1~A', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[201~A'
+pr1v6	tty-keys-paste.sh	2	1	20	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[20^[[201~1~A', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[201~A'
+pr1v6	tty-keys-paste.sh	3	1	24	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[20^[[201~1~A', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[201~A'
+pr1v6	tty-keys-paste.sh	4	1	21	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[20^[[201~1~A', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[201~A'
+pr1v6	tty-keys-paste.sh	5	1	20	got 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[20^[[201~1~A', expected 'E^[[200~a^[[201~A^[[200~a^[[201~AE^[[200~a^[[201~A^[[200~a^[^[[201~X^[[200~a^[[201~A'
+pr1v6	tty-keys-refresh-size.sh	1	0	21	
+pr1v6	tty-keys-refresh-size.sh	2	0	20	
+pr1v6	tty-keys-refresh-size.sh	3	0	20	
+pr1v6	tty-keys-replies.sh	1	0	17	
+pr1v6	tty-keys-replies.sh	2	0	14	
+pr1v6	tty-keys-replies.sh	3	0	13	
+pr1v6	tty-keys-reply-escape.sh	1	0	4	/work/tmux/pr1v6/tmux -LtestI1189313 -f/dev/null capture-pane -p
+pr1v6	tty-keys-reply-escape.sh	2	0	4	 capture-pane -p
+pr1v6	tty-keys-reply-escape.sh	3	0	4	 07
+pr1v6	tty-keys-winsize.sh	1	101	1	
+pr1v6	tty-keys-winsize.sh	2	101	0	
+pr1v6	tty-keys-winsize.sh	3	101	0	
+pr1v6	tty-keys.sh	1	0	29	tty-keys-373:
+pr1v6	tty-keys.sh	2	0	35	tty-keys-373:
+pr1v6	tty-keys.sh	3	0	41	tty-keys-373:
+pr1v6	window-ops.sh	1	0	3	
+pr1v6	window-ops.sh	2	0	2	
+pr1v6	window-ops.sh	3	0	2	
