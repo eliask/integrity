@@ -3676,3 +3676,120 @@ fn assumption_removal_and_cross_rule_interactions() {
         &DecidingTarget::Rule(RuleId::BLANK_V1)
     );
 }
+
+/// NFC can break the context that exempts a joiner after a virama, or a zero width space between
+/// Southeast Asian letters: canonical reordering moves the context mark away, or canonical
+/// composition absorbs it. Each input passes the same policy without NFC unchanged, so only the
+/// output check after NFC refuses it. A pipeline that judged once before NFC would accept output
+/// that the same policy refuses, or repairs again, when it is admitted a second time. The inputs
+/// are the minimal counterexamples from an exhaustive search of strings up to four scalars.
+#[test]
+fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again() {
+    let custom = |repairs: &[RuleId], rejects: &[RuleId]| {
+        PolicyBuilder::new()
+            .repertoire(Repertoire::unrestricted())
+            .repair(repairs)
+            .reject(rejects)
+            .compile()
+            .unwrap()
+    };
+    let field = |id: FieldId| {
+        let with_nfc = Profile::from_field(
+            id,
+            Repertoire::unrestricted(),
+            Limits::empty(),
+            IngressConfig::default(),
+        )
+        .unwrap();
+        let without_nfc = Profile::from_resolved_policy(
+            with_nfc
+                .resolved_policy()
+                .clone()
+                .into_builder()
+                .without(RuleId::NON_NFC_V1)
+                .build()
+                .unwrap(),
+        )
+        .unwrap();
+        (with_nfc, without_nfc)
+    };
+    let invisible = (RefusalClass::Rule, RuleId::INVISIBLES_V1);
+    let debris_again = (
+        RefusalClass::RepairConflict(RepairConflictCause::StillMatches),
+        RuleId::PASTE_DEBRIS_V1,
+    );
+    // A joiner after a virama: reordering puts a mark of a higher class after the virama, or
+    // composition absorbs the Sinhala virama (U+0DD9 U+0DCA is U+0DDA).
+    let virama: &[&str] = &[
+        "\u{0301}\u{094D}\u{200D}",
+        "\u{0303}\u{094D}\u{200D}",
+        "\u{0308}\u{094D}\u{200D}",
+        "\u{0316}\u{094D}\u{200D}",
+        "\u{0344}\u{094D}\u{200D}",
+        "\u{0345}\u{094D}\u{200D}",
+        "\u{0E48}\u{094D}\u{200D}",
+        "\u{0DD9}\u{0DCA}\u{200D}",
+    ];
+    // A zero width space before a Thai letter: reordering puts a mark without Thai in its script
+    // extensions last, or composition absorbs U+0303, whose script extensions include Thai.
+    let word_break: &[&str] = &[
+        "a\u{0303}\u{200B}\u{0E01}",
+        "e\u{0303}\u{200B}\u{0E01}",
+        "\u{0301}\u{0E48}\u{200B}\u{0E01}",
+        "\u{0308}\u{0E48}\u{200B}\u{0E01}",
+        "\u{0316}\u{0E48}\u{200B}\u{0E01}",
+        "\u{0344}\u{0E48}\u{200B}\u{0E01}",
+        "\u{0345}\u{0E48}\u{200B}\u{0E01}",
+        "\u{0345}\u{0303}\u{200B}\u{0E01}",
+    ];
+
+    let nfc_invisibles = custom(&[RuleId::NON_NFC_V1], &[RuleId::INVISIBLES_V1]);
+    let invisibles = custom(&[], &[RuleId::INVISIBLES_V1]);
+    let nfc_debris = custom(&[RuleId::PASTE_DEBRIS_V1, RuleId::NON_NFC_V1], &[]);
+    let debris = custom(&[RuleId::PASTE_DEBRIS_V1], &[]);
+    let (prose, prose_without_nfc) = field(FieldId::PROSE_V1);
+    let (label, label_without_nfc) = field(FieldId::LABEL_V1);
+
+    let mut cases: Vec<(&Profile, &Profile, &str, (RefusalClass, RuleId))> = Vec::new();
+    for &input in virama.iter().chain(word_break) {
+        cases.push((&nfc_invisibles, &invisibles, input, invisible));
+    }
+    for &input in word_break {
+        cases.push((&nfc_debris, &debris, input, debris_again));
+    }
+    // The named fields refuse a leading mark, so these start with a letter.
+    for input in [
+        "\u{0915}\u{0301}\u{094D}\u{200D}",
+        "\u{0915}\u{0301}\u{094D}\u{200C}\u{0915}",
+        "\u{0D9A}\u{0DD9}\u{0DCA}\u{200D}",
+        "\u{0E01}\u{0300}\u{0E48}\u{200B}\u{0E01}",
+        "a\u{0303}\u{200B}\u{0E01}",
+    ] {
+        cases.push((&prose, &prose_without_nfc, input, invisible));
+        cases.push((&label, &label_without_nfc, input, invisible));
+    }
+
+    for (with_nfc, without_nfc, input, (class, rule)) in cases {
+        assert_eq!(
+            without_nfc
+                .evaluate(input, full_budget())
+                .accepted()
+                .map(|accepted| accepted.as_str()),
+            Some(input),
+            "{input:?} should pass the candidate check unchanged"
+        );
+        let ev = with_nfc.evaluate(input, full_budget());
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!(
+                "{input:?} should be refused after NFC, got {:?}",
+                ev.outcome()
+            );
+        };
+        assert_eq!(refused.deciding_refusal().class(), class, "{input:?}");
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::Rule(rule),
+            "{input:?}"
+        );
+    }
+}
