@@ -1,0 +1,10 @@
+pr4v6	tty-keys-paste.sh	1	0	18	
+pr4v6	tty-keys-paste.sh	2	0	18	printf %s [200~a[201~a
+pr4v6	tty-keys-paste.sh	3	0	19	printf %s [200
+pr4v6	tty-keys-paste.sh	4	0	18	
+pr4v6	tty-keys-paste.sh	5	0	18	
+pr4v6	tty-keys-paste.sh	6	0	18	 -p
+pr4v6	tty-keys-paste.sh	7	0	18	/work/tmux/pr4v6/tmux -LtestI1934221 -f/dev/null capture-pane -p
+pr4v6	tty-keys-paste.sh	8	0	18	/work/tmux/pr4v6/tmux -LtestI1934461 -f/dev/null capture-pane -p
+pr4v6	tty-keys-paste.sh	9	0	18	/work/tmux/pr4v6/tmux -LtestI1934648 -f/dev/null capture-pane -p
+pr4v6	tty-keys-paste.sh	10	0	18	/work/tmux/pr4v6/tmux -LtestI1934877 -f/dev/null capture-pane -p

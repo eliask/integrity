@@ -15,7 +15,7 @@ No multiplexer passes every case.
   - `split-points`, below.
 
   At `08276e29a`, measured on December 15, it also passes `timing-recovery`. It recognizes a start marker split after `ESC [`, so `split-points` fails only for a split right after `ESC`.
-- **tmux master** already contains nicm's text-path change, so it passes the signal and editing cases. A four-patch series on top of it fixes prompts, menus, dead panes, recipients, detach, remapped `intr` and `ISTRIP`. It trades one timing case for recovery from a stalled paste. Split pastes and the exit status of `paste-buffer` and `send-keys` remain.
+- **tmux master** already contains nicm's text-path change, so it passes the signal and editing cases. A four-patch series on top of it fixes prompts, menus, dead panes, recipients, detach, remapped `intr` and `ISTRIP`. It also ends a stalled paste, and still delivers a late tail that brings the end marker as paste, not as typed input. Split pastes and the exit status of `paste-buffer` and `send-keys` remain.
 - **A paste split inside its start marker** fails on every multiplexer that recognizes pastes. When the host's input is split just after the paste start marker's first bytes and the rest arrives 50 ms later, tmux, Zellij, herdr and TUIOS deliver the paste as typed input. In tmux after 3.6, herdr and TUIOS, a kitty-encoded Ctrl+C inside it then reaches the pane as a real `^C`. [Why the first run missed this](#method)
 
 Every cell comes from rows saved by [the conformance suite](../tests/conformance.py) in an Ubuntu 26.04 virtual machine. `scripts/check-paste-tables.py` regenerates each table from those rows and refuses a page that differs from them.
@@ -296,6 +296,8 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 - **Master** is `b0b0698d`.
 - **+PR1 to +PR4** add [the four patches](https://github.com/eliask/tmux/commits/paste-pr4-signals) in order.
 
+Master and +PR1 to +PR4 come from one run on December 16, in an Ubuntu 26.04 virtual machine with 4 vCPUs and 8 GB and the suite at that date ([rows and environment](conformance/2026-12-16-tmux-v6/)). The other columns come from the main run. In the routes table, which takes tmux master from the main run, `recipient-sync` failed 1 of 3 attempts; here it passed all 3.
+
 [The stage-by-stage probe matrix](2026-12-15-tmux-stages.md) checks the same stages, property by property.
 
 <!-- BEGIN TABLE: tmux -->
@@ -304,7 +306,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `canonical` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `flow` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
-| `transformations` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass, 1 invalid][tmux-rows] | [Pass, 1 invalid][tmux-rows] |
+| `transformations` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `keybindings` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `framing` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] |
 | `framing-native` | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
@@ -328,7 +330,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 | `ui-menu` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] | [Refused][tmux-rows] |
 | `ui-cli-target` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `recipient-focus` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
-| `recipient-sync` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Fail (2/3 pass)][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `recipient-sync` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `lifecycle-held` | [Pass][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `lifecycle-rerun` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `mux-bindings` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
@@ -337,11 +339,11 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 | `lifecycle-detach` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `ordering` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `complexity` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
-| `signals` | [Fail][tmux-rows] | [Fail (39/79 pass), 1 invalid][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass, 1 invalid][tmux-rows] | [Pass, 3 invalid][tmux-rows] |
+| `signals` | [Fail][tmux-rows] | [Fail (39/79 pass), 1 invalid][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `termios` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Refused][tmux-rows] |
 | `decoding` | [Fail (20/60 pass)][tmux-rows] | [Fail (20/60 pass)][tmux-rows] | [Fail (19/59 pass), 1 invalid][tmux-rows] | [Fail (20/60 pass)][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
-| `malformed` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass, 1 invalid][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
-| `timing-ambiguity` | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Fail][tmux-rows] | [Fail, 1 invalid][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] |
+| `malformed` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
+| `timing-ambiguity` | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Fail (20/40 pass)][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `timing-recovery` | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 | `timing-slow` | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Fail][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] | [Pass][tmux-rows] |
 
@@ -356,7 +358,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
 - `ui-edit`;
 - `ui-submit`, `ui-answer` and `ui-menu`, which now refuse the paste.
 
-PR1 also ends a paste five seconds after it *starts*. A paste whose end marker never arrives then stops holding typed input (`timing-recovery`). The cost is `timing-ambiguity`: a tail that arrives after the limit runs as typed input, in Bash as well as zsh. Zellij makes the opposite choice: it passes `timing-ambiguity` and fails `timing-recovery`. PR1's limit also cuts a slow paste (`timing-slow`).
+PR1 also ends a paste five seconds after it *starts*. A paste whose end marker never arrives then stops holding typed input (`timing-recovery`). Keys cannot produce an end marker, so text that arrives after the limit and ends with one is the rest of that paste: PR1 delivers it as a paste of its own, and passes `timing-ambiguity` as well. Zellij main passes `timing-ambiguity` and fails `timing-recovery`. PR1's limit also cuts a slow paste (`timing-slow`).
 
 **PR2** makes the limit five seconds without input, which fixes `timing-slow`.
 
@@ -367,7 +369,7 @@ PR1 also ends a paste five seconds after it *starts*. A paste whose end marker n
 **Not fixed by any stage.**
 - `split-points`: tmux waits only its 10 ms `escape-time` for the rest of a key sequence. When the host's input is split inside the paste start marker and the rest arrives later, tmux sends the marker and the paste on as typed keys.
   - From the pre-import build on, a kitty-encoded Ctrl+C in the paste then reaches the pane as a real `^C`.
-  - From PR1 on, the lone end marker is dropped, so the pane is left inside an unfinished paste.
+  - The end marker still reaches the pane at every stage, so the pane is not left inside the paste: the case's safety verdict passes, and its fidelity verdict fails. From PR1 on, tmux sends an end marker that arrives outside a paste only to a pane, never to a prompt, menu or binding.
   - Waiting longer when the pending bytes are `ESC [` and the start of `200~` would fix every split after `ESC [` without delaying a typed Escape. A split right after `ESC` looks the same as a typed Escape followed by text.
 - `completion-partial`: `paste-buffer` exits 0 when the reader takes part of the paste and exits.
 - `completion-dead`: `send-keys` to a dead pane exits 0.
@@ -403,20 +405,21 @@ The `byte-classes` case pastes each byte value, five valid characters (é, €, 
 
 Bracketed paste cannot express some requirements, so no fix to one route can meet them. Each needs a change to the protocol between terminal, multiplexer and reader. The suite keeps these rows so that the size of that change stays visible.
 
-Every route fails these rows:
+Every route fails this row:
 
 - **An end marker inside a host paste** (`framing`).
   - The outer terminal sends the paste between `ESC[200~` and `ESC[201~`. If the pasted text holds `ESC[201~` itself, no receiver can tell where the paste ends.
   - A terminal that removes the marker from pasted text, as VTE and xterm.js do, avoids it for its own pastes.
   - Ending this for good needs framing that the paste's content cannot forge, such as a length prefix or a per-session nonce in the markers.
-- **A late tail** (`timing-ambiguity` against `timing-recovery`).
-  - When a paste stalls, the receiver cannot know whether more of it will come.
-  - Ending the paste after a timeout lets a late tail run as typed input. Holding the paste open swallows typed input until the end marker arrives. Every route fails at least one of the two rows.
-  - zsh itself ends a paste on a pause, which is why `timing-ambiguity` fails for zsh even on direct input.
-  - Passing both needs the sender to declare the paste's length up front, or to send a heartbeat while it is still sending.
 
 Routes that pass these rows still have these limits:
 
+- **A late tail** (`timing-ambiguity` against `timing-recovery`).
+  - When a paste stalls, the receiver cannot know whether more of it will come.
+  - Ending the paste after a timeout lets a late tail run as typed input. Holding the paste open swallows typed input until the end marker arrives.
+  - tmux with the series and eliask/zellij `08276e29a` pass both rows: keys cannot produce an end marker, so after the timeout they deliver text that ends with one as the rest of the paste. In tmux, any part of the tail that is read before its end marker arrives still runs as typed input. Every other route fails at least one of the two rows.
+  - zsh itself ends a paste on a pause, which is why `timing-ambiguity` fails for zsh even on direct input.
+  - Closing the gap for every tail needs the sender to declare the paste's length up front, or to send a heartbeat while it is still sending.
 - **A pane is not a reader.**
   - tmux with the series keeps a paste with the pane where it started, and passes `recipient-focus` and `lifecycle-rerun`.
   - Inside that pane, the paste still reaches whatever program reads the tty when each byte is written, for example one started by `exec` mid-paste.
@@ -453,14 +456,14 @@ The virtual machine ran Ubuntu 26.04 under KVM with 6 vCPUs and 12 GB.
 - `reruns-dvtm`: dvtm reads its copy editor's output only after the editor exits, so a 1 MiB register never loads. The native entry uses 48 KiB.
 - `reruns-tuios`: TUIOS reports focus as soon as the reader enables focus reports. The typed-key check now allows that.
 - `reruns-herdr`: a host paste that a route accepts but never delivers is now inconclusive, not invalid.
-- `bytes-base` and `bytes-prs`: tmux's `paste-buffer` escapes high bytes as vis(3) does (`M^@`), which the first byte-classes judge did not accept.
+- `bytes-base`: tmux's `paste-buffer` escapes high bytes as vis(3) does (`M^@`), which the first byte-classes judge did not accept.
 - `split-routes`, `split-zellij` and `split-tmux`: each `split-points` session now runs for six seconds before its first paste.
   - For up to five seconds after a client attaches, tmux waits 500 ms instead of its 10 ms `escape-time` to complete a key sequence, as long as the terminal has not answered its startup queries.
   - The harness's terminal never answers them, so the main run measured most of tmux's splits in that startup state.
   - A real terminal answers within milliseconds, and a user pastes long after attaching.
 - `completion-screen`, `completion-zellij` and `completion-tmux`: a reader that has received less than the whole paste must now stay idle for 10 s before the bytes count as lost. With 1.5 s, one +PR4 attempt counted a reader paused by the loaded virtual machine as a loss.
 
-**The tmux series.** The patches changed after the main run. The +PR1 to +PR4 columns come from `tmux-pr1` to `tmux-pr4`, built from the branch heads linked above.
+**The tmux series.** The patches changed after the main run. The Master and +PR1 to +PR4 columns of the tmux table come from a later run of master and the branch heads linked above ([`2026-12-16-tmux-v6/`](conformance/2026-12-16-tmux-v6/)). The suite had gained the fixes behind the reruns by then, so no rerun applies to those columns.
 
 ## Rerun
 
@@ -474,7 +477,7 @@ PASTE_ZELLIJ_MINE=/path/to/zellij UV_NO_CACHE=1 uv run --offline --no-project py
 
 - `--list-cases` lists every case.
 - `--help` lists the routes, entries and environment variables. Web cases also need Node, Playwright and a Chromium build.
-- `--replay FILE` recomputes the verdicts of saved rows with the current judges. It changes only the tmux `byte-classes` native rows in the main files, which `bytes-base` and `bytes-prs` replace.
+- `--replay FILE` recomputes the verdicts of saved rows with the current judges. It changes only the tmux `byte-classes` native rows in the main files, which `bytes-base` replaces.
 
 [route-rows]: conformance/2026-12-14/
 [zellij-rows]: conformance/

@@ -1,0 +1,23 @@
+tmux master b0b0698d (route tmux:master) and the series heads eliask/tmux c95c14c8, fbafe16c, 3b28ca14 and ca0b8c90 (routes tmux:pr1v6 to tmux:pr4v6), each built in the guest from git archive with sh autogen.sh && ./configure -q && make -j4; one run of the suite from integrity 3509969 with --runs 20 --deterministic-runs 3 --jobs 4 --wait-scale 2. The edit-line rows are omitted; that case has its own page.
+2026-12-16T06:02:49+00:00 to 2026-12-16T07:21:45+00:00
+Linux 7.0.0-48-generic
+PASTE_TMUX_MASTER /work/tmux/current/tmux e6f8d447821a12a16ada13af3fd74687f5f20e70e6ba3b5a30f6e56b928f6737
+PASTE_TMUX_PR1V6 /work/tmux/pr1v6/tmux 4a4efb582609cf523132afb7a4ee427ce59ff50d646d3435d7c18d467ea42419
+PASTE_TMUX_PR2V6 /work/tmux/pr2v6/tmux 75c3c5cd811a1f442ab0b9b3b3ec1121900926e836649848b0196f16b156447a
+PASTE_TMUX_PR3V6 /work/tmux/pr3v6/tmux e4d8555edbecaaebac2028177be686f857a74b097aad62030665b00fff5cf58f
+PASTE_TMUX_PR4V6 /work/tmux/pr4v6/tmux f394206adafc01897bb00e1cb3e40dc4608b10408093238f8123b8611258f8a5
+GNU bash, version 5.3.9(1)-release (x86_64-pc-linux-gnu)
+zsh 5.9 (x86_64-ubuntu-linux-gnu)
+db06f487ddf60abdf58c837b826d918cc1636b7d218a582831f13b4432538279  paste/tests/conformance.py
+14eb411e181697c02aeaadbe4a298be042c0a10445778ab434889d1456a7d36c  paste/tests/race-probes.py
+44d2fe2a14e8ae73c85ff83be93774805e78e06590c12eb159a1cbfe986804ef  paste/tests/cases/_completion.py
+1a9f2107b8d2f10eaa63abb5f6cb6cb9532546a49f16de2a718292be1fc458a1  paste/tests/cases/_coverage_recorder.py
+c91bd94fa77c49d8e9a91b92a4ba3004a1a149afa4230c91f1286d26d7b11a29  paste/tests/cases/_more_sessions.py
+8f9a67811d12a4e9bca6d9c82f5002b21a43e7f9dd3dad35834eb144c266e0c9  paste/tests/cases/_sessions.py
+d65219fa8497cbda540d114c735c490fbc7da51a16f2e03b1bf8b91cae7a19b0  paste/tests/cases/_web.py
+a030f5cee8553c655fb6304a0d40267662e060b4669b664dd012dc0aea45342f  paste/tests/cases/coverage.py
+8b73a1fadee4eb7883ac8554068bb887147232deeedd44909e3389c95ed5f26d  paste/tests/cases/delivery.py
+a572c3791c1017e42d4b12eb656a173aaccb2f5c3274ceaf71b087a14aaaae38  paste/tests/cases/edit_line.py
+6bd0f30245de3dee834366fa7f6cb248dfa5a4247adf01d5fd8af9feb5d05a72  paste/tests/cases/multiplexer.py
+6287256676fb7c1eccd5ac75706aa0a77d1e331673b458d6bca08639be1e3838  paste/tests/cases/mux_more.py
+618f2a324ce3fdccd1c4cf114bf81b1bbb7770ae65b68c9a373c09a1ec4254b2  paste/tests/cases/terminal.py

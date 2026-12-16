@@ -1,0 +1,113 @@
+pr3v6	buffers.sh	1	0	0	two
+pr3v6	buffers.sh	2	0	1	two
+pr3v6	buffers.sh	3	0	3	two
+pr3v6	choose-buffer.sh	1	0	1	[aaa] 0:[tmux]*                           "integrity-u2604-tmux" 04:17 16-Dec-26
+pr3v6	choose-buffer.sh	2	0	0	[aaa] 0:cat*                              "integrity-u2604-tmux" 04:17 16-Dec-26
+pr3v6	choose-buffer.sh	3	0	1	[aaa] 0:sh*                               "integrity-u2604-tmux" 04:17 16-Dec-26
+pr3v6	format-variables.sh	1	0	5	line> ]
+pr3v6	format-variables.sh	2	0	7	line> ]
+pr3v6	format-variables.sh	3	0	7	line> ]
+pr3v6	input-keys.sh	1	0	7	printf %s ^[[2;_~
+pr3v6	input-keys.sh	2	0	7	printf %s ^[[3;_~
+pr3v6	input-keys.sh	3	0	8	printf %s ^[[1;_C
+pr3v6	input-reflow-stress.sh	1	0	11	  } /tmp/input-reflow-stress.rstQcz
+pr3v6	input-reflow-stress.sh	2	0	10	  } /tmp/input-reflow-stress.ppXBC8
+pr3v6	input-reflow-stress.sh	3	0	9	  } /tmp/input-reflow-stress.HJNUt4
+pr3v6	input-replies.sh	1	0	7	
+pr3v6	input-replies.sh	2	0	7	printf Hello
+pr3v6	input-replies.sh	3	0	8	
+pr3v6	input-requests.sh	1	0	7	
+pr3v6	input-requests.sh	2	0	6	
+pr3v6	input-requests.sh	3	0	7	
+pr3v6	mode-kill.sh	1	0	0	/work/tmux/pr3v6/tmux -LtestA1298451 -f/dev/null list-panes -t m:w -F #{pane_id}
+pr3v6	mode-kill.sh	2	0	1	/work/tmux/pr3v6/tmux -LtestA1298586 -f/dev/null list-panes -s -t m -F #{pane_id}
+pr3v6	mode-kill.sh	3	0	1	/work/tmux/pr3v6/tmux -LtestA1298721 -f/dev/null list-panes -t m:w -F #{pane_id}
+pr3v6	output-commands.sh	1	0	17	two ]
+pr3v6	output-commands.sh	2	0	18	two ]
+pr3v6	output-commands.sh	3	0	17	two ]
+pr3v6	pane-ops.sh	1	0	3	 -f/dev/null display-message -p -t P:0 #{window_layout}
+pr3v6	pane-ops.sh	2	0	2	
+pr3v6	pane-ops.sh	3	0	3	
+pr3v6	paste-late-rest.sh	1	0	17	/work/tmux/pr3v6/tmux -LtestI1302024 -f/dev/null capture-pane -p
+pr3v6	paste-late-rest.sh	2	0	15	
+pr3v6	paste-late-rest.sh	3	0	15	
+pr3v6	paste-prompt.sh	1	0	1	/work/tmux/pr3v6/tmux -LtestI1302511 -f/dev/null capture-pane -p
+pr3v6	paste-prompt.sh	2	0	0	Blocking>
+pr3v6	paste-prompt.sh	3	0	1	Blocking>
+pr3v6	paste-recipients.sh	1	0	29	tr -d  \n
+pr3v6	paste-recipients.sh	2	0	29	od -An -v -tx1 /tmp/tmux-regress.Ra6Vum/readonly
+pr3v6	paste-recipients.sh	3	0	30	od -An -v -tx1 /tmp/tmux-regress.XE2ztJ/late
+pr3v6	paste-recipients.sh	4	0	30	od -An -v -tx1
+pr3v6	paste-recipients.sh	5	0	30	od -An -v -tx1 /tmp/tmux-regress.nWJTH6/late
+pr3v6	paste-sanitize.sh	1	0	2	 30 31 7e
+pr3v6	paste-sanitize.sh	2	0	1	 -p
+pr3v6	paste-sanitize.sh	3	0	2	/work/tmux/pr3v6/tmux -LtestI1312937 -f/dev/null capture-pane -p
+pr3v6	paste-signals.sh	1	1	19	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr3v6/tmux -LtestO1313097 -f/dev/null capture-pane -pt one
+pr3v6	paste-signals.sh	2	1	16	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr3v6/tmux -LtestO1314222 -f/dev/null capture-pane -pt one
+pr3v6	paste-signals.sh	3	1	16	timed out: output_has Pane settings could turn paste into a signal /work/tmux/pr3v6/tmux -LtestO1315278 -f/dev/null capture-pane -pt one
+pr3v6	paste-split-start.sh	1	0	4	key-3:
+pr3v6	paste-split-start.sh	2	0	5	key-3:
+pr3v6	paste-split-start.sh	3	0	4	key-3:
+pr3v6	paste-timeout-activity.sh	1	0	8	printf %s\n ^[[200~a
+pr3v6	paste-timeout-activity.sh	2	0	9	x
+pr3v6	paste-timeout-activity.sh	3	0	9	printf %s\n ^[[200~ab
+pr3v6	paste-timeout-activity.sh	4	0	8	x
+pr3v6	paste-timeout-activity.sh	5	0	9	x
+pr3v6	paste-wait-popup.sh	1	0	5	Held> xyzabc
+pr3v6	paste-wait-popup.sh	2	0	6	Held> xyzabc
+pr3v6	paste-wait-popup.sh	3	0	5	Held> xyzabc
+pr3v6	paste-wait-popup.sh	4	0	6	Held> xyzabc
+pr3v6	paste-wait-popup.sh	5	0	5	Held> xyzabc
+pr3v6	prompt-keys.sh	1	0	25	 {print length($0)}
+pr3v6	prompt-keys.sh	2	0	25	 -1
+pr3v6	prompt-keys.sh	3	0	26	status_line
+pr3v6	rotate-window.sh	1	0	1	%6:1:0:16:8:18:6 ]
+pr3v6	rotate-window.sh	2	0	0	%6:1:0:16:8:18:6 ]
+pr3v6	rotate-window.sh	3	0	1	%6:1:0:16:8:18:6 ]
+pr3v6	side-status-motion.sh	1	0	5	                                                                  │
+pr3v6	side-status-motion.sh	2	0	6	                                                                  │
+pr3v6	side-status-motion.sh	3	0	7	                                                                  │
+pr3v6	sync-output-copy-mode.sh	1	0	2	update
+pr3v6	sync-output-copy-mode.sh	2	0	1	update
+pr3v6	sync-output-copy-mode.sh	3	0	2	update
+pr3v6	sync-output-state.sh	1	0	32	nobce state checks passed
+pr3v6	sync-output-state.sh	2	0	45	nobce state checks passed
+pr3v6	sync-output-state.sh	3	0	30	nobce state checks passed
+pr3v6	tty-keys-backtab.sh	1	0	2	printf %s [27;6;9~
+pr3v6	tty-keys-backtab.sh	2	0	2	od -An -v -tx1
+pr3v6	tty-keys-backtab.sh	3	0	2	 capture-pane -p
+pr3v6	tty-keys-colours-redraw.sh	1	0	2	
+pr3v6	tty-keys-colours-redraw.sh	2	0	1	
+pr3v6	tty-keys-colours-redraw.sh	3	0	2	
+pr3v6	tty-keys-extended-escape.sh	1	0	2	
+pr3v6	tty-keys-extended-escape.sh	2	0	1	 capture-pane -p
+pr3v6	tty-keys-extended-escape.sh	3	0	2	 capture-pane -p
+pr3v6	tty-keys-focus-escape.sh	1	0	2	
+pr3v6	tty-keys-focus-escape.sh	2	0	2	/work/tmux/pr3v6/tmux -LtestI1348448 -f/dev/null capture-pane -p
+pr3v6	tty-keys-focus-escape.sh	3	0	1	/work/tmux/pr3v6/tmux -LtestI1348667 -f/dev/null capture-pane -p
+pr3v6	tty-keys-mouse-escape.sh	1	0	2	/work/tmux/pr3v6/tmux -LtestI1348879 -f/dev/null capture-pane -p
+pr3v6	tty-keys-mouse-escape.sh	2	0	3	 \n
+pr3v6	tty-keys-mouse-escape.sh	3	0	3	tr -d \n
+pr3v6	tty-keys-paste.sh	1	0	18	/work/tmux/pr3v6/tmux -LtestI1349764 -f/dev/null capture-pane -p
+pr3v6	tty-keys-paste.sh	2	0	17	
+pr3v6	tty-keys-paste.sh	3	0	18	
+pr3v6	tty-keys-paste.sh	4	0	18	/work/tmux/pr3v6/tmux -LtestI1350320 -f/dev/null capture-pane -p
+pr3v6	tty-keys-paste.sh	5	0	18	printf %s [200~a
+pr3v6	tty-keys-refresh-size.sh	1	0	20	
+pr3v6	tty-keys-refresh-size.sh	2	0	20	
+pr3v6	tty-keys-refresh-size.sh	3	0	19	
+pr3v6	tty-keys-replies.sh	1	0	32	
+pr3v6	tty-keys-replies.sh	2	0	13	
+pr3v6	tty-keys-replies.sh	3	0	12	
+pr3v6	tty-keys-reply-escape.sh	1	0	4	 07
+pr3v6	tty-keys-reply-escape.sh	2	0	4	/work/tmux/pr3v6/tmux -LtestI1354338 -f/dev/null capture-pane -p
+pr3v6	tty-keys-reply-escape.sh	3	0	5	/work/tmux/pr3v6/tmux -LtestI1354796 -f/dev/null capture-pane -p
+pr3v6	tty-keys-winsize.sh	1	101	0	
+pr3v6	tty-keys-winsize.sh	2	101	0	
+pr3v6	tty-keys-winsize.sh	3	101	0	
+pr3v6	tty-keys.sh	1	0	33	tty-keys-373:
+pr3v6	tty-keys.sh	2	0	31	tty-keys-373:
+pr3v6	tty-keys.sh	3	0	39	tty-keys-373:
+pr3v6	window-ops.sh	1	0	2	
+pr3v6	window-ops.sh	2	0	2	
+pr3v6	window-ops.sh	3	0	2	

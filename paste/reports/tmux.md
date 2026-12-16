@@ -18,6 +18,7 @@ Four patches, prepared as separate pull requests, fix these in dependency order.
    - A paste goes into a text prompt up to its first control character. Confirmation, single-key and numeric prompts, menus, dead panes and display-panes ignore it.
    - Pasted keys keep their order with typed keys while `wait-for` blocks the command queue.
    - A paste still open five seconds after it began gets an end marker.
+   - An end marker that arrives outside a paste goes to the pane, as on master, but never to a prompt, menu or binding. Keys cannot produce one, so it means the start arrived as typed keys.
 2. **End a bracketed paste after five seconds without input.** The limit counts from the last byte, so a slow paste stays text.
 3. **Keep a bracketed paste with its original recipients.**
    - The panes that received the start keep the paste when the active pane, window or session changes.
@@ -28,7 +29,7 @@ Four patches, prepared as separate pull requests, fix these in dependency order.
 
 ## What the series trades
 
-- **A late tail.** After five seconds of silence, the rest of a paste is typed input. A sender that stalls mid-paste for longer than that has its tail run as typed. Master holds the paste open instead, so a lost end marker swallows typed keys until the next paste. No receiver can tell a late tail from typing. [Limits no route can pass][limits]
+- **A late tail.** After five seconds of silence, the paste ends. Keys cannot produce an end marker, so a later tail that brings the end marker is still delivered as paste. Any part of the tail read before its end marker arrives runs as typed input. Master holds the paste open instead, so a lost end marker swallows typed keys until the next paste. [Limits no route can pass][limits]
 - **The first patch alone.** It ends a paste five seconds after the start, not after the last byte, so a slow paste is cut. The second patch fixes this.
 
 ## What remains
@@ -37,6 +38,7 @@ Four patches, prepared as separate pull requests, fix these in dependency order.
   - tmux waits only its 10 ms `escape-time` for the rest of a key sequence.
   - If the outer terminal's paste reaches tmux in two reads, and the first ends inside `ESC[200~`, the paste and its markers arrive as typed keys. That can happen over a slow SSH link.
   - A kitty-encoded Ctrl+C inside such a paste then reaches the pane as a real `^C`.
+  - The end marker still reaches the pane, so the pane is not left inside a paste. One case remains: after a paste has timed out, tmux drops the next end marker that arrives on its own as that paste's late end, so a split paste that follows can leave the pane inside it.
   - Waiting longer when the pending bytes are `ESC [` and the start of `200~` would fix every split except the one right after `ESC`, without delaying a typed Escape. [Split pastes by route][split]
 - `paste-buffer` exits 0 when the reader takes part of the paste and then exits.
 - `send-keys` to a dead pane exits 0.
