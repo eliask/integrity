@@ -1,10 +1,10 @@
 # Rule incidence in multilingual text
 
-In 7,976 edited sentences in eight languages, most rules match nothing or match real defects. 3% of Persian sentences contain a zero-width non-joiner beside a space or punctuation. `invisibles@1` and `paste-debris@1` both match it as paste debris, and the paste-debris repair deletes it, so `prose@1` with an unrestricted repertoire accepts 996 of 997 Persian sentences and refuses the one that puts a Latin letter in a Persian word. Keep `non-nfc@1` a repair, since 30% of Yoruba and 9% of Hindi sentences are not in NFC.
+In 7,976 edited sentences in eight languages, most rules match nothing or match real defects, and readers see the same: `prose@1` with any writing system refuses 13 sentences and the browser extension warns for 22, each for a defect in the source text such as an accent with no letter to attach to. 3% of Persian sentences contain a zero-width non-joiner beside a space or punctuation, which `invisibles@1` and `paste-debris@1` both match as paste debris and the paste-debris repair deletes. Keep `non-nfc@1` a repair, since 30% of Yoruba and 9% of Hindi sentences are not in NFC.
 
 ## What was counted
 
-Each sentence of the [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md) dev split is one sample, 997 per language. Inspection counts every completed match of every rule's matcher against the original sentence, with no repairs and no policy. A count therefore says what the text contains, not what a field would refuse, and overlapping rules each count their own matches. The `exempt/` rows count format characters that `invisibles@1` passes because of their context, such as a zero-width non-joiner between Persian letters. A non-joiner beside a space or punctuation counts under `rule/invisibles@1` and `rule/paste-debris@1` instead, as other paste debris does. Each `repertoire/` row counts what the repertoire matcher reports with exactly that one pack selected. [Inspection facts](../../inspector.md#count-what-texts-contain)
+Each sentence of the [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md) dev split is one sample, 997 per language. Inspection counts every completed match of every rule's matcher against the original sentence, with no repairs and no policy. A count therefore says what the text contains, not what a field would refuse, and overlapping rules each count their own matches. [What fields decide](#what-fields-decide) and [what the extension shows](#what-the-extension-shows) follow the incidence tables. The `exempt/` rows count format characters that `invisibles@1` passes because of their context, such as a zero-width non-joiner between Persian letters. A non-joiner beside a space or punctuation counts under `rule/invisibles@1` and `rule/paste-debris@1` instead, as other paste debris does. Each `repertoire/` row counts what the repertoire matcher reports with exactly that one pack selected. [Inspection facts](../../inspector.md#count-what-texts-contain)
 
 The tables give sentences with at least one match per thousand sentences, then matches per million scalars. A scalar is one Unicode code point other than a surrogate. The complete aggregate, with exact counts and both rates for every feature and language, is in [incidence.tsv](incidence.tsv).
 
@@ -165,13 +165,180 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `altered/myanmar-insertion` | `mixed-script-words@1` |
 <!-- END TABLE: fixtures -->
 
+## What fields decide
+
+Each sentence was evaluated as it stands under `prose@1` and `label@1` with any writing system allowed. A field passes a sentence unchanged, passes it after repairs or refuses it. A repaired sentence counts once under each repair it needed, and a refused one under the rule that decided the refusal.
+
+<!-- BEGIN TABLE: decisions -->
+| Decision | `eng_Latn` | `fra_Latn` | `tha_Thai` | `pes_Arab` | `arb_Arab` | `jpn_Jpan` | `hin_Deva` | `yor_Latn` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sentences | 997 | 997 | 997 | 997 | 997 | 997 | 997 | 997 |
+| **`prose@1`** | | | | | | | | |
+| Passed unchanged | 997 | 851 | 775 | 962 | 967 | 997 | 887 | 698 |
+| Passed with repairs | · | 146 | 221 | 34 | 28 | · | 109 | 291 |
+| Repaired by `non-nfc@1` | · | · | · | · | 9 | · | 89 | 291 |
+| Repaired by `paste-debris@1` | · | · | 2 | 34 | · | · | 7 | · |
+| Repaired by `space-variants@1` | · | 146 | · | · | · | · | · | · |
+| Repaired by `line-end-whitespace@1` | · | 2 | 219 | · | 19 | · | 13 | · |
+| Refused | · | · | 1 | 1 | 2 | · | 1 | 8 |
+| Refused by `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
+| Refused by `mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
+| **`label@1`** | | | | | | | | |
+| Passed unchanged | 996 | 847 | 774 | 959 | 967 | 997 | 878 | 696 |
+| Passed with repairs | · | 146 | 221 | 37 | 28 | · | 111 | 293 |
+| Repaired by `non-nfc@1` | · | · | · | · | 9 | · | 88 | 291 |
+| Repaired by `paste-debris@1` | · | · | 2 | 34 | · | · | 7 | · |
+| Repaired by `space-variants@1` | · | 146 | · | · | · | · | · | · |
+| Repaired by `outer-whitespace@1` | · | 2 | 219 | 3 | 19 | · | 16 | 2 |
+| Refused | 1 | 4 | 2 | 1 | 2 | · | 8 | 8 |
+| Refused by `repeated-spaces@1` | 1 | 4 | 1 | · | · | · | 7 | · |
+| Refused by `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
+| Refused by `mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
+<!-- END TABLE: decisions -->
+
+The fields refuse ordinary edited text only for its own typing errors: `prose@1` refuses 13 of the 7,976 sentences, 12 for an accent or vowel sign with no letter to attach to and 1 for the Latin letter in a Persian word, and `label@1` also refuses the 13 with a double space.
+
+With `latin@1` in place of any writing system, the English, French and Yoruba sentences give these decisions.
+
+<!-- BEGIN TABLE: decisions-latin -->
+| Decision | `eng_Latn` | `fra_Latn` | `yor_Latn` |
+| --- | ---: | ---: | ---: |
+| Sentences | 997 | 997 | 997 |
+| **`prose@1`** | | | |
+| Passed unchanged | 997 | 851 | 204 |
+| Passed with repairs | · | 146 | 2 |
+| Repaired by `non-nfc@1` | · | · | 2 |
+| Repaired by `space-variants@1` | · | 146 | · |
+| Repaired by `line-end-whitespace@1` | · | 2 | · |
+| Refused | · | · | 791 |
+| Refused by `detached-marks@1` | · | · | 8 |
+| Refused by `repertoire@1` | · | · | 783 |
+| **`label@1`** | | | |
+| Passed unchanged | 996 | 847 | 203 |
+| Passed with repairs | · | 146 | 3 |
+| Repaired by `non-nfc@1` | · | · | 2 |
+| Repaired by `space-variants@1` | · | 146 | · |
+| Repaired by `outer-whitespace@1` | · | 2 | 1 |
+| Refused | 1 | 4 | 791 |
+| Refused by `repeated-spaces@1` | 1 | 4 | · |
+| Refused by `detached-marks@1` | · | · | 8 |
+| Refused by `repertoire@1` | · | · | 783 |
+<!-- END TABLE: decisions-latin -->
+
+`latin@1` changes no decision for English and French, because `space-variants@1` repairs the French no-break and thin spaces before the repertoire check, but it refuses 783 Yoruba sentences (79%), so a field that may receive Yoruba should allow any writing system.
+
+## What the extension shows
+
+Each sentence was given to the browser extension's own inspection and presentation code, running its packaged WebAssembly engine under Node.js, as if it had been copied. The headline the popup and tooltip show either warns, with a red `!` on the toolbar button, names ordinary typography without a warning, names only the writing system, or says the check could not finish. [`createInspector` in inspect.mjs](../../../../browser-extension/src/inspect.mjs) · [`presentInspection` in present.mjs](../../../../browser-extension/src/present.mjs)
+
+<!-- BEGIN TABLE: notifications -->
+| Headline | `eng_Latn` | `fra_Latn` | `tha_Thai` | `pes_Arab` | `arb_Arab` | `jpn_Jpan` | `hin_Deva` | `yor_Latn` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sentences | 997 | 997 | 997 | 997 | 997 | 997 | 997 | 997 |
+| Warns | · | · | 3 | 1 | 2 | · | 8 | 8 |
+| Names ordinary typography, no warning | · | 146 | · | 34 | 9 | · | 89 | 291 |
+| Names only the writing system | 997 | 851 | 994 | 962 | 986 | 997 | 900 | 698 |
+| Could not finish | · | · | · | · | · | · | · | · |
+<!-- END TABLE: notifications -->
+
+The extension warns for 22 of the 7,976 sentences, each for a defect in the source text described under the findings above, and names the French no-break and thin spaces, the Persian non-joiners beside a space and the decomposed Arabic, Hindi and Yoruba spellings without a warning.
+
+These are all the warning headlines, with the quoted word in the mixed-script warning left out.
+
+<!-- BEGIN TABLE: warnings -->
+| Warning headline | Sentences |
+| --- | --- |
+| `Invisible characters (2): zero width space · U+200B` | `hin_Deva` 7 |
+| `Detached combining marks: U+0300` | `yor_Latn` 4 |
+| `Detached combining marks: U+0301` | `yor_Latn` 2 |
+| `Detached combining marks: U+064C` | `arb_Arab` 2 |
+| `Invisible characters: zero width space · U+200B` | `tha_Thai` 2 |
+| `Detached combining marks (2): U+0301` | `yor_Latn` 1 |
+| `Detached combining marks: U+0323` | `yor_Latn` 1 |
+| `Detached combining marks: U+0948` | `hin_Deva` 1 |
+| `Detached combining marks: U+0E49` | `tha_Thai` 1 |
+| `Mixed-script words: … · Latin U+0069` | `pes_Arab` 1 |
+<!-- END TABLE: warnings -->
+
+Every warning names the character, or for a mixed-script word the odd letter's script, so a reader can judge it from the headline alone.
+
+For the project fixtures, the table gives the decisions of both fields with any writing system and the extension's headline.
+
+<!-- BEGIN TABLE: fixture-outcomes -->
+| Fixture | `prose@1` | `label@1` | Extension headline |
+| --- | --- | --- | --- |
+| `maths/area-unit` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
+| `maths/mass-energy` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript two` |
+| `maths/subscripts` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
+| `maths/water` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 subscript two` |
+| `maths/number-sets` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
+| `maths/fraction-degree` | passes | passes | names: `Latin text` |
+| `maths/bold-vector` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical bold small v` |
+| `maths/prime-minus` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript two` |
+| `maths/inequality` | passes | passes | names: `Latin text` |
+| `maths/temperature` | passes | passes | names: `Latin text` |
+| `maths/exponent` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript three` |
+| `maths/ordinal` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits (2)` |
+| `maths/italic-variable` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical italic small x` |
+| `braille/two-words` | passes | passes | names: `Braille text` |
+| `braille/blank-only` | passes | refuses: `blank@1` | names: `Braille text` |
+| `braille/inside-latin` | passes | passes | names: `Latin and Braille text` |
+| `joining/persian-zwnj` | passes | passes | names: `Arabic text` |
+| `joining/persian-plural` | passes | passes | names: `Arabic text` |
+| `joining/hindi-zwj` | passes | passes | names: `Devanagari text` |
+| `joining/hindi-zwnj` | passes | passes | names: `Devanagari text` |
+| `joining/emoji-zwj` | passes | passes | names: `Digits, punctuation and symbols · Emoji (1)` |
+| `joining/flag-tags` | passes | passes | names: `Digits, punctuation and symbols · Emoji (1)` |
+| `joining/thai-zwsp` | passes | passes | names: `Thai text` |
+| `joining/khmer-zwsp` | passes | passes | names: `Khmer text` |
+| `joining/variation-pair` | passes | passes | names: `Latin text` |
+| `joining/persian-plural-reh` | passes | passes | names: `Arabic text` |
+| `joining/persian-comma` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `Arabic text · 1 zero width non-joiner` |
+| `joining/persian-tanwin` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `Arabic text · 1 zero width non-joiner` |
+| `joining/persian-word-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | names: `Arabic text · 1 zero width non-joiner` |
+| `words/thai-latin` | passes | passes | names: `Thai and Latin text` |
+| `words/arabic-tatweel` | passes | passes | names: `Latin and Arabic text` |
+| `words/chinese-greek` | passes | passes | names: `Han and Greek text` |
+| `words/japanese-latin` | passes | passes | names: `Katakana and Latin text` |
+| `altered/cyrillic-a` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/zwsp-command` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |
+| `altered/rlo-filename` | refuses: `bidi-controls@1` | refuses: `bidi-controls@1` | warns: `Direction controls: right-to-left override · U+202E` |
+| `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | warns: `Control characters: bell · U+0007` |
+| `altered/mixed-digits` | passes | passes | names: `Latin and Arabic/Thaana/Yezidi text` |
+| `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | names: `Latin text · Letters with separate accents (1)` |
+| `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `Latin text` |
+| `altered/tag-payload` | refuses: `tag-payloads@1` | refuses: `tag-payloads@1` | warns: `Hidden tag text: U+E0041 U+E0042 U+E0043` |
+| `altered/noncharacter` | refuses: `unassigned@1` | refuses: `unassigned@1` | warns: `Unassigned and noncharacter codes: noncharacter · U+FDD0` |
+| `altered/unregistered-vs` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: variation selector-16 · U+FE0F` |
+| `altered/latin-zwsp` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |
+| `altered/bom-start` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width no-break space · U+FEFF` |
+| `altered/soft-hyphen` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: soft hyphen · U+00AD` |
+| `altered/private-use` | refuses: `private-use@1` | refuses: `private-use@1` | names: `Latin text · 1 private use` |
+| `altered/fullwidth` | passes | passes | names: `Latin text` |
+| `altered/replacement` | passes | passes | names: `Latin text` |
+| `altered/latin-zwnj` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: zero width non-joiner · U+200C` |
+| `altered/emoji-zwnj` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: zero width non-joiner · U+200C` |
+| `altered/persian-latin-i` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: <0645><0631><062F>[i] · Latin U+0069` |
+| `altered/greek-o` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<03BF>][<03BF>]gle` |
+| `altered/thai-cyrillic-a` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/tatweel-cyrillic-a` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/bold-letter` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits: mathematical bold small a · <1D41A>` |
+| `altered/tatweel-split` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0640>][<0430>][<0640>]ypal` |
+| `altered/thai-insertion` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: ba[<0E17>]k · Thai U+0E17` |
+| `altered/lao-insertion` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: yo[<0E9A>]tube · Lao U+0E9A` |
+| `altered/khmer-insertion` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: face[<1794>]ook · Khmer U+1794` |
+| `altered/myanmar-insertion` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<101D>]ogle · Myanmar U+101D` |
+<!-- END TABLE: fixture-outcomes -->
+
+Of the 28 altered fixtures, both fields refuse 20, including the 10 that hide a letter of another script in a word and the mathematical bold a in `altered/bold-letter`. They delete the hidden character from 4 with the paste-debris repair, trim the trailing spaces from 1 and pass the 3 whose effect no rule matches. The extension warns for 22. It names `altered/private-use` without a warning, as it does every private-use character, and `altered/zalgo` without a warning as a letter with separate accents: `non-nfc@1` and `excessive-marks@1` both match its stack of eight marks, and the extension names a spot by the first of its rules in catalogue order, which here is the quiet one.
+
 ## Sources and reproduction
 
 The FLORES-200 archive is identified by its SHA-256, `b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6` (25,585,843 bytes). Its locations, the eight member files and their digests are listed in [sources.toml](../../../tools/corpus/sources.toml). The data is licensed under CC BY-SA 4.0, as the [repository README](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/README.md#licenses) states. The archive itself carries no licence file. It is the work of the NLLB Team, Marta R. Costa-jussà, James Cross and others, "No Language Left Behind: Scaling Human-Centered Machine Translation" (2022), building on Goyal et al. (2021) and Guzmán et al. (2019). This page publishes counts and sample identifiers only, never sentence text.
 
-The measurement read a prepared stream of 7,976 sentences with SHA-256 `e6b9efbf076b72998de161ea3b01586601cc51510b9e8ae2cc070621318ad883` and the fixture stream `21216e3c2f62755c831ce52c254ae6ed2d7dc973d3f3a73706a07057a8f599ec`, under edition `u18.0.0-e18.0-cldr49-r1`. The summary records both digests and the feature vocabulary's digest. [Summary](incidence.summary.json) · [Vocabulary](features.manifest.json)
+The measurements read a prepared stream of 7,976 sentences with SHA-256 `e6b9efbf076b72998de161ea3b01586601cc51510b9e8ae2cc070621318ad883` and the fixture stream `21216e3c2f62755c831ce52c254ae6ed2d7dc973d3f3a73706a07057a8f599ec`, under edition `u18.0.0-e18.0-cldr49-r1`. The summary records both digests and the feature vocabulary's digest. [Summary](incidence.summary.json) · [Vocabulary](features.manifest.json)
 
-Run these commands from the repository root. Only the first needs a network connection; it stores the archive under `target/corpus/sha256/` by its digest, and a copy placed there under that name works as well.
+Run these commands from the repository root. Only the first needs a network connection; it stores the archive under `target/corpus/sha256/` by its digest, and a copy placed there under that name works as well. The field decisions and the extension's headlines come from `outcomes.mjs`, which loads the extension package that `build-extension.py` writes.
 
 ```sh
 uv run --no-project python -I text-policy/tools/corpus/fetch.py
@@ -185,8 +352,12 @@ mkdir -p "$R"
   --results "$R/fixtures.results.jsonl" > "$R/fixtures.summary.json"
 "$T" facts --merge "$R/flores.summary.json" "$R/fixtures.summary.json" > "$E/incidence.summary.json"
 "$T" facts --manifest > "$E/features.manifest.json"
+uv run --offline --no-project python -I scripts/build-extension.py
+node text-policy/tools/corpus/outcomes.mjs --out "$R/outcomes.jsonl" \
+  target/corpus/flores200/prepared/multilingual-1.jsonl text-policy/tools/corpus/fixtures/attention-1.jsonl
 uv run --offline --no-project python -I text-policy/tools/corpus/report.py \
-  --summary "$E/incidence.summary.json" --fixture-results "$R/fixtures.results.jsonl"
+  --summary "$E/incidence.summary.json" --fixture-results "$R/fixtures.results.jsonl" \
+  --outcomes "$R/outcomes.jsonl"
 ```
 
 To read the contexts behind a cell, give the feature and language to the review script, which escapes every non-ASCII character as `<XXXX>`:
@@ -196,22 +367,4 @@ uv run --offline --no-project python -I text-policy/tools/corpus/review.py \
   --results target/corpus/results/flores.results.jsonl \
   --samples target/corpus/flores200/prepared/multilingual-1.jsonl \
   --feature rule/paste-debris@1 --stratum pes_Arab
-```
-
-To see what a field does with each sentence of one language, evaluate them under the field profile. This counts the sentences that pass and, for each refusal, the rule that decides it:
-
-```sh
-uv run --offline --no-project python -I - pes_Arab <<'PY'
-import collections, json, subprocess, sys
-tally = collections.Counter()
-for line in open("target/corpus/flores200/prepared/multilingual-1.jsonl", encoding="utf-8"):
-    sample = json.loads(line)
-    if sample["variety"] == sys.argv[1]:
-        report = json.loads(subprocess.run(
-            ["target/release/text-inspect", "--field", "prose@1", "--unrestricted", "--json"],
-            input=sample["text"].encode(), capture_output=True).stdout)
-        refusal = report.get("deciding_refusal") or {}
-        tally[refusal.get("target", {}).get("id", report["outcome"])] += 1
-print(dict(tally))
-PY
 ```
