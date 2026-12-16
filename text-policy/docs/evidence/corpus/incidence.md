@@ -1,10 +1,10 @@
 # Rule incidence in multilingual text
 
-In 7,976 edited sentences in eight languages, most rules match nothing or match real defects, but three need a decision. `invisibles@1` flags zero-width non-joiners in 4% of Persian sentences, most of them no-ops before a space. `mixed-script-words@1` flags ordinary Thai and Arabic text along with one real letter substitution. `styled-alphanumerics@1`, which the browser extension shows loudly, matches 9 of 12 ordinary mathematical fixtures such as m² (U+00B2). Decide those three before changing a default, and keep `non-nfc@1` a repair, since 30% of Yoruba and 9% of Hindi sentences are not in NFC.
+In 7,976 edited sentences in eight languages, most rules match nothing or match real defects. 3% of Persian sentences contain a zero-width non-joiner beside a space or punctuation, which `paste-debris@1` deletes, so `prose@1` with an unrestricted repertoire accepts 996 of 997 Persian sentences and refuses the one that puts a Latin letter in a Persian word. Keep `non-nfc@1` a repair, since 30% of Yoruba and 9% of Hindi sentences are not in NFC.
 
 ## What was counted
 
-Each sentence of the [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md) dev split is one sample, 997 per language. Inspection counts every completed match of every rule's matcher against the original sentence, with no repairs and no policy. A count therefore says what the text contains, not what a field would refuse, and overlapping rules each count their own matches. The `exempt/` rows count format characters that `invisibles@1` passes because of their context, such as a zero-width non-joiner between Persian letters. Each `repertoire/` row counts what the repertoire matcher reports with exactly that one pack selected. [Inspection facts](../../inspector.md#count-what-texts-contain)
+Each sentence of the [FLORES-200](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md) dev split is one sample, 997 per language. Inspection counts every completed match of every rule's matcher against the original sentence, with no repairs and no policy. A count therefore says what the text contains, not what a field would refuse, and overlapping rules each count their own matches. The `exempt/` rows count format characters that `invisibles@1` passes because of their context, such as a zero-width non-joiner between Persian letters. A non-joiner beside a space or punctuation counts under `rule/paste-debris@1` instead. Each `repertoire/` row counts what the repertoire matcher reports with exactly that one pack selected. [Inspection facts](../../inspector.md#count-what-texts-contain)
 
 The tables give sentences with at least one match per thousand sentences, then matches per million scalars. A scalar is one Unicode code point other than a surrogate. The complete aggregate, with exact counts and both rates for every feature and language, is in [incidence.tsv](incidence.tsv).
 
@@ -12,9 +12,9 @@ FLORES sentences are professional translations of the same 997 English sentences
 
 ## Findings
 
-**Persian zero-width non-joiners.** `invisibles@1` passes 1,666 U+200C ZERO WIDTH NON-JOINER in 711 sentences, where the character sits between two letters that would otherwise join. It flags 46 in 41 sentences (4%). Of these, 33 come directly before a space, mostly after the Arabic comma (U+060C) or after the tanwin mark U+064B, where the character has no effect on display. Another 9 come after a letter that never joins to the left, mostly REH (U+0631), before the plural suffix spelled U+0647 U+0627. That is standard Persian spelling, and the character still has no visual effect there. The last 4 start a word. The same character produces all 21 of Persian's `detached-marks@1` matches, because after punctuation or a space it has no base to attach to. Decide whether a non-joiner that cannot change shaping should pass, rather than warning on 4% of Persian text.
+**Persian zero-width non-joiners.** The Persian sentences contain 1,712 U+200C ZERO WIDTH NON-JOINER, and `invisibles@1` matches none of them. It passes the 1,675 in 713 sentences that sit between two Persian letters. 9 of those follow a letter that never joins to the left, mostly REH (U+0631), before the plural suffix spelled U+0647 U+0627, which is standard Persian spelling. The other 37, in 34 sentences (3%), sit beside a space or punctuation, where they cannot affect display: 33 directly before a space, mostly after the Arabic comma (U+060C) or after the tanwin mark U+064B, and 4 at the start of a word. `paste-debris@1` matches these 37, and its repair deletes them. They also produce all 21 of Persian's `detached-marks@1` matches, because after punctuation or a space they have no base to attach to. Under `prose@1` with an unrestricted repertoire, the repair removes them, and with them every `invisibles@1` and `detached-marks@1` match, before the guard checks the text.
 
-**Mixed-script words.** `mixed-script-words@1` matched once each in Thai, Arabic and Persian. In Thai, the Latin abbreviation "wfh" sits inside a clause written without spaces. The rule's word is a run of letters, so its match covers 237 bytes. In Arabic, a Latin name follows the prefix LAM (U+0644) and TATWEEL (U+0640), which is ordinary Arabic typography. In Persian, a Latin "i" replaces the final YEH (U+06CC) of a word, which is a real substitution of the kind the rule exists for. One of three matches deserved a warning. Scripts written without spaces between words need a different word boundary before this rule can be shown loudly for them.
+**Mixed-script words.** `mixed-script-words@1` matches one Persian sentence, in which a Latin "i" replaces the final YEH (U+06CC) of a word: a real substitution of the kind the rule exists for. It matches nothing in Thai, where the Latin abbreviation "wfh" sits inside a clause written without spaces, or in Arabic, where a Latin name follows the prefix LAM (U+0644) and TATWEEL (U+0640), which is ordinary Arabic typography. A word ends where a script written without spaces between words meets another script, and at tatweel.
 
 **Normalization.** `non-nfc@1` matched 297 Yoruba sentences (30%), with 1,985 segments that spell a tone mark or the dot below as a separate combining character, such as n followed by U+0300 COMBINING GRAVE ACCENT. It matched 90 Hindi sentences (9%). Of their 131 segments, 129 use a precomposed nukta letter such as U+095E DEVANAGARI LETTER FA, which NFC decomposes, and 2 type the nukta after the virama. In Arabic it matched 10 sentences that type SHADDA (U+0651) before FATHA or KASRA, the reverse of canonical order. These are ordinary spellings, and both field profiles repair this rule rather than refuse it.
 
@@ -37,7 +37,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/tag-payloads@1` | · | · | · | · | · | · | · | · |
 | `rule/emoji@1` | · | · | · | · | · | · | · | · |
 | `rule/bidi-controls@1` | · | · | · | · | · | · | · | · |
-| `rule/invisibles@1` | · | · | 2 | 41 | · | · | 7 | · |
+| `rule/invisibles@1` | · | · | 2 | · | · | · | 7 | · |
 | `rule/controls@1` | · | · | · | · | · | · | · | · |
 | `rule/controls-except-tab-lf@1` | · | · | · | · | · | · | · | · |
 | `rule/controls-except-lf@1` | · | · | · | · | · | · | · | · |
@@ -47,7 +47,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/non-nfc@1` | · | · | · | · | 10 | · | 90 | 298 |
 | `rule/cr@1` | · | · | · | · | · | · | · | · |
 | `rule/line-breaks@1` | · | · | · | · | · | · | · | · |
-| `rule/paste-debris@1` | · | · | 2 | · | · | · | 7 | · |
+| `rule/paste-debris@1` | · | · | 2 | 34 | · | · | 7 | · |
 | `rule/space-variants@1` | · | 146 | · | · | · | · | · | · |
 | `rule/hyphen-variants@1` | · | · | · | · | · | · | · | · |
 | `rule/nonstandard-separators@1` | · | · | · | · | · | · | · | · |
@@ -57,13 +57,13 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/detached-marks@1` | · | · | 1 | 21 | 2 | · | 1 | 8 |
 | `rule/excessive-marks@1` | · | · | · | · | · | · | · | · |
 | `rule/blank@1` | · | · | · | · | · | · | · | · |
-| `rule/mixed-script-words@1` | · | · | 1 | 1 | 1 | · | · | · |
+| `rule/mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
 | `repertoire/cjk-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 124 | 1000 | 1000 |
 | `repertoire/cyrillic-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/greek-limited@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/latin@1` | · | 146 | 1000 | 1000 | 1000 | 1000 | 1000 | 793 |
 | `exempt/invisibles@1/virama-joiner` | · | · | · | · | · | · | 1 | · |
-| `exempt/invisibles@1/joining-zwnj` | · | · | · | 713 | · | · | · | · |
+| `exempt/invisibles@1/joining-zwnj` | · | · | · | 715 | · | · | · | · |
 | `exempt/invisibles@1/word-break-zwsp` | · | · | 1 | · | · | · | · | · |
 | `exempt/invisibles@1/registered-variation` | · | · | · | · | · | · | · | · |
 | `exempt/invisibles@1/emoji-sequence` | · | · | · | · | · | · | · | · |
@@ -75,29 +75,29 @@ Matches per million scalars, for features with at least one match.
 | Feature | `eng_Latn` | `fra_Latn` | `tha_Thai` | `pes_Arab` | `arb_Arab` | `jpn_Jpan` | `hin_Deva` | `yor_Latn` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Scalars | 125194 | 148791 | 120487 | 119020 | 110593 | 54658 | 125383 | 122374 |
-| `rule/invisibles@1` | · | · | 17 | 386 | · | · | 112 | · |
+| `rule/invisibles@1` | · | · | 17 | · | · | · | 112 | · |
 | `rule/non-nfc@1` | · | · | · | · | 99 | · | 1045 | 16221 |
-| `rule/paste-debris@1` | · | · | 17 | · | · | · | 112 | · |
+| `rule/paste-debris@1` | · | · | 17 | 311 | · | · | 112 | · |
 | `rule/space-variants@1` | · | 1768 | · | · | · | · | · | · |
 | `rule/line-end-whitespace@1` | · | 13 | 1818 | · | 172 | · | 104 | · |
 | `rule/outer-whitespace@1` | · | 13 | 1818 | 25 | 172 | · | 136 | 16 |
 | `rule/repeated-spaces@1` | 8 | 27 | 8 | · | · | · | 72 | · |
 | `rule/detached-marks@1` | · | · | 8 | 176 | 18 | · | 8 | 74 |
-| `rule/mixed-script-words@1` | · | · | 8 | 8 | 9 | · | · | · |
+| `rule/mixed-script-words@1` | · | · | · | 8 | · | · | · | · |
 | `repertoire/cjk-limited@1` | 809687 | 811494 | 923901 | 797975 | 816236 | 12386 | 757487 | 782879 |
 | `repertoire/cyrillic-limited@1` | 809687 | 811494 | 923901 | 797975 | 816236 | 976124 | 757487 | 782879 |
 | `repertoire/greek-limited@1` | 809687 | 811494 | 923901 | 797975 | 816236 | 976124 | 757487 | 782879 |
 | `repertoire/latin@1` | · | 1768 | 903085 | 786322 | 813668 | 964086 | 755581 | 33675 |
 | `exempt/invisibles@1/virama-joiner` | · | · | · | · | · | · | 8 | · |
-| `exempt/invisibles@1/joining-zwnj` | · | · | · | 13998 | · | · | · | · |
+| `exempt/invisibles@1/joining-zwnj` | · | · | · | 14073 | · | · | · | · |
 | `exempt/invisibles@1/word-break-zwsp` | · | · | 17 | · | · | · | · | · |
 <!-- END TABLE: prevalence -->
 
 ## Project fixtures
 
-Forty short texts written for this project test what rules do with mathematical typography, Braille, joining controls and deliberately altered text. Each altered fixture adds one effect to ordinary text, such as a Cyrillic letter in a Latin word or a right-to-left override in a file name. The table gives each fixture's rule matches and exemptions, with counts above one in parentheses. [Fixture texts](../../../tools/corpus/fixtures/attention-1.jsonl)
+Fifty-six short texts written for this project test what rules do with mathematical typography, Braille, joining controls, words that change script and deliberately altered text. Each altered fixture adds one effect to ordinary text, such as a Cyrillic letter in a Latin word or a right-to-left override in a file name. The table gives each fixture's rule matches and exemptions, with counts above one in parentheses. [Fixture texts](../../../tools/corpus/fixtures/attention-1.jsonl)
 
-Ordinary superscripts and subscripts match `styled-alphanumerics@1`, which the extension shows loudly. Four altered fixtures match no rule. One mixes Latin and Arabic-Indic digits in a number. One spells a word in fullwidth letters, one contains U+FFFD REPLACEMENT CHARACTER, and one puts a Braille blank (U+2800) inside a Latin label. Each corresponds to a deferred mechanism in the [coverage audit](../../../coverage/u18.0.0-e18.0-cldr49-r1/audit.md#deferred).
+`styled-alphanumerics@1` matches 10 of the 13 mathematical fixtures. The browser extension names a superscript or subscript digit, or a styled letter with no letter beside it, such as U+211D DOUBLE-STRUCK CAPITAL R or a mathematical italic x, without a warning. Of the maths fixtures it warns only for the ordinal 1ˢᵗ (U+02E2 U+1D57), whose two styled letters touch, and it warns for the mathematical bold a inside `altered/bold-letter`. The four `words/` fixtures match no rule, while the altered fixtures that hide a Cyrillic, Greek or Latin letter in a word still match `mixed-script-words@1`, including inside Thai text and after tatweel. Four altered fixtures match no rule. One mixes Latin and Arabic-Indic digits in a number. One spells a word in fullwidth letters, one contains U+FFFD REPLACEMENT CHARACTER, and one puts a Braille blank (U+2800) inside a Latin label. Each corresponds to a deferred mechanism in the [coverage audit](../../../coverage/u18.0.0-e18.0-cldr49-r1/audit.md#deferred).
 
 <!-- BEGIN TABLE: fixtures -->
 | Fixture | Rule matches and exemptions |
@@ -114,6 +114,7 @@ Ordinary superscripts and subscripts match `styled-alphanumerics@1`, which the e
 | `maths/temperature` | none |
 | `maths/exponent` | `styled-alphanumerics@1` |
 | `maths/ordinal` | `styled-alphanumerics@1` (2) |
+| `maths/italic-variable` | `styled-alphanumerics@1` |
 | `braille/two-words` | none |
 | `braille/blank-only` | `blank@1` |
 | `braille/inside-latin` | none |
@@ -126,6 +127,14 @@ Ordinary superscripts and subscripts match `styled-alphanumerics@1`, which the e
 | `joining/thai-zwsp` | `exempt/invisibles@1/word-break-zwsp` |
 | `joining/khmer-zwsp` | `exempt/invisibles@1/word-break-zwsp` |
 | `joining/variation-pair` | `exempt/invisibles@1/registered-variation` (2) |
+| `joining/persian-plural-reh` | `exempt/invisibles@1/joining-zwnj` |
+| `joining/persian-comma` | `paste-debris@1`, `detached-marks@1` |
+| `joining/persian-tanwin` | `paste-debris@1` |
+| `joining/persian-word-start` | `paste-debris@1`, `detached-marks@1` |
+| `words/thai-latin` | none |
+| `words/arabic-tatweel` | none |
+| `words/chinese-greek` | none |
+| `words/japanese-latin` | none |
 | `altered/cyrillic-a` | `mixed-script-words@1` |
 | `altered/zwsp-command` | `invisibles@1`, `paste-debris@1` |
 | `altered/rlo-filename` | `bidi-controls@1`, `invisibles@1` |
@@ -142,13 +151,20 @@ Ordinary superscripts and subscripts match `styled-alphanumerics@1`, which the e
 | `altered/private-use` | `private-use@1` |
 | `altered/fullwidth` | none |
 | `altered/replacement` | none |
+| `altered/latin-zwnj` | `invisibles@1` |
+| `altered/emoji-zwnj` | `emoji@1` (2), `invisibles@1` |
+| `altered/persian-latin-i` | `mixed-script-words@1` |
+| `altered/greek-o` | `mixed-script-words@1` |
+| `altered/thai-cyrillic-a` | `mixed-script-words@1` |
+| `altered/tatweel-cyrillic-a` | `mixed-script-words@1` |
+| `altered/bold-letter` | `styled-alphanumerics@1` |
 <!-- END TABLE: fixtures -->
 
 ## Sources and reproduction
 
 The FLORES-200 archive is identified by its SHA-256, `b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6` (25,585,843 bytes). Its locations, the eight member files and their digests are listed in [sources.toml](../../../tools/corpus/sources.toml). The data is licensed under CC BY-SA 4.0, as the [repository README](https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/README.md#licenses) states. The archive itself carries no licence file. It is the work of the NLLB Team, Marta R. Costa-jussà, James Cross and others, "No Language Left Behind: Scaling Human-Centered Machine Translation" (2022), building on Goyal et al. (2021) and Guzmán et al. (2019). This page publishes counts and sample identifiers only, never sentence text.
 
-The measurement read a prepared stream of 7,976 sentences with SHA-256 `e6b9efbf076b72998de161ea3b01586601cc51510b9e8ae2cc070621318ad883` and the fixture stream `d7b92094e25f2f047d55f145e969bd90994a45ed86132ae8c7f5c56e2beb8ad3`, under edition `u18.0.0-e18.0-cldr49-r1`. The summary records both digests and the feature vocabulary's digest. [Summary](incidence.summary.json) · [Vocabulary](features.manifest.json)
+The measurement read a prepared stream of 7,976 sentences with SHA-256 `e6b9efbf076b72998de161ea3b01586601cc51510b9e8ae2cc070621318ad883` and the fixture stream `99b7aafefe3313a175a64a4adb347ec0120ae50730870b9ae0dfc79990120ec9`, under edition `u18.0.0-e18.0-cldr49-r1`. The summary records both digests and the feature vocabulary's digest. [Summary](incidence.summary.json) · [Vocabulary](features.manifest.json)
 
 Run these commands from the repository root. Only the first needs a network connection; it stores the archive under `target/corpus/sha256/` by its digest, and a copy placed there under that name works as well.
 
@@ -174,5 +190,23 @@ To read the contexts behind a cell, give the feature and language to the review 
 uv run --offline --no-project python -I text-policy/tools/corpus/review.py \
   --results target/corpus/results/flores.results.jsonl \
   --samples target/corpus/flores200/prepared/multilingual-1.jsonl \
-  --feature rule/invisibles@1 --stratum pes_Arab
+  --feature rule/paste-debris@1 --stratum pes_Arab
+```
+
+To see what a field does with each sentence of one language, evaluate them under the field profile. This counts the sentences that pass and, for each refusal, the rule that decides it:
+
+```sh
+uv run --offline --no-project python -I - pes_Arab <<'PY'
+import collections, json, subprocess, sys
+tally = collections.Counter()
+for line in open("target/corpus/flores200/prepared/multilingual-1.jsonl", encoding="utf-8"):
+    sample = json.loads(line)
+    if sample["variety"] == sys.argv[1]:
+        report = json.loads(subprocess.run(
+            ["target/release/text-inspect", "--field", "prose@1", "--unrestricted", "--json"],
+            input=sample["text"].encode(), capture_output=True).stdout)
+        refusal = report.get("deciding_refusal") or {}
+        tally[refusal.get("target", {}).get("id", report["outcome"])] += 1
+print(dict(tally))
+PY
 ```
