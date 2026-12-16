@@ -2,11 +2,12 @@
 
 use std::fmt::{self, Write as _};
 
-use text_policy::{ACCOUNTING_EDITION, Edition, PackId, PresetId, RuleId};
+use text_policy::{Edition, PackId, PresetId, RuleId};
 
 use crate::codec::{
-    FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES,
-    MAX_SPECIMEN_UTF16_UNITS, MAX_TRACE_EVENTS, write_known_str, write_schema, write_str,
+    CORE_OPTIONS, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
+    MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS, MAX_TRACE_EVENTS, write_known_str, write_schema,
+    write_str,
 };
 use crate::generated_catalogue::{ExampleDoc, field_doc, pack_doc, rule_doc};
 use crate::sha256::sha256_hex;
@@ -21,10 +22,7 @@ pub(crate) struct ProviderConfig {
 impl ProviderConfig {
     /// A build ID from the crate version and the installed edition set.
     pub(crate) fn default_for_build() -> Self {
-        let mut fingerprint = format!(
-            "text-policy-debugger:{}:{ACCOUNTING_EDITION}",
-            env!("CARGO_PKG_VERSION"),
-        );
+        let mut fingerprint = format!("text-policy-debugger:{}", env!("CARGO_PKG_VERSION"),);
         for edition in Edition::installed() {
             let _ = write!(
                 fingerprint,
@@ -60,11 +58,8 @@ pub(crate) fn write_provider_identity(
     out.write_str(",\"build_id\":")?;
     write_str(out, &provider.build_id)?;
     out.write_str("},\"algorithms\":[")?;
-    let mut algs: Vec<(&str, Option<&str>)> = vec![
-        ("core@1", Some("1")),
-        (ACCOUNTING_EDITION, Some("1")),
-        ("strict-decode", Some("1")),
-    ];
+    let mut algs: Vec<(&str, Option<&str>)> =
+        vec![("core@1", Some("1")), ("strict-decode", Some("1"))];
     // The Unicode algorithms run in the version of each installed edition.
     for alg_id in [
         "uax29-grapheme",
@@ -277,7 +272,7 @@ struct CapSpec<'a> {
     reason: Option<&'a str>,
     input_kinds: &'a [&'a str],
     algorithm_ids: &'a [&'a str],
-    limits: &'a [(&'a str, usize)],
+    limits: &'a [(&'a str, u64)],
 }
 
 fn write_cap_entry(cap: &CapSpec<'_>, out: &mut FallibleString) -> fmt::Result {
@@ -339,8 +334,8 @@ pub(crate) fn write_capabilities_json(
             input_kinds: &["bytes", "utf16-units"],
             algorithm_ids: &[],
             limits: &[
-                ("max_input_bytes", MAX_SPECIMEN_BYTES),
-                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS),
+                ("max_input_bytes", MAX_SPECIMEN_BYTES as u64),
+                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS as u64),
             ],
         },
         CapSpec {
@@ -367,10 +362,10 @@ pub(crate) fn write_capabilities_json(
                 "uax15-nfc",
             ],
             limits: &[
-                ("max_page_items", MAX_PAGE_ITEMS),
-                ("max_response_bytes", MAX_PAGE_BYTES),
-                ("max_input_bytes", MAX_SPECIMEN_BYTES),
-                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS),
+                ("max_page_items", MAX_PAGE_ITEMS as u64),
+                ("max_response_bytes", MAX_PAGE_BYTES as u64),
+                ("max_input_bytes", MAX_SPECIMEN_BYTES as u64),
+                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS as u64),
             ],
         },
         CapSpec {
@@ -410,11 +405,14 @@ pub(crate) fn write_capabilities_json(
             available: has_edition,
             reason: None,
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["core@1", ACCOUNTING_EDITION],
+            algorithm_ids: &["core@1"],
             limits: &[
-                ("max_input_bytes", MAX_SPECIMEN_BYTES),
-                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS),
-                ("max_frame_bytes", MAX_FRAME_BYTES),
+                ("max_input_bytes", MAX_SPECIMEN_BYTES as u64),
+                ("max_input_utf16_units", MAX_SPECIMEN_UTF16_UNITS as u64),
+                ("max_frame_bytes", MAX_FRAME_BYTES as u64),
+                ("input_bytes", CORE_OPTIONS.input_bytes()),
+                ("output_bytes", CORE_OPTIONS.output_bytes()),
+                ("storage_bytes", CORE_OPTIONS.storage_bytes()),
             ],
         },
         CapSpec {
@@ -424,8 +422,8 @@ pub(crate) fn write_capabilities_json(
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
             algorithm_ids: &[],
             limits: &[
-                ("max_page_items", MAX_PAGE_ITEMS),
-                ("max_response_bytes", MAX_PAGE_BYTES),
+                ("max_page_items", MAX_PAGE_ITEMS as u64),
+                ("max_response_bytes", MAX_PAGE_BYTES as u64),
             ],
         },
         CapSpec {
@@ -434,7 +432,7 @@ pub(crate) fn write_capabilities_json(
             reason: None,
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
             algorithm_ids: &[],
-            limits: &[("max_response_bytes", MAX_PAGE_BYTES)],
+            limits: &[("max_response_bytes", MAX_PAGE_BYTES as u64)],
         },
         CapSpec {
             id: "release-run",
@@ -481,10 +479,10 @@ pub(crate) fn write_capabilities_json(
                 Some("edition disabled in build")
             },
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["core@1", ACCOUNTING_EDITION],
+            algorithm_ids: &["core@1"],
             limits: &[
-                ("max_trace_events", MAX_TRACE_EVENTS),
-                ("max_frame_bytes", MAX_FRAME_BYTES),
+                ("max_trace_events", MAX_TRACE_EVENTS as u64),
+                ("max_frame_bytes", MAX_FRAME_BYTES as u64),
             ],
         },
         CapSpec {
@@ -498,8 +496,8 @@ pub(crate) fn write_capabilities_json(
             input_kinds: &["decoded-text"],
             algorithm_ids: &["uax15-nfc", "canonical-construction"],
             limits: &[
-                ("max_page_items", MAX_PAGE_ITEMS),
-                ("max_response_bytes", MAX_PAGE_BYTES),
+                ("max_page_items", MAX_PAGE_ITEMS as u64),
+                ("max_response_bytes", MAX_PAGE_BYTES as u64),
             ],
         },
         CapSpec {

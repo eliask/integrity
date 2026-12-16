@@ -1,7 +1,7 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::cast_possible_truncation)]
 
 use text_policy::{
-    Action, Attribution, Budget, DecidingTarget, Edition, LimitBounds, Outcome, PackId, PackSet,
+    Action, Attribution, DecidingTarget, Edition, LimitBounds, Options, Outcome, PackId, PackSet,
     Policy, PolicyBuilder, PresetId, RefusalClass, Repertoire, ReportOptions, RuleId, Unit,
 };
 use text_policy_debugger::generated_catalogue::{
@@ -9,11 +9,13 @@ use text_policy_debugger::generated_catalogue::{
 };
 
 fn verify_example(ctx: &str, policy: &Policy, ex: &ExampleDoc) {
-    let eval = policy.evaluate_with_options(
-        ex.text.as_bytes(),
-        Budget::for_max_input(ex.text.len() as u64),
-        &ReportOptions::default(),
-    );
+    let eval = policy
+        .evaluate_with_options(
+            ex.text.as_bytes(),
+            Options::for_max_input(ex.text.len() as u64),
+            &ReportOptions::default(),
+        )
+        .unwrap_or_else(|err| panic!("{ctx}/{}: {err}", ex.id));
     let outcome = eval.outcome();
 
     match ex.expect_verdict {
@@ -29,7 +31,7 @@ fn verify_example(ctx: &str, policy: &Policy, ex: &ExampleDoc) {
                     ex.id
                 );
             }
-            other => panic!("{ctx}/{}: expected Pass, got {other:?}", ex.id),
+            other @ Outcome::Refuse(_) => panic!("{ctx}/{}: expected Pass, got {other:?}", ex.id),
         },
         "refuse" => match outcome {
             Outcome::Refuse(refused) => {
@@ -91,7 +93,7 @@ fn verify_example(ctx: &str, policy: &Policy, ex: &ExampleDoc) {
                     );
                 }
             }
-            other => panic!("{ctx}/{}: expected Refuse, got {other:?}", ex.id),
+            other @ Outcome::Pass(_) => panic!("{ctx}/{}: expected Refuse, got {other:?}", ex.id),
         },
         other => panic!("{ctx}/{}: unknown expect_verdict {other}", ex.id),
     }

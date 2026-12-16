@@ -22,7 +22,6 @@ import {
 } from "../debugger/worker.mjs";
 import { compilePolicyString } from "../debugger/policy.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
-import { AUTO_CORE_BUDGET, deriveBudgetPolicyForSpecimen } from "../debugger/budget.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -110,7 +109,17 @@ function createRealWasmPortFactory(bridge) {
 
 // Register the specimen and evaluate it the way the page's engine session does. `policy` is the
 // pinned tp1: string.
-async function evaluateSpecimen(client, { specimen, policy, provider, coreBudget, reportOptions }) {
+// The caps the engine announces for an evaluation.
+function announcedCoreOptions(capabilities) {
+  const { limits } = capabilities.capabilities.find((cap) => cap.id === "evaluate");
+  return {
+    input_bytes: limits.input_bytes,
+    output_bytes: limits.output_bytes,
+    storage_bytes: limits.storage_bytes,
+  };
+}
+
+async function evaluateSpecimen(client, { specimen, policy, provider, coreOptions, reportOptions }) {
   const registered = await client.registerSpecimen(specimen);
   assert.equal(registered.response?.status, "ok");
   const settled = await client.runPrimary({
@@ -123,7 +132,7 @@ async function evaluateSpecimen(client, { specimen, policy, provider, coreBudget
       provider,
       analysis_options: {},
       policy,
-      core_budget: coreBudget,
+      core_options: coreOptions,
       report_options: reportOptions,
     },
   });
@@ -217,7 +226,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
       range: { value: `val-${f04.id}-r1-orig`, space: `space-${f04.id}-r1-orig`, start: 0, end: f04.length },
       query: "q-f04",
       lenses: ["anatomy"],
-      budget: { work: "65536", retained_bytes: "262144", serialized_bytes: "262144", events: 0, page_items: 32 },
+      budget: { retained_bytes: "262144", serialized_bytes: "262144", events: 0, page_items: 32 },
     });
     assert.equal(anatF04.response.status, "ok");
     const itemsF04 = anatF04.response.operation.frame.anatomy.value.items;
@@ -246,7 +255,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
         range: { value: `val-${spec.id}-r1-orig`, space: `space-${spec.id}-r1-orig`, start: 0, end: spec.length },
         query: `q-${id}`,
         lenses: ["anatomy"],
-        budget: { work: "65536", retained_bytes: "262144", serialized_bytes: "262144", events: 0, page_items: 64 },
+        budget: { retained_bytes: "262144", serialized_bytes: "262144", events: 0, page_items: 64 },
       });
       assert.equal(anat.response.status, "ok", `${id} inspect-range`);
       if (id === "F06" || id === "F07" || id === "F08" || id === "F09") {
@@ -272,7 +281,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
       range: { value: `val-${f34.id}-r1-orig`, space: `space-${f34.id}-r1-orig`, start: 0, end: 32 },
       query: "q-f34",
       lenses: ["anatomy", "grapheme"],
-      budget: { work: "524288", retained_bytes: "1048576", serialized_bytes: "262144", events: 0, page_items: 32 },
+      budget: { retained_bytes: "1048576", serialized_bytes: "262144", events: 0, page_items: 32 },
     });
     const frame34 = anatF34.response.operation.frame;
     const items34 = frame34.anatomy.value.items;
@@ -288,7 +297,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
   }
 });
 
-test("NFC repair (F13), repair ledger attribution, Refusal candidate, and Incomplete budget", async () => {
+test("NFC repair (F13), repair ledger attribution, Refusal candidate, and a capacity stop", async () => {
   const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
     buildId: TEST_BUILD_ID,
     artifactSha256: WASM_SHA256,
@@ -307,21 +316,16 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, and Incomp
     assert.equal(compNfc.policy.label, "Custom");
 
     const f13 = instantiateFixture("F13"); // "e\u0301" (3 UTF-8 bytes -> 2 UTF-8 bytes)
-    const evalBudget = {
-      ...AUTO_CORE_BUDGET,
-      optional_work: "262144",
-      optional_storage_bytes: "1048576",
-    };
+    const coreOptions = announcedCoreOptions(capabilities);
     const evalNfc = await evaluateSpecimen(client, {
       specimen: f13,
       policy: compNfc.policy.pinned,
       provider,
-      coreBudget: evalBudget,
-      reportOptions: { counts: true, refused_candidate: true, edit_map: true, findings: 64, observations: 64 },
+      coreOptions,
+      reportOptions: { counts: true, refused_candidate: true, findings: 64, observations: 64 },
     });
     assert.equal(evalNfc.viewModel.status, "evaluated");
     assert.equal(evalNfc.viewModel.verdictKind, "pass");
-    assert.equal(evalNfc.viewModel.stageBreakdownHonesty.recorded, false);
 
     // Accepted output buffer contains exact UTF-8 bytes of U+00E9 ([0xc3, 0xa9])
     const accVal = evalNfc.viewModel.acceptedOutput.value;
@@ -344,31 +348,27 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, and Incomp
       specimen: f01,
       policy: compProse.policy.pinned,
       provider,
-      coreBudget: evalBudget,
-      reportOptions: { counts: true, refused_candidate: true, edit_map: true, findings: 64 },
+      coreOptions,
+      reportOptions: { counts: true, refused_candidate: true, findings: 64 },
     });
     assert.equal(evalRefuse.viewModel.verdictKind, "refuse");
     assert.equal(evalRefuse.viewModel.refusedCandidate.admitted, false);
     assert.equal(evalRefuse.viewModel.refusedCandidate.label, "Candidate — not admitted");
     assert.equal(evalRefuse.viewModel.refusalSummary.class, "rule");
 
-    // 3. Tight budget -> Incomplete(work), distinct from Pass and Refuse
+    // 3. Past its storage cap a run stops with an error naming the cap, distinct from Pass and
+    // Refuse, and gives no result.
     const evalTight = await evaluateSpecimen(client, {
-      specimen: f01,
-      policy: compProse.policy.pinned,
+      specimen: instantiateFixture("F13", { id: "spec-F13-tight" }),
+      policy: compNfc.policy.pinned,
       provider,
-      coreBudget: {
-        input_bytes: "65536",
-        output_bytes: "262144",
-        working_storage_bytes: "4259840",
-        work: "1",
-        optional_work: null,
-        optional_storage_bytes: null,
-      },
+      coreOptions: { ...coreOptions, storage_bytes: "64" },
       reportOptions: {},
     });
-    assert.equal(evalTight.viewModel.verdictKind, "incomplete");
-    assert.equal(evalTight.viewModel.incompleteSummary.exhaustion, "work");
+    assert.equal(evalTight.viewModel.status, "rpc-error");
+    assert.equal(evalTight.viewModel.error.code, "resource-limit");
+    assert.match(evalTight.viewModel.error.message, /needs more storage than the 64-byte storage cap/);
+    assert.equal(evalTight.settled.outboundBuffers?.length ?? 0, 0);
   } finally {
     client.dispose();
     bridge.dispose();
@@ -392,13 +392,13 @@ test("F30 (10k marks) WASM evaluation + Stop recovery", async () => {
 
     const comp = await compilePolicyString(client, "any:non-nfc@1=repair");
 
-    // Evaluate F30 under manual budget, then verify Stop recovers on F13
-    const manualBudget = deriveBudgetPolicyForSpecimen(f30).recommendedBudget;
+    // Evaluate F30, then verify Stop recovers on F13
+    const coreOptions = announcedCoreOptions(capabilities);
     const res30 = await evaluateSpecimen(client, {
       specimen: f30,
       policy: comp.policy.pinned,
       provider,
-      coreBudget: manualBudget,
+      coreOptions,
       reportOptions: { counts: true },
     });
     assert.equal(res30.viewModel.status, "evaluated");
@@ -411,8 +411,8 @@ test("F30 (10k marks) WASM evaluation + Stop recovery", async () => {
       specimen: f13,
       policy: comp.policy.pinned,
       provider,
-      coreBudget: AUTO_CORE_BUDGET,
-      reportOptions: { counts: true, edit_map: true },
+      coreOptions,
+      reportOptions: { counts: true },
     });
     assert.equal(reloadedEval.viewModel.verdictKind, "pass");
   } finally {

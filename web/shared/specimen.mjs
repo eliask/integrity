@@ -13,7 +13,6 @@ import {
 
 export const MAX_SPECIMEN_BYTES = 1048576; // 1 MiB
 const MAX_SPECIMEN_UTF16_UNITS = 524288; // 512 Ki units = 1 MiB storage
-export const AUTO_EVAL_MAX_STORAGE_BYTES = 65536; // 64 KiB
 export const MAX_BULK_RAW_TEXT_BYTES = 4 * 1024 * 1024; // 4 MiB
 
 const VALID_SPECIMEN_KINDS = Object.freeze(["bytes", "utf16-units"]);
@@ -380,9 +379,6 @@ class ImmutableSpecimen {
   }
   get serialization() {
     return this.#kind === "bytes" ? "bytes" : "utf16-units-le";
-  }
-  get autoEvaluationEligible() {
-    return this.storageBytes <= AUTO_EVAL_MAX_STORAGE_BYTES;
   }
 
   /**

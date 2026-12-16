@@ -16,6 +16,10 @@ pub const MAX_FRAME_BYTES: usize = 8_388_608; // 8 MiB
 pub const MAX_BUFFERS_PER_ENVELOPE: usize = 64;
 pub const MAX_JSON_DEPTH: usize = 32;
 pub const MAX_TRACE_EVENTS: usize = 4_096;
+/// The caps the debugger announces for evaluations, in the `evaluate` capability's limits: those
+/// text-policy gives an entry point whose largest input is the largest specimen.
+pub const CORE_OPTIONS: text_policy::Options =
+    text_policy::Options::for_max_input(MAX_SPECIMEN_BYTES as u64);
 
 pub(crate) struct FallibleString {
     buf: String,
@@ -293,19 +297,16 @@ pub(crate) struct ParsedSpan {
     pub(crate) end: u64,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct ParsedCoreBudget {
+/// The `text_policy::Options` caps of one evaluation.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ParsedCoreOptions {
     pub(crate) input_bytes: u64,
     pub(crate) output_bytes: u64,
-    pub(crate) working_storage_bytes: u64,
-    pub(crate) work: u64,
-    pub(crate) optional_work: Option<u64>,
-    pub(crate) optional_storage_bytes: Option<u64>,
+    pub(crate) storage_bytes: u64,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct ParsedDebugBudget {
-    pub(crate) work: u64,
     pub(crate) retained_bytes: u64,
     pub(crate) serialized_bytes: u64,
     #[allow(dead_code)]
@@ -327,7 +328,7 @@ pub(crate) struct ParsedRunKey {
     pub(crate) analysis: ParsedAnalysisKey,
     /// The pinned `tp1:` string of the policy.
     pub(crate) policy: String,
-    pub(crate) core_budget: ParsedCoreBudget,
+    pub(crate) core_options: ParsedCoreOptions,
     pub(crate) report_options: JcsValue,
 }
 
@@ -887,59 +888,21 @@ fn parse_span(val: &JcsValue, label: &str, ctx: &ErrorCtx) -> Result<ParsedSpan,
     })
 }
 
-fn parse_core_budget(
+fn parse_core_options(
     val: &JcsValue,
     label: &str,
     ctx: &ErrorCtx,
-) -> Result<ParsedCoreBudget, RequestError> {
+) -> Result<ParsedCoreOptions, RequestError> {
     let obj = req_object(val, label, ctx)?;
     let (input_bytes, _) = req_u64_str(obj, "input_bytes", &format!("{label}.input_bytes"), ctx)?;
     let (output_bytes, _) =
         req_u64_str(obj, "output_bytes", &format!("{label}.output_bytes"), ctx)?;
-    let (working_storage_bytes, _) = req_u64_str(
-        obj,
-        "working_storage_bytes",
-        &format!("{label}.working_storage_bytes"),
-        ctx,
-    )?;
-    let (work, _) = req_u64_str(obj, "work", &format!("{label}.work"), ctx)?;
-    let optional_work = match obj.get("optional_work") {
-        Some(JcsValue::Null) => None,
-        Some(_) => {
-            Some(req_u64_str(obj, "optional_work", &format!("{label}.optional_work"), ctx)?.0)
-        }
-        None => {
-            return Err(ctx.err(
-                RpcErrorCode::InvalidRequest,
-                format!("{label}.optional_work must be a u64 string or null"),
-            ));
-        }
-    };
-    let optional_storage_bytes = match obj.get("optional_storage_bytes") {
-        Some(JcsValue::Null) => None,
-        Some(_) => Some(
-            req_u64_str(
-                obj,
-                "optional_storage_bytes",
-                &format!("{label}.optional_storage_bytes"),
-                ctx,
-            )?
-            .0,
-        ),
-        None => {
-            return Err(ctx.err(
-                RpcErrorCode::InvalidRequest,
-                format!("{label}.optional_storage_bytes must be a u64 string or null"),
-            ));
-        }
-    };
-    Ok(ParsedCoreBudget {
+    let (storage_bytes, _) =
+        req_u64_str(obj, "storage_bytes", &format!("{label}.storage_bytes"), ctx)?;
+    Ok(ParsedCoreOptions {
         input_bytes,
         output_bytes,
-        working_storage_bytes,
-        work,
-        optional_work,
-        optional_storage_bytes,
+        storage_bytes,
     })
 }
 
@@ -949,7 +912,6 @@ fn parse_debug_budget(
     ctx: &ErrorCtx,
 ) -> Result<ParsedDebugBudget, RequestError> {
     let obj = req_object(val, label, ctx)?;
-    let (work, _) = req_u64_str(obj, "work", &format!("{label}.work"), ctx)?;
     let (retained_bytes, _) = req_u64_str(
         obj,
         "retained_bytes",
@@ -977,7 +939,6 @@ fn parse_debug_budget(
         ));
     }
     Ok(ParsedDebugBudget {
-        work,
         retained_bytes,
         serialized_bytes,
         events,
@@ -1187,13 +1148,13 @@ fn parse_run_key(
     let analysis = parse_analysis_key(val, label, ctx)?;
     let obj = req_object(val, label, ctx)?;
     let policy = req_non_empty_str(obj, "policy", &format!("{label}.policy"), ctx)?.to_owned();
-    let budget_val = obj.get("core_budget").ok_or_else(|| {
+    let options_val = obj.get("core_options").ok_or_else(|| {
         ctx.err(
             RpcErrorCode::InvalidRequest,
-            format!("{label}.core_budget is required"),
+            format!("{label}.core_options is required"),
         )
     })?;
-    let core_budget = parse_core_budget(budget_val, &format!("{label}.core_budget"), ctx)?;
+    let core_options = parse_core_options(options_val, &format!("{label}.core_options"), ctx)?;
     let report_options = obj
         .get("report_options")
         .ok_or_else(|| {
@@ -1206,7 +1167,7 @@ fn parse_run_key(
     Ok(ParsedRunKey {
         analysis,
         policy,
-        core_budget,
+        core_options,
         report_options,
     })
 }

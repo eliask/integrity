@@ -127,15 +127,7 @@ const VALID_LIMIT_UNITS = Object.freeze([
   "utf16",
   "graphemes",
 ]);
-const VALID_CORE_OUTCOME_KINDS = Object.freeze(["pass", "refuse", "incomplete"]);
-const VALID_CORE_EXHAUSTIONS = Object.freeze([
-  "input-bytes",
-  "output-bytes",
-  "working-storage",
-  "work",
-  "allocation-failed",
-  "internal",
-]);
+const VALID_CORE_OUTCOME_KINDS = Object.freeze(["pass", "refuse"]);
 const VALID_HOST_STATUS_KINDS = Object.freeze([
   "finished",
   "pending",
@@ -875,22 +867,17 @@ function validateCompiledPolicy(policy, label = "policy") {
   return policy;
 }
 
-export function validateCoreBudget(budget, label = "core_budget") {
-  assertPlainObject(budget, label);
-  assertU64(budget.input_bytes, `${label}.input_bytes`);
-  assertU64(budget.output_bytes, `${label}.output_bytes`);
-  assertU64(budget.working_storage_bytes, `${label}.working_storage_bytes`);
-  assertU64(budget.work, `${label}.work`);
-  if (budget.optional_work !== null) assertU64(budget.optional_work, `${label}.optional_work`);
-  if (budget.optional_storage_bytes !== null) {
-    assertU64(budget.optional_storage_bytes, `${label}.optional_storage_bytes`);
-  }
-  return budget;
+// The caps of one evaluation, in bytes.
+function validateCoreOptions(options, label = "core_options") {
+  assertPlainObject(options, label);
+  assertU64(options.input_bytes, `${label}.input_bytes`);
+  assertU64(options.output_bytes, `${label}.output_bytes`);
+  assertU64(options.storage_bytes, `${label}.storage_bytes`);
+  return options;
 }
 
 function validateDebugBudget(budget, label = "debug_budget") {
   assertPlainObject(budget, label);
-  assertU64(budget.work, `${label}.work`);
   assertU64(budget.retained_bytes, `${label}.retained_bytes`);
   assertU64(budget.serialized_bytes, `${label}.serialized_bytes`);
   assertIndex(budget.events, `${label}.events`, PROTOCOL_LIMITS.maxTraceEvents);
@@ -913,7 +900,7 @@ function validateRunKey(key, label = "run_key") {
   validateAnalysisKey(key, label);
   // The pinned tp1: string, which only the engine reads.
   assertNonEmptyString(key.policy, `${label}.policy`);
-  validateCoreBudget(key.core_budget, `${label}.core_budget`);
+  validateCoreOptions(key.core_options, `${label}.core_options`);
   validateJson(key.report_options);
   return key;
 }
@@ -1040,7 +1027,6 @@ function validateStageObservation(st, label = "stage") {
   assertEnum(st.deciding_role, VALID_STAGE_DECIDING_ROLES, "unknown-stage-deciding-role", `${label}.deciding_role`);
   validateAvailable(st.findings, assertIndex, `${label}.findings`);
   if (st.stop_reason !== undefined) assertString(st.stop_reason, `${label}.stop_reason`);
-  validateAvailable(st.exclusive_mandatory_work, assertU64, `${label}.exclusive_mandatory_work`);
   assertNonEmptyString(st.evidence, `${label}.evidence`);
   return st;
 }
@@ -1118,14 +1104,8 @@ function validateCoreOutcome(outcome, label = "core_outcome") {
     }
     return outcome;
   }
-  if (outcome.kind === "refuse") {
-    validateRefusal(outcome.refusal, `${label}.refusal`);
-    validateAvailable(outcome.candidate, assertNonEmptyString, `${label}.candidate`);
-    return outcome;
-  }
-  // incomplete
-  assertEnum(outcome.exhaustion, VALID_CORE_EXHAUSTIONS, "unknown-core-exhaustion", `${label}.exhaustion`);
-  assertNonEmptyString(outcome.evidence, `${label}.evidence`);
+  validateRefusal(outcome.refusal, `${label}.refusal`);
+  validateAvailable(outcome.candidate, assertNonEmptyString, `${label}.candidate`);
   return outcome;
 }
 
@@ -1143,28 +1123,11 @@ function validateHostStatus(host, label = "host") {
   return host;
 }
 
-function validateUsage(usage, label = "usage") {
-  assertPlainObject(usage, label);
-  assertNonEmptyString(usage.accounting_id, `${label}.accounting_id`);
-  assertU64(usage.mandatory_work, `${label}.mandatory_work`);
-  validateAvailable(usage.optional_work, assertU64, `${label}.optional_work`);
-  validateAvailable(usage.peak_working_storage_bytes, assertU64, `${label}.peak_working_storage_bytes`);
-  validateAvailable(usage.optional_peak_storage_bytes, assertU64, `${label}.optional_peak_storage_bytes`);
-  validateAvailable(usage.input_bytes, assertU64, `${label}.input_bytes`);
-  validateAvailable(usage.output_bytes, assertU64, `${label}.output_bytes`);
-  validateAvailable(usage.debugger_work, assertU64, `${label}.debugger_work`);
-  validateAvailable(usage.debugger_retained_bytes, assertU64, `${label}.debugger_retained_bytes`);
-  validateAvailable(usage.wall_time_ms, assertFiniteNumber, `${label}.wall_time_ms`);
-  validateAvailable(usage.wasm_linear_memory_bytes, assertU64, `${label}.wasm_linear_memory_bytes`);
-  return usage;
-}
-
 function validateEvaluationResult(evalRes, label = "evaluation") {
   assertPlainObject(evalRes, label);
   validateRunKey(evalRes.key, `${label}.key`);
   validateHostStatus(evalRes.host, `${label}.host`);
   validateAvailable(evalRes.core, validateCoreOutcome, `${label}.core`);
-  validateAvailable(evalRes.usage, validateUsage, `${label}.usage`);
   assertU64(evalRes.retained_host_bytes, `${label}.retained_host_bytes`);
   if (!Array.isArray(evalRes.retired_worker_pages)) {
     throw new ProtocolError("invalid-evaluation", `${label}.retired_worker_pages must be an array`);

@@ -43,7 +43,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
     initialText: options.initialText,
     initialRuleOverrides: options.initialRuleOverrides,
     initialPolicyString: options.initialPolicyString,
-    coreBudgetOverride: options.coreBudgetOverride,
+    coreOptionsOverride: options.coreOptionsOverride,
     buildMeta: options.buildMeta,
   });
 

@@ -12,7 +12,6 @@ import {
   SpecimenError,
 } from "../../shared/specimen.mjs";
 import { DebuggerWorkerClient } from "../../shared/worker-client.mjs";
-import { deriveBudgetPolicyForSpecimen } from "../budget.mjs";
 import { deriveEvaluationViewModel } from "../evaluation.mjs";
 import { compilePolicyDraft, compilePolicyString } from "../policy.mjs";
 import {
@@ -106,7 +105,6 @@ const REPORT_OPTIONS_DEFAULT = Object.freeze({
   observations: 256,
   exclude_plain_whitespace: true,
   refused_candidate: true,
-  edit_map: true,
 });
 
 const utf8DecoderLenient = new TextDecoder("utf-8");
@@ -220,6 +218,17 @@ export function createDebuggerSession(options = {}) {
     if (disposed) return;
     state = reduce(state, action);
     emit();
+  };
+
+  // The caps of every evaluation: those the engine announces in its `evaluate` capability.
+  const coreOptions = () => {
+    if (options.coreOptionsOverride) return options.coreOptionsOverride;
+    const { limits } = capabilities.capabilities.find((cap) => cap.id === "evaluate");
+    return {
+      input_bytes: limits.input_bytes,
+      output_bytes: limits.output_bytes,
+      storage_bytes: limits.storage_bytes,
+    };
   };
 
   const makeIsolatedClient = () => ({
@@ -348,10 +357,6 @@ export function createDebuggerSession(options = {}) {
 
           runSeq += 1;
           const myRunId = `${sessionId}-eval-${client.workerEpoch}-${runSeq}`;
-          const coreBudget =
-            options.coreBudgetOverride ??
-            deriveBudgetPolicyForSpecimen(targetSpecimen).recommendedBudget;
-
           const settled = await enqueueWorkerTask(client, async () => {
             await client.registerSpecimen(targetSpecimen, {
               lane: "secondary",
@@ -368,7 +373,7 @@ export function createDebuggerSession(options = {}) {
                   provider: capabilities.provider,
                   analysis_options: {},
                   policy: policy.pinned,
-                  core_budget: coreBudget,
+                  core_options: coreOptions(),
                   report_options: REPORT_OPTIONS_DEFAULT,
                 },
               },
@@ -390,10 +395,15 @@ export function createDebuggerSession(options = {}) {
             workerEpoch: client.workerEpoch,
           });
           if (!evaluationVm || evaluationVm.status !== "evaluated") {
+            // A run past a cap names the cap; other failures are not the reader's to act on.
+            const capacityStop =
+              evaluationVm?.status === "rpc-error" && evaluationVm.error?.code === "resource-limit";
             dispatch({
               type: "EVAL_FAILED",
               evalSeq: targetSeq,
-              message: "Inspection could not finish for this text.",
+              message: capacityStop
+                ? evaluationVm.error.message
+                : "Inspection could not finish for this text.",
             });
             continue;
           }
@@ -486,7 +496,6 @@ export function createDebuggerSession(options = {}) {
             },
             query: `${sessionId}-acc-${Date.now()}`,
             budget: {
-              work: "65536",
               retained_bytes: "262144",
               serialized_bytes: "262144",
               events: 0,
@@ -530,7 +539,6 @@ export function createDebuggerSession(options = {}) {
           query: `q-${sessionId}-${evalSeq}-w${start}`,
           lenses: ["anatomy", "grapheme", "nfc"],
           budget: {
-            work: "524288",
             retained_bytes: "4194304",
             serialized_bytes: "1048576",
             events: 0,
@@ -563,8 +571,6 @@ export function createDebuggerSession(options = {}) {
       );
       if (disposed || evalSeq !== state.evalSeq || !compiled) return;
 
-      const coreBudget =
-        options.coreBudgetOverride ?? deriveBudgetPolicyForSpecimen(specimen).recommendedBudget;
       const altSettled = await enqueueWorkerTask(client, () =>
         client.runSecondary(
           {
@@ -577,13 +583,12 @@ export function createDebuggerSession(options = {}) {
               provider: capabilities.provider,
               analysis_options: {},
               policy: compiled.pinned,
-              core_budget: coreBudget,
+              core_options: coreOptions(),
               report_options: {
                 counts: true,
                 findings: 16,
                 observations: 0,
                 refused_candidate: false,
-                edit_map: false,
               },
             },
           },
@@ -604,7 +609,7 @@ export function createDebuggerSession(options = {}) {
         policyIsStale: false,
         workerEpoch: client.workerEpoch,
       });
-      if (!vm || vm.verdictKind === "incomplete" || vm.status !== "evaluated") {
+      if (!vm || vm.status !== "evaluated") {
         dispatch({
           type: "ALT_PROBE_SETTLED",
           evalSeq,
@@ -701,15 +706,12 @@ export function createDebuggerSession(options = {}) {
               provider: capabilities.provider,
               analysis_options: {},
               policy: compiled.pinned,
-              core_budget:
-                options.coreBudgetOverride ??
-                deriveBudgetPolicyForSpecimen(specimen).recommendedBudget,
+              core_options: coreOptions(),
               report_options: {
                 counts: false,
                 findings: 64,
                 observations: 0,
                 refused_candidate: false,
-                edit_map: false,
               },
             },
           },

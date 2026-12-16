@@ -179,7 +179,7 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
     }
   }
 
-  // 2. verdictKind === "incomplete"
+  // 2. A run with no verdict
   {
     const state = {
       ...createInitialState(),
@@ -188,13 +188,12 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
       sourceMap: buildSourceMap(spec),
       evaluationVm: {
         status: "evaluated",
-        verdictKind: "incomplete",
-        incompleteSummary: { exhaustion: "work-budget" },
+        verdictKind: "unavailable",
         frame: { metadata: { report: makeReport({ observations_state: "omitted", findings_state: "omitted", omitted_observations: 1, omitted_findings: 1 }) } },
       },
     };
     const vm = deriveFirstScreenViewModel(state);
-    assert.doesNotMatch(collectVisibleStrings(vm), ABSENCE_RE, "Incomplete verdict must not claim absence");
+    assert.doesNotMatch(collectVisibleStrings(vm), ABSENCE_RE, "A run with no verdict must not claim absence");
   }
 
   // 3. phase === "error"
