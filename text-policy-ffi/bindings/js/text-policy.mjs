@@ -12,24 +12,18 @@ export const STATUS_ALLOCATION_FAILED = 3;
 export const STATUS_BUFFER_TOO_SMALL = 4;
 export const STATUS_UNSUPPORTED = 5;
 export const STATUS_INTERNAL_ERROR = 6;
+export const STATUS_INPUT_TOO_LARGE = 7;
+export const STATUS_OUTPUT_CAPACITY = 8;
+export const STATUS_STORAGE_CAPACITY = 9;
 
 export const OUTCOME_INVALID = 0;
 export const OUTCOME_PASS = 1;
 export const OUTCOME_REFUSE = 2;
-export const OUTCOME_INCOMPLETE = 3;
 
 export const ENCODING_UTF8 = 1;
 export const ENCODING_UTF16_NATIVE = 2;
 export const ENCODING_UTF16_LE = 3;
 export const ENCODING_UTF16_BE = 4;
-
-export const EXHAUSTION_NONE = 0;
-export const EXHAUSTION_INPUT_BYTES = 1;
-export const EXHAUSTION_OUTPUT_BYTES = 2;
-export const EXHAUSTION_WORK = 3;
-export const EXHAUSTION_WORKING_STORAGE = 4;
-export const EXHAUSTION_ALLOCATION_FAILED = 5;
-export const EXHAUSTION_INTERNAL = 6;
 
 export const REFUSAL_NONE = 0;
 export const REFUSAL_INVALID_ENCODING = 1;
@@ -39,7 +33,7 @@ export const REFUSAL_REPAIR_CONFLICT = 4;
 export const REFUSAL_MAX_LIMIT = 5;
 export const REFUSAL_MIN_LIMIT = 6;
 
-const BUDGET_STRUCT_SIZE = 56;
+const OPTIONS_STRUCT_SIZE = 24;
 const REPORT_OPTIONS_STRUCT_SIZE = 12;
 
 // Builder constants of the C ABI, by the names the policy string uses.
@@ -63,6 +57,9 @@ const STATUS_NAMES = {
   [STATUS_BUFFER_TOO_SMALL]: "BUFFER_TOO_SMALL",
   [STATUS_UNSUPPORTED]: "UNSUPPORTED",
   [STATUS_INTERNAL_ERROR]: "INTERNAL_ERROR",
+  [STATUS_INPUT_TOO_LARGE]: "INPUT_TOO_LARGE",
+  [STATUS_OUTPUT_CAPACITY]: "OUTPUT_CAPACITY",
+  [STATUS_STORAGE_CAPACITY]: "STORAGE_CAPACITY",
 };
 
 export class TextPolicyError extends Error {
@@ -177,36 +174,38 @@ function normalizeEncoding(encoding) {
 }
 
 /**
- * Resource budget matching `tp_budget_t` (56 bytes). Zero-initialized defaults fail closed.
+ * Caps for one call, matching `tp_options_t` (24 bytes): the input (2 bytes per UTF-16 code
+ * unit), the output text and the working storage, in bytes. Zero caps refuse every non-empty
+ * input.
  */
-export class Budget {
+export class Options {
   constructor(fields = {}) {
     this.inputBytes = toU64BigInt(fields.inputBytes ?? 0, "inputBytes");
     this.outputBytes = toU64BigInt(fields.outputBytes ?? 0, "outputBytes");
-    this.workingStorageBytes = toU64BigInt(
-      fields.workingStorageBytes ?? 0,
-      "workingStorageBytes",
+    this.storageBytes = toU64BigInt(fields.storageBytes ?? 0, "storageBytes");
+  }
+}
+
+function requireOptions(options, context) {
+  if (!(options instanceof Options)) {
+    throw new TextPolicyError(
+      STATUS_INVALID_ARGUMENT,
+      `${context} requires explicit Options (never size them from an untrusted input)`,
     );
-    this.work = toU64BigInt(fields.work ?? 0, "work");
+  }
+}
 
-    if (fields.optionalWork !== undefined && fields.optionalWork !== null) {
-      this.hasOptionalWork = fields.hasOptionalWork ?? true;
-      this.optionalWork = toU64BigInt(fields.optionalWork, "optionalWork");
-    } else {
-      this.hasOptionalWork = Boolean(fields.hasOptionalWork ?? false);
-      this.optionalWork = 0n;
-    }
-
-    if (fields.optionalStorageBytes !== undefined && fields.optionalStorageBytes !== null) {
-      this.hasOptionalStorageBytes = fields.hasOptionalStorageBytes ?? true;
-      this.optionalStorageBytes = toU64BigInt(
-        fields.optionalStorageBytes,
-        "optionalStorageBytes",
-      );
-    } else {
-      this.hasOptionalStorageBytes = Boolean(fields.hasOptionalStorageBytes ?? false);
-      this.optionalStorageBytes = 0n;
-    }
+/**
+ * Refuse an input of `bytes` bytes longer than the input cap of `options`, before anything
+ * copies it into WASM memory.
+ */
+function requireWithinInputCap(bytes, options) {
+  const cap = toU64BigInt(options.inputBytes, "inputBytes");
+  if (BigInt(bytes) > cap) {
+    throw new TextPolicyError(
+      STATUS_INPUT_TOO_LARGE,
+      `input not evaluated: longer than the ${cap}-byte input cap`,
+    );
   }
 }
 
@@ -293,85 +292,40 @@ class WasmRuntime {
     return { ptr, byteLen, unitsLen };
   }
 
-  writeBudgetToWasm(budget) {
-    if (!(budget instanceof Budget)) {
-      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "budget must be an instance of Budget");
-    }
-    const inputBytes = toU64BigInt(budget.inputBytes, "inputBytes");
-    const outputBytes = toU64BigInt(budget.outputBytes, "outputBytes");
-    const workingStorageBytes = toU64BigInt(budget.workingStorageBytes, "workingStorageBytes");
-    const work = toU64BigInt(budget.work, "work");
-    const optionalWork = toU64BigInt(budget.optionalWork, "optionalWork");
-    const optionalStorageBytes = toU64BigInt(budget.optionalStorageBytes, "optionalStorageBytes");
-    const hasOptionalWork = budget.hasOptionalWork ? 1 : 0;
-    const hasOptionalStorageBytes = budget.hasOptionalStorageBytes ? 1 : 0;
-
-    const ptr = this.alloc(BUDGET_STRUCT_SIZE);
-    const view = new Uint8Array(this.memory.buffer, ptr, BUDGET_STRUCT_SIZE);
-    view.fill(0);
+  writeOptionsToWasm(options) {
+    const inputBytes = toU64BigInt(options.inputBytes, "inputBytes");
+    const outputBytes = toU64BigInt(options.outputBytes, "outputBytes");
+    const storageBytes = toU64BigInt(options.storageBytes, "storageBytes");
+    const ptr = this.alloc(OPTIONS_STRUCT_SIZE);
     const dv = new DataView(this.memory.buffer);
     dv.setBigUint64(ptr + 0, inputBytes, true);
     dv.setBigUint64(ptr + 8, outputBytes, true);
-    dv.setBigUint64(ptr + 16, workingStorageBytes, true);
-    dv.setBigUint64(ptr + 24, work, true);
-    dv.setUint8(ptr + 32, hasOptionalWork);
-    dv.setUint8(ptr + 33, hasOptionalStorageBytes);
-    dv.setBigUint64(ptr + 40, optionalWork, true);
-    dv.setBigUint64(ptr + 48, optionalStorageBytes, true);
+    dv.setBigUint64(ptr + 16, storageBytes, true);
     return ptr;
   }
 
-  readBudgetFromWasm(ptr) {
+  readOptionsFromWasm(ptr) {
     const dv = new DataView(this.memory.buffer);
-    const hasOptWork = dv.getUint8(ptr + 32) !== 0;
-    const hasOptStorage = dv.getUint8(ptr + 33) !== 0;
-    const b = new Budget({
-      inputBytes: u64ToSafeJsNumber(dv.getBigUint64(ptr + 0, true), "inputBytes", true),
-      outputBytes: u64ToSafeJsNumber(dv.getBigUint64(ptr + 8, true), "outputBytes", true),
-      workingStorageBytes: u64ToSafeJsNumber(
-        dv.getBigUint64(ptr + 16, true),
-        "workingStorageBytes",
-        true,
-      ),
-      work: u64ToSafeJsNumber(dv.getBigUint64(ptr + 24, true), "work", true),
-      hasOptionalWork: hasOptWork,
-      optionalWork: hasOptWork
-        ? u64ToSafeJsNumber(dv.getBigUint64(ptr + 40, true), "optionalWork", true)
-        : null,
-      hasOptionalStorageBytes: hasOptStorage,
-      optionalStorageBytes: hasOptStorage
-        ? u64ToSafeJsNumber(dv.getBigUint64(ptr + 48, true), "optionalStorageBytes", true)
-        : null,
-    });
-    // Expose safe numbers when within Number.MAX_SAFE_INTEGER for ergonomic inspection.
-    b.inputBytes = u64ToSafeJsNumber(b.inputBytes, "inputBytes", true);
-    b.outputBytes = u64ToSafeJsNumber(b.outputBytes, "outputBytes", true);
-    b.workingStorageBytes = u64ToSafeJsNumber(b.workingStorageBytes, "workingStorageBytes", true);
-    b.work = u64ToSafeJsNumber(b.work, "work", true);
-    b.optionalWork = u64ToSafeJsNumber(b.optionalWork, "optionalWork", true);
-    b.optionalStorageBytes = u64ToSafeJsNumber(
-      b.optionalStorageBytes,
-      "optionalStorageBytes",
-      true,
-    );
-    return b;
+    const options = new Options();
+    // Safe numbers when within Number.MAX_SAFE_INTEGER, for ergonomic inspection.
+    options.inputBytes = u64ToSafeJsNumber(dv.getBigUint64(ptr + 0, true), "inputBytes", true);
+    options.outputBytes = u64ToSafeJsNumber(dv.getBigUint64(ptr + 8, true), "outputBytes", true);
+    options.storageBytes = u64ToSafeJsNumber(dv.getBigUint64(ptr + 16, true), "storageBytes", true);
+    return options;
   }
 
-  writeReportOptionsToWasm(options) {
-    if (!(options instanceof ReportOptions)) {
-      throw new TextPolicyError(
-        STATUS_INVALID_ARGUMENT,
-        "options must be an instance of ReportOptions",
-      );
+  writeReportOptionsToWasm(report) {
+    if (!(report instanceof ReportOptions)) {
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "report must be an instance of ReportOptions");
     }
-    const findings = toU32(options.findings, "findings");
-    const observations = toU32(options.observations, "observations");
+    const findings = toU32(report.findings, "findings");
+    const observations = toU32(report.observations, "observations");
     const ptr = this.alloc(REPORT_OPTIONS_STRUCT_SIZE);
     new Uint8Array(this.memory.buffer, ptr, REPORT_OPTIONS_STRUCT_SIZE).fill(0);
     const dv = new DataView(this.memory.buffer);
-    dv.setUint8(ptr + 0, options.counts ? 1 : 0);
-    dv.setUint8(ptr + 1, options.refusedCandidate ? 1 : 0);
-    dv.setUint8(ptr + 2, options.editMap ? 1 : 0);
+    dv.setUint8(ptr + 0, report.counts ? 1 : 0);
+    dv.setUint8(ptr + 1, report.refusedCandidate ? 1 : 0);
+    dv.setUint8(ptr + 2, report.editMap ? 1 : 0);
     dv.setUint32(ptr + 4, findings, true);
     dv.setUint32(ptr + 8, observations, true);
     return ptr;
@@ -423,28 +377,21 @@ class WasmRuntime {
   }
 
   /**
-   * Count the scripts `input` uses, from `edition`'s Script_Extensions data, within `budget`.
-   * `edition` is an installed edition ID; any other ID throws STATUS_UNSUPPORTED.
+   * Count the scripts `input` uses, from `edition`'s Script_Extensions data, within the caps
+   * in `options`. `edition` is an installed edition ID; any other ID throws STATUS_UNSUPPORTED.
    * A JS string passes as UTF-16 code units; a Uint8Array needs `encoding`.
    */
-  scripts(edition, input, budget, encoding) {
+  scripts(edition, input, options, encoding) {
     if (typeof edition !== "string") {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "scripts requires an edition ID string");
     }
-    if (!(budget instanceof Budget)) {
-      throw new TextPolicyError(
-        STATUS_INVALID_ARGUMENT,
-        "scripts requires an explicit Budget (never size budget from an untrusted input)",
-      );
-    }
-    let budgetPtr = 0;
+    requireOptions(options, "scripts");
+    let optionsPtr = 0;
     let editionPtr = 0;
     let editionLen = 0;
     let inPtr = 0;
     let inAllocSize = 0;
     try {
-      budgetPtr = this.writeBudgetToWasm(budget);
-      ({ ptr: editionPtr, len: editionLen } = this.copyBytesToWasm(utf8Encoder.encode(edition)));
       let call;
       let context;
       if (typeof input === "string") {
@@ -454,6 +401,9 @@ class WasmRuntime {
             "JS string inputs use native UTF-16 code units; pass Uint8Array for byte encodings",
           );
         }
+        requireWithinInputCap(input.length * 2, options);
+        optionsPtr = this.writeOptionsToWasm(options);
+        ({ ptr: editionPtr, len: editionLen } = this.copyBytesToWasm(utf8Encoder.encode(edition)));
         const copied = this.copyUtf16StringToWasm(input);
         inPtr = copied.ptr;
         inAllocSize = copied.byteLen;
@@ -463,7 +413,7 @@ class WasmRuntime {
             editionLen,
             inPtr,
             copied.unitsLen,
-            budgetPtr,
+            optionsPtr,
             buf,
             cap,
             outLen,
@@ -477,6 +427,9 @@ class WasmRuntime {
             "utf-16-native Uint8Array input must have an even byte length",
           );
         }
+        requireWithinInputCap(input.byteLength, options);
+        optionsPtr = this.writeOptionsToWasm(options);
+        ({ ptr: editionPtr, len: editionLen } = this.copyBytesToWasm(utf8Encoder.encode(edition)));
         const copied = this.copyBytesToWasm(input);
         inPtr = copied.ptr;
         inAllocSize = copied.len;
@@ -488,7 +441,7 @@ class WasmRuntime {
                   editionLen,
                   inPtr,
                   copied.len / 2,
-                  budgetPtr,
+                  optionsPtr,
                   buf,
                   cap,
                   outLen,
@@ -500,7 +453,7 @@ class WasmRuntime {
                   enc,
                   inPtr,
                   copied.len,
-                  budgetPtr,
+                  optionsPtr,
                   buf,
                   cap,
                   outLen,
@@ -513,7 +466,7 @@ class WasmRuntime {
     } finally {
       this.dealloc(inPtr, inAllocSize);
       this.dealloc(editionPtr, editionLen);
-      this.dealloc(budgetPtr, BUDGET_STRUCT_SIZE);
+      this.dealloc(optionsPtr, OPTIONS_STRUCT_SIZE);
     }
   }
 
@@ -525,12 +478,12 @@ class WasmRuntime {
     return JSON.parse(utf8Decoder.decode(bytes));
   }
 
-  budgetForMaxInput(maxInputBytes) {
+  optionsForMaxInput(maxInputBytes) {
     const uMax = toU64BigInt(maxInputBytes, "maxInputBytes");
-    return this.withAlloc(BUDGET_STRUCT_SIZE, (ptr) => {
-      const status = this.exports.tp_budget_for_max_input(uMax, ptr) >>> 0;
-      checkStatus(status, "tp_budget_for_max_input");
-      return this.readBudgetFromWasm(ptr);
+    return this.withAlloc(OPTIONS_STRUCT_SIZE, (ptr) => {
+      const status = this.exports.tp_options_for_max_input(uMax, ptr) >>> 0;
+      checkStatus(status, "tp_options_for_max_input");
+      return this.readOptionsFromWasm(ptr);
     });
   }
 
@@ -709,11 +662,6 @@ class WasmEvaluation {
     return this.#rt.exports.tp_evaluation_outcome(ptr) >>> 0;
   }
 
-  get exhaustion() {
-    const ptr = this.#requirePtr();
-    return this.#rt.exports.tp_evaluation_exhaustion(ptr) >>> 0;
-  }
-
   get acceptedBytes() {
     const ptr = this.#requirePtr();
     return this.#rt.readBorrowedBytes(
@@ -801,57 +749,69 @@ class WasmPolicy {
     return utf8Decoder.decode(bytes);
   }
 
-  evaluate(input, budgetOrOpts, maybeReportOptions) {
+  /**
+   * Evaluate `input` within the caps in `options`: `evaluate(input, options, report)` or
+   * `evaluate(input, { options, report, encoding })`. A JS string passes as UTF-16 code units;
+   * a Uint8Array is UTF-8 unless `encoding` says otherwise. An input longer than its cap throws
+   * STATUS_INPUT_TOO_LARGE before it is copied; a call that needs more output or storage than
+   * its cap throws STATUS_OUTPUT_CAPACITY or STATUS_STORAGE_CAPACITY.
+   */
+  evaluate(input, optionsOrArgs, maybeReport) {
     const policyPtr = this.#requirePtr();
 
-    let budget;
-    let reportOptions = null;
+    let options;
+    let report = null;
     let encoding;
-    if (budgetOrOpts instanceof Budget) {
-      budget = budgetOrOpts;
-      reportOptions = maybeReportOptions ?? null;
-    } else if (budgetOrOpts && typeof budgetOrOpts === "object") {
-      budget = budgetOrOpts.budget;
-      reportOptions = budgetOrOpts.options ?? null;
-      encoding = budgetOrOpts.encoding;
+    if (optionsOrArgs instanceof Options) {
+      options = optionsOrArgs;
+      report = maybeReport ?? null;
+    } else if (optionsOrArgs && typeof optionsOrArgs === "object") {
+      options = optionsOrArgs.options;
+      report = optionsOrArgs.report ?? null;
+      encoding = optionsOrArgs.encoding;
+    }
+    requireOptions(options, "evaluate");
+    if (report !== null && !(report instanceof ReportOptions)) {
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "report must be an instance of ReportOptions or null");
+    }
+
+    let byteLength;
+    if (typeof input === "string") {
+      if (encoding !== undefined && normalizeEncoding(encoding) !== ENCODING_UTF16_NATIVE) {
+        throw new TextPolicyError(
+          STATUS_INVALID_ARGUMENT,
+          "JS string inputs use native UTF-16 code units; pass Uint8Array for byte encodings",
+        );
+      }
+      byteLength = input.length * 2;
+    } else if (input instanceof Uint8Array) {
+      if (normalizeEncoding(encoding) === ENCODING_UTF16_NATIVE && input.byteLength % 2 !== 0) {
+        throw new TextPolicyError(
+          STATUS_INVALID_ARGUMENT,
+          "utf-16-native Uint8Array input must have an even byte length",
+        );
+      }
+      byteLength = input.byteLength;
     } else {
-      throw new TextPolicyError(
-        STATUS_INVALID_ARGUMENT,
-        "evaluate requires an explicit Budget (never size budget from an untrusted input)",
-      );
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "input must be a JS string or Uint8Array");
     }
+    requireWithinInputCap(byteLength, options);
 
-    if (!(budget instanceof Budget)) {
-      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "budget must be an instance of Budget");
-    }
-    if (reportOptions !== null && !(reportOptions instanceof ReportOptions)) {
-      throw new TextPolicyError(
-        STATUS_INVALID_ARGUMENT,
-        "options must be an instance of ReportOptions or null",
-      );
-    }
-
-    let budgetPtr = 0;
-    let optsPtr = 0;
+    let optionsPtr = 0;
+    let reportPtr = 0;
     let outEvalPtr = 0;
     let inPtr = 0;
     let inAllocSize = 0;
 
     try {
-      budgetPtr = this.#rt.writeBudgetToWasm(budget);
-      if (reportOptions !== null) {
-        optsPtr = this.#rt.writeReportOptionsToWasm(reportOptions);
+      optionsPtr = this.#rt.writeOptionsToWasm(options);
+      if (report !== null) {
+        reportPtr = this.#rt.writeReportOptionsToWasm(report);
       }
       outEvalPtr = this.#rt.alloc(4);
 
       let status;
       if (typeof input === "string") {
-        if (encoding !== undefined && normalizeEncoding(encoding) !== ENCODING_UTF16_NATIVE) {
-          throw new TextPolicyError(
-            STATUS_INVALID_ARGUMENT,
-            "JS string inputs use native UTF-16 code units; pass Uint8Array for byte encodings",
-          );
-        }
         const copied = this.#rt.copyUtf16StringToWasm(input);
         inPtr = copied.ptr;
         inAllocSize = copied.byteLen;
@@ -860,51 +820,34 @@ class WasmPolicy {
             policyPtr,
             inPtr,
             copied.unitsLen,
-            budgetPtr,
-            optsPtr,
+            optionsPtr,
+            reportPtr,
             outEvalPtr,
           ) >>> 0;
-      } else if (input instanceof Uint8Array) {
-        const enc = normalizeEncoding(encoding);
-        if (enc === ENCODING_UTF16_NATIVE) {
-          if (input.byteLength % 2 !== 0) {
-            throw new TextPolicyError(
-              STATUS_INVALID_ARGUMENT,
-              "utf-16-native Uint8Array input must have an even byte length",
-            );
-          }
-          const copied = this.#rt.copyBytesToWasm(input);
-          inPtr = copied.ptr;
-          inAllocSize = copied.len;
-          status =
-            this.#rt.exports.tp_evaluate_utf16(
-              policyPtr,
-              inPtr,
-              input.byteLength / 2,
-              budgetPtr,
-              optsPtr,
-              outEvalPtr,
-            ) >>> 0;
-        } else {
-          const copied = this.#rt.copyBytesToWasm(input);
-          inPtr = copied.ptr;
-          inAllocSize = copied.len;
-          status =
-            this.#rt.exports.tp_evaluate_bytes(
-              policyPtr,
-              enc,
-              inPtr,
-              copied.len,
-              budgetPtr,
-              optsPtr,
-              outEvalPtr,
-            ) >>> 0;
-        }
       } else {
-        throw new TextPolicyError(
-          STATUS_INVALID_ARGUMENT,
-          "input must be a JS string or Uint8Array",
-        );
+        const enc = normalizeEncoding(encoding);
+        const copied = this.#rt.copyBytesToWasm(input);
+        inPtr = copied.ptr;
+        inAllocSize = copied.len;
+        status =
+          enc === ENCODING_UTF16_NATIVE
+            ? this.#rt.exports.tp_evaluate_utf16(
+                policyPtr,
+                inPtr,
+                input.byteLength / 2,
+                optionsPtr,
+                reportPtr,
+                outEvalPtr,
+              ) >>> 0
+            : this.#rt.exports.tp_evaluate_bytes(
+                policyPtr,
+                enc,
+                inPtr,
+                copied.len,
+                optionsPtr,
+                reportPtr,
+                outEvalPtr,
+              ) >>> 0;
       }
 
       checkStatus(status, "tp_evaluate");
@@ -916,8 +859,8 @@ class WasmPolicy {
     } finally {
       this.#rt.dealloc(inPtr, inAllocSize);
       this.#rt.dealloc(outEvalPtr, 4);
-      this.#rt.dealloc(optsPtr, REPORT_OPTIONS_STRUCT_SIZE);
-      this.#rt.dealloc(budgetPtr, BUDGET_STRUCT_SIZE);
+      this.#rt.dealloc(reportPtr, REPORT_OPTIONS_STRUCT_SIZE);
+      this.#rt.dealloc(optionsPtr, OPTIONS_STRUCT_SIZE);
     }
   }
 }
@@ -986,9 +929,10 @@ export async function loadTextPolicy(wasmSource) {
   const instance = await instantiateWasm(wasmSource);
   const rt = new WasmRuntime(instance);
 
-  class BoundBudget extends Budget {
+  class BoundOptions extends Options {
+    /** The default caps for inputs up to `maxInputBytes`; size them from what you accept. */
     static forMaxInput(maxInputBytes) {
-      return rt.budgetForMaxInput(maxInputBytes);
+      return rt.optionsForMaxInput(maxInputBytes);
     }
   }
 
@@ -1008,21 +952,16 @@ export async function loadTextPolicy(wasmSource) {
     STATUS_BUFFER_TOO_SMALL,
     STATUS_UNSUPPORTED,
     STATUS_INTERNAL_ERROR,
+    STATUS_INPUT_TOO_LARGE,
+    STATUS_OUTPUT_CAPACITY,
+    STATUS_STORAGE_CAPACITY,
     OUTCOME_INVALID,
     OUTCOME_PASS,
     OUTCOME_REFUSE,
-    OUTCOME_INCOMPLETE,
     ENCODING_UTF8,
     ENCODING_UTF16_NATIVE,
     ENCODING_UTF16_LE,
     ENCODING_UTF16_BE,
-    EXHAUSTION_NONE,
-    EXHAUSTION_INPUT_BYTES,
-    EXHAUSTION_OUTPUT_BYTES,
-    EXHAUSTION_WORK,
-    EXHAUSTION_WORKING_STORAGE,
-    EXHAUSTION_ALLOCATION_FAILED,
-    EXHAUSTION_INTERNAL,
     REFUSAL_NONE,
     REFUSAL_INVALID_ENCODING,
     REFUSAL_RULE,
@@ -1031,7 +970,7 @@ export async function loadTextPolicy(wasmSource) {
     REFUSAL_MAX_LIMIT,
     REFUSAL_MIN_LIMIT,
     TextPolicyError,
-    Budget: BoundBudget,
+    Options: BoundOptions,
     ReportOptions: BoundReportOptions,
     Policy: {
       /**
@@ -1058,12 +997,13 @@ export async function loadTextPolicy(wasmSource) {
     },
     /**
      * Count the scripts a text uses under one installed edition:
-     * `{outcome, counts, edition, encoding, exhaustion, usage}`.
+     * `{counts, edition, encoding, outcome}`, where `outcome` is "complete" or
+     * "invalid-encoding".
      * Each entry of `counts` has `scalars` and the `scripts` ({code, name}) of one
      * Script_Extensions value; a character several scripts share counts once, under all of them.
      */
-    scripts(edition, input, budget, encoding) {
-      return rt.scripts(edition, input, budget, encoding);
+    scripts(edition, input, options, encoding) {
+      return rt.scripts(edition, input, options, encoding);
     },
     wasm: {
       memory: rt.memory,

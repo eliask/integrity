@@ -12,7 +12,6 @@
       --bg-card: #8881;
       --pass: #1b7f3b;
       --refuse: #b42318;
-      --incomplete: #b54708;
     }
     body {
       max-width: 1040px;
@@ -72,7 +71,6 @@
     }
     .badge.pass { background: var(--pass); }
     .badge.refuse { background: var(--refuse); }
-    .badge.incomplete { background: var(--incomplete); }
     .presets { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.75rem; }
     .muted { opacity: 0.75; font-size: 0.9rem; }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
@@ -96,8 +94,6 @@
         <option value="prose-latin">prose@1 (latin@1)</option>
         <option value="label-latin">label@1 (latin@1)</option>
       </select>
-      <label for="work-budget">Work budget:</label>
-      <input type="number" id="work-budget" min="0" step="64" value="1048576">
       <button type="button" id="run-btn">Evaluate</button>
     </div>
     <div class="presets" id="presets"></div>
@@ -131,7 +127,6 @@
 
   <script type="module">
     import {
-      OUTCOME_INCOMPLETE,
       OUTCOME_PASS,
       OUTCOME_REFUSE,
       ReportOptions,
@@ -153,7 +148,6 @@
     const wasmFileEl = document.getElementById("wasm-file");
     const wasmStatusEl = document.getElementById("wasm-status");
     const policySelectEl = document.getElementById("policy-select");
-    const workBudgetEl = document.getElementById("work-budget");
     const runBtnEl = document.getElementById("run-btn");
     const presetsEl = document.getElementById("presets");
     const draftInputEl = document.getElementById("draft-input");
@@ -205,11 +199,10 @@
       policyStringEl.textContent = policy.policyString();
 
       const input = draftInputEl.value;
-      const workCap = Math.max(0, Math.floor(Number(workBudgetEl.value) || 0));
-      const budget = tp.Budget.forMaxInput(Math.max(4096, input.length * 4));
-      budget.work = BigInt(workCap);
-      const options = new ReportOptions({ counts: true, editMap: true, refusedCandidate: true, findings: 32, observations: 32 });
-      const ev = policy.evaluate(input, budget, options);
+      // The draft is the page's own input, so the caps fit it: 2 bytes per UTF-16 unit.
+      const caps = tp.Options.forMaxInput(Math.max(4096, input.length * 2));
+      const report = new ReportOptions({ counts: true, editMap: true, refusedCandidate: true, findings: 32, observations: 32 });
+      const ev = policy.evaluate(input, caps, report);
 
       try {
         outcomeBadgeEl.className = "badge";
@@ -226,12 +219,6 @@
           outcomeSummaryEl.textContent = `Class: ${refusal?.class ?? "unknown"}`;
           acceptedOutEl.textContent = "(refused)";
           decisionJsonEl.textContent = JSON.stringify(refusal, null, 2);
-        } else if (ev.outcome === OUTCOME_INCOMPLETE) {
-          outcomeBadgeEl.classList.add("incomplete");
-          outcomeBadgeEl.textContent = "INCOMPLETE";
-          outcomeSummaryEl.textContent = `Exhaustion code: ${ev.exhaustion}`;
-          acceptedOutEl.textContent = "(incomplete)";
-          decisionJsonEl.textContent = JSON.stringify({ exhaustion: ev.exhaustion }, null, 2);
         }
         reportJsonEl.textContent = JSON.stringify(ev.report, null, 2);
       } finally {
@@ -270,7 +257,6 @@
     });
 
     policySelectEl.addEventListener("change", evaluateNow);
-    workBudgetEl.addEventListener("change", evaluateNow);
     draftInputEl.addEventListener("input", evaluateNow);
     runBtnEl.addEventListener("click", evaluateNow);
 
