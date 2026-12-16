@@ -4,11 +4,11 @@
 #![allow(clippy::panic, clippy::unwrap_used)]
 
 use text_policy::{
-    Budget, DecidingTarget, Edition, Outcome, PackId, PolicyBuilder, PresetId, Repertoire,
+    DecidingTarget, Edition, Options, Outcome, PackId, PolicyBuilder, PresetId, Repertoire,
     ReportOptions,
 };
 
-const BUDGET: Budget = Budget::for_max_input(4096);
+const OPTIONS: Options = Options::for_max_input(4096);
 
 struct OrthographyCase {
     name: &'static str,
@@ -101,11 +101,12 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
             } else {
                 case.expected_label
             };
-            let eval1 =
-                profile.evaluate_with_options(case.input, BUDGET, &ReportOptions::default());
+            let eval1 = profile
+                .evaluate_with_options(case.input, OPTIONS, &ReportOptions::default())
+                .unwrap();
             let acc1 = match eval1.outcome() {
                 Outcome::Pass(acc) => acc,
-                other => panic!(
+                other @ Outcome::Refuse(_) => panic!(
                     "expected Pass for case `{}` under field `{}`, got {other:?}",
                     case.name, field_id
                 ),
@@ -118,11 +119,12 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
                 field_id
             );
 
-            let eval2 =
-                profile.evaluate_with_options(acc1.as_str(), BUDGET, &ReportOptions::default());
+            let eval2 = profile
+                .evaluate_with_options(acc1.as_str(), OPTIONS, &ReportOptions::default())
+                .unwrap();
             let acc2 = match eval2.outcome() {
                 Outcome::Pass(acc) => acc,
-                other => panic!(
+                other @ Outcome::Refuse(_) => panic!(
                     "expected idempotent Pass on reentry for case `{}` under field `{}`, got {other:?}",
                     case.name, field_id
                 ),
@@ -163,8 +165,9 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
             ("yoruba_e_dot_acute", "ẹ́"),
             ("guarani_g_tilde", "g\u{0303}"),
         ] {
-            let restricted_eval =
-                restricted.evaluate_with_options(sample, BUDGET, &ReportOptions::default());
+            let restricted_eval = restricted
+                .evaluate_with_options(sample, OPTIONS, &ReportOptions::default())
+                .unwrap();
             match restricted_eval.outcome() {
                 Outcome::Refuse(refused) => {
                     assert_eq!(
@@ -173,16 +176,17 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
                         "expected Repertoire deciding refusal for `{label}` under `{field_id}`"
                     );
                 }
-                other => panic!(
+                other @ Outcome::Pass(_) => panic!(
                     "expected Refusal under latin@1 for `{label}` (`{field_id}`), got {other:?}"
                 ),
             }
 
-            let unrestricted_eval =
-                unrestricted.evaluate_with_options(sample, BUDGET, &ReportOptions::default());
+            let unrestricted_eval = unrestricted
+                .evaluate_with_options(sample, OPTIONS, &ReportOptions::default())
+                .unwrap();
             match unrestricted_eval.outcome() {
                 Outcome::Pass(acc) => assert_eq!(acc.as_str(), sample),
-                other => panic!(
+                other @ Outcome::Refuse(_) => panic!(
                     "expected Pass under unrestricted for `{label}` (`{field_id}`), got {other:?}"
                 ),
             }

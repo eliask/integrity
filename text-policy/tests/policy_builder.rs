@@ -2,9 +2,10 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::single_range_in_vec_init)]
 
 use text_policy::{
-    Action, Attribution, BomMode, Budget, BuildError, DecidingTarget, Edition, EncodingErrorKind,
-    Exhaustion, FitBoundary, Input, LimitBounds, MAX_POLICY_INT, Outcome, PackId, PackSet, Policy,
-    PolicyBuilder, PresetId, RefusalClass, RefusalReason, Repertoire, ReportOptions, RuleId, Unit,
+    Action, Attribution, BomMode, BuildError, DecidingTarget, Edition, EncodingErrorKind,
+    FitBoundary, Input, LimitBounds, MAX_POLICY_INT, OperationError, Options, Outcome, PackId,
+    PackSet, Policy, PolicyBuilder, PresetId, RefusalClass, RefusalReason, Repertoire,
+    ReportOptions, RuleId, Unit,
 };
 
 const ED: Edition = Edition::U18_0_2026;
@@ -43,12 +44,7 @@ fn prose_max_100() -> Policy {
         .unwrap()
 }
 
-fn budget() -> Budget {
-    Budget::new()
-        .with_input_bytes(4096)
-        .with_work(262_144)
-        .with_output_bytes(4096)
-}
+const OPTIONS: Options = Options::for_max_input(4096);
 
 #[test]
 fn preset_expansions_are_sorted_repair_valid_and_build_exactly() {
@@ -693,16 +689,12 @@ fn parsed_pinned_strings_evaluate_like_the_built_policies() {
         assert_eq!(&parsed, policy);
         assert_eq!(parsed.preset(), policy.preset());
         for &input in inputs {
-            let built = policy.evaluate_with_options(
-                Input::utf8_bytes(input),
-                budget(),
-                &ReportOptions::default(),
-            );
-            let read = parsed.evaluate_with_options(
-                Input::utf8_bytes(input),
-                budget(),
-                &ReportOptions::default(),
-            );
+            let built = policy
+                .evaluate_with_options(Input::utf8_bytes(input), OPTIONS, &ReportOptions::default())
+                .unwrap();
+            let read = parsed
+                .evaluate_with_options(Input::utf8_bytes(input), OPTIONS, &ReportOptions::default())
+                .unwrap();
             assert_eq!(built.outcome(), read.outcome());
             assert_eq!(built.edition(), ED);
             assert_eq!(read.edition(), ED);
@@ -754,7 +746,9 @@ fn a_derived_policy_keeps_bom_handling_and_limits() {
     assert_eq!(unrestricted.bom(), BomMode::StripEncodedSignature);
     assert_eq!(unrestricted.limit(Unit::Graphemes).min, Some(2));
     assert!(unrestricted.repertoire().is_unrestricted());
-    let derived_eval = unrestricted.evaluate_with_options("a", budget(), &ReportOptions::default());
+    let derived_eval = unrestricted
+        .evaluate_with_options("a", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refusal) = derived_eval.outcome() else {
         panic!("expected refusal, got {derived_eval:?}");
     };
@@ -778,8 +772,6 @@ fn a_derived_policy_keeps_bom_handling_and_limits() {
 
 #[test]
 fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() {
-    let budget = budget();
-
     let strip_prose = PolicyBuilder::new(ED)
         .preset(PresetId::PROSE_V1)
         .repertoire(latin_repertoire())
@@ -788,11 +780,13 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         .unwrap();
 
     // 1. Raw bytes with leading UTF-8 BOM: consumed_signature is 0..3, not a repair.
-    let single_bom = strip_prose.evaluate_with_options(
-        Input::utf8_bytes(b"\xEF\xBB\xBFa\r"),
-        budget,
-        &ReportOptions::default(),
-    );
+    let single_bom = strip_prose
+        .evaluate_with_options(
+            Input::utf8_bytes(b"\xEF\xBB\xBFa\r"),
+            OPTIONS,
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let Outcome::Pass(single_acc) = single_bom.outcome() else {
         panic!("expected pass, got {single_bom:?}");
     };
@@ -817,11 +811,13 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     );
 
     // 2. Double BOM on raw bytes: first 0..3 is signature, second 3..6 is decoded text (paste-debris@1).
-    let double_bom = strip_prose.evaluate_with_options(
-        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
-        budget,
-        &ReportOptions::default(),
-    );
+    let double_bom = strip_prose
+        .evaluate_with_options(
+            Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
+            OPTIONS,
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let Outcome::Pass(double_acc) = double_bom.outcome() else {
         panic!("expected pass, got {double_bom:?}");
     };
@@ -846,8 +842,9 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     );
 
     // 3. &str input never strips U+FEFF even with StripEncodedSignature.
-    let decoded_str =
-        strip_prose.evaluate_with_options("\u{FEFF}a", budget, &ReportOptions::default());
+    let decoded_str = strip_prose
+        .evaluate_with_options("\u{FEFF}a", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Pass(decoded_acc) = decoded_str.outcome() else {
         panic!("expected pass, got {decoded_str:?}");
     };
@@ -875,11 +872,13 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         .action(RuleId::PASTE_DEBRIS_V1, Action::Reject)
         .build()
         .unwrap();
-    let refused_double = reject_paste.evaluate_with_options(
-        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
-        budget,
-        &ReportOptions::default(),
-    );
+    let refused_double = reject_paste
+        .evaluate_with_options(
+            Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
+            OPTIONS,
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let Outcome::Refuse(refusal) = refused_double.outcome() else {
         panic!("expected refusal, got {refused_double:?}");
     };
@@ -897,8 +896,9 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         Attribution::Exact(s) if s.start() == 3 && s.end() == 6
     ));
 
-    let refused_str =
-        reject_paste.evaluate_with_options("\u{FEFF}a", budget, &ReportOptions::default());
+    let refused_str = reject_paste
+        .evaluate_with_options("\u{FEFF}a", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(ref_str) = refused_str.outcome() else {
         panic!("expected refusal, got {refused_str:?}");
     };
@@ -908,11 +908,13 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         Attribution::Exact(s) if s.start() == 0 && s.end() == 3
     ));
 
-    let invalid_after_bom = strip_prose.evaluate_with_options(
-        Input::utf8_bytes(b"\xEF\xBB\xBF\xFFa"),
-        budget,
-        &ReportOptions::default(),
-    );
+    let invalid_after_bom = strip_prose
+        .evaluate_with_options(
+            Input::utf8_bytes(b"\xEF\xBB\xBF\xFFa"),
+            OPTIONS,
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let Outcome::Refuse(invalid_refusal) = invalid_after_bom.outcome() else {
         panic!("expected invalid encoding, got {invalid_after_bom:?}");
     };
@@ -936,11 +938,13 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     ));
 
     // 5. Truncated BOM bytes are invalid UTF-8, not stripped.
-    let truncated = strip_prose.evaluate_with_options(
-        Input::utf8_bytes(b"\xEF\xBB"),
-        budget,
-        &ReportOptions::default(),
-    );
+    let truncated = strip_prose
+        .evaluate_with_options(
+            Input::utf8_bytes(b"\xEF\xBB"),
+            OPTIONS,
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let Outcome::Refuse(trunc_refusal) = truncated.outcome() else {
         panic!("expected invalid encoding, got {truncated:?}");
     };
@@ -954,26 +958,24 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         Attribution::Exact(s) if s.start() == 0 && s.end() == 2
     ));
 
-    // 6. Tight input_bytes budget (< 3) does not consume a partial signature.
+    // 6. An input cap below the signature (< 3) refuses the input before decoding it.
     for cap in [0, 1, 2] {
         let short = strip_prose.evaluate_with_options(
             Input::utf8_bytes(b"\xEF\xBB\xBFa"),
-            budget.with_input_bytes(cap),
+            OPTIONS.with_input_bytes(cap),
             &ReportOptions::default(),
         );
-        assert_eq!(
-            short.outcome(),
-            &Outcome::Incomplete(Exhaustion::InputBytes)
-        );
-        assert_eq!(short.report().input_counts(), None);
+        assert_eq!(short, Err(OperationError::InputTooLarge { limit: cap }));
     }
 
     // 7. Exact 3-byte BOM-only input passes with empty output and consumed_signature 0..3.
-    let bom_only = strip_prose.evaluate_with_options(
-        Input::utf8_bytes(b"\xEF\xBB\xBF"),
-        budget.with_input_bytes(3),
-        &ReportOptions::default(),
-    );
+    let bom_only = strip_prose
+        .evaluate_with_options(
+            Input::utf8_bytes(b"\xEF\xBB\xBF"),
+            OPTIONS.with_input_bytes(3),
+            &ReportOptions::default(),
+        )
+        .unwrap();
     let Outcome::Pass(bom_acc) = bom_only.outcome() else {
         panic!("expected pass, got {bom_only:?}");
     };
@@ -986,7 +988,6 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
 
 #[test]
 fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
-    let budget = budget();
     let min_2 = LimitBounds {
         min: Some(2),
         max: None,
@@ -1008,8 +1009,9 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Scalars, min_2)
         .build()
         .unwrap();
-    let res =
-        scalars_before_graphemes.evaluate_with_options("a", budget, &ReportOptions::default());
+    let res = scalars_before_graphemes
+        .evaluate_with_options("a", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refusal) = res.outcome() else {
         panic!("expected refusal, got {res:?}");
     };
@@ -1041,7 +1043,9 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Graphemes, max_0)
         .build()
         .unwrap();
-    let res = max_before_min.evaluate_with_options("a", budget, &ReportOptions::default());
+    let res = max_before_min
+        .evaluate_with_options("a", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refusal) = res.outcome() else {
         panic!("expected refusal, got {res:?}");
     };
@@ -1082,8 +1086,9 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Bytes, min_3)
         .build()
         .unwrap();
-    let bytes_eval =
-        repaired_min_bytes.evaluate_with_options("e\u{0301}", budget, &ReportOptions::default());
+    let bytes_eval = repaired_min_bytes
+        .evaluate_with_options("e\u{0301}", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(bytes_refusal) = bytes_eval.outcome() else {
         panic!("expected refusal, got {bytes_eval:?}");
     };
@@ -1107,8 +1112,9 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Utf16Units, min_2)
         .build()
         .unwrap();
-    let utf16_eval =
-        repaired_min_utf16.evaluate_with_options("e\u{0301}", budget, &ReportOptions::default());
+    let utf16_eval = repaired_min_utf16
+        .evaluate_with_options("e\u{0301}", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(utf16_refusal) = utf16_eval.outcome() else {
         panic!("expected refusal, got {utf16_eval:?}");
     };
@@ -1131,16 +1137,13 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Graphemes, min_2)
         .build()
         .unwrap();
-    let pass = repaired_min_graphemes.evaluate_with_options(
-        "e\u{0301}a",
-        budget,
-        &ReportOptions::default(),
-    );
+    let pass = repaired_min_graphemes
+        .evaluate_with_options("e\u{0301}a", OPTIONS, &ReportOptions::default())
+        .unwrap();
     assert!(matches!(pass.outcome(), Outcome::Pass(_)));
     assert_eq!(pass.accepted().unwrap().as_str(), "éa");
 
-    // Budget monotonicity when a repaired policy has both min(bytes) and max(graphemes):
-    // low work budgets must return Incomplete(Work) rather than deciding MinLimit early.
+    // A repaired policy with both min(bytes) and max(graphemes) decides the maximum.
     let repaired_max_and_min = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::NON_NFC_V1, Action::Repair)
@@ -1148,42 +1151,27 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Graphemes, max_0)
         .build()
         .unwrap();
-    let mut saw_incomplete = false;
-    let mut saw_limits = false;
-    for work in 0..=64 {
-        let step = repaired_max_and_min.evaluate_with_options(
-            "e\u{0301}",
-            budget.with_work(work),
-            &ReportOptions::default(),
-        );
-        if step.outcome() == &Outcome::Incomplete(Exhaustion::Work) {
-            assert!(!saw_limits, "outcome regressed at work={work}");
-            saw_incomplete = true;
-        } else {
-            let Outcome::Refuse(limit_refusal) = step.outcome() else {
-                panic!("expected refusal at work={work}, got {step:?}");
-            };
-            assert_eq!(
-                limit_refusal.deciding_refusal().class(),
-                RefusalClass::MaxLimitExceeded,
-                "work={work}"
-            );
-            assert_eq!(
-                limit_refusal.deciding_refusal().target(),
-                &DecidingTarget::MaxLimit {
-                    unit: Unit::Graphemes,
-                    bound: 0,
-                }
-            );
-            saw_limits = true;
+    let step = repaired_max_and_min
+        .evaluate_with_options("e\u{0301}", OPTIONS, &ReportOptions::default())
+        .unwrap();
+    let Outcome::Refuse(limit_refusal) = step.outcome() else {
+        panic!("expected refusal, got {step:?}");
+    };
+    assert_eq!(
+        limit_refusal.deciding_refusal().class(),
+        RefusalClass::MaxLimitExceeded
+    );
+    assert_eq!(
+        limit_refusal.deciding_refusal().target(),
+        &DecidingTarget::MaxLimit {
+            unit: Unit::Graphemes,
+            bound: 0,
         }
-    }
-    assert!(saw_incomplete && saw_limits);
+    );
 }
 
 #[test]
 fn strip_encoded_signature_keeps_original_coordinates() {
-    let budget = budget();
     let opts = ReportOptions::new();
 
     // 1. StripEncodedSignature on EF BB BF + "abcdef" reports the signature at [0, 3).
@@ -1192,8 +1180,9 @@ fn strip_encoded_signature_keeps_original_coordinates() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let res =
-        strip_only.evaluate_with_options(Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"), budget, &opts);
+    let res = strip_only
+        .evaluate_with_options(Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"), OPTIONS, &opts)
+        .unwrap();
     let Outcome::Pass(acc) = res.outcome() else {
         panic!("expected pass, got {res:?}");
     };
@@ -1209,8 +1198,9 @@ fn strip_encoded_signature_keeps_original_coordinates() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let kept =
-        keep_bom.evaluate_with_options(Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"), budget, &opts);
+    let kept = keep_bom
+        .evaluate_with_options(Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"), OPTIONS, &opts)
+        .unwrap();
     let Outcome::Pass(kept_acc) = kept.outcome() else {
         panic!("expected pass, got {kept:?}");
     };
@@ -1224,11 +1214,13 @@ fn strip_encoded_signature_keeps_original_coordinates() {
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
         .unwrap();
-    let nfc_res = strip_nfc.evaluate_with_options(
-        Input::utf8_bytes(b"\xEF\xBB\xBFe\xCC\x81 @name"),
-        budget,
-        &opts,
-    );
+    let nfc_res = strip_nfc
+        .evaluate_with_options(
+            Input::utf8_bytes(b"\xEF\xBB\xBFe\xCC\x81 @name"),
+            OPTIONS,
+            &opts,
+        )
+        .unwrap();
     let Outcome::Pass(nfc_acc) = nfc_res.outcome() else {
         panic!("expected pass, got {nfc_res:?}");
     };

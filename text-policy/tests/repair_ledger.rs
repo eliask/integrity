@@ -10,16 +10,14 @@ use support::replay::{RawReplayRecord, Replay, ReplayError, replay_raw};
 use std::ops::Range;
 
 use text_policy::{
-    Action, Attribution, BomMode, Budget, Edition, Exhaustion, IngressConfig, IngressDecode,
-    IngressMode, Input, LimitBounds, Offset, OffsetUnit, Outcome, PackId, PackSet, Policy,
+    Action, Attribution, BomMode, Edition, IngressConfig, IngressDecode, IngressMode, Input,
+    LimitBounds, Offset, OffsetUnit, OperationError, Options, Outcome, PackId, PackSet, Policy,
     PolicyBuilder, PresetId, RepairImpact, RepairLedger, RepairRecord, Repertoire, ReportOptions,
-    RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, SpanSet, decode_ingress,
+    Resource, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, SpanSet,
+    decode_ingress,
 };
 
-const FULL: Budget = Budget::new()
-    .with_input_bytes(1_000_000)
-    .with_work(10_000_000)
-    .with_output_bytes(1_000_000);
+const FULL: Options = Options::for_max_input(1_000_000);
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
     Span::new(source, start, end).unwrap()
@@ -53,7 +51,7 @@ impl Sources {
 fn run_pass<'a>(
     profile: &Policy,
     input: impl Into<Input<'a>>,
-    budget: Budget,
+    options: Options,
 ) -> (String, String, RepairLedger, Sources, Option<Span>) {
     let input = input.into();
     let decoded = match decode_ingress(
@@ -61,12 +59,16 @@ fn run_pass<'a>(
         IngressConfig::new(IngressMode::Strict, profile.bom()),
         SourceId::new(1),
         SourceId::new(2),
-        budget,
-    ) {
+        options,
+    )
+    .unwrap()
+    {
         IngressDecode::Decoded(d) => d.text().to_owned(),
-        other => panic!("expected Decoded, got {other:?}"),
+        other @ IngressDecode::InvalidEncoding(_) => panic!("expected Decoded, got {other:?}"),
     };
-    let ev = profile.evaluate_with_options(input, budget, &ReportOptions::new());
+    let ev = profile
+        .evaluate_with_options(input, options, &ReportOptions::new())
+        .unwrap();
     let sources = Sources::of(ev.report().sources());
     match ev.into_outcome() {
         Outcome::Pass(acc) => {
@@ -75,7 +77,7 @@ fn run_pass<'a>(
             let output = acc.into_cow().into_owned();
             (decoded, output, ledger, sources, consumed_signature)
         }
-        other => panic!("expected Pass, got {other:?}"),
+        other @ Outcome::Refuse(_) => panic!("expected Pass, got {other:?}"),
     }
 }
 
@@ -766,32 +768,30 @@ fn ledger_exhaustion_never_returns_pass() {
         .unwrap();
     let input = "a\u{00A0}\u{200B}\u{2009}\r";
 
-    // Sweep work budgets from 0 upwards and ensure every non-Pass fails closed.
-    let mut saw_incomplete = false;
-    let mut saw_pass = false;
+    // Sweep the storage cap from 0 upwards: every cap below the first pass fails closed.
     let opts = ReportOptions::new().edit_map(true);
-    for work in 0..500 {
-        let budget = Budget::new()
-            .with_input_bytes(1024)
-            .with_work(work)
-            .with_output_bytes(1024);
-        match profile
-            .evaluate_with_options(input, budget, &opts)
-            .into_outcome()
-        {
-            Outcome::Incomplete(Exhaustion::Work) => {
-                saw_incomplete = true;
-            }
-            Outcome::Pass(acc) => {
-                saw_pass = true;
+    let options = Options::for_max_input(1024);
+    for storage in 0..=options.storage_bytes() {
+        match profile.evaluate_with_options(input, options.with_storage_bytes(storage), &opts) {
+            Err(err) => assert_eq!(
+                err,
+                OperationError::Capacity {
+                    resource: Resource::Storage,
+                    limit: storage,
+                }
+            ),
+            Ok(ev) => {
+                assert!(storage > 0);
+                let Outcome::Pass(acc) = ev.into_outcome() else {
+                    panic!("expected Pass at storage={storage}");
+                };
                 assert_eq!(acc.as_str(), "a\n");
                 assert_eq!(acc.ledger().replay(input, &profile), Ok("a\n".to_owned()));
-                break;
+                return;
             }
-            other => panic!("unexpected outcome at work={work}: {other:?}"),
         }
     }
-    assert!(saw_incomplete && saw_pass);
+    panic!("no storage cap up to {} passed", options.storage_bytes());
 }
 
 #[test]
@@ -803,10 +803,11 @@ fn slice_c_heavy_repair_stress_replay() {
         .unwrap();
     let opts = ReportOptions::new();
 
-    // 1. 1,000 alternating "a\r" repairs (2 KB) pass under default Budget::for_max_input(2_000).
+    // 1. 1,000 alternating "a\r" repairs (2 KB) pass under default Options::for_max_input(2_000).
     let sep_1k = "a\r".repeat(1_000);
-    let ev_1k =
-        prose.evaluate_with_options(Input::str(&sep_1k), Budget::for_max_input(2_000), &opts);
+    let ev_1k = prose
+        .evaluate_with_options(Input::str(&sep_1k), Options::for_max_input(2_000), &opts)
+        .unwrap();
     let acc_1k = ev_1k.accepted().unwrap();
     assert_eq!(acc_1k.as_str(), "a\n".repeat(1_000));
     assert_eq!(acc_1k.ledger().len(), 1_000);
@@ -817,13 +818,13 @@ fn slice_c_heavy_repair_stress_replay() {
 
     // 2. 20 KB separated ("a\r" * 10_000).
     let sep_20k = "a\r".repeat(10_000);
-    let ev_20k = prose.evaluate_with_options(
-        Input::str(&sep_20k),
-        Budget::for_max_input(20_000)
-            .with_working_storage_bytes(8 * 1024 * 1024)
-            .with_optional_storage_bytes(8 * 1024 * 1024),
-        &opts,
-    );
+    let ev_20k = prose
+        .evaluate_with_options(
+            Input::str(&sep_20k),
+            Options::for_max_input(20_000).with_storage_bytes(8 * 1024 * 1024),
+            &opts,
+        )
+        .unwrap();
     let acc_20k = ev_20k.accepted().unwrap();
     assert_eq!(acc_20k.as_str(), "a\n".repeat(10_000));
     assert_eq!(acc_20k.ledger().len(), 10_000);
@@ -834,13 +835,13 @@ fn slice_c_heavy_repair_stress_replay() {
 
     // 3. 10 KB adjacent ("\r" * 10_000) coalesces to 1 record with Box<str> replacement.
     let adj_10k = "\r".repeat(10_000);
-    let ev_adj = prose.evaluate_with_options(
-        Input::str(&adj_10k),
-        Budget::for_max_input(10_000)
-            .with_working_storage_bytes(8 * 1024 * 1024)
-            .with_optional_storage_bytes(8 * 1024 * 1024),
-        &opts,
-    );
+    let ev_adj = prose
+        .evaluate_with_options(
+            Input::str(&adj_10k),
+            Options::for_max_input(10_000).with_storage_bytes(8 * 1024 * 1024),
+            &opts,
+        )
+        .unwrap();
     let acc_adj = ev_adj.accepted().unwrap();
     assert_eq!(acc_adj.as_str(), "\n".repeat(10_000));
     assert_eq!(acc_adj.ledger().len(), 1);
@@ -853,13 +854,13 @@ fn slice_c_heavy_repair_stress_replay() {
     let multi_in = "cafe\u{0301}\u{00A0}\u{200B}\u{2009}B\r\n".repeat(300)
         + &"a\u{00A0}\u{200B}\u{2009}\re\u{0301}".repeat(200);
     let multi_len = u64::try_from(multi_in.len()).unwrap();
-    let ev_m = prose.evaluate_with_options(
-        Input::str(&multi_in),
-        Budget::for_max_input(multi_len)
-            .with_working_storage_bytes(8 * 1024 * 1024)
-            .with_optional_storage_bytes(8 * 1024 * 1024),
-        &opts,
-    );
+    let ev_m = prose
+        .evaluate_with_options(
+            Input::str(&multi_in),
+            Options::for_max_input(multi_len).with_storage_bytes(8 * 1024 * 1024),
+            &opts,
+        )
+        .unwrap();
     let acc_m = ev_m.accepted().unwrap();
     assert_eq!(
         acc_m.ledger().replay(&multi_in, &prose),
@@ -889,11 +890,13 @@ fn slice_c_heavy_repair_stress_replay() {
         .unwrap();
     let refuse_in = "cafe\u{0301}\u{00A0}B\r\n".repeat(100);
     let refuse_opts = ReportOptions::new().counts(true).refused_candidate(true);
-    let ev_ref = refuse_profile.evaluate_with_options(
-        refuse_in.as_str(),
-        Budget::for_max_input(u64::try_from(refuse_in.len()).unwrap()),
-        &refuse_opts,
-    );
+    let ev_ref = refuse_profile
+        .evaluate_with_options(
+            refuse_in.as_str(),
+            Options::for_max_input(u64::try_from(refuse_in.len()).unwrap()),
+            &refuse_opts,
+        )
+        .unwrap();
     let Outcome::Refuse(refused) = ev_ref.outcome() else {
         panic!("expected Refuse, got {:?}", ev_ref.outcome());
     };
@@ -914,34 +917,39 @@ fn slice_c_storage_monotonicity_multipass_sweep() {
 
     for payload in &payloads {
         let len = u64::try_from(payload.len()).unwrap();
-        let probe_budget = Budget::for_max_input(len).with_working_storage_bytes(4 * 1024 * 1024);
-        let ev_probe =
-            prose.evaluate_with_options(Input::str(payload), probe_budget, &ReportOptions::new());
+        let probe = Options::for_max_input(len).with_storage_bytes(4 * 1024 * 1024);
+        let ev_probe = prose
+            .evaluate_with_options(Input::str(payload), probe, &ReportOptions::new())
+            .unwrap();
         let expected_acc = ev_probe.accepted().unwrap().as_str().to_owned();
         let expected_ledger = ev_probe.ledger().clone();
-        let peak = ev_probe.report().usage().peak_working_storage_bytes();
 
-        let mut saw_incomplete = false;
-        let mut saw_pass = false;
-        for cap in (0..=peak + 64).step_by(16) {
-            let budget = probe_budget.with_working_storage_bytes(cap);
-            let ev =
-                prose.evaluate_with_options(Input::str(payload), budget, &ReportOptions::new());
-            match ev.outcome() {
-                Outcome::Incomplete(Exhaustion::WorkingStorage) => {
-                    assert!(!saw_pass, "regressed from Pass to Incomplete at cap={cap}");
-                    saw_incomplete = true;
+        let mut needed = None;
+        for cap in (0..=probe.storage_bytes()).step_by(16) {
+            if needed.is_some_and(|needed| cap > needed + 64) {
+                break;
+            }
+            let options = probe.with_storage_bytes(cap);
+            match prose.evaluate_with_options(Input::str(payload), options, &ReportOptions::new()) {
+                Err(err) => {
+                    assert_eq!(needed, None, "regressed from Pass to {err} at cap={cap}");
+                    assert_eq!(
+                        err,
+                        OperationError::Capacity {
+                            resource: Resource::Storage,
+                            limit: cap,
+                        }
+                    );
                 }
-                Outcome::Pass(acc) => {
+                Ok(ev) => {
+                    let acc = ev.accepted().unwrap();
                     assert_eq!(acc.as_str(), expected_acc);
                     assert_eq!(acc.ledger(), &expected_ledger);
-                    assert!(ev.report().usage().peak_working_storage_bytes() <= cap);
-                    saw_pass = true;
+                    needed.get_or_insert(cap);
                 }
-                other => panic!("unexpected outcome at cap={cap}: {other:?}"),
             }
         }
-        assert!(saw_incomplete && saw_pass);
+        assert!(needed.is_some_and(|needed| needed > 0));
     }
 }
 

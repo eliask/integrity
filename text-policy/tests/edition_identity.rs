@@ -10,7 +10,7 @@
 mod sha256;
 
 use text_policy::{
-    Action, Budget, Edition, Outcome, Policy, PolicyBuilder, PolicyStringErrorKind, Repertoire,
+    Action, Edition, Options, Outcome, Policy, PolicyBuilder, PolicyStringErrorKind, Repertoire,
     ReportOptions, RuleId,
 };
 
@@ -45,14 +45,13 @@ fn a_pinned_policy_reads_back_and_evaluates_under_its_own_edition() {
             assert_eq!(typed.edition(), edition, "short forms use {}", other.id());
         }
 
-        let evaluation = read.evaluate_with_options(
-            "e\u{0301}",
-            Budget::new()
-                .with_input_bytes(64)
-                .with_work(4096)
-                .with_output_bytes(64),
-            &ReportOptions::default(),
-        );
+        let evaluation = read
+            .evaluate_with_options(
+                "e\u{0301}",
+                Options::for_max_input(64),
+                &ReportOptions::default(),
+            )
+            .unwrap();
         assert_eq!(evaluation.edition(), edition);
         let Outcome::Pass(accepted) = evaluation.outcome() else {
             panic!("expected a pass under {}: {evaluation:?}", edition.id());

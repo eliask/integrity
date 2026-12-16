@@ -19,8 +19,8 @@ use std::ops::Range;
 
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, Budget, BuildError, DecidingTarget, Exhaustion, FindingKind, FitBoundary,
-    IngressConfig, IngressMode, Input, LimitBounds, Offset, Outcome, PackId, PackSet, Policy,
+    Action, Attribution, BuildError, DecidingTarget, FindingKind, FitBoundary, IngressConfig,
+    IngressMode, Input, LimitBounds, Offset, Options, Outcome, PackId, PackSet, Policy,
     PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, RepairConflictCause,
     Repertoire, ReportOptions, RuleId, SourceId, Span, SpanSet, Unit, decode_ingress,
 };
@@ -28,10 +28,7 @@ use unicode_normalization::UnicodeNormalization;
 
 const ORIG: SourceId = SourceId::new(1);
 
-const BUDGET: Budget = Budget::new()
-    .with_input_bytes(4096)
-    .with_work(1_000_000)
-    .with_output_bytes(4096);
+const OPTIONS: Options = Options::for_max_input(4096);
 
 const FULL_OPTIONS: ReportOptions = ReportOptions::new()
     .counts(true)
@@ -343,10 +340,14 @@ fn assert_refusal(
             IngressConfig::new(IngressMode::Strict, policy.bom()),
             ORIG,
             SourceId::new(2),
-            BUDGET,
-        ) {
+            OPTIONS,
+        )
+        .unwrap()
+        {
             text_policy::IngressDecode::Decoded(d) => d.text().to_owned(),
-            other => panic!("{id}: decode failed: {other:?}"),
+            other @ text_policy::IngressDecode::InvalidEncoding(_) => {
+                panic!("{id}: decode failed: {other:?}")
+            }
         };
         let nfc_text: String = decoded.nfc().collect();
         let cand = refused.diagnostic_candidate().unwrap();
@@ -401,7 +402,9 @@ fn refusal_examples() {
             // unified core@1 prose@1 includes detached-marks@1 (priority 21 < Repertoire 24).
             let input = hex_bytes(jcs_str(case, "input_hex"));
             let built = build_policy(policy).unwrap();
-            let ev = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+            let ev = built
+                .evaluate_with_options(Input::utf8_bytes(&input), OPTIONS, &FULL_OPTIONS)
+                .unwrap();
             let Outcome::Refuse(refused) = ev.outcome() else {
                 panic!("refusal-11: expected Refuse");
             };
@@ -435,7 +438,9 @@ fn refusal_examples() {
 
         let input = hex_bytes(jcs_str(case, "input_hex"));
         let built = build_policy(policy).unwrap();
-        let ev = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+        let ev = built
+            .evaluate_with_options(Input::utf8_bytes(&input), OPTIONS, &FULL_OPTIONS)
+            .unwrap();
         assert_refusal(
             &ev,
             &built,
@@ -506,7 +511,9 @@ fn worked_ledgers() {
         let expected_output = hex_bytes(jcs_str(case, "expected_output_hex"));
         let built = build_policy(jcs_field(case, "policy").as_object().unwrap()).unwrap();
 
-        let ev = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+        let ev = built
+            .evaluate_with_options(Input::utf8_bytes(&input), OPTIONS, &FULL_OPTIONS)
+            .unwrap();
         let acc = ev
             .accepted()
             .unwrap_or_else(|| panic!("{id}: expected Pass, got {:?}", ev.outcome()));
@@ -655,10 +662,12 @@ fn equivalence_pairs() {
             let policy = policy_val.as_object().unwrap();
             let ctx = format!("{id} under {}", jcs_str(policy, "field"));
             let built = build_policy(policy).unwrap();
-            let ev_first =
-                built.evaluate_with_options(Input::utf8_bytes(&first), BUDGET, &FULL_OPTIONS);
-            let ev_second =
-                built.evaluate_with_options(Input::utf8_bytes(&second), BUDGET, &FULL_OPTIONS);
+            let ev_first = built
+                .evaluate_with_options(Input::utf8_bytes(&first), OPTIONS, &FULL_OPTIONS)
+                .unwrap();
+            let ev_second = built
+                .evaluate_with_options(Input::utf8_bytes(&second), OPTIONS, &FULL_OPTIONS)
+                .unwrap();
 
             let second_acc = ev_second
                 .accepted()
@@ -688,88 +697,20 @@ fn equivalence_pairs() {
     assert_eq!(covered, expected_ids);
 }
 
-#[derive(Clone, Copy, Debug)]
-struct HistoricalLimitProjection {
-    pre_core1_findings: usize,
-    pre_core1_work: u64,
-    core1_incomplete_work: u64,
-    core1_refuse_work: u64,
-    deciding_unit: Unit,
-    deciding_bound: u64,
-    expect_unavailable_fit_at_boundary: bool,
-    generous_fit_boundary: FitBoundary,
-}
-
 #[test]
 fn limit_cases() {
-    let direct_ids: BTreeSet<&str> = ["unchanged-unit-order", "repaired-full-report"]
-        .into_iter()
-        .collect();
-
-    // Pre-core@1 accounting projections (spec/vectors/core-1-baseline.json:343-382)
-    // mapped to their exact core@1 deciding boundaries.
-    let projected_limits: BTreeMap<&str, HistoricalLimitProjection> = [
-        (
-            "repaired-limit-priority",
-            HistoricalLimitProjection {
-                pre_core1_findings: 0,
-                pre_core1_work: 12,
-                core1_incomplete_work: 16,
-                core1_refuse_work: 17,
-                deciding_unit: Unit::Scalars,
-                deciding_bound: 2,
-                expect_unavailable_fit_at_boundary: false,
-                generous_fit_boundary: FitBoundary::FitsThrough(2),
-            },
-        ),
+    let fit_boundaries: BTreeMap<&str, FitBoundary> = [
         (
             "repaired-limit-priority-scalars",
-            HistoricalLimitProjection {
-                pre_core1_findings: 0,
-                pre_core1_work: 17,
-                core1_incomplete_work: 19,
-                core1_refuse_work: 20,
-                deciding_unit: Unit::Scalars,
-                deciding_bound: 2,
-                expect_unavailable_fit_at_boundary: true,
-                generous_fit_boundary: FitBoundary::FitsThrough(2),
-            },
+            FitBoundary::FitsThrough(2),
         ),
-        (
-            "recount-tie-break",
-            HistoricalLimitProjection {
-                pre_core1_findings: 0,
-                pre_core1_work: 12,
-                core1_incomplete_work: 14,
-                core1_refuse_work: 15,
-                deciding_unit: Unit::Scalars,
-                deciding_bound: 0,
-                expect_unavailable_fit_at_boundary: false,
-                generous_fit_boundary: FitBoundary::NoFit,
-            },
-        ),
-        (
-            "byte-cap-before-recount",
-            HistoricalLimitProjection {
-                pre_core1_findings: 0,
-                pre_core1_work: 11,
-                core1_incomplete_work: 13,
-                core1_refuse_work: 14,
-                deciding_unit: Unit::Bytes,
-                deciding_bound: 2,
-                expect_unavailable_fit_at_boundary: false,
-                generous_fit_boundary: FitBoundary::FitsThrough(2),
-            },
-        ),
+        ("unchanged-unit-order", FitBoundary::FitsThrough(2)),
+        ("repaired-full-report", FitBoundary::FitsThrough(2)),
+        ("recount-tie-break", FitBoundary::NoFit),
+        ("byte-cap-before-recount", FitBoundary::FitsThrough(2)),
     ]
     .into_iter()
     .collect();
-
-    let expected_all: BTreeSet<&str> = direct_ids
-        .iter()
-        .copied()
-        .chain(projected_limits.keys().copied())
-        .collect();
 
     let root = fixture();
     let cases = jcs_list(&root, "limit_cases");
@@ -785,137 +726,36 @@ fn limit_cases() {
         let built = build_policy(policy).unwrap();
         let expected = jcs_field(case, "expected").as_object().unwrap();
 
-        if direct_ids.contains(id) {
-            assert!(case.get("budget").is_none(), "{id}");
-            let ev = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
-            assert_refusal(&ev, &built, &input, expected, id);
+        let ev = built
+            .evaluate_with_options(Input::utf8_bytes(&input), OPTIONS, &FULL_OPTIONS)
+            .unwrap();
+        assert_refusal(&ev, &built, &input, expected, id);
 
-            let Outcome::Refuse(refused) = ev.outcome() else {
-                panic!("{id}: expected Refuse");
-            };
-            let RefusalReason::MaxLimitExceeded(v) = refused.reason() else {
-                panic!("{id}: expected MaxLimitExceeded");
-            };
-            assert_eq!(v.fit_boundary(), FitBoundary::FitsThrough(2), "{id}");
-            continue;
-        }
-
-        let proj = projected_limits
-            .get(id)
-            .unwrap_or_else(|| panic!("unprojected limit_case id {id}"));
-
-        // Verify the historical budget metadata matches the baseline fixture verbatim.
-        let hist_budget = jcs_field(case, "budget").as_object().unwrap();
-        assert_eq!(
-            jcs_field(hist_budget, "findings").as_u64(),
-            Some(proj.pre_core1_findings as u64),
-            "{id}"
-        );
-        assert_eq!(
-            jcs_field(hist_budget, "work").as_u64(),
-            Some(proj.pre_core1_work),
-            "{id}"
-        );
-
-        // Verify core@1 transitions cleanly from Incomplete(Work) to the equivalent deciding
-        // MaxLimitExceeded refusal at its exact boundary.
-        let mut actual_first_refuse = None;
-        for w in 0..=40u64 {
-            let b = BUDGET.with_work(w);
-            let ev = built.evaluate_with_options(Input::utf8_bytes(&input), b, &MINIMAL_OPTIONS);
-            if matches!(ev.outcome(), Outcome::Refuse(_)) {
-                actual_first_refuse = Some(w);
-                break;
-            }
-        }
-        assert_eq!(
-            actual_first_refuse,
-            Some(proj.core1_refuse_work),
-            "{id}: expected transition at work={}, actual={actual_first_refuse:?}",
-            proj.core1_refuse_work
-        );
-        let low = BUDGET.with_work(proj.core1_incomplete_work);
-        let ev_low = built.evaluate_with_options(Input::utf8_bytes(&input), low, &MINIMAL_OPTIONS);
-        assert_eq!(
-            ev_low.outcome(),
-            &Outcome::Incomplete(Exhaustion::Work),
-            "{id} at work={}",
-            proj.core1_incomplete_work
-        );
-
-        let high = BUDGET.with_work(proj.core1_refuse_work);
-        let ev_high =
-            built.evaluate_with_options(Input::utf8_bytes(&input), high, &MINIMAL_OPTIONS);
-        let Outcome::Refuse(refused) = ev_high.outcome() else {
-            panic!(
-                "{id}: expected Refuse at work={}, got {:?}",
-                proj.core1_refuse_work,
-                ev_high.outcome()
-            );
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("{id}: expected Refuse");
         };
-        assert_eq!(
-            refused.deciding_refusal().class(),
-            RefusalClass::MaxLimitExceeded,
-            "{id}"
-        );
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::MaxLimit {
-                unit: proj.deciding_unit,
-                bound: proj.deciding_bound,
-            },
-            "{id}"
-        );
-        if proj.expect_unavailable_fit_at_boundary {
-            let RefusalReason::MaxLimitExceeded(v) = refused.reason() else {
-                panic!("{id}: expected MaxLimitExceeded");
-            };
-            assert_eq!(v.fit_boundary(), FitBoundary::Unavailable, "{id}");
-        }
-
-        if id == "repaired-limit-priority-scalars" {
-            // accounting-v1.json pins Input::str("ab\rc") at work 16 (Incomplete) -> 17 (Refuse).
-            let text = std::str::from_utf8(&input).unwrap();
-            let ev_low = built.evaluate_with_options(
-                Input::str(text),
-                BUDGET.with_work(16),
-                &MINIMAL_OPTIONS,
-            );
-            assert_eq!(ev_low.outcome(), &Outcome::Incomplete(Exhaustion::Work));
-            let ev_high = built.evaluate_with_options(
-                Input::str(text),
-                BUDGET.with_work(17),
-                &MINIMAL_OPTIONS,
-            );
-            assert!(matches!(
-                ev_high.outcome(),
-                Outcome::Refuse(r)
-                    if r.deciding_refusal().target()
-                        == &DecidingTarget::MaxLimit {
-                            unit: Unit::Scalars,
-                            bound: 2,
-                        }
-            ));
-        }
-
-        // With generous work, verify exact FitBoundary and full report semantics.
-        let ev_full = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
-        let Outcome::Refuse(refused_full) = ev_full.outcome() else {
-            panic!("{id}: expected Refuse under generous budget");
-        };
-        assert_eq!(
-            refused_full.deciding_refusal().target(),
-            &DecidingTarget::MaxLimit {
-                unit: proj.deciding_unit,
-                bound: proj.deciding_bound,
-            },
-            "{id}"
-        );
-        let RefusalReason::MaxLimitExceeded(v_full) = refused_full.reason() else {
+        let RefusalReason::MaxLimitExceeded(v) = refused.reason() else {
             panic!("{id}: expected MaxLimitExceeded");
         };
-        assert_eq!(v_full.fit_boundary(), proj.generous_fit_boundary, "{id}");
+        let fit_boundary = fit_boundaries
+            .get(id)
+            .unwrap_or_else(|| panic!("unexpected limit_case id {id}"));
+        assert_eq!(&v.fit_boundary(), fit_boundary, "{id}");
+
+        // A native string decides the same maximum as its UTF-8 bytes.
+        let text = std::str::from_utf8(&input).unwrap();
+        let ev_str = built
+            .evaluate_with_options(Input::str(text), OPTIONS, &MINIMAL_OPTIONS)
+            .unwrap();
+        let Outcome::Refuse(refused_str) = ev_str.outcome() else {
+            panic!("{id}: expected Refuse for Input::str");
+        };
+        assert_eq!(
+            refused_str.deciding_refusal(),
+            refused.deciding_refusal(),
+            "{id}"
+        );
     }
 
-    assert_eq!(covered, expected_all);
+    assert_eq!(covered, fit_boundaries.keys().copied().collect());
 }

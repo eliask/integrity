@@ -5,8 +5,8 @@ use std::borrow::Cow;
 
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, Budget, BuildError, DecidingTarget, DecompositionTag, Exhaustion,
-    FindingKind, Input, LimitBounds, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    Action, Attribution, BuildError, DecidingTarget, DecompositionTag, FindingKind, Input,
+    LimitBounds, OperationError, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
     PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire, ReportOptions, RuleId,
     SourceId, Span, SpanSet, Unit,
 };
@@ -14,10 +14,7 @@ use unicode_normalization::UnicodeNormalization;
 
 const ORIG: SourceId = SourceId::new(1);
 
-const BUDGET: Budget = Budget::new()
-    .with_input_bytes(4096)
-    .with_work(262_144)
-    .with_output_bytes(4096);
+const OPTIONS: Options = Options::for_max_input(4096);
 
 fn span(start: u64, end: u64) -> Span {
     Span::new(ORIG, start, end).unwrap()
@@ -49,7 +46,9 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
         .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
         .build()
         .unwrap();
-    let ev_bidi = profile_bidi.evaluate_with_options("\u{202E}", BUDGET, &ReportOptions::default());
+    let ev_bidi = profile_bidi
+        .evaluate_with_options("\u{202E}", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refused_bidi) = ev_bidi.outcome() else {
         panic!("expected Refuse");
     };
@@ -67,7 +66,9 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
     }
 
     let profile_rep = field(PresetId::PROSE_V1);
-    let ev_rep = profile_rep.evaluate_with_options("\u{0430}", BUDGET, &ReportOptions::default());
+    let ev_rep = profile_rep
+        .evaluate_with_options("\u{0430}", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refused_rep) = ev_rep.outcome() else {
         panic!("expected Refuse");
     };
@@ -167,16 +168,17 @@ fn pack_configuration_and_frozen_identity() {
         assert_eq!(pack_ids(&profile), ["latin@1"], "{id_str}");
         assert!(
             profile
-                .evaluate_with_options("abc", BUDGET, &ReportOptions::default())
+                .evaluate_with_options("abc", OPTIONS, &ReportOptions::default())
+                .unwrap()
                 .accepted()
                 .is_some()
         );
         assert!(matches!(
-            profile.evaluate_with_options("éé", BUDGET, &ReportOptions::default()).outcome(),
+            profile.evaluate_with_options("éé", OPTIONS, &ReportOptions::default()).unwrap().outcome(),
             Outcome::Refuse(r) if r.deciding_refusal().class() == RefusalClass::MaxLimitExceeded
         ));
         assert!(matches!(
-            profile.evaluate_with_options("abcd", BUDGET, &ReportOptions::default()).outcome(),
+            profile.evaluate_with_options("abcd", OPTIONS, &ReportOptions::default()).unwrap().outcome(),
             Outcome::Refuse(r) if r.deciding_refusal().class() == RefusalClass::MaxLimitExceeded
         ));
 
@@ -184,11 +186,13 @@ fn pack_configuration_and_frozen_identity() {
         assert_eq!(inherited, policy);
         assert_eq!(
             inherited
-                .evaluate_with_options("abcd", BUDGET, &ReportOptions::default())
+                .evaluate_with_options("abcd", OPTIONS, &ReportOptions::default())
+                .unwrap()
                 .outcome()
                 .clone(),
             profile
-                .evaluate_with_options("abcd", BUDGET, &ReportOptions::default())
+                .evaluate_with_options("abcd", OPTIONS, &ReportOptions::default())
+                .unwrap()
                 .outcome()
                 .clone()
         );
@@ -229,11 +233,13 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
         .unwrap();
-    let ev = profile.evaluate_with_options(
-        "hy\u{00AD}phen\u{00A0}e\u{0301}",
-        BUDGET,
-        &ReportOptions::default(),
-    );
+    let ev = profile
+        .evaluate_with_options(
+            "hy\u{00AD}phen\u{00A0}e\u{0301}",
+            OPTIONS,
+            &ReportOptions::default(),
+        )
+        .unwrap();
     assert_eq!(ev.accepted().unwrap().as_str(), "hyphen é");
 
     let opts = ReportOptions::new().findings(0);
@@ -253,7 +259,9 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
                 .repertoire(Repertoire::packs(pack.into()))
                 .build()
                 .unwrap();
-            let ev_ref = profile.evaluate_with_options(input.as_str(), BUDGET, &opts);
+            let ev_ref = profile
+                .evaluate_with_options(input.as_str(), OPTIONS, &opts)
+                .unwrap();
             let Outcome::Refuse(refused) = ev_ref.outcome() else {
                 panic!("expected Refuse on {field_id} {pack}");
             };
@@ -273,11 +281,9 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
                 &Attribution::Exact(span(3, input.len() as u64))
             );
 
-            let ev_pass = profile.evaluate_with_options(
-                normalized.as_str(),
-                BUDGET,
-                &ReportOptions::default(),
-            );
+            let ev_pass = profile
+                .evaluate_with_options(normalized.as_str(), OPTIONS, &ReportOptions::default())
+                .unwrap();
             assert_eq!(
                 ev_pass.accepted().unwrap().as_str(),
                 normalized.as_str(),
@@ -360,12 +366,14 @@ fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
         let nfc: String = sample.nfc().collect();
         let nfd: String = sample.nfd().collect();
         for input in [&nfc, &nfd] {
-            let ev =
-                profile.evaluate_with_options(input.as_str(), BUDGET, &ReportOptions::default());
+            let ev = profile
+                .evaluate_with_options(input.as_str(), OPTIONS, &ReportOptions::default())
+                .unwrap();
             let acc = ev.accepted().unwrap_or_else(|| panic!("{input:?}"));
             assert_eq!(acc.as_str(), nfc.as_str());
-            let again =
-                profile.evaluate_with_options(acc.as_str(), BUDGET, &ReportOptions::default());
+            let again = profile
+                .evaluate_with_options(acc.as_str(), OPTIONS, &ReportOptions::default())
+                .unwrap();
             let again_acc = again.accepted().unwrap();
             assert_eq!(again_acc.as_str(), nfc.as_str());
             assert!(again_acc.ledger().is_empty());
@@ -389,7 +397,9 @@ fn cjk_labels_accept_japanese_marks_and_name_spellings() {
         "々\u{3000}!",
         "!\u{3000}々",
     ] {
-        let ev = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev = profile
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         assert_eq!(ev.accepted().unwrap().as_str(), input, "{input:?}");
     }
 }
@@ -506,8 +516,9 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
             .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
             .unwrap();
-        let ev_rep =
-            repertoire_only.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev_rep = repertoire_only
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused_rep) = ev_rep.outcome() else {
             panic!("expected Repertoire Refuse on {input:?}");
         };
@@ -530,7 +541,9 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
             "{input:?}"
         );
 
-        let ev = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev = profile
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse on {input:?}");
         };
@@ -580,7 +593,9 @@ fn cjk_fields_refuse_circled_kana() {
             .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
             .build()
             .unwrap();
-        let ev = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev = profile
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse");
         };
@@ -603,7 +618,8 @@ fn mixed_script_checks_letter_and_mark_words() {
         .unwrap();
     assert_eq!(
         prose
-            .evaluate_with_options("A pаypal", BUDGET, &ReportOptions::default())
+            .evaluate_with_options("A pаypal", OPTIONS, &ReportOptions::default())
+            .unwrap()
             .accepted()
             .unwrap()
             .as_str(),
@@ -615,7 +631,9 @@ fn mixed_script_checks_letter_and_mark_words() {
         .repertoire(Repertoire::packs(PackSet::EUROPEAN_LIMITED))
         .build()
         .unwrap();
-    let ev = label.evaluate_with_options("A pаypal", BUDGET, &opts);
+    let ev = label
+        .evaluate_with_options("A pаypal", OPTIONS, &opts)
+        .unwrap();
     let Outcome::Refuse(refused) = ev.outcome() else {
         panic!("expected Refuse");
     };
@@ -633,7 +651,9 @@ fn mixed_script_checks_letter_and_mark_words() {
     assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 9)));
 
     let input = "x\u{FEFF}éа";
-    let ev2 = label.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+    let ev2 = label
+        .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refused2) = ev2.outcome() else {
         panic!("expected Refuse");
     };
@@ -672,7 +692,8 @@ fn mixed_script_checks_letter_and_mark_words() {
     ] {
         assert!(
             standalone
-                .evaluate_with_options(input, BUDGET, &ReportOptions::default())
+                .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+                .unwrap()
                 .accepted()
                 .is_some(),
             "{input:?}"
@@ -703,7 +724,9 @@ fn mixed_script_checks_letter_and_mark_words() {
         // Latin and Han are both Highly Restrictive scripts, so 用 stays in the word.
         ("p\u{0430}ypal用", 0..10),
     ] {
-        let ev = standalone.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev = standalone
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse on {input:?}");
         };
@@ -732,7 +755,8 @@ fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
     for text in ["é", "e\u{0301}", "ế", "ê\u{0301}", "e\u{0302}\u{0301}"] {
         assert!(
             profile
-                .evaluate_with_options(text, BUDGET, &ReportOptions::default())
+                .evaluate_with_options(text, OPTIONS, &ReportOptions::default())
+                .unwrap()
                 .accepted()
                 .is_some(),
             "{text:?}"
@@ -746,7 +770,9 @@ fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
         ("\u{FEFF}x\u{0301}", 3..6),
         ("!\u{0301}", 0..3),
     ] {
-        let ev_rep = repertoire_only.evaluate_with_options(text, BUDGET, &ReportOptions::default());
+        let ev_rep = repertoire_only
+            .evaluate_with_options(text, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused_rep) = ev_rep.outcome() else {
             panic!("expected Repertoire Refuse on {text:?}");
         };
@@ -769,7 +795,9 @@ fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
             "{text:?}"
         );
 
-        let ev = profile.evaluate_with_options(text, BUDGET, &ReportOptions::default());
+        let ev = profile
+            .evaluate_with_options(text, OPTIONS, &ReportOptions::default())
+            .unwrap();
         assert!(
             matches!(ev.outcome(), Outcome::Refuse(_)),
             "expected Refuse on {text:?}"
@@ -784,7 +812,9 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
         .build()
         .unwrap();
     let input = "a\n\u{0301}x";
-    let ev = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+    let ev = profile
+        .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refused) = ev.outcome() else {
         panic!("expected Refuse");
     };
@@ -801,25 +831,9 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
     );
     assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 4)));
 
-    let deciding_work = (0..=256)
-        .find(|&work| {
-            !matches!(
-                profile
-                    .evaluate_with_options(
-                        input,
-                        BUDGET.with_work(work),
-                        &ReportOptions::new().findings(0),
-                    )
-                    .outcome(),
-                Outcome::Incomplete(_)
-            )
-        })
+    let short = profile
+        .evaluate_with_options(input, OPTIONS, &ReportOptions::new().findings(0))
         .unwrap();
-    let short = profile.evaluate_with_options(
-        input,
-        BUDGET.with_work(deciding_work),
-        &ReportOptions::new().findings(0),
-    );
     assert!(matches!(
         short.outcome(),
         Outcome::Refuse(r)
@@ -830,11 +844,13 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
                         kind: FindingKind::InvalidMarkSequence,
                     }
     ));
-    let two_marks = profile.evaluate_with_options(
-        "a\n\u{0301}\u{0300}x",
-        BUDGET,
-        &ReportOptions::new().findings(0),
-    );
+    let two_marks = profile
+        .evaluate_with_options(
+            "a\n\u{0301}\u{0300}x",
+            OPTIONS,
+            &ReportOptions::new().findings(0),
+        )
+        .unwrap();
     assert!(matches!(
         two_marks.outcome(),
         Outcome::Refuse(r)
@@ -851,11 +867,9 @@ fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
         "\r", "\r\n", "\u{0085}", "\u{2028}", "\u{2029}", "\x0B", "\x0C",
     ] {
         let input = format!("a{separator}\u{0301}\u{0300}x");
-        let ev = profile.evaluate_with_options(
-            input.as_str(),
-            BUDGET,
-            &ReportOptions::new().findings(64),
-        );
+        let ev = profile
+            .evaluate_with_options(input.as_str(), OPTIONS, &ReportOptions::new().findings(64))
+            .unwrap();
         let start = (1 + separator.len()) as u64;
         let mut runs = ev
             .report()
@@ -888,7 +902,9 @@ fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
             .repertoire(Repertoire::packs(packs))
             .build()
             .unwrap();
-        let full = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let full = profile
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = full.outcome() else {
             panic!("expected Refuse on {input:?}");
         };
@@ -933,15 +949,14 @@ fn frozen_profiles_accept_real_latin_orthographies_in_nfc_and_nfd() {
             let nfc: String = text.nfc().collect();
             let nfd: String = text.nfd().collect();
             for input in [&nfc, &nfd] {
-                let ev = profile.evaluate_with_options(
-                    input.as_str(),
-                    BUDGET,
-                    &ReportOptions::default(),
-                );
+                let ev = profile
+                    .evaluate_with_options(input.as_str(), OPTIONS, &ReportOptions::default())
+                    .unwrap();
                 let acc = ev.accepted().unwrap_or_else(|| panic!("{input:?}"));
                 assert_eq!(acc.as_str(), nfc.as_str());
-                let again =
-                    profile.evaluate_with_options(acc.as_str(), BUDGET, &ReportOptions::default());
+                let again = profile
+                    .evaluate_with_options(acc.as_str(), OPTIONS, &ReportOptions::default())
+                    .unwrap();
                 let Outcome::Pass(again_acc) = again.into_outcome() else {
                     panic!("{input:?} failed on reapplication");
                 };
@@ -1023,25 +1038,27 @@ fn frozen_profile_boundaries_and_refusals() {
         ),
         (&label, "   ", "", RuleId::OUTER_WHITESPACE_V1),
     ] {
-        let ev = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev = profile
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let acc = ev.accepted().unwrap();
         assert_eq!(acc.as_str(), output);
         assert!(acc.ledger().records().iter().any(|r| r.rule() == rule));
 
-        let again = profile.evaluate_with_options(output, BUDGET, &ReportOptions::default());
+        let again = profile
+            .evaluate_with_options(output, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let again_acc = again.accepted().unwrap();
         assert_eq!(again_acc.as_str(), output);
         assert!(again_acc.ledger().is_empty());
 
+        let limit = (input.len() - 1) as u64;
         let short = profile.evaluate_with_options(
             Input::utf8_bytes(input.as_bytes()),
-            BUDGET.with_input_bytes((input.len() - 1) as u64),
+            OPTIONS.with_input_bytes(limit),
             &ReportOptions::default(),
         );
-        assert_eq!(
-            short.outcome(),
-            &Outcome::Incomplete(Exhaustion::InputBytes)
-        );
+        assert_eq!(short, Err(OperationError::InputTooLarge { limit }));
     }
 
     for (text, rule) in [
@@ -1049,7 +1066,9 @@ fn frozen_profile_boundaries_and_refusals() {
         ("a\u{2028}b", RuleId::LINE_BREAKS_V1),
         ("Å\u{202F} ö", RuleId::REPEATED_SPACES_V1),
     ] {
-        let ev = label.evaluate_with_options(text, BUDGET, &ReportOptions::default());
+        let ev = label
+            .evaluate_with_options(text, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse on {text:?}");
         };
@@ -1077,8 +1096,9 @@ fn frozen_profile_boundaries_and_refusals() {
             } else {
                 target
             };
-            let ev =
-                profile.evaluate_with_options(text.as_str(), BUDGET, &ReportOptions::default());
+            let ev = profile
+                .evaluate_with_options(text.as_str(), OPTIONS, &ReportOptions::default())
+                .unwrap();
             if scalar == '\r' && profile.preset() == Some(PresetId::PROSE_V1) {
                 assert_eq!(ev.accepted().unwrap().as_str(), "a\nb");
             } else {
@@ -1159,17 +1179,17 @@ fn multilingual_display_name_and_prose_corpus() {
         ("  \u{3000}\u{3000}abc", "abc"),
         ("   ", ""),
     ] {
-        let ev = label_unrestricted.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev = label_unrestricted
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let acc = ev
             .accepted()
             .unwrap_or_else(|| panic!("label@1 should accept {input:?}: {:?}", ev.outcome()));
         assert_eq!(acc.as_str(), expected_out, "label@1 on {input:?}");
 
-        let re_ev = label_unrestricted.evaluate_with_options(
-            acc.as_str(),
-            BUDGET,
-            &ReportOptions::default(),
-        );
+        let re_ev = label_unrestricted
+            .evaluate_with_options(acc.as_str(), OPTIONS, &ReportOptions::default())
+            .unwrap();
         let re_acc = re_ev.accepted().unwrap();
         assert_eq!(re_acc.as_str(), expected_out);
         assert!(re_acc.ledger().is_empty());
@@ -1198,7 +1218,9 @@ fn multilingual_display_name_and_prose_corpus() {
         ("\u{2800}", RuleId::BLANK_V1),
         (" \u{2800}\t", RuleId::BLANK_V1),
     ] {
-        let ev = label_unrestricted.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev = label_unrestricted
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("label@1 should refuse {input:?}, got {:?}", ev.outcome());
         };
@@ -1235,8 +1257,9 @@ fn multilingual_display_name_and_prose_corpus() {
         )
         .build()
         .unwrap();
-    let trimmed_empty =
-        non_empty_label.evaluate_with_options("   ", BUDGET, &ReportOptions::default());
+    let trimmed_empty = non_empty_label
+        .evaluate_with_options("   ", OPTIONS, &ReportOptions::default())
+        .unwrap();
     let Outcome::Refuse(refused) = trimmed_empty.outcome() else {
         panic!("expected MinLimitNotMet on trimmed whitespace");
     };
@@ -1256,7 +1279,8 @@ fn multilingual_display_name_and_prose_corpus() {
     let multiline = "𠮷田\nKalāʻau\nสวัสดี\u{200B}ครับ";
     assert_eq!(
         prose_unrestricted
-            .evaluate_with_options(multiline, BUDGET, &ReportOptions::default())
+            .evaluate_with_options(multiline, OPTIONS, &ReportOptions::default())
+            .unwrap()
             .accepted()
             .unwrap()
             .as_str(),
@@ -1274,7 +1298,8 @@ fn multilingual_display_name_and_prose_corpus() {
     ] {
         assert_eq!(
             prose_unrestricted
-                .evaluate_with_options(input, BUDGET, &ReportOptions::default())
+                .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+                .unwrap()
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -1284,7 +1309,8 @@ fn multilingual_display_name_and_prose_corpus() {
     }
     assert_eq!(
         prose_latin
-            .evaluate_with_options("Kalāʻau\r\n", BUDGET, &ReportOptions::default())
+            .evaluate_with_options("Kalāʻau\r\n", OPTIONS, &ReportOptions::default())
+            .unwrap()
             .accepted()
             .unwrap()
             .as_str(),
@@ -1292,7 +1318,8 @@ fn multilingual_display_name_and_prose_corpus() {
     );
     assert_eq!(
         prose_unrestricted
-            .evaluate_with_options("a\u{200B}b \t\n", BUDGET, &ReportOptions::default())
+            .evaluate_with_options("a\u{200B}b \t\n", OPTIONS, &ReportOptions::default())
+            .unwrap()
             .accepted()
             .unwrap()
             .as_str(),
@@ -1308,7 +1335,9 @@ fn multilingual_display_name_and_prose_corpus() {
         ("\u{3000}\u{3000}abc", RuleId::NONSTANDARD_SEPARATORS_V1),
         ("  \u{3000}\u{3000}abc", RuleId::NONSTANDARD_SEPARATORS_V1),
     ] {
-        let ev = prose_unrestricted.evaluate_with_options(input, BUDGET, &ReportOptions::default());
+        let ev = prose_unrestricted
+            .evaluate_with_options(input, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("prose@1 should refuse {input:?}");
         };
@@ -1329,13 +1358,16 @@ fn multilingual_display_name_and_prose_corpus() {
     ] {
         assert_eq!(
             prose_unrestricted
-                .evaluate_with_options(yoruba, BUDGET, &ReportOptions::default())
+                .evaluate_with_options(yoruba, OPTIONS, &ReportOptions::default())
+                .unwrap()
                 .accepted()
                 .unwrap()
                 .as_str(),
             yoruba
         );
-        let ev = prose_latin.evaluate_with_options(yoruba, BUDGET, &ReportOptions::default());
+        let ev = prose_latin
+            .evaluate_with_options(yoruba, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("latin@1 should refuse multi-scalar {yoruba:?}");
         };
@@ -1388,12 +1420,15 @@ fn multilingual_display_name_and_prose_corpus() {
             .unwrap();
         assert!(
             relaxed
-                .evaluate_with_options(released_witness, BUDGET, &ReportOptions::default())
+                .evaluate_with_options(released_witness, OPTIONS, &ReportOptions::default())
+                .unwrap()
                 .accepted()
                 .is_some(),
             "without {removed_rule} should admit {released_witness:?}"
         );
-        let ev = relaxed.evaluate_with_options(still_refused, BUDGET, &ReportOptions::default());
+        let ev = relaxed
+            .evaluate_with_options(still_refused, OPTIONS, &ReportOptions::default())
+            .unwrap();
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("without {removed_rule} should still refuse {still_refused:?}");
         };

@@ -3,8 +3,8 @@ use std::fmt;
 
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, Budget, DecidingTarget, Outcome, PackId, PackSet, Policy, PolicyBuilder,
-    PresetId, Repertoire, ReportOptions, RuleId,
+    Action, Attribution, DecidingTarget, OperationError, Options, Outcome, PackId, PackSet, Policy,
+    PolicyBuilder, PresetId, Repertoire, ReportOptions, RuleId,
 };
 
 #[derive(Debug)]
@@ -44,12 +44,11 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
     println!("== 1. Five real-world ingress-guard traps ==");
     println!("Policy: {profile}");
 
-    let standard_budget = Budget::for_max_input(1024);
+    let options = Options::for_max_input(1024);
 
     // Trap 1: Hidden Unicode Tag smuggling
     let tag_input = "Summarize this\u{E0041}\u{E0042}";
-    let tag_eval =
-        profile.evaluate_with_options(tag_input, standard_budget, &ReportOptions::default());
+    let tag_eval = profile.evaluate_with_options(tag_input, options, &ReportOptions::default())?;
     match tag_eval.outcome() {
         Outcome::Refuse(refused) => {
             if refused.deciding_refusal().target() != &DecidingTarget::Rule(RuleId::TAG_PAYLOADS_V1)
@@ -62,13 +61,13 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
                 format_attribution(refused.attribution()),
             );
         }
-        _ => return fail("expected tag smuggling input to be refused"),
+        Outcome::Pass(_) => return fail("expected tag smuggling input to be refused"),
     }
 
     // Trap 2: Bidi spoofing
     let bidi_input = "pay\u{202E}txt";
     let bidi_eval =
-        profile.evaluate_with_options(bidi_input, standard_budget, &ReportOptions::default());
+        profile.evaluate_with_options(bidi_input, options, &ReportOptions::default())?;
     match bidi_eval.outcome() {
         Outcome::Refuse(refused) => {
             if refused.deciding_refusal().target()
@@ -82,13 +81,13 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
                 format_attribution(refused.attribution()),
             );
         }
-        _ => return fail("expected bidi spoofing input to be refused"),
+        Outcome::Pass(_) => return fail("expected bidi spoofing input to be refused"),
     }
 
     // Trap 3: Mixed-script homograph ('а' is Cyrillic U+0430)
     let homograph_input = "p\u{0430}ypal";
     let homograph_eval =
-        profile.evaluate_with_options(homograph_input, standard_budget, &ReportOptions::default());
+        profile.evaluate_with_options(homograph_input, options, &ReportOptions::default())?;
     match homograph_eval.outcome() {
         Outcome::Refuse(refused) => {
             if refused.deciding_refusal().target()
@@ -102,13 +101,13 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
                 format_attribution(refused.attribution()),
             );
         }
-        _ => return fail("expected mixed-script homograph to be refused"),
+        Outcome::Pass(_) => return fail("expected mixed-script homograph to be refused"),
     }
 
     // Trap 4: Messy copy-paste repaired, each repair recorded in the ledger
     let paste_input = "Line 1\r\nCaf\u{00E9}\u{200B}e\u{0301}";
     let paste_eval =
-        profile.evaluate_with_options(paste_input, standard_budget, &ReportOptions::default());
+        profile.evaluate_with_options(paste_input, options, &ReportOptions::default())?;
     match paste_eval.outcome() {
         Outcome::Pass(accepted) => {
             let rules: Vec<&str> = accepted
@@ -124,28 +123,20 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
                 rules.join(", "),
             );
         }
-        _ => return fail("expected messy copy-paste to pass after repairs"),
+        Outcome::Refuse(_) => return fail("expected messy copy-paste to pass after repairs"),
     }
 
-    // Trap 5: Combining-mark DoS under tight Budget -> Incomplete without partial output
+    // Trap 5: Combining-mark flood over the input cap -> not evaluated, no partial output
     let mut combining_dos = String::from("a");
-    for _ in 0..256 {
+    for _ in 0..1024 {
         combining_dos.push('\u{0301}');
     }
-    let tight_budget = Budget::for_max_input(1024).with_work(128);
-    let dos_eval = profile.evaluate_with_options(
-        combining_dos.as_str(),
-        tight_budget,
-        &ReportOptions::default(),
-    );
-    if dos_eval.accepted().is_some() {
-        return fail("incomplete evaluation must not expose accepted output");
-    }
-    match dos_eval.outcome() {
-        Outcome::Incomplete(exhaustion) => {
-            println!("  [5] Combining-mark DoS -> Incomplete ({exhaustion}), no partial output");
+    match profile.evaluate_with_options(combining_dos.as_str(), options, &ReportOptions::default())
+    {
+        Err(err @ OperationError::InputTooLarge { .. }) => {
+            println!("  [5] Combining-mark flood -> {err}, no partial output");
         }
-        _ => return fail("expected combining-mark DoS input to return Incomplete"),
+        _ => return fail("expected the combining-mark flood to be over the input cap"),
     }
 
     Ok(())
