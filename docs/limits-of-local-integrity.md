@@ -2,7 +2,7 @@
 
 To find out whether a component can enforce a rule, give it two histories that require different decisions. Make everything it can observe identical. If you succeed, you have identified a distinction the design must preserve, recover or make unnecessary.
 
-[Design and verify a text interface](framework.md) starts from the consequence the user needs. This note takes up the case where the component asked to deliver that consequence cannot tell when to act.
+[Design and verify a text interface](framework.md) starts from the consequence the user needs. This note takes up the case where the component asked to deliver that consequence cannot tell when to act. Throughout, the content is untrusted, the components cooperate, and the transport between them can lose information or deliver input after the intended interaction has ended. A dishonest recipient is outside its scope.
 
 ## Start with the effect
 
@@ -19,13 +19,13 @@ Four questions determine whether the effect is permitted.
 | Which interaction? | The pending replacement of occurrence 17 in this document |
 | Which operation? | Insert literal text into the replacement field, leaving confirmation to the user |
 
-Each answer leaves the next question open. A recipient can survive the interaction. A component's lifetime need not match the operation it guards, either. The editing settings of zsh's line editor normally remain active while it runs widgets, completion functions and hooks. A change intended to protect pasted input therefore also changed what Ctrl+C does to a line typed ahead during those operations. [ZLE measurements](../paste/evidence/2026-12-16-zle-noflsh.md) An interaction can offer both insertion and confirmation. A request identifier can help prevent duplicate edits while saying nothing about which edit was intended.
+Each answer leaves the next question open. A recipient can survive the interaction. An interaction can offer both insertion and confirmation. A request identifier can help prevent duplicate edits while saying nothing about which edit was intended.
 
 ## Find the missing distinction
 
 In the [PDF incident](../paste/cases/pdf-to-terminal.md), a printed bracket became U+0003 on the clipboard. Given only that character, a downstream repair cannot distinguish the bracket from a source that actually contained U+0003. It can refuse the character or display it visibly. Recovering the bracket requires further evidence, such as a trustworthy glyph mapping. A perfect copy of the clipboard can still be a poor copy of the page.
 
-The terminal chain shows the same limit one step later. Once a paste has lost its framing, the rest of it reaches the shell as the same bytes a person would type, and only typed text should run. Nothing the shell observes separates the two, by construction. The measurements show the failure happening, not the equivalence: even with a guard protecting the prompt, a pasted Ctrl+C that arrived in the few milliseconds after a command exited, before the guard took effect, let a later line run in 96 of 149 Bash trials and 178 of 178 zsh trials. A stalled paste looks like a finished one until more bytes arrive, and an end marker inside pasted text looks like the real one; the conformance suite keeps both as rows no route can pass. [Paste at command end](../paste/evidence/2026-12-10-races.md#a-paste-as-a-command-ends) · [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass)
+The terminal chain shows the same limit one step later. Once a paste has lost its framing, the rest of it reaches the shell as the same bytes a person would type, and only typed text should run. A shell whose only evidence about the origin of its input is the byte stream cannot separate the two. The measurements show the failure happening, not the equivalence: even with a guard protecting the prompt, a pasted Ctrl+C that arrived in the few milliseconds after a command exited, before the guard took effect, let a later line run in 96 of 149 Bash trials and 178 of 178 zsh trials. Two more cases defeat every receiver. A stalled paste looks like a finished one until more bytes arrive. An end marker that gets past the terminal framing the paste looks like the real one to everything after it. The conformance suite keeps both as rows that no route can pass without a change to bracketed paste itself. [Paste at command end](../paste/evidence/2026-12-10-races.md#a-paste-as-a-command-ends) · [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass)
 
 Now grant perfect extraction and [delivery to the intended program](../paste/docs/model.md). Consider a hypothetical editor with consecutive replacement prompts A and B. Both accept the same text.
 
@@ -36,7 +36,7 @@ Now grant perfect extraction and [delivery to the intended program](../paste/doc
 
 Suppose the receiver sees only the text, the program identity and the current prompt B. The observations agree. Any decision based solely on them must give the same answer in both rows. Randomization gives the same distribution of answers. Neither can guarantee both results.
 
-More generally, for each observation, collect the histories that can produce it. A local decision can meet the specification only if those histories share at least one permissible action. For a single decision with an unrestricted choice of action, that condition also suffices. It says nothing about whether a particular implementation can compute or enforce the choice in time.
+More generally, for each observation, collect the histories that can produce it. For a single decision, where each history independently specifies its permissible actions, a correct local decision rule exists precisely when every such collection shares at least one permissible action: choose one for each observation. Whether a particular implementation can compute and enforce that choice in time is a further question.
 
 Allow refusal in both rows and the contradiction disappears. So does the promise to serve the second request. Allow a fresh question to the user and the available information changes. Prevent A from closing until its pending operations settle and the first history may become unreachable. Check how cancellation and a stalled sender affect that last design.
 
@@ -51,7 +51,7 @@ Two tempting shortcuts fail for different reasons.
 
 The interaction ends when something the authorization depends on changes. Moving a window need not end it. Reusing the same field for the next occurrence does. Returning to the original mode cannot revive a cancelled request. If the system cannot tell which changes matter, it can expire the interaction more often and measure the resulting refusals.
 
-This design assumes cooperating components and a reliable association between the displayed view and the request. An identifier by itself supplies neither that association nor proof of authority. The example establishes a requirement on information and ordering. It does not show that an existing terminal path supplies either.
+The design also assumes a reliable association between the displayed view and the request. An identifier by itself supplies neither that association nor proof of authority. The example establishes a requirement on information and ordering. It does not show that an existing terminal path supplies either.
 
 ## Let stale records be harmless
 
@@ -65,7 +65,7 @@ Track three results separately.
 - **Liveness.** Once a new interaction is available and communication resumes, a fresh valid request can complete. A stale advertisement that blocks discovery forever fails this test.
 - **Reclamation.** Retired records and abandoned payloads are released within the stated resource limits. If identifiers can be reused while old requests remain deliverable, reclamation also affects safety.
 
-A crash after the edit but before acknowledgement leaves a different uncertainty. The sender may be unable to tell whether the edit happened. Report an unknown outcome unless there is evidence to resolve it. A retry needs a way to recognize a previously applied request if the contract promises at most one edit.
+A crash after the edit but before acknowledgement leaves a different uncertainty. The sender may be unable to tell whether the edit happened. A single-use interaction that expires atomically with the edit can prevent a retry from applying it again. A reusable interaction needs another way to prevent duplicate application. Neither tells the sender whether the original edit succeeded. Report an unknown outcome unless there is evidence to resolve it.
 
 ## Test the handoff
 
@@ -84,9 +84,11 @@ These are proposed acceptance tests. The [existing paste cases](../paste/README.
 
 A sender can promise to label every paste correctly. A queue can promise to preserve every byte of its payload. An editor can promise to check every label it receives. All three promises can hold while the queue drops the label and the editor accepts unlabelled input as typing.
 
-The same happens with real components. A terminal that removes control characters from a paste sends the UTF-8 for `ă`, bytes C4 83, unchanged. With `stty istrip`, the terminal device clears the high bit of each byte, so the reader receives `D` and Ctrl+C. Each step did what it promised, and the reader was interrupted. [Probe 26-istrip](../paste/evidence/2026-12-15-tmux-stages.md#what-each-probe-does)
+The same happens with real components. A terminal that removes every control character from a paste still sends the UTF-8 for `ă`, bytes C4 83, because neither encodes one. With `stty istrip`, the terminal device clears the high bit of each byte, so the reader receives `D` and Ctrl+C. The terminal kept its promise, since what it sent contained no control character, and the reader was interrupted anyway. [Probe 26-istrip](../paste/evidence/2026-12-15-tmux-stages.md#what-each-probe-does)
 
-Restoring saved state has the same gap. zsh puts back its saved terminal settings before every command, but a line-editor widget that calls `zle -I` after a message or a warning overwrites the saved copy with the editor's own settings. The restore then faithfully reinstates the wrong settings: in stock zsh 5.9, Ctrl+Z stops working in the next command. Filtering input assumes later steps preserve the result, restoring settings assumes the saved copy is still valid, and applying settings for an editor's lifetime assumes that lifetime matches the operation. Each assumption crosses a boundary, sometimes one in time, that the local step cannot check. [ZLE measurements](../paste/evidence/2026-12-16-zle-noflsh.md)
+Restoring saved state has the same gap. zsh puts back its saved terminal settings before every command, but a line-editor widget that calls `zle -I` after a message or a warning overwrites the saved copy with the editor's own settings. The restore then faithfully reinstates the wrong settings: in stock zsh 5.9, Ctrl+Z stops working in the next command.
+
+So does applying settings for a component's lifetime. zsh's line editor keeps its editing settings while it runs widgets, completion functions and hooks, not only while it reads a line. A change that stopped a pasted Ctrl+C from discarding the rest of the paste therefore also stopped Ctrl+C from discarding a line typed ahead during those operations. Filtering input assumes later steps preserve the result, restoring settings assumes the saved copy is still valid, and applying settings for an editor's lifetime assumes that lifetime matches the operation. Each assumption crosses a boundary, sometimes one in time, that the local step cannot check. [ZLE measurements](../paste/evidence/2026-12-16-zle-noflsh.md)
 
 For each handoff, write down what the next component assumes and where the previous one guarantees it. In this example the queue must preserve the operation and its binding, and the receiving path must prevent a missing binding from silently becoming a different kind of input. Someone must also check that the deployed route actually uses that path.
 
