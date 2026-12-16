@@ -3,7 +3,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import {
@@ -48,7 +47,6 @@ const SETTLED = `() => {
 test("the URL fragment keeps the policy as a tp1: string", async () => {
   const chromeBin = requireChromiumBinary();
   const site = buildSite("integrity-fragment-site-");
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-fragment-chrome-"));
   const { server, port } = await startStaticServer(site);
   const pageUrl = `http://127.0.0.1:${port}/text-policy/`;
   const shotsDir = process.env.FRAGMENT_SHOTS_DIR
@@ -58,7 +56,7 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
 
   let cdp;
   try {
-    cdp = await launchChromiumCdp(chromeBin, profile);
+    cdp = await launchChromiumCdp(chromeBin);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
 
@@ -240,6 +238,5 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
     server.closeAllConnections?.();
     server.close();
     fs.rmSync(site, { recursive: true, force: true });
-    fs.rmSync(profile, { recursive: true, force: true });
   }
 });

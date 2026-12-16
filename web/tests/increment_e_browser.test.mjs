@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import {
@@ -50,7 +49,6 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
   const chromeBin = requireChromiumBinary();
 
   const tmpSite = buildSite("integrity-inc-e-site-");
-  const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-inc-e-chrome-"));
   const { server, port } = await startStaticServer(tmpSite);
   const originPrefix = `http://127.0.0.1:${port}/`;
   const shotsDir = process.env.INCREMENT_E_SHOTS_DIR
@@ -63,7 +61,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
   const failedUrls = [];
 
   try {
-    cdp = await launchChromiumCdp(chromeBin, tmpProfile);
+    cdp = await launchChromiumCdp(chromeBin);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Network.enable");
@@ -927,6 +925,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Incomplete budget test</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="${originPrefix}text-policy/styles.css">
 </head>
 <body class="itd-page">
@@ -1044,7 +1043,6 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     server.closeAllConnections?.();
     server.close();
     fs.rmSync(tmpSite, { recursive: true, force: true });
-    fs.rmSync(tmpProfile, { recursive: true, force: true });
   }
 });
 

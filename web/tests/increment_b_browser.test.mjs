@@ -126,13 +126,12 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
   const binPath = requireChromiumBinary();
 
   const tmpSite = buildSite("inc-b-site-");
-  const tmpProfile = fs.mkdtempSync(path.join(REPO_ROOT, "target", "inc-b-chrome-"));
   let serverInfo = null;
   let cdp = null;
 
   try {
     serverInfo = await startStaticServer(tmpSite);
-    cdp = await launchChromiumCdp(binPath, tmpProfile);
+    cdp = await launchChromiumCdp(binPath);
 
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
@@ -523,7 +522,6 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
   } finally {
     if (cdp) await cdp.close();
     if (serverInfo?.server) await new Promise((r) => serverInfo.server.close(r));
-    fs.rmSync(tmpProfile, { recursive: true, force: true });
     fs.rmSync(tmpSite, { recursive: true, force: true });
   }
 });

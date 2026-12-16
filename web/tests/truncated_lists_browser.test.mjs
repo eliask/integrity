@@ -4,7 +4,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import {
@@ -35,7 +34,6 @@ const SCOPE = "All of it was checked, but some characters it found may not be ma
 test("lists cut at the report limits say they are incomplete", async () => {
   const chromeBin = requireChromiumBinary();
   const site = buildSite("integrity-truncated-site-");
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-truncated-chrome-"));
   const { server, port } = await startStaticServer(site);
   const shotsDir = process.env.TRUNCATED_SHOTS_DIR
     ? path.resolve(REPO_ROOT, process.env.TRUNCATED_SHOTS_DIR)
@@ -44,7 +42,7 @@ test("lists cut at the report limits say they are incomplete", async () => {
 
   let cdp;
   try {
-    cdp = await launchChromiumCdp(chromeBin, profile);
+    cdp = await launchChromiumCdp(chromeBin);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Emulation.setDeviceMetricsOverride", {
@@ -110,6 +108,5 @@ test("lists cut at the report limits say they are incomplete", async () => {
     server.closeAllConnections?.();
     server.close();
     fs.rmSync(site, { recursive: true, force: true });
-    fs.rmSync(profile, { recursive: true, force: true });
   }
 });

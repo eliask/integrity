@@ -86,21 +86,8 @@ export function startStaticServer(rootDir) {
   });
 }
 
-export async function launchChromiumCdp(binPath, userDataDir) {
-  const proc = spawn(
-    binPath,
-    [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userDataDir}`,
-      "about:blank",
-    ],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-
+// Resolves with a DevTools WebSocket to Chromium's page once it is open.
+async function connectToPage(proc) {
   const devUrl = await new Promise((resolve, reject) => {
     let stderrBuf = "";
     const timer = setTimeout(() => {
@@ -136,6 +123,70 @@ export async function launchChromiumCdp(binPath, userDataDir) {
     ws.addEventListener("open", resolve, { once: true });
     ws.addEventListener("error", reject, { once: true });
   });
+  return ws;
+}
+
+function groupAlive(pid) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Stops every process in Chromium's group, then deletes its profile. A full Chrome's helper
+// processes keep writing to the profile after the browser process exits, so deleting it
+// earlier fails with ENOTEMPTY.
+async function stopChromium(proc, userDataDir) {
+  if (proc.pid !== undefined) {
+    try {
+      process.kill(-proc.pid, "SIGTERM");
+    } catch {
+      // already gone
+    }
+    const start = Date.now();
+    while (groupAlive(proc.pid)) {
+      const waited = Date.now() - start;
+      if (waited > 10000) throw new Error(`Chromium processes in group ${proc.pid} outlived SIGKILL`);
+      if (waited > 2000) {
+        try {
+          process.kill(-proc.pid, "SIGKILL");
+        } catch {
+          // exited since the check
+        }
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
+  fs.rmSync(userDataDir, { recursive: true, force: true });
+}
+
+/** Starts headless Chromium on a fresh profile; close() stops it and deletes the profile. */
+export async function launchChromiumCdp(binPath) {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-chrome-"));
+  const proc = spawn(
+    binPath,
+    [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${userDataDir}`,
+      "about:blank",
+    ],
+    // Its own process group, so close() can stop every Chromium process together.
+    { stdio: ["ignore", "pipe", "pipe"], detached: true },
+  );
+
+  let ws;
+  try {
+    ws = await connectToPage(proc);
+  } catch (error) {
+    await stopChromium(proc, userDataDir);
+    throw error;
+  }
 
   let nextId = 1;
   const pending = new Map();
@@ -187,7 +238,7 @@ export async function launchChromiumCdp(binPath, userDataDir) {
     throw new Error(`Timed out waiting for: ${desc}`);
   };
 
-  // Waits for Chromium to exit so no browser outlives its test.
+  // No browser outlives its test, and no profile outlives its browser.
   const close = async () => {
     for (const { timer } of pending.values()) clearTimeout(timer);
     pending.clear();
@@ -196,12 +247,7 @@ export async function launchChromiumCdp(binPath, userDataDir) {
     } catch {
       // already closed
     }
-    if (proc.exitCode !== null || proc.signalCode !== null) return;
-    const exited = new Promise((resolve) => proc.once("exit", resolve));
-    proc.kill("SIGTERM");
-    const killTimer = setTimeout(() => proc.kill("SIGKILL"), 2000);
-    await exited;
-    clearTimeout(killTimer);
+    await stopChromium(proc, userDataDir);
   };
 
   return { send, evaluate, waitFor, events, close };

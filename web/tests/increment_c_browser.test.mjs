@@ -269,7 +269,6 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
   const binPath = requireChromiumBinary();
 
   const tmpSite = buildSite("inc-c-site-");
-  const tmpProfile = fs.mkdtempSync(path.join(REPO_ROOT, "target", "inc-c-chrome-"));
   let serverInfo = null;
   let cdp = null;
 
@@ -283,6 +282,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Embed Parts Check</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="./text-policy/styles.css">
   <style>
     body { font-family: Georgia, serif; margin: 16px; background: #fafaf9; color: #1c1917; }
@@ -361,7 +361,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     );
 
     serverInfo = await startStaticServer(tmpSite);
-    cdp = await launchChromiumCdp(binPath, tmpProfile);
+    cdp = await launchChromiumCdp(binPath);
 
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
@@ -908,7 +908,6 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
   } finally {
     if (cdp) await cdp.close();
     if (serverInfo?.server) await new Promise((r) => serverInfo.server.close(r));
-    fs.rmSync(tmpProfile, { recursive: true, force: true });
     fs.rmSync(tmpSite, { recursive: true, force: true });
   }
 });

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import {
@@ -34,12 +33,11 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
   const binPath = requireChromiumBinary();
 
   const tmpSite = buildSite("integrity-inc-d-site-");
-  const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-inc-d-prof-"));
   const { server, port } = await startStaticServer(tmpSite);
   let cdp = null;
 
   try {
-    cdp = await launchChromiumCdp(binPath, tmpProfile);
+    cdp = await launchChromiumCdp(binPath);
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Network.enable");
@@ -407,6 +405,5 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     server.closeAllConnections?.();
     server.close();
     fs.rmSync(tmpSite, { recursive: true, force: true });
-    fs.rmSync(tmpProfile, { recursive: true, force: true });
   }
 });
