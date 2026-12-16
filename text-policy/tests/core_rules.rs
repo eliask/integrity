@@ -1876,9 +1876,21 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         "👩\u{200D}🔬",
         "می\u{200C}خواهم",
         "ب\u{064E}\u{200C}\u{0650}ا",
+        // Persian plural after REH and WAW, which never join to the left.
+        "کار\u{200C}ها",
+        "تائینو\u{200C}ها",
+        "ا\u{200C}ب",
+        "ب\u{200C}\u{0640}ب",
+        // Syriac is cursive too.
+        "\u{0710}\u{200C}\u{0712}",
         "क्\u{200D}ष",
         "क्\u{200C}ष",
         "\u{094D}\u{200D}",
+        // Beside a space, punctuation or an end of the text, U+200C is paste debris.
+        "ب\u{200C}\u{0650}",
+        "\u{060C}\u{200C} ب",
+        "ا\u{064B}\u{200C} ب",
+        "\u{200C}ب",
     ] {
         assert!(
             profile.evaluate(draft, full_budget()).accepted().is_some(),
@@ -1888,9 +1900,18 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
 
     for (draft, range, kind) in [
         ("a\u{200C}b", 1..4, scalar_kind('\u{200C}')),
-        ("ب\u{200C}\u{0650}", 2..5, scalar_kind('\u{200C}')),
-        ("ا\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
-        ("ب\u{200C}\u{0640}ب", 2..5, scalar_kind('\u{200C}')),
+        ("pay\u{200C}pal", 3..6, scalar_kind('\u{200C}')),
+        ("ก\u{200C}ข", 3..6, scalar_kind('\u{200C}')),
+        ("ب\u{200C}a", 2..5, scalar_kind('\u{200C}')),
+        ("\u{0710}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
+        ("ب\u{200C}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
+        ("۱۲\u{200C}ب", 4..7, scalar_kind('\u{200C}')),
+        ("👩\u{200C}🔬", 4..7, scalar_kind('\u{200C}')),
+        (
+            "🏴\u{200C}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+            4..7,
+            scalar_kind('\u{200C}'),
+        ),
         ("ब्\u{0301}\u{200D}", 8..11, scalar_kind('\u{200D}')),
         ("\u{16D6B}\u{200D}", 4..7, scalar_kind('\u{200D}')),
         ("\u{FE0F}", 0..3, scalar_kind('\u{FE0F}')),
@@ -3237,6 +3258,113 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
             .unwrap()
             .as_str(),
         "a"
+    );
+}
+
+#[test]
+fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
+    let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
+    let detached = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
+    let prose = Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::unrestricted(),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap();
+
+    // Persian spellings from the corpus pilot: after the Arabic comma, after tanwin before a
+    // space, at the start of a word, after a closing guillemet and at the ends of the text.
+    // After a space or punctuation the non-joiner is also a detached mark; the repair removes
+    // that match too, so prose@1 accepts the text.
+    type Spans = &'static [(Offset, Offset)];
+    let cases: [(&str, Spans, bool, &str); 8] = [
+        (
+            "\u{0628}\u{060C}\u{200C} \u{0645}",
+            &[(4, 7)],
+            true,
+            "\u{0628}\u{060C} \u{0645}",
+        ),
+        (
+            "\u{0627}\u{064B}\u{200C} \u{0628}",
+            &[(4, 7)],
+            false,
+            "\u{0627}\u{064B} \u{0628}",
+        ),
+        (
+            "\u{0631}\u{0627} \u{200C}\u{0647}",
+            &[(5, 8)],
+            true,
+            "\u{0631}\u{0627} \u{0647}",
+        ),
+        (
+            "\u{00BB}\u{200C} \u{0648}",
+            &[(2, 5)],
+            true,
+            "\u{00BB} \u{0648}",
+        ),
+        ("\u{0645}\u{200C}", &[(2, 5)], false, "\u{0645}"),
+        ("\u{200C}\u{0645}", &[(0, 3)], true, "\u{0645}"),
+        // Every non-joiner and deletable character in a run beside a space goes in one pass.
+        (
+            "\u{0628}\u{200C}\u{00AD}\u{200C}\u{200B} \u{0628}",
+            &[(2, 5), (5, 7), (7, 10), (10, 13)],
+            true,
+            "\u{0628} \u{0628}",
+        ),
+        (
+            "\u{0915}\u{094D}\u{200C} \u{0937}",
+            &[(6, 9)],
+            false,
+            "\u{0915}\u{094D} \u{0937}",
+        ),
+    ];
+    for (input, matches, detached_before, repaired) in cases {
+        let found: Vec<_> = debris
+            .evaluate_with_options(input, full_budget(), &full_options())
+            .report()
+            .findings()
+            .iter()
+            .map(|finding| match finding.attribution() {
+                Attribution::Exact(sp) => (sp.start(), sp.end()),
+                other => panic!("{input:?}: {other:?}"),
+            })
+            .collect();
+        assert_eq!(found, matches, "{input:?}");
+        assert_eq!(
+            detached.evaluate(input, full_budget()).accepted().is_none(),
+            detached_before,
+            "{input:?}"
+        );
+        let ev = prose.evaluate(input, full_budget());
+        let accepted = ev
+            .accepted()
+            .unwrap_or_else(|| panic!("{input:?}: {:?}", ev.outcome()));
+        assert_eq!(accepted.as_str(), repaired, "{input:?}");
+    }
+
+    // Between letters, or beside anything but a space or punctuation, it is not debris.
+    for input in [
+        "\u{0645}\u{06CC}\u{200C}\u{062E}",
+        "pay\u{200C}pal",
+        "\u{1F469}\u{200C}\u{1F52C}",
+        "\u{06F1}\u{200C}\u{0628}",
+        "\u{0628}\u{200C}\u{200C}\u{0628}",
+    ] {
+        assert!(
+            debris.evaluate(input, full_budget()).accepted().is_some(),
+            "{input:?}"
+        );
+    }
+
+    // Deleting the non-joiner would leave the prepended number sign attached to the space.
+    let ev = prose.evaluate("\u{0600}\u{200C} ", full_budget());
+    let Outcome::Refuse(conflict) = ev.outcome() else {
+        panic!("expected RepairConflict");
+    };
+    assert_eq!(
+        conflict.deciding_refusal().class(),
+        RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
     );
 }
 

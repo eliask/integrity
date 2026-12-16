@@ -375,11 +375,26 @@ fn run_rewrite(
         }
         RuleId::PASTE_DEBRIS_V1 | RuleId::SPACE_VARIANTS_V1 | RuleId::HYPHEN_VARIANTS_V1 => {
             let mut prev = None;
+            let mut non_joiners = checks::NonJoinerScan::new();
             let mut chars = input.char_indices();
             while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
                 let previous = prev;
                 if !checks::is_unconditional_paste_debris(scalar) {
                     prev = Some(scalar);
+                }
+                let non_joiner = if rule == RuleId::PASTE_DEBRIS_V1 && scalar == '\u{200C}' {
+                    non_joiners.classify(
+                        edition,
+                        input,
+                        at + scalar.len_utf8(),
+                        true,
+                        &mut acct.work,
+                    )?
+                } else {
+                    None
+                };
+                if rule == RuleId::PASTE_DEBRIS_V1 {
+                    non_joiners.advance(edition, scalar);
                 }
                 let replacement = match (rule, scalar) {
                     (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
@@ -392,6 +407,12 @@ fn run_rewrite(
                             &mut acct.work,
                         )? == Some(true)
                         {
+                            continue;
+                        }
+                        ""
+                    }
+                    (RuleId::PASTE_DEBRIS_V1, '\u{200C}') => {
+                        if non_joiner != Some(checks::NonJoinerContext::Debris) {
                             continue;
                         }
                         ""
@@ -692,6 +713,15 @@ fn check_segmentation(
             Some(b) => usize::try_from(b.before().start).map_err(|_| Exhaustion::Internal)?,
             None => input.len(),
         };
+        // Deleting characters that extend a cluster, such as U+200C before a space, ends that
+        // cluster at the deletion. The run after the deletion still has to start a cluster.
+        let shortens_cluster = match block {
+            Some(b) if b.after().is_empty() => input
+                .get(end..)
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(|first| edition.is_grapheme_extender(first)),
+            _ => false,
+        };
         if start < end {
             // Compare each unchanged run, including both edges. At a deletion
             // the two source edges map to the same output position.
@@ -699,7 +729,7 @@ fn check_segmentation(
             loop {
                 let old = before.has_boundary(offset, &mut acct.work)?;
                 let new = after.has_boundary(mapped_start + (offset - start), &mut acct.work)?;
-                if old != new {
+                if old != new && !(offset == end && new && shortens_cluster) {
                     let mut sources = ConflictSources::new();
                     let res = if old {
                         match after.cluster(&mut acct.work) {

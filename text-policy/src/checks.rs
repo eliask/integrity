@@ -3,7 +3,9 @@ use std::ops::Range;
 use crate::accounting::{MatchBreak, MatchControl, WorkMeter};
 use crate::{
     Class, Classes, Exhaustion, FindingKind, RuleId, emoji,
-    generated_properties::{STYLED_COMPATIBILITY, WORD_SCRIPT_GROUPS},
+    generated_properties::{
+        JOINING_SCRIPTS, STYLED_COMPATIBILITY, UNSPACED_SCRIPTS, WORD_SCRIPT_GROUPS,
+    },
     range_value,
 };
 use bounded_unicode::{
@@ -47,6 +49,56 @@ const RESOLVED_WORD_SCRIPT_GROUPS: [ScriptSet; WORD_SCRIPT_GROUPS.len()] =
     resolve_word_script_groups();
 const ALL_WORD_SCRIPT_GROUPS: u32 = (1u32 << WORD_SCRIPT_GROUPS.len()) - 1;
 
+#[cfg(feature = "edition-u18")]
+const fn resolve_u18_scripts(names: &[&str]) -> ScriptSet {
+    let resolved = Edition::U18_0_2026.script_set_from_names(names);
+    assert!(resolved.is_some());
+    match resolved {
+        Some(set) => set,
+        None => ScriptSet::EMPTY,
+    }
+}
+
+#[cfg(feature = "edition-u18")]
+const U18_JOINING_SCRIPTS: ScriptSet = resolve_u18_scripts(JOINING_SCRIPTS);
+#[cfg(feature = "edition-u18")]
+const U18_UNSPACED_SCRIPTS: ScriptSet = resolve_u18_scripts(UNSPACED_SCRIPTS);
+
+/// Cursive scripts, in which U+200C ZERO WIDTH NON-JOINER keeps letters apart in ordinary
+/// spelling: at least one of their letters has `Joining_Type` Dual, Left or Right.
+fn joining_scripts(edition: Edition) -> ScriptSet {
+    #[cfg(feature = "edition-u18")]
+    if edition == Edition::U18_0_2026 {
+        return U18_JOINING_SCRIPTS;
+    }
+    resolve_script_set(edition, JOINING_SCRIPTS)
+}
+
+/// Scripts written without spaces between words: most of their letters have `Line_Break`
+/// SA, ID or CJ.
+fn unspaced_scripts(edition: Edition) -> ScriptSet {
+    #[cfg(feature = "edition-u18")]
+    if edition == Edition::U18_0_2026 {
+        return U18_UNSPACED_SCRIPTS;
+    }
+    resolve_script_set(edition, UNSPACED_SCRIPTS)
+}
+
+/// Whether a word ends between two adjacent letters with these scripts: the scripts differ, one
+/// is written without spaces between words, and the Highly Restrictive combinations do not
+/// cover both. Those combinations judge mixes among their own scripts, such as Hangul and
+/// Katakana, within one word as before.
+fn script_change_ends_word(
+    previous: ScriptSet,
+    next: ScriptSet,
+    unspaced: ScriptSet,
+    restrictive: ScriptSet,
+) -> bool {
+    !previous.intersects(next)
+        && (previous.intersects(unspaced) || next.intersects(unspaced))
+        && !(previous.is_subset_of(restrictive) && next.is_subset_of(restrictive))
+}
+
 pub(super) fn mixed_script_words(
     edition: Edition,
     text: &str,
@@ -65,14 +117,30 @@ pub(super) fn mixed_script_words(
     };
     #[cfg(not(feature = "edition-u18"))]
     let word_script_groups = &resolve_word_script_groups_for(edition);
+    let restrictive = word_script_groups
+        .iter()
+        .fold(ScriptSet::EMPTY, |all, &group| all.union(group));
+    let unspaced = unspaced_scripts(edition);
     let mut possible_scripts: Option<ScriptSet> = None;
     let mut possible_groups = ALL_WORD_SCRIPT_GROUPS;
     let mut failed = false;
     let mut start = None;
+    // Scripts of the word's latest letter that has a script of its own.
+    let mut latest: Option<ScriptSet> = None;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
         let scripts = edition.letter_scripts(scalar);
-        if scripts.is_none() && !edition.is_mark(scalar) {
+        // Elongation letters such as U+0640 ARABIC TATWEEL join a prefix to any word.
+        let word_break = (scripts.is_none() && !edition.is_mark(scalar))
+            || edition.joining_type(scalar) == JoiningType::JoinCausing;
+        let script_break = !word_break
+            && scripts.is_some_and(|next| {
+                !next.is_empty()
+                    && latest.is_some_and(|previous| {
+                        script_change_ends_word(previous, next, unspaced, restrictive)
+                    })
+            });
+        if word_break || script_break {
             if let Some(start) = start.take()
                 && failed
                 && matches!(emit(Some(start..at), work)?, MatchControl::Decided(()))
@@ -82,9 +150,17 @@ pub(super) fn mixed_script_words(
             possible_scripts = None;
             possible_groups = ALL_WORD_SCRIPT_GROUPS;
             failed = false;
-            continue;
+            latest = None;
+            if word_break {
+                continue;
+            }
         }
         start.get_or_insert(at);
+        if let Some(scripts) = scripts
+            && !scripts.is_empty()
+        {
+            latest = Some(scripts);
+        }
         if let Some(scripts) = scripts
             && !scripts.is_empty()
             && !failed
@@ -194,25 +270,124 @@ pub(super) fn scalar_rule(
     Ok(MatchControl::Continue)
 }
 
-// The next ZWNJ ends the lookahead because its joining type is Non_Joining.
-// An open prefix can end before the first non-transparent character.
-fn joins_on_right(
-    edition: Edition,
-    text: &str,
-    closed: bool,
-    work: &mut WorkMeter<'_>,
-) -> Result<Option<bool>, Exhaustion> {
-    let mut chars = text.char_indices();
-    while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
-        let joining = edition.joining_type(scalar);
-        if joining != JoiningType::Transparent {
-            return Ok(Some(matches!(
-                joining,
-                JoiningType::Right | JoiningType::Dual
-            )));
+/// Where a U+200C ZERO WIDTH NON-JOINER stands, judged past combining marks on each side.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NonJoinerContext {
+    /// Beside a space, punctuation or an end of the text, where it cannot affect shaping:
+    /// paste debris. `paste-debris@1` matches it and `invisibles@1` leaves it to that rule.
+    Debris,
+    /// Between two letters that share a cursive-joining script, as in Persian spelling.
+    Orthographic,
+    /// Anywhere else.
+    Other,
+}
+
+/// Scalars a non-joiner's debris test looks past: combining marks, further non-joiners and the
+/// other characters `paste-debris@1` deletes. Every one of them beside a non-joiner is deleted
+/// with it, so a single repair pass leaves no debris behind.
+fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
+    matches!(scalar, '\u{200B}' | '\u{200C}')
+        || is_unconditional_paste_debris(scalar)
+        || edition.is_mark(scalar)
+}
+
+fn opens_text(edition: Edition, scalar: char) -> bool {
+    Classes::for_edition(edition, scalar).contains(Class::WhiteSpace)
+        || edition.major_category(scalar) == MajorCategory::Punctuation
+}
+
+/// Classifies each U+200C of a text read from its start, one scalar at a time.
+pub(crate) struct NonJoinerScan {
+    /// The latest scalar that is not a combining mark.
+    letter_side: Option<char>,
+    /// The latest scalar the debris test does not look past.
+    debris_side: Option<char>,
+    /// Where the latest look ahead for the debris test stopped, and whether it found an opening.
+    ahead: Option<(usize, bool)>,
+}
+
+impl NonJoinerScan {
+    pub(crate) const fn new() -> Self {
+        Self {
+            letter_side: None,
+            debris_side: None,
+            ahead: None,
         }
     }
-    Ok(closed.then_some(false))
+
+    /// Records `scalar` as read, after any classification at its position.
+    pub(crate) fn advance(&mut self, edition: Edition, scalar: char) {
+        if edition.is_mark(scalar) {
+            return;
+        }
+        self.letter_side = Some(scalar);
+        if !passed_by_debris_test(edition, scalar) {
+            self.debris_side = Some(scalar);
+        }
+    }
+
+    /// The context of the U+200C that ends at byte `end` of `text`, or `None` if an open
+    /// prefix ends before the context is known.
+    pub(crate) fn classify(
+        &mut self,
+        edition: Edition,
+        text: &str,
+        end: usize,
+        closed: bool,
+        work: &mut WorkMeter<'_>,
+    ) -> Result<Option<NonJoinerContext>, Exhaustion> {
+        if self
+            .debris_side
+            .is_none_or(|before| opens_text(edition, before))
+        {
+            return Ok(Some(NonJoinerContext::Debris));
+        }
+        let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
+        // A run of marks and deletable characters is read once, however many non-joiners it has.
+        let opens = match self.ahead {
+            Some((stop, opens)) if end <= stop => opens,
+            _ => {
+                let mut chars = rest.char_indices();
+                let mut found = None;
+                while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
+                    if !passed_by_debris_test(edition, scalar) {
+                        found = Some((end + offset, opens_text(edition, scalar)));
+                        break;
+                    }
+                }
+                let Some(found) = found.or(closed.then_some((text.len(), true))) else {
+                    return Ok(None);
+                };
+                self.ahead = Some(found);
+                found.1
+            }
+        };
+        if opens {
+            return Ok(Some(NonJoinerContext::Debris));
+        }
+        let mut chars = rest.char_indices();
+        while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
+            if edition.is_mark(scalar) {
+                continue;
+            }
+            let shared = self
+                .letter_side
+                .and_then(|before| edition.letter_scripts(before))
+                .zip(edition.letter_scripts(scalar))
+                .is_some_and(|(before, after)| {
+                    before
+                        .intersection(after)
+                        .intersects(joining_scripts(edition))
+                });
+            return Ok(Some(if shared {
+                NonJoinerContext::Orthographic
+            } else {
+                NonJoinerContext::Other
+            }));
+        }
+        // Only marks follow, and the debris test found no end of text: an open prefix.
+        Ok(None)
+    }
 }
 
 pub(crate) fn resolve_script_set(edition: Edition, names: &[&str]) -> ScriptSet {
@@ -268,7 +443,7 @@ pub(crate) fn se_asian_zwsp_context(
 pub enum InvisibleExemption {
     /// U+200C or U+200D immediately after a virama (`Canonical_Combining_Class=9`).
     ViramaJoiner,
-    /// U+200C between a left- or dual-joining and a right- or dual-joining character.
+    /// U+200C between two letters of one cursive-joining script, past combining marks.
     JoiningZwnj,
     /// U+200B between Southeast Asian letters, where it marks a word break.
     WordBreakZwsp,
@@ -293,7 +468,7 @@ pub(crate) fn invisible(
 ) -> Result<MatchControl, Exhaustion> {
     let mut previous = None;
     let mut prev_zwsp = None;
-    let mut left = JoiningType::NonJoining;
+    let mut non_joiners = NonJoinerScan::new();
     let res = edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
         let mut listed = None;
         let mut payload_start = None;
@@ -303,8 +478,12 @@ pub(crate) fn invisible(
             let end = at + scalar.len_utf8();
             let classes = Classes::for_edition(edition, scalar);
             let tag_payload = classes.contains(Class::TagPayload);
-            let joining = edition.joining_type(scalar);
-            let joins_left = matches!(left, JoiningType::Left | JoiningType::Dual);
+            let non_joiner = if scalar == '\u{200C}' {
+                non_joiners.classify(edition, text, end, closed, work)?
+            } else {
+                None
+            };
+            non_joiners.advance(edition, scalar);
             let prev_scalar = previous;
             let prev_zwsp_scalar = prev_zwsp;
             let after_virama = matches!(scalar, '\u{200C}' | '\u{200D}')
@@ -312,9 +491,6 @@ pub(crate) fn invisible(
             previous = Some(scalar);
             if !is_unconditional_paste_debris(scalar) {
                 prev_zwsp = Some(scalar);
-            }
-            if joining != JoiningType::Transparent {
-                left = joining;
             }
             if !tag_payload
                 && let Some(start) = payload_start.take()
@@ -326,6 +502,11 @@ pub(crate) fn invisible(
                 return Err(MatchBreak::Decided);
             }
             if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable)) {
+                continue;
+            }
+            if scalar == '\u{200C}' && non_joiner.is_none_or(|ctx| ctx == NonJoinerContext::Debris)
+            {
+                // Paste debris, or an open prefix that ends before the context is known.
                 continue;
             }
             if after_virama {
@@ -344,15 +525,7 @@ pub(crate) fn invisible(
                 exempt(at..end, InvisibleExemption::WordBreakZwsp)?;
                 continue;
             }
-            if scalar == '\u{200C}'
-                && joins_left
-                && joins_on_right(
-                    edition,
-                    text.get(end..).ok_or(Exhaustion::Internal)?,
-                    closed,
-                    work,
-                )? != Some(false)
-            {
+            if non_joiner == Some(NonJoinerContext::Orthographic) {
                 exempt(at..end, InvisibleExemption::JoiningZwnj)?;
                 continue;
             }

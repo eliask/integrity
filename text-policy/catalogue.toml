@@ -320,19 +320,39 @@ note = "Refuses U+202E override."
 id = "invisibles@1"
 title = "Invisible characters"
 summary = "Invisible formatting characters that can hide data or split a word so a filter misses it. Joiners that emoji and some scripts need still pass."
-description = "Format (Cf) and Default_Ignorable_Code_Point characters outside allowed emoji, registered variation, joining, and Southeast Asian word-break contexts"
+description = "Format (Cf) and Default_Ignorable_Code_Point characters outside allowed emoji, registered variation, joining and Southeast Asian word-break contexts, except U+200C beside a space, punctuation or an end of the text, which is paste debris"
 docs_field_action = "Refuses"
 docs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"
 doc_target = "text-policy/docs/policies.md#invisibles-and-format-characters"
 
 [[rules.examples]]
 id = "invisibles-persian-zwnj-pass"
-label = "Positive: RFC 5892 ZWNJ between dual-joining Persian letters"
+label = "Positive: ZWNJ between Persian letters"
 kind = "positive"
 text = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"
 expect_verdict = "pass"
 expect_accepted = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"
-note = "Justified joining-control ZWNJ passes."
+note = "ZWNJ between two letters of a cursive script passes."
+
+[[rules.examples]]
+id = "invisibles-persian-plural-pass"
+label = "Positive (boundary): ZWNJ after a letter that never joins forward"
+kind = "positive"
+text = "\u06A9\u0627\u0631\u200C\u0647\u0627"
+expect_verdict = "pass"
+expect_accepted = "\u06A9\u0627\u0631\u200C\u0647\u0627"
+note = "Persian spells the plural suffix after REH with ZWNJ, whatever the letters' joining types."
+
+[[rules.examples]]
+id = "invisibles-latin-zwnj-refuse"
+label = "Negative: ZWNJ inside a Latin word"
+kind = "negative"
+text = "pay\u200Cpal"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "invisibles@1"
+expect_span = [3, 6]
+note = "Latin is not a cursive script, so ZWNJ between its letters is refused."
 
 [[rules.examples]]
 id = "invisibles-zwsp-latin-refuse"
@@ -618,8 +638,8 @@ note = "Refuses newline in one-line fields."
 [[rules]]
 id = "paste-debris@1"
 title = "Hidden paste characters"
-summary = "Soft hyphens, word joiners, byte-order marks and zero-width spaces that copying leaves inside text, where they split words for search and matching. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass."
-description = "Soft hyphens (U+00AD), word joiners (U+2060), byte-order marks (U+FEFF), and zero-width spaces (U+200B) outside Southeast Asian word-break context"
+summary = "Soft hyphens, word joiners, byte-order marks and zero-width spaces that copying leaves inside text, where they split words for search and matching, and zero-width non-joiners beside a space or punctuation, where they do nothing. Zero-width spaces that separate Thai, Khmer, Lao or Myanmar words pass."
+description = "Soft hyphens (U+00AD), word joiners (U+2060), byte-order marks (U+FEFF), zero-width spaces (U+200B) outside Southeast Asian word-break context, and zero-width non-joiners (U+200C) beside a space, punctuation or an end of the text"
 repair_effect = "removes them"
 docs_field_action = "Repairs"
 docs_data = "Unicode 18.0.0"
@@ -644,6 +664,16 @@ text = "note\u200Bbook"
 expect_verdict = "pass"
 expect_accepted = "notebook"
 note = "Deletes hidden zero-width space inside Latin word."
+
+[[rules.examples]]
+id = "paste-debris-persian-zwnj-repair-pass"
+label = "Positive (repair): ZWNJ after a comma deleted"
+kind = "positive"
+action = "repair"
+text = "\u0628\u060C\u200C \u0645"
+expect_verdict = "pass"
+expect_accepted = "\u0628\u060C \u0645"
+note = "Deletes a zero-width non-joiner beside punctuation and a space, where it cannot change how letters join."
 
 [[rules.examples]]
 id = "paste-debris-zwsp-reject-refuse"
@@ -956,7 +986,7 @@ note = "Combine outer whitespace trimming with a minimum length limit to reject 
 id = "mixed-script-words@1"
 title = "Mixed-script words"
 summary = "Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a."
-description = "Maximal letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes"
+description = "Letter-and-mark words combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel and where a script written without spaces between words meets another script"
 docs_field_action = "Refuses"
 docs_data = "Unicode 18.0.0"
 doc_target = "text-policy/docs/policies.md#mixed-script-words"
@@ -969,6 +999,15 @@ text = "T\u30B7\u30E3\u30C4 iPhone\u7528 K\uD31D"
 expect_verdict = "pass"
 expect_accepted = "T\u30B7\u30E3\u30C4 iPhone\u7528 K\uD31D"
 note = "Admits Latin+Kana/Han and Latin+Hangul brand/loanword combinations."
+
+[[rules.examples]]
+id = "mixed-script-thai-latin-pass"
+label = "Positive (boundary): Latin abbreviation inside Thai text"
+kind = "positive"
+text = "\u0E15\u0E49\u0E2D\u0E07wfh\u0E23\u0E31\u0E1A"
+expect_verdict = "pass"
+expect_accepted = "\u0E15\u0E49\u0E2D\u0E07wfh\u0E23\u0E31\u0E1A"
+note = "Thai is written without spaces between words, so a change to or from Latin ends a word."
 
 [[rules.examples]]
 id = "mixed-script-spoof-refuse"

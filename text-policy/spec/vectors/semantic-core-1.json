@@ -2605,6 +2605,138 @@
       }
     },
     {
+      "id": "paste-debris-non-joiner-after-comma-shortens-cluster",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "detached-marks@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "invisibles@1",
+            "action": "reject",
+            "stages": [
+              "candidate-rejection",
+              "output-rejection"
+            ]
+          },
+          {
+            "id": "paste-debris@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u0628\u060c\u200c \u0645"
+      },
+      "expected": {
+        "outcome": "pass",
+        "output": "\u0628\u060c \u0645",
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        },
+        "ledger": [
+          {
+            "rule": "paste-debris@1",
+            "impact": "layout",
+            "pass_input_range": [
+              4,
+              7
+            ],
+            "replacement": "",
+            "attribution": {
+              "kind": "exact",
+              "span": [
+                4,
+                7
+              ]
+            },
+            "final_span": null
+          }
+        ]
+      }
+    },
+    {
+      "id": "paste-debris-non-joiner-after-prepend-conflict",
+      "policy": {
+        "schema": 1,
+        "semantics": "core@1",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
+        "field": null,
+        "ingress": {
+          "mode": "strict",
+          "bom": "text"
+        },
+        "repertoire": {
+          "mode": "unrestricted"
+        },
+        "rules": [
+          {
+            "id": "paste-debris@1",
+            "action": "repair",
+            "stages": [
+              "repair-input",
+              "output-postcondition"
+            ]
+          }
+        ]
+      },
+      "input": {
+        "kind": "str",
+        "text": "\u0600\u200c "
+      },
+      "expected": {
+        "outcome": "refuse",
+        "deciding_refusal": {
+          "class": "repair_conflict",
+          "cause": "changes_grapheme_segmentation",
+          "rule": "paste-debris@1"
+        },
+        "attribution": {
+          "kind": "disjoint",
+          "spans": [
+            [
+              0,
+              2
+            ],
+            [
+              5,
+              6
+            ]
+          ]
+        },
+        "consumed_signature": null,
+        "source": {
+          "encoding": "utf-8",
+          "offset_unit": "bytes"
+        }
+      }
+    },
+    {
       "id": "tiebreak-line-end-mark-conflict",
       "policy": {
         "schema": 1,

@@ -591,7 +591,7 @@ fn cjk_fields_refuse_circled_kana() {
 }
 
 #[test]
-fn mixed_script_checks_maximal_letter_and_mark_runs() {
+fn mixed_script_checks_letter_and_mark_words() {
     let opts = ReportOptions::new().findings(0);
     for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
         let profile = Profile::from_field(
@@ -652,6 +652,13 @@ fn mixed_script_checks_maximal_letter_and_mark_runs() {
         "a1а",
         "a-α",
         "aʻ",
+        // A script written without spaces between words changes words where it meets another.
+        "ต้องwfhรับ",
+        "α粒子",
+        "ພາສາlao",
+        "ဗမာnameမြန်မာ",
+        // Tatweel joins a prefix to any word.
+        "ل\u{0640}ABC",
     ] {
         assert!(
             standalone.evaluate(input, BUDGET).accepted().is_some(),
@@ -661,8 +668,16 @@ fn mixed_script_checks_maximal_letter_and_mark_runs() {
     for (input, range) in [
         ("!\u{0301}a\u{0301}а\u{0301}1", 1..10),
         ("aʼа", 0..5),
+        // The Highly Restrictive combinations still judge mixes among their own scripts.
         ("한カ", 0..6),
         ("aλ", 0..3),
+        // A Latin i for the final YEH of a Persian word.
+        ("اضافi", 0..9),
+        // A lookalike word inside unspaced text or after tatweel is still one word.
+        ("ภาษาp\u{0430}ypalไทย", 12..19),
+        ("ل\u{0640}p\u{0430}ypal", 4..11),
+        // Latin and Han are both Highly Restrictive scripts, so 用 stays in the word.
+        ("p\u{0430}ypal用", 0..10),
     ] {
         let ev = standalone.evaluate(input, BUDGET);
         let Outcome::Refuse(refused) = ev.outcome() else {

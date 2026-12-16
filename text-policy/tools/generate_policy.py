@@ -257,6 +257,41 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
     chunked_table(out, "SINGLETON_CLEAN_VALUES", "u16", (f"0x{v:04X}" for v in types), 8, cfg=cfg_u18)
 
 
+def script_lists(data, out, unicode_data, concrete, primary):
+    """Scripts that two rules treat by how they are written, by each letter's Script value."""
+    letters = [
+        cp for start, end, _, category, _ in unicode_data if category.startswith("L")
+        for cp in range(start, end + 1)
+    ]
+    # Cursive scripts, whose letters U+200C ZERO WIDTH NON-JOINER keeps apart in ordinary
+    # spelling: at least one letter joins, with Joining_Type Dual, Left or Right.
+    joining_types = {}
+    for field, value in rows(data, "DerivedJoiningType.txt"):
+        start, end = span(field)
+        joining_types.update(dict.fromkeys(range(start, end + 1), value))
+    joining = sorted({primary[cp] for cp in letters if joining_types.get(cp) in ("D", "L", "R")})
+    # Scripts written without spaces between words: most of their letters have Line_Break
+    # Complex_Context (SA), Ideographic (ID) or Conditional_Japanese_Starter (CJ).
+    line_breaks = {}
+    for field, value in rows(data, "LineBreak.txt"):
+        start, end = span(field)
+        line_breaks.update(dict.fromkeys(range(start, end + 1), value))
+    totals, unspaced_letters = Counter(), Counter()
+    for cp in letters:
+        totals[primary[cp]] += 1
+        unspaced_letters[primary[cp]] += line_breaks.get(cp) in ("SA", "ID", "CJ")
+    unspaced = sorted(
+        script for script, total in totals.items()
+        if script in concrete and 2 * unspaced_letters[script] > total
+    )
+    assert set(joining) <= concrete
+    assert {"Arab", "Syrc", "Nkoo", "Mong"} <= set(joining) and "Hebr" not in joining
+    assert {"Thai", "Laoo", "Khmr", "Mymr", "Hani", "Hira", "Kana"} <= set(unspaced)
+    assert not {"Latn", "Hang", "Arab"} & set(unspaced)
+    for name, scripts in (("JOINING_SCRIPTS", joining), ("UNSPACED_SCRIPTS", unspaced)):
+        table(out, name, "&str", (f'"{script}"' for script in scripts))
+
+
 def repertoire_tables(data, out, unicode_data, masks, styled):
     aliases, primary, extensions = scripts(data)
     neutral = {"Zyyy", "Zinh"}
@@ -307,6 +342,7 @@ def repertoire_tables(data, out, unicode_data, masks, styled):
     table(out, "WORD_SCRIPT_GROUPS", "&[&str]", (
         "&[" + ", ".join(f'"{script}"' for script in group) + "]" for group in groups
     ))
+    script_lists(data, out, unicode_data, concrete, primary)
 
     for start, end, unicode_name, category, fields in unicode_data:
         mapping = fields[2].split()

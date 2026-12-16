@@ -158,13 +158,13 @@ class = "Unexplained joiners"
 description = "Joiners can occur outside an allowed writing context."
 example = "a\\u{200C}b"
 consequence = "The text may keep a hidden distinction or change shaping."
-handling = "With text-policy, reject invisibles@1. Exceptions cover virama marks that suppress a vowel and some joining-letter contexts."
+handling = "With text-policy, reject invisibles@1. Exceptions cover virama marks that suppress a vowel and non-joiners between letters of a cursive script such as Arabic."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+200C" },
 ]
 incidents = []
-gaps = "Repertoire packs impose additional restrictions. Orthographies outside these contexts need their own policy."
+gaps = "Repertoire packs impose additional restrictions. Orthographies outside these contexts need their own policy. A non-joiner beside a space or punctuation passes invisibles@1; repair paste-debris@1 to delete it."
 
 [[classes]]
 family = "Contextual invisibles"
@@ -371,10 +371,10 @@ consequence = "A lookalike label may be taken for a trusted name."
 handling = "With text-policy, use mixed-script-words@1 with a multi-pack field."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/field_profiles.rs::mixed_script_checks_maximal_letter_and_mark_runs", rule = "mixed-script-words@1" },
+    { test = "text-policy/tests/field_profiles.rs::mixed_script_checks_letter_and_mark_words", rule = "mixed-script-words@1" },
 ]
 incidents = [{ label = "Firefox mixed-script IDN display (CVE-2017-7764)", url = "https://www.mozilla.org/en-US/security/advisories/mfsa2017-15/#CVE-2017-7764" }]
-gaps = "The rule allows reviewed script combinations and does not compute visual similarity."
+gaps = "The rule allows reviewed script combinations and does not compute visual similarity. A word ends where a script written without spaces meets another, so a Thai, Lao, Khmer or Myanmar lookalike between Latin letters passes."
 
 [[classes]]
 family = "Visual deception"
@@ -706,10 +706,11 @@ class = "Paste debris"
 description = "Formatting hints remain when text is copied into a plain field."
 example = "hy\\u{00AD}phen, \\u{FEFF}word, a\\u{2060}b or a\\u{200B}b"
 consequence = "A hidden scalar can propagate into storage or comparison."
-handling = "With text-policy, repair paste-debris@1 to delete soft hyphens, word joiners, BOMs, and U+200B outside Southeast Asian word-break contexts."
+handling = "With text-policy, repair paste-debris@1 to delete soft hyphens, word joiners, BOMs, U+200B outside Southeast Asian word-break contexts, and U+200C beside a space or punctuation."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::copy_paste_repairs_are_opt_in_and_keep_original_ranges", rule = "paste-debris@1", scalar = "U+2060" },
+    { test = "text-policy/tests/core_rules.rs::a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris", rule = "paste-debris@1", scalar = "U+200C" },
 ]
 incidents = []
 gaps = "Deletion can remove deliberate hyphenation, break hints or word-joining behavior."

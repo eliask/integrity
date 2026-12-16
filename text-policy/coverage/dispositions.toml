@@ -161,14 +161,15 @@ relation = "exact"
 predicate = "prop/gc/Cf@1"
 kind = "rule"
 definition = "invisibles@1"
-relation = "subset"
+relation = "overlap"
+note = "Alone, U+200C is paste debris, which paste-debris@1 matches instead."
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
 kind = "rule"
 definition = "invisibles@1"
-relation = "subset"
-note = "Includes unassigned default-ignorable code points, which unassigned@1 also matches."
+relation = "overlap"
+note = "Includes unassigned default-ignorable code points, which unassigned@1 also matches. Alone, U+200C is paste debris, which paste-debris@1 matches instead."
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
@@ -181,7 +182,8 @@ mechanism = "invisible-contexts"
 predicate = "prop/Join_Control@1"
 kind = "rule"
 definition = "invisibles@1"
-relation = "subset"
+relation = "overlap"
+note = "Alone, U+200C is paste debris, which paste-debris@1 matches instead."
 
 [[disposition]]
 predicate = "prop/Variation_Selector@1"
@@ -194,7 +196,7 @@ predicate = "prop/gc/Cf@1"
 kind = "rule"
 definition = "paste-debris@1"
 relation = "superset"
-note = "U+00AD, U+200B, U+2060 and U+FEFF."
+note = "U+00AD, U+200B, U+200C, U+2060 and U+FEFF."
 
 [[disposition]]
 predicate = "prop/gc/Cf@1"
@@ -202,7 +204,7 @@ kind = "rule"
 definition = "paste-debris@1"
 relation = "conditional"
 mechanism = "invisible-contexts"
-note = "U+200B passes between Southeast Asian letters."
+note = "U+200B passes between Southeast Asian letters. U+200C matches only beside a space, punctuation or an end of the text."
 
 [[disposition]]
 predicate = "exempt/invisibles@1/*"
@@ -430,6 +432,8 @@ tests = [
     "zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match",
     "registered_variation_pair_passes_and_an_unregistered_selector_matches",
     "invisibles_respect_complete_emoji_and_joining_context",
+    "joiner_contexts_match_unicode_data",
+    "a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris",
     "paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors",
 ]
 
@@ -477,8 +481,8 @@ note = "An ideographic space beside CJK text passes without a fact."
 id = "mixed-script-words"
 status = "exercised"
 facts = ["rule/mixed-script-words@1"]
-tests = ["a_mixed_script_word_is_one_occurrence_over_the_word", "mixed_script_checks_maximal_letter_and_mark_runs"]
-note = "A word is a run of letters and marks, so text without spaces between words forms one long word."
+tests = ["a_mixed_script_word_is_one_occurrence_over_the_word", "mixed_script_checks_letter_and_mark_words"]
+note = "A word is a run of letters and marks that also ends at tatweel and where a script written without spaces between words meets another script."
 
 [[mechanism]]
 id = "pack-spellings"

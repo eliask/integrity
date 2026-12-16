@@ -310,7 +310,10 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                 };
                 let refuses = match rule {
                     RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl),
-                    RuleId::INVISIBLES_V1 => has(Class::Format) || has(Class::DefaultIgnorable),
+                    // Beside a space, U+200C is paste debris, which paste-debris@1 matches.
+                    RuleId::INVISIBLES_V1 => {
+                        (has(Class::Format) || has(Class::DefaultIgnorable)) && c != '\u{200C}'
+                    }
                     RuleId::CONTROLS_V1 => has(Class::Control),
                     RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
                         has(Class::Control) && !matches!(c, '\t' | '\n')
@@ -347,52 +350,125 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
     assert_eq!(tested, 1_112_064);
 }
 
-#[test]
-fn contextj_scalar_predicates_match_unicode_data() {
-    let mut joining = vec!["U"; 0x110000];
-    for row in rows(data!("DerivedJoiningType.txt")) {
+/// Fills `values` over each `range; value` row of a UCD file.
+fn fill_rows<'a>(values: &mut [&'a str], source: &'a str) {
+    for row in rows(source) {
         let (range, value) = row.split_once(';').unwrap();
         let range = range.trim();
         let (low, high) = range.split_once("..").unwrap_or((range, range));
         let hex = |field| usize::from_str_radix(field, 16).unwrap();
-        joining[hex(low)..=hex(high)].fill(value.trim());
+        values[hex(low)..=hex(high)].fill(value.trim());
     }
-    let viramas: BTreeSet<_> = rows(data!("UnicodeData.txt"))
-        .filter_map(|row| {
-            let fields: Vec<_> = row.split(';').collect();
-            (fields[3] == "9").then(|| scalar(fields[0]))
-        })
+}
+
+#[test]
+fn joiner_contexts_match_unicode_data() {
+    let mut joining = vec!["U"; 0x110000];
+    fill_rows(&mut joining, data!("DerivedJoiningType.txt"));
+    let mut category = vec!["Cn"; 0x110000];
+    let mut viramas = BTreeSet::new();
+    let mut first = None;
+    for row in rows(data!("UnicodeData.txt")) {
+        let fields: Vec<_> = row.split(';').collect();
+        let cp = usize::from_str_radix(fields[0], 16).unwrap();
+        if fields[1].ends_with(", First>") {
+            first = Some(cp);
+            continue;
+        }
+        category[first.take().unwrap_or(cp)..=cp].fill(fields[2]);
+        if fields[3] == "9" {
+            viramas.insert(scalar(fields[0]));
+        }
+    }
+    let short: BTreeMap<_, _> = rows(data!("PropertyValueAliases.txt"))
+        .map(|row| row.split(';').map(str::trim).collect::<Vec<_>>())
+        .filter(|fields| fields[0] == "sc")
+        .map(|fields| (fields[2], fields[1]))
         .collect();
+    let mut script = vec!["Zzzz"; 0x110000];
+    fill_rows(&mut script, data!("Scripts.txt"));
+    let script: Vec<_> = script
+        .into_iter()
+        .map(|name| short.get(name).copied().unwrap_or(name))
+        .collect();
+    let mut extensions = vec![""; 0x110000];
+    fill_rows(&mut extensions, data!("ScriptExtensions.txt"));
+    let mut white_space = vec![false; 0x110000];
+    for row in rows(data!("PropList.txt")) {
+        let (range, property) = row.split_once(';').unwrap();
+        if property.trim() == "White_Space" {
+            let range = range.trim();
+            let (low, high) = range.split_once("..").unwrap_or((range, range));
+            let hex = |field| usize::from_str_radix(field, 16).unwrap();
+            white_space[hex(low)..=hex(high)].fill(true);
+        }
+    }
+
+    // Cursive scripts: a letter of the script has Joining_Type Dual, Left or Right.
+    let cursive: BTreeSet<_> = (0..0x110000)
+        .filter(|&cp| category[cp].starts_with('L') && matches!(joining[cp], "D" | "L" | "R"))
+        .map(|cp| script[cp])
+        .collect();
+    let scripts = |c: char| -> BTreeSet<&str> {
+        match extensions[c as usize] {
+            "" => BTreeSet::from([script[c as usize]]),
+            codes => codes.split_whitespace().collect(),
+        }
+    };
+    let letter = |c: char| category[c as usize].starts_with('L');
+    let mark = |c: char| category[c as usize].starts_with('M');
+    // Characters the debris test looks past, and those that open the text beside them.
+    let passed = |c: char| {
+        mark(c)
+            || matches!(
+                c,
+                '\u{200B}' | '\u{200C}' | '\u{00AD}' | '\u{2060}' | '\u{FEFF}'
+            )
+    };
+    let opens = |c: char| white_space[c as usize] || category[c as usize].starts_with('P');
+    let cursive_pair = |a: char, b: char| {
+        letter(a)
+            && letter(b)
+            && scripts(a)
+                .intersection(&scripts(b))
+                .any(|s| cursive.contains(s))
+    };
+    let beh = 'ب';
 
     for start in (0..0x110000).step_by(1024) {
         let mut text = String::new();
+        // (offset of the joiner, scalar probed, passes invisibles@1, is paste-debris@1)
         let mut positions = Vec::new();
         for c in (start..start + 1024).filter_map(char::from_u32) {
-            let ty = joining[c as usize];
             let virama = viramas.contains(&c);
-            let left = matches!(ty, "L" | "D");
-            let right = matches!(ty, "R" | "D");
-            // Probe each side alone and with a joining letter beyond the scalar.
-            for (prefix, middle, suffix, allowed) in [
-                (None, '\u{200D}', None, virama),
-                (None, '\u{200C}', Some('ب'), virama || left),
+            let alone = passed(c) || opens(c);
+            let solid_open = opens(c) && !passed(c);
+            // Each probe starts after a space or at the start of the text, and ends with a space.
+            for (prefix, middle, suffix, debris, orthographic) in [
+                (None, '\u{200D}', None, false, false),
+                (None, '\u{200C}', Some(beh), alone, cursive_pair(c, beh)),
                 (
-                    Some('ب'),
+                    Some(beh),
                     '\u{200C}',
-                    Some('ب'),
-                    virama || left || ty == "T",
+                    Some(beh),
+                    solid_open,
+                    mark(c) || cursive_pair(c, beh),
                 ),
+                (None, '\u{200C}', Some(c), alone, cursive_pair(c, c)),
             ] {
                 text.extend(prefix);
                 text.push(c);
-                positions.push((text.len(), c, allowed));
+                positions.push((text.len(), c, debris || virama || orthographic, debris));
                 text.push(middle);
                 text.extend(suffix);
                 text.push(' ');
             }
-            for (suffix, allowed) in [(None, right), (Some('ب'), right || ty == "T")] {
-                text.push('ب');
-                positions.push((text.len(), c, allowed));
+            for (suffix, debris, orthographic) in [
+                (None, alone, !alone && cursive_pair(beh, c)),
+                (Some(beh), solid_open, mark(c) || cursive_pair(beh, c)),
+            ] {
+                text.push(beh);
+                positions.push((text.len(), c, debris || orthographic, debris));
                 text.push('\u{200C}');
                 text.push(c);
                 text.extend(suffix);
@@ -403,13 +479,19 @@ fn contextj_scalar_predicates_match_unicode_data() {
             .into_iter()
             .map(|(source, _)| source.start)
             .collect();
-        for (at, c, allowed) in positions {
-            assert_eq!(
-                !refused.contains(&at),
-                allowed,
-                "{c:?} in {:?}",
-                &text[at..at + 3]
-            );
+        let debris: BTreeSet<_> = refusals(&text, RuleId::PASTE_DEBRIS_V1)
+            .into_iter()
+            .map(|(source, _)| source.start)
+            .collect();
+        for (at, c, allowed, is_debris) in positions {
+            let before = text[..at].char_indices().nth_back(1).map_or(0, |(i, _)| i);
+            let after = text[at..]
+                .char_indices()
+                .nth(3)
+                .map_or(text.len(), |(i, _)| at + i);
+            let context = &text[before..after];
+            assert_eq!(!refused.contains(&at), allowed, "{c:?} in {context:?}");
+            assert_eq!(debris.contains(&at), is_debris, "{c:?} in {context:?}");
         }
     }
 }

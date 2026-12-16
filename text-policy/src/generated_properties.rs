@@ -676,6 +676,45 @@ pub(super) static WORD_SCRIPT_GROUPS: &[&[&str]] = &[
     &["Latn", "Hani", "Hang"],
 ];
 
+#[rustfmt::skip]
+pub(super) static JOINING_SCRIPTS: &[&str] = &[
+    "Adlm",
+    "Arab",
+    "Chrs",
+    "Mand",
+    "Mani",
+    "Mong",
+    "Nkoo",
+    "Ougr",
+    "Phag",
+    "Phlp",
+    "Rohg",
+    "Sogd",
+    "Syrc",
+];
+
+#[rustfmt::skip]
+pub(super) static UNSPACED_SCRIPTS: &[&str] = &[
+    "Ahom",
+    "Bopo",
+    "Hani",
+    "Hira",
+    "Jurc",
+    "Kana",
+    "Khmr",
+    "Lana",
+    "Laoo",
+    "Mymr",
+    "Nshu",
+    "Seal",
+    "Tale",
+    "Talu",
+    "Tang",
+    "Tavt",
+    "Thai",
+    "Yiii",
+];
+
 #[cfg(feature = "pack-latin")]
 #[rustfmt::skip]
 pub(super) static LATIN_LETTERS: &[(u32, u32, bool)] = &[

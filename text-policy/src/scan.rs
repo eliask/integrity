@@ -170,11 +170,20 @@ pub(super) fn paste_scalars(
     ) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut prev = None;
+    let mut non_joiners = checks::NonJoinerScan::new();
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
         let previous = prev;
         if !checks::is_unconditional_paste_debris(scalar) {
             prev = Some(scalar);
+        }
+        let non_joiner = if rule == RuleId::PASTE_DEBRIS_V1 && scalar == '\u{200C}' {
+            non_joiners.classify(edition, text, at + scalar.len_utf8(), closed, work)?
+        } else {
+            None
+        };
+        if rule == RuleId::PASTE_DEBRIS_V1 {
+            non_joiners.advance(edition, scalar);
         }
         let replacement = match (rule, scalar) {
             (RuleId::PASTE_DEBRIS_V1, '\u{00AD}' | '\u{2060}' | '\u{FEFF}') => "",
@@ -182,6 +191,12 @@ pub(super) fn paste_scalars(
                 if checks::se_asian_zwsp_context(edition, previous, chars.as_str(), closed, work)?
                     != Some(false)
                 {
+                    continue;
+                }
+                ""
+            }
+            (RuleId::PASTE_DEBRIS_V1, '\u{200C}') => {
+                if non_joiner != Some(checks::NonJoinerContext::Debris) {
                     continue;
                 }
                 ""

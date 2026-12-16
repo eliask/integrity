@@ -404,7 +404,7 @@ impl fmt::Display for ReasonFmt<'_> {
                             " or an immediately preceding character with Canonical_Combining_Class=Virama (9)",
                         ))?;
                         if *scalar == '\u{200C}' {
-                            out.write_str(" or the RFC 5892 joining context")?;
+                            out.write_str(" or letters of one cursive script on both sides")?;
                         }
                         out.write_str(")")?;
                     }
