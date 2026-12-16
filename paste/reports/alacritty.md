@@ -1,6 +1,6 @@
 # Alacritty: filter quit and suspend in bracketed paste
 
-Add the usual quit and suspend characters, `^\` (U+001C) and `^Z` (U+001A), to the bracketed-paste filter in `alacritty/src/event.rs`. That branch already strips ESC and the interrupt character `^C` (U+0003). The kernel terminal device can act on a signal character before the receiving program reads the opening paste marker. zsh's line editor turns quit and suspend off while editing, so these two show in Bash, not in zsh. [#9131][alacritty-9131] · [Why the shell matters][reader-rules] · [Paste handler][alacritty] · [Paste interface model][model]
+Add the usual quit and suspend characters, `^\` (U+001C) and `^Z` (U+001A), to the bracketed-paste filter in `alacritty/src/event.rs`. That branch already strips ESC and the interrupt character `^C` (U+0003). The kernel terminal device can act on a signal character before the receiving program reads the opening paste marker. zsh's line editor turns quit and suspend off while editing, so these two show in Bash, not in zsh. [#9131][alacritty-9131] · [Reproduce on master][repro] · [Why the shell matters][reader-rules] · [Paste handler][alacritty] · [Paste interface model][model]
 
 PR #6729 added the interrupt filter. In #7328, a maintainer argued for leaving ordinary pastes unfiltered. [#6729][alacritty-6729] · [#7328][alacritty-7328]
 
@@ -12,3 +12,4 @@ Ghostty 1.3.0 provides a precedent for filtering quit and suspend along with int
 [alacritty-7328]: https://github.com/alacritty/alacritty/issues/7328#issuecomment-1784637447
 [model]: ../docs/model.md
 [reader-rules]: ../docs/model.md#the-reader-sets-the-ttys-rules
+[repro]: ../evidence/alacritty-9131/README.md
