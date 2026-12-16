@@ -7,7 +7,8 @@ use std::ptr;
 use std::sync::Mutex;
 
 use text_policy_ffi::{
-    TP_STATUS_ALLOCATION_FAILED, TP_STATUS_OK, TpPolicy, tp_policy_compile, tp_policy_free,
+    TP_STATUS_ALLOCATION_FAILED, TP_STATUS_OK, TpPolicy, TpStatus, tp_policy_compile,
+    tp_policy_compile_string, tp_policy_free,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -118,17 +119,23 @@ fn with_oom_probe<T>(fail_on_call: Option<usize>, f: impl FnOnce() -> T) -> (T, 
     (value, allocs)
 }
 
-#[test]
-fn ffi_policy_compile_oom_returns_allocation_failed_without_aborting() {
-    let doc = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#;
+type Compile = unsafe extern "C" fn(
+    *const u8,
+    usize,
+    *mut *mut TpPolicy,
+    *mut u8,
+    usize,
+    *mut usize,
+) -> TpStatus;
 
-    let ((status, policy_ptr), total_allocs) = with_oom_probe(None, || {
+fn assert_oom_fails_cleanly(compile: Compile, input: &[u8]) {
+    let run = || {
         let mut policy: *mut TpPolicy = ptr::null_mut();
-        // SAFETY: Valid schema-1 policy JSON and stack output slot.
+        // SAFETY: Valid input bytes and stack output slot.
         let status = unsafe {
-            tp_policy_compile(
-                doc.as_ptr(),
-                doc.len(),
+            compile(
+                input.as_ptr(),
+                input.len(),
                 &raw mut policy,
                 ptr::null_mut(),
                 0,
@@ -136,7 +143,8 @@ fn ffi_policy_compile_oom_returns_allocation_failed_without_aborting() {
             )
         };
         (status, policy)
-    });
+    };
+    let ((status, policy_ptr), total_allocs) = with_oom_probe(None, run);
     assert_eq!(status, TP_STATUS_OK);
     assert!(!policy_ptr.is_null());
     // SAFETY: Valid handle allocated above.
@@ -145,21 +153,7 @@ fn ffi_policy_compile_oom_returns_allocation_failed_without_aborting() {
     assert!(total_allocs > 0);
     let mut oom_count = 0usize;
     for nth in 0..total_allocs {
-        let ((oom_status, oom_ptr), _) = with_oom_probe(Some(nth), || {
-            let mut policy: *mut TpPolicy = ptr::null_mut();
-            // SAFETY: Valid schema-1 policy JSON and stack output slot.
-            let status = unsafe {
-                tp_policy_compile(
-                    doc.as_ptr(),
-                    doc.len(),
-                    &raw mut policy,
-                    ptr::null_mut(),
-                    0,
-                    ptr::null_mut(),
-                )
-            };
-            (status, policy)
-        });
+        let ((oom_status, oom_ptr), _) = with_oom_probe(Some(nth), run);
         match oom_status {
             TP_STATUS_OK => {
                 assert!(!oom_ptr.is_null());
@@ -170,8 +164,24 @@ fn ffi_policy_compile_oom_returns_allocation_failed_without_aborting() {
                 assert!(oom_ptr.is_null());
                 oom_count += 1;
             }
-            other => panic!("tp_policy_compile fail#{nth} returned unexpected status {other}"),
+            other => panic!("compile fail#{nth} returned unexpected status {other}"),
         }
     }
     assert!(oom_count > 0);
+}
+
+#[test]
+fn ffi_policy_compile_oom_returns_allocation_failed_without_aborting() {
+    assert_oom_fails_cleanly(
+        tp_policy_compile,
+        br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#,
+    );
+}
+
+#[test]
+fn ffi_policy_compile_string_oom_returns_allocation_failed_without_aborting() {
+    assert_oom_fails_cleanly(
+        tp_policy_compile_string,
+        b"custom+prose@1:greek-limited@1+latin@1:emoji@1=reject,graphemes=..80,paste-debris@1=off",
+    );
 }

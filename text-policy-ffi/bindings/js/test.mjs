@@ -27,6 +27,7 @@ import {
 const REPO_ROOT = new URL("../../../", import.meta.url);
 const WASM_URL = new URL("target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", REPO_ROOT);
 const VECTORS_URL = new URL("text-policy/spec/vectors/semantic-core-1.json", REPO_ROOT);
+const DIGEST_VECTORS_URL = new URL("text-policy/spec/vectors/vectors.json", REPO_ROOT);
 
 const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
 const EDITION_DIGEST = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
@@ -144,6 +145,43 @@ test("policy compile errors, canonicalJson, digestHex, and dispose lifecycle", (
   }
 
   assert.throws(() => policy.digestHex(), TextPolicyError);
+});
+
+test("policy strings compile, format and refuse like the vectors", async () => {
+  const vectors = JSON.parse(await readFile(DIGEST_VECTORS_URL, "utf8")).policy_strings;
+  for (const [name, entry] of Object.entries(vectors.valid)) {
+    for (const text of [entry.string, entry.short]) {
+      const policy = tp.Policy.compileString(text);
+      try {
+        assert.equal(policy.policyString(), entry.string, name);
+        assert.equal(policy.canonicalJson(), entry.canonical, name);
+        assert.equal(policy.digestHex(), entry.sha256, name);
+      } finally {
+        policy.dispose();
+      }
+    }
+    const fromDocument = tp.Policy.compile(entry.canonical);
+    try {
+      assert.equal(fromDocument.policyString(), entry.string, name);
+    } finally {
+      fromDocument.dispose();
+    }
+  }
+  for (const [name, entry] of Object.entries(vectors.invalid)) {
+    assert.throws(
+      () => tp.Policy.compileString(entry.string),
+      (error) =>
+        error instanceof TextPolicyError &&
+        error.status === STATUS_POLICY_ERROR &&
+        error.message.includes("(bytes "),
+      name,
+    );
+  }
+  assert.throws(
+    () => tp.Policy.compileString(`${vectors.valid.prose.string.slice(0, -1)}e`),
+    (error) => error.message.startsWith("checksum does not match the policy"),
+  );
+  assert.throws(() => tp.Policy.compileString(new Uint8Array(4)), TextPolicyError);
 });
 
 test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer detachment", () => {

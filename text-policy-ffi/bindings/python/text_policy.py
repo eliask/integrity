@@ -370,6 +370,9 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     ]
     cdll.tp_policy_compile.restype = ctypes.c_uint32
 
+    cdll.tp_policy_compile_string.argtypes = cdll.tp_policy_compile.argtypes
+    cdll.tp_policy_compile_string.restype = ctypes.c_uint32
+
     cdll.tp_policy_free.argtypes = [_TpPolicyPtr]
     cdll.tp_policy_free.restype = None
 
@@ -386,6 +389,13 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         size_ptr,
     ]
     cdll.tp_policy_digest_hex.restype = ctypes.c_uint32
+
+    cdll.tp_policy_string.argtypes = [
+        _TpPolicyPtr,
+        ctypes.POINTER(u8_ptr),
+        size_ptr,
+    ]
+    cdll.tp_policy_string.restype = ctypes.c_uint32
 
     cdll.tp_evaluate_bytes.argtypes = [
         _TpPolicyPtr,
@@ -544,6 +554,40 @@ def editions(lib_path: str | os.PathLike[str] | None = None) -> list[dict[str, s
     return json.loads(raw.decode("utf-8"))
 
 
+def _compile(compile_fn: Any, data: bytes, context: str) -> _TpPolicyPtr:
+    """Call a `tp_policy_compile*` function, raising the full diagnostic on a policy error."""
+    data_len = len(data)
+    data_buf = (ctypes.c_uint8 * data_len).from_buffer_copy(data) if data_len > 0 else None
+    err_cap = 4096
+    err_buf = (ctypes.c_uint8 * err_cap)()
+    err_len = ctypes.c_size_t(0)
+    out_policy = _TpPolicyPtr()
+
+    def call() -> int:
+        return compile_fn(
+            data_buf,
+            data_len,
+            ctypes.byref(out_policy),
+            err_buf,
+            err_cap,
+            ctypes.byref(err_len),
+        )
+
+    status = call()
+    if status == STATUS_POLICY_ERROR and err_len.value > err_cap:
+        err_cap = err_len.value
+        err_buf = (ctypes.c_uint8 * err_cap)()
+        status = call()
+    if status == STATUS_POLICY_ERROR:
+        shown = min(err_len.value, err_cap)
+        detail = ctypes.string_at(err_buf, shown).decode("utf-8", errors="replace") if shown > 0 else ""
+        raise TextPolicyError(status, detail)
+    _check_status(status, context)
+    if not out_policy:
+        raise TextPolicyError(STATUS_INTERNAL_ERROR, f"{context} returned NULL policy")
+    return out_policy
+
+
 class Evaluation:
     """Single-owner evaluation handle returned by `Policy.evaluate`."""
 
@@ -679,44 +723,21 @@ class Policy:
             doc_bytes = bytes(doc)
         else:
             raise TypeError(f"policy doc must be str, bytes, or dict, got {type(doc).__name__}")
-
         lib = _get_library(lib_path)
-        doc_len = len(doc_bytes)
-        doc_buf = (ctypes.c_uint8 * doc_len).from_buffer_copy(doc_bytes) if doc_len > 0 else None
+        return cls(lib, _compile(lib.tp_policy_compile, doc_bytes, "tp_policy_compile"))
 
-        err_cap = 4096
-        err_buf = (ctypes.c_uint8 * err_cap)()
-        err_len = ctypes.c_size_t(0)
-        out_policy = _TpPolicyPtr()
-
-        status = lib.tp_policy_compile(
-            doc_buf,
-            doc_len,
-            ctypes.byref(out_policy),
-            err_buf,
-            err_cap,
-            ctypes.byref(err_len),
-        )
-        if status == STATUS_POLICY_ERROR and err_len.value > err_cap:
-            needed = err_len.value
-            err_buf = (ctypes.c_uint8 * needed)()
-            err_cap = needed
-            status = lib.tp_policy_compile(
-                doc_buf,
-                doc_len,
-                ctypes.byref(out_policy),
-                err_buf,
-                err_cap,
-                ctypes.byref(err_len),
-            )
-        if status == STATUS_POLICY_ERROR:
-            shown = min(err_len.value, err_cap)
-            detail = ctypes.string_at(err_buf, shown).decode("utf-8", errors="replace") if shown > 0 else ""
-            raise TextPolicyError(status, detail)
-        _check_status(status, "tp_policy_compile")
-        if not out_policy:
-            raise TextPolicyError(STATUS_INTERNAL_ERROR, "tp_policy_compile returned NULL policy")
-        return cls(lib, out_policy)
+    @classmethod
+    def compile_string(
+        cls,
+        policy_string: str,
+        lib_path: str | os.PathLike[str] | None = None,
+    ) -> Policy:
+        """Resolve and compile a `tp1:` policy string or a short policy."""
+        if not isinstance(policy_string, str):
+            raise TypeError(f"policy string must be str, got {type(policy_string).__name__}")
+        lib = _get_library(lib_path)
+        raw = policy_string.encode("utf-8", "surrogatepass")
+        return cls(lib, _compile(lib.tp_policy_compile_string, raw, "tp_policy_compile_string"))
 
     def _require_ptr(self) -> _TpPolicyPtr:
         if not self._ptr:
@@ -748,6 +769,15 @@ class Policy:
             lambda out_p, out_l: self._lib.tp_policy_canonical_json(ptr, out_p, out_l),
             "tp_policy_canonical_json",
         ).decode("utf-8")
+
+    @property
+    def policy_string(self) -> str:
+        """The canonical pinned `tp1:` string, with edition and checksum."""
+        ptr = self._require_ptr()
+        return _read_borrowed_bytes(
+            lambda out_p, out_l: self._lib.tp_policy_string(ptr, out_p, out_l),
+            "tp_policy_string",
+        ).decode("ascii")
 
     @property
     def digest_hex(self) -> str:

@@ -18,8 +18,9 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::{
-    Affinity, Budget, Evaluation, Exhaustion, Input, Outcome, Profile, ProjectedSpan, RefusalClass,
-    RepairConflictCause, ReportOptions, Span, WorkBudget,
+    Affinity, Budget, BuildError, Evaluation, Exhaustion, Input, Outcome, PolicyDocumentError,
+    PolicyStringErrorKind, Profile, ProjectedSpan, RefusalClass, RepairConflictCause,
+    ReportOptions, ResolvedPolicy, Span, WorkBudget,
 };
 
 use json::{
@@ -123,6 +124,7 @@ pub struct TpPolicy {
     profile: Profile,
     canonical_json: String,
     digest_hex: String,
+    policy_string: String,
 }
 
 /// Opaque single-owner evaluation result handle.
@@ -440,56 +442,134 @@ pub unsafe extern "C" fn tp_policy_compile(
 
         let profile = match Profile::from_policy_doc(doc_bytes) {
             Ok(profile) => profile,
-            Err(err) => {
-                if matches!(err, text_policy::PolicyDocumentError::AllocationFailed) {
-                    return TP_STATUS_ALLOCATION_FAILED;
-                }
-                let mut msg = FallibleString::new();
-                if write!(msg, "{err}").is_err() {
-                    return TP_STATUS_ALLOCATION_FAILED;
-                }
-                if let Ok(msg_str) = std::str::from_utf8(msg.as_bytes()) {
-                    // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
-                    unsafe {
-                        write_diagnostic(msg_str, err_buf, err_cap, err_len);
-                    }
-                }
-                return TP_STATUS_POLICY_ERROR;
-            }
+            Err(PolicyDocumentError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
+            // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
+            Err(err) => return unsafe { policy_error(&err, err_buf, err_cap, err_len) },
         };
-
-        let Ok(canonical_json) = profile.resolved_policy().try_to_canonical_json() else {
-            return TP_STATUS_ALLOCATION_FAILED;
-        };
-
-        let Ok(digest_bytes) = profile.policy_digest() else {
-            return TP_STATUS_INTERNAL_ERROR;
-        };
-        let Ok(digest_hex) = format_hex_digest(&digest_bytes) else {
-            return TP_STATUS_ALLOCATION_FAILED;
-        };
-
-        let Some(handle) = try_box(TpPolicy {
-            profile,
-            canonical_json,
-            digest_hex,
-        }) else {
-            return TP_STATUS_ALLOCATION_FAILED;
-        };
-
         // SAFETY: `out_policy` is non-null and writable.
-        unsafe {
-            *out_policy = handle;
-        }
-        TP_STATUS_OK
+        unsafe { store_policy(profile, out_policy) }
     })
+}
+
+/// Resolve and compile a `tp1:` policy string or a short policy.
+///
+/// # Safety
+/// - `out_policy` must be non-null and writable.
+/// - If `str_len > 0`, `str_ptr` must be non-null and valid for `str_len` bytes.
+/// - If `err_len` is non-null, it must be writable.
+/// - If `err_cap > 0`, `err_buf` must be non-null and writable for `err_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_compile_string(
+    str_ptr: *const u8,
+    str_len: usize,
+    out_policy: *mut *mut TpPolicy,
+    err_buf: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        if !err_len.is_null() {
+            // SAFETY: `err_len` is non-null and caller guarantees a valid writable `usize`.
+            unsafe {
+                *err_len = 0;
+            }
+        }
+        if out_policy.is_null() {
+            return TP_STATUS_INVALID_ARGUMENT;
+        }
+        // SAFETY: `out_policy` is non-null and caller guarantees a valid writable pointer slot.
+        unsafe {
+            *out_policy = ptr::null_mut();
+        }
+        if err_buf.is_null() && err_cap > 0 {
+            return TP_STATUS_INVALID_ARGUMENT;
+        }
+        // SAFETY: Caller guarantees `str_ptr` is valid for `str_len` bytes when `str_len > 0`.
+        let Some(bytes) = (unsafe { slice_from_raw_bytes(str_ptr, str_len) }) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        let resolved = match ResolvedPolicy::from_policy_string(bytes) {
+            Ok(resolved) => resolved,
+            Err(err) if err.kind() == PolicyStringErrorKind::AllocationFailed => {
+                return TP_STATUS_ALLOCATION_FAILED;
+            }
+            // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
+            Err(err) => return unsafe { policy_error(&err, err_buf, err_cap, err_len) },
+        };
+        let profile = match Profile::from_resolved_policy(resolved) {
+            Ok(profile) => profile,
+            Err(BuildError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
+            // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
+            Err(err) => return unsafe { policy_error(&err, err_buf, err_cap, err_len) },
+        };
+        // SAFETY: `out_policy` is non-null and writable.
+        unsafe { store_policy(profile, out_policy) }
+    })
+}
+
+/// Write a policy diagnostic and return `TP_STATUS_POLICY_ERROR`.
+///
+/// # Safety
+/// If non-null, `err_len` must be writable and `err_buf` writable for `err_cap` bytes.
+unsafe fn policy_error(
+    err: &impl std::fmt::Display,
+    err_buf: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> TpStatus {
+    let mut msg = FallibleString::new();
+    if write!(msg, "{err}").is_err() {
+        return TP_STATUS_ALLOCATION_FAILED;
+    }
+    if let Ok(msg_str) = std::str::from_utf8(msg.as_bytes()) {
+        // SAFETY: Upheld by the caller.
+        unsafe {
+            write_diagnostic(msg_str, err_buf, err_cap, err_len);
+        }
+    }
+    TP_STATUS_POLICY_ERROR
+}
+
+/// Box a compiled policy with its canonical JSON, digest and policy string.
+///
+/// # Safety
+/// `out_policy` must be non-null and writable.
+unsafe fn store_policy(profile: Profile, out_policy: *mut *mut TpPolicy) -> TpStatus {
+    let Ok(canonical_json) = profile.resolved_policy().try_to_canonical_json() else {
+        return TP_STATUS_ALLOCATION_FAILED;
+    };
+    let Ok(digest_bytes) = profile.policy_digest() else {
+        return TP_STATUS_INTERNAL_ERROR;
+    };
+    let Ok(digest_hex) = format_hex_digest(&digest_bytes) else {
+        return TP_STATUS_ALLOCATION_FAILED;
+    };
+    let policy_string = match profile.resolved_policy().to_policy_string() {
+        Ok(policy_string) => policy_string,
+        Err(PolicyDocumentError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
+        Err(_) => return TP_STATUS_INTERNAL_ERROR,
+    };
+    let Some(handle) = try_box(TpPolicy {
+        profile,
+        canonical_json,
+        digest_hex,
+        policy_string,
+    }) else {
+        return TP_STATUS_ALLOCATION_FAILED;
+    };
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        *out_policy = handle;
+    }
+    TP_STATUS_OK
 }
 
 /// Free a compiled policy handle (`NULL` is a safe no-op).
 ///
 /// # Safety
-/// `policy` must either be `NULL` or a handle returned by `tp_policy_compile` that has not
-/// already been freed and has no active concurrent readers.
+/// `policy` must either be `NULL` or a handle returned by `tp_policy_compile` or
+/// `tp_policy_compile_string` that has not already been freed and has no active concurrent
+/// readers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_policy_free(policy: *mut TpPolicy) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -569,6 +649,45 @@ pub unsafe extern "C" fn tp_policy_digest_hex(
         // SAFETY: `policy` is non-null and caller guarantees it points to a live `TpPolicy`.
         let policy_ref = unsafe { &*policy };
         let bytes = policy_ref.digest_hex.as_bytes();
+        // SAFETY: `out_ptr` and `out_len` are non-null and writable.
+        unsafe {
+            *out_ptr = bytes.as_ptr();
+            *out_len = bytes.len();
+        }
+        TP_STATUS_OK
+    })
+}
+
+/// Borrow the canonical pinned `tp1:` policy string of `policy`.
+///
+/// # Safety
+/// - `policy` must be non-null and point to a live `TpPolicy`.
+/// - `out_ptr` and `out_len` must be non-null and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_string(
+    policy: *const TpPolicy,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        if !out_ptr.is_null() {
+            // SAFETY: `out_ptr` is non-null and writable.
+            unsafe {
+                *out_ptr = ptr::null();
+            }
+        }
+        if !out_len.is_null() {
+            // SAFETY: `out_len` is non-null and writable.
+            unsafe {
+                *out_len = 0;
+            }
+        }
+        if policy.is_null() || out_ptr.is_null() || out_len.is_null() {
+            return TP_STATUS_INVALID_ARGUMENT;
+        }
+        // SAFETY: `policy` is non-null and caller guarantees it points to a live `TpPolicy`.
+        let policy_ref = unsafe { &*policy };
+        let bytes = policy_ref.policy_string.as_bytes();
         // SAFETY: `out_ptr` and `out_len` are non-null and writable.
         unsafe {
             *out_ptr = bytes.as_ptr();

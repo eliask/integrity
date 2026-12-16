@@ -853,3 +853,142 @@ fn refusal_classes_and_wasm_allocator() {
     // Overflow size fails cleanly with NULL instead of aborting.
     assert!(tp_wasm_alloc(usize::MAX).is_null());
 }
+
+fn borrowed(
+    policy: *const TpPolicy,
+    call: unsafe extern "C" fn(*const TpPolicy, *mut *const u8, *mut usize) -> TpStatus,
+) -> String {
+    let mut out_ptr: *const u8 = ptr::null();
+    let mut out_len = 0usize;
+    // SAFETY: `policy` is a live handle and the out slots are valid stack locations.
+    unsafe {
+        assert_eq!(
+            call(policy, &raw mut out_ptr, &raw mut out_len),
+            TP_STATUS_OK
+        );
+        String::from_utf8(std::slice::from_raw_parts(out_ptr, out_len).to_vec()).unwrap_or_default()
+    }
+}
+
+fn compile_string(text: &str) -> (TpStatus, *mut TpPolicy, String) {
+    let mut policy: *mut TpPolicy = ptr::null_mut();
+    let mut err_buf = [0u8; 512];
+    let mut err_len = 999usize;
+    // SAFETY: All pointers and capacities match local stack buffers.
+    let status = unsafe {
+        tp_policy_compile_string(
+            text.as_ptr(),
+            text.len(),
+            &raw mut policy,
+            err_buf.as_mut_ptr(),
+            err_buf.len(),
+            &raw mut err_len,
+        )
+    };
+    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(err_buf.len())).unwrap_or(&[]));
+    (status, policy, message.into_owned())
+}
+
+#[test]
+fn policy_strings_compile_format_and_refuse_like_the_vectors() {
+    let vectors = JcsValue::parse_with_limits(
+        include_bytes!("../../text-policy/spec/vectors/vectors.json"),
+        text_policy::ParseLimits::new(1024 * 1024, 32, 4096, 4096),
+    )
+    .ok();
+    let groups = vectors
+        .as_ref()
+        .and_then(JcsValue::as_object)
+        .and_then(|root| root.get("policy_strings"))
+        .and_then(JcsValue::as_object);
+    let group = |name: &str| {
+        groups
+            .and_then(|groups| groups.get(name))
+            .and_then(JcsValue::as_object)
+            .map(|group| group.entries().to_vec())
+            .unwrap_or_default()
+    };
+    let text = |entry: &JcsValue, key: &str| {
+        entry
+            .as_object()
+            .and_then(|entry| entry.get(key))
+            .and_then(JcsValue::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    let valid = group("valid");
+    assert!(valid.len() >= 16);
+    for (name, entry) in &valid {
+        let string = text(entry, "string");
+        for input in [string.clone(), text(entry, "short")] {
+            let (status, handle, message) = compile_string(&input);
+            assert_eq!(status, TP_STATUS_OK, "{name}: {message}");
+            assert_eq!(borrowed(handle, tp_policy_string), string, "{name}");
+            assert_eq!(
+                borrowed(handle, tp_policy_canonical_json),
+                text(entry, "canonical")
+            );
+            assert_eq!(
+                borrowed(handle, tp_policy_digest_hex),
+                text(entry, "sha256")
+            );
+            // SAFETY: `handle` was returned by `tp_policy_compile_string` above.
+            unsafe { tp_policy_free(handle) };
+        }
+        let canonical = text(entry, "canonical");
+        let handle = compile_policy(canonical.as_bytes()).unwrap_or(ptr::null_mut());
+        assert_eq!(borrowed(handle, tp_policy_string), string, "{name}");
+        // SAFETY: `handle` was returned by `tp_policy_compile` above.
+        unsafe { tp_policy_free(handle) };
+    }
+
+    let invalid = group("invalid");
+    assert!(invalid.len() >= 40);
+    for (name, entry) in &invalid {
+        let (status, handle, message) = compile_string(&text(entry, "string"));
+        assert_eq!(status, TP_STATUS_POLICY_ERROR, "{name}");
+        assert!(handle.is_null(), "{name}");
+        assert!(message.contains("(bytes "), "{name}: {message}");
+    }
+
+    let prose = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481ace";
+    let (_, _, message) = compile_string(prose);
+    assert!(message.contains("checksum"), "{message}");
+
+    let mut policy: *mut TpPolicy = ptr::null_mut();
+    let mut out_ptr: *const u8 = ptr::null();
+    let mut out_len = 7usize;
+    // SAFETY: Null arguments are rejected before any read or write through them.
+    unsafe {
+        assert_eq!(
+            tp_policy_compile_string(
+                ptr::null(),
+                4,
+                &raw mut policy,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut()
+            ),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            tp_policy_compile_string(
+                ptr::null(),
+                0,
+                &raw mut policy,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut()
+            ),
+            TP_STATUS_POLICY_ERROR
+        );
+        assert!(policy.is_null());
+        assert_eq!(
+            tp_policy_string(ptr::null(), &raw mut out_ptr, &raw mut out_len),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        assert!(out_ptr.is_null());
+        assert_eq!(out_len, 0);
+    }
+}

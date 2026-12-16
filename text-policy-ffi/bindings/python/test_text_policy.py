@@ -12,6 +12,9 @@ from pathlib import Path
 BINDINGS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BINDINGS_DIR.parents[2]
 VECTORS_PATH = REPO_ROOT / "text-policy/spec/vectors/semantic-core-1.json"
+POLICY_STRING_VECTORS = json.loads(
+    (REPO_ROOT / "text-policy/spec/vectors/vectors.json").read_text(encoding="utf-8")
+)["policy_strings"]
 
 sys.path.insert(0, str(BINDINGS_DIR))
 import text_policy as tp  # noqa: E402
@@ -145,6 +148,29 @@ class TestTextPolicyBindings(unittest.TestCase):
         policy.close()
         with self.assertRaises(tp.TextPolicyError):
             _ = policy.digest_hex
+
+    def test_policy_strings_compile_format_and_refuse_like_the_vectors(self) -> None:
+        for name, entry in POLICY_STRING_VECTORS["valid"].items():
+            for text in (entry["string"], entry["short"]):
+                with self.subTest(name=name, text=text), tp.Policy.compile_string(text) as policy:
+                    self.assertEqual(policy.policy_string, entry["string"])
+                    self.assertEqual(policy.canonical_json, entry["canonical"])
+                    self.assertEqual(policy.digest_hex, entry["sha256"])
+            with tp.Policy.compile(entry["canonical"]) as policy:
+                self.assertEqual(policy.policy_string, entry["string"], name)
+
+        for name, entry in POLICY_STRING_VECTORS["invalid"].items():
+            with self.subTest(name=name), self.assertRaises(tp.TextPolicyError) as ctx:
+                tp.Policy.compile_string(entry["string"])
+            self.assertEqual(ctx.exception.status, tp.STATUS_POLICY_ERROR)
+            self.assertIn("(bytes ", str(ctx.exception))
+
+        prose = POLICY_STRING_VECTORS["valid"]["prose"]["string"]
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.Policy.compile_string(prose[:-1] + "e")
+        self.assertTrue(str(ctx.exception).startswith("checksum does not match the policy"))
+        with self.assertRaises(TypeError):
+            tp.Policy.compile_string(prose.encode("ascii"))  # type: ignore[arg-type]
 
     def test_label_unrestricted_multilingual_and_prose(self) -> None:
         budget = tp.Budget.for_max_input(4096)

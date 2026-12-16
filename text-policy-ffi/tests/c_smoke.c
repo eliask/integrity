@@ -173,7 +173,50 @@ int main(void) {
     check(tp_evaluation_exhaustion(eval_inc) == TP_EXHAUSTION_INPUT_BYTES, "exhaustion input_bytes");
     tp_evaluation_free(eval_inc);
 
-    /* 7. WASM allocator sanity check. */
+    /* 7. Policy strings: the compiled document's tp1 string, and short and pinned input. */
+    const uint8_t *ps_ptr = NULL;
+    size_t ps_len = 0;
+    check(tp_policy_string(policy, &ps_ptr, &ps_len) == TP_STATUS_OK, "policy string ok");
+    const char *ps_prefix = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:any:bom=strip:";
+    check(ps_len == strlen(ps_prefix) + 16, "policy string length");
+    check(memcmp(ps_ptr, ps_prefix, strlen(ps_prefix)) == 0, "policy string prefix");
+    check(memcmp(ps_ptr + strlen(ps_prefix), dig_ptr, 16) == 0, "checksum is the digest prefix");
+
+    const char *short_policy = "prose@1:any:bom=strip";
+    TpPolicy *from_short = NULL;
+    check(
+        tp_policy_compile_string(
+            (const uint8_t *)short_policy,
+            strlen(short_policy),
+            &from_short,
+            err_buf,
+            sizeof(err_buf),
+            &err_len
+        ) == TP_STATUS_OK,
+        "compile short policy"
+    );
+    const uint8_t *short_ptr = NULL;
+    size_t short_len = 0;
+    check(tp_policy_string(from_short, &short_ptr, &short_len) == TP_STATUS_OK, "short policy string");
+    check(short_len == ps_len && memcmp(short_ptr, ps_ptr, ps_len) == 0, "short resolves to pinned");
+    tp_policy_free(from_short);
+
+    char edited[128];
+    check(ps_len < sizeof(edited), "policy string fits");
+    memcpy(edited, ps_ptr, ps_len);
+    edited[ps_len - 1] = edited[ps_len - 1] == '0' ? '1' : '0';
+    TpPolicy *bad_string = NULL;
+    check(
+        tp_policy_compile_string(
+            (const uint8_t *)edited, ps_len, &bad_string, err_buf, sizeof(err_buf), &err_len
+        ) == TP_STATUS_POLICY_ERROR,
+        "edited checksum refused"
+    );
+    check(bad_string == NULL, "refused string stays null");
+    check(err_len > 0 && err_len <= sizeof(err_buf), "checksum diagnostic");
+    check(memcmp(err_buf, "checksum", 8) == 0, "diagnostic names the checksum");
+
+    /* 8. WASM allocator sanity check. */
     uint8_t *z = tp_wasm_alloc(0);
     check(z != NULL && (((uintptr_t)z) % 8u) == 0u, "wasm alloc(0) aligned non-null");
     tp_wasm_dealloc(z, 0);

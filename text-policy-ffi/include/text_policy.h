@@ -28,8 +28,9 @@ extern "C" {
  *     `tp_evaluation_free()` concurrently with accessors, and do not share an
  *     evaluation handle across threads without external synchronization.
  * - Borrowed slice lifetimes:
- *   - Pointers returned by `tp_policy_canonical_json()` and
- *     `tp_policy_digest_hex()` remain valid until `tp_policy_free(policy)`.
+ *   - Pointers returned by `tp_policy_canonical_json()`,
+ *     `tp_policy_digest_hex()` and `tp_policy_string()` remain valid until
+ *     `tp_policy_free(policy)`.
  *   - Pointers returned by `tp_evaluation_accepted_utf8()` remain valid until
  *     `tp_evaluation_free(eval)`.
  *   - Caller input buffers passed to `tp_evaluate_bytes()` and
@@ -169,6 +170,22 @@ tp_status_t tp_policy_compile(
     size_t *err_len
 );
 
+/*
+ * Resolve and compile a policy string: a pinned `tp1:` string, or a short
+ * policy (`PROFILE:REPERTOIRE[:SETTINGS]`) resolved against the newest edition
+ * of this build. Either must be the canonical spelling. Errors and ownership
+ * follow `tp_policy_compile()`; the diagnostic names the defect and its byte
+ * range in the input.
+ */
+tp_status_t tp_policy_compile_string(
+    const uint8_t *str_ptr,
+    size_t str_len,
+    TpPolicy **out_policy,
+    uint8_t *err_buf,
+    size_t err_cap,
+    size_t *err_len
+);
+
 /* Free a compiled policy handle (`NULL` is a safe no-op). */
 void tp_policy_free(TpPolicy *policy);
 
@@ -187,6 +204,16 @@ tp_status_t tp_policy_canonical_json(
  * Valid until `tp_policy_free(policy)`.
  */
 tp_status_t tp_policy_digest_hex(
+    const TpPolicy *policy,
+    const uint8_t **out_ptr,
+    size_t *out_len
+);
+
+/*
+ * Borrow the canonical pinned `tp1:` policy string for `policy`, with its
+ * edition and checksum. Valid until `tp_policy_free(policy)`.
+ */
+tp_status_t tp_policy_string(
     const TpPolicy *policy,
     const uint8_t **out_ptr,
     size_t *out_len

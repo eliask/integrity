@@ -471,8 +471,22 @@ class WasmRuntime {
         "policy doc must be a JSON string, Uint8Array, or plain object",
       );
     }
+    return this.#compile(this.exports.tp_policy_compile, docBytes, "tp_policy_compile");
+  }
 
-    const { ptr: docPtr, len: docLen } = this.copyBytesToWasm(docBytes);
+  compilePolicyString(text) {
+    if (typeof text !== "string") {
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "policy string must be a string");
+    }
+    return this.#compile(
+      this.exports.tp_policy_compile_string,
+      utf8Encoder.encode(text),
+      "tp_policy_compile_string",
+    );
+  }
+
+  #compile(compileFn, bytes, context) {
+    const { ptr: dataPtr, len: dataLen } = this.copyBytesToWasm(bytes);
     try {
       return this.withAlloc(8, (slotsPtr) => {
         const outPolicyPtr = slotsPtr;
@@ -480,14 +494,7 @@ class WasmRuntime {
         const errCap = 4096;
         return this.withAlloc(errCap, (errBufPtr) => {
           const status =
-            this.exports.tp_policy_compile(
-              docPtr,
-              docLen,
-              outPolicyPtr,
-              errBufPtr,
-              errCap,
-              errLenPtr,
-            ) >>> 0;
+            compileFn(dataPtr, dataLen, outPolicyPtr, errBufPtr, errCap, errLenPtr) >>> 0;
           const dv = new DataView(this.memory.buffer);
           const policyHandle = dv.getUint32(outPolicyPtr, true);
           const errLen = dv.getUint32(errLenPtr, true);
@@ -498,15 +505,15 @@ class WasmRuntime {
             );
             throw new TextPolicyError(STATUS_POLICY_ERROR, msg);
           }
-          checkStatus(status, "tp_policy_compile");
+          checkStatus(status, context);
           if (policyHandle === 0) {
-            throw new TextPolicyError(STATUS_INTERNAL_ERROR, "tp_policy_compile returned NULL");
+            throw new TextPolicyError(STATUS_INTERNAL_ERROR, `${context} returned NULL`);
           }
           return new WasmPolicy(this, policyHandle);
         });
       });
     } finally {
-      this.dealloc(docPtr, docLen);
+      this.dealloc(dataPtr, dataLen);
     }
   }
 }
@@ -662,6 +669,15 @@ class WasmPolicy {
     const bytes = this.#rt.readBorrowedBytes(
       (outPtr, outLen) => this.#rt.exports.tp_policy_canonical_json(ptr, outPtr, outLen),
       "tp_policy_canonical_json",
+    );
+    return utf8Decoder.decode(bytes);
+  }
+
+  policyString() {
+    const ptr = this.#requirePtr();
+    const bytes = this.#rt.readBorrowedBytes(
+      (outPtr, outLen) => this.#rt.exports.tp_policy_string(ptr, outPtr, outLen),
+      "tp_policy_string",
     );
     return utf8Decoder.decode(bytes);
   }
@@ -920,6 +936,9 @@ export async function loadTextPolicy(wasmSource) {
     Policy: {
       compile(doc) {
         return rt.compilePolicy(doc);
+      },
+      compileString(text) {
+        return rt.compilePolicyString(text);
       },
     },
     editions() {

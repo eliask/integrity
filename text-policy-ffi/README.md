@@ -44,6 +44,8 @@ if (tp_policy_compile((const uint8_t *)doc, strlen(doc), &policy, err_buf, sizeo
 }
 ```
 
+To compile a policy string instead, pass a `tp1:` string or a short policy such as `label@1:any` to `tp_policy_compile_string`, which takes the same arguments. `tp_policy_string` borrows the pinned `tp1:` string of any compiled policy, so store that rather than a short policy. [Policy string specification](../text-policy/spec/policy-string-1.md)
+
 Link `target/debug/libtext_policy_ffi.so` (or `.a`) with `-std=c11 -Itext-policy-ffi/include`, or in C++17 (`std::unique_ptr` RAII handles) with `-std=c++17 -Itext-policy-ffi/include`. [C11 smoke test](tests/c_smoke.c) · [C++17 smoke test](tests/cpp_smoke.cpp)
 
 ## Python (`ctypes`) quick start
@@ -61,6 +63,8 @@ with tp.Policy.compile(
         if ev.outcome == tp.OUTCOME_PASS:
             accepted = ev.accepted
 ```
+
+`tp.Policy.compile_string("label@1:any")` compiles a policy string, and `policy.policy_string` returns the pinned `tp1:` string.
 
 Pass `bytes` or `bytearray` with `encoding="utf-8" | "utf-16-le" | "utf-16-be" | "utf-16-native"` when checking raw wire encodings or embedded NUL bytes. [Python binding](bindings/python/text_policy.py) · [Python tests](bindings/python/test_text_policy.py)
 
@@ -93,11 +97,13 @@ try {
 }
 ```
 
+`tp.Policy.compileString("label@1:any")` compiles a policy string, and `policy.policyString()` returns the pinned `tp1:` string.
+
 Serve the repository root locally (for example, `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html` to try the offline browser demo against the compiled WASM module. [JS/WASM binding](bindings/js/text-policy.mjs) · [JS/WASM tests](bindings/js/test.mjs) · [Offline browser demo](bindings/js/demo.html)
 
 ## ABI invariants
 
 - **Zero-enum fail-closed design:** All status, outcome, encoding, exhaustion, refusal, and projection discriminants are fixed-width `uint32_t` constants. Zero-initialized structs fail closed (`TP_OUTCOME_INVALID = 0`, `TP_PROJECTION_INVALID = 0`, and a zeroed `tp_budget_t` returns `TP_OUTCOME_INCOMPLETE` with `TP_EXHAUSTION_INPUT_BYTES` for any non-empty input, matching Rust's `Budget::zero()`, while `""` requires zero input bytes and zero work).
 - **Thread safety:** `TpPolicy` is immutable after compilation and safe to share across threads (`Send + Sync`) until freed after all readers finish. `TpEvaluation` is a single-owner read-only handle; do not share it across threads without external synchronization or free it concurrently with accessors.
-- **Lifetimes:** Caller input buffers passed to `tp_evaluate_bytes` and `tp_evaluate_utf16` are only borrowed for the duration of the call, because `TpEvaluation` owns its decoded and accepted buffers independently of both the input buffer and `TpPolicy`. Borrowed slices from `tp_policy_canonical_json` and `tp_policy_digest_hex` stay valid until `tp_policy_free`, and `tp_evaluation_accepted_utf8` stays valid until `tp_evaluation_free`.
+- **Lifetimes:** Caller input buffers passed to `tp_evaluate_bytes` and `tp_evaluate_utf16` are only borrowed for the duration of the call, because `TpEvaluation` owns its decoded and accepted buffers independently of both the input buffer and `TpPolicy`. Borrowed slices from `tp_policy_canonical_json`, `tp_policy_digest_hex` and `tp_policy_string` stay valid until `tp_policy_free`, and `tp_evaluation_accepted_utf8` stays valid until `tp_evaluation_free`.
 - **WASM linear memory (`memory.grow`):** `tp_wasm_alloc` returns an 8-byte aligned pointer (or a valid non-null 8-byte aligned sentinel for `size == 0`) and `NULL` on failure. Any `tp_wasm_alloc`, `tp_policy_compile`, `tp_evaluate_*`, or JSON call can grow linear memory and detach prior `ArrayBuffer` views, so WASM hosts must re-acquire `Uint8Array`, `Uint16Array`, and `DataView` from `memory.buffer` after every call. [Rust FFI implementation](src/lib.rs) · [FFI ABI tests](tests/ffi_abi.rs)
