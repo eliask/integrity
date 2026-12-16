@@ -5,9 +5,11 @@
 //! A singleton population is exactly the set of scalars that a matcher reports when the scalar is
 //! the whole text. For a scalar-local rule, such as `controls@1`, that is the rule's population.
 //! For a contextual rule, such as `invisibles@1`, it only describes the scalar on its own: the same
-//! scalar can pass or match in other contexts.
+//! scalar can pass or match in other contexts. [`for_each_probe`] also puts every assigned scalar
+//! between copies of chosen context scalars, the probes the behaviour digests use.
 
 use std::fmt::Write as _;
+use std::ops::ControlFlow;
 
 use bounded_unicode::GeneralCategory;
 
@@ -116,6 +118,49 @@ impl ScalarInventory {
     }
 }
 
+/// Probe texts under one edition, in a fixed order.
+#[derive(Clone, Copy, Debug)]
+pub enum Probes<'a> {
+    /// Every scalar value alone, in scalar order.
+    Scalars,
+    /// For each context scalar in turn, every assigned scalar (`General_Category` other than
+    /// `Cn`), in scalar order, between two copies of the context scalar.
+    Contexts(&'a [char]),
+}
+
+/// Call `visit` with each probe text of `probes` under the plan's edition, in order, until it
+/// breaks.
+pub fn for_each_probe<B>(
+    plan: &InspectionPlan,
+    probes: Probes<'_>,
+    mut visit: impl FnMut(&str) -> ControlFlow<B>,
+) -> ControlFlow<B> {
+    let scalars = (0..=0x10_FFFFu32).filter_map(char::from_u32);
+    match probes {
+        Probes::Scalars => {
+            let mut buffer = [0; 4];
+            for scalar in scalars {
+                visit(scalar.encode_utf8(&mut buffer))?;
+            }
+        }
+        Probes::Contexts(contexts) => {
+            let edition = plan.edition();
+            let assigned: Vec<char> = scalars
+                .filter(|&scalar| edition.general_category(scalar) != Some(GeneralCategory::Cn))
+                .collect();
+            let mut text = String::new();
+            for &context in contexts {
+                for &scalar in &assigned {
+                    text.clear();
+                    text.extend([context, scalar, context]);
+                    visit(&text)?;
+                }
+            }
+        }
+    }
+    ControlFlow::Continue(())
+}
+
 /// Inspect every scalar value as a one-scalar text with `plan`.
 ///
 /// # Errors
@@ -139,17 +184,18 @@ pub fn scalar_inventory(plan: &InspectionPlan) -> Result<ScalarInventory, Exhaus
         .map(|(index, _)| (index, [0; 30], [0; 13]))
         .collect();
     let mut scalars = 0u64;
-    for cp in 0..=0x10_FFFFu32 {
-        let Some(scalar) = char::from_u32(cp) else {
-            continue;
+    let visited = for_each_probe(&plan, Probes::Scalars, |text| {
+        let Some(scalar) = text.chars().next() else {
+            return ControlFlow::Break(Exhaustion::Internal);
         };
+        let cp = u32::from(scalar);
         scalars += 1;
-        let mut buffer = [0; 4];
-        let text: &str = scalar.encode_utf8(&mut buffer);
         let inspection = match plan.inspect(text, budget) {
             InspectionOutcome::Complete(inspection) => inspection,
-            InspectionOutcome::Incomplete(ex) => return Err(ex),
-            InspectionOutcome::InvalidEncoding(_) => return Err(Exhaustion::Internal),
+            InspectionOutcome::Incomplete(ex) => return ControlFlow::Break(ex),
+            InspectionOutcome::InvalidEncoding(_) => {
+                return ControlFlow::Break(Exhaustion::Internal);
+            }
         };
         for (population, &count) in features.iter_mut().zip(inspection.counts()) {
             if count > 0 {
@@ -162,9 +208,9 @@ pub fn scalar_inventory(plan: &InspectionPlan) -> Result<ScalarInventory, Exhaus
                 population.push(cp);
             }
         }
-        let category = edition
-            .general_category(scalar)
-            .ok_or(Exhaustion::Internal)?;
+        let Some(category) = edition.general_category(scalar) else {
+            return ControlFlow::Break(Exhaustion::Internal);
+        };
         for (index, by_category, by_class) in &mut singletons {
             if inspection.counts().get(*index).copied().unwrap_or(0) == 0 {
                 continue;
@@ -178,6 +224,10 @@ pub fn scalar_inventory(plan: &InspectionPlan) -> Result<ScalarInventory, Exhaus
                 }
             }
         }
+        ControlFlow::Continue(())
+    });
+    if let ControlFlow::Break(ex) = visited {
+        return Err(ex);
     }
     let singletons = singletons
         .into_iter()

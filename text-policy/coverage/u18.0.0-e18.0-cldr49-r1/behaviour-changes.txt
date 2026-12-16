@@ -1,0 +1,35 @@
+# Why each digest in behaviour.txt has its value. Every digest there needs a line here:
+#   SUBJECT GROUP=FIRST-12-HEX-DIGITS [GROUP=FIRST-12-HEX-DIGITS]... REASON
+# Add a line for each digest a change alters, in the commit that alters it.
+rule/tag-payloads@1 scalars=42f29cd8656e contexts=4a36489ab1ee texts=90b76497cba9 baseline
+rule/emoji@1 scalars=1e8c3e7b4510 contexts=0adf8c4c9a7f texts=b0100a1b448c baseline
+rule/bidi-controls@1 scalars=16ac2a5d321b contexts=b6b6869d6430 texts=2630fbecde97 baseline
+rule/invisibles@1 scalars=582ad730d041 contexts=75cacaf7d5a9 texts=4adfdca96b42 baseline
+rule/controls@1 scalars=8dd727bce649 contexts=bbd6bf872fe4 texts=c97dfe9d08f0 baseline
+rule/controls-except-tab-lf@1 scalars=b793fab2ba65 contexts=e436f21b4d56 texts=c460a7eb7e4b baseline
+rule/controls-except-lf@1 scalars=fbec74611871 contexts=53b85b1dfc49 texts=8111229f0b2d baseline
+rule/styled-alphanumerics@1 scalars=7305004f7afa contexts=7cbaf530f19b texts=347e5caef43e baseline
+rule/private-use@1 scalars=29f1378eb76b contexts=ab572ee8f2fe texts=11d7d8700763 baseline
+rule/unassigned@1 scalars=2bac9060ee5e contexts=e3b0c44298fc texts=dbc20d5bb95a baseline
+rule/non-nfc@1 scalars=5f8f8786a678 contexts=2f1f73dc6c50 texts=b9baf3adc831 baseline
+rule/cr@1 scalars=f8655225796a contexts=27b7b1733067 texts=96fec09ab1ab baseline
+rule/line-breaks@1 scalars=345ad87c019e contexts=e8477fa7ae00 texts=f66bfda81546 baseline
+rule/paste-debris@1 scalars=92edf1cd682c contexts=989bea271553 texts=b45b9f9ba503 baseline
+rule/space-variants@1 scalars=c4212e22a463 contexts=1dbf08670bfb texts=936079b4412a baseline
+rule/hyphen-variants@1 scalars=514a728098f4 contexts=ba30a81083de texts=10b53744b74f baseline
+rule/nonstandard-separators@1 scalars=8b7f584cc35f contexts=06e952f416aa texts=47d704be3bbf baseline
+rule/line-end-whitespace@1 scalars=1442b06ac9de contexts=cb24571ef252 texts=f9509d003fb2 baseline
+rule/outer-whitespace@1 scalars=8eab71e12d25 contexts=caca484dcde7 texts=96e6807ed08f baseline
+rule/repeated-spaces@1 scalars=e3b0c44298fc contexts=968660980155 texts=001c7a228f8f baseline
+rule/detached-marks@1 scalars=d110f8662fbb contexts=ed5a85f91f15 texts=64f864cce595 baseline
+rule/excessive-marks@1 scalars=e3b0c44298fc contexts=e3b0c44298fc texts=171912bff97b baseline
+rule/blank@1 scalars=348d1f2fa88a contexts=f4d065472168 texts=5b24aa920e7f baseline
+rule/mixed-script-words@1 scalars=e3b0c44298fc contexts=451e5f8a3a23 texts=5dc075990941 baseline
+repertoire/cjk-limited@1 scalars=60ff10804f26 contexts=950fb8bb5bd2 texts=4d77fce3a5a1 baseline
+repertoire/cyrillic-limited@1 scalars=bf32910e00da contexts=2a97561ab6b4 texts=519ee1c1c93d baseline
+repertoire/greek-limited@1 scalars=deb91d1e289b contexts=02718543d595 texts=feda56306450 baseline
+repertoire/latin@1 scalars=ff1ed886fc57 contexts=303ab7c46610 texts=0c7c2336fb8f baseline
+field/label@1:any scalars=c52f169e32d4 contexts=081adb12e806 texts=e5ce3f3afdc9 baseline
+field/label@1:latin@1 scalars=e2f35cd0ddc7 contexts=e0c02705aeef texts=a3ee5feec630 baseline
+field/prose@1:any scalars=4cb68efc3a37 contexts=0a99c82dfe95 texts=8cb1b48a1c59 baseline
+field/prose@1:latin@1 scalars=28c4d0c563a1 contexts=06cd364f8a85 texts=7b178568db35 baseline

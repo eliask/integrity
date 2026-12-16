@@ -16,6 +16,8 @@ The check uses the [text-policy](../text-policy/README.md) engine, compiled to W
 
 Repairs are never applied, so the text is described as it is. Text longer than 524,288 UTF-16 code units (1 MiB), a findings list the engine reports as truncated or incomplete (more than 65,536 findings, for example) or an exhausted work allowance gives "Could not finish checking this text", never an ordinary result. [`createInspector` in inspect.mjs](src/inspect.mjs)
 
+A text at the cap takes at most about 0.7 seconds of CPU time and 60 MiB of WebAssembly memory to inspect in Node.js, measured on thirteen adversarial texts such as a zero-width space after every character. `scripts/gate.sh --full` keeps them under 2.8 seconds and 96 MiB and checks that both grow no faster than n log n as the text doubles. [Worst-case check](tests/worst-case.mjs)
+
 ## What it cannot see
 
 - Copies in Firefox's PDF viewer, Firefox's own pages, add-on store pages and sites whose access you have removed. The popup there says "This page cannot be checked"; paste the text into its box instead.
