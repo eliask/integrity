@@ -6,10 +6,8 @@ import test from "node:test";
 
 const PACKAGE = new URL("../../target/extension/", import.meta.url);
 const { loadTextPolicy } = await import(new URL("engine/text-policy.mjs", PACKAGE));
-const { createInspector, MAX_UNITS, FINDINGS_CAP, packCombinations } = await import(
-  new URL("src/inspect.mjs", PACKAGE)
-);
-const { presentInspection, presentCopy, differences, segmentsText, LOUD_RULES, QUIET_RULES, LAYOUT_RULES, PACK_IDS } = await import(
+const { createInspector, MAX_UNITS, FINDINGS_CAP } = await import(new URL("src/inspect.mjs", PACKAGE));
+const { presentInspection, presentCopy, differences, segmentsText, LOUD_RULES, QUIET_RULES, LAYOUT_RULES } = await import(
   new URL("src/present.mjs", PACKAGE)
 );
 
@@ -26,12 +24,14 @@ function rules(result) {
   return result.items.map((item) => [item.rule, item.count]);
 }
 
+function scripts(result) {
+  return result.scripts.map((entry) => [entry.scripts.join("+"), entry.scalars]);
+}
+
 /** The reported policy must accept the original text unchanged, and enable no rule that matched. */
 function assertVerified(result, text) {
   assert.equal(result.status, "complete");
-  const handle = tp.Policy.compile(
-    inspector.policyDocument(result.policy.rules, result.policy.repertoire === "unrestricted" ? null : result.policy.repertoire),
-  );
+  const handle = tp.Policy.compile(inspector.policyDocument(result.policy.rules));
   try {
     const ev = handle.evaluate(text, tp.Budget.forMaxInput(MAX_UNITS * 2));
     try {
@@ -57,11 +57,10 @@ test("plain English is quiet Latin text", () => {
   const text = "The quick brown fox jumps over the lazy dog. It was a sunny day.";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), []);
-  assert.deepEqual(result.packs, { kind: "packs", packs: ["latin@1"] });
+  assert.deepEqual(scripts(result), [["Latin", 49]]);
   assert.equal(result.lines, "single");
   assert.equal(view.headline, "Latin text");
   assert.equal(view.loud, false);
-  assert.deepEqual(result.policy.repertoire, ["latin@1"]);
   assertVerified(result, text);
 });
 
@@ -75,57 +74,68 @@ test("multiline English stays quiet; its trailing line feed is layout", () => {
   assertVerified(result, text);
 });
 
-test("French no-break spaces are quiet and do not push the text out of Latin", () => {
-  const text = "Prix\u00A0: 10\u202F000\u00A0€ «\u00A0oui\u00A0»";
+test("French no-break spaces are quiet and named", () => {
+  const text = "Prix : 10 €, « oui »";
+  const { result, view } = check(text);
+  assert.deepEqual(rules(result), [["space-variants@1", 4]]);
+  assert.deepEqual(
+    view.items[0].samples.map((s) => [s.label, s.name, s.count]),
+    [["U+00A0", "NO-BREAK SPACE", 4]],
+  );
+  assert.equal(view.loud, false);
+  assert.equal(view.headline, "Latin text · 4 no-break spaces");
+  assertVerified(result, text);
+});
+
+test("two kinds of look-alike space are counted together", () => {
+  const text = "Prix : 10 000 € « oui »";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["space-variants@1", 5]]);
   assert.deepEqual(
-    view.items[0].samples.map((s) => [s.label, s.count]),
-    [["U+00A0", 4], ["U+202F", 1]],
+    view.items[0].samples.map((s) => [s.label, s.name, s.count]),
+    [["U+00A0", "NO-BREAK SPACE", 4], ["U+202F", "NARROW NO-BREAK SPACE", 1]],
   );
-  assert.deepEqual(result.packs, { kind: "packs", packs: ["latin@1"] });
-  assert.equal(result.policy.repertoire, "unrestricted");
-  assert.equal(view.loud, false);
   assert.equal(view.headline, "Latin text · Look-alike spaces (5)");
   assertVerified(result, text);
 });
 
-test("p\u0430ypal with a Cyrillic а is a loud mixed-script word naming the odd letter", () => {
-  const text = "Log in to p\u0430ypal now";
+test("pаypal with a Cyrillic а is a loud mixed-script word naming the odd letter's script", () => {
+  const text = "Log in to pаypal now";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["mixed-script-words@1", 1]]);
   const [word] = result.items[0].words;
-  assert.equal(word.majority, "latin@1");
-  assert.deepEqual(word.odd, [{ offset: 1, cp: 0x430, packs: ["cyrillic-limited@1"] }]);
-  assert.deepEqual(result.packs, { kind: "packs", packs: ["latin@1", "cyrillic-limited@1"] });
+  assert.equal(word.majority, "Latin");
+  assert.deepEqual(word.odd, [{ offset: 1, cp: 0x430, scripts: ["Cyrillic"] }]);
+  assert.deepEqual(scripts(result), [["Latin", 15], ["Cyrillic", 1]]);
   assert.equal(view.loud, true);
-  assert.equal(view.headline, "Mixed-script words: p[а]ypal");
-  assert.deepEqual(view.items[0].words[0].odd, [{ cp: 0x430, label: "U+0430", packs: ["Cyrillic (limited)"] }]);
+  assert.equal(view.headline, "Mixed-script words: p[а]ypal · Cyrillic U+0430");
+  assert.deepEqual(view.items[0].words[0].odd, [{ cp: 0x430, label: "U+0430", scripts: ["Cyrillic"] }]);
+  assert.equal(view.writing, "Latin and Cyrillic text");
   assertVerified(result, text);
 });
 
-test("a right-to-left override filename is loud and names U+202E", () => {
-  const text = "invoice_\u202Egpj.exe";
+test("a right-to-left override filename is loud and names the override", () => {
+  const text = "invoice_‮gpj.exe";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["bidi-controls@1", 1]]);
   assert.deepEqual(result.items[0].spots[0].rules, ["bidi-controls@1", "invisibles@1"]);
   assert.equal(view.loud, true);
-  assert.equal(view.headline, "Direction controls (1) · U+202E");
+  assert.equal(view.headline, "Direction controls: right-to-left override · U+202E");
   assert.equal(segmentsText(view.items[0].excerpts[0]), "invoice_[U+202E]gpj.exe");
   assertVerified(result, text);
 });
 
 test("zero-width space debris is one loud item per character, not two", () => {
-  const text = "pass\u200Bword and in\u200Bvoice";
+  const text = "pass​word and in​voice";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["invisibles@1", 2]]);
   assert.deepEqual(result.items[0].spots[0].rules, ["invisibles@1", "paste-debris@1"]);
   assert.equal(view.loud, true);
-  assert.equal(view.headline, "Invisible characters (2) · U+200B");
+  assert.equal(view.headline, "Invisible characters (2): zero width space · U+200B");
   assertVerified(result, text);
 });
 
-test("tabs are quiet and named as tabs", () => {
+test("tabs are quiet and named by the catalogue's label", () => {
   const text = "name\tsize\nfox\t3";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["controls-except-lf@1", 2]]);
@@ -136,13 +146,13 @@ test("tabs are quiet and named as tabs", () => {
   assertVerified(result, text);
 });
 
-test("Ctrl+C (U+0003) is a loud control character", () => {
+test("Ctrl+C (U+0003) is a loud control character, named", () => {
   const text = "echo hello\u0003";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["controls-except-tab-lf@1", 1]]);
   assert.ok(!result.policy.rules.some((id) => id.startsWith("controls")));
   assert.equal(view.loud, true);
-  assert.equal(view.headline, "Control characters (except tab and LF) (1) · U+0003");
+  assert.equal(view.headline, "Control characters: end of text · U+0003");
   assertVerified(result, text);
 });
 
@@ -158,24 +168,49 @@ test("CRLF line endings are quiet", () => {
   assertVerified(result, text);
 });
 
-test("emoji are quiet and keep the text Latin", () => {
+test("emoji are quiet", () => {
   const text = "Great job \u{1F44D}\u{1F3FD} \u{1F1EB}\u{1F1EE}";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), [["emoji@1", 2]]);
-  assert.deepEqual(result.packs, { kind: "packs", packs: ["latin@1"] });
   assert.equal(view.loud, false);
   assert.equal(view.headline, "Latin text · Emoji (2)");
   assert.deepEqual(view.items[0].samples.map((s) => s.drawn), ["\u{1F1EB}\u{1F1EE}", "\u{1F44D}\u{1F3FD}"]);
   assertVerified(result, text);
 });
 
-test("Greek and Latin in separate words are quiet Latin + Greek", () => {
+test("superscript and subscript digits are ordinary typography; styled letters still warn", () => {
+  const squared = "Area: 12 m², water is H₂O";
+  const plain = check(squared);
+  assert.deepEqual(rules(plain.result), [["styled-alphanumerics@1", 2]]);
+  assert.equal(plain.result.items[0].ordinary, true);
+  assert.equal(plain.view.loud, false);
+  assert.equal(plain.view.headline, "Latin text · Styled letters and digits (2)");
+  assert.deepEqual(
+    plain.view.items[0].samples.map((s) => [s.drawn, s.name]),
+    [["²", "SUPERSCRIPT TWO"], ["₂", "SUBSCRIPT TWO"]],
+  );
+  assert.equal(check("12 m²").view.headline, "Latin text · 1 superscript two");
+  assertVerified(plain.result, squared);
+
+  // Mathematical bold "pay" passes as plain letters to the eye: loud, beside any superscript.
+  const bold = `\u{1D429}\u{1D41A}\u{1D432} 5 m²`;
+  const { result, view } = check(bold);
+  assert.deepEqual(
+    result.items.map((item) => [item.rule, item.ordinary, item.count]),
+    [["styled-alphanumerics@1", false, 3], ["styled-alphanumerics@1", true, 1]],
+  );
+  assert.equal(view.loud, true);
+  assert.equal(view.headline, "Styled letters and digits (3)");
+  assertVerified(result, bold);
+});
+
+test("text is described by script: Latin and Greek in separate words are quiet", () => {
   const text = "Latin words and ελληνικά words";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), []);
-  assert.deepEqual(result.packs, { kind: "packs", packs: ["latin@1", "greek-limited@1"] });
+  assert.deepEqual(scripts(result), [["Latin", 18], ["Greek", 8]]);
   assert.equal(view.loud, false);
-  assert.equal(view.headline, "Latin + Greek (limited)");
+  assert.equal(view.headline, "Latin and Greek text");
   assertVerified(result, text);
 });
 
@@ -183,43 +218,49 @@ test("separate Latin and Cyrillic words are quiet", () => {
   const text = "Hello and привет";
   const { result, view } = check(text);
   assert.deepEqual(rules(result), []);
-  assert.equal(view.headline, "Latin + Cyrillic (limited)");
+  assert.equal(view.headline, "Latin and Cyrillic text");
   assert.equal(view.loud, false);
   assertVerified(result, text);
 });
 
-test("Japanese, Thai and Arabic raise no alarm", () => {
-  const japanese = "日本語のテキスト、こんにちは。";
-  const thai = "ภาษาไทย\u200Bง่าย";
-  const arabic = "مرحبا بالعالم";
-  const ja = check(japanese);
-  assert.deepEqual(rules(ja.result), []);
-  assert.deepEqual(ja.result.packs, { kind: "packs", packs: ["cjk-limited@1"] });
-  assert.equal(ja.view.loud, false);
-  for (const text of [thai, arabic]) {
+test("Japanese, Thai and Arabic are named by script and raise no alarm", () => {
+  const cases = [
+    // Japanese is a language; the text is Han, Hiragana and Katakana. Its comma and full stop
+    // are shared by those scripts and add no name.
+    ["日本語のテキスト、こんにちは。", "Hiragana, Katakana and Han text"],
+    // A zero-width space between Thai words is a word break, not debris.
+    ["ภาษาไทย​ง่าย", "Thai text"],
+    // The Arabic comma is shared by seven scripts; Arabic covers it.
+    ["مرحبا بالعالم، يا صديقي", "Arabic text"],
+    ["Hello and مرحبا", "Latin and Arabic text"],
+  ];
+  for (const [text, headline] of cases) {
     const { result, view } = check(text);
     assert.deepEqual(rules(result), [], text);
-    assert.equal(result.packs.kind, "other");
-    assert.deepEqual(result.packs.packs, []);
-    assert.equal(view.loud, false);
-    assert.equal(view.headline, `${result.packs.other.count} characters outside the Latin, Greek, Cyrillic and CJK packs`);
+    assert.equal(view.loud, false, text);
+    assert.equal(view.headline, headline);
     assertVerified(result, text);
   }
 });
 
-test("digits and punctuation tie every pack", () => {
-  const { result, view } = check("12 + 30 = 42!");
-  assert.deepEqual(result.packs, { kind: "shared" });
-  assert.equal(view.headline, "Digits and punctuation");
+test("a character shared by scripts the text does not otherwise use stays ambiguous", () => {
+  // Arabic-Indic digits alone: Arabic, Thaana and Yezidi all use them.
+  const { result, view } = check("١٢٣");
+  assert.deepEqual(scripts(result), [["Arabic+Thaana+Yezidi", 3]]);
+  assert.equal(view.headline, "Arabic/Thaana/Yezidi text");
 });
 
-test("symbols outside every pack are counted next to the packs the rest needs", () => {
+test("digits and punctuation have no script", () => {
+  const { result, view } = check("12 + 30 = 42!");
+  assert.deepEqual(scripts(result), []);
+  assert.equal(view.headline, "Digits, punctuation and symbols");
+});
+
+test("ordinary symbols are not described", () => {
   const text = "Apple™ costs $5 → $6";
   const { result, view } = check(text);
-  assert.equal(result.packs.kind, "other");
-  assert.deepEqual(result.packs.packs, ["latin@1"]);
-  assert.equal(result.packs.other.count, 2);
-  assert.equal(view.headline, "Latin text · 2 characters outside the Latin, Greek, Cyrillic and CJK packs");
+  assert.deepEqual(rules(result), []);
+  assert.equal(view.headline, "Latin text");
   assertVerified(result, text);
 });
 
@@ -238,10 +279,13 @@ test("a text at the cap is still checked", () => {
 });
 
 test("truncated findings never give an ordinary verdict", () => {
-  const text = "x\u200B".repeat(FINDINGS_CAP / 2 + 1);
+  // 40,000 zero-width spaces: each is an invisible character and paste debris, so the
+  // findings pass the cap of 65,536 and the engine reports the list truncated.
+  const text = "​".repeat(40_000);
   const { result, view } = check(text);
   assert.equal(result.status, "incomplete");
   assert.equal(result.reason, "too-many-findings");
+  assert.equal(result.detail.shown, FINDINGS_CAP);
   assert.equal(view.headline, "Could not finish checking this text");
   assert.equal(view.loud, true);
   assert.ok(result.items.length > 0, "findings so far are kept");
@@ -261,6 +305,19 @@ test("an exhausted work budget says it could not finish", () => {
   }
 });
 
+test("findings cut short by the reporting budget never give an ordinary verdict", () => {
+  const small = createInspector(tp, catalogue, { optionalWork: 20 });
+  try {
+    const text = "pass​word ".repeat(40);
+    const result = small.inspect(text);
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.reason, "budget");
+    assert.equal(presentInspection(result, text, catalogue).headline, "Could not finish checking this text");
+  } finally {
+    small.dispose();
+  }
+});
+
 test("an unpaired surrogate is reported, not skipped", () => {
   const { result, view } = check("ab\uD800cd");
   assert.equal(result.status, "incomplete");
@@ -268,20 +325,10 @@ test("an unpaired surrogate is reported, not skipped", () => {
   assert.match(view.incomplete, /position 2/);
 });
 
-test("pack combinations are the 15 nonempty sets, smallest first", () => {
-  const combos = packCombinations(catalogue.packs.map((pack) => pack.id));
-  assert.equal(combos.length, 15);
-  assert.deepEqual(combos.map((c) => c.length), [1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4]);
-});
-
 test("every catalogue rule is classified loud, quiet or layout exactly once", () => {
   const ids = catalogue.rules.map((rule) => rule.id).sort();
   const classified = [...LOUD_RULES, ...QUIET_RULES, ...LAYOUT_RULES].sort();
   assert.deepEqual(classified, ids);
-});
-
-test("the pack phrase names exactly the catalogue's packs", () => {
-  assert.deepEqual(catalogue.packs.map((pack) => pack.id), PACK_IDS);
 });
 
 test("whitespace-only text says what it is", () => {

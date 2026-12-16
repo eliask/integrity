@@ -1,7 +1,7 @@
 // Popup: the latest checked copy in this tab, and a box to check any pasted text.
 // Everything is built with textContent; copied text never reaches innerHTML, and every
 // excerpt is drawn in its own left-to-right isolated run with unsafe characters as code points.
-import { codePointLabel, itemName } from "./present.mjs";
+import { codePointLabel, itemName, readerName } from "./present.mjs";
 
 const PASTE_DELAY_MS = 150;
 
@@ -43,7 +43,7 @@ function headlineNode(text, loud) {
   return el("h1", { class: loud ? "loud" : "", title: text }, text);
 }
 
-/** "U+00A0 ×4", or the drawn characters themselves, each kind once. */
+/** "U+00A0 no-break space ×4", or the drawn characters themselves, each kind once. */
 function samplesNode(samples) {
   const line = el("div", { class: "samples" });
   for (const sample of samples) {
@@ -52,6 +52,7 @@ function samplesNode(samples) {
       sample.drawn !== null
         ? el("span", { class: "drawn", dir: "ltr" }, sample.drawn)
         : el("span", { class: "code" }, sample.label),
+      sample.name ? ` ${readerName(sample.name)}` : "",
       count,
       " ",
     );
@@ -69,8 +70,7 @@ function itemNode(item) {
   for (const word of item.words ?? []) {
     node.append(segmentsNode(word.segments));
     for (const odd of word.odd) {
-      const where = odd.packs.length > 0 ? odd.packs.join(", ") : "outside every pack";
-      node.append(el("div", { class: "muted" }, `${odd.label} · ${where}`));
+      node.append(el("div", { class: "muted" }, `${odd.label} · ${odd.scripts.join(" or ")}`));
     }
   }
   for (const segments of item.excerpts) {
@@ -82,7 +82,7 @@ function itemNode(item) {
   return node;
 }
 
-/** Details of one inspected text: loud items, the writing systems, quiet items, then layout. */
+/** Details of one inspected text: loud items, the scripts, quiet items, then layout. */
 function detailsNode(view) {
   const box = el("div");
   if (view.incomplete) {
@@ -94,11 +94,8 @@ function detailsNode(view) {
   if (loud.length > 0) {
     box.append(el("ul", {}, ...loud.map(itemNode)));
   }
-  if (view.packs && view.loud) {
-    box.append(el("p", { class: "muted" }, `Writing systems: ${view.packs}`));
-  }
-  if (view.other && view.other.samples.length > 0) {
-    box.append(el("p", { class: "muted" }, `${view.other.heading}:`), samplesNode(view.other.samples));
+  if (view.writing && view.loud) {
+    box.append(el("p", { class: "muted" }, view.writing));
   }
   if (quiet.length > 0) {
     box.append(el("ul", {}, ...quiet.map(itemNode)));

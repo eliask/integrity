@@ -87,7 +87,8 @@ def strip_custom_sections(data: bytes) -> bytes:
 
 
 def generate_catalogue() -> bytes:
-    """Reader-facing names and explanations, in catalogue order, which is also refusal precedence."""
+    """Reader-facing rule labels and explanations, in catalogue order, which is also refusal
+    precedence. A rule without its own content label is named by its title."""
     raw = CATALOGUE.read_bytes()
     catalogue = tomllib.loads(raw.decode("utf-8"))
     document = {
@@ -97,19 +98,10 @@ def generate_catalogue() -> bytes:
             {
                 "id": rule["id"],
                 "title": rule["title"],
+                "content_label": rule.get("content_label", rule["title"]),
                 "summary": rule["summary"],
-                "description": rule["description"],
             }
             for rule in catalogue["rules"]
-        ],
-        "packs": [
-            {
-                "id": pack["id"],
-                "title": pack["title"],
-                "short_label": pack["short_label"],
-                "summary": pack["summary"],
-            }
-            for pack in catalogue["packs"]
         ],
     }
     return (json.dumps(document, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode("utf-8")

@@ -1,20 +1,20 @@
 # Copied text check for Firefox
 
-When you copy text from a web page, this extension shows what is actually in it: hidden characters such as zero-width spaces or direction overrides, letters from another alphabet hiding in a word, and the writing systems the text uses. Build it with `uv run --offline --no-project python -I scripts/build-extension.py`, then load `target/extension/manifest.json` from `about:debugging` in Firefox 128 or newer (tested in Firefox 162).
+When you copy text from a web page, this extension shows what is actually in it: hidden characters such as zero-width spaces or direction overrides, letters from another alphabet hiding in a word, and the scripts the text is written in. Build it with `uv run --offline --no-project python -I scripts/build-extension.py`, then load `target/extension/manifest.json` from `about:debugging` in Firefox 128 or newer (tested in Firefox 162).
 
 ## What it shows
 
-After each copy or cut in a page, the toolbar button shows a grey dot for ordinary text and a red `!` for a warning. Its tooltip and the popup's first line describe the text, for example "Latin text", "Latin text · Tabs (2)", "Latin + Cyrillic (limited)", "Direction controls (1) · U+202E" or "Mixed-script words" followed by the word with the odd letter in brackets. Warnings come first; ordinary typography such as no-break spaces, tabs or emoji is named without a warning.
+After each copy or cut in a page, the toolbar button shows a grey dot for ordinary text and a red `!` for a warning. Its tooltip and the popup's first line describe the text, for example "Latin text · 3 no-break spaces", "Thai text", "Latin and Arabic text", "Direction controls: right-to-left override · U+202E" or "Mixed-script words: p[а]ypal · Cyrillic U+0430", with the odd letter in brackets. Warnings come first; ordinary typography such as no-break spaces, tabs, emoji or the superscript in m² is named without a warning.
 
-Below that line, the popup shows the start of what you selected and lists each finding with its name, the characters it found and its explanation from [the policy catalogue](../text-policy/catalogue.toml). Hidden characters are shown as code points, such as U+200B, and every excerpt is drawn so that direction controls in it cannot rearrange the popup. If a page's copy handler put different text on the clipboard, the popup says "Page supplied different text" and shows what was added or left out. A box in the popup checks any text you paste into it, such as text from a PDF or another app.
+Below that line, the popup shows the start of what you selected and lists each finding with its label, the characters it found by code point and Unicode name, and its explanation from [the policy catalogue](../text-policy/catalogue.toml). Every excerpt is drawn so that direction controls in it cannot rearrange the popup. If a page's copy handler put different text on the clipboard, the popup says "Page supplied different text" and shows what was added or left out. A box in the popup checks any text you paste into it, such as text from a PDF or another app.
 
 The check uses the [text-policy](../text-policy/README.md) engine, compiled to WebAssembly, in three steps.
 
-1. Evaluate the text once with every rule refusing and any writing system allowed. Findings at overlapping positions count as one, so a zero-width space is not reported twice.
-2. Name the smallest combination of the Latin, Greek, Cyrillic and CJK character sets that admits the rest of the text. When no combination does, count the characters outside all four.
+1. Evaluate the text once with every rule refusing and any character allowed. Findings at overlapping positions count as one, so a zero-width space is not reported twice.
+2. Count the scripts the text uses from Unicode's Script_Extensions data. A character that several scripts share, such as the Arabic comma, adds no name when the text uses one of those scripts on its own, and stays ambiguous otherwise ("Arabic/Thaana/Yezidi"). Digits, punctuation and spaces belong to no script and are not named. Script names are not languages: Japanese text reads as Hiragana, Katakana and Han.
 3. Confirm that the policy made of the rules that found nothing accepts the text unchanged.
 
-Repairs are never applied, so the text is described as it is. Text longer than 524,288 UTF-16 code units (1 MiB), more than 65,536 findings or an exhausted work allowance gives "Could not finish checking this text", never an ordinary result. [`createInspector` in inspect.mjs](src/inspect.mjs)
+Repairs are never applied, so the text is described as it is. Text longer than 524,288 UTF-16 code units (1 MiB), a findings list the engine reports as truncated or incomplete (more than 65,536 findings, for example) or an exhausted work allowance gives "Could not finish checking this text", never an ordinary result. [`createInspector` in inspect.mjs](src/inspect.mjs)
 
 ## What it cannot see
 

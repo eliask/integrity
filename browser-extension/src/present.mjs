@@ -1,13 +1,16 @@
 /**
  * Turn an inspection result into what the reader sees: a one-line headline, whether it is
- * loud, and the items with their counts, samples and excerpts. Names and explanations come
- * from the generated catalogue. Pure ES module.
+ * loud, and the items with their counts, samples and excerpts. Labels and explanations come
+ * from the generated catalogue, character names from the engine's findings and script names
+ * from its Script_Extensions data. Pure ES module.
  */
 
 /**
  * How each catalogue rule's findings are presented. Loud findings warn: hidden or deceptive
  * content. Quiet findings are ordinary typography, named without a warning. Layout findings
  * are line and spacing details, listed last. Every catalogue rule must be in exactly one set.
+ * An item the inspector marks as ordinary typography, such as the superscript digit in m²,
+ * is quiet whatever its rule.
  */
 export const LOUD_RULES = new Set([
   "tag-payloads@1",
@@ -41,21 +44,16 @@ export const LAYOUT_RULES = new Set([
 ]);
 /** Rules whose matches are best shown as drawn: their look is the point. */
 const DRAWN_RULES = new Set(["emoji@1", "styled-alphanumerics@1"]);
-/** The packs a text is described against; tested to be the catalogue's packs. */
-export const PACK_IDS = ["latin@1", "greek-limited@1", "cyrillic-limited@1", "cjk-limited@1"];
-const ALL_PACKS_PHRASE = "the Latin, Greek, Cyrillic and CJK packs";
 
 const EXCERPT_CONTEXT = 12;
 const DIFF_SHOWN = 160;
 const SELECTION_SHOWN = 80;
 const QUIET_IN_HEADLINE = 2;
-const TAB = "\t";
 /**
  * Characters never drawn raw: controls, format and direction characters, separators,
  * private-use and unassigned code points, and spaces that look like an ordinary space.
  */
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\u00A0\u115F\u1160\u2000-\u200A\u202F\u205F\u2800\u3000\u3164\uFFA0]/u;
-const MARK = /^\p{M}$/u;
 const ONLY_WHITESPACE = /^\p{White_Space}+$/u;
 
 export function codePointLabel(cp) {
@@ -70,18 +68,51 @@ function plural(count, one, many = `${one}s`) {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }
 
-function catalogueIndex(catalogue) {
-  return {
-    rule: new Map(catalogue.rules.map((rule) => [rule.id, rule])),
-    pack: new Map(catalogue.packs.map((pack) => [pack.id, pack])),
-  };
+/**
+ * A Unicode character name as running text: "NO-BREAK SPACE" becomes "no-break space" and
+ * "LINE FEED (LF)" becomes "line feed". A code point suffix keeps its capitals.
+ */
+export function readerName(name) {
+  return name
+    .replace(/\s*\([^)]*\)/g, "")
+    .toLowerCase()
+    .replace(/-([0-9a-f]{4,6})$/, (_, hex) => `-${hex.toUpperCase()}`);
 }
 
-function level(rule) {
-  if (LOUD_RULES.has(rule)) {
+/** "3 no-break spaces", "1 right-to-left override". */
+function countedName(count, name) {
+  const one = readerName(name);
+  return plural(count, one, /(s|x|z|ch|sh)$/.test(one) ? `${one}es` : `${one}s`);
+}
+
+/** The engine's name for a text that is exactly one character, if it gave one. */
+function nameOf(text, names) {
+  const cp = text.codePointAt(0);
+  return text.length === (cp > 0xffff ? 2 : 1) ? (names.get(cp) ?? null) : null;
+}
+
+/** A UCD script name as running text: "Hanifi_Rohingya" becomes "Hanifi Rohingya". */
+function scriptName(name) {
+  return name.replaceAll("_", " ");
+}
+
+/** "Thai", "Latin and Arabic", "Han, Hiragana and Katakana". */
+function listed(names) {
+  return names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+function catalogueIndex(catalogue) {
+  return { rule: new Map(catalogue.rules.map((rule) => [rule.id, rule])) };
+}
+
+function level(item) {
+  if (item.ordinary) {
+    return "quiet";
+  }
+  if (LOUD_RULES.has(item.rule)) {
     return "loud";
   }
-  return LAYOUT_RULES.has(rule) ? "layout" : "quiet";
+  return LAYOUT_RULES.has(item.rule) ? "layout" : "quiet";
 }
 
 /**
@@ -160,25 +191,31 @@ export function segmentsText(segments) {
     .join("");
 }
 
-/** A sample is drawn as itself when its look is the point, otherwise named by its code points. */
-function describeSample(rule, sample) {
-  if (DRAWN_RULES.has(rule)) {
-    return { drawn: sample.text, label: sample.text, count: sample.count };
-  }
-  return { drawn: null, label: codePoints(sample.text).map(codePointLabel).join(" "), count: sample.count };
+/**
+ * A sample is drawn as itself when its look is the point, otherwise named by its code points
+ * and, for a single character, its Unicode name.
+ */
+function describeSample(rule, sample, names) {
+  const drawn = DRAWN_RULES.has(rule);
+  return {
+    drawn: drawn ? sample.text : null,
+    label: drawn ? sample.text : codePoints(sample.text).map(codePointLabel).join(" "),
+    name: nameOf(sample.text, names),
+    count: sample.count,
+  };
 }
 
-function describeItem(item, text, index) {
+function describeItem(item, text, index, names) {
   const entry = index.rule.get(item.rule);
-  const onlyTabs = item.rule === "controls-except-lf@1" && item.samples.length > 0 && item.samples.every((s) => s.text === TAB);
   const view = {
     rule: item.rule,
-    // Until the catalogue has a reader label for it, a tab-only finding is called what it is.
-    title: onlyTabs ? "Tabs" : entry.title,
-    explanation: onlyTabs ? null : entry.summary || null,
+    title: entry.content_label,
+    // A rule with its own content label names its characters better than their Unicode names.
+    labelled: entry.content_label !== entry.title,
+    explanation: entry.summary,
     count: item.count,
-    level: level(item.rule),
-    samples: onlyTabs ? [] : item.samples.map((sample) => describeSample(item.rule, sample)),
+    level: level(item),
+    samples: item.samples.map((sample) => describeSample(item.rule, sample, names)),
     excerpts: [],
   };
   if (item.words) {
@@ -192,7 +229,7 @@ function describeItem(item, text, index) {
       odd: word.odd.map((o) => ({
         cp: o.cp,
         label: codePointLabel(o.cp),
-        packs: o.packs.map((id) => index.pack.get(id).short_label),
+        scripts: o.scripts.map(scriptName),
       })),
     }));
   }
@@ -210,87 +247,84 @@ export function itemName(view) {
   return `${view.title} (${view.atLeast ? "at least " : ""}${view.count.toLocaleString("en")})`;
 }
 
-/** A loud item for the headline: its name, then the word or the one kind of character it found. */
+/**
+ * A loud item for the headline: its label, then the word or the one kind of character it
+ * found, by name and code point: "Direction controls: right-to-left override · U+202E".
+ */
 function loudLine(view) {
+  const count = view.count > 1 ? ` (${view.count.toLocaleString("en")})` : "";
   if (view.words && view.words.length > 0) {
-    const count = view.count > 1 ? ` (${view.count.toLocaleString("en")})` : "";
-    return `${view.title}${count}: ${segmentsText(view.words[0].segments)}`;
+    const [word] = view.words;
+    const [odd] = word.odd;
+    const where = word.odd.length === 1 ? ` · ${odd.scripts.join("/")} ${odd.label}` : "";
+    return `${view.title}${count}: ${segmentsText(word.segments)}${where}`;
   }
-  const sample = view.samples.length === 1 ? ` · ${view.samples[0].label}` : "";
-  return `${itemName(view)}${sample}`;
+  if (view.samples.length !== 1) {
+    return itemName(view);
+  }
+  const [sample] = view.samples;
+  return `${view.title}${count}: ${sample.name ? `${readerName(sample.name)} · ` : ""}${sample.label}`;
 }
 
-function packLine(result, text, index) {
-  const named = (ids) => {
-    const labels = ids.map((id) => index.pack.get(id).short_label);
-    return labels.length === 1 ? `${labels[0]} text` : labels.join(" + ");
-  };
-  const packs = result.packs;
-  if (packs.kind === "empty") {
+/** A quiet item for the headline: "3 no-break spaces" for one named kind, else "Tabs (2)". */
+function quietLine(view) {
+  const [sample] = view.samples;
+  return !view.labelled && view.samples.length === 1 && sample.name ? countedName(view.count, sample.name) : itemName(view);
+}
+
+/**
+ * What the text is written in, by script. A character several scripts share, such as the
+ * Arabic comma, is covered by any of its scripts the text uses on their own; otherwise the
+ * ambiguity stays visible, as in "Arabic/Thaana/Yezidi". Characters with no script of their
+ * own, such as digits, punctuation and spaces, are not described.
+ */
+function scriptLine(result, text) {
+  if (text.length === 0) {
     return "Nothing selected";
   }
   if (ONLY_WHITESPACE.test(text)) {
     return "Only spaces and line breaks";
   }
-  switch (packs.kind) {
-    case "shared":
-      return "Digits and punctuation";
-    case "packs":
-      return named(packs.packs);
-    case "other": {
-      const outside = `${plural(packs.other.count, "character")} outside ${ALL_PACKS_PHRASE}`;
-      return packs.packs && packs.packs.length > 0 ? `${named(packs.packs)} · ${outside}` : outside;
+  const entries = result.scripts.map((entry) => entry.scripts.map(scriptName));
+  const named = entries.filter((scripts) => scripts.length === 1).map(([script]) => script);
+  for (const scripts of entries.filter((scripts) => scripts.length > 1)) {
+    const shared = scripts.join("/");
+    if (!scripts.some((script) => named.includes(script)) && !named.includes(shared)) {
+      named.push(shared);
     }
-    default:
-      throw new Error(`unknown pack line kind ${packs.kind}`);
   }
-}
-
-/** Characters outside every pack, drawn where they are letters; marks are shown on a dotted circle. */
-function describeOther(other) {
-  if (!other) {
-    return null;
-  }
-  return {
-    count: other.count,
-    heading: `Outside ${ALL_PACKS_PHRASE}`,
-    samples: other.scalars.map(({ cp, count }) => {
-      const char = String.fromCodePoint(cp);
-      const drawn = UNSAFE.test(char) ? null : MARK.test(char) ? `\u25CC${char}` : char;
-      return { drawn, label: codePointLabel(cp), count };
-    }),
-    complete: other.scalarsComplete,
-  };
+  return named.length === 0 ? "Digits, punctuation and symbols" : `${listed(named)} text`;
 }
 
 /**
- * The reader's view of one inspected text: { headline, loud, packs, items, incomplete }.
+ * The reader's view of one inspected text: { headline, loud, writing, items, incomplete }.
  * The headline is one line; everything else is detail.
  */
 export function presentInspection(result, text, catalogue) {
   const index = catalogueIndex(catalogue);
   const order = { loud: 0, quiet: 1, layout: 2 };
-  const items = result.items.map((item) => describeItem(item, text, index)).sort((a, b) => order[a.level] - order[b.level]);
+  const items = result.items
+    .map((item) => describeItem(item, text, index, result.names))
+    .sort((a, b) => order[a.level] - order[b.level]);
   if (result.status !== "complete") {
     // Counts from a truncated list of findings are lower bounds.
     for (const item of items) {
       item.atLeast = result.reason === "too-many-findings";
     }
-    return { headline: "Could not finish checking this text", loud: true, incomplete: describeIncomplete(result), packs: null, other: null, items };
+    return { headline: "Could not finish checking this text", loud: true, incomplete: describeIncomplete(result), writing: null, items };
   }
-  const packs = packLine(result, text, index);
+  const writing = scriptLine(result, text);
   const loudItems = items.filter((item) => item.level === "loud");
   const quietItems = items.filter((item) => item.level === "quiet");
   const headline =
     loudItems.length > 0
       ? loudLine(loudItems[0])
-      : [packs, ...quietItems.slice(0, QUIET_IN_HEADLINE).map(itemName)].join(" · ");
+      : [writing, ...quietItems.slice(0, QUIET_IN_HEADLINE).map(quietLine)].join(" · ");
   return {
     headline,
     loud: loudItems.length > 0,
     incomplete: null,
-    packs,
-    other: describeOther(result.packs.other),
+    writing,
     items,
   };
 }
