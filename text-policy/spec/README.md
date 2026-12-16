@@ -15,7 +15,7 @@ The crate is adopting this contract in stages before its first release. Until it
 
 ## Run the vector tools
 
-From the repository root, regenerate the digest vectors with Python, cross-check them offline with Node.js and run the semantic and accounting conformance suite with Cargo. The gate runs the Python generator and compares the output byte for byte with the checked-in JSON. The Node checker uses only built-in modules and the files in this checkout.
+From the repository root, regenerate the digest vectors with Python, cross-check them offline with Node.js and run the semantic and accounting conformance suite with Cargo. The gate runs the Python generator, compares its output byte for byte with the checked-in JSON, and runs the Node checker. The Node checker uses only built-in modules and the files in this checkout.
 
 ```sh
 uv run --offline --no-project python -I text-policy/spec/vectors/make_vectors.py

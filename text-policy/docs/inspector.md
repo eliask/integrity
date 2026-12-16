@@ -47,7 +47,7 @@ Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to 
 
 ## Policy strings
 
-A `tp1:` string names one exact policy, including its Unicode edition, and ends in a checksum, so it fits in one shell argument, a URL fragment, a config file or a ticket. Get one from any policy selector, then pass it to `--policy-string` to check files with exactly that policy, in this build or any later one that supports its edition. A build that cannot reproduce the policy refuses the string.
+A `tp1:` string names one exact policy, including its Unicode edition, and ends in a checksum, so it fits in one shell argument, a URL fragment, a config file or a ticket. Get one from any policy selector or from the Policy string card of the text policy debugger, whose page link carries the same string, then pass it to `--policy-string` to check files with exactly that policy, in this build or any later one that supports its edition. A build that cannot reproduce the policy refuses the string.
 
 ```sh
 text-inspect --print-policy-string --field prose@1 --allow latin@1
