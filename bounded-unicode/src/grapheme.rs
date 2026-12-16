@@ -1,9 +1,11 @@
-//! Default extended grapheme boundaries (UAX #29, Unicode 18).
-use crate::{Edition, EditionBackend, Meter, generated_properties};
+//! Default extended grapheme boundaries (UAX #29), from each edition's tables.
+#[cfg(test)]
+use crate::generated_properties;
+use crate::{Edition, EditionBackend, Meter};
 
 pub(crate) fn is_extender_in(backend: &EditionBackend, c: char) -> bool {
     let class = (backend.common_props.lookup(c) >> 20) & 0x1F;
-    ((generated_properties::GRAPHEME_EXTENDER_MASK >> class) & 1) != 0
+    ((backend.grapheme_extender_mask >> class) & 1) != 0
 }
 
 #[cfg(test)]
@@ -47,11 +49,8 @@ impl Boundaries {
     pub fn starts_cluster(&mut self, c: char) -> bool {
         let class =
             usize::try_from((self.backend.common_props.lookup(c) >> 20) & 0x1F).unwrap_or(0);
-        let idx = usize::from(self.state) * generated_properties::GRAPHEME_CLASSES + class;
-        let packed = generated_properties::GRAPHEME_DFA
-            .get(idx)
-            .copied()
-            .unwrap_or(0x80);
+        let idx = usize::from(self.state) * self.backend.grapheme_classes + class;
+        let packed = self.backend.grapheme_dfa.get(idx).copied().unwrap_or(0x80);
         self.state = packed & 0x7F;
         (packed & 0x80) != 0
     }

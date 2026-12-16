@@ -1,88 +1,8 @@
 use std::ops::Range;
 
 use crate::accounting::{MatchBreak, MatchControl, WorkMeter};
-use crate::{
-    Class, Classes, Exhaustion, FindingKind, RuleId, emoji,
-    generated_properties::{
-        JOINING_SCRIPTS, STYLED_COMPATIBILITY, UNSPACED_SCRIPTS, WORD_SCRIPT_GROUPS,
-    },
-    range_value,
-};
-use bounded_unicode::{
-    Edition, JoiningType, MajorCategory, Script, ScriptSet, VariationSequenceKind,
-};
-
-const fn resolve_word_script_groups_for(edition: Edition) -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
-    let mut out = [ScriptSet::EMPTY; WORD_SCRIPT_GROUPS.len()];
-    let mut dst: &mut [ScriptSet] = &mut out;
-    let mut src = WORD_SCRIPT_GROUPS;
-    while let ([names, src_tail @ ..], [slot, dst_tail @ ..]) = (src, dst) {
-        if let Some(set) = edition.script_set_from_names(names) {
-            *slot = set;
-        }
-        src = src_tail;
-        dst = dst_tail;
-    }
-    out
-}
-
-#[cfg(feature = "edition-u18")]
-const fn resolve_word_script_groups() -> [ScriptSet; WORD_SCRIPT_GROUPS.len()] {
-    assert!(WORD_SCRIPT_GROUPS.len() < u32::BITS as usize);
-    let mut out = [ScriptSet::EMPTY; WORD_SCRIPT_GROUPS.len()];
-    let mut dst: &mut [ScriptSet] = &mut out;
-    let mut src = WORD_SCRIPT_GROUPS;
-    while let ([names, src_tail @ ..], [slot, dst_tail @ ..]) = (src, dst) {
-        let resolved = Edition::U18_0_2026.script_set_from_names(names);
-        assert!(resolved.is_some());
-        if let Some(set) = resolved {
-            *slot = set;
-        }
-        src = src_tail;
-        dst = dst_tail;
-    }
-    out
-}
-
-#[cfg(feature = "edition-u18")]
-const RESOLVED_WORD_SCRIPT_GROUPS: [ScriptSet; WORD_SCRIPT_GROUPS.len()] =
-    resolve_word_script_groups();
-const ALL_WORD_SCRIPT_GROUPS: u32 = (1u32 << WORD_SCRIPT_GROUPS.len()) - 1;
-
-#[cfg(feature = "edition-u18")]
-const fn resolve_u18_scripts(names: &[&str]) -> ScriptSet {
-    let resolved = Edition::U18_0_2026.script_set_from_names(names);
-    assert!(resolved.is_some());
-    match resolved {
-        Some(set) => set,
-        None => ScriptSet::EMPTY,
-    }
-}
-
-#[cfg(feature = "edition-u18")]
-const U18_JOINING_SCRIPTS: ScriptSet = resolve_u18_scripts(JOINING_SCRIPTS);
-#[cfg(feature = "edition-u18")]
-const U18_UNSPACED_SCRIPTS: ScriptSet = resolve_u18_scripts(UNSPACED_SCRIPTS);
-
-/// Cursive scripts, in which U+200C ZERO WIDTH NON-JOINER keeps letters apart in ordinary
-/// spelling: at least one of their letters has `Joining_Type` Dual, Left or Right.
-fn joining_scripts(edition: Edition) -> ScriptSet {
-    #[cfg(feature = "edition-u18")]
-    if edition == Edition::U18_0_2026 {
-        return U18_JOINING_SCRIPTS;
-    }
-    resolve_script_set(edition, JOINING_SCRIPTS)
-}
-
-/// Scripts written without spaces between words: most of their letters have `Line_Break`
-/// SA, ID or CJ.
-fn unspaced_scripts(edition: Edition) -> ScriptSet {
-    #[cfg(feature = "edition-u18")]
-    if edition == Edition::U18_0_2026 {
-        return U18_UNSPACED_SCRIPTS;
-    }
-    resolve_script_set(edition, UNSPACED_SCRIPTS)
-}
+use crate::{Class, Edition, Exhaustion, FindingKind, RuleId, emoji, range_value};
+use bounded_unicode::{JoiningType, MajorCategory, Script, ScriptSet, VariationSequenceKind};
 
 /// Whether a word can end between two adjacent letters with these scripts: the scripts differ,
 /// one is written without spaces between words, and the Highly Restrictive combinations do not
@@ -129,24 +49,20 @@ pub(super) fn mixed_script_words(
     work: &mut WorkMeter,
     mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
-    #[cfg(feature = "edition-u18")]
-    let custom_groups;
-    #[cfg(feature = "edition-u18")]
-    let word_script_groups = if edition == Edition::U18_0_2026 {
-        &RESOLVED_WORD_SCRIPT_GROUPS
-    } else {
-        custom_groups = resolve_word_script_groups_for(edition);
-        &custom_groups
-    };
-    #[cfg(not(feature = "edition-u18"))]
-    let word_script_groups = &resolve_word_script_groups_for(edition);
+    let tables = edition.tables();
+    let word_script_groups = tables.word_script_groups;
+    let all_word_script_groups = (1u32 << word_script_groups.len()) - 1;
     let restrictive = word_script_groups
         .iter()
         .fold(ScriptSet::EMPTY, |all, &group| all.union(group));
-    let unspaced = unspaced_scripts(edition);
-    let cursive = joining_scripts(edition);
+    // Scripts written without spaces between words: most of their letters have `Line_Break` SA,
+    // ID or CJ.
+    let unspaced = tables.unspaced_scripts;
+    // Cursive scripts, in which U+200C ZERO WIDTH NON-JOINER keeps letters apart in ordinary
+    // spelling: at least one of their letters has `Joining_Type` Dual, Left or Right.
+    let cursive = tables.joining_scripts;
     let mut possible_scripts: Option<ScriptSet> = None;
-    let mut possible_groups = ALL_WORD_SCRIPT_GROUPS;
+    let mut possible_groups = all_word_script_groups;
     let mut failed = false;
     let mut start = None;
     // Scripts of the latest letter in this run of letters that has a script of its own and does
@@ -164,7 +80,7 @@ pub(super) fn mixed_script_words(
                 return Ok(MatchControl::Decided(()));
             }
             possible_scripts = None;
-            possible_groups = ALL_WORD_SCRIPT_GROUPS;
+            possible_groups = all_word_script_groups;
             failed = false;
         };
     }
@@ -267,7 +183,7 @@ pub(super) fn scalar_rule(
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
         let end = at + scalar.len_utf8();
-        let classes = Classes::for_edition(edition, scalar);
+        let classes = edition.classes(scalar);
         let control = match rule {
             RuleId::BIDI_CONTROLS_V1 if classes.contains(Class::BidiControl) => {
                 emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
@@ -296,7 +212,7 @@ pub(super) fn scalar_rule(
                 emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
             }
             RuleId::STYLED_ALPHANUMERICS_V1 => {
-                if let Some(tag) = range_value(STYLED_COMPATIBILITY, scalar) {
+                if let Some(tag) = range_value(edition.tables().styled_compatibility, scalar) {
                     emit(
                         at..end,
                         FindingKind::StyledCompatibility { scalar, tag },
@@ -345,7 +261,7 @@ fn passed_by_debris_test(edition: Edition, scalar: char) -> bool {
 }
 
 fn opens_text(edition: Edition, scalar: char) -> bool {
-    Classes::for_edition(edition, scalar).contains(Class::WhiteSpace)
+    edition.classes(scalar).contains(Class::WhiteSpace)
         || edition.major_category(scalar) == MajorCategory::Punctuation
 }
 
@@ -430,7 +346,7 @@ impl NonJoinerScan {
                 .is_some_and(|(before, after)| {
                     before
                         .intersection(after)
-                        .intersects(joining_scripts(edition))
+                        .intersects(edition.tables().joining_scripts)
                 });
             return Ok(Some(if shared {
                 NonJoinerContext::Orthographic
@@ -525,7 +441,7 @@ pub(crate) fn invisible(
         while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
             let at = base + offset;
             let end = at + scalar.len_utf8();
-            let classes = Classes::for_edition(edition, scalar);
+            let classes = edition.classes(scalar);
             let tag_payload = classes.contains(Class::TagPayload);
             let non_joiner = if scalar == '\u{200C}' {
                 non_joiners.classify(edition, text, end, closed, work)?
@@ -668,7 +584,7 @@ pub(super) fn nonstandard_separators(
             '\u{2028}' | '\u{2029}' => {
                 prev_ogam = false;
                 prev_cjk = false;
-                let classes = Classes::for_edition(edition, scalar);
+                let classes = edition.classes(scalar);
                 if matches!(
                     emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
                     MatchControl::Decided(())
@@ -695,7 +611,7 @@ pub(super) fn nonstandard_separators(
                 prev_ogam = false;
                 prev_cjk = false;
                 if !has_ogam {
-                    let classes = Classes::for_edition(edition, scalar);
+                    let classes = edition.classes(scalar);
                     if matches!(
                         emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
                         MatchControl::Decided(())
@@ -957,7 +873,7 @@ pub(super) fn detached_marks(
                 MarkAttachState::EmojiVariationBase
             }
             _ => {
-                let classes = Classes::for_edition(edition, scalar);
+                let classes = edition.classes(scalar);
                 let cat = edition.major_category(scalar);
                 if cat == MajorCategory::Punctuation
                     && edition.has_emoji_data()
@@ -994,7 +910,7 @@ pub(super) fn detached_marks(
 }
 
 fn is_blank_scalar(edition: Edition, scalar: char) -> bool {
-    Classes::for_edition(edition, scalar).contains(Class::WhiteSpace)
+    edition.classes(scalar).contains(Class::WhiteSpace)
         || matches!(
             scalar,
             '\u{2800}'

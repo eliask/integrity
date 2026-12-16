@@ -46,9 +46,11 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 
 Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs (when `--field` is omitted, omitted `--allow` selects an unrestricted repertoire). Field profiles (`prose@1`, `label@1`) accept either `--allow PACK` or `--unrestricted` (not both, and `--unrestricted` requires `--field`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`, and `--policy-string` cannot be combined with any of them or with `--policy`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
 
+Character names, categories, scripts and grapheme counts come from one Unicode edition. `--edition ID` selects it for `inspect`, `measure`, `anatomy`, `facts`, `target` and a policy built from `--field`, `--allow`, `--reject`, `--repair` or `--limit`; without it, `text-inspect` uses the newest edition the build installs. A policy file or `tp1:` string names its own edition, so `--edition` cannot be combined with `--policy` or `--policy-string`. An edition the build does not install is refused with exit status 2.
+
 ## Count what texts contain
 
-`facts` counts what a text contains under the pinned edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8 and 3 when a budget runs out. The format is experimental, and every result and summary names it in `format`.
+`facts` counts what a text contains under one edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8 and 3 when a budget runs out. The format is experimental, and every result and summary names it in `format`.
 
 ```sh
 text-inspect facts copied.txt

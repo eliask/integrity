@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use bounded_unicode::Edition;
+use crate::Edition;
 
 use crate::accounting::WorkMeter;
 use crate::{Budget, Exhaustion, PolicyBuilder, Profile, Repertoire, ReportOptions, RuleId};

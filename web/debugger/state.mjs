@@ -16,7 +16,6 @@ import {
   formatListPlain,
   formatMalformedLabel,
   formatPolicyDifference,
-  formatUnicodeVersion,
   presentFieldProfile,
   presentPack,
   presentRefusalExplanation,
@@ -54,7 +53,6 @@ export function createInitialState(initial = {}) {
   return Object.freeze({
     phase: "loading", // "loading" | "checking" | "ready" | "error"
     evalSeq: 0,
-    unicodeVersion: null,
     baseFieldId: initial.baseFieldId ?? "prose@1",
     baseRules: Object.freeze({}),
     repertoire: Object.freeze({
@@ -216,7 +214,6 @@ export function reduce(state, action) {
     case "BOOTSTRAP_READY":
       return Object.freeze({
         ...state,
-        unicodeVersion: formatUnicodeVersion(action.editionId),
         baseFieldId: action.baseFieldId ?? state.baseFieldId,
         baseRules: Object.freeze({ ...(action.baseRules ?? {}) }),
         catalogueFields: Object.freeze({ ...(action.catalogueFields ?? {}) }),
@@ -2250,8 +2247,8 @@ export function deriveFirstScreenViewModel(state) {
   }
 
   const aboutParts = [];
-  if (state.unicodeVersion) {
-    aboutParts.push(`Unicode ${state.unicodeVersion}`);
+  if (state.policy?.edition) {
+    aboutParts.push(`Unicode edition ${state.policy.edition.id}`);
   }
   aboutParts.push(
     "Acceptance checks this field policy only; it does not prove text is safe to paste into every terminal or application.",

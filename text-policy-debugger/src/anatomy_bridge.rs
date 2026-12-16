@@ -1096,7 +1096,9 @@ pub(crate) fn write_anatomy_evidence_records(
     write_str(out, ev_anat_id)?;
     out.write_str(",\"provider\":")?;
     write_str(out, provider_id)?;
-    out.write_str(",\"references\":[\"UCD 18.0.0\",\"strict-decode\"]},")?;
+    out.write_str(",\"references\":[")?;
+    write_str(out, anat.edition.id())?;
+    out.write_str(",\"strict-decode\"]},")?;
 
     // Evidence 2: NFC boundary
     out.write_str("{\"assumptions\":[],\"basis\":\"pinned-algorithm\",\"claim_support\":")?;
@@ -1129,7 +1131,9 @@ pub(crate) fn write_anatomy_evidence_records(
     write_str(out, ev_nfc_id)?;
     out.write_str(",\"provider\":")?;
     write_str(out, provider_id)?;
-    out.write_str(",\"references\":[\"UAX #15\"]}")?;
+    out.write_str(",\"references\":[\"UAX #15\",")?;
+    write_str(out, anat.edition.id())?;
+    out.write_str("]}")?;
 
     if let Some(egc_id) = ev_egc_id {
         // Evidence 3: UAX #29 grapheme boundaries
@@ -1163,7 +1167,9 @@ pub(crate) fn write_anatomy_evidence_records(
         write_str(out, egc_id)?;
         out.write_str(",\"provider\":")?;
         write_str(out, provider_id)?;
-        out.write_str(",\"references\":[\"UAX #29\"]}")?;
+        out.write_str(",\"references\":[\"UAX #29\",")?;
+        write_str(out, anat.edition.id())?;
+        out.write_str("]}")?;
     }
     Ok(())
 }

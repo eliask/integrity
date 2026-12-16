@@ -60,7 +60,7 @@ use std::io::{BufWriter, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan, Probes, for_each_probe};
 use text_policy::{
     Attribution, Budget, DecidingTarget, FieldId, IngressConfig, JcsValue, Limits, Outcome, PackId,

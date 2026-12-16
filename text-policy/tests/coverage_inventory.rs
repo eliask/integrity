@@ -10,7 +10,7 @@ mod support {
 
 use std::collections::BTreeMap;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{JcsValue, ParseLimits};
 
 const INVENTORY: &str = concat!(

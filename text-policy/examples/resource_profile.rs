@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{
     ACCOUNTING_EDITION, Budget, Exhaustion, FieldId, IngressConfig, Input, Limits, Outcome, PackId,
     PackSet, Profile, Repertoire, ReportOptions,
@@ -59,7 +59,14 @@ fn measure_single(
             Some(accepted.ledger().len()),
             Some(accepted.as_str().to_owned()),
         ),
-        Outcome::Refuse(refused) => (format!("Refuse({})", refused.reason()), None, None),
+        Outcome::Refuse(refused) => (
+            format!(
+                "Refuse({})",
+                refused.reason().describe(eval.policy().edition())
+            ),
+            None,
+            None,
+        ),
         Outcome::Incomplete(exhaustion) => (format!("Incomplete({exhaustion})"), None, None),
     };
 
@@ -140,7 +147,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("text-policy resource profile");
     println!(
         "edition: {} | accounting: {}",
-        Edition::LATEST.id(),
+        Edition::U18_0_2026.id(),
         ACCOUNTING_EDITION
     );
     println!();

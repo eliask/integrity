@@ -1099,6 +1099,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
           provider: capabilities.provider,
           analysis_options: {},
         },
+        edition: "u18.0.0-e18.0-cldr49-r1",
         range: {
           value: `val-${spec.id}-r${spec.revision}-orig`,
           space: `space-${spec.id}-r${spec.revision}-orig`,

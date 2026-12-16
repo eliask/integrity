@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{
     Attribution, Budget, BuildError, DecidingTarget, DecompositionTag, Exhaustion, FieldId,
     FindingKind, IngressConfig, Input, Limits, Outcome, PackId, PackSet, PolicyBuilder,
@@ -48,7 +48,10 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
     let Outcome::Refuse(refused_bidi) = ev_bidi.outcome() else {
         panic!("expected Refuse");
     };
-    let bidi_msg = refused_bidi.reason().to_string();
+    let bidi_msg = refused_bidi
+        .reason()
+        .describe(Edition::U18_0_2026)
+        .to_string();
     if cfg!(feature = "scalar-names") {
         assert_eq!(bidi_msg, "bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE");
     } else {
@@ -64,7 +67,10 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
         panic!("expected Refuse");
     };
     assert_eq!(
-        refused_rep.reason().to_string(),
+        refused_rep
+            .reason()
+            .describe(Edition::U18_0_2026)
+            .to_string(),
         "repertoire@1 matched character outside the selected repertoire"
     );
 }

@@ -387,6 +387,7 @@ fn render_explain(
     let decision = match eval.outcome() {
         Outcome::Refuse(refused) => Some(Decision::Core {
             reason: refused.reason(),
+            edition: policy.edition(),
             deciding: refused.deciding_refusal(),
             attribution: refused.attribution(),
             abbreviated: false,
@@ -504,7 +505,7 @@ fn render_explain(
                     write!(out, ",\"deciding_evidence\":")?;
                     if let Outcome::Refuse(refused) = eval.outcome() {
                         write!(out, "{{\"reason\":")?;
-                        json_string(out, &ReasonFmt(refused.reason()).to_string())?;
+                        json_string(out, &ReasonFmt(refused.reason(), policy.edition()).to_string())?;
                         write!(out, ",\"target\":")?;
                         json_string(out, &deciding_target_label(refused.deciding_refusal()))?;
                         write!(out, ",\"deciding_refusal\":")?;
@@ -549,7 +550,7 @@ fn render_explain(
                     )?;
                     for (i, finding) in report.findings().iter().enumerate() {
                         comma(out, i)?;
-                        json_finding(out, finding)?;
+                        json_finding(out, policy.edition(), finding)?;
                     }
                     write!(out, "],\"accepted\":")?;
                     if let Some(acc) = accepted_slice {
@@ -713,7 +714,7 @@ fn render_explain(
                         write!(out, "  finding ")?;
                         human_attribution(out, finding.attribution())?;
                         write!(out, "  ")?;
-                        human_kind_detail(out, finding.kind())?;
+                        human_kind_detail(out, policy.edition(), finding.kind())?;
                         match finding.matcher() {
                             PolicyMatcher::Rule(id) => write!(out, " ({})", id.as_str())?,
                             PolicyMatcher::Repertoire => write!(out, " (repertoire@1)")?,

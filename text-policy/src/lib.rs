@@ -1,15 +1,18 @@
 //! Preserve source bytes, inspect Unicode text and apply publication rules.
 #![forbid(unsafe_code)]
 
+use std::borrow::Cow;
 use std::fmt;
 
 mod accounting;
 mod canonical;
 mod checks;
+mod editions;
 mod emoji;
 mod evaluation;
 mod execution;
 mod fast_path;
+#[cfg(feature = "edition-u18")]
 mod generated_properties;
 mod ids;
 mod ingress;
@@ -54,12 +57,9 @@ pub use scripts::{ScriptCount, ScriptsOutcome, ScriptsReport, scripts_present};
 pub use bounded_unicode::RawScript;
 
 use bounded_unicode::ScalarClasses;
-#[cfg(feature = "scalar-names")]
-use generated_properties::SCALAR_NAMES;
 
-#[cfg(feature = "edition-u18")]
-pub use bounded_unicode::{CLDR_VERSION, EMOJI_VERSION, UNICODE_VERSION};
-pub use bounded_unicode::{Edition, Meter, WorkBudget, WorkExhausted};
+pub use bounded_unicode::{Meter, WorkBudget, WorkExhausted};
+pub use editions::Edition;
 
 const fn str_eq(a: &str, b: &str) -> bool {
     let mut a = a.as_bytes();
@@ -76,18 +76,6 @@ const fn str_eq(a: &str, b: &str) -> bool {
     }
     true
 }
-
-#[cfg(feature = "edition-u18")]
-const _: () = {
-    assert!(str_eq(
-        generated_properties::EDITION_ID,
-        Edition::U18_0_2026.id(),
-    ));
-    assert!(str_eq(
-        generated_properties::EDITION_DIGEST,
-        Edition::U18_0_2026.digest(),
-    ));
-};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -117,18 +105,6 @@ pub struct Counts {
     pub graphemes: usize,
     /// Unicode data used to count grapheme clusters.
     pub unicode_version: &'static str,
-}
-
-impl Default for Counts {
-    fn default() -> Self {
-        Self {
-            bytes: 0,
-            scalars: 0,
-            utf16_units: 0,
-            graphemes: 0,
-            unicode_version: Edition::latest().map_or("", |edition| edition.unicode_version()),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -219,12 +195,7 @@ impl Classes {
         self.0 == 0
     }
 
-    /// Find all inspection classes that apply to a scalar under [`Edition::LATEST`].
-    pub fn of(scalar: char) -> Self {
-        Edition::latest().map_or(Self::EMPTY, |edition| Self::for_edition(edition, scalar))
-    }
-
-    pub(crate) fn for_edition(edition: Edition, scalar: char) -> Self {
+    pub(crate) fn for_edition(edition: bounded_unicode::Edition, scalar: char) -> Self {
         let sc = edition.scalar_classes(scalar);
         if sc.is_empty() {
             return Self::EMPTY;
@@ -346,19 +317,17 @@ impl FindingKind {
         }
     }
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Scalar { scalar, classes } => scalar_name(scalar).unwrap_or_else(|| {
-                if classes.contains(Class::PrivateUse) {
-                    "PRIVATE USE"
-                } else if classes.contains(Class::Noncharacter) {
-                    "NONCHARACTER"
-                } else if classes.contains(Class::Unassigned) {
-                    "UNASSIGNED"
-                } else {
-                    "CONTROL"
-                }
-            }),
+    /// What a reader calls this finding under `edition`, the edition of the policy or inspection
+    /// that reported it: a scalar's Unicode name (a control's Unicode 1.0 name, or a label such as
+    /// `PRIVATE USE`), or a description of the kind. A scalar without a name in this build is
+    /// written `U+XXXX`.
+    pub fn label(self, edition: Edition) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
+            Self::Scalar { scalar, .. } => {
+                return edition
+                    .scalar_display_name(scalar)
+                    .unwrap_or_else(|| Cow::Owned(format!("U+{:04X}", u32::from(scalar))));
+            }
             Self::StyledCompatibility { .. } => "styled compatibility character",
             Self::MalformedUtf8 => "malformed UTF-8",
             Self::TagPayload => "tag payload",
@@ -378,23 +347,7 @@ impl FindingKind {
             Self::BlankField => "blank field",
             Self::IdeographicSpaceContext => "ideographic space without CJK context",
             Self::MixedScriptWord => "word with incompatible scripts",
-        }
-    }
-}
-
-pub(crate) fn scalar_name(scalar: char) -> Option<&'static str> {
-    #[cfg(feature = "scalar-names")]
-    {
-        SCALAR_NAMES
-            .binary_search_by_key(&u32::from(scalar), |&(value, _)| value)
-            .ok()
-            .and_then(|index| SCALAR_NAMES.get(index))
-            .map(|&(_, name)| name)
-    }
-    #[cfg(not(feature = "scalar-names"))]
-    {
-        let _ = scalar;
-        None
+        })
     }
 }
 
@@ -420,14 +373,4 @@ pub fn escape(input: &[u8]) -> impl fmt::Display + '_ {
         }
     }
     Escaped(input)
-}
-
-#[cfg(all(test, feature = "edition-u18"))]
-#[test]
-fn policy_tables_match_bounded_unicode_edition() {
-    assert_eq!(generated_properties::EDITION_ID, Edition::U18_0_2026.id());
-    assert_eq!(
-        generated_properties::EDITION_DIGEST,
-        Edition::U18_0_2026.digest()
-    );
 }

@@ -2,29 +2,15 @@
 //!
 //! These fast paths certify clean `Pass` outcomes only (zero repairs, zero refusals).
 //! On any miss, repair, contextual trigger, or limit risk, they fall back cleanly
-//! and deterministically to the full `run_core` evaluator.
+//! and deterministically to the full `run_core` evaluator. The tables come from the
+//! policy's edition.
 
-#[cfg(feature = "edition-u18")]
-use crate::PackId;
-use crate::accounting::WorkMeter;
-#[cfg(feature = "edition-u18")]
-use crate::accounting::require_output_bytes;
-#[cfg(all(feature = "edition-u18", feature = "pack-latin"))]
-use crate::generated_properties::{LATIN_CLEAN_INDEX, LATIN_CLEAN_PAGES};
-#[cfg(feature = "edition-u18")]
-use crate::generated_properties::{
-    SINGLETON_CLEAN_MID, SINGLETON_CLEAN_PAGES, SINGLETON_CLEAN_TOP, SINGLETON_CLEAN_VALUES,
-};
+use crate::accounting::{WorkMeter, require_output_bytes};
+use crate::editions::PolicyTables;
 use crate::profile::CompiledPlan;
-use crate::{Counts, Exhaustion, PackSet};
-#[cfg(feature = "edition-u18")]
-use crate::{FieldId, Unit};
-#[cfg(feature = "edition-u18")]
-use bounded_unicode::Edition;
+use crate::{Counts, Exhaustion, FieldId, PackId, PackSet, Unit};
 
-#[cfg(feature = "edition-u18")]
 const BLOCK: usize = 256;
-#[cfg(feature = "edition-u18")]
 const LATIN_FAMILY_MASK: u8 = 0b11_1001;
 
 pub(crate) struct CleanCert {
@@ -32,14 +18,12 @@ pub(crate) struct CleanCert {
     pub(crate) output_bytes: u64,
 }
 
-#[cfg(feature = "edition-u18")]
 enum AsciiScan {
     CleanAscii,
     Fallback(usize),
     DirectRunCore,
 }
 
-#[cfg(feature = "edition-u18")]
 pub(crate) fn try_clean_fast_path(
     plan: &CompiledPlan,
     packs: Option<&PackSet>,
@@ -51,9 +35,7 @@ pub(crate) fn try_clean_fast_path(
     let Some(field) = plan.clean_field_kind else {
         return Ok(None);
     };
-    if plan.edition != Edition::U18_0_2026 {
-        return Ok(None);
-    }
+    let tables = plan.edition.tables();
 
     let total_bytes = u64::try_from(decoded.len()).unwrap_or(u64::MAX);
     if plan
@@ -92,7 +74,8 @@ pub(crate) fn try_clean_fast_path(
             AsciiScan::CleanAscii => (decoded.len(), decoded.len()),
             AsciiScan::DirectRunCore => return Ok(None),
             AsciiScan::Fallback(clean_end) => {
-                let Some(pair) = scan_singleton_from(decoded, clean_end, is_label, packs, work)?
+                let Some(pair) =
+                    scan_singleton_from(tables, decoded, clean_end, is_label, packs, work)?
                 else {
                     return Ok(None);
                 };
@@ -100,7 +83,7 @@ pub(crate) fn try_clean_fast_path(
             }
         }
     } else {
-        let Some(pair) = scan_singleton_from(decoded, 0, is_label, packs, work)? else {
+        let Some(pair) = scan_singleton_from(tables, decoded, 0, is_label, packs, work)? else {
             return Ok(None);
         };
         pair
@@ -146,19 +129,6 @@ pub(crate) fn try_clean_fast_path(
     }))
 }
 
-#[cfg(not(feature = "edition-u18"))]
-pub(crate) fn try_clean_fast_path(
-    _plan: &CompiledPlan,
-    _packs: Option<&PackSet>,
-    _decoded: &str,
-    _output_limit: u64,
-    _decoded_already_charged: bool,
-    _work: &mut WorkMeter,
-) -> Result<Option<CleanCert>, Exhaustion> {
-    Ok(None)
-}
-
-#[cfg(feature = "edition-u18")]
 fn reduce_pairs_prose(prev: &[u8], curr: &[u8]) -> bool {
     let mut acc = [0u8; 32];
     let (p_chunks, p_rem) = prev.as_chunks::<32>();
@@ -184,7 +154,6 @@ fn reduce_pairs_prose(prev: &[u8], curr: &[u8]) -> bool {
     bad != 0
 }
 
-#[cfg(feature = "edition-u18")]
 fn reduce_pairs_label(prev: &[u8], curr: &[u8]) -> bool {
     let mut acc = [0u8; 32];
     let (p_chunks, p_rem) = prev.as_chunks::<32>();
@@ -210,7 +179,6 @@ fn reduce_pairs_label(prev: &[u8], curr: &[u8]) -> bool {
     bad != 0
 }
 
-#[cfg(feature = "edition-u18")]
 #[inline]
 fn reduce_pairs_bad(prev: &[u8], curr: &[u8], is_label: bool) -> bool {
     if is_label {
@@ -220,7 +188,6 @@ fn reduce_pairs_bad(prev: &[u8], curr: &[u8], is_label: bool) -> bool {
     }
 }
 
-#[cfg(feature = "edition-u18")]
 fn scan_ascii_blocked(
     bytes: &[u8],
     is_label: bool,
@@ -279,14 +246,14 @@ fn scan_ascii_blocked(
     Ok(AsciiScan::CleanAscii)
 }
 
-#[cfg(all(feature = "edition-u18", feature = "pack-latin"))]
+#[cfg(feature = "pack-latin")]
 #[inline]
-pub(crate) fn latin_clean_contains(scalar: char) -> bool {
+pub(crate) fn latin_clean_contains(tables: &PolicyTables, scalar: char) -> bool {
     let cp = u32::from(scalar);
-    let Some(&id) = LATIN_CLEAN_INDEX.get((cp >> 9) as usize) else {
+    let Some(&id) = tables.latin_clean_index.get((cp >> 9) as usize) else {
         return false;
     };
-    let Some(page) = LATIN_CLEAN_PAGES.get(usize::from(id)) else {
+    let Some(page) = tables.latin_clean_pages.get(usize::from(id)) else {
         return false;
     };
     let Some(&byte) = page.get(((cp >> 3) & 63) as usize) else {
@@ -295,29 +262,29 @@ pub(crate) fn latin_clean_contains(scalar: char) -> bool {
     (byte & (1u8 << (cp & 7))) != 0
 }
 
-#[cfg(feature = "edition-u18")]
 #[inline]
-pub(crate) fn singleton_clean_row(scalar: char) -> u16 {
+pub(crate) fn singleton_clean_row(tables: &PolicyTables, scalar: char) -> u16 {
     let cp = u32::from(scalar);
-    let Some(&top) = SINGLETON_CLEAN_TOP.get((cp >> 9) as usize) else {
+    let Some(&top) = tables.singleton_clean_top.get((cp >> 9) as usize) else {
         return 0;
     };
     let mid_idx = (usize::from(top) << 5) | (((cp >> 4) & 31) as usize);
-    let Some(&page) = SINGLETON_CLEAN_MID.get(mid_idx) else {
+    let Some(&page) = tables.singleton_clean_mid.get(mid_idx) else {
         return 0;
     };
     let page_idx = (usize::from(page) << 4) | ((cp & 15) as usize);
-    let Some(&row_id) = SINGLETON_CLEAN_PAGES.get(page_idx) else {
+    let Some(&row_id) = tables.singleton_clean_pages.get(page_idx) else {
         return 0;
     };
-    SINGLETON_CLEAN_VALUES
+    tables
+        .singleton_clean_values
         .get(usize::from(row_id))
         .copied()
         .unwrap_or(0)
 }
 
-#[cfg(feature = "edition-u18")]
 fn scan_singleton_from(
+    tables: &PolicyTables,
     text: &str,
     clean_end: usize,
     is_label: bool,
@@ -343,7 +310,7 @@ fn scan_singleton_from(
                 break;
             };
             work.record_reads(ch.len_utf8());
-            if !latin_clean_contains(ch) {
+            if !latin_clean_contains(tables, ch) {
                 return Ok(None);
             }
             if is_label {
@@ -376,7 +343,7 @@ fn scan_singleton_from(
             break;
         };
         work.record_reads(ch.len_utf8());
-        let row = singleton_clean_row(ch);
+        let row = singleton_clean_row(tables, ch);
         if (row & selected_mask) == 0 {
             return Ok(None);
         }

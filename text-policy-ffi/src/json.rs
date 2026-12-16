@@ -386,7 +386,7 @@ pub(crate) fn serialize_editions_json() -> Result<FallibleString, ()> {
     let mut out = FallibleString::new();
     let res = (|| -> fmt::Result {
         out.write_char('[')?;
-        for (idx, edition) in Edition::SUPPORTED.iter().enumerate() {
+        for (idx, edition) in Edition::installed().iter().enumerate() {
             if idx > 0 {
                 out.write_char(',')?;
             }
@@ -410,7 +410,11 @@ pub(crate) fn serialize_refusal_json(eval: &Evaluation<'static>) -> Result<Falli
         let deciding = refused.deciding_refusal();
         let attr = refused.attribution();
         let mut msg = FallibleString::new();
-        write!(msg, "{}", refused.reason())?;
+        write!(
+            msg,
+            "{}",
+            refused.reason().describe(eval.policy().edition())
+        )?;
 
         out.write_str("{\"attribution\":")?;
         write_attribution(&mut out, attr)?;
@@ -692,7 +696,10 @@ fn write_encoding_failure(out: &mut FallibleString, failure: &EncodingFailure) -
 /// `{"counts":[{"scalars":N,"scripts":[{"code":"Thai","name":"Thai"}]}],"edition":...,
 /// "encoding":null,"exhaustion":null,"outcome":"complete","usage":{...}}`. A refused or cut-off
 /// call has no counts and no usage, with `encoding` or `exhaustion` saying why.
-pub(crate) fn serialize_scripts_json(outcome: &ScriptsOutcome) -> Result<FallibleString, ()> {
+pub(crate) fn serialize_scripts_json(
+    edition: Edition,
+    outcome: &ScriptsOutcome,
+) -> Result<FallibleString, ()> {
     let mut out = FallibleString::new();
     let res = (|| -> fmt::Result {
         out.write_str("{\"counts\":[")?;
@@ -716,7 +723,7 @@ pub(crate) fn serialize_scripts_json(outcome: &ScriptsOutcome) -> Result<Fallibl
             }
         }
         out.write_str("],\"edition\":")?;
-        write_opt_str_val(&mut out, Edition::latest().map(|edition| edition.id()))?;
+        write_str_val(&mut out, edition.id())?;
         out.write_str(",\"encoding\":")?;
         match outcome {
             ScriptsOutcome::InvalidEncoding(failure) => write_encoding_failure(&mut out, failure)?,

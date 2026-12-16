@@ -2,14 +2,13 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, Write};
 
-use bounded_unicode::Edition;
 use bounded_unicode::anatomy::DecodeFailure;
 use text_policy::{
-    Affinity, Attribution, Counts, DecidingRefusal, DecidingTarget, EncodingFailure, Evaluation,
-    Exhaustion, FindingKind, FitBoundary, LimitReport, MeasureReport, Offset, OffsetUnit, Outcome,
-    PolicyFinding, PolicyIdentity, PolicyMatcher, RefusalClass, RefusalReason, RepairConflictCause,
-    RepairImpact, RepairRecord, ResolvedPolicy, SectionState, SourceEncoding, SourceId, SourceInfo,
-    SourceStage, Span, TextObservation, escape,
+    Affinity, Attribution, Counts, DecidingRefusal, DecidingTarget, Edition, EncodingFailure,
+    Evaluation, Exhaustion, FindingKind, FitBoundary, LimitReport, MeasureReport, Offset,
+    OffsetUnit, Outcome, PolicyFinding, PolicyIdentity, PolicyMatcher, RefusalClass, RefusalReason,
+    RepairConflictCause, RepairImpact, RepairRecord, ResolvedPolicy, SectionState, SourceEncoding,
+    SourceId, SourceInfo, SourceStage, Span, TextObservation, escape,
 };
 
 use super::{Args, Check, RawDiagnostics, RawObservation, Status, Target, names};
@@ -191,6 +190,7 @@ impl Fields<'_> {
 pub(super) enum Decision<'a> {
     Core {
         reason: &'a RefusalReason,
+        edition: Edition,
         deciding: &'a DecidingRefusal,
         attribution: &'a Attribution,
         abbreviated: bool,
@@ -213,11 +213,13 @@ impl<'a> Decision<'a> {
         match self {
             Self::Core {
                 reason,
+                edition,
                 deciding,
                 attribution,
                 ..
             } => Self::Core {
                 reason,
+                edition,
                 deciding,
                 attribution,
                 abbreviated: true,
@@ -274,15 +276,16 @@ impl<'a> Decision<'a> {
             }
             Self::Core {
                 reason,
+                edition,
                 deciding,
                 attribution,
                 abbreviated,
             } => {
                 write!(out, ",\"reason\":")?;
                 if abbreviated {
-                    json_string(out, &short_reason(reason))?;
+                    json_string(out, &short_reason(reason, edition))?;
                 } else {
-                    json_string(out, &ReasonFmt(reason).to_string())?;
+                    json_string(out, &ReasonFmt(reason, edition).to_string())?;
                 }
                 write!(out, ",\"deciding_refusal\":")?;
                 json_deciding_refusal(out, deciding)?;
@@ -326,14 +329,15 @@ impl<'a> Decision<'a> {
             }
             Self::Core {
                 reason,
+                edition,
                 attribution,
                 abbreviated,
                 ..
             } => {
                 if abbreviated {
-                    write!(out, " ({}", short_reason(reason))?;
+                    write!(out, " ({}", short_reason(reason, edition))?;
                 } else {
-                    write!(out, " ({}", ReasonFmt(reason))?;
+                    write!(out, " ({}", ReasonFmt(reason, edition))?;
                 }
                 if !omit_loc {
                     human_attribution(out, attribution)?;
@@ -344,7 +348,7 @@ impl<'a> Decision<'a> {
     }
 }
 
-pub(super) struct ReasonFmt<'a>(pub(super) &'a RefusalReason);
+pub(super) struct ReasonFmt<'a>(pub(super) &'a RefusalReason, pub(super) Edition);
 
 impl fmt::Display for ReasonFmt<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -373,7 +377,7 @@ impl fmt::Display for ReasonFmt<'_> {
                         _ => None,
                     };
                     let cp = u32::from(scalar);
-                    match (names::opt_name(scalar), tag) {
+                    match (names::opt_name(self.1, scalar), tag) {
                         (Some(sname), Some(tag)) => {
                             write!(out, "{sname} (U+{cp:04X}, {})", tag.name())?
                         }
@@ -382,7 +386,7 @@ impl fmt::Display for ReasonFmt<'_> {
                         (None, None) => write!(out, "U+{cp:04X}")?,
                     }
                 } else {
-                    out.write_str(kind.name())?;
+                    out.write_str(&kind.label(self.1))?;
                 }
                 match kind {
                     FindingKind::OutsideRepertoire { .. } => {
@@ -415,12 +419,12 @@ impl fmt::Display for ReasonFmt<'_> {
                 }
                 Ok(())
             }
-            other => write!(out, "{other}"),
+            other => write!(out, "{}", other.describe(self.1)),
         }
     }
 }
 
-fn short_reason(reason: &RefusalReason) -> String {
+fn short_reason(reason: &RefusalReason, edition: Edition) -> String {
     match reason {
         RefusalReason::Rule { matcher, .. } => match matcher {
             PolicyMatcher::Rule(id) => id.as_str().to_owned(),
@@ -431,7 +435,7 @@ fn short_reason(reason: &RefusalReason) -> String {
         RefusalReason::MaxLimitExceeded(v) => format!("max {} limit exceeded", v.unit().id()),
         RefusalReason::MinLimitNotMet(v) => format!("min {} limit not met", v.unit().id()),
         RefusalReason::InvalidEncoding(f) => f.kind().to_string(),
-        _ => reason.to_string(),
+        _ => reason.describe(edition).to_string(),
     }
 }
 
@@ -874,7 +878,11 @@ pub(super) fn json_policy(
     write!(out, "]}}")
 }
 
-pub(super) fn json_finding(out: &mut impl Write, finding: &PolicyFinding) -> io::Result<()> {
+pub(super) fn json_finding(
+    out: &mut impl Write,
+    edition: Edition,
+    finding: &PolicyFinding,
+) -> io::Result<()> {
     write!(out, "{{\"matcher\":")?;
     match finding.matcher() {
         PolicyMatcher::Rule(id) => write!(out, "{{\"kind\":\"rule\",\"id\":\"{}\"}}", id.as_str())?,
@@ -886,10 +894,10 @@ pub(super) fn json_finding(out: &mut impl Write, finding: &PolicyFinding) -> io:
     json_string(out, kind_id(kind))?;
     write!(out, ",\"name\":")?;
     if let Some(scalar) = kind.scalar() {
-        json_string(out, &names::name(scalar))?;
+        json_string(out, &names::name(edition, scalar))?;
         write!(out, ",\"scalar\":{}", u32::from(scalar))?;
     } else {
-        json_string(out, kind.name())?;
+        json_string(out, &kind.label(edition))?;
     }
     if let FindingKind::Scalar { classes, .. } = kind {
         write!(out, ",\"classes\":[")?;
@@ -908,15 +916,19 @@ pub(super) fn json_finding(out: &mut impl Write, finding: &PolicyFinding) -> io:
     write!(out, "}}")
 }
 
-fn json_observation(out: &mut impl Write, obs: &TextObservation) -> io::Result<()> {
+fn json_observation(
+    out: &mut impl Write,
+    edition: Edition,
+    obs: &TextObservation,
+) -> io::Result<()> {
     write!(out, "{{\"kind\":")?;
     json_string(out, kind_id(obs.kind()))?;
     write!(out, ",\"name\":")?;
     if let Some(scalar) = obs.scalar() {
-        json_string(out, &names::name(scalar))?;
+        json_string(out, &names::name(edition, scalar))?;
         write!(out, ",\"scalar\":{}", u32::from(scalar))?;
     } else {
-        json_string(out, obs.kind().name())?;
+        json_string(out, &obs.kind().label(edition))?;
     }
     write!(out, ",\"classes\":[")?;
     for (i, class) in obs.classes().iter().enumerate() {
@@ -928,15 +940,19 @@ fn json_observation(out: &mut impl Write, obs: &TextObservation) -> io::Result<(
     write!(out, "}}")
 }
 
-fn json_raw_observation(out: &mut impl Write, obs: &RawObservation) -> io::Result<()> {
+fn json_raw_observation(
+    out: &mut impl Write,
+    edition: Edition,
+    obs: &RawObservation,
+) -> io::Result<()> {
     write!(out, "{{\"kind\":")?;
     json_string(out, kind_id(obs.kind))?;
     write!(out, ",\"name\":")?;
     if let Some(scalar) = obs.kind.scalar() {
-        json_string(out, &names::name(scalar))?;
+        json_string(out, &names::name(edition, scalar))?;
         write!(out, ",\"scalar\":{}", u32::from(scalar))?;
     } else {
-        json_string(out, obs.kind.name())?;
+        json_string(out, &obs.kind.label(edition))?;
     }
     if let FindingKind::Scalar { classes, .. } = obs.kind {
         write!(out, ",\"classes\":[")?;
@@ -1094,9 +1110,18 @@ pub(super) fn human_limit(out: &mut impl Write, limit: &LimitReport) -> io::Resu
     Ok(())
 }
 
-pub(super) fn human_kind_detail(out: &mut impl Write, kind: FindingKind) -> io::Result<()> {
+pub(super) fn human_kind_detail(
+    out: &mut impl Write,
+    edition: Edition,
+    kind: FindingKind,
+) -> io::Result<()> {
     if let Some(scalar) = kind.scalar() {
-        write!(out, "{} (U+{:04X}", names::name(scalar), u32::from(scalar))?;
+        write!(
+            out,
+            "{} (U+{:04X}",
+            names::name(edition, scalar),
+            u32::from(scalar)
+        )?;
         if let FindingKind::Scalar { classes, .. } = kind {
             for class in classes.iter() {
                 write!(out, ", {}", class.name())?;
@@ -1106,11 +1131,11 @@ pub(super) fn human_kind_detail(out: &mut impl Write, kind: FindingKind) -> io::
             write!(out, ", {}", tag.name())?;
         }
         if kind == FindingKind::IdeographicSpaceContext {
-            write!(out, ", {}", kind.name())?;
+            write!(out, ", {}", kind.label(edition))?;
         }
         write!(out, ")")
     } else {
-        write!(out, "{}", kind.name())
+        write!(out, "{}", kind.label(edition))
     }
 }
 
@@ -1134,6 +1159,7 @@ pub(super) fn evaluation(
     let decision = match eval.outcome() {
         Outcome::Refuse(refused) => Some(Decision::Core {
             reason: refused.reason(),
+            edition: policy.edition(),
             deciding: refused.deciding_refusal(),
             attribution: refused.attribution(),
             abbreviated: false,
@@ -1214,7 +1240,7 @@ pub(super) fn evaluation(
                     )?;
                     for (i, finding) in report.findings().iter().enumerate() {
                         comma(out, i)?;
-                        json_finding(out, finding)?;
+                        json_finding(out, policy.edition(), finding)?;
                     }
                     write!(out, "]")?;
 
@@ -1225,7 +1251,7 @@ pub(super) fn evaluation(
                     )?;
                     for (i, obs) in report.observations().iter().enumerate() {
                         comma(out, i)?;
-                        json_observation(out, obs)?;
+                        json_observation(out, policy.edition(), obs)?;
                     }
                     write!(out, "]")?;
 
@@ -1247,7 +1273,7 @@ pub(super) fn evaluation(
                 if let Some(field) = policy.field() {
                     write!(out, " | {}", field.as_str())?;
                 }
-                writeln!(out, " | Unicode {}", policy.edition().unicode_version())
+                writeln!(out, " | edition {}", policy.edition().id())
             })?;
 
             // Limits (retained in compact JSON too when non-empty)
@@ -1323,7 +1349,7 @@ pub(super) fn evaluation(
                     write!(out, " ")?;
                     human_attribution(out, finding.attribution())?;
                     write!(out, "  ")?;
-                    human_kind_detail(out, finding.kind())?;
+                    human_kind_detail(out, policy.edition(), finding.kind())?;
                     match finding.matcher() {
                         PolicyMatcher::Rule(id) => writeln!(out, " ({})", id.as_str())?,
                         PolicyMatcher::Repertoire => writeln!(out, " (repertoire@1)")?,
@@ -1343,7 +1369,7 @@ pub(super) fn evaluation(
                         write!(out, " ")?;
                         human_attribution(out, obs.attribution())?;
                         write!(out, "  ")?;
-                        human_kind_detail(out, obs.kind())?;
+                        human_kind_detail(out, policy.edition(), obs.kind())?;
                         writeln!(out)?;
                     }
                     if report.omitted_observations() > 0 {
@@ -1375,6 +1401,7 @@ pub(super) fn evaluation(
 pub(super) fn measure_report(
     out: &mut Output,
     args: &Args,
+    edition: Edition,
     op_name: &str,
     file: &OsStr,
     input: &[u8],
@@ -1448,25 +1475,21 @@ pub(super) fn measure_report(
                         )?;
                         for (i, obs) in report.observations().iter().enumerate() {
                             comma(out, i)?;
-                            json_observation(out, obs)?;
+                            json_observation(out, edition, obs)?;
                         }
                         write!(out, "]")?;
                     } else {
-                        if let Some(ed) = Edition::latest() {
-                            write!(out, ",\"edition\":")?;
-                            json_string(out, ed.id())?;
-                            write!(out, ",\"edition_digest\":")?;
-                            json_string(out, ed.digest())?;
-                            write!(
-                                out,
-                                ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\"",
-                                ed.unicode_version(),
-                                ed.emoji_version(),
-                                ed.cldr_version()
-                            )?;
-                        } else {
-                            write!(out, ",\"edition\":null,\"edition_digest\":null")?;
-                        }
+                        write!(out, ",\"edition\":")?;
+                        json_string(out, edition.id())?;
+                        write!(out, ",\"edition_digest\":")?;
+                        json_string(out, edition.digest())?;
+                        write!(
+                            out,
+                            ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\"",
+                            edition.unicode_version(),
+                            edition.emoji_version(),
+                            edition.cldr_version()
+                        )?;
                         let sources = [
                             SourceInfo::new(
                                 SourceId::new(1),
@@ -1508,7 +1531,7 @@ pub(super) fn measure_report(
                         if let Some(raw) = raw {
                             for (i, obs) in raw.observations.iter().enumerate() {
                                 comma(out, i)?;
-                                json_raw_observation(out, obs)?;
+                                json_raw_observation(out, edition, obs)?;
                             }
                         }
                         write!(out, "]")?;
@@ -1537,7 +1560,7 @@ pub(super) fn measure_report(
                         write!(out, " ")?;
                         human_attribution(out, obs.attribution())?;
                         write!(out, "  ")?;
-                        human_kind_detail(out, obs.kind())?;
+                        human_kind_detail(out, edition, obs.kind())?;
                         writeln!(out)?;
                     }
                     if report.omitted_observations() > 0 {
@@ -1571,7 +1594,7 @@ pub(super) fn measure_report(
                         };
                         for obs in selected {
                             write!(out, "  source bytes {}..{}  ", obs.span.start, obs.span.end)?;
-                            human_kind_detail(out, obs.kind)?;
+                            human_kind_detail(out, edition, obs.kind)?;
                             writeln!(out)?;
                         }
                         if raw.omitted_observations > 0 {

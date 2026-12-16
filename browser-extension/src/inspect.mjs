@@ -401,7 +401,7 @@ export function createInspector(tp, catalogue, options = {}) {
       if (work <= 0) {
         throw new Incomplete("budget", { evaluations });
       }
-      const result = tp.scripts(text, budget());
+      const result = tp.scripts(edition.id, text, budget());
       evaluations += 1;
       if (result.outcome === "invalid-encoding") {
         throw new Incomplete("invalid-encoding", { span: result.encoding.span });

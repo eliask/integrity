@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::panic, clippy::unwrap_used, clippy::single_range_in_vec_init)]
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{
     Attribution, BomMode, Budget, BuildError, DecidingTarget, EncodingErrorKind, Exhaustion,
     FieldId, FitBoundary, IngressConfig, IngressMode, Input, LimitBounds, Limits, MAX_POLICY_INT,
@@ -301,7 +301,7 @@ fn custom_builder_never_infers_field_id_and_dropped_field_stays_none() {
 fn direct_field_construction_accepts_both_packs_and_unrestricted() {
     for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
         let resolved = ResolvedPolicy::field(
-            Edition::LATEST,
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -450,7 +450,7 @@ fn builder_validation_errors_and_explicit_zero_min() {
         };
         assert_eq!(
             ResolvedPolicy::field(
-                Edition::LATEST,
+                Edition::U18_0_2026,
                 FieldId::PROSE_V1,
                 latin_repertoire(),
                 bad_limits,

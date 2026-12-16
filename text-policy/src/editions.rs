@@ -1,0 +1,345 @@
+//! The installed editions. Each pairs bounded-unicode's tables for an edition with text-policy's
+//! tables generated from the same inputs, and the pairing is checked when the crate compiles:
+//! the same edition ID and manifest digest, and the Unicode data the enabled features need. Every
+//! [`Edition`] value comes from this registry, so no operation can run one edition's Unicode data
+//! with another edition's packs, styled table, script lists or fast path.
+
+// A build with no edition feature installs nothing, so the installation helpers go unused.
+#![cfg_attr(not(feature = "edition-u18"), allow(dead_code, unused_macros))]
+
+use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::ops::Deref;
+
+use bounded_unicode::ScriptSet;
+
+use crate::{Classes, DecompositionTag};
+
+/// text-policy's generated tables for one edition.
+pub(crate) struct PolicyTables {
+    pub(crate) styled_compatibility: &'static [(u32, u32, Option<DecompositionTag>)],
+    pub(crate) word_script_groups: &'static [ScriptSet],
+    pub(crate) joining_scripts: ScriptSet,
+    pub(crate) unspaced_scripts: ScriptSet,
+    #[cfg(feature = "pack-latin")]
+    pub(crate) latin_letters: &'static [(u32, u32, bool)],
+    #[cfg(feature = "pack-greek")]
+    pub(crate) greek_limited_letters: &'static [(u32, u32, bool)],
+    #[cfg(feature = "pack-cyrillic")]
+    pub(crate) cyrillic_limited_letters: &'static [(u32, u32, bool)],
+    #[cfg(feature = "pack-cjk")]
+    pub(crate) cjk_limited_letters_index: &'static [u8],
+    #[cfg(feature = "pack-cjk")]
+    pub(crate) cjk_limited_letters_pages: &'static [[u8; 64]],
+    #[cfg(any(
+        feature = "pack-latin",
+        feature = "pack-greek",
+        feature = "pack-cyrillic",
+        feature = "pack-cjk"
+    ))]
+    pub(crate) marked_marks: &'static [u16],
+    #[cfg(feature = "pack-latin")]
+    pub(crate) latin_marked: &'static [u32],
+    #[cfg(feature = "pack-greek")]
+    pub(crate) greek_limited_marked: &'static [u32],
+    #[cfg(feature = "pack-cyrillic")]
+    pub(crate) cyrillic_limited_marked: &'static [u32],
+    #[cfg(feature = "pack-cjk")]
+    pub(crate) cjk_limited_marked: &'static [u32],
+    #[cfg(feature = "pack-latin")]
+    pub(crate) latin_clean_index: &'static [u8],
+    #[cfg(feature = "pack-latin")]
+    pub(crate) latin_clean_pages: &'static [[u8; 64]],
+    pub(crate) singleton_clean_top: &'static [u8],
+    pub(crate) singleton_clean_mid: &'static [u16],
+    pub(crate) singleton_clean_pages: &'static [u8],
+    pub(crate) singleton_clean_values: &'static [u16],
+}
+
+/// One installed edition: its Unicode backend and its policy tables.
+pub(crate) struct InstalledEdition {
+    unicode: bounded_unicode::Edition,
+    tables: PolicyTables,
+}
+
+impl InstalledEdition {
+    /// Pair `unicode` with `tables` generated for edition `id` with manifest `digest`. A mismatch
+    /// stops compilation, since running one edition's tables with another's Unicode data would
+    /// change verdicts silently.
+    const fn check(
+        unicode: bounded_unicode::Edition,
+        id: &str,
+        digest: &str,
+        tables: PolicyTables,
+    ) -> Self {
+        assert!(
+            crate::str_eq(unicode.id(), id),
+            "policy tables are for another edition"
+        );
+        assert!(
+            crate::str_eq(unicode.digest(), digest),
+            "policy tables are for another edition manifest"
+        );
+        assert!(
+            !cfg!(feature = "emoji-data") || unicode.has_emoji_data(),
+            "emoji-data needs the edition's emoji tables"
+        );
+        assert!(
+            !cfg!(feature = "scalar-names") || unicode.has_scalar_names(),
+            "scalar-names needs the edition's name tables"
+        );
+        assert!(
+            !cfg!(feature = "anatomy") || unicode.has_anatomy(),
+            "anatomy needs the edition's anatomy tables"
+        );
+        assert!(
+            tables.word_script_groups.len() < u32::BITS as usize,
+            "word script groups are tracked in a u32"
+        );
+        Self { unicode, tables }
+    }
+}
+
+/// Resolve script names in a generated list against the edition that defines them. A name the
+/// edition lacks stops compilation.
+const fn script_set(unicode: bounded_unicode::Edition, names: &[&str]) -> ScriptSet {
+    let resolved = unicode.script_set_from_names(names);
+    assert!(
+        resolved.is_some(),
+        "a generated script name is not a script of its edition"
+    );
+    match resolved {
+        Some(set) => set,
+        None => ScriptSet::EMPTY,
+    }
+}
+
+const fn script_sets<const N: usize>(
+    unicode: bounded_unicode::Edition,
+    groups: &[&[&str]],
+) -> [ScriptSet; N] {
+    assert!(groups.len() == N);
+    let mut out = [ScriptSet::EMPTY; N];
+    let mut dst: &mut [ScriptSet] = &mut out;
+    let mut src = groups;
+    while let ([names, src_tail @ ..], [slot, dst_tail @ ..]) = (src, dst) {
+        *slot = script_set(unicode, names);
+        src = src_tail;
+        dst = dst_tail;
+    }
+    out
+}
+
+/// Install the edition whose generated text-policy tables are in module `$tables`, with
+/// bounded-unicode backend `$unicode`.
+macro_rules! install {
+    ($name:ident, $groups:ident, $unicode:expr, $tables:ident) => {
+        static $groups: [ScriptSet; crate::$tables::WORD_SCRIPT_GROUPS.len()] =
+            script_sets($unicode, crate::$tables::WORD_SCRIPT_GROUPS);
+
+        static $name: InstalledEdition = InstalledEdition::check(
+            $unicode,
+            crate::$tables::EDITION_ID,
+            crate::$tables::EDITION_DIGEST,
+            PolicyTables {
+                styled_compatibility: crate::$tables::STYLED_COMPATIBILITY,
+                word_script_groups: &$groups,
+                joining_scripts: script_set($unicode, crate::$tables::JOINING_SCRIPTS),
+                unspaced_scripts: script_set($unicode, crate::$tables::UNSPACED_SCRIPTS),
+                #[cfg(feature = "pack-latin")]
+                latin_letters: crate::$tables::LATIN_LETTERS,
+                #[cfg(feature = "pack-greek")]
+                greek_limited_letters: crate::$tables::GREEK_LIMITED_LETTERS,
+                #[cfg(feature = "pack-cyrillic")]
+                cyrillic_limited_letters: crate::$tables::CYRILLIC_LIMITED_LETTERS,
+                #[cfg(feature = "pack-cjk")]
+                cjk_limited_letters_index: crate::$tables::CJK_LIMITED_LETTERS_INDEX,
+                #[cfg(feature = "pack-cjk")]
+                cjk_limited_letters_pages: crate::$tables::CJK_LIMITED_LETTERS_PAGES,
+                #[cfg(any(
+                    feature = "pack-latin",
+                    feature = "pack-greek",
+                    feature = "pack-cyrillic",
+                    feature = "pack-cjk"
+                ))]
+                marked_marks: crate::$tables::MARKED_MARKS,
+                #[cfg(feature = "pack-latin")]
+                latin_marked: crate::$tables::LATIN_MARKED,
+                #[cfg(feature = "pack-greek")]
+                greek_limited_marked: crate::$tables::GREEK_LIMITED_MARKED,
+                #[cfg(feature = "pack-cyrillic")]
+                cyrillic_limited_marked: crate::$tables::CYRILLIC_LIMITED_MARKED,
+                #[cfg(feature = "pack-cjk")]
+                cjk_limited_marked: crate::$tables::CJK_LIMITED_MARKED,
+                #[cfg(feature = "pack-latin")]
+                latin_clean_index: crate::$tables::LATIN_CLEAN_INDEX,
+                #[cfg(feature = "pack-latin")]
+                latin_clean_pages: crate::$tables::LATIN_CLEAN_PAGES,
+                singleton_clean_top: crate::$tables::SINGLETON_CLEAN_TOP,
+                singleton_clean_mid: crate::$tables::SINGLETON_CLEAN_MID,
+                singleton_clean_pages: crate::$tables::SINGLETON_CLEAN_PAGES,
+                singleton_clean_values: crate::$tables::SINGLETON_CLEAN_VALUES,
+            },
+        );
+    };
+}
+
+#[cfg(feature = "edition-u18")]
+install!(
+    U18_0_0_E18_0_CLDR49_R1,
+    U18_0_0_E18_0_CLDR49_R1_GROUPS,
+    bounded_unicode::Edition::U18_0_2026,
+    generated_properties
+);
+
+/// The installed editions, oldest first.
+static INSTALLED: &[Edition] = &[
+    #[cfg(feature = "edition-u18")]
+    Edition(&U18_0_0_E18_0_CLDR49_R1),
+];
+
+/// Every edition this crate has tables for, oldest first, with the Cargo feature that installs
+/// it, so that a policy naming one this build leaves out can say which feature to enable.
+const KNOWN: &[(&str, &str)] = &[("u18.0.0-e18.0-cldr49-r1", "edition-u18")];
+
+/// The edition ID and the Cargo feature that would install it, if this crate knows the edition
+/// `id` but this build leaves it out.
+pub(crate) fn disabled_feature(id: &str) -> Option<(&'static str, &'static str)> {
+    if Edition::from_id(id).is_some() {
+        return None;
+    }
+    KNOWN.iter().find(|(known, _)| *known == id).copied()
+}
+
+/// The newest edition this crate knows and the Cargo feature that installs it, for a build that
+/// installs none.
+pub(crate) const fn newest_known() -> (&'static str, &'static str) {
+    match KNOWN.last() {
+        Some(&known) => known,
+        None => ("", ""),
+    }
+}
+
+/// A pinned Unicode, Emoji and CLDR edition installed in this build, with text-policy's tables
+/// for it.
+///
+/// Editions come only from the installed set: [`Edition::installed`], [`Edition::from_id`],
+/// [`Edition::newest`] or a named constant. A policy, inspection or count runs with exactly
+/// its edition's data and explains its results with that edition's names, categories and scripts.
+#[derive(Clone, Copy)]
+pub struct Edition(&'static InstalledEdition);
+
+impl Edition {
+    /// Unicode 18.0.0, Emoji 18.0 and CLDR 49 (`u18.0.0-e18.0-cldr49-r1`).
+    #[cfg(feature = "edition-u18")]
+    pub const U18_0_2026: Self = Self(&U18_0_0_E18_0_CLDR49_R1);
+
+    /// Every edition installed in this build, oldest first.
+    pub fn installed() -> &'static [Self] {
+        INSTALLED
+    }
+
+    /// The newest installed edition: the default for interactive use when the user names none.
+    /// Stored policies always name their edition.
+    pub fn newest() -> Option<Self> {
+        INSTALLED.last().copied()
+    }
+
+    /// The installed edition with canonical ID `id`. An edition this build does not install has
+    /// no fallback.
+    pub fn from_id(id: &str) -> Option<Self> {
+        INSTALLED.iter().copied().find(|edition| edition.id() == id)
+    }
+
+    /// Canonical edition ID, such as `u18.0.0-e18.0-cldr49-r1`.
+    pub const fn id(self) -> &'static str {
+        self.0.unicode.id()
+    }
+
+    /// Domain-separated SHA-256 hex digest of the edition manifest.
+    pub const fn digest(self) -> &'static str {
+        self.0.unicode.digest()
+    }
+
+    /// Canonical JCS JSON edition manifest.
+    pub const fn manifest_json(self) -> &'static str {
+        self.0.unicode.manifest_json()
+    }
+
+    /// Unicode Character Database release of this edition.
+    pub const fn unicode_version(self) -> &'static str {
+        self.0.unicode.unicode_version()
+    }
+
+    /// Unicode Emoji release of this edition.
+    pub const fn emoji_version(self) -> &'static str {
+        self.0.unicode.emoji_version()
+    }
+
+    /// CLDR release of this edition.
+    pub const fn cldr_version(self) -> &'static str {
+        self.0.unicode.cldr_version()
+    }
+
+    /// The inspection classes of `scalar` under this edition.
+    pub fn classes(self, scalar: char) -> Classes {
+        Classes::for_edition(self.0.unicode, scalar)
+    }
+
+    pub(crate) const fn tables(self) -> &'static PolicyTables {
+        &self.0.tables
+    }
+}
+
+/// An installed edition reads its Unicode data (names, categories, scripts, grapheme clusters,
+/// normalization) through bounded-unicode's handle for the same edition, so results are explained
+/// with the data that made them.
+impl Deref for Edition {
+    type Target = bounded_unicode::Edition;
+
+    fn deref(&self) -> &bounded_unicode::Edition {
+        &self.0.unicode
+    }
+}
+
+impl fmt::Debug for Edition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Edition").field(&self.id()).finish()
+    }
+}
+
+impl fmt::Display for Edition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.id())
+    }
+}
+
+impl PartialEq for Edition {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for Edition {}
+
+impl Hash for Edition {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id().hash(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_installed_edition_resolves_by_id_and_newest_is_last() {
+        for &edition in Edition::installed() {
+            assert_eq!(Edition::from_id(edition.id()), Some(edition));
+            assert_eq!(disabled_feature(edition.id()), None);
+        }
+        assert_eq!(Edition::newest(), Edition::installed().last().copied());
+        assert_eq!(Edition::from_id("u99.0.0-e99.0-cldr99-r1"), None);
+        assert_eq!(disabled_feature("u99.0.0-e99.0-cldr99-r1"), None);
+    }
+}

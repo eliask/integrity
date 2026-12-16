@@ -4,8 +4,9 @@
 #[cfg(feature = "anatomy")]
 use std::cmp::Ordering;
 use std::fmt;
+use std::hash::{Hash, Hasher};
 
-use crate::{MajorCategory, Meter};
+use crate::{Edition, EditionBackend, MajorCategory, Meter};
 
 /// All 30 Unicode `General_Category` two-letter values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -324,32 +325,43 @@ impl fmt::Display for GeneralCategory {
     }
 }
 
-/// Raw UCD `Script` identifier (including `Zyyy`, `Zinh`, and `Zzzz`).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[repr(transparent)]
-pub struct RawScript(u16);
+/// Raw UCD `Script` value (including `Zyyy`, `Zinh`, and `Zzzz`) of one edition.
+///
+/// Script numbering is local to an edition, so a value carries its edition and reads its code and
+/// name from that edition's tables.
+#[derive(Clone, Copy)]
+pub struct RawScript {
+    backend: &'static EditionBackend,
+    id: u16,
+}
 
 impl RawScript {
-    #[cfg_attr(
-        not(all(feature = "edition-u18", feature = "anatomy")),
-        allow(dead_code)
-    )]
-    pub(crate) const fn from_id(id: u16) -> Self {
-        Self(id)
+    #[cfg(feature = "anatomy")]
+    pub(crate) const fn new(backend: &'static EditionBackend, id: u16) -> Self {
+        Self { backend, id }
     }
 
     #[cfg(feature = "anatomy")]
-    pub(crate) const fn id(self) -> u16 {
-        self.0
+    fn tables(self) -> Option<&'static AnatomyTables> {
+        self.backend.anatomy
+    }
+
+    /// The edition whose tables define this script value.
+    pub const fn edition(self) -> Edition {
+        Edition {
+            backend: self.backend,
+        }
     }
 
     /// Four-letter ISO-15924 / UCD short script code (for example `"Latn"`, `"Zyyy"`, `"Zzzz"`).
     pub fn code(self) -> &'static str {
-        #[cfg(all(feature = "edition-u18", feature = "anatomy"))]
+        #[cfg(feature = "anatomy")]
         {
-            U18_ANATOMY_TABLES.raw_script_code(self).unwrap_or("")
+            self.tables()
+                .and_then(|tables| tables.raw_script_code(self.id))
+                .unwrap_or("")
         }
-        #[cfg(not(all(feature = "edition-u18", feature = "anatomy")))]
+        #[cfg(not(feature = "anatomy"))]
         {
             ""
         }
@@ -357,11 +369,13 @@ impl RawScript {
 
     /// UCD long script alias (for example `"Latin"`, `"Common"`, `"Unknown"`).
     pub fn name(self) -> &'static str {
-        #[cfg(all(feature = "edition-u18", feature = "anatomy"))]
+        #[cfg(feature = "anatomy")]
         {
-            U18_ANATOMY_TABLES.raw_script_name(self).unwrap_or("")
+            self.tables()
+                .and_then(|tables| tables.raw_script_name(self.id))
+                .unwrap_or("")
         }
-        #[cfg(not(all(feature = "edition-u18", feature = "anatomy")))]
+        #[cfg(not(feature = "anatomy"))]
         {
             ""
         }
@@ -369,11 +383,12 @@ impl RawScript {
 
     /// Whether this script is `Common` (`Zyyy`).
     pub fn is_common(self) -> bool {
-        #[cfg(all(feature = "edition-u18", feature = "anatomy"))]
+        #[cfg(feature = "anatomy")]
         {
-            self.0 == crate::generated_anatomy::RAW_SCRIPT_COMMON_ID
+            self.tables()
+                .is_some_and(|tables| tables.common_id == self.id)
         }
-        #[cfg(not(all(feature = "edition-u18", feature = "anatomy")))]
+        #[cfg(not(feature = "anatomy"))]
         {
             false
         }
@@ -381,11 +396,12 @@ impl RawScript {
 
     /// Whether this script is `Inherited` (`Zinh`).
     pub fn is_inherited(self) -> bool {
-        #[cfg(all(feature = "edition-u18", feature = "anatomy"))]
+        #[cfg(feature = "anatomy")]
         {
-            self.0 == crate::generated_anatomy::RAW_SCRIPT_INHERITED_ID
+            self.tables()
+                .is_some_and(|tables| tables.inherited_id == self.id)
         }
-        #[cfg(not(all(feature = "edition-u18", feature = "anatomy")))]
+        #[cfg(not(feature = "anatomy"))]
         {
             false
         }
@@ -393,14 +409,46 @@ impl RawScript {
 
     /// Whether this script is `Unknown` (`Zzzz`).
     pub fn is_unknown(self) -> bool {
-        #[cfg(all(feature = "edition-u18", feature = "anatomy"))]
+        #[cfg(feature = "anatomy")]
         {
-            self.0 == crate::generated_anatomy::RAW_SCRIPT_UNKNOWN_ID
+            self.tables()
+                .is_some_and(|tables| tables.unknown_id == self.id)
         }
-        #[cfg(not(all(feature = "edition-u18", feature = "anatomy")))]
+        #[cfg(not(feature = "anatomy"))]
         {
             false
         }
+    }
+}
+
+impl PartialEq for RawScript {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.backend.id == other.backend.id
+    }
+}
+
+impl Eq for RawScript {}
+
+impl PartialOrd for RawScript {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Orders by edition ID, then by code within the edition.
+impl Ord for RawScript {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.backend
+            .id
+            .cmp(other.backend.id)
+            .then(self.id.cmp(&other.id))
+    }
+}
+
+impl Hash for RawScript {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.backend.id.hash(state);
+        self.id.hash(state);
     }
 }
 
@@ -408,7 +456,7 @@ impl fmt::Debug for RawScript {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let code = self.code();
         if code.is_empty() {
-            f.debug_tuple("RawScript").field(&self.0).finish()
+            f.debug_tuple("RawScript").field(&self.id).finish()
         } else {
             f.debug_tuple("RawScript").field(&code).finish()
         }
@@ -421,17 +469,92 @@ impl fmt::Display for RawScript {
     }
 }
 
+/// The raw UCD `Script_Extensions` value of one scalar under one edition, in ascending code order.
+#[derive(Clone, Copy)]
+pub struct ScriptExtensions {
+    backend: &'static EditionBackend,
+    ids: &'static [u16],
+}
+
+impl ScriptExtensions {
+    #[cfg(feature = "anatomy")]
+    pub(crate) const fn new(backend: &'static EditionBackend, ids: &'static [u16]) -> Self {
+        Self { backend, ids }
+    }
+
+    /// Number of scripts in the value.
+    pub const fn len(self) -> usize {
+        self.ids.len()
+    }
+
+    /// Whether the value names no script. A table value is never empty.
+    pub const fn is_empty(self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// The scripts, in ascending code order.
+    pub fn iter(self) -> impl ExactSizeIterator<Item = RawScript> + Clone + use<> {
+        let backend = self.backend;
+        self.ids.iter().map(move |&id| RawScript { backend, id })
+    }
+
+    /// Whether `script` is one of the scripts.
+    pub fn contains(self, script: RawScript) -> bool {
+        self.iter().any(|candidate| candidate == script)
+    }
+}
+
+impl PartialEq for ScriptExtensions {
+    fn eq(&self, other: &Self) -> bool {
+        self.ids == other.ids && self.backend.id == other.backend.id
+    }
+}
+
+impl Eq for ScriptExtensions {}
+
+impl PartialOrd for ScriptExtensions {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Orders by edition ID, then lexicographically by script code.
+impl Ord for ScriptExtensions {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.backend
+            .id
+            .cmp(other.backend.id)
+            .then_with(|| self.ids.cmp(other.ids))
+    }
+}
+
+impl Hash for ScriptExtensions {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.backend.id.hash(state);
+        self.ids.hash(state);
+    }
+}
+
+impl fmt::Debug for ScriptExtensions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
 #[cfg(feature = "anatomy")]
 pub(crate) struct AnatomyTables {
     pub top: &'static [u8],
     pub mid: &'static [u16],
     pub pages: &'static [u16],
     pub leaf: &'static [u32],
-    pub script_extensions: &'static [RawScript],
+    pub script_extensions: &'static [u16],
     pub script_codes: &'static [u8],
     pub script_names_bytes: &'static [u8],
     pub script_names_offsets: &'static [u16],
     pub script_count: u16,
+    pub common_id: u16,
+    pub inherited_id: u16,
+    pub unknown_id: u16,
 }
 
 #[cfg(feature = "anatomy")]
@@ -453,17 +576,13 @@ impl AnatomyTables {
         GeneralCategory::from_u8(gc_id)
     }
 
-    pub(crate) fn raw_script(&self, scalar: char) -> Option<RawScript> {
+    pub(crate) fn raw_script(&self, scalar: char) -> Option<u16> {
         let packed = self.lookup(scalar)?;
         let sc_id = u16::try_from((packed >> 5) & 0x1FF).ok()?;
-        if sc_id < self.script_count {
-            Some(RawScript::from_id(sc_id))
-        } else {
-            None
-        }
+        (sc_id < self.script_count).then_some(sc_id)
     }
 
-    pub(crate) fn script_extensions(&self, scalar: char) -> Option<&'static [RawScript]> {
+    pub(crate) fn script_extensions(&self, scalar: char) -> Option<&'static [u16]> {
         let packed = self.lookup(scalar)?;
         let start = usize::try_from((packed >> 14) & 0xFFF).ok()?;
         let len = usize::try_from((packed >> 26) & 0x3F).ok()?;
@@ -471,28 +590,28 @@ impl AnatomyTables {
         self.script_extensions.get(start..end)
     }
 
-    pub(crate) fn raw_script_code(&self, script: RawScript) -> Option<&'static str> {
-        if script.id() >= self.script_count {
+    pub(crate) fn raw_script_code(&self, id: u16) -> Option<&'static str> {
+        if id >= self.script_count {
             return None;
         }
-        let start = usize::from(script.id()).checked_mul(4)?;
+        let start = usize::from(id).checked_mul(4)?;
         let end = start.checked_add(4)?;
         let bytes = self.script_codes.get(start..end)?;
         std::str::from_utf8(bytes).ok()
     }
 
-    pub(crate) fn raw_script_name(&self, script: RawScript) -> Option<&'static str> {
-        if script.id() >= self.script_count {
+    pub(crate) fn raw_script_name(&self, id: u16) -> Option<&'static str> {
+        if id >= self.script_count {
             return None;
         }
-        let idx = usize::from(script.id());
+        let idx = usize::from(id);
         let start = usize::from(*self.script_names_offsets.get(idx)?);
         let end = usize::from(*self.script_names_offsets.get(idx.checked_add(1)?)?);
         let bytes = self.script_names_bytes.get(start..end)?;
         std::str::from_utf8(bytes).ok()
     }
 
-    pub(crate) fn raw_script_from_code(&self, code: &str) -> Option<RawScript> {
+    pub(crate) fn raw_script_from_code(&self, code: &str) -> Option<u16> {
         let target = code.as_bytes();
         if target.len() != 4 {
             return None;
@@ -505,10 +624,7 @@ impl AnatomyTables {
             let end = start.checked_add(4)?;
             let entry = self.script_codes.get(start..end)?;
             match entry.cmp(target) {
-                Ordering::Equal => {
-                    let id = u16::try_from(mid).ok()?;
-                    return Some(RawScript::from_id(id));
-                }
+                Ordering::Equal => return u16::try_from(mid).ok(),
                 Ordering::Less => lo = mid + 1,
                 Ordering::Greater => hi = mid,
             }
@@ -528,6 +644,9 @@ pub(crate) static U18_ANATOMY_TABLES: AnatomyTables = AnatomyTables {
     script_names_bytes: crate::generated_anatomy::RAW_SCRIPT_NAMES_BYTES,
     script_names_offsets: crate::generated_anatomy::RAW_SCRIPT_NAMES_OFFSETS,
     script_count: crate::generated_anatomy::RAW_SCRIPT_COUNT,
+    common_id: crate::generated_anatomy::RAW_SCRIPT_COMMON_ID,
+    inherited_id: crate::generated_anatomy::RAW_SCRIPT_INHERITED_ID,
+    unknown_id: crate::generated_anatomy::RAW_SCRIPT_UNKNOWN_ID,
 };
 
 /// Raw encoded source input for bounded verified-prefix decoding.
@@ -1019,9 +1138,11 @@ mod tests {
             assert_eq!(latn.code(), "Latn");
             assert_eq!(latn.name(), "Latin");
             assert_eq!(u18.raw_script_from_code("Latn"), Some(latn));
-            assert_eq!(u18.raw_script_code(latn), Some("Latn"));
-            assert_eq!(u18.raw_script_name(latn), Some("Latin"));
-            assert_eq!(u18.script_extensions('A'), Some(&[latn][..]));
+            assert_eq!(
+                u18.script_extensions('A')
+                    .map(|scx| scx.iter().collect::<Vec<_>>()),
+                Some(vec![latn])
+            );
             assert_eq!(u18.raw_script_from_code("Nope"), None);
             assert_eq!(u18.raw_script_from_code("Lat"), None);
 
@@ -1031,13 +1152,21 @@ mod tests {
             assert!(zzzz.is_unknown());
             assert_eq!(zzzz.code(), "Zzzz");
             assert_eq!(zzzz.name(), "Unknown");
-            assert_eq!(u18.script_extensions('\u{0378}'), Some(&[zzzz][..]));
+            assert_eq!(
+                u18.script_extensions('\u{0378}')
+                    .map(|scx| scx.iter().collect::<Vec<_>>()),
+                Some(vec![zzzz])
+            );
 
             // Common (Zyyy) vs Inherited (Zinh) vs explicit Script_Extensions.
             let zyyy = u18.raw_script(' ').unwrap();
             assert!(zyyy.is_common());
             assert_eq!(zyyy.code(), "Zyyy");
-            assert_eq!(u18.script_extensions(' '), Some(&[zyyy][..]));
+            assert_eq!(
+                u18.script_extensions(' ')
+                    .map(|scx| scx.iter().collect::<Vec<_>>()),
+                Some(vec![zyyy])
+            );
 
             let zinh = u18.raw_script('\u{200D}').unwrap();
             assert!(zinh.is_inherited());
@@ -1046,14 +1175,18 @@ mod tests {
             // U+0342: Script=Zinh, Script_Extensions={Grek}
             let grek = u18.raw_script_from_code("Grek").unwrap();
             assert_eq!(u18.raw_script('\u{0342}'), Some(zinh));
-            assert_eq!(u18.script_extensions('\u{0342}'), Some(&[grek][..]));
+            assert_eq!(
+                u18.script_extensions('\u{0342}')
+                    .map(|scx| scx.iter().collect::<Vec<_>>()),
+                Some(vec![grek])
+            );
 
             // U+00B7: Script=Zyyy, Script_Extensions={Avst, Cari, ..., Shaw}
             assert_eq!(u18.raw_script('\u{00B7}'), Some(zyyy));
             let b7_scx = u18.script_extensions('\u{00B7}').unwrap();
-            assert!(b7_scx.contains(&latn));
-            assert!(b7_scx.contains(&grek));
-            assert!(!b7_scx.contains(&zyyy));
+            assert!(b7_scx.contains(latn));
+            assert!(b7_scx.contains(grek));
+            assert!(!b7_scx.contains(zyyy));
         }
     }
 

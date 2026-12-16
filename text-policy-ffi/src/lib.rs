@@ -18,7 +18,7 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::{
-    Budget, BuildError, Evaluation, Exhaustion, Input, Outcome, PolicyDocumentError,
+    Budget, BuildError, Edition, Evaluation, Exhaustion, Input, Outcome, PolicyDocumentError,
     PolicyStringErrorKind, Profile, RefusalClass, RepairConflictCause, ReportOptions,
     ResolvedPolicy,
 };
@@ -292,7 +292,7 @@ pub extern "C" fn tp_abi_version() -> u32 {
     TP_ABI_VERSION
 }
 
-/// Write a canonical JSON array of compiled-in editions into `out_buf`.
+/// Write a canonical JSON array of the editions this build installs, oldest first, into `out_buf`.
 ///
 /// # Safety
 /// - `out_len` must be non-null and writable.
@@ -796,30 +796,53 @@ pub unsafe extern "C" fn tp_evaluate_utf16(
     })
 }
 
+/// The installed edition named by `edition_ptr`/`edition_len`, or `TP_STATUS_UNSUPPORTED`.
+///
+/// # Safety
+/// If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
+unsafe fn edition_from_raw(
+    edition_ptr: *const u8,
+    edition_len: usize,
+) -> Result<Edition, TpStatus> {
+    // SAFETY: Caller guarantees `edition_ptr` is valid for `edition_len` bytes when nonzero.
+    let bytes = unsafe { slice_from_raw_bytes(edition_ptr, edition_len) }
+        .ok_or(TP_STATUS_INVALID_ARGUMENT)?;
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(Edition::from_id)
+        .ok_or(TP_STATUS_UNSUPPORTED)
+}
+
 fn write_scripts(
+    edition: Edition,
     input: Input<'_>,
     budget: &tp_budget_t,
     out_buf: *mut u8,
     out_cap: usize,
     out_len: *mut usize,
 ) -> TpStatus {
-    let outcome = text_policy::scripts_present(input, budget_from_ffi(budget));
-    let Ok(json) = serialize_scripts_json(&outcome) else {
+    let outcome = text_policy::scripts_present(edition, input, budget_from_ffi(budget));
+    let Ok(json) = serialize_scripts_json(edition, &outcome) else {
         return TP_STATUS_ALLOCATION_FAILED;
     };
     // SAFETY: The caller validated `out_buf`/`out_len` and guarantees their validity.
     unsafe { write_out_bytes(json.as_bytes(), out_buf, out_cap, out_len) }
 }
 
-/// Write canonical JSON counting the scripts that encoded `input` uses, within `budget`.
+/// Write canonical JSON counting the scripts that encoded `input` uses under the installed
+/// edition `edition`, within `budget`. An edition this build does not install returns
+/// `TP_STATUS_UNSUPPORTED`.
 ///
 /// # Safety
+/// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
 /// - `budget` must be non-null and valid for reads.
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_scripts_bytes(
+    edition_ptr: *const u8,
+    edition_len: usize,
     encoding: TpEncoding,
     input_ptr: *const u8,
     input_len: usize,
@@ -846,21 +869,30 @@ pub unsafe extern "C" fn tp_scripts_bytes(
             TP_ENCODING_UTF16_NATIVE => return TP_STATUS_UNSUPPORTED,
             _ => return TP_STATUS_INVALID_ARGUMENT,
         };
+        // SAFETY: Caller guarantees the edition ID bytes are valid.
+        let edition = match unsafe { edition_from_raw(edition_ptr, edition_len) } {
+            Ok(edition) => edition,
+            Err(status) => return status,
+        };
         // SAFETY: `budget` is non-null and valid for reads for this call.
         let budget_ref = unsafe { &*budget };
-        write_scripts(input, budget_ref, out_buf, out_cap, out_len)
+        write_scripts(edition, input, budget_ref, out_buf, out_cap, out_len)
     })
 }
 
-/// Write canonical JSON counting the scripts that native-endian UTF-16 `units` use, within `budget`.
+/// Write canonical JSON counting the scripts that native-endian UTF-16 `units` use under the
+/// installed edition `edition`, within `budget`, as in [`tp_scripts_bytes`].
 ///
 /// # Safety
+/// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
 /// - `budget` must be non-null and valid for reads.
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_len` must be non-null and writable.
 /// - If `out_cap > 0`, `out_buf` must be non-null and writable for `out_cap` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_scripts_utf16(
+    edition_ptr: *const u8,
+    edition_len: usize,
     units_ptr: *const u16,
     units_len: usize,
     budget: *const tp_budget_t,
@@ -879,9 +911,15 @@ pub unsafe extern "C" fn tp_scripts_utf16(
         let Some(units) = (unsafe { slice_from_raw_u16(units_ptr, units_len) }) else {
             return TP_STATUS_INVALID_ARGUMENT;
         };
+        // SAFETY: Caller guarantees the edition ID bytes are valid.
+        let edition = match unsafe { edition_from_raw(edition_ptr, edition_len) } {
+            Ok(edition) => edition,
+            Err(status) => return status,
+        };
         // SAFETY: `budget` is non-null and valid for reads for this call.
         let budget_ref = unsafe { &*budget };
         write_scripts(
+            edition,
             Input::Utf16Units(units),
             budget_ref,
             out_buf,

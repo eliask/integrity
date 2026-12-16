@@ -9,7 +9,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bounded-unicode/tools"))
 from generate_properties import (
-    LIMIT, chunked_table, concrete_script_indices, contiguous, edition_manifest,
+    LIMIT, chunked_table, concrete_script_indices, contiguous, edition, edition_manifest,
     property_values, rows, rust_string_literal, scalar_masks, scripts, span, table,
     unicode_ranges,
 )
@@ -44,12 +44,6 @@ def unihan_points(data, filename, property_name):
                 code_point, prop, _ = line.split("\t")
                 if prop == property_name:
                     yield int(code_point[2:], 16)
-
-
-def scalar_names(out, names, cfg=None):
-    table(out, "SCALAR_NAMES", "(u32, &str)", (
-        f'(0x{cp:X}, "{name}")' for cp, name in names
-    ), cfg=cfg)
 
 
 def styled_table(out, unicode_data):
@@ -177,11 +171,13 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
         assert good == allcp, name
         sets[name] = good
 
-    assert len(sets["LATIN"]) == 1384 and all(family_bits(c) & 1 for c in sets["LATIN"])
+    checks = edition(data)["checks"]
+    assert len(sets["LATIN"]) == checks["latin_clean_singletons"], len(sets["LATIN"])
+    assert all(family_bits(c) & 1 for c in sets["LATIN"])
     union = set.union(*sets.values())
     assert all(family_bits(c) for c in union)
 
-    # Verify exact 14-state word-script reduction inside the union.
+    # Verify the exact word-script state reduction inside the union.
     masks_by_script = {letter_scripts[c]: family_bits(c) for c in union if letter_scripts[c]}
     allbits = sum(sb.values())
     initial = (allbits, 7, 63)
@@ -194,10 +190,10 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
             if nxt not in states:
                 states.add(nxt)
                 queue.append(nxt)
-    assert len(states) == 14, len(states)
+    assert len(states) == checks["word_script_states"], len(states)
 
     # Emit 512-bit paged bitmap for LATIN clean singletons (~1 KB).
-    bitmap_pages_512(out, "LATIN_CLEAN", sets["LATIN"], cfg='all(feature = "edition-u18", feature = "pack-latin")')
+    bitmap_pages_512(out, "LATIN_CLEAN", sets["LATIN"], cfg='feature = "pack-latin"')
 
     # Emit 16x32 two-level paged table for all-4-packs clean singletons (~21.0 KB).
     # Bits 0..4: pack mask (CJK=1, CYR=2, GRK=4, LAT=8), 4..10: family_bits, 10: is_letter.
@@ -250,11 +246,10 @@ def clean_fast_path_tables(data, out, unicode_data, masks, styled, aliases, prim
         else:
             assert (actual & 8) == 0
 
-    cfg_u18 = 'feature = "edition-u18"'
-    chunked_table(out, "SINGLETON_CLEAN_TOP", "u8", (f"{v}" for v in top), 16, cfg=cfg_u18)
-    chunked_table(out, "SINGLETON_CLEAN_MID", "u16", (f"{v}" for v in mid_groups), 12, cfg=cfg_u18)
-    chunked_table(out, "SINGLETON_CLEAN_PAGES", "u8", (f"{v}" for v in leaf_pages), 16, cfg=cfg_u18)
-    chunked_table(out, "SINGLETON_CLEAN_VALUES", "u16", (f"0x{v:04X}" for v in types), 8, cfg=cfg_u18)
+    chunked_table(out, "SINGLETON_CLEAN_TOP", "u8", (f"{v}" for v in top), 16)
+    chunked_table(out, "SINGLETON_CLEAN_MID", "u16", (f"{v}" for v in mid_groups), 12)
+    chunked_table(out, "SINGLETON_CLEAN_PAGES", "u8", (f"{v}" for v in leaf_pages), 16)
+    chunked_table(out, "SINGLETON_CLEAN_VALUES", "u16", (f"0x{v:04X}" for v in types), 8)
 
 
 def script_lists(data, out, unicode_data, concrete, primary):
@@ -507,16 +502,7 @@ def generate(data, out):
         f"    {rust_string_literal(edition_digest)};\n"
     )
     unicode_data = list(unicode_ranges(data))
-    names = [
-        (end, fields[7] if name.startswith("<") else name)
-        for _, end, name, _, fields in unicode_data
-        if not name.startswith("<") or fields[7]
-    ]
     masks = scalar_masks(data, unicode_data)
-    scalar_names(out, (
-        (cp, name) for cp, name in names
-        if masks[cp] or cp in (0x2010, 0x2011)  # hyphen-variants@1 findings
-    ), cfg='feature = "scalar-names"')
     styled = styled_table(out, unicode_data)
     repertoire_tables(data, out, unicode_data, masks, styled)
 

@@ -8,10 +8,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::process::ExitCode;
 
-use bounded_unicode::Edition;
 use bounded_unicode::anatomy::RawSource;
 use text_policy::{
-    Budget, BuildError, Classes, Exhaustion, FieldId, FindingKind, Input, MeasureOutcome, Outcome,
+    Budget, BuildError, Edition, Exhaustion, FieldId, FindingKind, Input, MeasureOutcome, Outcome,
     PackId, PackSet, ParseLimits, PolicyBuilder, PolicySpec, Profile, Repertoire, ReportOptions,
     ResolvedPolicy, RuleId, SectionState, Unit, inspect_input, measure_input,
 };
@@ -42,19 +41,19 @@ const HELP: &str = "\
 Inspect source bytes or run one named operation.
 
 Usage:
-  text-inspect [FILE|-]
-  text-inspect measure [FILE|-]
-  text-inspect anatomy [--range START..END] [--encoding utf8|utf16le|utf16be] [FILE|-]
+  text-inspect [--edition ID] [FILE|-]
+  text-inspect measure [--edition ID] [FILE|-]
+  text-inspect anatomy [--edition ID] [--range START..END] [--encoding utf8|utf16le|utf16be] [FILE|-]
   text-inspect explain [--range START..END] [--encoding utf8|utf16le|utf16be]
                        (--policy POLICY_FILE | --policy-string STRING | --field ID (--allow PACK... | --unrestricted) | --reject ID... --repair ID...) [--limit UNIT=MAX] [FILE|-]
   text-inspect --policy POLICY_FILE [FILE|-]
   text-inspect --policy-string STRING [FILE|-]
-  text-inspect --field ID (--allow PACK... | --unrestricted) [--limit UNIT=MAX] [FILE|-]
-  text-inspect [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=MAX] [FILE|-]
+  text-inspect --field ID (--allow PACK... | --unrestricted) [--limit UNIT=MAX] [--edition ID] [FILE|-]
+  text-inspect [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=MAX] [--edition ID] [FILE|-]
   text-inspect --print-policy-string (--policy POLICY_FILE | --policy-string STRING | --field ID ... | --reject ID ...)
   text-inspect compare BEFORE AFTER
-  text-inspect target code-bidi FILE
-  text-inspect target terminal FILE
+  text-inspect target code-bidi [--edition ID] FILE
+  text-inspect target terminal [--edition ID] FILE
   text-inspect facts --help   (experimental: count what texts contain, in JSON)
 
 Inspection reads stdin by default. Use - for stdin or -- before a literal path.
@@ -75,6 +74,9 @@ Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different u
 --policy FILE loads a canonical or compact schema-1 JSON policy document.
 --policy-string STRING loads a tp1: policy string, or a short policy such as label@1:any, which
            uses this build's newest edition and prints the tp1: string it resolved to on stderr.
+--edition ID selects the Unicode edition for a policy built from --field, --allow, --reject,
+           --repair or --limit, and for inspect, measure, anatomy and target. It defaults to the
+           newest edition this build installs. A policy file or string names its own edition.
 --print-policy-string prints the selected policy's tp1: string instead of checking input.
 --field ID selects a catalogue field profile (prose@1 or label@1,
            accepting --allow PACK or --unrestricted).
@@ -142,10 +144,11 @@ struct Args {
 }
 
 enum Operation {
-    Inspect(OsString),
-    Measure(OsString),
+    Inspect(OsString, Edition),
+    Measure(OsString, Edition),
     Anatomy {
         path: OsString,
+        edition: Edition,
         range: Option<ByteSpan>,
         encoding: InputEncoding,
     },
@@ -162,7 +165,7 @@ enum Operation {
         path: OsString,
     },
     Compare(OsString, OsString),
-    Target(Target, OsString),
+    Target(Target, OsString, Edition),
     PrintPolicyString(String),
     Help,
     Version,
@@ -214,6 +217,22 @@ fn parse_range(raw: &OsStr) -> Result<ByteSpan, String> {
     Ok(start..end)
 }
 
+/// The edition named by `--edition`, or the newest edition this build installs. An edition the
+/// build does not install is an error, never replaced by another.
+fn select_edition(id: Option<&OsStr>) -> Result<Edition, String> {
+    let Some(raw) = id else {
+        return Edition::newest().ok_or_else(|| "this build installs no Unicode edition".into());
+    };
+    raw.to_str().and_then(Edition::from_id).ok_or_else(|| {
+        let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
+        format!(
+            "edition {} is not installed in this build (installed: {})",
+            quote(raw),
+            installed.join(", ")
+        )
+    })
+}
+
 /// The policy selected on the command line, before resolution.
 struct PolicySelectors {
     policy_file: Option<OsString>,
@@ -224,6 +243,7 @@ struct PolicySelectors {
     packs: Option<PackSet>,
     unrestricted: bool,
     limits: Vec<(Unit, u64)>,
+    edition: Option<OsString>,
 }
 
 /// A resolved policy and, for a short policy string, the pinned string to report.
@@ -258,6 +278,12 @@ impl PolicySelectors {
             })
         };
         let builder_flags = self.builder_flags();
+        if self.edition.is_some() && (self.policy_string.is_some() || self.policy_file.is_some()) {
+            return Err(
+                "--edition cannot be combined with --policy or --policy-string, which name their edition"
+                    .into(),
+            );
+        }
         if let Some(text) = self.policy_string {
             if self.policy_file.is_some() || builder_flags {
                 return Err(
@@ -304,6 +330,7 @@ impl PolicySelectors {
         if self.unrestricted && self.packs.is_some() {
             return Err("--unrestricted cannot be combined with --allow".into());
         }
+        let edition = select_edition(self.edition.as_deref())?;
         let resolved = if let Some(field) = self.field {
             if self.custom_rules {
                 return Err(
@@ -320,7 +347,10 @@ impl PolicySelectors {
                 let missing = || BuildError::MissingRepertoire.to_string();
                 Repertoire::packs(self.packs.ok_or_else(missing)?)
             };
-            let mut builder = PolicyBuilder::new().field(field_id).repertoire(repertoire);
+            let mut builder = PolicyBuilder::new()
+                .edition(edition)
+                .field(field_id)
+                .repertoire(repertoire);
             for (unit, max) in self.limits {
                 builder = builder.max_limit(unit, max);
             }
@@ -333,7 +363,7 @@ impl PolicySelectors {
                 Some(packs) => Repertoire::packs(packs),
                 None => Repertoire::unrestricted(),
             };
-            let mut builder = self.policy_builder.repertoire(repertoire);
+            let mut builder = self.policy_builder.edition(edition).repertoire(repertoire);
             for (unit, max) in self.limits {
                 builder = builder.max_limit(unit, max);
             }
@@ -364,6 +394,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let mut limits = Vec::new();
     let mut range: Option<ByteSpan> = None;
     let mut encoding: Option<InputEncoding> = None;
+    let mut edition: Option<OsString> = None;
     let mut positional = false;
     let mut words = Vec::new();
     while let Some(arg) = args.next() {
@@ -414,6 +445,12 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                     .next()
                     .ok_or_else(|| format!("{} requires a path", quote(&arg)))?;
                 policy_file = Some(value);
+            }
+            Some("--edition") => {
+                let value = args.next().ok_or("--edition requires a value")?;
+                if edition.replace(value).is_some() {
+                    return Err("specify at most one --edition".into());
+                }
             }
             Some("--policy-string") => {
                 if policy_string.is_some() {
@@ -506,6 +543,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         packs,
         unrestricted,
         limits,
+        edition: edition.clone(),
     };
     if print_policy_string {
         if !words.is_empty() {
@@ -552,6 +590,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
             };
             options.operation = Operation::Anatomy {
                 path,
+                edition: select_edition(edition.as_deref())?,
                 range,
                 encoding: encoding.unwrap_or(InputEncoding::Utf8),
             };
@@ -621,16 +660,20 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                 .into(),
         );
     }
+    let selected_edition = || select_edition(edition.as_deref());
     options.operation = match words.as_slice() {
         [(op, false), rest @ ..] if op == "measure" => match rest {
-            [] => Operation::Measure("-".into()),
-            [(path, _)] => Operation::Measure(path.clone()),
+            [] => Operation::Measure("-".into(), selected_edition()?),
+            [(path, _)] => Operation::Measure(path.clone(), selected_edition()?),
             _ => return Err("measure takes at most one input path".into()),
         },
         [(op, false), rest @ ..] if op == "compare" => {
             let [(before, _), (after, _)] = rest else {
                 return Err("compare requires two paths".into());
             };
+            if edition.is_some() {
+                return Err("compare compares bytes and takes no --edition".into());
+            }
             if before == "-" && after == "-" {
                 return Err("only one comparison input can be stdin".into());
             }
@@ -642,10 +685,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                 [(id, false), (file, _)] if id == "code-bidi" => (Target::CodeBidi, file),
                 _ => return Err("target requires `code-bidi` or `terminal` and a file".into()),
             };
-            Operation::Target(target, file.clone())
+            Operation::Target(target, file.clone(), selected_edition()?)
         }
-        [] => Operation::Inspect("-".into()),
-        [(path, _)] => Operation::Inspect(path.clone()),
+        [] => Operation::Inspect("-".into(), selected_edition()?),
+        [(path, _)] => Operation::Inspect(path.clone(), selected_edition()?),
         _ => return Err("expected one operation".into()),
     };
     Ok(options)
@@ -778,12 +821,12 @@ struct RawObservation {
 }
 
 fn raw_diagnostics(
+    edition: Edition,
     bytes: &[u8],
     input_cap: usize,
     work_cap: usize,
     findings_cap: usize,
 ) -> RawDiagnostics {
-    let has_edition = Edition::latest().is_some();
     let limit = bytes.len().min(input_cap);
     let mut work_remaining = work_cap;
     let mut observations = Vec::new();
@@ -804,17 +847,15 @@ fn raw_diagnostics(
             let span_start = base + offset;
             let span_end = span_start + len;
             at = span_end;
-            if has_edition {
-                let classes = Classes::of(scalar);
-                if !classes.is_empty() {
-                    if observations.len() < findings_cap {
-                        observations.push(RawObservation {
-                            span: span_start..span_end,
-                            kind: FindingKind::Scalar { scalar, classes },
-                        });
-                    } else {
-                        omitted += 1;
-                    }
+            let classes = edition.classes(scalar);
+            if !classes.is_empty() {
+                if observations.len() < findings_cap {
+                    observations.push(RawObservation {
+                        span: span_start..span_end,
+                        kind: FindingKind::Scalar { scalar, classes },
+                    });
+                } else {
+                    omitted += 1;
                 }
             }
         }
@@ -1019,17 +1060,18 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             .map_err(output_error)?;
             return Ok(0);
         }
-        Operation::Inspect(file) => {
+        Operation::Inspect(file, edition) => {
             let input = read(file, input_cap)?;
             let options = ReportOptions::new()
                 .counts(true)
                 .observations(args.findings_cap);
-            match inspect_input(Input::utf8_bytes(&input), budget, &options) {
+            match inspect_input(*edition, Input::utf8_bytes(&input), budget, &options) {
                 MeasureOutcome::Complete(report) => {
                     let status = Status::Clear;
                     render::measure_report(
                         &mut out,
                         &args,
+                        *edition,
                         "inspect",
                         file,
                         &input,
@@ -1043,10 +1085,12 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 }
                 MeasureOutcome::InvalidEncoding(failure) => {
                     let status = Status::Invalid;
-                    let raw = raw_diagnostics(&input, input_cap, work_cap, args.findings_cap);
+                    let raw =
+                        raw_diagnostics(*edition, &input, input_cap, work_cap, args.findings_cap);
                     render::measure_report(
                         &mut out,
                         &args,
+                        *edition,
                         "inspect",
                         file,
                         &input,
@@ -1061,20 +1105,22 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 MeasureOutcome::Incomplete(ex) => {
                     let status = Status::Incomplete(ex);
                     render::measure_report(
-                        &mut out, &args, "inspect", file, &input, None, None, None, status, 0,
+                        &mut out, &args, *edition, "inspect", file, &input, None, None, None,
+                        status, 0,
                     )?;
                     status.exit()
                 }
             }
         }
-        Operation::Measure(file) => {
+        Operation::Measure(file, edition) => {
             let input = read(file, input_cap)?;
-            match measure_input(Input::utf8_bytes(&input), budget) {
+            match measure_input(*edition, Input::utf8_bytes(&input), budget) {
                 MeasureOutcome::Complete(report) => {
                     let status = Status::Clear;
                     render::measure_report(
                         &mut out,
                         &args,
+                        *edition,
                         "measure",
                         file,
                         &input,
@@ -1091,6 +1137,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                     render::measure_report(
                         &mut out,
                         &args,
+                        *edition,
                         "measure",
                         file,
                         &input,
@@ -1105,7 +1152,8 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 MeasureOutcome::Incomplete(ex) => {
                     let status = Status::Incomplete(ex);
                     render::measure_report(
-                        &mut out, &args, "measure", file, &input, None, None, None, status, 0,
+                        &mut out, &args, *edition, "measure", file, &input, None, None, None,
+                        status, 0,
                     )?;
                     status.exit()
                 }
@@ -1162,8 +1210,9 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             )?;
             status.exit()
         }
-        Operation::Target(Target::CodeBidi, file) => {
+        Operation::Target(Target::CodeBidi, file, edition) => {
             let resolved = PolicyBuilder::new()
+                .edition(*edition)
                 .repertoire(Repertoire::unrestricted())
                 .reject(RuleId::BIDI_CONTROLS_V1)
                 .build()
@@ -1181,9 +1230,10 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
         }
         Operation::Anatomy {
             path,
+            edition,
             range,
             encoding,
-        } => anatomy::run_anatomy(&mut out, &args, path, range.clone(), *encoding)?,
+        } => anatomy::run_anatomy(&mut out, &args, *edition, path, range.clone(), *encoding)?,
         Operation::Explain {
             profile,
             resolved,
@@ -1199,11 +1249,11 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             range.clone(),
             *encoding,
         )?,
-        Operation::Target(Target::Terminal, file) => {
+        Operation::Target(Target::Terminal, file, edition) => {
             let bytes = read(file, input_cap)?;
             let cost = 2usize;
             let reserved = bytes.len().min(input_cap).min(work_cap / cost);
-            let check = terminal_check(&bytes, budget, args.findings_cap, reserved)?;
+            let check = terminal_check(*edition, &bytes, budget, args.findings_cap, reserved)?;
             let remaining = work_cap - reserved * cost;
             render::terminal(
                 &mut out,
@@ -1230,6 +1280,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
 }
 
 fn terminal_check(
+    edition: Edition,
     bytes: &[u8],
     budget: Budget,
     findings_cap: usize,
@@ -1237,7 +1288,7 @@ fn terminal_check(
 ) -> Result<Check, (u8, String)> {
     let complete = reserved == bytes.len();
     if complete {
-        return Ok(terminal::check(bytes, findings_cap));
+        return Ok(terminal::check(edition, bytes, findings_cap));
     }
     let mut check = Check::new(findings_cap);
     let prefix = bytes

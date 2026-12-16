@@ -151,7 +151,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         budget = tp.Budget.for_max_input(4096)
         # "ภาษาไทย" (Thai) beside an Arabic word with a comma.
         text = "\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22 \u0645\u0631\u062d\u0628\u0627\u060c"
-        result = tp.scripts(text, budget)
+        result = tp.scripts(EDITION_ID, text, budget)
         self.assertEqual(result["outcome"], "complete")
         self.assertEqual(result["edition"], EDITION_ID)
         self.assertEqual(
@@ -163,18 +163,21 @@ class TestTextPolicyBindings(unittest.TestCase):
             ],
         )
         self.assertEqual(result["counts"][0]["scripts"], [{"code": "Thai", "name": "Thai"}])
-        from_bytes = tp.scripts(text.encode("utf-8"), budget)
+        from_bytes = tp.scripts(EDITION_ID, text.encode("utf-8"), budget)
         self.assertEqual(from_bytes["counts"], result["counts"])
 
         short = tp.Budget.for_max_input(4096)
         short.work = 3
-        cut = tp.scripts(text, short)
+        cut = tp.scripts(EDITION_ID, text, short)
         self.assertEqual((cut["outcome"], cut["exhaustion"], cut["counts"]), ("incomplete", "work", []))
-        invalid = tp.scripts("a\udc00", budget)
+        invalid = tp.scripts(EDITION_ID, "a\udc00", budget)
         self.assertEqual(invalid["outcome"], "invalid-encoding")
         self.assertEqual(invalid["encoding"]["kind"], "unpaired_low_surrogate")
         with self.assertRaises(TypeError):
-            tp.scripts(text, None)  # type: ignore[arg-type]
+            tp.scripts(EDITION_ID, text, None)  # type: ignore[arg-type]
+        with self.assertRaises(tp.TextPolicyError) as absent:
+            tp.scripts("u99.0.0-e99.0-cldr99-r1", text, budget)
+        self.assertEqual(absent.exception.status, tp.STATUS_UNSUPPORTED)
 
     def test_invalid_policy_diagnostic_and_canonical_digest(self) -> None:
         with self.assertRaises(tp.TextPolicyError) as ctx:

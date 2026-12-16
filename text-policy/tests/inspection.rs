@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::inspection::{
     CountUnit, FeatureKind, Inspection, InspectionOutcome, InspectionPlan,
 };

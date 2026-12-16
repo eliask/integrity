@@ -7,13 +7,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bounded_unicode::{Edition, MajorCategory};
+use bounded_unicode::MajorCategory;
+use text_policy::Edition;
 use text_policy::{
-    Attribution, Budget, BuildError, Class, Classes, Counts, DecidingTarget, DecompositionTag,
-    EncodingErrorKind, Evaluation, Exhaustion, FieldId, FindingKind, IngressConfig, Input, Limits,
-    MeasureOutcome, Outcome, PolicyBuilder, PolicyMatcher, Profile, RefusalClass, RefusalReason,
-    Repertoire, ReportOptions, RuleId, SectionState, UNICODE_VERSION, Unit, escape, inspect_input,
-    measure_input,
+    Attribution, Budget, BuildError, Class, DecidingTarget, DecompositionTag, EncodingErrorKind,
+    Evaluation, Exhaustion, FieldId, FindingKind, IngressConfig, Input, Limits, MeasureOutcome,
+    Outcome, PolicyBuilder, PolicyMatcher, Profile, RefusalClass, RefusalReason, Repertoire,
+    ReportOptions, RuleId, SectionState, Unit, escape, inspect_input, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -134,16 +134,24 @@ fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
     ] {
         assert!(
             matches!(
-                inspect_input(Input::utf8_bytes(s.as_bytes()), FULL, &ALL_OBSERVATIONS),
+                inspect_input(
+                    Edition::U18_0_2026,
+                    Input::utf8_bytes(s.as_bytes()),
+                    FULL,
+                    &ALL_OBSERVATIONS
+                ),
                 MeasureOutcome::Complete(_)
             ),
             "{s:?}"
         );
         assert!(hidden_passes(s), "{s:?}");
     }
-    let MeasureOutcome::Complete(report) =
-        inspect_input(Input::str("é\u{202E}x"), FULL, &ALL_OBSERVATIONS)
-    else {
+    let MeasureOutcome::Complete(report) = inspect_input(
+        Edition::U18_0_2026,
+        Input::str("é\u{202E}x"),
+        FULL,
+        &ALL_OBSERVATIONS,
+    ) else {
         panic!("expected complete measurement");
     };
     let obs = report
@@ -154,7 +162,10 @@ fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
     let FindingKind::Scalar { classes, .. } = obs.kind() else {
         panic!("expected scalar")
     };
-    assert_eq!(obs.kind().name(), "RIGHT-TO-LEFT OVERRIDE");
+    assert_eq!(
+        obs.kind().label(Edition::U18_0_2026),
+        "RIGHT-TO-LEFT OVERRIDE"
+    );
     for class in [Class::Format, Class::BidiControl, Class::DefaultIgnorable] {
         assert!(classes.contains(class));
     }
@@ -253,9 +264,12 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
     let mut tested = 0;
     for start in (0..0x110000).step_by(4096) {
         let text: String = (start..start + 4096).filter_map(char::from_u32).collect();
-        let MeasureOutcome::Complete(report) =
-            inspect_input(Input::str(&text), FULL, &ALL_OBSERVATIONS)
-        else {
+        let MeasureOutcome::Complete(report) = inspect_input(
+            Edition::U18_0_2026,
+            Input::str(&text),
+            FULL,
+            &ALL_OBSERVATIONS,
+        ) else {
             panic!("expected complete measurement");
         };
         let mut observations = report
@@ -331,7 +345,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                     } else {
                         FindingKind::Scalar {
                             scalar: c,
-                            classes: Classes::of(c),
+                            classes: Edition::U18_0_2026.classes(c),
                         }
                     };
                     assert_eq!(
@@ -869,7 +883,9 @@ fn nfc_lines_and_count_units() {
         Outcome::Pass(_)
     ));
     let text = "👩\u{200D}🔬";
-    let MeasureOutcome::Complete(report) = measure_input(Input::str(text), FULL) else {
+    let MeasureOutcome::Complete(report) =
+        measure_input(Edition::U18_0_2026, Input::str(text), FULL)
+    else {
         panic!("expected complete measurement");
     };
     let counts = *report.counts().unwrap();
@@ -882,12 +898,23 @@ fn nfc_lines_and_count_units() {
         ),
         (11, 3, 5, 1)
     );
-    assert_eq!(counts.unicode_version, UNICODE_VERSION);
-    assert_eq!(report.edition().unicode_version(), UNICODE_VERSION);
-    let MeasureOutcome::Complete(empty) = measure_input(Input::str(""), FULL) else {
+    assert_eq!(counts.unicode_version, "18.0.0");
+    assert_eq!(report.edition(), Edition::U18_0_2026);
+    let MeasureOutcome::Complete(empty) = measure_input(Edition::U18_0_2026, Input::str(""), FULL)
+    else {
         panic!("expected complete measurement");
     };
-    assert_eq!(empty.counts().copied(), Some(Counts::default()));
+    let counts = empty.counts().copied().unwrap();
+    assert_eq!(
+        (
+            counts.bytes,
+            counts.scalars,
+            counts.utf16_units,
+            counts.graphemes,
+            counts.unicode_version
+        ),
+        (0, 0, 0, 0, "18.0.0")
+    );
 }
 
 #[test]
@@ -912,7 +939,9 @@ fn normalization_budgets_cover_alternating_classes_and_decomposition() {
 #[test]
 fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
     let input = "\u{1100}".repeat(4096);
-    let MeasureOutcome::Complete(measured) = measure_input(Input::str(&input), FULL) else {
+    let MeasureOutcome::Complete(measured) =
+        measure_input(Edition::U18_0_2026, Input::str(&input), FULL)
+    else {
         panic!("expected complete measurement");
     };
     let counts = *measured.counts().unwrap();
@@ -922,7 +951,7 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
     );
     let short = FULL.with_work((counts.scalars - 1) as u64);
     assert_eq!(
-        measure_input(Input::str(&input), short),
+        measure_input(Edition::U18_0_2026, Input::str(&input), short),
         MeasureOutcome::Incomplete(Exhaustion::Work)
     );
 
@@ -954,7 +983,7 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
 fn surrogate_encodings_are_invalid_utf8() {
     for bytes in [b"\xED\xA0\x80", b"\xED\xBF\xBF"] {
         assert!(matches!(
-            inspect_input(Input::utf8_bytes(bytes), FULL, &ALL_OBSERVATIONS),
+            inspect_input(Edition::U18_0_2026, Input::utf8_bytes(bytes), FULL, &ALL_OBSERVATIONS),
             MeasureOutcome::InvalidEncoding(failure) if failure.kind() == EncodingErrorKind::InvalidUtf8
         ));
         let check = checked(bytes, RuleId::CONTROLS_V1, FULL);
@@ -1006,7 +1035,12 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
                 random.to_le_bytes()[0]
             })
             .collect();
-        let outcome = inspect_input(Input::utf8_bytes(&bytes), FULL, &ALL_OBSERVATIONS);
+        let outcome = inspect_input(
+            Edition::U18_0_2026,
+            Input::utf8_bytes(&bytes),
+            FULL,
+            &ALL_OBSERVATIONS,
+        );
         assert_eq!(
             matches!(outcome, MeasureOutcome::Complete(_)),
             std::str::from_utf8(&bytes).is_ok()
@@ -1030,6 +1064,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
             let budget = FULL.with_input_bytes(cut as u64);
             assert_eq!(
                 inspect_input(
+                    Edition::U18_0_2026,
                     Input::utf8_bytes(text.as_bytes()),
                     budget,
                     &ALL_OBSERVATIONS
@@ -1051,6 +1086,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
             if !text.is_char_boundary(cut) {
                 assert!(matches!(
                     inspect_input(
+                        Edition::U18_0_2026,
                         Input::utf8_bytes(&text.as_bytes()[..cut]),
                         FULL,
                         &ALL_OBSERVATIONS
@@ -1062,7 +1098,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     }
     let overlong = b"\xC0\xAF";
     assert!(matches!(
-        inspect_input(Input::utf8_bytes(overlong), FULL, &ALL_OBSERVATIONS),
+        inspect_input(Edition::U18_0_2026, Input::utf8_bytes(overlong), FULL, &ALL_OBSERVATIONS),
         MeasureOutcome::InvalidEncoding(failure) if failure.kind() == EncodingErrorKind::InvalidUtf8
     ));
     let overlong_check = checked(overlong, RuleId::CONTROLS_V1, FULL);
@@ -1077,7 +1113,7 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     let raw = b"e\xF0\x9F\x92\xe2\x80\xae\xFF";
     assert_eq!(unescape(&escape(raw).to_string()), raw);
     assert!(matches!(
-        inspect_input(Input::utf8_bytes(raw), FULL, &ALL_OBSERVATIONS),
+        inspect_input(Edition::U18_0_2026, Input::utf8_bytes(raw), FULL, &ALL_OBSERVATIONS),
         MeasureOutcome::InvalidEncoding(failure) if failure.span().as_usize_range() == Some(1..4)
     ));
     let separated = format!("🇫{}🇮", char::REPLACEMENT_CHARACTER);
@@ -1125,7 +1161,12 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
 
     let short = FULL.with_work(1);
     assert_eq!(
-        inspect_input(Input::utf8_bytes(raw), short, &ALL_OBSERVATIONS),
+        inspect_input(
+            Edition::U18_0_2026,
+            Input::utf8_bytes(raw),
+            short,
+            &ALL_OBSERVATIONS
+        ),
         MeasureOutcome::Incomplete(Exhaustion::Work)
     );
     assert!(matches!(
@@ -1155,7 +1196,12 @@ fn arbitrary_text_without_tag_payload_passes_hidden_content() {
             .collect();
         assert!(hidden_passes(&text));
         assert!(matches!(
-            inspect_input(Input::utf8_bytes(text.as_bytes()), FULL, &ALL_OBSERVATIONS),
+            inspect_input(
+                Edition::U18_0_2026,
+                Input::utf8_bytes(text.as_bytes()),
+                FULL,
+                &ALL_OBSERVATIONS
+            ),
             MeasureOutcome::Complete(_)
         ));
     }

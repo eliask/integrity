@@ -441,7 +441,7 @@ export function createDebuggerSession(options = {}) {
           const winEnd = state.sourceMap?.needsReadOnlyStage
             ? rawWinEnd
             : Math.min(rawWinEnd, winStart + 16384);
-          const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, {
+          const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, policy.edition.id, {
             start: winStart,
             end: winEnd,
           });
@@ -536,7 +536,8 @@ export function createDebuggerSession(options = {}) {
     return utf8Decoder.decode(outBytes);
   };
 
-  const fetchAnatomyFrame = async (specimen, evalSeq, windowRange = null) => {
+  // The anatomy of a text under one edition: the edition of the policy the text was checked with.
+  const fetchAnatomyFrame = async (specimen, evalSeq, edition, windowRange = null) => {
     const start = Math.max(0, windowRange?.start ?? 0);
     const end = Math.min(specimen.length, windowRange?.end ?? specimen.length);
     const settled = await enqueueWorkerTask(client, () =>
@@ -551,6 +552,7 @@ export function createDebuggerSession(options = {}) {
             provider: capabilities.provider,
             analysis_options: { display_scan: "resume-malformed" },
           },
+          edition,
           range: {
             value: `val-${specimen.id}-r${specimen.revision}-orig`,
             space: `space-${specimen.id}-r${specimen.revision}-orig`,
@@ -856,7 +858,6 @@ export function createDebuggerSession(options = {}) {
       }
       dispatch({
         type: "BOOTSTRAP_READY",
-        editionId: capabilities.provider?.edition?.id ?? null,
         baseFieldId,
         baseRules,
         ...catalogueStateFromProtocol(capabilities.catalogue),
@@ -1210,10 +1211,10 @@ export function createDebuggerSession(options = {}) {
       const nextEnd = state.sourceMap?.needsReadOnlyStage
         ? rawNextEnd
         : Math.min(rawNextEnd, nextStart + 16384);
-      const anatomyFrame = await fetchAnatomyFrame(targetSpecimen, targetSeq, {
-        start: nextStart,
-        end: nextEnd,
-      });
+      const edition = state.policy?.edition?.id;
+      const anatomyFrame = edition
+        ? await fetchAnatomyFrame(targetSpecimen, targetSeq, edition, { start: nextStart, end: nextEnd })
+        : null;
       if (disposed || targetSeq !== state.evalSeq) return latestVm;
       dispatch({
         type: "DISPLAY_WINDOW_CHANGED",

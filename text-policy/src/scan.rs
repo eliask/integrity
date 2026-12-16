@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use bounded_unicode::Edition;
+use crate::Edition;
 
 use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl, WorkMeter};
-use crate::{Class, Classes, Exhaustion, FindingKind, RuleId, checks, emoji};
+use crate::{Class, Exhaustion, FindingKind, RuleId, checks, emoji};
 
 pub(crate) fn run_non_nfc(
     edition: Edition,
@@ -111,7 +111,7 @@ pub(super) fn run_rule(
                 |span, scalar, _, work| {
                     let kind = FindingKind::Scalar {
                         scalar,
-                        classes: Classes::for_edition(edition, scalar),
+                        classes: edition.classes(scalar),
                     };
                     emit(Some(span), kind, work)
                 },
@@ -223,7 +223,7 @@ pub(super) const fn is_line_break(scalar: char) -> bool {
 }
 
 pub(super) fn is_horizontal_whitespace(edition: Edition, scalar: char) -> bool {
-    Classes::for_edition(edition, scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
+    edition.classes(scalar).contains(Class::WhiteSpace) && !is_line_break(scalar)
 }
 
 pub(super) fn line_end_whitespace(
@@ -263,7 +263,7 @@ pub(super) fn outer_whitespace(
     let mut run = None;
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
-        if Classes::for_edition(edition, scalar).contains(Class::WhiteSpace) {
+        if edition.classes(scalar).contains(Class::WhiteSpace) {
             if at == 0 && matches!(emit(None, work)?, MatchControl::Decided(())) {
                 return Ok(MatchControl::Decided(()));
             }

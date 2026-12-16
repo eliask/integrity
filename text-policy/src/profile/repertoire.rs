@@ -2,26 +2,9 @@ use std::cmp::Ordering;
 use std::fmt;
 use std::ops::Range;
 
-use bounded_unicode::Edition;
-
+use crate::Edition;
 use crate::accounting::{MatchControl, WorkMeter};
-#[cfg(any(
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
-))]
-use crate::generated_properties::MARKED_MARKS;
-#[cfg(feature = "pack-cjk")]
-use crate::generated_properties::{
-    CJK_LIMITED_LETTERS_INDEX, CJK_LIMITED_LETTERS_PAGES, CJK_LIMITED_MARKED,
-};
-#[cfg(feature = "pack-cyrillic")]
-use crate::generated_properties::{CYRILLIC_LIMITED_LETTERS, CYRILLIC_LIMITED_MARKED};
-#[cfg(feature = "pack-greek")]
-use crate::generated_properties::{GREEK_LIMITED_LETTERS, GREEK_LIMITED_MARKED};
-#[cfg(feature = "pack-latin")]
-use crate::generated_properties::{LATIN_LETTERS, LATIN_MARKED};
+use crate::editions::PolicyTables;
 #[cfg(any(
     feature = "pack-latin",
     feature = "pack-greek",
@@ -100,8 +83,8 @@ impl PackId {
         feature = "pack-cyrillic",
         feature = "pack-cjk"
     ))]
-    pub(crate) fn contains(self, scalar: char) -> bool {
-        self.as_pack().contains(scalar)
+    pub(crate) fn contains(self, edition: Edition, scalar: char) -> bool {
+        self.as_pack().contains(edition.tables(), scalar)
     }
 
     #[cfg(all(
@@ -112,8 +95,8 @@ impl PackId {
         feature = "pack-cyrillic",
         feature = "pack-cjk"
     ))]
-    pub(crate) fn marked_spellings(self) -> Vec<String> {
-        self.as_pack().decode_marked_spellings()
+    pub(crate) fn marked_spellings(self, edition: Edition) -> Vec<String> {
+        self.as_pack().decode_marked_spellings(edition.tables())
     }
 }
 
@@ -158,12 +141,12 @@ enum Pack {
 }
 
 #[cfg(feature = "pack-cjk")]
-fn cjk_letter_contains(scalar: char) -> bool {
+fn cjk_letter_contains(tables: &PolicyTables, scalar: char) -> bool {
     let cp = u32::from(scalar);
-    let Some(&id) = CJK_LIMITED_LETTERS_INDEX.get((cp >> 9) as usize) else {
+    let Some(&id) = tables.cjk_limited_letters_index.get((cp >> 9) as usize) else {
         return false;
     };
-    let Some(page) = CJK_LIMITED_LETTERS_PAGES.get(usize::from(id)) else {
+    let Some(page) = tables.cjk_limited_letters_pages.get(usize::from(id)) else {
         return false;
     };
     let Some(&byte) = page.get(((cp >> 3) & 63) as usize) else {
@@ -178,9 +161,9 @@ fn cjk_letter_contains(scalar: char) -> bool {
     feature = "pack-cyrillic",
     feature = "pack-cjk"
 ))]
-fn mark_to_id(mark: char) -> Option<u8> {
+fn mark_to_id(tables: &PolicyTables, mark: char) -> Option<u8> {
     let cp = u16::try_from(u32::from(mark)).ok()?;
-    let idx = MARKED_MARKS.binary_search(&cp).ok()?;
+    let idx = tables.marked_marks.binary_search(&cp).ok()?;
     u8::try_from(idx + 1).ok()
 }
 
@@ -190,113 +173,117 @@ fn mark_to_id(mark: char) -> Option<u8> {
     feature = "pack-cyrillic",
     feature = "pack-cjk"
 )))]
-fn mark_to_id(_mark: char) -> Option<u8> {
+fn mark_to_id(_tables: &PolicyTables, _mark: char) -> Option<u8> {
     None
 }
 
 impl Pack {
-    fn contains_letter(self, scalar: char) -> bool {
+    fn contains_letter(self, tables: &PolicyTables, scalar: char) -> bool {
         match self {
             Self::Latin => {
                 #[cfg(feature = "pack-latin")]
                 {
-                    range_value(LATIN_LETTERS, scalar)
+                    range_value(tables.latin_letters, scalar)
                 }
                 #[cfg(not(feature = "pack-latin"))]
                 {
-                    let _ = scalar;
+                    let _ = (tables, scalar);
                     false
                 }
             }
             Self::GreekLimited => {
                 #[cfg(feature = "pack-greek")]
                 {
-                    range_value(GREEK_LIMITED_LETTERS, scalar)
+                    range_value(tables.greek_limited_letters, scalar)
                 }
                 #[cfg(not(feature = "pack-greek"))]
                 {
-                    let _ = scalar;
+                    let _ = (tables, scalar);
                     false
                 }
             }
             Self::CyrillicLimited => {
                 #[cfg(feature = "pack-cyrillic")]
                 {
-                    range_value(CYRILLIC_LIMITED_LETTERS, scalar)
+                    range_value(tables.cyrillic_limited_letters, scalar)
                 }
                 #[cfg(not(feature = "pack-cyrillic"))]
                 {
-                    let _ = scalar;
+                    let _ = (tables, scalar);
                     false
                 }
             }
             Self::CjkLimited => {
                 #[cfg(feature = "pack-cjk")]
                 {
-                    cjk_letter_contains(scalar)
+                    cjk_letter_contains(tables, scalar)
                 }
                 #[cfg(not(feature = "pack-cjk"))]
                 {
-                    let _ = scalar;
+                    let _ = (tables, scalar);
                     false
                 }
             }
         }
     }
 
-    fn contains(self, scalar: char) -> bool {
+    fn contains(self, tables: &PolicyTables, scalar: char) -> bool {
         shared(scalar)
             || (self == Self::CjkLimited && CJK_PUNCTUATION.contains(scalar))
-            || self.contains_letter(scalar)
+            || self.contains_letter(tables, scalar)
     }
 
-    const fn marked_keys(self) -> &'static [u32] {
+    fn marked_keys(self, tables: &'static PolicyTables) -> &'static [u32] {
         match self {
             Self::Latin => {
                 #[cfg(feature = "pack-latin")]
                 {
-                    LATIN_MARKED
+                    tables.latin_marked
                 }
                 #[cfg(not(feature = "pack-latin"))]
                 {
+                    let _ = tables;
                     &[]
                 }
             }
             Self::GreekLimited => {
                 #[cfg(feature = "pack-greek")]
                 {
-                    GREEK_LIMITED_MARKED
+                    tables.greek_limited_marked
                 }
                 #[cfg(not(feature = "pack-greek"))]
                 {
+                    let _ = tables;
                     &[]
                 }
             }
             Self::CyrillicLimited => {
                 #[cfg(feature = "pack-cyrillic")]
                 {
-                    CYRILLIC_LIMITED_MARKED
+                    tables.cyrillic_limited_marked
                 }
                 #[cfg(not(feature = "pack-cyrillic"))]
                 {
+                    let _ = tables;
                     &[]
                 }
             }
             Self::CjkLimited => {
                 #[cfg(feature = "pack-cjk")]
                 {
-                    CJK_LIMITED_MARKED
+                    tables.cjk_limited_marked
                 }
                 #[cfg(not(feature = "pack-cjk"))]
                 {
+                    let _ = tables;
                     &[]
                 }
             }
         }
     }
 
-    fn marked_prefix_key(self, key: u32, pad: u32) -> (bool, bool) {
-        let spellings = self.marked_keys();
+    fn marked_prefix_key(self, tables: &'static PolicyTables, key: u32, pad: u32) -> (bool, bool) {
+        let spellings = self.marked_keys(tables);
         let idx = spellings.partition_point(|&entry| entry < key);
         if let Some(&entry) = spellings.get(idx)
             && (entry >> pad) == (key >> pad)
@@ -315,8 +302,8 @@ impl Pack {
         feature = "pack-cyrillic",
         feature = "pack-cjk"
     ))]
-    fn decode_marked_spellings(self) -> Vec<String> {
-        self.marked_keys()
+    fn decode_marked_spellings(self, tables: &'static PolicyTables) -> Vec<String> {
+        self.marked_keys(tables)
             .iter()
             .map(|&key| {
                 let mut s = String::new();
@@ -328,7 +315,7 @@ impl Pack {
                     if id == 0 {
                         break;
                     }
-                    if let Some(&cp) = MARKED_MARKS.get(id - 1)
+                    if let Some(&cp) = tables.marked_marks.get(id - 1)
                         && let Some(mark) = char::from_u32(u32::from(cp))
                     {
                         s.push(mark);
@@ -443,12 +430,11 @@ impl PackSet {
         self.mask == 0
     }
 
-    #[cfg(feature = "edition-u18")]
     pub(crate) const fn mask(self) -> u8 {
         self.mask
     }
 
-    #[cfg(all(feature = "edition-u18", feature = "pack-latin"))]
+    #[cfg(feature = "pack-latin")]
     pub(crate) const fn is_latin_only(self) -> bool {
         self.mask == PackId::LATIN_V1.bit()
     }
@@ -532,14 +518,14 @@ fn shared(scalar: char) -> bool {
         || "‘’‚“”„«»‹›–—…¿¡€£°§·".contains(scalar)
 }
 
-fn cjk_neighbor(scalar: char) -> bool {
+fn cjk_neighbor(tables: &PolicyTables, scalar: char) -> bool {
     #[cfg(feature = "pack-cjk")]
     {
-        cjk_letter_contains(scalar) || CJK_PUNCTUATION.contains(scalar)
+        cjk_letter_contains(tables, scalar) || CJK_PUNCTUATION.contains(scalar)
     }
     #[cfg(not(feature = "pack-cjk"))]
     {
-        let _ = scalar;
+        let _ = (tables, scalar);
         false
     }
 }
@@ -556,7 +542,7 @@ fn admitted_hangul_pair(
         };
         Ok(edition
             .compose_hangul(first, second)?
-            .filter(|&ch| cjk_letter_contains(ch)))
+            .filter(|&ch| cjk_letter_contains(edition.tables(), ch)))
     }
     #[cfg(not(feature = "pack-cjk"))]
     {
@@ -574,7 +560,7 @@ fn cjk_on_right(
     let Some((_, scalar)) = next else {
         return Ok(false);
     };
-    Ok(cjk_neighbor(scalar)
+    Ok(cjk_neighbor(edition.tables(), scalar)
         || (edition.modern_hangul_lead(scalar)
             && admitted_hangul_pair(edition, scalar, work.next_char_index(&mut chars.clone())?)?
                 .is_some()))
@@ -621,6 +607,7 @@ pub(crate) fn matches_with_triggers(
         &mut WorkMeter,
     ) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
+    let tables = edition.tables();
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;
     let mut chars = text.char_indices();
@@ -635,7 +622,7 @@ pub(crate) fn matches_with_triggers(
         if !detached
             && !space
             && !hangul_lead
-            && !packs.iter().any(|id| id.as_pack().contains(scalar))
+            && !packs.iter().any(|id| id.as_pack().contains(tables, scalar))
         {
             if matches!(
                 emit(
@@ -662,7 +649,7 @@ pub(crate) fn matches_with_triggers(
         }
         next = work.next_char_index(&mut chars)?;
         let mut last_base = scalar;
-        let mut current_cjk = cjk && cjk_neighbor(scalar);
+        let mut current_cjk = cjk && cjk_neighbor(tables, scalar);
         if cjk && let Some(syllable) = admitted_hangul_pair(edition, scalar, next)? {
             last_base = syllable;
             current_cjk = true;
@@ -719,7 +706,7 @@ pub(crate) fn matches_with_triggers(
                 current_cjk = false;
                 invalid = true;
                 let mark_id = if mark_count <= 3 {
-                    mark_to_id(mark)
+                    mark_to_id(tables, mark)
                 } else {
                     None
                 };
@@ -728,7 +715,7 @@ pub(crate) fn matches_with_triggers(
                     let pad = (3 - mark_count) * 5;
                     for id in packs.iter() {
                         let pack = id.as_pack();
-                        let (can_extend, exact) = pack.marked_prefix_key(*key, pad);
+                        let (can_extend, exact) = pack.marked_prefix_key(tables, *key, pad);
                         if can_extend {
                             invalid = false;
                             if exact {

@@ -1,9 +1,9 @@
 use std::fmt;
 
-use bounded_unicode::Edition;
+use crate::Edition;
 
 use crate::evaluation::{Evaluation, evaluate_one_shot};
-use crate::policy::check_rule_feature_for_edition;
+use crate::policy::check_rule_feature;
 use crate::profile::repertoire::check_repertoire_features;
 use crate::{
     FieldId, IngressConfig, Input, Limits, ParseLimits, PolicyDocumentError, PolicyMatcher,
@@ -214,7 +214,6 @@ pub(crate) struct CompiledPlan {
     pub(crate) max_limits: [Option<u64>; 4],
     pub(crate) min_limits: [Option<u64>; 4],
     pub(crate) needs_output_counts: bool,
-    #[cfg(feature = "edition-u18")]
     pub(crate) clean_field_kind: Option<FieldId>,
     pub(crate) can_skip_output_after_nfc: bool,
 }
@@ -292,7 +291,6 @@ impl CompiledPlan {
             unit != Unit::Bytes
                 && (max_limits[i].is_some() || min_limits[i].is_some_and(|min| min > 0))
         });
-        #[cfg(feature = "edition-u18")]
         let clean_field_kind = if resolved.rules()
             == ResolvedPolicy::field_definition_rules(FieldId::PROSE_V1)
         {
@@ -302,12 +300,9 @@ impl CompiledPlan {
         } else {
             None
         };
-        #[cfg(feature = "edition-u18")]
-        let can_skip_output_after_nfc = resolved.edition() == Edition::U18_0_2026
-            && !resolved.repertoire().is_unrestricted()
-            && clean_field_kind.is_some();
-        #[cfg(not(feature = "edition-u18"))]
-        let can_skip_output_after_nfc = false;
+        // differential_nfc_closure_skip_and_zwsp_witness checks the packs for closure under NFC.
+        let can_skip_output_after_nfc =
+            !resolved.repertoire().is_unrestricted() && clean_field_kind.is_some();
 
         Self {
             edition: resolved.edition(),
@@ -324,7 +319,6 @@ impl CompiledPlan {
             max_limits,
             min_limits,
             needs_output_counts,
-            #[cfg(feature = "edition-u18")]
             clean_field_kind,
             can_skip_output_after_nfc,
         }
@@ -378,15 +372,8 @@ impl CompiledPlan {
         self.output_matchers_after_nfc_len > 0
     }
 
-    pub(crate) fn supports_clean_fast_path(&self) -> bool {
-        #[cfg(feature = "edition-u18")]
-        {
-            self.clean_field_kind.is_some() && self.edition == Edition::U18_0_2026
-        }
-        #[cfg(not(feature = "edition-u18"))]
-        {
-            false
-        }
+    pub(crate) const fn supports_clean_fast_path(&self) -> bool {
+        self.clean_field_kind.is_some()
     }
 }
 
@@ -417,9 +404,9 @@ impl Profile {
         limits: Limits,
         ingress: IngressConfig,
     ) -> Result<Self, BuildError> {
-        let edition = Edition::latest().ok_or(BuildError::FeatureDisabled {
-            feature: "edition-u18",
-            id: crate::generated_properties::EDITION_ID,
+        let edition = Edition::newest().ok_or_else(|| {
+            let (id, feature) = crate::editions::newest_known();
+            BuildError::FeatureDisabled { feature, id }
         })?;
         let resolved = ResolvedPolicy::field(edition, field_id, repertoire, limits, ingress)?;
         Self::from_resolved_policy(resolved)
@@ -429,9 +416,8 @@ impl Profile {
     pub fn from_resolved_policy(resolved: ResolvedPolicy) -> Result<Self, BuildError> {
         resolved.limits().validate()?;
         check_repertoire_features(resolved.repertoire())?;
-        let edition = resolved.edition();
         for entry in resolved.rules() {
-            check_rule_feature_for_edition(edition, entry.id)?;
+            check_rule_feature(entry.id)?;
         }
         let digest = resolved.policy_digest();
         let plan = CompiledPlan::from_resolved(&resolved);

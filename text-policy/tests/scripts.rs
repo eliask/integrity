@@ -1,17 +1,19 @@
 //! `scripts_present`: which writing systems a text uses, by `Script_Extensions` value.
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
-use bounded_unicode::Edition;
 use text_policy::{
-    Budget, EncodingErrorKind, Exhaustion, Input, ScriptsOutcome, ScriptsReport, scripts_present,
+    Budget, Edition, EncodingErrorKind, Exhaustion, Input, ScriptsOutcome, ScriptsReport,
+    scripts_present,
 };
+
+const EDITION: Edition = Edition::U18_0_2026;
 
 fn budget() -> Budget {
     Budget::for_max_input(1 << 16)
 }
 
 fn report(input: &str) -> ScriptsReport {
-    match scripts_present(input, budget()) {
+    match scripts_present(EDITION, input, budget()) {
         ScriptsOutcome::Complete(report) => report,
         other => panic!("{input:?}: {other:?}"),
     }
@@ -105,10 +107,11 @@ fn every_scalar_counts_toward_exactly_one_entry() {
     let expected = text
         .chars()
         .filter(|&scalar| {
-            !matches!(
-                edition.script_extensions(scalar).unwrap(),
-                [only] if only.is_common() || only.is_inherited() || only.is_unknown()
-            )
+            let scripts = edition.script_extensions(scalar).unwrap();
+            !(scripts.len() == 1
+                && scripts
+                    .iter()
+                    .all(|only| only.is_common() || only.is_inherited() || only.is_unknown()))
         })
         .count();
     assert_eq!(counted, expected as u64);
@@ -124,7 +127,7 @@ fn every_scalar_counts_toward_exactly_one_entry() {
 /// concrete script.
 #[test]
 fn no_script_extensions_value_mixes_common_inherited_or_unknown_with_scripts() {
-    let edition = Edition::latest().unwrap();
+    let edition = EDITION;
     for scalar in (0..=0x10_FFFF).filter_map(char::from_u32) {
         let scripts = edition.script_extensions(scalar).unwrap();
         assert!(!scripts.is_empty(), "U+{:04X}", u32::from(scalar));
@@ -145,20 +148,20 @@ fn utf16_and_utf8_inputs_agree_and_malformed_input_is_refused() {
     let text = "Caf\u{00E9} \u{0430}\u{0431}";
     let units: Vec<u16> = text.encode_utf16().collect();
     let ScriptsOutcome::Complete(from_units) =
-        scripts_present(Input::utf16_units(&units), budget())
+        scripts_present(EDITION, Input::utf16_units(&units), budget())
     else {
         panic!("UTF-16 input did not complete");
     };
     assert_eq!(from_units.counts(), report(text).counts());
 
     let ScriptsOutcome::InvalidEncoding(failure) =
-        scripts_present(Input::utf8_bytes(b"ab\xFFc"), budget())
+        scripts_present(EDITION, Input::utf8_bytes(b"ab\xFFc"), budget())
     else {
         panic!("malformed UTF-8 was not refused");
     };
     assert_eq!(failure.kind(), EncodingErrorKind::InvalidUtf8);
     assert!(matches!(
-        scripts_present(Input::utf16_units(&[0x61, 0xD800]), budget()),
+        scripts_present(EDITION, Input::utf16_units(&[0x61, 0xD800]), budget()),
         ScriptsOutcome::InvalidEncoding(_)
     ));
 }
@@ -173,13 +176,14 @@ fn every_budget_bounds_the_call_and_more_budget_never_changes_the_answer() {
     // Too little work stops the call; the exact amount it reports is enough.
     for short in 0..work {
         assert_eq!(
-            scripts_present(text, budget().with_work(short)),
+            scripts_present(EDITION, text, budget().with_work(short)),
             ScriptsOutcome::Incomplete(Exhaustion::Work),
             "work {short}"
         );
     }
     for enough in [work, work + 1, work * 4] {
-        let ScriptsOutcome::Complete(report) = scripts_present(text, budget().with_work(enough))
+        let ScriptsOutcome::Complete(report) =
+            scripts_present(EDITION, text, budget().with_work(enough))
         else {
             panic!("work {enough} did not complete");
         };
@@ -187,17 +191,21 @@ fn every_budget_bounds_the_call_and_more_budget_never_changes_the_answer() {
     }
 
     assert_eq!(
-        scripts_present(text, budget().with_input_bytes(text.len() as u64 - 1)),
+        scripts_present(
+            EDITION,
+            text,
+            budget().with_input_bytes(text.len() as u64 - 1)
+        ),
         ScriptsOutcome::Incomplete(Exhaustion::InputBytes)
     );
     assert_eq!(
-        scripts_present(text, budget().with_working_storage_bytes(0)),
+        scripts_present(EDITION, text, budget().with_working_storage_bytes(0)),
         ScriptsOutcome::Incomplete(Exhaustion::WorkingStorage)
     );
     let storage = full.usage().peak_working_storage_bytes();
     assert!(storage > 0);
     assert!(matches!(
-        scripts_present(text, budget().with_working_storage_bytes(storage)),
+        scripts_present(EDITION, text, budget().with_working_storage_bytes(storage)),
         ScriptsOutcome::Complete(_)
     ));
 }

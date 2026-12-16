@@ -1020,11 +1020,24 @@ fn a_capped_findings_list_reads_truncated_and_findings_name_their_characters() {
     assert!(whole.contains("\"decomposition_tag\":null"), "{whole}");
 }
 
+const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
+
 fn scripts_utf16(text: &str, budget: &tp_budget_t) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
     read_sized_json(|b, c, l| {
         // SAFETY: `units` and `budget` outlive the call; `b`, `c` and `l` follow the probe protocol.
-        unsafe { tp_scripts_utf16(units.as_ptr(), units.len(), budget, b, c, l) }
+        unsafe {
+            tp_scripts_utf16(
+                EDITION.as_ptr(),
+                EDITION.len(),
+                units.as_ptr(),
+                units.len(),
+                budget,
+                b,
+                c,
+                l,
+            )
+        }
     })
     .unwrap_or_default()
 }
@@ -1054,6 +1067,8 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
         // SAFETY: `arabic` and `budget` outlive the call.
         unsafe {
             tp_scripts_bytes(
+                EDITION.as_ptr(),
+                EDITION.len(),
                 TP_ENCODING_UTF8,
                 arabic.as_ptr(),
                 arabic.len(),
@@ -1092,6 +1107,8 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
         // SAFETY: The literal and `budget` outlive the call.
         unsafe {
             tp_scripts_bytes(
+                EDITION.as_ptr(),
+                EDITION.len(),
                 TP_ENCODING_UTF8,
                 b"a\xFF".as_ptr(),
                 2,
@@ -1119,6 +1136,8 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
     unsafe {
         assert_eq!(
             tp_scripts_utf16(
+                EDITION.as_ptr(),
+                EDITION.len(),
                 ptr::null(),
                 0,
                 ptr::null(),
@@ -1130,7 +1149,25 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
         );
         assert_eq!(
             tp_scripts_bytes(
+                EDITION.as_ptr(),
+                EDITION.len(),
                 TP_ENCODING_UTF16_NATIVE,
+                ptr::null(),
+                0,
+                &raw const budget,
+                small.as_mut_ptr(),
+                8,
+                &raw mut needed
+            ),
+            TP_STATUS_UNSUPPORTED
+        );
+        // An edition this build does not install has no fallback.
+        let absent = "u99.0.0-e99.0-cldr99-r1";
+        assert_eq!(
+            tp_scripts_bytes(
+                absent.as_ptr(),
+                absent.len(),
+                TP_ENCODING_UTF8,
                 ptr::null(),
                 0,
                 &raw const budget,
@@ -1142,6 +1179,8 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
         );
         assert_eq!(
             tp_scripts_bytes(
+                EDITION.as_ptr(),
+                EDITION.len(),
                 TP_ENCODING_UTF8,
                 ptr::null(),
                 0,
@@ -1156,9 +1195,15 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
     assert!(needed > 8);
 }
 
-/// `tp_editions_json` lists exactly the editions a policy can name: each listed edition compiles.
+/// `tp_editions_json` lists exactly the editions a policy can name: each listed edition compiles
+/// in a policy and counts scripts.
 #[test]
 fn every_listed_edition_compiles() {
+    let mut budget = tp_budget_t::default();
+    // SAFETY: Stack pointer valid.
+    unsafe {
+        assert_eq!(tp_budget_for_max_input(64, &raw mut budget), TP_STATUS_OK);
+    }
     let json = read_sized_json(|buf, cap, len| unsafe {
         // SAFETY: Buffer pointers come from `read_sized_json`.
         tp_editions_json(buf, cap, len)
@@ -1185,5 +1230,24 @@ fn every_listed_edition_compiles() {
         );
         // SAFETY: The handle came from `compile_policy` and is freed once.
         unsafe { tp_policy_free(policy.unwrap_or(ptr::null_mut())) };
+        let mut needed = 0usize;
+        // SAFETY: `id` and `budget` outlive the call; a zero-capacity probe writes only `needed`.
+        let status = unsafe {
+            tp_scripts_bytes(
+                id.as_ptr(),
+                id.len(),
+                TP_ENCODING_UTF8,
+                b"a".as_ptr(),
+                1,
+                &raw const budget,
+                ptr::null_mut(),
+                0,
+                &raw mut needed,
+            )
+        };
+        assert_eq!(
+            status, TP_STATUS_BUFFER_TOO_SMALL,
+            "{id} does not count scripts"
+        );
     }
 }

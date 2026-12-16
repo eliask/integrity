@@ -34,7 +34,7 @@ use std::cell::Cell;
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan};
 use text_policy::{
     Budget, DecidingTarget, FieldId, IngressConfig, Limits, Outcome, PackId, PackSet,

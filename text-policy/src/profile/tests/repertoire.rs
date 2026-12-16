@@ -513,13 +513,13 @@ fn canonical_spellings_require_admitted_source_scalars() {
 fn generated_membership_agrees_with_pinned_inputs_for_every_scalar() {
     for scalar in (0..=0x10FFFF).filter_map(char::from_u32) {
         assert_eq!(
-            bounded_unicode::Edition::U18_0_2026.is_mark(scalar),
+            Edition::U18_0_2026.is_mark(scalar),
             REFERENCE.marks[scalar as usize],
             "{scalar:?}"
         );
         for (i, pack) in PACKS.into_iter().enumerate() {
             assert_eq!(
-                pack.contains(scalar),
+                pack.contains(Edition::U18_0_2026, scalar),
                 REFERENCE.members[i][scalar as usize],
                 "{pack:?}: {scalar:?}"
             );
@@ -569,7 +569,7 @@ fn membership_snapshot(pack: PackId) -> String {
     );
     let mut scalars = (0..=0x10FFFF)
         .filter_map(char::from_u32)
-        .filter(|&ch| pack.contains(ch))
+        .filter(|&ch| pack.contains(Edition::U18_0_2026, ch))
         .map(u32::from)
         .peekable();
     while let Some(first) = scalars.next() {
@@ -584,7 +584,7 @@ fn membership_snapshot(pack: PackId) -> String {
         snapshot.push('\n');
     }
     snapshot.push_str("\n# Marked spellings\n");
-    for spelling in pack.marked_spellings() {
+    for spelling in pack.marked_spellings(Edition::U18_0_2026) {
         for (i, ch) in spelling.chars().enumerate() {
             if i != 0 {
                 snapshot.push(' ');
@@ -643,7 +643,7 @@ fn ideographic_space_context_agrees_for_every_admitted_scalar() {
                 let expected = matches(&packs, &input);
                 let mut actual = Vec::new();
                 super::super::repertoire::matches(
-                    bounded_unicode::Edition::U18_0_2026,
+                    Edition::U18_0_2026,
                     &packs,
                     &input,
                     &mut crate::accounting::WorkMeter::new(u64::MAX),
@@ -721,7 +721,7 @@ fn enumerate_marked_spellings(pack: usize) -> BTreeSet<String> {
 fn generated_spellings_agree_with_pinned_inputs() {
     for (i, pack) in PACKS.into_iter().enumerate() {
         let expected = enumerate_marked_spellings(i);
-        let spellings = pack.marked_spellings();
+        let spellings = pack.marked_spellings(Edition::U18_0_2026);
         assert_eq!(
             spellings
                 .iter()
@@ -767,14 +767,17 @@ fn cjk_pack_excludes_unihan_compatibility_variants_with_singleton_decompositions
     {
         if let Some(mapping) = REFERENCE.decomposition.get(&ch) {
             assert_eq!(mapping.len(), 1, "{ch:?}");
-            assert!(!PackId::CJK_LIMITED_V1.contains(ch), "{ch:?}");
+            assert!(
+                !PackId::CJK_LIMITED_V1.contains(Edition::U18_0_2026, ch),
+                "{ch:?}"
+            );
             excluded += 1;
         }
     }
     assert_eq!(excluded, 86);
     // Both letters are unified ideographs in the compatibility block.
     for ch in ['\u{FA11}', '\u{FA1F}'] {
-        assert!(PackId::CJK_LIMITED_V1.contains(ch));
+        assert!(PackId::CJK_LIMITED_V1.contains(Edition::U18_0_2026, ch));
         assert!(!REFERENCE.decomposition.contains_key(&ch));
     }
 }
@@ -846,8 +849,8 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
 
 #[test]
 fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
-    assert!(PackId::LATIN_V1.contains('\u{02BB}'));
-    assert!(PackId::LATIN_V1.contains('\u{02BC}'));
+    assert!(PackId::LATIN_V1.contains(Edition::U18_0_2026, '\u{02BB}'));
+    assert!(PackId::LATIN_V1.contains(Edition::U18_0_2026, '\u{02BC}'));
 
     let latin = PolicyBuilder::new()
         .allow(PackId::LATIN_V1)

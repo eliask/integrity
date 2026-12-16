@@ -112,9 +112,10 @@ typedef struct TpEvaluation TpEvaluation;
 uint32_t tp_abi_version(void);
 
 /*
- * Write a canonical JSON array of compiled-in editions `[{"digest":...,"id":...},...]`
- * into `out_buf` (up to `out_cap` bytes), storing the required byte length in `*out_len`.
- * Returns `TP_STATUS_BUFFER_TOO_SMALL` if `out_cap < *out_len`.
+ * Write a canonical JSON array of the editions this build installs, oldest first,
+ * `[{"digest":...,"id":...},...]`, into `out_buf` (up to `out_cap` bytes), storing the
+ * required byte length in `*out_len`. Every listed edition compiles in a policy, and no
+ * other edition does. Returns `TP_STATUS_BUFFER_TOO_SMALL` if `out_cap < *out_len`.
  */
 tp_status_t tp_editions_json(uint8_t *out_buf, size_t out_cap, size_t *out_len);
 
@@ -149,7 +150,7 @@ tp_status_t tp_policy_compile(
 /*
  * Resolve and compile a policy string: a pinned `tp1:` string, or a short
  * policy (`PROFILE:REPERTOIRE[:SETTINGS]`) resolved against the newest edition
- * of this build. Either must be the canonical spelling. Errors and ownership
+ * this build installs. Either must be the canonical spelling. Errors and ownership
  * follow `tp_policy_compile()`; the diagnostic names the defect and its byte
  * range in the input.
  */
@@ -233,9 +234,10 @@ tp_status_t tp_evaluate_utf16(
 
 /*
  * Count the scripts that `input` uses, from the Script_Extensions data of the
- * newest edition in this build, and write canonical JSON into `out_buf`:
+ * installed edition whose ID is the `edition_len` bytes at `edition_ptr`, and
+ * write canonical JSON into `out_buf`:
  * `counts` (`[{"scalars":N,"scripts":[{"code":"Thai","name":"Thai"}]}]`, most
- * scalars first), `edition`, `encoding`, `exhaustion`, `outcome`
+ * scalars first), `edition` (the ID counted with), `encoding`, `exhaustion`, `outcome`
  * (`complete`, `incomplete` or `invalid-encoding`) and `usage`.
  *
  * Each scalar counts once, under its whole Script_Extensions value: a character
@@ -246,11 +248,14 @@ tp_status_t tp_evaluate_utf16(
  * storage for the counts, like an evaluation.
  *
  * Encodings and `input_ptr` follow `tp_evaluate_bytes()`. Returns
+ * `TP_STATUS_UNSUPPORTED` for an edition this build does not install, and
  * `TP_STATUS_BUFFER_TOO_SMALL` with the required length in `*out_len` if
  * `out_cap < *out_len`; a second call with a larger buffer recounts and writes
  * the same JSON.
  */
 tp_status_t tp_scripts_bytes(
+    const uint8_t *edition_ptr,
+    size_t edition_len,
     tp_encoding_t encoding,
     const uint8_t *input_ptr,
     size_t input_len,
@@ -262,6 +267,8 @@ tp_status_t tp_scripts_bytes(
 
 /* `tp_scripts_bytes()` for native-endian UTF-16 code units, as in `tp_evaluate_utf16()`. */
 tp_status_t tp_scripts_utf16(
+    const uint8_t *edition_ptr,
+    size_t edition_len,
     const uint16_t *units_ptr,
     size_t units_len,
     const tp_budget_t *budget,

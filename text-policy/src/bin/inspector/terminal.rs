@@ -1,5 +1,5 @@
 use super::{Check, Finding, Stage, Status};
-use text_policy::{Class, Classes};
+use text_policy::{Class, Edition};
 
 pub(super) const RULES_VERSION: u32 = 1;
 
@@ -9,13 +9,13 @@ const C0: [&str; 32] = [
     "fs", "gs", "rs", "us",
 ];
 
-pub(super) fn check(bytes: &[u8], cap: usize) -> Check {
+pub(super) fn check(edition: Edition, bytes: &[u8], cap: usize) -> Check {
     let mut check = Check::new(cap);
     let mut base = 0;
     for chunk in bytes.utf8_chunks() {
         for (i, c) in chunk.valid().char_indices() {
             let at = base + i;
-            if let Some((rule, message)) = effect(c, bytes.get(at..).unwrap_or_default()) {
+            if let Some((rule, message)) = effect(edition, c, bytes.get(at..).unwrap_or_default()) {
                 let status = if check.status == Status::Invalid {
                     Status::Invalid
                 } else {
@@ -50,7 +50,7 @@ pub(super) fn check(bytes: &[u8], cap: usize) -> Check {
     check
 }
 
-fn effect(c: char, tail: &[u8]) -> Option<(&'static str, String)> {
+fn effect(edition: Edition, c: char, tail: &[u8]) -> Option<(&'static str, String)> {
     if let Some((setting, signal, action)) = match c {
         '\x03' => Some(("VINTR", "SIGINT", "interrupts the reader by default")),
         '\x1c' => Some(("VQUIT", "SIGQUIT", "terminates the reader by default")),
@@ -81,7 +81,7 @@ fn effect(c: char, tail: &[u8]) -> Option<(&'static str, String)> {
         '\x1b' => "If ESC reaches a receiving editor, it may start a key sequence or paste delimiter. An embedded paste end marker can end collection early. An output terminal may interpret an ESC sequence if an application emits it.",
         '\0'..='\x1f' => "If this control reaches a receiving application, the application may consume it as a key binding or retain it as data, depending on its input mode.",
         '\u{0080}'..='\u{009f}' => return Some(("c1_control", "Some senders filter C1 controls. A receiving application may keep this decoded Unicode scalar as text. A parser in an 8-bit control mode may interpret individual bytes differently.".into())),
-        _ if Classes::of(c).contains(Class::BidiControl) => return Some(("bidi_control", "A renderer with bidirectional text enabled can display adjacent text in a different order. The escaped source shows the order of the input.".into())),
+        _ if edition.classes(c).contains(Class::BidiControl) => return Some(("bidi_control", "A renderer with bidirectional text enabled can display adjacent text in a different order. The escaped source shows the order of the input.".into())),
         _ => return None,
     };
     Some((

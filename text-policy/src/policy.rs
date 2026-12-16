@@ -1,6 +1,6 @@
 use std::fmt;
 
-use bounded_unicode::Edition;
+use crate::Edition;
 
 use crate::canonical::{
     self, CANONICAL_POLICY_DIGEST_DOMAIN, ParseLimits, PolicyDocumentError, PolicySpec, Sha256,
@@ -471,13 +471,10 @@ const _: () = {
     assert!(valid_field_rules(LABEL_V1_RULES));
 };
 
-pub(crate) const fn check_rule_feature_for_edition(
-    edition: Edition,
-    rule: RuleId,
-) -> Result<(), BuildError> {
-    if matches!(rule, RuleId::EMOJI_V1 | RuleId::INVISIBLES_V1)
-        && (!cfg!(feature = "emoji-data") || !edition.has_emoji_data())
-    {
+/// Whether this build can run `rule`. Every installed edition has the data the enabled features
+/// need, so availability depends on the features alone.
+pub(crate) const fn check_rule_feature(rule: RuleId) -> Result<(), BuildError> {
+    if matches!(rule, RuleId::EMOJI_V1 | RuleId::INVISIBLES_V1) && !cfg!(feature = "emoji-data") {
         return Err(BuildError::FeatureDisabled {
             feature: "emoji-data",
             id: rule.as_str(),
@@ -535,7 +532,7 @@ impl ResolvedPolicy {
         check_repertoire_features(&repertoire)?;
         let field_rules = Self::field_definition_rules(field);
         for entry in field_rules {
-            check_rule_feature_for_edition(edition, entry.id)?;
+            check_rule_feature(entry.id)?;
         }
         Ok(Self {
             edition,
@@ -898,14 +895,12 @@ impl PolicyBuilder {
         let edition = match self
             .edition
             .or(self.default_edition)
-            .or_else(Edition::latest)
+            .or_else(Edition::newest)
         {
             Some(edition) => edition,
             None => {
-                return Err(BuildError::FeatureDisabled {
-                    feature: "edition-u18",
-                    id: crate::generated_properties::EDITION_ID,
-                });
+                let (id, feature) = crate::editions::newest_known();
+                return Err(BuildError::FeatureDisabled { feature, id });
             }
         };
         let ingress = self
@@ -946,7 +941,7 @@ impl PolicyBuilder {
 
         check_repertoire_features(&repertoire)?;
         for entry in &rules {
-            check_rule_feature_for_edition(edition, entry.id)?;
+            check_rule_feature(entry.id)?;
         }
 
         Ok(ResolvedPolicy {

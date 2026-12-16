@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use bounded_unicode::Edition;
+use crate::Edition;
 use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 
 use crate::Exhaustion;

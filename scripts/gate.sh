@@ -91,11 +91,14 @@ if ! command -v sha256sum >/dev/null; then
     echo "sha256sum is required to verify the Unicode inputs and paste evidence." >&2
     exit 1
 fi
-(
-    cd bounded-unicode/tools/ucd-18.0.0
-    sha256sum --strict -c SHA256SUMS.sha256
-    sha256sum --strict -c SHA256SUMS
-)
+# One input directory per edition.
+for ucd in bounded-unicode/tools/ucd-*/; do
+    (
+        cd "$ucd"
+        sha256sum --strict -c SHA256SUMS.sha256
+        sha256sum --strict -c SHA256SUMS
+    )
+done
 
 echo "== Paste evidence checksums =="
 # Paste evidence manifests list paths relative to the repository root.

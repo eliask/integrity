@@ -7,8 +7,8 @@ mod support {
     pub mod replay;
 }
 
-use bounded_unicode::Edition;
 use support::replay::{RawReplayRecord, Replay, replay_raw};
+use text_policy::Edition;
 use text_policy::{
     ACCOUNTING_EDITION, Attribution, Budget, DecidingTarget, EncodingErrorKind, Exhaustion,
     FindingKind, FitBoundary, IngressDecode, Input, OffsetUnit, Outcome, ParseLimits,
@@ -1091,7 +1091,7 @@ fn verify_inspect_input_case(vobj: &text_policy::JcsObject, id: &str) -> Result<
     ensure_eq(&jcs_str(expected, "outcome", id)?, &"complete", id)?;
 
     let text_policy::MeasureOutcome::Complete(report) =
-        inspect_input(owned_input.as_input(), budget, &opts)
+        inspect_input(Edition::U18_0_2026, owned_input.as_input(), budget, &opts)
     else {
         return Err(format!("{id}: expected MeasureOutcome::Complete"));
     };

@@ -21,7 +21,7 @@ pub mod normalization;
 
 pub use anatomy::{
     DecodeFailure, DecodeFailureReason, DecodePrefixOutcome, DecodedScalar, GeneralCategory,
-    RawScript, RawSource, observe_verified_prefix,
+    RawScript, RawSource, ScriptExtensions, observe_verified_prefix,
 };
 pub use emoji::EmojiCursor;
 pub use names::ScalarName;
@@ -92,16 +92,6 @@ impl ScalarClasses {
         Self(self.0 & !other.0)
     }
 }
-
-/// Unicode Character Database release used by the generated tables.
-#[cfg(feature = "edition-u18")]
-pub const UNICODE_VERSION: &str = Edition::U18_0_2026.unicode_version();
-/// Unicode Emoji release used by the generated tables.
-#[cfg(feature = "edition-u18")]
-pub const EMOJI_VERSION: &str = Edition::U18_0_2026.emoji_version();
-/// CLDR release used for flag tag identifiers.
-#[cfg(feature = "edition-u18")]
-pub const CLDR_VERSION: &str = Edition::U18_0_2026.cldr_version();
 
 /// Opaque handle for a concrete Unicode script within an [`Edition`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -313,6 +303,9 @@ pub(crate) struct EditionBackend {
     pub emoji_version: &'static str,
     pub cldr_version: &'static str,
     pub common_props: CommonPropsSource,
+    pub grapheme_classes: usize,
+    pub grapheme_extender_mask: u32,
+    pub grapheme_dfa: &'static [u8],
     pub script_names: &'static [(&'static str, Script)],
     pub letter_scripts: &'static [(u32, u32, Option<ScriptSet>)],
     pub mark_scripts: &'static [(u32, u32, Option<ScriptSet>)],
@@ -357,15 +350,18 @@ static U18_0_2026_BACKEND: EditionBackend = EditionBackend {
     id: generated_properties::EDITION_ID,
     digest: generated_properties::EDITION_DIGEST,
     manifest_json: generated_properties::EDITION_MANIFEST_JSON,
-    unicode_version: "18.0.0",
-    emoji_version: "18.0",
-    cldr_version: "49",
+    unicode_version: generated_properties::UNICODE_VERSION,
+    emoji_version: generated_properties::EMOJI_VERSION,
+    cldr_version: generated_properties::CLDR_VERSION,
     common_props: CommonPropsSource::Paged {
         top: generated_properties::COMMON_PROPS_TOP,
         mid: generated_properties::COMMON_PROPS_MID,
         pages: generated_properties::COMMON_PROPS_PAGES,
         leaf: generated_properties::COMMON_PROPS_LEAF,
     },
+    grapheme_classes: generated_properties::GRAPHEME_CLASSES,
+    grapheme_extender_mask: generated_properties::GRAPHEME_EXTENDER_MASK,
+    grapheme_dfa: generated_properties::GRAPHEME_DFA,
     script_names: generated_properties::SCRIPT_NAMES,
     letter_scripts: generated_properties::LETTER_SCRIPTS,
     mark_scripts: generated_properties::MARK_SCRIPTS,
@@ -461,36 +457,6 @@ impl Edition {
     pub const U18_0_2026: Self = Self {
         backend: &U18_0_2026_BACKEND,
     };
-
-    /// Newest edition supported by this build of `bounded-unicode`.
-    #[cfg(feature = "edition-u18")]
-    pub const LATEST: Self = Self::U18_0_2026;
-
-    /// Newest edition supported by this build of `bounded-unicode`, if any edition is enabled.
-    pub const fn latest() -> Option<Self> {
-        #[cfg(feature = "edition-u18")]
-        {
-            Some(Self::U18_0_2026)
-        }
-        #[cfg(not(feature = "edition-u18"))]
-        {
-            None
-        }
-    }
-
-    /// All compiled-in editions supported by this build.
-    pub const SUPPORTED: &'static [Self] = &[
-        #[cfg(feature = "edition-u18")]
-        Self::U18_0_2026,
-    ];
-
-    /// Look up a supported edition by its canonical edition ID.
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::SUPPORTED
-            .iter()
-            .copied()
-            .find(|edition| edition.id() == id)
-    }
 
     /// Canonical edition identifier string.
     pub const fn id(&self) -> &'static str {
@@ -811,7 +777,8 @@ impl Edition {
     pub fn raw_script(&self, scalar: char) -> Option<RawScript> {
         #[cfg(feature = "anatomy")]
         {
-            self.backend.anatomy?.raw_script(scalar)
+            let id = self.backend.anatomy?.raw_script(scalar)?;
+            Some(RawScript::new(self.backend, id))
         }
         #[cfg(not(feature = "anatomy"))]
         {
@@ -820,12 +787,14 @@ impl Edition {
         }
     }
 
-    /// Raw UCD `Script_Extensions` slice of `scalar` (returning `[raw_script]` when absent from
-    /// `ScriptExtensions.txt` per UAX #24) under this edition, or `None` when `anatomy` is disabled.
-    pub fn script_extensions(&self, scalar: char) -> Option<&'static [RawScript]> {
+    /// Raw UCD `Script_Extensions` of `scalar` (its raw `Script` when absent from
+    /// `ScriptExtensions.txt`, per UAX #24) under this edition, or `None` when `anatomy` is
+    /// disabled.
+    pub fn script_extensions(&self, scalar: char) -> Option<ScriptExtensions> {
         #[cfg(feature = "anatomy")]
         {
-            self.backend.anatomy?.script_extensions(scalar)
+            let ids = self.backend.anatomy?.script_extensions(scalar)?;
+            Some(ScriptExtensions::new(self.backend, ids))
         }
         #[cfg(not(feature = "anatomy"))]
         {
@@ -838,10 +807,15 @@ impl Edition {
     /// ascending code order; empty when `anatomy` is disabled.
     pub fn raw_scripts(&self) -> impl Iterator<Item = RawScript> + use<> {
         #[cfg(feature = "anatomy")]
-        let count = self.backend.anatomy.map_or(0, |tables| tables.script_count);
+        {
+            let backend = self.backend;
+            let count = backend.anatomy.map_or(0, |tables| tables.script_count);
+            (0..count).map(move |id| RawScript::new(backend, id))
+        }
         #[cfg(not(feature = "anatomy"))]
-        let count = 0;
-        (0..count).map(RawScript::from_id)
+        {
+            std::iter::empty()
+        }
     }
 
     /// Look up a raw UCD `Script` by its four-letter ISO-15924 code (for example `"Latn"`,
@@ -849,37 +823,12 @@ impl Edition {
     pub fn raw_script_from_code(&self, code: &str) -> Option<RawScript> {
         #[cfg(feature = "anatomy")]
         {
-            self.backend.anatomy?.raw_script_from_code(code)
+            let id = self.backend.anatomy?.raw_script_from_code(code)?;
+            Some(RawScript::new(self.backend, id))
         }
         #[cfg(not(feature = "anatomy"))]
         {
             let _ = code;
-            None
-        }
-    }
-
-    /// Short four-letter ISO-15924 code of `script` under this edition, or `None` when unavailable.
-    pub fn raw_script_code(&self, script: RawScript) -> Option<&'static str> {
-        #[cfg(feature = "anatomy")]
-        {
-            self.backend.anatomy?.raw_script_code(script)
-        }
-        #[cfg(not(feature = "anatomy"))]
-        {
-            let _ = script;
-            None
-        }
-    }
-
-    /// Long UCD alias of `script` (for example `"Latin"`) under this edition, or `None` when unavailable.
-    pub fn raw_script_name(&self, script: RawScript) -> Option<&'static str> {
-        #[cfg(feature = "anatomy")]
-        {
-            self.backend.anatomy?.raw_script_name(script)
-        }
-        #[cfg(not(feature = "anatomy"))]
-        {
-            let _ = script;
             None
         }
     }
@@ -1179,6 +1128,9 @@ mod tests {
             extended_pictographic: TEST_EXTENDED_PICTOGRAPHIC,
             nfc_not_yes: TEST_NFC_NOT_YES,
         },
+        grapheme_classes: generated_properties::GRAPHEME_CLASSES,
+        grapheme_extender_mask: generated_properties::GRAPHEME_EXTENDER_MASK,
+        grapheme_dfa: generated_properties::GRAPHEME_DFA,
         script_names: TEST_SCRIPT_NAMES,
         letter_scripts: TEST_LETTER_SCRIPTS,
         mark_scripts: TEST_MARK_SCRIPTS,
@@ -1219,12 +1171,6 @@ mod tests {
     #[test]
     fn u18_edition_identity_and_digest_parity() {
         let edition = Edition::U18_0_2026;
-        assert_eq!(Edition::LATEST, edition);
-        assert_eq!(Edition::latest(), Some(edition));
-        assert_eq!(Edition::SUPPORTED, &[edition]);
-        assert_eq!(Edition::from_id("u18.0.0-e18.0-cldr49-r1"), Some(edition));
-        assert_eq!(Edition::from_id("u99.0.0-e99.0-cldr99-r1"), None);
-
         assert_eq!(edition.id(), "u18.0.0-e18.0-cldr49-r1");
         assert_eq!(
             edition.digest(),
@@ -1406,10 +1352,10 @@ mod tests {
         );
 
         // grapheme_boundaries() helper and Boundaries::for_edition.
-        let mut b_latest = Edition::LATEST.grapheme_boundaries();
+        let mut b_helper = Edition::U18_0_2026.grapheme_boundaries();
         let mut b_default = grapheme::Boundaries::for_edition(Edition::U18_0_2026);
-        assert_eq!(b_latest.starts_cluster('B'), b_default.starts_cluster('B'));
-        assert_eq!(b_latest.starts_cluster('A'), b_default.starts_cluster('A'));
+        assert_eq!(b_helper.starts_cluster('B'), b_default.starts_cluster('B'));
+        assert_eq!(b_helper.starts_cluster('A'), b_default.starts_cluster('A'));
 
         let u18 = Edition::U18_0_2026;
         for ch in [
@@ -1932,17 +1878,5 @@ mod tests {
             .unwrap();
         assert_eq!(out, vec!['é']);
         assert_eq!(larger.reserved_bytes(), reserved_before);
-    }
-}
-
-#[cfg(all(test, not(feature = "edition-u18")))]
-mod no_edition_tests {
-    use super::*;
-
-    #[test]
-    fn no_editions_compiled_in_leaves_supported_empty() {
-        assert!(Edition::SUPPORTED.is_empty());
-        assert_eq!(Edition::latest(), None);
-        assert_eq!(Edition::from_id("u18.0.0-e18.0-cldr49-r1"), None);
     }
 }

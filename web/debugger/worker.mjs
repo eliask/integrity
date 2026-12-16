@@ -165,10 +165,6 @@ export async function loadPackagedBuildMetadata({
     !/^[0-9a-f]{64}$/.test(parsed.wasm_sha256) ||
     typeof parsed.build_id !== "string" ||
     !/^[0-9a-f]{64}$/.test(parsed.build_id) ||
-    typeof parsed.edition_digest !== "string" ||
-    !/^[0-9a-f]{64}$/.test(parsed.edition_digest) ||
-    typeof parsed.edition_id !== "string" ||
-    parsed.edition_id.length === 0 ||
     !Number.isSafeInteger(parsed.wasm_bytes) ||
     parsed.wasm_bytes <= 0 ||
     parsed.wasm_path !== "./wasm/text_policy_debugger.wasm"
@@ -205,14 +201,9 @@ export async function bootstrapPackagedWasmWorker({
       throw new Error(`Bootstrap capabilities check failed: ${capResp.error?.message ?? "unknown"}`);
     }
     const prov = capResp.operation.capabilities.provider;
-    if (
-      prov.adapter?.build_id !== meta.build_id ||
-      prov.adapter?.artifact_sha256 !== meta.wasm_sha256 ||
-      prov.edition?.id !== meta.edition_id ||
-      prov.edition?.digest !== meta.edition_digest
-    ) {
+    if (prov.adapter?.build_id !== meta.build_id || prov.adapter?.artifact_sha256 !== meta.wasm_sha256) {
       throw new Error(
-        `Packaged provider mismatch against build-meta.json (edition ${prov.edition?.id} vs ${meta.edition_id})`,
+        `Packaged provider mismatch against build-meta.json (build ${prov.adapter?.build_id} vs ${meta.build_id})`,
       );
     }
     return { handler, meta };

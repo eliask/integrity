@@ -8,7 +8,8 @@ use support::replay::{RawReplayRecord, Replay, replay_raw};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bounded_unicode::{Edition, ScalarClasses};
+use bounded_unicode::ScalarClasses;
+use text_policy::Edition;
 use text_policy::{
     Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
     Exhaustion, FieldId, IngressConfig, IngressMode, Input, JcsValue, Limits, MeasureOutcome,
@@ -2392,38 +2393,16 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
 // 13. Edition stability and manifest identity across bounded-unicode and text-policy.
 #[test]
 fn edition_stability_and_manifest_identity() -> TestResult {
-    // Edition constants and LATEST resolution agree across bounded-unicode and text-policy.
-    assert_eq!(Edition::LATEST, Edition::U18_0_2026);
-    assert_eq!(Edition::latest(), Some(Edition::U18_0_2026));
-    assert_eq!(Edition::SUPPORTED, &[Edition::U18_0_2026]);
+    // The installed edition resolves by ID, and its versions name the pinned inputs.
+    assert_eq!(Edition::installed(), &[Edition::U18_0_2026]);
+    assert_eq!(Edition::newest(), Some(Edition::U18_0_2026));
     assert_eq!(
         Edition::from_id(Edition::U18_0_2026.id()),
         Some(Edition::U18_0_2026)
     );
-    assert_eq!(
-        Edition::U18_0_2026.unicode_version(),
-        text_policy::UNICODE_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.unicode_version(),
-        bounded_unicode::UNICODE_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.emoji_version(),
-        text_policy::EMOJI_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.emoji_version(),
-        bounded_unicode::EMOJI_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.cldr_version(),
-        text_policy::CLDR_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.cldr_version(),
-        bounded_unicode::CLDR_VERSION
-    );
+    assert_eq!(Edition::U18_0_2026.unicode_version(), "18.0.0");
+    assert_eq!(Edition::U18_0_2026.emoji_version(), "18.0");
+    assert_eq!(Edition::U18_0_2026.cldr_version(), "49");
 
     // Manifest JSON round-trip and domain-separated digest match spec vector.
     let manifest_json = Edition::U18_0_2026.manifest_json();
@@ -2459,28 +2438,29 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     assert_eq!(manifest_json, vec_canonical);
     assert_eq!(Edition::U18_0_2026.digest(), vec_sha);
 
-    // Profile resolution with Edition::LATEST and Edition::U18_0_2026 agree.
-    let latest_policy = PolicyBuilder::new()
-        .edition(Edition::LATEST)
+    // A policy built without an edition takes the newest installed edition.
+    let default_policy = PolicyBuilder::new()
         .field(FieldId::PROSE_V1)
         .allow(PackId::LATIN_V1)
         .build()
         .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(Some(default_policy.edition()), Edition::newest());
     let pinned_policy = PolicyBuilder::new()
         .edition(Edition::U18_0_2026)
         .field(FieldId::PROSE_V1)
         .allow(PackId::LATIN_V1)
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    assert_eq!(latest_policy, pinned_policy);
-    assert_eq!(latest_policy.edition(), Edition::U18_0_2026);
-    assert_eq!(latest_policy.edition_digest(), Edition::U18_0_2026.digest());
+    assert_eq!(pinned_policy.edition(), Edition::U18_0_2026);
+    assert_eq!(pinned_policy.edition_digest(), Edition::U18_0_2026.digest());
 
     let profile = Profile::from_resolved_policy(pinned_policy).map_err(|e| format!("{e:?}"))?;
     let ev = profile.evaluate_with_options("hello", generous_budget(), &ReportOptions::default());
     assert_eq!(ev.policy().edition(), Edition::U18_0_2026);
     assert_eq!(ev.policy().edition_digest(), Edition::U18_0_2026.digest());
-    if let MeasureOutcome::Complete(measured) = measure_input("hello", generous_budget()) {
+    if let MeasureOutcome::Complete(measured) =
+        measure_input(Edition::U18_0_2026, "hello", generous_budget())
+    {
         assert_eq!(measured.edition(), Edition::U18_0_2026);
     } else {
         return Err("measure_input did not complete".to_owned());

@@ -304,7 +304,7 @@ printf 'Exit status: %s\n' "$?"
 ```text
 profile: pass | 5 output bytes | Unicode 18.0.0
  61 20 cc 81 0a
-profile: refused (line-end-whitespace@1 would change grapheme boundaries outside the repaired span at source bytes 0..1, 2..4) | 5 bytes input | Unicode 18.0.0
+profile: refused (line-end-whitespace@1 would change grapheme boundaries outside the repaired span at source bytes 0..1, 2..4) | 5 bytes input | edition u18.0.0-e18.0-cldr49-r1
 Exit status: 1
 ```
 

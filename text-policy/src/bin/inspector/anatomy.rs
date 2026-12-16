@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use bounded_unicode::anatomy::{
-    DecodeFailure, DecodePrefixOutcome, GeneralCategory, RawScript, observe_verified_prefix,
+    DecodeFailure, DecodePrefixOutcome, GeneralCategory, RawScript, ScriptExtensions,
+    observe_verified_prefix,
 };
 use bounded_unicode::{Edition, ScalarName, WorkBudget, WorkExhausted};
 use text_policy::{Exhaustion, escape};
@@ -100,7 +101,7 @@ struct AnatomyScalar {
     general_category: Option<GeneralCategory>,
     ccc: Option<u8>,
     raw_script: Option<RawScript>,
-    script_extensions: Option<&'static [RawScript]>,
+    script_extensions: Option<ScriptExtensions>,
     name: ScalarNameInfo,
     grapheme_index: Option<usize>,
     grapheme_boundary_before: Option<bool>,
@@ -228,13 +229,14 @@ fn push_grapheme_if_in_range(
 pub(super) fn run_anatomy(
     out: &mut Output,
     args: &Args,
+    edition: text_policy::Edition,
     file: &OsStr,
     range: Option<ByteSpan>,
     encoding: InputEncoding,
 ) -> Result<u8, (u8, String)> {
     let input_cap = usize::try_from(args.budget.input_bytes()).unwrap_or(usize::MAX);
     let input = super::read(file, input_cap)?;
-    let edition = Edition::latest();
+    let edition = Some(*edition);
     let has_anatomy = edition.is_some_and(|ed| ed.has_anatomy());
     let has_scalar_names = edition.is_some_and(|ed| ed.has_scalar_names());
 
@@ -683,9 +685,9 @@ fn render_anatomy(
                 }
                 write!(out, " | {}", report.encoding.id())?;
                 if let Some(ed) = report.edition {
-                    writeln!(out, " | Unicode {}", ed.unicode_version())?;
+                    writeln!(out, " | edition {}", ed.id())?;
                 } else {
-                    writeln!(out, " | Unicode unavailable")?;
+                    writeln!(out, " | edition unavailable")?;
                 }
 
                 if let Some(ref span) = report.range {
