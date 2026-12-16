@@ -329,12 +329,15 @@ export function formatPolicyDifference(
   ruleOverrides,
   repertoire = null,
   catalogue = null,
+  { unnamed = false } = {},
 ) {
   const keys = Object.keys(ruleOverrides ?? {});
   const isRestrictedPacks = repertoire?.mode === "pack-union";
-  if (keys.length === 0 && !isRestrictedPacks) return null;
+  if (keys.length === 0 && !isRestrictedPacks && !unnamed) return null;
 
   const fieldName = presentFieldProfile(baseFieldId, catalogue?.fields).name;
+  // An unnamed policy with the field's own rules is still not that field.
+  const lead = unnamed && keys.length === 0 ? `Custom policy with the ${fieldName} rules` : fieldName;
   const parts = [];
   if (isRestrictedPacks) {
     const packIds = Array.isArray(repertoire.packs) ? repertoire.packs : [];
@@ -349,7 +352,7 @@ export function formatPolicyDifference(
     const rule = presentRule(ruleId, catalogue?.rules);
     parts.push(`${rule.name} set to ${formatActionLabel(ruleOverrides[ruleId])}`);
   }
-  return `${fieldName}, plus ${formatListPlain(parts)}`;
+  return parts.length > 0 ? `${lead}, plus ${formatListPlain(parts)}` : lead;
 }
 
 export function formatExampleSnippet(raw) {

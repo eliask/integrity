@@ -416,6 +416,8 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
           .flatMap((el) => [el.getAttribute('aria-label'), el.getAttribute('title')])
           .filter(Boolean);
 
+        // The policy string is text for text-inspect, so it names versioned IDs by design.
+        const policyString = document.querySelector('[data-role="policy-string"]')?.textContent ?? '';
         return {
           textContent: inputEl.value,
           childNodeCount: mirror.childNodes.length,
@@ -440,7 +442,7 @@ test("Increment A renders live WASM ZWSP example, marker overlay, repair diff, a
           detailHidden: detail.hidden,
           hiddenNonNone,
           clippedControls,
-          visibleText: document.body.innerText,
+          visibleText: document.body.innerText.replaceAll(policyString, ''),
           attrStrings,
           rects: {
             policyHeadBottom: policyHead.getBoundingClientRect().bottom,

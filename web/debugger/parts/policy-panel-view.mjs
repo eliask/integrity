@@ -8,6 +8,10 @@
  * The full rule list (`otherRulesElement`) starts inside the "Other rules" disclosure.
  * A host may move it anywhere, such as a full-width area below its columns; the
  * disclosure still opens and closes it there.
+ *
+ * The policy string (`policyStringElement`) starts at the end of the field policy. A host
+ * may move it, for example below the rules on a narrow screen, where it would otherwise push
+ * the inspected text down.
  */
 
 import { formatDocReference } from "../present.mjs";
@@ -41,6 +45,15 @@ function el(tag, props = {}, ...children) {
     }
   }
   return node;
+}
+
+// Each piece up to a separator wraps as a unit, so a long string breaks between sections,
+// packs and settings rather than inside an ID. Copying still gives the exact string.
+function policyStringNodes(policyString) {
+  if (!policyString) return [];
+  return policyString
+    .split(/(?<=[:,+])/)
+    .map((piece) => el("span", { className: "itd-policy-string-piece", textContent: piece }));
 }
 
 export function createPolicyPanelView(target, callbacks = {}) {
@@ -102,6 +115,27 @@ export function createPolicyPanelView(target, callbacks = {}) {
   };
   otherRulesDetails.addEventListener("toggle", syncOtherRules);
   rulesRoot.append(rulesBody, otherRulesDetails);
+
+  const policyStringCode = el("code", { className: "itd-policy-string-code", "data-role": "policy-string" });
+  const policyStringRoot = el(
+    "section",
+    {
+      className: "itd-part itd-policy-string",
+      "data-part": "policy-string",
+      "aria-label": "Policy string",
+      hidden: true,
+    },
+    el("p", { className: "itd-eyebrow", textContent: "Policy string" }),
+    policyStringCode,
+    el(
+      "p",
+      { className: "itd-policy-string-note" },
+      "Pass it to ",
+      el("code", { className: "itd-policy-code", textContent: "text-inspect --policy-string" }),
+      " to check files with this exact policy. The page link keeps it too.",
+    ),
+  );
+  headRoot.append(policyStringRoot);
 
   const openDisclosures = new Set();
 
@@ -234,11 +268,13 @@ export function createPolicyPanelView(target, callbacks = {}) {
     headElement: headRoot,
     rulesElement: rulesRoot,
     otherRulesElement: otherRulesRoot,
+    policyStringElement: policyStringRoot,
 
     update(vm) {
       const panel = vm?.policyPanel;
       if (!panel) {
         headBody.replaceChildren();
+        policyStringRoot.hidden = true;
         rulesBody.replaceChildren();
         otherRulesDetails.hidden = true;
         syncOtherRules();
@@ -273,6 +309,39 @@ export function createPolicyPanelView(target, callbacks = {}) {
       );
 
       const headChildren = [];
+      const resetButton = () =>
+        el("button", {
+          type: "button",
+          className: "itd-btn-secondary",
+          "data-role": "reset-policy",
+          textContent: "Reset",
+          onClick: () => callbacks.onResetPolicy?.(),
+        });
+      if (panel.linkError) {
+        const { message, part } = panel.linkError;
+        headChildren.push(
+          el(
+            "div",
+            { className: "itd-link-error", "data-role": "policy-link-error", role: "alert" },
+            el("p", {
+              className: "itd-link-error-title",
+              textContent: "The policy in this page's link was not applied.",
+            }),
+            el(
+              "p",
+              { className: "itd-link-error-reason", "data-role": "policy-link-error-reason" },
+              message,
+              ...(part ? [" At: ", el("code", { className: "itd-policy-code", textContent: part })] : []),
+            ),
+            el(
+              "div",
+              { className: "itd-link-error-foot" },
+              el("p", { textContent: "Nothing is checked until you change the policy or press Reset." }),
+              resetButton(),
+            ),
+          ),
+        );
+      }
       if (fieldButtons.length > 0) {
         headChildren.push(
           el(
@@ -410,35 +479,29 @@ export function createPolicyPanelView(target, callbacks = {}) {
           el(
             "div",
             { className: "itd-policy-diff-bar" },
-            el("p", {
-              className: "itd-policy-diff-text",
-              "data-role": "policy-diff-text",
-              textContent: panel.diffSummary,
-            }),
-            el("button", {
-              type: "button",
-              className: "itd-btn-secondary",
-              "data-role": "reset-policy",
-              textContent: "Reset",
-              onClick: () => callbacks.onResetPolicy?.(),
-            }),
-          ),
-        );
-      }
-
-      if (panel.effectiveConfigNotes?.length > 0) {
-        headChildren.push(
-          el(
-            "div",
-            { className: "itd-effective-notes", "data-role": "effective-config-notes" },
-            ...panel.effectiveConfigNotes.map((line) =>
-              el("p", { className: "itd-rule-desc", textContent: line }),
+            el(
+              "div",
+              { className: "itd-policy-diff-body" },
+              el("p", {
+                className: "itd-policy-diff-text",
+                "data-role": "policy-diff-text",
+                textContent: panel.diffSummary,
+              }),
+              ...(panel.effectiveConfigNotes ?? []).map((line) =>
+                el("p", { className: "itd-policy-diff-note", "data-role": "policy-diff-note", textContent: line }),
+              ),
             ),
+            panel.linkError ? null : resetButton(),
           ),
         );
       }
 
       headBody.replaceChildren(...headChildren);
+
+      policyStringRoot.hidden = !panel.policyString;
+      if ((panel.policyString ?? "") !== policyStringCode.textContent) {
+        policyStringCode.replaceChildren(...policyStringNodes(panel.policyString ?? ""));
+      }
 
       // 3. "Affects this text" rules + repertoire refusal explanation, in one list
       const affectedRows = panel.affectedRules.map(renderRuleRow);
@@ -509,6 +572,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
       headRoot.replaceChildren();
       rulesRoot.replaceChildren();
       otherRulesRoot.remove();
+      policyStringRoot.remove();
     },
   };
 }

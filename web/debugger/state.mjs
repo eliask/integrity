@@ -63,6 +63,18 @@ export function createInitialState(initial = {}) {
       packs: Object.freeze([...(initial.repertoire?.packs ?? [])]),
     }),
     policyDraftError: null,
+    // Length limits in the canonical document's form ({ bytes: { min, max }, ... }) and the
+    // ingress BOM mode. Only a restored link sets them; Reset clears them.
+    limits: Object.freeze({}),
+    bom: "text",
+    // The policy is unnamed (`field: null`) although no rule differs from the base field.
+    // Only a restored link sets this; any rule or field edit, or Reset, clears it.
+    unnamed: false,
+    // The pinned tp1: string the engine wrote for the applied policy.
+    policyString: null,
+    // A link whose policy the engine refused: { input, message, part }. Checking is suspended
+    // until the policy is edited or reset.
+    policyLinkError: null,
     catalogueFields: Object.freeze({}),
     catalogueFieldOrder: Object.freeze([]),
     cataloguePacks: Object.freeze({}),
@@ -304,10 +316,14 @@ export function reduce(state, action) {
           ...state,
           evalSeq: action.evalSeq,
           ruleOverrides: Object.freeze(nextOverrides),
+          unnamed: false,
+          policyLinkError: null,
         });
       }
       return nextEvalState(state, action.evalSeq, {
         ruleOverrides: Object.freeze(nextOverrides),
+        unnamed: false,
+        policyLinkError: null,
         policy: action.policy ?? state.policy,
       });
     }
@@ -317,6 +333,8 @@ export function reduce(state, action) {
         baseFieldId: action.baseFieldId,
         baseRules: Object.freeze({ ...(action.baseRules ?? {}) }),
         ruleOverrides: Object.freeze({}),
+        unnamed: false,
+        policyLinkError: null,
       };
       if (state.policyDraftError) {
         return Object.freeze({
@@ -331,6 +349,7 @@ export function reduce(state, action) {
     case "REPERTOIRE_CHANGED":
       return nextEvalState(state, action.evalSeq, {
         policyDraftError: null,
+        policyLinkError: null,
         repertoire: Object.freeze({
           mode: action.repertoire?.mode === "pack-union" ? "pack-union" : "unrestricted",
           packs: Object.freeze([...(action.repertoire?.packs ?? [])]),
@@ -346,6 +365,7 @@ export function reduce(state, action) {
           packs: Object.freeze([...(action.repertoire?.packs ?? [])]),
         }),
         policyDraftError: action.message ?? "Policy selection is incomplete.",
+        policyLinkError: null,
         evaluationVm: null,
         acceptedText: null,
         alternativeProbe: null,
@@ -356,10 +376,69 @@ export function reduce(state, action) {
     case "POLICY_RESET":
       return nextEvalState(state, action.evalSeq, {
         policyDraftError: null,
+        policyLinkError: null,
         repertoire: Object.freeze({ mode: "unrestricted", packs: Object.freeze([]) }),
         ruleOverrides: Object.freeze({}),
+        limits: Object.freeze({}),
+        bom: "text",
+        unnamed: false,
         policy: action.policy ?? state.policy,
       });
+
+    case "POLICY_RESTORED":
+      return nextEvalState(state, action.evalSeq, {
+        policyDraftError: null,
+        policyLinkError: null,
+        baseFieldId: action.baseFieldId,
+        baseRules: Object.freeze({ ...action.baseRules }),
+        ruleOverrides: Object.freeze({ ...action.ruleOverrides }),
+        repertoire: Object.freeze({
+          mode: action.repertoire.mode === "pack-union" ? "pack-union" : "unrestricted",
+          packs: Object.freeze([...(action.repertoire.packs ?? [])]),
+        }),
+        limits: Object.freeze(structuredClone(action.limits ?? {})),
+        bom: action.bom ?? "text",
+        unnamed: Boolean(action.unnamed),
+        policy: action.policy,
+        policyString: action.policyString,
+      });
+
+    case "POLICY_LINK_REFUSED":
+      return Object.freeze({
+        ...state,
+        evalSeq: action.evalSeq,
+        phase: "ready",
+        policyLinkError: Object.freeze({
+          input: action.input,
+          message: action.message,
+          part: action.part ?? null,
+        }),
+        policyString: null,
+        evaluationVm: null,
+        anatomyFrame: null,
+        acceptedText: null,
+        alternativeProbe: null,
+        permitProbe: null,
+        selectedMarkerId: null,
+        errorMessage: null,
+      });
+
+    case "POLICY_COMPILED":
+      if (action.evalSeq !== state.evalSeq) {
+        return state;
+      }
+      return Object.freeze({
+        ...state,
+        policy: action.policy,
+        policyString: action.policyString,
+      });
+
+    // A run found the policy suspended (incomplete or refused), so nothing is checked.
+    case "EVAL_SUSPENDED":
+      if (action.evalSeq !== state.evalSeq) {
+        return state;
+      }
+      return Object.freeze({ ...state, phase: "ready" });
 
     case "SELECT_MARKER": {
       const nextId =
@@ -1305,6 +1384,23 @@ function formatLineLogicalPreview(sourceMap, line) {
 }
 
 function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
+  if (state.policyLinkError) {
+    return Object.freeze({
+      kind: "error",
+      heading: "Not checked",
+      summary: "No policy applies until you change it or press Reset.",
+      orderNote: null,
+      refusalLocation: null,
+      overlapSentence: null,
+      incompleteNotice: null,
+      alternativeSentence: null,
+      beforeSegments: Object.freeze([]),
+      afterText: null,
+      showStoredPreview: false,
+      canCopyAccepted: false,
+    });
+  }
+
   if (state.phase === "loading" || state.phase === "checking") {
     return Object.freeze({
       kind: "checking",
@@ -1565,29 +1661,32 @@ function buildRuleExamplesVm(examples) {
   );
 }
 
+const LIMIT_UNIT_NAMES = Object.freeze({
+  bytes: ["UTF-8 byte", "UTF-8 bytes"],
+  scalars: ["code point", "code points"],
+  utf16: ["UTF-16 unit", "UTF-16 units"],
+  graphemes: ["grapheme cluster", "grapheme clusters"],
+});
+
 function formatEffectiveConfigNotes(state) {
   const notes = [];
-  if (typeof state.policy?.canonical_document === "string") {
-    try {
-      const parsed = JSON.parse(state.policy.canonical_document);
-      const limits = parsed?.limits ?? {};
-      const limitParts = [];
-      for (const unit of ["bytes", "scalars", "utf16", "graphemes"]) {
-        const minV = limits[`min_${unit}`];
-        const maxV = limits[`max_${unit}`];
-        const unitLabel = unit === "utf16" ? "UTF-16 units" : unit;
-        if (typeof minV === "number") limitParts.push(`at least ${minV} ${unitLabel}`);
-        if (typeof maxV === "number") limitParts.push(`at most ${maxV} ${unitLabel}`);
-      }
-      if (limitParts.length > 0) {
-        notes.push(`Length limits: ${limitParts.join(", ")}.`);
-      }
-      if (parsed?.ingress?.bom === "strip-encoded-signature") {
-        notes.push("BOM handling: strips an encoded leading byte-order mark before evaluation.");
-      }
-    } catch {
-      // ignore opaque canonical doc
+  const limitParts = [];
+  for (const [unit, [one, many]] of Object.entries(LIMIT_UNIT_NAMES)) {
+    const { min, max } = state.limits?.[unit] ?? {};
+    const count = (n) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+    if (typeof min === "number" && typeof max === "number") {
+      limitParts.push(min === max ? `exactly ${count(min)}` : `${min.toLocaleString("en-US")} to ${count(max)}`);
+    } else if (typeof min === "number") {
+      limitParts.push(`at least ${count(min)}`);
+    } else if (typeof max === "number") {
+      limitParts.push(`at most ${count(max)}`);
     }
+  }
+  if (limitParts.length > 0) {
+    notes.push(`Length: ${limitParts.join("; ")}.`);
+  }
+  if (state.bom === "strip-encoded-signature") {
+    notes.push("A leading byte-order mark is removed before checking.");
   }
   return Object.freeze(notes);
 }
@@ -1657,12 +1756,18 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
 
   // Rule text comes from the engine's catalogue, so rule rows wait until it has loaded.
   const catalogueReady = state.catalogueRuleOrder.length > 0;
+  // Length limits and BOM handling come only from a link; they are listed under the summary.
+  const effectiveConfigNotes = formatEffectiveConfigNotes(state);
   const diffSummary = catalogueReady
-    ? formatPolicyDifference(activeFieldId, state.ruleOverrides, state.repertoire, catalogueArg)
+    ? (formatPolicyDifference(activeFieldId, state.ruleOverrides, state.repertoire, catalogueArg, {
+        unnamed: state.unnamed,
+      }) ?? (effectiveConfigNotes.length > 0 ? fieldPres.name : null))
     : null;
   const canReset =
     Object.keys(state.ruleOverrides ?? {}).length > 0 ||
-    state.repertoire?.mode === "pack-union";
+    state.repertoire?.mode === "pack-union" ||
+    state.unnamed ||
+    effectiveConfigNotes.length > 0;
 
   const {
     vm,
@@ -1786,7 +1891,9 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
 
   let emptyReason = null;
   if (affectedRules.length === 0 && !repertoireRefused) {
-    if (state.policyDraftError) {
+    if (state.policyLinkError) {
+      emptyReason = "No rule ran: no policy applies.";
+    } else if (state.policyDraftError) {
       emptyReason = state.policyDraftError;
     } else if (state.phase === "loading" || state.phase === "checking") {
       emptyReason = "Checking active rules…";
@@ -1838,9 +1945,11 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       errorMessage: state.policyDraftError,
     }),
     repertoireRefused,
-    effectiveConfigNotes: formatEffectiveConfigNotes(state),
+    effectiveConfigNotes,
     diffSummary,
     canReset,
+    policyString: state.policyLinkError ? null : state.policyString,
+    linkError: state.policyLinkError,
     affectedRules: Object.freeze(affectedRules),
     otherRules: Object.freeze(otherRules),
     emptyReason,
@@ -1881,7 +1990,12 @@ function buildScopeBar(
   sourceMap,
   { isIncompleteEval, isInvalidEncoding, obsIncomplete, findingsIncomplete, anatomyTruncated, vm },
 ) {
-  if (state.phase === "loading" || state.phase === "checking" || state.policyDraftError) {
+  if (
+    state.phase === "loading" ||
+    state.phase === "checking" ||
+    state.policyDraftError ||
+    state.policyLinkError
+  ) {
     return null;
   }
 
@@ -2031,7 +2145,9 @@ export function deriveFirstScreenViewModel(state) {
 
   let emptyMarkedLabel = null;
   if (markedGroups.length === 0) {
-    if (state.policyDraftError) {
+    if (state.policyLinkError) {
+      emptyMarkedLabel = "Characters not checked: no policy applies";
+    } else if (state.policyDraftError) {
       emptyMarkedLabel = "Characters not scanned while policy selection is incomplete";
     } else if (state.phase === "loading" || state.phase === "checking") {
       emptyMarkedLabel = "Checking text…";

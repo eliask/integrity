@@ -263,7 +263,9 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     const checkInvariants = async (label) => {
       const m = await cdp.evaluate(`(() => {
         const docEl = document.documentElement;
-        const text = document.body.innerText || '';
+        // The policy string is text for text-inspect, so it names versioned IDs by design.
+        const policyString = document.querySelector('[data-role="policy-string"]')?.textContent ?? '';
+        const text = (document.body.innerText || '').replaceAll(policyString, '');
         const clipped = [];
         for (const el of document.querySelectorAll('.itd-part button, .itd-part select, .itd-part a')) {
           let cur = el;

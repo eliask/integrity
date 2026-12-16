@@ -266,9 +266,11 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
 
     const checkInvariants = async (label) => {
       const info = await cdp.evaluate(`(() => {
+        // The policy string is text for text-inspect, so it names versioned IDs by design.
+        const policyString = document.querySelector('[data-role="policy-string"]')?.textContent ?? '';
         const appOwnedParts = Array.from(
           document.querySelectorAll('[data-part="decision"], [data-part="policy-head"], [data-part="policy-rules"], [data-part="policy-other-rules"], [data-part="character-detail"], [data-role="marked-list"], footer')
-        ).map((n) => n.textContent).join('\\n');
+        ).map((n) => n.textContent.replaceAll(policyString, '')).join('\\n');
         const hiddenNonNone = Array.from(document.querySelectorAll('[hidden]'))
           .filter((el) => getComputedStyle(el).display !== 'none')
           .map((el) => el.getAttribute('data-role') || el.className);

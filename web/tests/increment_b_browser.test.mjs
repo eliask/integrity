@@ -380,6 +380,8 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
           .filter((el) => getComputedStyle(el).display !== 'none' && !el.closest('[hidden]'))
           .map((el) => ({ id: el.getAttribute('data-role') || el.className, left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right }))
           .filter((r) => r.left < -1 || r.right > document.documentElement.clientWidth + 1);
+        // The policy string is text for text-inspect, so it names versioned IDs by design.
+        const policyString = document.querySelector('[data-role="policy-string"]')?.textContent ?? '';
         const attrStrings = Array.from(document.querySelectorAll('[aria-label], [title]'))
           .flatMap((el) => [el.getAttribute('aria-label'), el.getAttribute('title')])
           .filter(Boolean);
@@ -388,7 +390,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
           innerWidth: window.innerWidth,
           hiddenNonNone,
           clipped,
-          corpus: [document.body.innerText, ...attrStrings].join('\\n'),
+          corpus: [document.body.innerText.replaceAll(policyString, ''), ...attrStrings].join('\\n'),
         };
       })()`);
       assert.equal(info.scrollWidth <= info.innerWidth, true, `Horizontal overflow at ${label}`);

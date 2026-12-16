@@ -27,6 +27,7 @@ import {
 
 export const MAX_POLICY_DOCUMENT_BYTES = 65536; // 64 KiB
 export const VALID_RULE_ACTIONS = Object.freeze(["off", "reject", "repair"]);
+export const VALID_BOM_MODES = Object.freeze(["text", "strip-encoded-signature"]);
 export const VALID_LIMIT_KEYS = Object.freeze([
   "max_bytes",
   "min_bytes",
@@ -283,7 +284,16 @@ export function validatePolicyDraftAgainstCatalogue(draft, catalogue) {
   const { limits, errors: limitErrors } = normalizeLimitBounds(draft.limits);
   errors.push(...limitErrors);
 
-  // 5. Optional matching-field descriptive hint WITHOUT ever promoting `field: null` (T047)
+  // 5. Byte-order mark handling at ingress
+  if (draft.bom !== undefined && !VALID_BOM_MODES.includes(draft.bom)) {
+    errors.push({
+      code: "unknown-bom-mode",
+      message: `Unsupported BOM mode "${String(draft.bom)}"`,
+      field: "bom",
+    });
+  }
+
+  // 6. Optional matching-field descriptive hint WITHOUT ever promoting `field: null` (T047)
   let matchingRecipeHint = null;
   if (draft.field === null && Array.isArray(catalogue.recipes)) {
     const candidateRulesJson = stableJson(draftRules);
@@ -360,6 +370,7 @@ export function buildPolicyDocumentFromDraft(draft, catalogue) {
     repertoire,
     ...(includeRules ? { rules: orderedRules } : {}),
     limits: validation.normalizedLimits,
+    ...(draft.bom && draft.bom !== "text" ? { ingress: { mode: "strict", bom: draft.bom } } : {}),
   };
   if (draft.baseField !== undefined && draft.field === null) {
     docObj.derived_from = draft.baseField;
@@ -594,12 +605,9 @@ export class PolicyComposerController {
     return this.validateDraft();
   }
 
+  /** A named field keeps its name: schema 1 sets the repertoire independently of the field. */
   setRepertoire(repertoire) {
     this.#draft.repertoire = structuredClone(repertoire);
-    if (this.#draft.field !== null) {
-      this.#draft.baseField = this.#draft.field;
-      this.#draft.field = null;
-    }
     this.#markDirty();
     return this.validateDraft();
   }
@@ -632,6 +640,7 @@ export class PolicyComposerController {
     });
   }
 
+  /** A rule edit makes a named field's policy unnamed (`field: null`), since a field fixes its rules. */
   setRuleAction(ruleId, action, parameters = undefined) {
     const catRule = this.#catalogue.rules.find((r) => r.id === ruleId);
     if (!catRule) {
@@ -658,6 +667,7 @@ export class PolicyComposerController {
     return this.validateDraft();
   }
 
+  /** A named field keeps its name: schema 1 sets limits independently of the field. */
   setLimit(limitKey, rawValue) {
     if (!VALID_LIMIT_KEYS.includes(limitKey)) {
       throw new PolicyComposerError("unknown-limit-key", `Unknown limit key: ${String(limitKey)}`);
@@ -670,10 +680,6 @@ export class PolicyComposerController {
       delete this.#draft.limits[limitKey];
     } else {
       this.#draft.limits[limitKey] = parsed.value;
-    }
-    if (this.#draft.field !== null) {
-      this.#draft.baseField = this.#draft.field;
-      this.#draft.field = null;
     }
     this.#markDirty();
     return this.validateDraft();
@@ -856,6 +862,36 @@ export class PolicyComposerController {
       compiled: true,
       stale: this.isStale,
       policy: this.#lastCompiledPolicy,
+      // The engine formats the pinned tp1: string from the policy it resolved.
+      policyString: res.policy_string,
     });
   }
+}
+
+/**
+ * Resolves a `tp1:` or short policy string in the engine. Only the engine reads policy
+ * strings; on success it returns the policy and its pinned `tp1:` spelling, and on refusal
+ * the reader's error with the byte span of the input that shows it.
+ */
+export async function compilePolicyString(client, policyString) {
+  const settled = await client.runPrimary({ op: "compile-policy", policy_string: policyString });
+  if (settled.host.kind !== "finished" || settled.response?.status !== "ok") {
+    return Object.freeze({
+      ok: false,
+      code: settled.response?.error?.code ?? settled.host.kind,
+      message: settled.response?.error?.message ?? settled.host.reason ?? "The engine did not answer",
+      location: null,
+    });
+  }
+  const res = settled.response.operation.result;
+  if (res.kind !== "compiled") {
+    return Object.freeze({
+      ok: false,
+      code: res.code,
+      message: res.message,
+      location: res.location ?? null,
+    });
+  }
+  validatePolicyIdentity(res.policy);
+  return Object.freeze({ ok: true, policy: Object.freeze({ ...res.policy }), policyString: res.policy_string });
 }

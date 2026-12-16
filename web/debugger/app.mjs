@@ -46,6 +46,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
     initialExampleId: options.initialExampleId ?? CURATED_EXAMPLES[0].id,
     initialText: options.initialText,
     initialRuleOverrides: options.initialRuleOverrides,
+    initialPolicyString: options.initialPolicyString,
     coreBudgetOverride: options.coreBudgetOverride,
     buildMeta: options.buildMeta,
   });
@@ -149,6 +150,7 @@ export function mountDebuggerPage(rootEl, options = {}) {
   // The full rule list spans the page below both columns. A host without this
   // slot keeps it inside the "Other rules" disclosure.
   slot("other-rules")?.replaceChildren(policyPanel.otherRulesElement);
+  slot("policy-string")?.replaceChildren(policyPanel.policyStringElement);
 
   const footerSlot = slot("footer");
 
@@ -182,10 +184,43 @@ export function mountDebuggerPage(rootEl, options = {}) {
   };
 }
 
+/**
+ * The policy string in the page's URL fragment: the raw text after `#`, without form or
+ * percent decoding, which would turn `+` into a space. Empty when the link names no policy.
+ */
+function readPolicyFragment() {
+  return location.hash.slice(1);
+}
+
+/**
+ * Keeps the page link naming the applied policy. Each new pinned string replaces the
+ * fragment in place; a refused link stays in the address bar until the policy changes.
+ * Editing the fragment applies the policy it names.
+ */
+function bindPolicyFragment(session) {
+  let shown = null;
+  const sync = ({ force = false } = {}) => {
+    const pinned = session.getViewModel().policyPanel?.policyString ?? null;
+    if (pinned === shown && !force) return;
+    shown = pinned;
+    if (pinned && readPolicyFragment() !== pinned) {
+      history.replaceState(history.state, "", `#${pinned}`);
+    }
+  };
+  session.subscribe(() => sync());
+  window.addEventListener("hashchange", async () => {
+    const raw = readPolicyFragment();
+    if (raw === shown) return;
+    await session.applyLinkPolicy(raw);
+    sync({ force: true });
+  });
+}
+
 if (typeof document !== "undefined" && !globalThis.__INTEGRITY_DISABLE_AUTOBOOT__) {
   const rootEl = document.querySelector("[data-debugger-root]");
   if (rootEl) {
-    const app = mountDebuggerPage(rootEl);
+    const app = mountDebuggerPage(rootEl, { initialPolicyString: readPolicyFragment() });
+    bindPolicyFragment(app.session);
     void app.init();
   }
 }
