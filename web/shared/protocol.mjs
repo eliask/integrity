@@ -1367,6 +1367,17 @@ function validateRequestOperation(op) {
       validateSpecimenRecord(op.specimen, "operation.specimen");
       return op;
     case "compile-policy":
+      // A policy document with its parse limits, or a tp1: or short policy string.
+      if ((op.document === undefined) === (op.policy_string === undefined)) {
+        throw new ProtocolError(
+          "invalid-request",
+          "operation needs exactly one of document and policy_string",
+        );
+      }
+      if (op.policy_string !== undefined) {
+        assertString(op.policy_string, "operation.policy_string");
+        return op;
+      }
       assertString(op.document, "operation.document");
       validateJson(op.parse_limits);
       return op;
@@ -1419,6 +1430,7 @@ function validatePolicyCompileResult(res, label = "compile_result") {
   assertPlainObject(res, label);
   if (res.kind === "compiled") {
     validatePolicyIdentity(res.policy, `${label}.policy`);
+    assertNonEmptyString(res.policy_string, `${label}.policy_string`);
     return res;
   }
   if (res.kind === "invalid") {

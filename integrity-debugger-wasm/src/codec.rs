@@ -393,15 +393,22 @@ pub(crate) struct ParsedPageRef {
     pub(crate) worker_epoch: String,
 }
 
+/// What `compile-policy` compiles: a policy document, or a `tp1:` or short policy string.
+#[derive(Clone, Debug)]
+pub(crate) enum PolicySource {
+    Document {
+        document: String,
+        parse_limits: JcsValue,
+    },
+    String(String),
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum RequestOp {
     Capabilities,
     RegisterSpecimen(ParsedSpecimen),
     ReleaseSpecimen(SpecimenRef),
-    CompilePolicy {
-        document: String,
-        parse_limits: JcsValue,
-    },
+    CompilePolicy(PolicySource),
     Evaluate {
         key: ParsedRunKey,
     },
@@ -1477,22 +1484,33 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
             })?;
             RequestOp::ReleaseSpecimen(parse_specimen_ref(spec_val, "operation.specimen", &ctx)?)
         }
-        "compile-policy" => {
-            let document = req_str(op_obj, "document", "operation.document", &ctx)?.to_owned();
-            let parse_limits = op_obj
-                .get("parse_limits")
-                .ok_or_else(|| {
-                    ctx.err(
-                        RpcErrorCode::InvalidRequest,
-                        "operation.parse_limits is required",
-                    )
-                })?
-                .clone();
-            RequestOp::CompilePolicy {
-                document,
-                parse_limits,
+        "compile-policy" => match (op_obj.get("document"), op_obj.get("policy_string")) {
+            (Some(_), None) => {
+                let document = req_str(op_obj, "document", "operation.document", &ctx)?.to_owned();
+                let parse_limits = op_obj
+                    .get("parse_limits")
+                    .ok_or_else(|| {
+                        ctx.err(
+                            RpcErrorCode::InvalidRequest,
+                            "operation.parse_limits is required",
+                        )
+                    })?
+                    .clone();
+                RequestOp::CompilePolicy(PolicySource::Document {
+                    document,
+                    parse_limits,
+                })
             }
-        }
+            (None, Some(_)) => RequestOp::CompilePolicy(PolicySource::String(
+                req_str(op_obj, "policy_string", "operation.policy_string", &ctx)?.to_owned(),
+            )),
+            _ => {
+                return Err(ctx.err(
+                    RpcErrorCode::InvalidRequest,
+                    "operation needs exactly one of document and policy_string",
+                ));
+            }
+        },
         "evaluate" => {
             let key_val = op_obj.get("key").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.key is required")

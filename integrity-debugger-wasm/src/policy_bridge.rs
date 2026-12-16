@@ -5,7 +5,8 @@ use std::fmt::{self, Write as _};
 use text_policy::{
     BomMode, BuildError, Edition, FieldId, IngressConfig, IngressMode, JcsValue, LimitBounds,
     Limits, MAX_POLICY_INT, PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError,
-    Profile, Repertoire, ResolvedPolicy, RuleAction, RuleEntry, RuleId, Unit,
+    PolicyStringErrorKind, Profile, Repertoire, ResolvedPolicy, RuleAction, RuleEntry, RuleId,
+    Unit,
 };
 
 use crate::codec::{FallibleString, write_str};
@@ -20,6 +21,8 @@ pub(crate) struct CompiledPolicy {
     pub(crate) field: Option<String>,
     pub(crate) edition_id: String,
     pub(crate) edition_digest: String,
+    /// The pinned `tp1:` string, formatted from the resolved policy.
+    pub(crate) policy_string: String,
 }
 
 #[derive(Clone, Debug)]
@@ -147,11 +150,34 @@ fn map_policy_doc_error_code(err: PolicyDocumentError) -> &'static str {
     }
 }
 
-fn compile_from_profile(profile: Profile) -> Result<CompiledPolicy, ()> {
+fn map_policy_string_error_code(kind: PolicyStringErrorKind) -> &'static str {
+    match kind {
+        PolicyStringErrorKind::InvalidSyntax { .. } => "invalid-syntax",
+        PolicyStringErrorKind::UnsupportedVersion => "unsupported-version",
+        PolicyStringErrorKind::UnsupportedEdition => "unsupported-edition",
+        PolicyStringErrorKind::UnknownId => "unknown-id",
+        PolicyStringErrorKind::Duplicate => "duplicate",
+        PolicyStringErrorKind::RedundantSetting => "redundant-setting",
+        PolicyStringErrorKind::FieldRuleMismatch => "field-rule-mismatch",
+        PolicyStringErrorKind::Noncanonical => "noncanonical",
+        PolicyStringErrorKind::ChecksumMismatch => "checksum-mismatch",
+        PolicyStringErrorKind::UnexpectedChecksum => "unexpected-checksum",
+        PolicyStringErrorKind::NoRepair => "no-repair",
+        PolicyStringErrorKind::ConflictingLimits => "conflicting-limits",
+        PolicyStringErrorKind::IntegerOutOfRange => "integer-out-of-range",
+        PolicyStringErrorKind::IncompatiblePolicy => "incompatible-policy",
+        PolicyStringErrorKind::FeatureDisabled { .. } => "feature-disabled",
+        PolicyStringErrorKind::AllocationFailed => "allocation-failed",
+        _ => "invalid-policy",
+    }
+}
+
+fn compile_from_profile(profile: Profile) -> Result<CompiledPolicy, PolicyDocumentError> {
     let canonical_document = profile
         .resolved_policy()
         .try_to_canonical_json()
-        .map_err(|_| ())?;
+        .map_err(|_| PolicyDocumentError::AllocationFailed)?;
+    let policy_string = profile.resolved_policy().to_policy_string()?;
     let digest_hex = profile.resolved_policy().policy_digest_hex();
     let field = profile.field_id().map(|f| f.as_str().to_owned());
     let ed = profile.resolved_policy().edition();
@@ -162,7 +188,18 @@ fn compile_from_profile(profile: Profile) -> Result<CompiledPolicy, ()> {
         field,
         edition_id: ed.id().to_owned(),
         edition_digest: ed.digest().to_owned(),
+        policy_string,
     })
+}
+
+fn compiled_or_invalid(
+    result: Result<CompiledPolicy, PolicyDocumentError>,
+    doc_len: usize,
+) -> PolicyCompileOutcome {
+    match result {
+        Ok(compiled) => PolicyCompileOutcome::Compiled(Box::new(compiled)),
+        Err(err) => invalid_doc(map_policy_doc_error_code(err), err.to_string(), doc_len),
+    }
 }
 
 fn invalid_doc(
@@ -610,11 +647,33 @@ fn compile_debugger_draft(root: &JcsValue, doc_len: usize) -> PolicyCompileOutco
         }
     };
 
-    match Profile::from_resolved_policy(resolved)
-        .and_then(|p| compile_from_profile(p).map_err(|()| BuildError::AllocationFailed))
-    {
-        Ok(compiled) => PolicyCompileOutcome::Compiled(Box::new(compiled)),
+    match Profile::from_resolved_policy(resolved) {
+        Ok(profile) => compiled_or_invalid(compile_from_profile(profile), doc_len),
         Err(err) => invalid_doc("allocation-failed", err.to_string(), doc_len),
+    }
+}
+
+/// Compile a pinned `tp1:` string or a short policy. The text-policy reader does all the
+/// parsing; a refusal reports its byte span in the string.
+pub(crate) fn compile_policy_string(policy_string: &str) -> PolicyCompileOutcome {
+    let len = policy_string.len();
+    match ResolvedPolicy::from_policy_string(policy_string) {
+        Ok(resolved) => match Profile::from_resolved_policy(resolved) {
+            Ok(profile) => compiled_or_invalid(compile_from_profile(profile), len),
+            Err(err) => invalid_doc("allocation-failed", err.to_string(), len),
+        },
+        Err(err) => {
+            let span = err.span();
+            PolicyCompileOutcome::Invalid {
+                code: map_policy_string_error_code(err.kind()),
+                message: err.kind().to_string(),
+                location: Some(PolicyLocation {
+                    unit: "utf8-byte",
+                    start: span.start,
+                    end: span.end,
+                }),
+            }
+        }
     }
 }
 
@@ -664,14 +723,7 @@ pub(crate) fn compile_policy_document(
     }
 
     match Profile::from_policy_doc_with_limits(document.as_bytes(), parse_limits) {
-        Ok(profile) => match compile_from_profile(profile) {
-            Ok(compiled) => PolicyCompileOutcome::Compiled(Box::new(compiled)),
-            Err(()) => invalid_doc(
-                "allocation-failed",
-                "memory allocation failed",
-                document.len(),
-            ),
-        },
+        Ok(profile) => compiled_or_invalid(compile_from_profile(profile), document.len()),
         Err(err) => invalid_doc(
             map_policy_doc_error_code(err),
             err.to_string(),
@@ -708,6 +760,8 @@ pub(crate) fn write_compile_result_json(
         PolicyCompileOutcome::Compiled(compiled) => {
             out.write_str("{\"kind\":\"compiled\",\"policy\":")?;
             write_policy_identity_json(compiled, out)?;
+            out.write_str(",\"policy_string\":")?;
+            write_str(out, &compiled.policy_string)?;
             out.write_char('}')
         }
         PolicyCompileOutcome::Invalid {

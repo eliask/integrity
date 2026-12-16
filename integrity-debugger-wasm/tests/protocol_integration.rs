@@ -766,6 +766,146 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
     );
 }
 
+/// The `result` object of a `compile-policy` reply for a policy string.
+fn compile_policy_string(engine: &mut DemoEngine, policy_string: &str) -> JcsValue {
+    let input = JcsValue::String(policy_string.to_owned()).to_canonical_string();
+    let req = envelope(
+        "compile-string",
+        "1",
+        &format!("{{\"op\":\"compile-policy\",\"policy_string\":{input}}}"),
+    );
+    let reply = parse_json(&engine.handle_json(&req, None).json);
+    let obj = reply.as_object().unwrap();
+    assert_eq!(
+        obj.get("status").unwrap().as_str(),
+        Some("ok"),
+        "{policy_string}"
+    );
+    let op = obj.get("operation").unwrap().as_object().unwrap();
+    assert_eq!(op.get("op").unwrap().as_str(), Some("compile-policy"));
+    op.get("result").unwrap().clone()
+}
+
+#[test]
+fn compile_policy_reads_and_writes_policy_strings() {
+    let mut engine = DemoEngine::new();
+    let ed = text_policy::Edition::latest().unwrap();
+    let pinned = format!(
+        "tp1:{}:label@1:greek-limited@1+latin@1:graphemes=..80:aa37a523e2713c1c",
+        ed.id()
+    );
+
+    // A pinned string and its short form resolve to the same policy, written in the pinned form.
+    for input in [
+        pinned.as_str(),
+        "label@1:greek-limited@1+latin@1:graphemes=..80",
+    ] {
+        let res = compile_policy_string(&mut engine, input);
+        let res = res.as_object().unwrap();
+        assert_eq!(
+            res.get("kind").unwrap().as_str(),
+            Some("compiled"),
+            "{input}"
+        );
+        assert_eq!(
+            res.get("policy_string").unwrap().as_str(),
+            Some(pinned.as_str())
+        );
+        let policy = res.get("policy").unwrap().as_object().unwrap();
+        assert_eq!(policy.get("field").unwrap().as_str(), Some("label@1"));
+        assert!(
+            policy
+                .get("digest")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .starts_with("aa37a523e2713c1c")
+        );
+    }
+
+    // Compiling a document reports the same string as reading it.
+    let doc = format!(
+        "{{\"schema\":1,\"edition\":\"{}\",\"field\":\"label@1\",\"repertoire\":{{\"mode\":\"packs\",\"packs\":[\"latin@1\",\"greek-limited@1\"]}},\"limits\":{{\"graphemes\":{{\"max\":80}}}}}}",
+        ed.id()
+    );
+    let from_doc = compile_policy(&mut engine, &doc);
+    let from_doc = from_doc
+        .as_object()
+        .unwrap()
+        .get("operation")
+        .unwrap()
+        .as_object()
+        .unwrap();
+    let from_doc = from_doc.get("result").unwrap().as_object().unwrap();
+    assert_eq!(
+        from_doc.get("policy_string").unwrap().as_str(),
+        Some(pinned.as_str())
+    );
+
+    // A refusal names the reader's error and the bytes that show it.
+    let bad = format!("tp1:{}:prose@1:latin@1:4b4c804777481ace", ed.id());
+    let check_start = bad.len() - 16;
+    let cases = [
+        (bad.as_str(), "checksum-mismatch", check_start, bad.len()),
+        (
+            "tp2:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481acd",
+            "unsupported-version",
+            0,
+            3,
+        ),
+        (
+            "tp1:u19.0.0-e19.0-cldr50-r1:prose@1:latin@1:4b4c804777481acd",
+            "unsupported-edition",
+            4,
+            27,
+        ),
+        (
+            "label@1:latin@1+greek-limited@1:graphemes=..80",
+            "noncanonical",
+            16,
+            31,
+        ),
+        ("prose@1:greek-limited@1 latin@1", "invalid-syntax", 23, 24),
+    ];
+    for (input, code, start, end) in cases {
+        let res = compile_policy_string(&mut engine, input);
+        let res = res.as_object().unwrap();
+        assert_eq!(
+            res.get("kind").unwrap().as_str(),
+            Some("invalid"),
+            "{input}"
+        );
+        assert_eq!(res.get("code").unwrap().as_str(), Some(code), "{input}");
+        assert!(!res.get("message").unwrap().as_str().unwrap().is_empty());
+        let loc = res.get("location").unwrap().as_object().unwrap();
+        assert_eq!(loc.get("unit").unwrap().as_str(), Some("utf8-byte"));
+        assert_eq!(
+            loc.get("start").unwrap().as_u64(),
+            Some(start as u64),
+            "{input}"
+        );
+        assert_eq!(
+            loc.get("end").unwrap().as_u64(),
+            Some(end as u64),
+            "{input}"
+        );
+    }
+
+    // The operation takes a document or a string, never both or neither.
+    for op in [
+        "{\"op\":\"compile-policy\"}".to_owned(),
+        format!(
+            "{{\"op\":\"compile-policy\",\"document\":\"{{}}\",\"parse_limits\":{{}},\"policy_string\":\"{pinned}\"}}"
+        ),
+    ] {
+        let res = parse_json(&engine.handle_json_only(&envelope("both", "1", &op)));
+        let obj = res.as_object().unwrap();
+        assert_eq!(obj.get("status").unwrap().as_str(), Some("error"));
+        let err = obj.get("error").unwrap().as_object().unwrap();
+        assert_eq!(err.get("code").unwrap().as_str(), Some("invalid-request"));
+    }
+}
+
 #[test]
 fn compile_policy_preserves_field_null_and_rejects_empty_pack_union() {
     let mut engine = DemoEngine::new();

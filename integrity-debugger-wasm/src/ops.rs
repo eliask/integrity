@@ -18,13 +18,13 @@ use crate::codec::{
     BufferResidency, ByteEncoding, FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
     PageKind, ParsedAnalysisKey, ParsedBufferRef, ParsedCoreBudget, ParsedDebugBudget,
     ParsedInterpretation, ParsedPageRef, ParsedRequest, ParsedRunKey, ParsedSpan, ParsedSpecimen,
-    RequestError, RequestOp, RetainedRunRef, RpcErrorCode, SpecimenKind, SpecimenRef,
+    PolicySource, RequestError, RequestOp, RetainedRunRef, RpcErrorCode, SpecimenKind, SpecimenRef,
     finalize_serialized_page_json, parse_request_envelope, serialize_error_response,
     write_buffer_ref, write_schema, write_span, write_specimen_json, write_str,
 };
 use crate::policy_bridge::{
-    CompiledPolicy, PolicyCompileOutcome, compile_policy_document, write_compile_result_json,
-    write_policy_identity_json,
+    CompiledPolicy, PolicyCompileOutcome, compile_policy_document, compile_policy_string,
+    write_compile_result_json, write_policy_identity_json,
 };
 
 const MAX_RETAINED_SPECIMENS: usize = 32;
@@ -193,10 +193,7 @@ impl DemoEngine {
                 self.op_register_specimen(req, spec, binary_payload)
             }
             RequestOp::ReleaseSpecimen(spec_ref) => self.op_release_specimen(req, spec_ref),
-            RequestOp::CompilePolicy {
-                document,
-                parse_limits,
-            } => self.op_compile_policy(req, document, parse_limits),
+            RequestOp::CompilePolicy(source) => self.op_compile_policy(req, source),
             RequestOp::Evaluate { key } => self.op_evaluate(req, key),
             RequestOp::InspectRange {
                 key,
@@ -563,10 +560,15 @@ impl DemoEngine {
     fn op_compile_policy(
         &mut self,
         req: &ParsedRequest,
-        document: &str,
-        parse_limits: &JcsValue,
+        source: &PolicySource,
     ) -> Result<EngineReply, RequestError> {
-        let outcome = compile_policy_document(document, parse_limits);
+        let outcome = match source {
+            PolicySource::Document {
+                document,
+                parse_limits,
+            } => compile_policy_document(document, parse_limits),
+            PolicySource::String(policy_string) => compile_policy_string(policy_string),
+        };
         if let PolicyCompileOutcome::Compiled(ref compiled) = outcome {
             self.insert_policy((**compiled).clone());
         }
