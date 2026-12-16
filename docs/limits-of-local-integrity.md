@@ -19,7 +19,7 @@ Four questions determine whether the effect is permitted.
 | Which interaction? | The pending replacement of occurrence 17 in this document |
 | Which operation? | Insert literal text into the replacement field, leaving confirmation to the user |
 
-Each answer leaves the next question open. A recipient can survive the interaction. A component's lifetime need not match the operation it guards, either. zsh's line editor keeps one set of terminal settings for its whole lifetime, including the widgets, completion functions and hooks it runs. So a change meant for reading a paste also changed what Ctrl+C does to a line typed ahead during those activities. [ZLE measurements](../paste/evidence/2026-12-16-zle-noflsh.md) An interaction can offer both insertion and confirmation. A request identifier can help prevent duplicate edits while saying nothing about which edit was intended.
+Each answer leaves the next question open. A recipient can survive the interaction. A component's lifetime need not match the operation it guards, either. The editing settings of zsh's line editor normally remain active while it runs widgets, completion functions and hooks. A change intended to protect pasted input therefore also changed what Ctrl+C does to a line typed ahead during those operations. [ZLE measurements](../paste/evidence/2026-12-16-zle-noflsh.md) An interaction can offer both insertion and confirmation. A request identifier can help prevent duplicate edits while saying nothing about which edit was intended.
 
 ## Find the missing distinction
 

@@ -1,6 +1,6 @@
-# zsh: keep the paste opener queued during editing
+# zsh: a pasted Ctrl+C can discard the paste opener before ZLE reads it
 
-A pasted `^C` can make the kernel terminal device discard the opening paste marker before ZLE, zsh’s line editor, reads it. Later lines can then run as commands. Set `NOFLSH` in ZLE’s temporary terminal settings so an interrupt leaves queued input intact during editing. In zsh 5.9 with that one line, no later pasted line ran at the prompt in 20 trials per case, including pastes split across two writes, and commands still discarded a line typed ahead of `^C`. [Patched zsh results][noflsh] · [POSIX terminal interface][posix]
+A pasted `^C` can make the kernel terminal device discard the opening paste marker before ZLE, zsh’s line editor, reads it. Later lines can then run as commands. Setting `NOFLSH` in ZLE’s editing settings stopped this in the prompt cases tested, including pastes split across two writes, and commands still discarded a line typed ahead of `^C`. It also changes what `^C` does to a line typed ahead while ZLE runs widgets, completion functions and hooks, so it is not proposed unconditionally. Whether to pursue it as an option is an open question with the zsh maintainers. [Patched zsh results][noflsh] · [POSIX terminal interface][posix]
 
 ## Change ZLE’s terminal setup
 
