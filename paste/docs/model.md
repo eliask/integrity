@@ -30,6 +30,10 @@ The kernel’s terminal device (tty) processes input before the application read
 | Input transformations | Delivered line endings and encoding follow the agreed input rules. | The sender and each forwarding layer that transforms text, including the tty. | Every tested route preserved UTF-8 and followed the configured carriage-return mapping. xterm.js 6.0.0 converted line feeds to carriage returns with bracketed paste off and on. [Input mappings by route][conformance] · [Browser byte check][browser-bytes] |
 | Application keybindings | A paste inserts data without invoking shortcuts or submitting an editor buffer. | The receiving application or shell line editor that dispatches keybindings. | Every tested route passed at the shell prompt except dvtm, which forwards pastes without markers. Unmarked pasted keys moved the `less` pager after Ctrl+C. [Shell editor results][conformance] · [Foreground application trials][readers] |
 
+### The reader sets the tty's rules
+
+The tty acts on each byte before the reader sees it, but it follows the settings the reader installed. So which pasted controls raise a signal depends on the program at the prompt. While editing, zsh's line editor sets the quit and suspend characters to undefined, so only Ctrl+C raises a signal there. Bash leaves Ctrl+C, Ctrl+backslash and Ctrl+Z all set. A signal character also makes the tty discard the input queued before it, including the opening paste marker, so the rest of the paste reaches the reader as typed keys and the shell's paste handling never sees the control. A paste filter tested with one shell has been tested against that shell's settings only. [Which controls run the later line][guards-controls]
+
 ## Framing, handoff and queues
 
 | Fault class | Invariant | Layer that can enforce it | Results |
@@ -52,6 +56,7 @@ The kernel’s terminal device (tty) processes input before the application read
 [recipient-bound]: ../evidence/2026-12-11-recipient-bound.md#what-reached-the-next-reader
 [read-limits]: ../evidence/2026-12-11-recipient-bound.md#what-remains-exposed
 [gui-paste]: ../evidence/2026-12-11-gui-terminals.md#bytes-delivered-by-action
+[guards-controls]: ../evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line
 [tty]: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap11.html
 [markers]: https://github.com/ThomasDickey/xterm-snapshots/blob/fe8ad111b0c8da7193a055341890a4703d49cd2f/ctlseqs.ms#L3753-L3763
 [zellij-controls]: ../evidence/2026-12-10-filtering-sender.md#which-pastes-ran-a-later-line
