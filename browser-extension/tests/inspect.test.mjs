@@ -204,6 +204,29 @@ test("superscript and subscript digits are ordinary typography; styled letters s
   assertVerified(result, bold);
 });
 
+test("a styled letter standing alone in a formula is ordinary typography; beside a letter it warns", () => {
+  for (const text of ["Let \u{211D} be the reals and \u{2115} the naturals.", "Solve 2\u{1D465} = 4.", "\u{1D465}\u{0302} ≤ 1"]) {
+    const { result, view } = check(text);
+    assert.deepEqual(
+      result.items.map((item) => [item.rule, item.ordinary]),
+      [["styled-alphanumerics@1", true]],
+      text,
+    );
+    assert.equal(view.loud, false, text);
+    assertVerified(result, text);
+  }
+  // A bold a inside "paypal", and two italic letters that touch, still warn.
+  for (const [text, count] of [["p\u{1D41A}ypal", 1], ["\u{1D465}\u{1D466} = 1", 2], ["1ˢᵗ prize", 2]]) {
+    const { result, view } = check(text);
+    assert.deepEqual(
+      result.items.map((item) => [item.rule, item.ordinary, item.count]),
+      [["styled-alphanumerics@1", false, count]],
+      text,
+    );
+    assert.equal(view.loud, true, text);
+  }
+});
+
 test("text is described by script: Latin and Greek in separate words are quiet", () => {
   const text = "Latin words and ελληνικά words";
   const { result, view } = check(text);

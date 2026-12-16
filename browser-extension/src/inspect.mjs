@@ -74,26 +74,59 @@ function findingSpan(finding) {
   return null;
 }
 
-/** Whether a styled finding is a superscript or subscript digit, as ordinary typography uses. */
-function ordinaryTypography(finding) {
-  return (
-    finding.matcher === STYLED &&
-    ORDINARY_STYLES.has(finding.decomposition_tag) &&
-    finding.scalar !== null &&
-    /^\p{N}$/u.test(String.fromCodePoint(finding.scalar))
-  );
+const LETTER = /^\p{L}$/u;
+const MARK = /^\p{M}$/u;
+
+/** Whether the nearest character before `start` or from `end`, past combining marks, is a letter. */
+function letterBeside(text, start, end) {
+  for (let index = start; index > 0; ) {
+    const low = text.charCodeAt(index - 1);
+    const pair = index > 1 && low >= 0xdc00 && low <= 0xdfff && (text.charCodeAt(index - 2) & 0xfc00) === 0xd800;
+    const char = text.slice(index - (pair ? 2 : 1), index);
+    if (!MARK.test(char)) {
+      if (LETTER.test(char)) {
+        return true;
+      }
+      break;
+    }
+    index -= char.length;
+  }
+  for (let index = end; index < text.length; ) {
+    const char = String.fromCodePoint(text.codePointAt(index));
+    if (!MARK.test(char)) {
+      return LETTER.test(char);
+    }
+    index += char.length;
+  }
+  return false;
+}
+
+/**
+ * Whether a styled finding is ordinary typography: a superscript or subscript digit, as in m², or
+ * a styled letter standing alone, as ℝ or a mathematical italic x does in a formula. A styled
+ * letter beside another letter, such as a bold a in "paypal", is not.
+ */
+function ordinaryTypography(finding, text, span) {
+  if (finding.matcher !== STYLED || finding.scalar === null) {
+    return false;
+  }
+  const char = String.fromCodePoint(finding.scalar);
+  if (/^\p{N}$/u.test(char)) {
+    return ORDINARY_STYLES.has(finding.decomposition_tag);
+  }
+  return LETTER.test(char) && span !== null && !letterBeside(text, span[0], span[1]);
 }
 
 /**
  * Merge findings whose ranges overlap into spots, in text order. Findings without a range form
  * their own spot. A spot is ordinary typography when every styled finding in it is.
  */
-function mergeIntoSpots(findings) {
+function mergeIntoSpots(text, findings) {
   const located = [];
   const unlocated = [];
   for (const finding of findings) {
     const span = findingSpan(finding);
-    const ordinary = finding.matcher !== STYLED || ordinaryTypography(finding);
+    const ordinary = finding.matcher !== STYLED || ordinaryTypography(finding, text, span);
     if (span) {
       located.push({ start: span[0], end: span[1], rule: finding.matcher, ordinary });
     } else {
@@ -352,8 +385,8 @@ export function createInspector(tp, catalogue, options = {}) {
   }
 
   /**
-   * One item per rule, in catalogue order. Superscript and subscript digits form their own
-   * item, apart from other styled letters and digits, because they are ordinary typography.
+   * One item per rule, in catalogue order. Styled characters that are ordinary typography, such
+   * as the superscript in m² or a lone ℝ, form their own item apart from other styled ones.
    */
   function buildItems(text, spots) {
     const byKey = new Map();
@@ -405,7 +438,7 @@ export function createInspector(tp, catalogue, options = {}) {
       const multiline = !run.evaluate(policy([LINE_BREAKS]), text, 0).pass;
       const rules = multiline ? multilineRules : singleLineRules;
       const inspection = run.evaluate(policy(rules), text, findingsCap);
-      const spots = mergeIntoSpots(inspection.findings);
+      const spots = mergeIntoSpots(text, inspection.findings);
       items = buildItems(text, spots);
       recordNames(names, inspection.findings);
       requireComplete(inspection);
