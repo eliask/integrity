@@ -839,6 +839,11 @@ pub(super) fn json_policy(
     } else {
         write!(out, "null")?;
     }
+    write!(out, ",\"policy_string\":")?;
+    match resolved.to_policy_string() {
+        Ok(policy_string) => json_string(out, &policy_string)?,
+        Err(_) => write!(out, "null")?,
+    }
     write!(out, ",\"repertoire\":")?;
     if let Some(packs) = resolved.repertoire().pack_set() {
         write!(out, "{{\"mode\":\"packs\",\"packs\":[")?;

@@ -1860,3 +1860,148 @@ fn anatomy_bounds_massive_grapheme_excerpt_and_respects_zero_findings() {
     assert_eq!(zero_r.field("omitted_scalars").num(), 81);
     assert_eq!(zero_r.field("omitted_graphemes").num(), 1);
 }
+
+#[test]
+fn policy_strings_select_policies_and_report_the_pinned_string() {
+    let pinned = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481acd";
+
+    // A pinned string is used as given, with nothing extra on stderr.
+    let output = pipe(&["--policy-string", pinned, "--json"], b"Hello");
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let report = Json::parse(&output.stdout);
+    let policy = report.field("policy");
+    assert_eq!(policy.field("field").text(), "prose@1");
+    assert_eq!(policy.field("policy_string").text(), pinned);
+
+    // A short policy resolves to the same pinned string, which stderr records once.
+    let output = pipe(&["--policy-string", "prose@1:latin@1", "--json"], b"Hello");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stderr, format!("policy: {pinned}\n").into_bytes());
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("policy").field("policy_string").text(), pinned);
+
+    let output = pipe(
+        &["explain", "--policy-string", "label@1:any:graphemes=..3"],
+        b"Hello",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.starts_with(b"explain: REFUSE"));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("policy: tp1:u18.0.0-e18.0-cldr49-r1:label@1:any:graphemes=..3:"));
+    assert_eq!(stderr.lines().count(), 1);
+
+    let output = pipe(
+        &["--policy-string", "custom:any:non-nfc@1=repair", "--write"],
+        "e\u{0301}".as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, "\u{e9}".as_bytes());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("policy: tp1:u18.0.0-e18.0-cldr49-r1:custom:any:non-nfc@1=repair:"));
+
+    // --print-policy-string writes the pinned string for any policy selector.
+    for args in [
+        &[
+            "--print-policy-string",
+            "--field",
+            "prose@1",
+            "--allow",
+            "latin@1",
+        ][..],
+        &[
+            "--print-policy-string",
+            "--policy-string",
+            "prose@1:latin@1",
+        ][..],
+        &["--print-policy-string", "--policy-string", pinned][..],
+    ] {
+        let output = command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert_eq!(
+            output.stdout,
+            format!("{pinned}\n").into_bytes(),
+            "{args:?}"
+        );
+        assert!(output.stderr.is_empty(), "{args:?}");
+    }
+    let output = pipe(
+        &["--print-policy-string", "--policy", "-"],
+        br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"},"ingress":{"bom":"strip-encoded-signature"}}"#,
+    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        output.stdout,
+        b"tp1:u18.0.0-e18.0-cldr49-r1:label@1:any:bom=strip:3aae8d21583880b6\n"
+    );
+
+    // Invalid strings and combinations are usage errors.
+    for (args, expected) in [
+        (
+            &[
+                "--policy-string",
+                "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481ace",
+            ][..],
+            "invalid policy string: checksum does not match the policy at \"4b4c804777481ace\" (bytes 44..60)",
+        ),
+        (
+            &["--policy-string", "prose@1:latin@1:4b4c804777481acd"][..],
+            "only a tp1: string carries a checksum",
+        ),
+        (
+            &["--policy-string", "tp1:prose@1:latin@1:4b4c804777481acd"][..],
+            "expected an edition ID",
+        ),
+        (
+            &["--policy-string", "prose@1:any", "--field", "prose@1"][..],
+            "--policy-string cannot be combined",
+        ),
+        (
+            &["--policy-string", "prose@1:any", "--policy", "policy.json"][..],
+            "--policy-string cannot be combined",
+        ),
+        (
+            &[
+                "--policy-string",
+                "prose@1:any",
+                "--policy-string",
+                "label@1:any",
+            ][..],
+            "select one policy string",
+        ),
+        (
+            &["--print-policy-string"][..],
+            "--print-policy-string requires",
+        ),
+        (
+            &[
+                "--print-policy-string",
+                "--field",
+                "prose@1",
+                "--unrestricted",
+                "--json",
+            ][..],
+            "--print-policy-string cannot be combined",
+        ),
+        (
+            &[
+                "--print-policy-string",
+                "--field",
+                "prose@1",
+                "--unrestricted",
+                "in.txt",
+            ][..],
+            "--print-policy-string takes no input path",
+        ),
+        (
+            &["anatomy", "--policy-string", "prose@1:any"][..],
+            "anatomy does not accept --policy, --policy-string",
+        ),
+    ] {
+        let output = command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+}
