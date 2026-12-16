@@ -3,11 +3,12 @@ use std::fmt;
 use crate::Edition;
 
 use crate::canonical::{
-    self, CANONICAL_POLICY_DIGEST_DOMAIN, ParseLimits, PolicyDocumentError, PolicySpec, Sha256,
-    hex_digest, try_vec_from_slice,
+    self, CANONICAL_POLICY_DIGEST_DOMAIN, PolicyDocumentError, PolicySpec, try_vec_from_slice,
 };
 use crate::ids::{IndexSet, index_set_words};
+use crate::json::ParseLimits;
 use crate::profile::repertoire::check_repertoire_features;
+use crate::sha256::{Sha256, hex_digest};
 use crate::{BuildError, FieldId, PackSet, Profile, Repertoire, RuleId, Unit, UnknownId};
 
 /// Input decoding mode for policy ingress.

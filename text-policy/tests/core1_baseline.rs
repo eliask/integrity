@@ -3,6 +3,11 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
+use json::{JcsInt, JcsObject, JcsValue, ParseLimits};
+
 mod support {
     pub mod replay;
 }
@@ -15,10 +20,9 @@ use std::ops::Range;
 use text_policy::Edition;
 use text_policy::{
     Attribution, Budget, BuildError, DecidingTarget, Exhaustion, FindingKind, FitBoundary, Input,
-    JcsInt, JcsObject, JcsValue, Offset, Outcome, ParseLimits, PolicyBuilder, PolicyDocumentError,
-    PolicyMatcher, PolicySpec, Profile, RefusalClass, RefusalReason, RepairConflictCause,
-    Repertoire, ReportOptions, ResolvedPolicy, RuleId, SourceId, Span, SpanSet, Unit,
-    decode_ingress,
+    Offset, Outcome, PolicyBuilder, PolicyDocumentError, PolicyMatcher, PolicySpec, Profile,
+    RefusalClass, RefusalReason, RepairConflictCause, Repertoire, ReportOptions, ResolvedPolicy,
+    RuleId, SourceId, Span, SpanSet, Unit, decode_ingress,
 };
 use unicode_normalization::UnicodeNormalization;
 

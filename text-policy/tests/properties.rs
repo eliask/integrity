@@ -1,5 +1,10 @@
 #![forbid(unsafe_code)]
 
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
+use json::{JcsValue, ParseLimits};
+
 mod support {
     pub mod replay;
 }
@@ -12,10 +17,10 @@ use bounded_unicode::ScalarClasses;
 use text_policy::Edition;
 use text_policy::{
     Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
-    Exhaustion, FieldId, IngressConfig, IngressMode, Input, JcsValue, Limits, MeasureOutcome,
-    Offset, Outcome, PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError, PolicySpec,
-    Profile, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger,
-    Repertoire, ReportOptions, ResolvedPolicy, RuleId, SourceEncoding, SourceId, Span, Unit,
+    Exhaustion, FieldId, IngressConfig, IngressMode, Input, Limits, MeasureOutcome, Offset,
+    Outcome, PackId, PackSet, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
+    RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger, Repertoire,
+    ReportOptions, ResolvedPolicy, RuleId, SourceEncoding, SourceId, Span, Unit,
     canonical_policy_digest_hex, edition_manifest_digest_hex, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;

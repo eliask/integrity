@@ -1,6 +1,15 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::indexing_slicing)]
 
-use text_policy::{Budget, JcsValue, PackId, PolicyBuilder, Profile, Repertoire, sha256_hex};
+#[allow(dead_code)]
+#[path = "../../text-policy/src/json.rs"]
+mod json;
+use json::JcsValue;
+#[allow(dead_code)]
+#[path = "../../text-policy/src/sha256.rs"]
+mod sha256;
+use sha256::sha256_hex;
+
+use text_policy::{Budget, PackId, PolicyBuilder, Profile, Repertoire};
 use text_policy_debugger::{
     DemoEngine, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS,
     demo_catalogue_json, wasm_abi,
@@ -12,7 +21,7 @@ fn parse_json(s: &str) -> JcsValue {
     // Use generous parse limits for large test responses
     JcsValue::parse_with_limits(
         s.as_bytes(),
-        text_policy::ParseLimits::new(8 * 1024 * 1024, 32, 65_536, 65_536),
+        json::ParseLimits::new(8 * 1024 * 1024, 32, 65_536, 65_536),
     )
     .unwrap_or_else(|e| panic!("valid JSON response: {e:?}\nRAW={s}"))
 }

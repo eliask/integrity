@@ -899,7 +899,7 @@ mod tests {
     )]
 
     use super::*;
-    use crate::{JcsObject, JcsValue, ParseLimits};
+    use crate::json::{JcsObject, JcsValue, ParseLimits};
 
     fn group(name: &str) -> JcsObject {
         let vectors = JcsValue::parse_with_limits(

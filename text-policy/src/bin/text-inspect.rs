@@ -21,10 +21,17 @@ mod anatomy;
 mod explain;
 #[path = "inspector/facts.rs"]
 mod facts;
+// Shared with the library, which keeps them out of its public API.
+#[allow(dead_code)]
+#[path = "../json.rs"]
+mod json;
 #[path = "inspector/names.rs"]
 mod names;
 #[path = "inspector/render.rs"]
 mod render;
+#[allow(dead_code)]
+#[path = "../sha256.rs"]
+mod sha256;
 #[path = "inspector/terminal.rs"]
 mod terminal;
 

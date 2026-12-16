@@ -1,8 +1,13 @@
 #![allow(unsafe_code, clippy::cast_lossless)]
 
+#[allow(dead_code)]
+#[path = "../../text-policy/src/json.rs"]
+mod json;
+use json::JcsValue;
+
 use std::ptr;
 
-use text_policy::{JcsValue, Profile};
+use text_policy::Profile;
 use text_policy_ffi::*;
 
 const PROSE_UNRESTRICTED_JSON: &[u8] = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","ingress":{"mode":"strict","bom":"strip-encoded-signature"},"repertoire":{"mode":"unrestricted"}}"#;
@@ -831,7 +836,7 @@ fn compile_string(text: &str) -> (TpStatus, *mut TpPolicy, String) {
 fn policy_strings_compile_format_and_refuse_like_the_vectors() {
     let vectors = JcsValue::parse_with_limits(
         include_bytes!("../../text-policy/spec/vectors/vectors.json"),
-        text_policy::ParseLimits::new(1024 * 1024, 32, 4096, 4096),
+        json::ParseLimits::new(1024 * 1024, 32, 4096, 4096),
     )
     .ok();
     let groups = vectors

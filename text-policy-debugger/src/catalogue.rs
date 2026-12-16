@@ -2,15 +2,14 @@
 
 use std::fmt::{self, Write as _};
 
-use text_policy::{
-    ACCOUNTING_EDITION, Edition, FieldId, PackId, ResolvedPolicy, RuleId, sha256_hex,
-};
+use text_policy::{ACCOUNTING_EDITION, Edition, FieldId, PackId, ResolvedPolicy, RuleId};
 
 use crate::codec::{
     FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES,
     MAX_SPECIMEN_UTF16_UNITS, MAX_TRACE_EVENTS, write_known_str, write_schema, write_str,
 };
 use crate::generated_catalogue::{ExampleDoc, field_doc, pack_doc, rule_doc};
+use crate::sha256::sha256_hex;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProviderConfig {

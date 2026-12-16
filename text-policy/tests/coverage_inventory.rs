@@ -2,6 +2,11 @@
 //! script and script-extension counts match an independent reading of the pinned UCD files.
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
+use json::{JcsValue, ParseLimits};
+
 // Each test binary uses part of the shared helpers.
 #[allow(dead_code)]
 mod support {
@@ -11,7 +16,6 @@ mod support {
 use std::collections::BTreeMap;
 
 use text_policy::Edition;
-use text_policy::{JcsValue, ParseLimits};
 
 const INVENTORY: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

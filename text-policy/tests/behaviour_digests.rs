@@ -53,6 +53,15 @@
     clippy::unwrap_used
 )]
 
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
+use json::{JcsValue, ParseLimits};
+#[allow(dead_code)]
+#[path = "../src/sha256.rs"]
+mod sha256;
+use sha256::{Sha256, hex_digest};
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -63,9 +72,8 @@ use std::path::{Path, PathBuf};
 use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan, Probes, for_each_probe};
 use text_policy::{
-    Attribution, Budget, DecidingTarget, FieldId, IngressConfig, JcsValue, Limits, Outcome, PackId,
-    PackSet, ParseLimits, Profile, RefusalClass, RepairConflictCause, Repertoire, ReportOptions,
-    Sha256, hex_digest,
+    Attribution, Budget, DecidingTarget, FieldId, IngressConfig, Limits, Outcome, PackId, PackSet,
+    Profile, RefusalClass, RepairConflictCause, Repertoire, ReportOptions,
 };
 
 const COVERAGE: &str = "coverage/u18.0.0-e18.0-cldr49-r1";

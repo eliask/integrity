@@ -1,6 +1,10 @@
 //! `text-inspect facts`: batch results, mergeable summaries and exit status.
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
+#[allow(dead_code)]
+#[path = "../src/sha256.rs"]
+mod sha256;
+
 // Each test binary uses part of the shared helpers.
 #[allow(dead_code)]
 mod support {
@@ -241,5 +245,5 @@ fn manifest_names_the_vocabulary_its_digest_covers() {
         .to_owned();
     let mut hashed = b"text-policy-inspection-features-experimental-1\0".to_vec();
     hashed.extend_from_slice(stdout.strip_suffix(b"\n").unwrap());
-    assert_eq!(digest, text_policy::sha256_hex(&hashed));
+    assert_eq!(digest, sha256::sha256_hex(&hashed));
 }

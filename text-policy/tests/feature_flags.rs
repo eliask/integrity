@@ -8,8 +8,8 @@ mod support {
 use text_policy::Edition;
 #[cfg(feature = "edition-u18")]
 use text_policy::{
-    Budget, IngressConfig, Input, Limits, Outcome, PackSet, ParseLimits, PolicyMatcher,
-    RefusalReason, ReportOptions, ResolvedPolicy,
+    Budget, IngressConfig, Input, Limits, Outcome, PackSet, PolicyMatcher, RefusalReason,
+    ReportOptions, ResolvedPolicy,
 };
 use text_policy::{
     BuildError, FieldId, PackId, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
@@ -132,8 +132,10 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
         );
         let spec_res = PolicySpec::parse_str(&expanded_json).unwrap().resolve();
         let doc_res = Profile::from_policy_doc(expanded_json.as_bytes());
-        let doc_limits_res =
-            Profile::from_policy_doc_with_limits(expanded_json.as_bytes(), ParseLimits::default());
+        let doc_limits_res = Profile::from_policy_doc_with_limits(
+            expanded_json.as_bytes(),
+            text_policy::ParseLimits::default(),
+        );
 
         if cfg!(feature = "emoji-data") {
             let built = policy_res.unwrap();
@@ -214,7 +216,7 @@ fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
         .resolve();
     let compact_unrestricted_doc_res = Profile::from_policy_doc_with_limits(
         compact_unrestricted_json.as_bytes(),
-        ParseLimits::default(),
+        text_policy::ParseLimits::default(),
     );
 
     if cfg!(feature = "emoji-data") {
@@ -264,8 +266,10 @@ fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
         .build();
     let compact_json = compact_field_json("prose@1", PackId::LATIN_V1.as_str());
     let compact_res = PolicySpec::parse_str(&compact_json).unwrap().resolve();
-    let compact_doc_res =
-        Profile::from_policy_doc_with_limits(compact_json.as_bytes(), ParseLimits::default());
+    let compact_doc_res = Profile::from_policy_doc_with_limits(
+        compact_json.as_bytes(),
+        text_policy::ParseLimits::default(),
+    );
 
     if cfg!(feature = "emoji-data") {
         assert!(from_field_res.is_ok());
@@ -334,8 +338,10 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
         let expanded_json = expanded_pack_json(pack_id.as_str());
         let spec_res = PolicySpec::parse_str(&expanded_json).unwrap().resolve();
         let doc_res = Profile::from_policy_doc(expanded_json.as_bytes());
-        let doc_limits_res =
-            Profile::from_policy_doc_with_limits(expanded_json.as_bytes(), ParseLimits::default());
+        let doc_limits_res = Profile::from_policy_doc_with_limits(
+            expanded_json.as_bytes(),
+            text_policy::ParseLimits::default(),
+        );
 
         if enabled {
             assert!(

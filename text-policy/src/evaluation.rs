@@ -471,7 +471,8 @@ impl PolicyIdentity {
 
     /// Lowercase hex encoding of [`Self::policy_digest`], if available.
     pub fn policy_digest_hex(&self) -> Option<String> {
-        self.policy_digest.map(|digest| crate::hex_digest(&digest))
+        self.policy_digest
+            .map(|digest| crate::sha256::hex_digest(&digest))
     }
 }
 

@@ -8,6 +8,10 @@
     clippy::indexing_slicing
 )]
 
+// text-policy's JSON string writer, which it keeps out of its public API.
+#[allow(dead_code)]
+#[path = "../../text-policy/src/json.rs"]
+mod jcs;
 mod json;
 
 use std::alloc::{Layout, alloc, dealloc};

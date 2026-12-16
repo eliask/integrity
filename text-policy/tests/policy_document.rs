@@ -1,12 +1,20 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::indexing_slicing)]
 
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
+use json::{JcsInt, JcsObject, JcsValue, ParseLimits, write_jcs_string};
+#[allow(dead_code)]
+#[path = "../src/sha256.rs"]
+mod sha256;
+use sha256::{Sha256, hex_digest, sha256_hex};
+
 use text_policy::Edition;
 use text_policy::{
     BomMode, BuildError, CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, FieldId,
-    IngressConfig, IngressMode, JcsInt, JcsObject, JcsValue, LimitBounds, Limits, MAX_POLICY_INT,
-    PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
-    Repertoire, ResolvedPolicy, RuleId, Sha256, Unit, canonical_policy_digest_hex,
-    edition_manifest_digest_hex, hex_digest, sha256_hex, write_jcs_string,
+    IngressConfig, IngressMode, LimitBounds, Limits, MAX_POLICY_INT, PackId, PackSet,
+    PolicyBuilder, PolicyDocumentError, PolicySpec, Profile, Repertoire, ResolvedPolicy, RuleId,
+    Unit, canonical_policy_digest_hex, edition_manifest_digest_hex,
 };
 
 fn vectors() -> JcsValue {
@@ -823,9 +831,9 @@ fn pre_normalization_construction_limits_reject_before_semantic_validation() {
 
     // Custom tight input byte bound.
     let valid_doc = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#;
-    let tight_bytes = ParseLimits {
+    let tight_bytes = text_policy::ParseLimits {
         max_input_bytes: valid_doc.len() - 1,
-        ..ParseLimits::default()
+        ..text_policy::ParseLimits::default()
     };
     assert_eq!(
         ResolvedPolicy::from_json_with_limits(valid_doc, tight_bytes).unwrap_err(),
@@ -833,9 +841,9 @@ fn pre_normalization_construction_limits_reject_before_semantic_validation() {
     );
 
     // Tight max_depth rejects before semantic checks.
-    let tight_depth = ParseLimits {
+    let tight_depth = text_policy::ParseLimits {
         max_depth: 2,
-        ..ParseLimits::default()
+        ..text_policy::ParseLimits::default()
     };
     assert_eq!(
         ResolvedPolicy::from_json_with_limits(valid_doc, tight_depth).unwrap_err(),
@@ -843,9 +851,9 @@ fn pre_normalization_construction_limits_reject_before_semantic_validation() {
     );
 
     // Tight max_json_members rejects before DuplicateRule / UnknownMember.
-    let tight_members = ParseLimits {
+    let tight_members = text_policy::ParseLimits {
         max_json_members: 2,
-        ..ParseLimits::default()
+        ..text_policy::ParseLimits::default()
     };
     assert_eq!(
         ResolvedPolicy::from_json_with_limits(valid_doc, tight_members).unwrap_err(),
@@ -857,9 +865,9 @@ fn pre_normalization_construction_limits_reject_before_semantic_validation() {
         r#"{{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{{"mode":"packs","packs":[{}]}}}}"#,
         vec![r#""latin@1""#; 30].join(",")
     );
-    let tight_array = ParseLimits {
+    let tight_array = text_policy::ParseLimits {
         max_array_elements: 10,
-        ..ParseLimits::default()
+        ..text_policy::ParseLimits::default()
     };
     assert_eq!(
         ResolvedPolicy::from_json_with_limits(many_packs.as_bytes(), tight_array).unwrap_err(),
@@ -964,15 +972,15 @@ fn strict_json_integer_abnf_and_type_boundaries() {
     // Unpaired low surrogate and unpaired high surrogate -> InvalidString.
     assert_eq!(
         JcsValue::parse_str(r#""\uDC00""#).unwrap_err(),
-        PolicyDocumentError::InvalidString
+        json::JsonError::InvalidString
     );
     assert_eq!(
         JcsValue::parse_str(r#""\uD83Dabc""#).unwrap_err(),
-        PolicyDocumentError::InvalidString
+        json::JsonError::InvalidString
     );
     assert_eq!(
         JcsValue::parse_str(r#""\uD83D\u0041""#).unwrap_err(),
-        PolicyDocumentError::InvalidString
+        json::JsonError::InvalidString
     );
 
     // ABNF edge cases for IDs.
@@ -1030,11 +1038,11 @@ fn jcs_int_enforces_max_policy_int_at_construction_and_round_trips() {
     );
     assert_eq!(
         JcsInt::try_from(MAX_POLICY_INT + 1),
-        Err(PolicyDocumentError::IntegerOutOfRange)
+        Err(json::JsonError::IntegerOutOfRange)
     );
     assert_eq!(
         JcsInt::try_from(u64::MAX),
-        Err(PolicyDocumentError::IntegerOutOfRange)
+        Err(json::JsonError::IntegerOutOfRange)
     );
 
     let max_val = JcsValue::integer(MAX_POLICY_INT).unwrap();
@@ -1045,11 +1053,11 @@ fn jcs_int_enforces_max_policy_int_at_construction_and_round_trips() {
 
     assert_eq!(
         JcsValue::integer(MAX_POLICY_INT + 1),
-        Err(PolicyDocumentError::IntegerOutOfRange)
+        Err(json::JsonError::IntegerOutOfRange)
     );
     assert_eq!(
         JcsValue::integer(u64::MAX),
-        Err(PolicyDocumentError::IntegerOutOfRange)
+        Err(json::JsonError::IntegerOutOfRange)
     );
 }
 

@@ -5,9 +5,12 @@ use std::fmt::{self, Write as _};
 
 use text_policy::{
     Affinity, Attribution, Budget, DecidingTarget, Edition, Evaluation, Exhaustion, FitBoundary,
-    Input, JcsValue, Outcome, PolicyMatcher, RefusalClass, RefusalReason, RepairImpact,
-    RepairRecord, ReportOptions, SectionState, sha256_hex,
+    Input, Outcome, PolicyMatcher, RefusalClass, RefusalReason, RepairImpact, RepairRecord,
+    ReportOptions, SectionState,
 };
+
+use crate::json::JcsValue;
+use crate::sha256::sha256_hex;
 
 use crate::anatomy_bridge::{
     SpecimenPayload, analyze_anatomy, build_anatomy_page_json, write_anatomy_evidence_records,

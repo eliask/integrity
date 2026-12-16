@@ -2,9 +2,10 @@
 
 use std::fmt::{self, Write as _};
 
+use crate::json::JcsValue;
 use text_policy::{
-    BomMode, BuildError, Edition, FieldId, IngressConfig, IngressMode, JcsValue, LimitBounds,
-    Limits, MAX_POLICY_INT, PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError,
+    BomMode, BuildError, Edition, FieldId, IngressConfig, IngressMode, LimitBounds, Limits,
+    MAX_POLICY_INT, PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError,
     PolicyStringErrorKind, Profile, Repertoire, ResolvedPolicy, RuleAction, RuleEntry, RuleId,
     Unit,
 };
@@ -710,7 +711,13 @@ pub(crate) fn compile_policy_document(
         };
     }
 
-    if let Ok(parsed) = JcsValue::parse_with_limits(document.as_bytes(), parse_limits)
+    let json_limits = crate::json::ParseLimits::new(
+        parse_limits.max_input_bytes,
+        parse_limits.max_depth,
+        parse_limits.max_json_members,
+        parse_limits.max_array_elements,
+    );
+    if let Ok(parsed) = JcsValue::parse_with_limits(document.as_bytes(), json_limits)
         && let Some(obj) = parsed.as_object()
         && let Some(JcsValue::String(schema_str)) = obj.get("schema")
     {

@@ -14,7 +14,8 @@ use std::ops::ControlFlow;
 use bounded_unicode::GeneralCategory;
 
 use super::{InspectionOutcome, InspectionPlan};
-use crate::{Budget, Class, Exhaustion, hex_digest, sha256};
+use crate::sha256::{hex_digest, sha256};
+use crate::{Budget, Class, Exhaustion};
 
 /// A set of scalar values, kept as ordered disjoint inclusive ranges.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

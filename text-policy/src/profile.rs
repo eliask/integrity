@@ -480,7 +480,7 @@ impl Profile {
 
     /// Compute the domain-separated policy digest as 64 lowercase hexadecimal characters.
     pub fn policy_digest_hex(&self) -> Result<String, BuildError> {
-        Ok(crate::hex_digest(&self.digest))
+        Ok(crate::sha256::hex_digest(&self.digest))
     }
 
     pub const fn repertoire(&self) -> &Repertoire {

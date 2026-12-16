@@ -5,8 +5,9 @@ use text_policy::{
     ExecutionUsage, Exhaustion, FindingKind, FitBoundary, LimitReport, Outcome, PolicyMatcher,
     RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger, RepairRecord,
     ScriptsOutcome, SectionState, SourceEncoding, SourceInfo, SourceStage, Span, Unit,
-    write_jcs_string,
 };
+
+use crate::jcs::write_jcs_string;
 
 pub(crate) struct FallibleString {
     buf: String,
