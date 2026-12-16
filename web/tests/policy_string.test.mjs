@@ -13,7 +13,7 @@ import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/release/integrity_debugger_wasm.wasm");
+const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/release/text_policy_debugger.wasm");
 const VECTORS = JSON.parse(
   fs.readFileSync(path.join(REPO_ROOT, "text-policy/spec/vectors/vectors.json"), "utf8"),
 ).policy_strings;

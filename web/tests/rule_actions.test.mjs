@@ -15,7 +15,7 @@ import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const WASM = path.join(
   REPO_ROOT,
-  "target/wasm32-unknown-unknown/release/integrity_debugger_wasm.wasm",
+  "target/wasm32-unknown-unknown/release/text_policy_debugger.wasm",
 );
 
 const STATUS_LINES = [

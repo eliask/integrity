@@ -7,19 +7,19 @@ name = "bounded-unicode"
 version = "0.1.0"
 
 [[package]]
-name = "integrity-debugger-wasm"
-version = "0.1.0"
-dependencies = [
- "bounded-unicode",
- "text-policy",
-]
-
-[[package]]
 name = "text-policy"
 version = "0.1.0"
 dependencies = [
  "bounded-unicode",
  "unicode-normalization",
+]
+
+[[package]]
+name = "text-policy-debugger"
+version = "0.1.0"
+dependencies = [
+ "bounded-unicode",
+ "text-policy",
 ]
 
 [[package]]

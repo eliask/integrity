@@ -1,7 +1,7 @@
 /**
- * Vanilla ES module WebAssembly bridge for `integrity_debugger_wasm.wasm` (ABI v1).
+ * Vanilla ES module WebAssembly bridge for `text_policy_debugger.wasm` (ABI v1).
  *
- * Strictly binds the exported C ABI symbols from `integrity-debugger-wasm/src/wasm_abi.rs`:
+ * Strictly binds the exported C ABI symbols from `text-policy-debugger/src/wasm_abi.rs`:
  * - Always reacquires `Uint8Array` / `DataView` views over `wasm.memory.buffer`
  *   after every WASM call or allocation (linear memory can grow and detach old views).
  * - Copies all outbound JSON and `OutboundBuffer` payloads into owned JS buffers;
@@ -140,7 +140,7 @@ export class WasmDemoBridge {
   }
 
   /**
-   * Instantiates `integrity_debugger_wasm.wasm` from bytes, ArrayBuffer, or WebAssembly.Module.
+   * Instantiates `text_policy_debugger.wasm` from bytes, ArrayBuffer, or WebAssembly.Module.
    */
   static async instantiate(wasmSource, { buildId = null, artifactSha256 = null, imports = {} } = {}) {
     let module;

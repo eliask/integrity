@@ -8,7 +8,7 @@
  * - Preserves `createStubProviderIdentity`, `createStubCapabilities`, and
  *   `createWorkerHandler` for S0/S1/S2 isolated contract unit tests.
  * - When executing inside a real browser Web Worker (`WorkerGlobalScope`), loads
- *   `./wasm/integrity_debugger_wasm.wasm` (single packaged asset path, zero `target/`
+ *   `./wasm/text_policy_debugger.wasm` (single packaged asset path, zero `target/`
  *   fallback), verifies `./build-meta.json` SHA-256 if present, configures
  *   `build_id` & `artifact_sha256`, and transfers `OutboundBuffer` bytes cleanly.
  *
@@ -317,7 +317,7 @@ export async function loadPackagedBuildMetadata({
     parsed.edition_id.length === 0 ||
     !Number.isSafeInteger(parsed.wasm_bytes) ||
     parsed.wasm_bytes <= 0 ||
-    parsed.wasm_path !== "./wasm/integrity_debugger_wasm.wasm"
+    parsed.wasm_path !== "./wasm/text_policy_debugger.wasm"
   ) {
     throw new Error("build-meta.json is missing required verified build identity fields");
   }
@@ -327,7 +327,7 @@ export async function loadPackagedBuildMetadata({
 export async function bootstrapPackagedWasmWorker({
   fetchFn = globalThis.fetch,
   metaUrl = new URL("./build-meta.json", import.meta.url),
-  wasmUrl = new URL("./wasm/integrity_debugger_wasm.wasm", import.meta.url),
+  wasmUrl = new URL("./wasm/text_policy_debugger.wasm", import.meta.url),
 } = {}) {
   const meta = await loadPackagedBuildMetadata({ fetchFn, metaUrl });
   // Single normal assembled asset path — zero target/ fallback in production.

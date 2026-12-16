@@ -1,11 +1,11 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::cast_possible_truncation)]
 
-use integrity_debugger_wasm::generated_catalogue::{
-    CATALOGUE_FIELD_DOCS, CATALOGUE_PACK_DOCS, CATALOGUE_RULE_DOCS, ExampleDoc,
-};
 use text_policy::{
     Attribution, Budget, DecidingTarget, Edition, FieldId, IngressConfig, Limits, Outcome, PackId,
     PolicyBuilder, Profile, RefusalClass, Repertoire, RuleId, Unit,
+};
+use text_policy_debugger::generated_catalogue::{
+    CATALOGUE_FIELD_DOCS, CATALOGUE_PACK_DOCS, CATALOGUE_RULE_DOCS, ExampleDoc,
 };
 
 fn verify_example(ctx: &str, profile: &Profile, ex: &ExampleDoc) {

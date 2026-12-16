@@ -21,7 +21,7 @@
 # table reads them from there; the spec vectors restate them to check the engine.
 #
 # Regenerate Markdown tables in `text-policy/docs/policies.md` and
-# `integrity-debugger-wasm/src/generated_catalogue.rs` with:
+# `text-policy-debugger/src/generated_catalogue.rs` with:
 #   uv run --offline --no-project python -I scripts/check-policy-catalogue.py --write
 
 [repertoire_doc]

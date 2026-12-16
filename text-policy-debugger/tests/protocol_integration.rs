@@ -1,10 +1,10 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::indexing_slicing)]
 
-use integrity_debugger_wasm::{
+use text_policy::{Budget, JcsValue, PackId, PolicyBuilder, Profile, Repertoire, sha256_hex};
+use text_policy_debugger::{
     DemoEngine, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS,
     demo_catalogue_json, wasm_abi,
 };
-use text_policy::{Budget, JcsValue, PackId, PolicyBuilder, Profile, Repertoire, sha256_hex};
 
 const ZERO_SHA: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
@@ -106,7 +106,7 @@ fn compile_policy(engine: &mut DemoEngine, doc: &str) -> JcsValue {
 
 fn provider_stub_json(edition_id: &str, edition_digest: &str) -> String {
     format!(
-        "{{\"id\":\"integrity-debugger-wasm\",\"adapter\":{{\"build_id\":\"{ZERO_SHA}\",\"artifact_sha256\":\"{ZERO_SHA}\"}},\"implementation\":{{\"name\":{{\"status\":\"known\",\"value\":\"integrity-debugger-wasm\"}},\"version\":{{\"status\":\"known\",\"value\":\"0.1.0\"}},\"artifact_sha256\":{{\"status\":\"unknown\",\"reason\":\"test\"}}}},\"kind\":\"pinned-engine\",\"edition\":{{\"id\":\"{edition_id}\",\"digest\":\"{edition_digest}\"}},\"algorithms\":[]}}"
+        "{{\"id\":\"text-policy-debugger\",\"adapter\":{{\"build_id\":\"{ZERO_SHA}\",\"artifact_sha256\":\"{ZERO_SHA}\"}},\"implementation\":{{\"name\":{{\"status\":\"known\",\"value\":\"text-policy-debugger\"}},\"version\":{{\"status\":\"known\",\"value\":\"0.1.0\"}},\"artifact_sha256\":{{\"status\":\"unknown\",\"reason\":\"test\"}}}},\"kind\":\"pinned-engine\",\"edition\":{{\"id\":\"{edition_id}\",\"digest\":\"{edition_digest}\"}},\"algorithms\":[]}}"
     )
 }
 

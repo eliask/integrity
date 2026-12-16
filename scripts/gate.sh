@@ -165,10 +165,10 @@ for package in metadata["packages"]:
             and dependency.get("path") == str(root / "text-policy")
         ):
             continue
-        # integrity-debugger-wasm exposes the Protocol 0.1 debugger bridge over bounded-unicode and text-policy.
+        # text-policy-debugger exposes the Protocol 0.1 debugger bridge over bounded-unicode and text-policy.
         if (
-            package["name"] == "integrity-debugger-wasm"
-            and Path(package["manifest_path"]) == root / "integrity-debugger-wasm/Cargo.toml"
+            package["name"] == "text-policy-debugger"
+            and Path(package["manifest_path"]) == root / "text-policy-debugger/Cargo.toml"
             and name in {"bounded-unicode", "text-policy"}
             and dependency["kind"] is None
             and dependency["source"] is None
@@ -261,7 +261,7 @@ node --test browser-extension/tests/*.test.mjs
 
 # The release build the Pages workflow deploys; the tests assemble the site from it.
 echo "== Debugger WebAssembly build and web tests =="
-cargo build -p integrity-debugger-wasm --target wasm32-unknown-unknown --release --locked --offline
+cargo build -p text-policy-debugger --target wasm32-unknown-unknown --release --locked --offline
 for module in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
     node --check "$module"
 done

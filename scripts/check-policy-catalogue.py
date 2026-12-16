@@ -16,7 +16,7 @@ CATALOGUE_TOML = ROOT / "text-policy/catalogue.toml"
 POLICIES_MD = ROOT / "text-policy/docs/policies.md"
 RUST_IDS = ROOT / "text-policy/src/ids.rs"
 RUST_PACKS = ROOT / "text-policy/src/profile/repertoire.rs"
-GENERATED_RS = ROOT / "integrity-debugger-wasm/src/generated_catalogue.rs"
+GENERATED_RS = ROOT / "text-policy-debugger/src/generated_catalogue.rs"
 COMMAND = "uv run --offline --no-project python -I scripts/check-policy-catalogue.py"
 
 TABLE_MARKER = re.compile(
@@ -619,9 +619,9 @@ def validate_and_render(root: Path = ROOT):
     new_rust = render_rust_catalogue(data, rust_rules)
     return (
         (root / "text-policy/docs/policies.md", policies_src, new_policies),
-        (root / "integrity-debugger-wasm/src/generated_catalogue.rs",
-         (root / "integrity-debugger-wasm/src/generated_catalogue.rs").read_text(encoding="utf-8")
-         if (root / "integrity-debugger-wasm/src/generated_catalogue.rs").is_file()
+        (root / "text-policy-debugger/src/generated_catalogue.rs",
+         (root / "text-policy-debugger/src/generated_catalogue.rs").read_text(encoding="utf-8")
+         if (root / "text-policy-debugger/src/generated_catalogue.rs").is_file()
          else "",
          new_rust),
     )

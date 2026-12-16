@@ -3,7 +3,7 @@
 Usage:
   uv run --offline --no-project python -I scripts/build-debugger.py \\
     [--out target/debugger-site] \\
-    [--wasm target/wasm32-unknown-unknown/release/integrity_debugger_wasm.wasm] \\
+    [--wasm target/wasm32-unknown-unknown/release/text_policy_debugger.wasm] \\
     [--zip target/integrity-debugger-offline.zip] \\
     [--serve [--port 0]]
 """
@@ -226,7 +226,7 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
         # 4. Packaged WASM binary
         wasm_dst_dir = tp_dst / "wasm"
         wasm_dst_dir.mkdir(parents=True, exist_ok=True)
-        wasm_dst = wasm_dst_dir / "integrity_debugger_wasm.wasm"
+        wasm_dst = wasm_dst_dir / "text_policy_debugger.wasm"
         shutil.copyfile(wasm_path, wasm_dst)
 
         # 5. License notices
@@ -259,7 +259,7 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
             "git_revision": git_revision,
             "protocol_version": PROTOCOL_VERSION,
             "wasm_bytes": wasm_bytes,
-            "wasm_path": "./wasm/integrity_debugger_wasm.wasm",
+            "wasm_path": "./wasm/text_policy_debugger.wasm",
             "wasm_sha256": wasm_sha256,
         }
         write_deterministic_json(tp_dst / "build-meta.json", build_meta)
@@ -276,7 +276,7 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
             "protocol_version": PROTOCOL_VERSION,
             "wasm": {
                 "bytes": wasm_bytes,
-                "path": "text-policy/wasm/integrity_debugger_wasm.wasm",
+                "path": "text-policy/wasm/text_policy_debugger.wasm",
                 "sha256": wasm_sha256,
             },
         }
@@ -358,8 +358,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--wasm",
         type=Path,
-        default=repo_root / "target" / "wasm32-unknown-unknown" / "release" / "integrity_debugger_wasm.wasm",
-        help="Path to compiled integrity_debugger_wasm.wasm",
+        default=repo_root / "target" / "wasm32-unknown-unknown" / "release" / "text_policy_debugger.wasm",
+        help="Path to compiled text_policy_debugger.wasm",
     )
     parser.add_argument(
         "--zip",

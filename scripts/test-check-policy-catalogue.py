@@ -31,7 +31,7 @@ class PolicyCatalogueTests(unittest.TestCase):
                 "text-policy/src/policy.rs",
                 "text-policy/src/profile/repertoire.rs",
                 "text-policy/docs/policies.md",
-                "integrity-debugger-wasm/src/generated_catalogue.rs",
+                "text-policy-debugger/src/generated_catalogue.rs",
             ]:
                 src = ROOT / rel
                 dst = tmp_root / rel

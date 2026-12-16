@@ -39,7 +39,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const WASM_PATH = path.join(
   REPO_ROOT,
-  "target/wasm32-unknown-unknown/release/integrity_debugger_wasm.wasm",
+  "target/wasm32-unknown-unknown/release/text_policy_debugger.wasm",
 );
 const SPECIMENS_PATH = path.join(__dirname, "specimens.json");
 const specimensDoc = JSON.parse(fs.readFileSync(SPECIMENS_PATH, "utf8"));
@@ -492,7 +492,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
     // Verify every asset hash & byte count in manifest.json matches disk
     const manifest = JSON.parse(manifestA.toString("utf8"));
     assert.equal(manifest.protocol_version, "0.1");
-    assert.ok(manifest.assets["text-policy/wasm/integrity_debugger_wasm.wasm"]);
+    assert.ok(manifest.assets["text-policy/wasm/text_policy_debugger.wasm"]);
     assert.ok(manifest.assets["text-policy/index.html"]);
     assert.ok(manifest.assets["shared/protocol.mjs"]);
 
@@ -564,7 +564,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
     assert.ok(zipEntries.includes("serve.py"));
     assert.ok(zipEntries.includes("index.html"));
     assert.ok(zipEntries.includes("text-policy/index.html"));
-    assert.ok(zipEntries.includes("text-policy/wasm/integrity_debugger_wasm.wasm"));
+    assert.ok(zipEntries.includes("text-policy/wasm/text_policy_debugger.wasm"));
 
     // Verify --serve loopback HTTP server with MIME types (skip cleanly if sandbox blocks bind)
     const servedUrl = await new Promise((resolve) => {
@@ -610,7 +610,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
       assert.match(rApp.headers.get("content-type") ?? "", /javascript/);
       await rApp.text();
 
-      const rWasm = await fetch(`${origin}/text-policy/wasm/integrity_debugger_wasm.wasm`, { headers: { connection: "close" } });
+      const rWasm = await fetch(`${origin}/text-policy/wasm/text_policy_debugger.wasm`, { headers: { connection: "close" } });
       assert.equal(rWasm.status, 200);
       assert.match(rWasm.headers.get("content-type") ?? "", /application\/wasm/);
       const wasmBody = new Uint8Array(await rWasm.arrayBuffer());
@@ -652,7 +652,7 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
     // Valid packaged fetch -> succeeds and verifies edition + hashes
     const validBoot = await bootstrapPackagedWasmWorker({
       metaUrl: "/text-policy/build-meta.json",
-      wasmUrl: "/text-policy/wasm/integrity_debugger_wasm.wasm",
+      wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
       fetchFn: async (url) => {
         if (String(url).endsWith("build-meta.json")) {
           return new Response(metaBytes, { status: 200 });
@@ -669,7 +669,7 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
       () =>
         bootstrapPackagedWasmWorker({
           metaUrl: "/text-policy/build-meta.json",
-          wasmUrl: "/text-policy/wasm/integrity_debugger_wasm.wasm",
+          wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
           fetchFn: async (url) => {
             if (String(url).endsWith("build-meta.json")) {
               return new Response(badMetaBytes, { status: 200 });
