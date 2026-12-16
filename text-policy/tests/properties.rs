@@ -17,7 +17,7 @@ use support::replay::{RawReplayRecord, Replay, replay_raw};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bounded_unicode::ScalarClasses;
+use bounded_unicode::{MajorCategory, ScalarClasses};
 use text_policy::Edition;
 use text_policy::{
     Action, Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind,
@@ -1655,15 +1655,43 @@ fn is_se_asian_zwsp(prev: Option<char>, rest: &str) -> Result<bool, String> {
         }))
 }
 
+/// Whether a U+200C with these neighbours in a body is declared empty: looking past combining
+/// marks, U+00AD, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar on either side is
+/// `White_Space` or punctuation, or the body ends there.
+fn is_declared_empty_zwnj(before: &str, after: &str) -> bool {
+    let skipped = |ch: char| {
+        matches!(
+            ch,
+            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' | '\u{200B}' | '\u{200C}'
+        ) || Edition::U18_0_2026.major_category(ch) == MajorCategory::Mark
+    };
+    let separates = |nearest: Option<char>| {
+        nearest.is_none_or(|ch| {
+            is_edition_ws(ch)
+                || Edition::U18_0_2026.major_category(ch) == MajorCategory::Punctuation
+        })
+    };
+    separates(before.chars().rev().find(|&ch| !skipped(ch)))
+        || separates(after.chars().find(|&ch| !skipped(ch)))
+}
+
 fn substitute_declared_spellings(raw: &str) -> Result<String, String> {
     let mut out = String::with_capacity(raw.len());
     let mut prev = None;
     let mut chars = raw.char_indices();
-    while let Some((_, ch)) = chars.next() {
+    while let Some((at, ch)) = chars.next() {
         match ch {
             '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => continue,
             '\u{200B}' => {
                 if is_se_asian_zwsp(prev, chars.as_str())? {
+                    out.push(ch);
+                }
+            }
+            '\u{200C}' => {
+                let before = raw
+                    .get(..at)
+                    .ok_or_else(|| "body slice failed".to_owned())?;
+                if !is_declared_empty_zwnj(before, chars.as_str()) {
                     out.push(ch);
                 }
             }
@@ -1965,7 +1993,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
 // 10b. Canonical completeness & soundness over structure-aware fragments.
 #[test]
 fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResult {
-    let base_fragments: [&str; 54] = [
+    let base_fragments: [&str; 60] = [
         // Line break structures (CRLF vs CR+ZWSP+LF vs CR+space+LF)
         "a\r\nb",
         "a\r\u{200B}\nb",
@@ -2000,6 +2028,13 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         "#\u{FE0F}\u{20E3}",
         "a\u{200C}b",
         "a\u{200D}b",
+        // U+200C beside whitespace, punctuation or a body edge, and between two Arabic letters
+        "a\u{200C} b",
+        "\u{200C}a",
+        "a\u{200C}",
+        "a,\u{200C}b",
+        "a\u{0301}\u{200C} b",
+        "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
         // Orthographies across Latin, Greek, Cyrillic, CJK, Hangul
         "Hyvää päivää",
         "Hyva\u{0308}a\u{0308} pa\u{0308}iva\u{0308}a\u{0308}",
