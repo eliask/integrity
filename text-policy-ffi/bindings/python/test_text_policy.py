@@ -8,6 +8,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 BINDINGS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BINDINGS_DIR.parents[2]
@@ -49,12 +50,11 @@ def _check_attribution_matches(
 class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(tp.ABI_VERSION, 1)
-        self.assertEqual(ctypes.sizeof(tp.tp_budget_t), 56)
+        self.assertEqual(ctypes.sizeof(tp.tp_options_t), 24)
         self.assertEqual(ctypes.sizeof(tp.tp_report_options_t), 12)
 
-        zero_budget = tp.Budget()
-        self.assertEqual(zero_budget.input_bytes, 0)
-        self.assertEqual(zero_budget.work, 0)
+        zero = tp.Options()
+        self.assertEqual((zero.input_bytes, zero.output_bytes, zero.storage_bytes), (0, 0, 0))
 
     def test_library_discovery_overrides(self) -> None:
         discovered = tp._discover_library_path()
@@ -74,18 +74,15 @@ class TestTextPolicyBindings(unittest.TestCase):
             else:
                 os.environ["TEXT_POLICY_LIB"] = prev
 
-    def test_editions_and_budget_and_options_defaults(self) -> None:
+    def test_editions_and_default_options(self) -> None:
         eds = tp.editions()
         self.assertGreaterEqual(len(eds), 1)
         self.assertIn({"id": EDITION_ID, "digest": EDITION_DIGEST}, eds)
 
-        budget = tp.Budget.for_max_input(1024)
-        self.assertEqual(budget.input_bytes, 1024)
-        self.assertEqual(budget.output_bytes, 4096)
-        self.assertEqual(budget.working_storage_bytes, 64 * 1024 + 65_536)
-        self.assertEqual(budget.work, 256 * 1024 + 65_536)
-        self.assertEqual(budget.has_optional_work, 1)
-        self.assertEqual(budget.has_optional_storage_bytes, 1)
+        options = tp.Options.for_max_input(1024)
+        self.assertEqual(options.input_bytes, 1024)
+        self.assertEqual(options.output_bytes, 4096)
+        self.assertGreater(options.storage_bytes, options.input_bytes)
 
         opts = tp.ReportOptions.default()
         self.assertEqual(opts.counts, 1)
@@ -96,14 +93,14 @@ class TestTextPolicyBindings(unittest.TestCase):
 
     def test_capped_findings_read_truncated_and_name_their_characters(self) -> None:
         actions = {"bidi-controls@1": "reject", "space-variants@1": "reject"}
-        budget = tp.Budget.for_max_input(1024)
+        options = tp.Options.for_max_input(1024)
         text = "a\u00a0b\u00a0c\u202ed"
         with tp.Policy.build(**NO_RULES, actions=actions) as policy:
             reports = {}
             for cap in (0, 1, 8):
                 opts = tp.ReportOptions.default()
                 opts.findings = cap
-                with policy.evaluate(text, budget, opts) as ev:
+                with policy.evaluate(text, options, opts) as ev:
                     reports[cap] = ev.report
                     if cap == 8:
                         refusal = ev.refusal
@@ -118,11 +115,12 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual((len(reports[1]["findings"]), reports[1]["omitted_findings"]), (1, 2))
         self.assertEqual(reports[0]["findings_state"], {"kind": "omitted"})
 
-    def test_scripts_counts_each_script_extensions_value_within_the_budget(self) -> None:
-        budget = tp.Budget.for_max_input(4096)
+    def test_scripts_counts_each_script_extensions_value(self) -> None:
+        options = tp.Options.for_max_input(4096)
         # "ภาษาไทย" (Thai) beside an Arabic word with a comma.
         text = "\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22 \u0645\u0631\u062d\u0628\u0627\u060c"
-        result = tp.scripts(EDITION_ID, text, budget)
+        result = tp.scripts(EDITION_ID, text, options)
+        self.assertEqual(sorted(result), ["counts", "edition", "encoding", "outcome"])
         self.assertEqual(result["outcome"], "complete")
         self.assertEqual(result["edition"], EDITION_ID)
         self.assertEqual(
@@ -134,20 +132,16 @@ class TestTextPolicyBindings(unittest.TestCase):
             ],
         )
         self.assertEqual(result["counts"][0]["scripts"], [{"code": "Thai", "name": "Thai"}])
-        from_bytes = tp.scripts(EDITION_ID, text.encode("utf-8"), budget)
-        self.assertEqual(from_bytes["counts"], result["counts"])
+        from_bytes = tp.scripts(EDITION_ID, text.encode("utf-8"), options)
+        self.assertEqual(from_bytes, result)
 
-        short = tp.Budget.for_max_input(4096)
-        short.work = 3
-        cut = tp.scripts(EDITION_ID, text, short)
-        self.assertEqual((cut["outcome"], cut["exhaustion"], cut["counts"]), ("incomplete", "work", []))
-        invalid = tp.scripts(EDITION_ID, "a\udc00", budget)
-        self.assertEqual(invalid["outcome"], "invalid-encoding")
+        invalid = tp.scripts(EDITION_ID, "a\udc00", options)
+        self.assertEqual((invalid["outcome"], invalid["counts"]), ("invalid-encoding", []))
         self.assertEqual(invalid["encoding"]["kind"], "unpaired_low_surrogate")
         with self.assertRaises(TypeError):
             tp.scripts(EDITION_ID, text, None)  # type: ignore[arg-type]
         with self.assertRaises(tp.TextPolicyError) as absent:
-            tp.scripts("u99.0.0-e99.0-cldr99-r1", text, budget)
+            tp.scripts("u99.0.0-e99.0-cldr99-r1", text, options)
         self.assertEqual(absent.exception.status, tp.STATUS_UNSUPPORTED)
 
     def test_build_refuses_what_it_cannot_make(self) -> None:
@@ -272,25 +266,25 @@ class TestTextPolicyBindings(unittest.TestCase):
             tp.Policy.parse(prose.encode("ascii"))  # type: ignore[arg-type]
 
     def test_label_unrestricted_multilingual_and_prose(self) -> None:
-        budget = tp.Budget.for_max_input(4096)
+        options = tp.Options.for_max_input(4096)
         with tp.Policy.build(**LABEL_ANY) as label_policy:
             for sample in ("𠮷田", "محمد", "Kalāʻau", "สวัสดี\u200bครับ"):
-                with label_policy.evaluate(sample, budget) as ev:
+                with label_policy.evaluate(sample, options) as ev:
                     self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                     self.assertEqual(ev.accepted, sample)
 
-            with label_policy.evaluate("  Café de Paris  ", budget) as ev:
+            with label_policy.evaluate("  Café de Paris  ", options) as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "Café de Paris")
 
-            with label_policy.evaluate("Café   de Paris", budget) as ev:
+            with label_policy.evaluate("Café   de Paris", options) as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_REFUSE)
                 self.assertEqual(ev.refusal_class, tp.REFUSAL_RULE)
                 ref = ev.refusal
                 assert ref is not None
                 self.assertEqual(ref["matcher"], "repeated-spaces@1")
 
-            with label_policy.evaluate("a\r\nb", budget) as ev:
+            with label_policy.evaluate("a\r\nb", options) as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_REFUSE)
                 self.assertEqual(ev.refusal_class, tp.REFUSAL_RULE)
                 ref = ev.refusal
@@ -299,12 +293,12 @@ class TestTextPolicyBindings(unittest.TestCase):
                 self.assertEqual(ref["match_kind"], "hard_break")
 
         with tp.Policy.build(**PROSE_STRIP) as prose_policy:
-            with prose_policy.evaluate("Hyvää päivää!\r\nKuinka voit?", budget) as ev:
+            with prose_policy.evaluate("Hyvää päivää!\r\nKuinka voit?", options) as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "Hyvää päivää!\nKuinka voit?")
                 self.assertEqual(ev.ledger[0]["rule"], "cr@1")
 
-            with prose_policy.evaluate("a \u0301 \n", budget) as ev:
+            with prose_policy.evaluate("a \u0301 \n", options) as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_REFUSE)
                 self.assertEqual(ev.refusal_class, tp.REFUSAL_RULE)
                 ref = ev.refusal
@@ -315,13 +309,13 @@ class TestTextPolicyBindings(unittest.TestCase):
                 self.assertEqual(acc_err.exception.status, tp.STATUS_UNSUPPORTED)
 
     def test_python_str_lone_surrogates_and_native_utf16_spans(self) -> None:
-        budget = tp.Budget.for_max_input(1024)
+        options = tp.Options.for_max_input(1024)
         with tp.Policy.build(**PROSE_STRIP) as policy:
             for sample, expected_kind, expected_span in [
                 ("\ud800", "unpaired_high_surrogate", [0, 1]),
                 ("a\udc00b", "unpaired_low_surrogate", [1, 2]),
             ]:
-                with policy.evaluate(sample, budget) as ev:
+                with policy.evaluate(sample, options) as ev:
                     self.assertEqual(ev.outcome, tp.OUTCOME_REFUSE)
                     self.assertEqual(ev.refusal_class, tp.REFUSAL_INVALID_ENCODING)
                     refusal = ev.refusal
@@ -339,13 +333,13 @@ class TestTextPolicyBindings(unittest.TestCase):
                     self.assertEqual(acc_err.exception.status, tp.STATUS_UNSUPPORTED)
 
     def test_embedded_nul_bytes_and_buffer_independence(self) -> None:
-        budget = tp.Budget.for_max_input(1024)
+        options = tp.Options.for_max_input(1024)
         opts = tp.ReportOptions.default()
         opts.edit_map = 1
 
         with tp.Policy.build(**NO_RULES) as allow_nul:
             mutable = bytearray(b"a\x00b")
-            ev = allow_nul.evaluate(mutable, budget, opts, encoding="utf-8")
+            ev = allow_nul.evaluate(mutable, options, opts, encoding="utf-8")
             # Mutate and drop input buffer AND close policy before reading evaluation.
             mutable[:] = b"XXX"
             del mutable
@@ -361,49 +355,39 @@ class TestTextPolicyBindings(unittest.TestCase):
                 _ = ev.outcome
 
         with tp.Policy.build(**PROSE_STRIP) as prose:
-            with prose.evaluate(b"a\x00b", budget, encoding="utf-8") as ev_ref:
+            with prose.evaluate(b"a\x00b", options, encoding="utf-8") as ev_ref:
                 self.assertEqual(ev_ref.outcome, tp.OUTCOME_REFUSE)
                 self.assertEqual(ev_ref.refusal_class, tp.REFUSAL_RULE)
                 ref = ev_ref.refusal
                 assert ref is not None
                 self.assertEqual(ref["spans"], [[1, 2]])
 
-    def test_encodings_bom_nfc_and_exhaustion(self) -> None:
-        budget = tp.Budget.for_max_input(1024)
+    def test_encodings_bom_and_nfc(self) -> None:
+        options = tp.Options.for_max_input(1024)
         opts = tp.ReportOptions.default()
         opts.edit_map = 1
 
         with tp.Policy.build(**PROSE_STRIP) as policy:
             # UTF-8 BOM + "e\u0301 @name" -> "\u00e9 @name".
             utf8_bom_input = b"\xef\xbb\xbfe\xcc\x81 @name"
-            with policy.evaluate(utf8_bom_input, budget, opts, encoding="utf-8") as ev:
+            with policy.evaluate(utf8_bom_input, options, opts, encoding="utf-8") as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "\u00e9 @name")
                 self.assertEqual(ev.report["consumed_signature"], [0, 3])
 
             # UTF-16LE BOM + "e\u0301 @name"
             utf16le = "e\u0301 @name".encode("utf-16-le")
-            with policy.evaluate(b"\xff\xfe" + utf16le, budget, opts, encoding="utf-16-le") as ev:
+            with policy.evaluate(b"\xff\xfe" + utf16le, options, opts, encoding="utf-16-le") as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "\u00e9 @name")
                 self.assertEqual(ev.report["consumed_signature"], [0, 2])
 
             # UTF-16BE BOM + "e\u0301 @name"
             utf16be = "e\u0301 @name".encode("utf-16-be")
-            with policy.evaluate(b"\xfe\xff" + utf16be, budget, opts, encoding="utf-16-be") as ev:
+            with policy.evaluate(b"\xfe\xff" + utf16be, options, opts, encoding="utf-16-be") as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "\u00e9 @name")
                 self.assertEqual(ev.report["consumed_signature"], [0, 2])
-
-            # Exhaustion -> Incomplete, .accepted rejected.
-            zero_budget = tp.Budget()
-            with policy.evaluate("hello", zero_budget) as ev_inc:
-                self.assertEqual(ev_inc.outcome, tp.OUTCOME_INCOMPLETE)
-                self.assertEqual(ev_inc.exhaustion, tp.EXHAUSTION_INPUT_BYTES)
-                self.assertIsNone(ev_inc.refusal)
-                with self.assertRaises(tp.TextPolicyError) as acc_err:
-                    _ = ev_inc.accepted
-                self.assertEqual(acc_err.exception.status, tp.STATUS_UNSUPPORTED)
 
     def test_semantic_core_1_vector_parity(self) -> None:
         doc = json.loads(VECTORS_PATH.read_text(encoding="utf-8"))
@@ -412,7 +396,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         vectors = doc["vectors"]
         self.assertGreaterEqual(len(vectors), 44)
 
-        budget = tp.Budget.for_max_input(65_536)
+        options = tp.Options.for_max_input(65_536)
         opts = tp.ReportOptions.default()
         opts.counts = 1
         opts.findings = 64
@@ -446,7 +430,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                     else:
                         self.fail(f"unsupported input kind {kind!r}")
 
-                    with policy.evaluate(raw_input, budget, opts, encoding=encoding) as ev:
+                    with policy.evaluate(raw_input, options, opts, encoding=encoding) as ev:
                         report = ev.report
                         if "source" in exp:
                             src0 = report["sources"][0]
@@ -544,7 +528,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                     # Also evaluate Python native `str` inputs directly via tp_evaluate_utf16
                     # and verify identical semantic verdict, output, ledger, and refusal tuple.
                     if kind == "str":
-                        with policy.evaluate(inp["text"], budget, opts) as ev_str:
+                        with policy.evaluate(inp["text"], options, opts) as ev_str:
                             self.assertEqual(
                                 ev_str.report["sources"][0],
                                 {"encoding": "utf-16-native", "id": 1, "offset_unit": "utf16-units", "stage": "original"},
@@ -580,6 +564,124 @@ class TestTextPolicyBindings(unittest.TestCase):
                                         ref_str["diagnostic_candidate"],
                                         exp["diagnostic_candidate"],
                                     )
+
+
+class TestCaps(unittest.TestCase):
+    """The caps in `Options`: a call either gives its whole result or raises the cap it needs."""
+
+    def _caps(self, input_bytes: int) -> tp.Options:
+        options = tp.Options.for_max_input(64)
+        options.input_bytes = input_bytes
+        return options
+
+    def _status(self, call: object) -> int:
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            call()  # type: ignore[operator]
+        return int(ctx.exception.status)
+
+    def test_an_input_over_its_cap_is_refused_before_it_is_copied(self) -> None:
+        # (input, encoding, size in bytes): the cap counts what is passed, 2 bytes per UTF-16 unit.
+        cases: list[tuple[str | bytes | bytearray | memoryview, str | None, int]] = [
+            ("abcde", None, 10),
+            ("\U0001f600\U0001f600", None, 8),
+            ("\udc00abcd", None, 10),
+            (b"\xff" + b"a" * 8, "utf-8", 9),
+            (bytearray(b"\xffabc"), "utf-8", 4),
+            (memoryview(b"\xfe\xffabc"), "utf-8", 5),
+            (b"\x00a\x00", "utf-16-le", 3),
+            (b"\x00a\x00b", "utf-16-native", 4),
+        ]
+        refuse_copies = mock.patch.multiple(
+            tp,
+            _encode_utf16=mock.DEFAULT,
+            _copy_input=mock.DEFAULT,
+            _bytes_arg=mock.DEFAULT,
+        )
+        with tp.Policy.build(**PROSE_STRIP) as policy:
+            for data, encoding, size in cases:
+                over = self._caps(size - 1)
+                with self.subTest(data=ascii(data)), refuse_copies as copies:
+                    for copy in copies.values():
+                        copy.side_effect = AssertionError("the input was copied")
+                    self.assertEqual(
+                        self._status(lambda: policy.evaluate(data, over, encoding=encoding)),
+                        tp.STATUS_INPUT_TOO_LARGE,
+                    )
+                    self.assertEqual(
+                        self._status(lambda: tp.scripts(EDITION_ID, data, over, encoding=encoding)),
+                        tp.STATUS_INPUT_TOO_LARGE,
+                    )
+                    for copy in copies.values():
+                        copy.assert_not_called()
+                # At its cap the same input is evaluated, malformed or not.
+                with self.subTest(data=ascii(data), at_cap=True):
+                    at_cap = self._caps(size)
+                    with policy.evaluate(data, at_cap, encoding=encoding) as ev:
+                        self.assertIn(ev.outcome, (tp.OUTCOME_PASS, tp.OUTCOME_REFUSE))
+                    self.assertIn(
+                        tp.scripts(EDITION_ID, data, at_cap, encoding=encoding)["outcome"],
+                        ("complete", "invalid-encoding"),
+                    )
+
+    def test_the_library_applies_the_input_cap_the_binding_checks(self) -> None:
+        lib = tp._get_library()
+        data = b"\xff" + b"a" * 8
+        buf = (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
+        out_eval = tp._TpEvaluationPtr()
+        with tp.Policy.build(**PROSE_STRIP) as policy:
+            for cap, status in ((8, tp.STATUS_INPUT_TOO_LARGE), (9, tp.STATUS_OK)):
+                options = self._caps(cap)
+                self.assertEqual(
+                    lib.tp_evaluate_bytes(
+                        policy._ptr, tp.ENCODING_UTF8, buf, len(data), ctypes.byref(options), None,
+                        ctypes.byref(out_eval),
+                    ),
+                    status,
+                )
+                lib.tp_evaluation_free(out_eval)
+
+    def test_zero_caps_refuse_every_non_empty_input(self) -> None:
+        with tp.Policy.build(**PROSE_STRIP) as policy:
+            self.assertEqual(self._status(lambda: policy.evaluate("a", tp.Options())), tp.STATUS_INPUT_TOO_LARGE)
+            with policy.evaluate("", tp.Options()) as ev:
+                self.assertEqual((ev.outcome, ev.accepted), (tp.OUTCOME_PASS, ""))
+
+    def test_output_and_storage_caps_raise_their_own_status(self) -> None:
+        nbsp = "a\u00a0b".encode("utf-8")
+        with tp.Policy.build(**PROSE_STRIP) as policy:
+            # The repaired output "a b" is 3 bytes.
+            short_output = tp.Options.for_max_input(64)
+            short_output.output_bytes = 2
+            self.assertEqual(
+                self._status(lambda: policy.evaluate(nbsp, short_output, encoding="utf-8")),
+                tp.STATUS_OUTPUT_CAPACITY,
+            )
+            enough_output = tp.Options.for_max_input(64)
+            enough_output.output_bytes = 3
+            with policy.evaluate(nbsp, enough_output, encoding="utf-8") as ev:
+                self.assertEqual((ev.outcome, ev.accepted), (tp.OUTCOME_PASS, "a b"))
+
+            no_storage = tp.Options.for_max_input(64)
+            no_storage.storage_bytes = 0
+            self.assertEqual(
+                self._status(lambda: policy.evaluate(nbsp, no_storage, encoding="utf-8")),
+                tp.STATUS_STORAGE_CAPACITY,
+            )
+            self.assertEqual(
+                self._status(lambda: tp.scripts(EDITION_ID, "\u0e20\u0e32", no_storage)),
+                tp.STATUS_STORAGE_CAPACITY,
+            )
+
+    def test_reports_carry_no_usage_and_states_only_their_kind(self) -> None:
+        report_options = tp.ReportOptions.default()
+        report_options.observations = 8
+        report_options.edit_map = 1
+        with tp.Policy.build(**PROSE_STRIP) as policy:
+            with policy.evaluate("a\u00a0b", tp.Options.for_max_input(64), report_options) as ev:
+                report = ev.report
+        self.assertNotIn("usage", report)
+        for section in ("counts", "edit_map", "findings", "observations"):
+            self.assertEqual(list(report[f"{section}_state"]), ["kind"], section)
 
 
 if __name__ == "__main__":
