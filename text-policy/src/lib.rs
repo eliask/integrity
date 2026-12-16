@@ -22,6 +22,17 @@ pub mod inspection;
 mod json;
 mod ledger;
 mod location;
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "anatomy",
+    feature = "emoji-data",
+    feature = "pack-latin",
+    feature = "pack-greek",
+    feature = "pack-cyrillic",
+    feature = "pack-cjk"
+))]
+mod matcher_record;
 mod policy;
 mod policy_string;
 mod profile;
