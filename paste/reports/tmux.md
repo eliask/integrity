@@ -9,7 +9,7 @@ Pasted input still misbehaves in other ways:
 - A paste follows focus to another pane.
 - A remapped `intr` or `ISTRIP` still turns a paste into a signal.
 
-Four patches, prepared as separate pull requests, fix these in dependency order. [Stage-by-stage results][stages] · [Conformance by stage][tmux-table] · [Patch series][series]
+Four patches fix these in dependency order. The first is open as [PR #6029][tmux-6029], which links the other three. [Stage-by-stage results][stages] · [Conformance by stage][tmux-table] · [Patch series][series]
 
 ## The four patches
 
@@ -44,6 +44,7 @@ Four patches, prepared as separate pull requests, fix these in dependency order.
 - `send-keys` to a dead pane exits 0.
 - An end marker inside the outer terminal's paste ends it early. Only the outer terminal can prevent that.
 
+[tmux-6029]: https://github.com/tmux/tmux/pull/6029
 [nicm-change]: https://github.com/tmux/tmux/commit/44854257
 [tmux-6003]: https://github.com/tmux/tmux/issues/6003
 [tmux-6006]: https://github.com/tmux/tmux/pull/6006

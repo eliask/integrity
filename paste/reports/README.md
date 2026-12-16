@@ -19,7 +19,7 @@ Check your component’s status and follow its next step to use a fix, review a 
 | [st](st.md) | Selection paste forwards ESC and the usual interrupt, quit and suspend characters. | [Filter in the selection handler][st-selection] |
 | [ghostty-web](ghostty-web.md) | The change to replace controls with spaces in web pastes, with bracketed paste on or off, is open. | [Review PR #193][ghostty-web] |
 | [Zellij](zellij.md) | [#6155][zellij-6155] filters pasted controls on main. Remapped tty settings, invalid UTF-8, the web client and paste exit codes [still fail][zellij-results]. | [Review what still fails](zellij.md#what-still-fails) |
-| [tmux](tmux.md) | Master escapes controls in outer-terminal pastes. Four follow-up patches [treat pastes as text, end stalled pastes, keep recipients and refuse remapped signals][tmux-results]. | [Review the four patches](tmux.md#the-four-patches) |
+| [tmux](tmux.md) | Master escapes controls in outer-terminal pastes. Four follow-up patches [treat pastes as text, end stalled pastes, keep recipients and refuse remapped signals][tmux-results]. | [Follow PR #6029, the first of four][tmux-6029] |
 | [Readline and Bash](readline-bash.md) | A [signal can clear queued input][prompt-results] while Readline is editing. | [Install the Bash guard](../mitigations/bash/README.md) |
 | [zsh](zsh.md) | The local prompt guard has a [gap at command handoff][zsh-handoff]. | [Install the zsh guard](../mitigations/zsh/README.md) |
 
@@ -46,5 +46,6 @@ Check your component’s status and follow its next step to use a fix, review a 
 [zellij-6155]: https://github.com/zellij-org/zellij/pull/6155
 [zellij-results]: ../evidence/2026-12-14-conformance.md#zellij-before-and-after-6155
 [tmux-results]: ../evidence/2026-12-14-conformance.md#tmux-stage-by-stage
+[tmux-6029]: https://github.com/tmux/tmux/pull/6029
 [prompt-results]: ../evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line
 [zsh-handoff]: ../evidence/2026-12-10-default-guard.md#command-end

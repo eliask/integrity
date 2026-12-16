@@ -80,7 +80,7 @@ next = "[Review what still fails](zellij.md#what-still-fails)"
 page = "tmux.md"
 component = "tmux"
 status = "Master escapes controls in outer-terminal pastes. Four follow-up patches [treat pastes as text, end stalled pastes, keep recipients and refuse remapped signals][tmux-results]."
-next = "[Review the four patches](tmux.md#the-four-patches)"
+next = "[Follow PR #6029, the first of four][tmux-6029]"
 
 [[reports]]
 page = "readline-bash.md"
