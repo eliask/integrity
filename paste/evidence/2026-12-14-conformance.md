@@ -188,6 +188,7 @@ Direct input fails the editing, flow-control and signal cases. That is the termi
   - split inside the start marker, it arrives as typed text, and a kitty-encoded Ctrl+C inside it becomes a real `^C`;
   - split inside a 4-byte character, the character is dropped.
 - Shared with the maintainers in [discussion #3145](https://github.com/Gaurav-Gosain/tuios/discussions/3145).
+- The maintainer reran this suite and fixed the input path on main in `889e7cf`, `399ab16` and `3c1a805`: split start markers, split 4-byte characters, terminal replies and high bytes inside a paste, and a paste with no end marker. These results are for 0.13.3; main has not been measured here yet.
 
 ## Zellij before and after #6155
 
