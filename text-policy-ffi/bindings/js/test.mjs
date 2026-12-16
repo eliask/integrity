@@ -2,19 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
-  AFFINITY_LEFT,
-  AFFINITY_NONE,
   Budget,
   EXHAUSTION_INPUT_BYTES,
   OUTCOME_INCOMPLETE,
   OUTCOME_PASS,
   OUTCOME_REFUSE,
-  PROJECTION_AMBIGUOUS,
-  PROJECTION_DELETED_LEFT,
-  PROJECTION_DELETED_RIGHT,
-  PROJECTION_EXACT,
-  PROJECTION_INVALID,
-  PROJECTION_UNAVAILABLE,
   REFUSAL_INVALID_ENCODING,
   REFUSAL_RULE,
   ReportOptions,
@@ -274,9 +266,6 @@ test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer det
       );
       assert.equal(ev.outcome, OUTCOME_PASS);
       assert.equal(ev.accepted.length, size);
-      const proj = ev.projectSpan(10, 20, 1024);
-      assert.equal(proj.kind, PROJECTION_EXACT);
-      assert.deepEqual(proj.span, [10, 20]);
       assert.equal(ev.report.counts.input.scalars, size);
     } finally {
       ev.dispose();
@@ -321,7 +310,7 @@ test("JS string lone surrogates are preserved verbatim with exact utf16-units sp
   }
 });
 
-test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC span projection and embedded NUL", () => {
+test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
   const prose = tp.Policy.compile(PROSE_UNRESTRICTED);
   const allowNul = tp.Policy.compile(EMPTY_UNRESTRICTED);
   const budget = tp.Budget.forMaxInput(1024);
@@ -329,7 +318,7 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC span projection and embedded NUL", (
   opts.editMap = true;
 
   try {
-    // UTF-8 BOM + "e\u0301 @name" -> "@name" [7,12) projects to Exact([3, 8))
+    // UTF-8 BOM + "e\u0301 @name" -> "\u00e9 @name"
     const utf8Bom = new Uint8Array([
       0xef, 0xbb, 0xbf, 0x65, 0xcc, 0x81, 0x20, 0x40, 0x6e, 0x61, 0x6d, 0x65,
     ]);
@@ -338,25 +327,6 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC span projection and embedded NUL", (
       assert.equal(ev8.outcome, OUTCOME_PASS);
       assert.equal(ev8.accepted, "\u00e9 @name");
       assert.deepEqual(ev8.report.consumed_signature, [0, 3]);
-
-      const projExact = ev8.projectSpan(7, 12, 1024);
-      assert.equal(projExact.kind, PROJECTION_EXACT);
-      assert.deepEqual(projExact.span, [3, 8]);
-      assert.equal(projExact.affinity, AFFINITY_NONE);
-
-      const projBom = ev8.projectSpan(0, 3, 1024);
-      assert.equal(projBom.kind, PROJECTION_DELETED_LEFT);
-      assert.equal(projBom.offset, 0);
-      assert.equal(projBom.affinity, AFFINITY_LEFT);
-
-      const projAmbig = ev8.projectSpan(3, 4, 1024);
-      assert.equal(projAmbig.kind, PROJECTION_AMBIGUOUS);
-      assert.deepEqual(projAmbig.span, [0, 2]);
-
-      const projZeroWork = ev8.projectSpan(7, 12, 0);
-      assert.equal(projZeroWork.kind, PROJECTION_UNAVAILABLE);
-
-      assert.throws(() => ev8.projectSpan(8, 3, 1024), TextPolicyError);
     } finally {
       ev8.dispose();
     }
@@ -370,9 +340,6 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC span projection and embedded NUL", (
       assert.equal(evLe.outcome, OUTCOME_PASS);
       assert.equal(evLe.accepted, "\u00e9 @name");
       assert.deepEqual(evLe.report.consumed_signature, [0, 2]);
-      const proj = evLe.projectSpan(8, 18, 1024);
-      assert.equal(proj.kind, PROJECTION_EXACT);
-      assert.deepEqual(proj.span, [3, 8]);
     } finally {
       evLe.dispose();
     }
@@ -386,9 +353,6 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC span projection and embedded NUL", (
       assert.equal(evBe.outcome, OUTCOME_PASS);
       assert.equal(evBe.accepted, "\u00e9 @name");
       assert.deepEqual(evBe.report.consumed_signature, [0, 2]);
-      const proj = evBe.projectSpan(8, 18, 1024);
-      assert.equal(proj.kind, PROJECTION_EXACT);
-      assert.deepEqual(proj.span, [3, 8]);
     } finally {
       evBe.dispose();
     }
@@ -414,8 +378,6 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC span projection and embedded NUL", (
 
     // Zero-initialized Budget passes empty input when the policy permits empty, and fails closed
     // with Incomplete(InputBytes) for any non-empty input.
-    const zeroProj = new Uint8Array(40);
-    assert.equal(zeroProj[0], PROJECTION_INVALID);
     const evEmpty = prose.evaluate("", new Budget());
     try {
       assert.equal(evEmpty.outcome, OUTCOME_PASS);
@@ -502,14 +464,6 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
     editMap: true,
   });
 
-  const projKindMap = {
-    exact: PROJECTION_EXACT,
-    ambiguous: PROJECTION_AMBIGUOUS,
-    deleted_left: PROJECTION_DELETED_LEFT,
-    deleted_right: PROJECTION_DELETED_RIGHT,
-    unavailable: PROJECTION_UNAVAILABLE,
-  };
-
   const encoder = new TextEncoder();
 
   for (const vec of doc.vectors) {
@@ -572,17 +526,6 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
             assert.equal(act.replacement, e.replacement, `${rctx}.replacement`);
             assert.deepEqual(act.output_span, e.final_span, `${rctx}.output_span`);
             checkAttribution(act.original_attribution, e.attribution, `${rctx}.attribution`);
-          }
-
-          for (let i = 0; i < (exp.edit_map_projections ?? []).length; i += 1) {
-            const p = exp.edit_map_projections[i];
-            const proj = ev.projectSpan(p.original[0], p.original[1], 1024);
-            assert.equal(proj.kind, projKindMap[p.expected.kind], `${vid}.proj[${i}].kind`);
-            if (p.expected.kind === "exact") {
-              assert.deepEqual(proj.span, p.expected.span, `${vid}.proj[${i}].span`);
-            } else if (p.expected.kind === "ambiguous") {
-              assert.deepEqual(proj.span, p.expected.covering, `${vid}.proj[${i}].covering`);
-            }
           }
         } else if (exp.outcome === "refuse") {
           assert.equal(ev.outcome, OUTCOME_REFUSE, `${vid}.outcome`);

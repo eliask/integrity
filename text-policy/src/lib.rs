@@ -36,11 +36,10 @@ pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
     decode_ingress_with_accounting,
 };
-pub use ledger::{RawReplayRecord, RepairLedger, RepairRecord, ReplayError};
+pub use ledger::{RepairLedger, RepairRecord};
 pub use location::{
-    Affinity, Anchor, Attribution, CoalescedRecord, EditBlock, EditMap, EditPass, IngressMap,
-    IngressMapBuildError, IngressMapBuilder, Offset, OffsetUnit, ProjectedSpan, SourceEncoding,
-    SourceId, SourceInfo, SourceStage, Span, SpanSet,
+    Affinity, Anchor, Attribution, Offset, OffsetUnit, SourceEncoding, SourceId, SourceInfo,
+    SourceStage, Span, SpanSet,
 };
 pub use policy::{
     BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,

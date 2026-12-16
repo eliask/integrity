@@ -11,7 +11,7 @@ The crate is adopting this contract in stages before its first release. Until it
 - The baseline records the pre-1.0 UTF-8 refusal, repair, equivalence and field maximum examples, including elementary repair ranges in original input bytes. [core-1-baseline.json](vectors/core-1-baseline.json)
 - The semantic conformance suite specifies budget-free `core@1` evaluation vectors across all five ingress forms, encoding refusals, coalesced repair ledgers, refusal tie-breaks, declared equivalences and re-entry counterexamples using embedded schema-1 policy documents. [semantic-core-1.json](vectors/semantic-core-1.json)
 - The accounting conformance suite specifies resource-bounded evaluation, monotonicity sweeps and bounded optional reporting vectors pinned to `text-policy-accounting-v1`. [accounting-v1.json](vectors/accounting-v1.json)
-- The Rust conformance runner executes both portable suites through the public `text-policy` APIs (`PolicySpec`, `Profile::from_policy_doc`, `Profile::evaluate_with_options`, `inspect_input` and `RepairLedger::replay`). [conformance_vectors.rs](../tests/conformance_vectors.rs)
+- The Rust conformance runner executes both portable suites through the public `text-policy` APIs (`PolicySpec`, `Profile::from_policy_doc`, `Profile::evaluate_with_options` and `inspect_input`) and replays each ledger with an independent verifier in the test tree. [conformance_vectors.rs](../tests/conformance_vectors.rs) · [replay.rs](../tests/support/replay.rs)
 
 ## Run the vector tools
 

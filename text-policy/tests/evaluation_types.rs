@@ -3,13 +3,13 @@
 
 use std::borrow::Cow;
 
-use bounded_unicode::{Edition, Meter};
+use bounded_unicode::Edition;
 use text_policy::{
     Attribution, Budget, BuildError, Class, DecidingTarget, EncodingErrorKind, Exhaustion, FieldId,
     FindingKind, FitBoundary, IngressConfig, Input, Limits, MeasureOutcome, Offset, OffsetUnit,
-    Outcome, PackId, PolicyBuilder, PolicyMatcher, Profile, ProjectedSpan, RefusalClass,
-    RefusalReason, RepairConflictCause, RepairImpact, Repertoire, ReportOptions, RuleId,
-    SectionState, SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input, measure_input,
+    Outcome, PackId, PolicyBuilder, PolicyMatcher, Profile, RefusalClass, RefusalReason,
+    RepairConflictCause, RepairImpact, Repertoire, ReportOptions, RuleId, SectionState,
+    SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input, measure_input,
 };
 
 const ORIG: SourceId = SourceId::new(1);
@@ -23,29 +23,6 @@ fn full_budget() -> Budget {
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
     Span::new(source, start, end).unwrap()
-}
-
-struct TestAccounting {
-    remaining: usize,
-}
-
-#[derive(Debug)]
-struct Exhausted;
-
-impl TestAccounting {
-    fn new(limit: usize) -> Self {
-        Self { remaining: limit }
-    }
-}
-
-impl Meter for TestAccounting {
-    type Error = Exhausted;
-
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-        let steps = usize::try_from(units).map_err(|_| Exhausted)?;
-        self.remaining = self.remaining.checked_sub(steps).ok_or(Exhausted)?;
-        Ok(())
-    }
 }
 
 fn nfc_profile(strip_bom: bool) -> Profile {
@@ -75,7 +52,7 @@ fn prose_latin() -> Profile {
 }
 
 #[test]
-fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
+fn pass_across_all_five_ingress_forms() {
     let profile_strip = nfc_profile(true);
     let profile_text = nfc_profile(false);
     let opts = ReportOptions::new().edit_map(true).observations(16);
@@ -103,27 +80,7 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         RepairImpact::Spelling
     );
 
-    let edit_map = acc_str.edit_map().unwrap();
-    let out_id = edit_map.output_source().id();
-    let mut accounting = TestAccounting::new(100);
-    // Facet "@name" at [4, 9) in original UTF-8 projects to [3, 8) in output.
-    assert_eq!(
-        edit_map
-            .project_span(span(ORIG, 4, 9), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(out_id, 3, 8))
-    );
-    // Splitting NFC interior [0, 3) at [0, 1) projects to Ambiguous covering [0, 2).
-    assert_eq!(
-        edit_map
-            .project_span(span(ORIG, 0, 1), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Ambiguous {
-            covering: span(out_id, 0, 2)
-        }
-    );
     assert_eq!(ev_str.report().edit_map_state(), SectionState::Complete);
-    assert!(ev_str.report().edit_map().is_some());
     assert_eq!(ev_str.report().counts_state(), SectionState::Complete);
     assert_eq!(ev_str.report().input_counts().unwrap().bytes, 9);
     assert_eq!(ev_str.report().output_counts().unwrap().bytes, 8);
@@ -166,13 +123,6 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         acc_utf8.ledger().records()[0].attribution(),
         &Attribution::Exact(span(ORIG, 3, 6))
     );
-    let map_utf8 = acc_utf8.edit_map().unwrap();
-    assert_eq!(
-        map_utf8
-            .project_span(span(ORIG, 7, 12), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(map_utf8.output_source().id(), 3, 8))
-    );
 
     // 3. UTF-16LE + BOM: FF FE + "e\u{0301} @name"
     let mut le_bytes = vec![0xFF, 0xFE];
@@ -188,13 +138,6 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         acc_le.ledger().records()[0].attribution(),
         &Attribution::Exact(span(ORIG, 2, 6))
     );
-    let map_le = acc_le.edit_map().unwrap();
-    assert_eq!(
-        map_le
-            .project_span(span(ORIG, 8, 18), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(map_le.output_source().id(), 3, 8))
-    );
 
     // 4. UTF-16BE (no BOM): "e\u{0301} @name"
     let mut be_bytes = Vec::new();
@@ -209,13 +152,6 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
     assert_eq!(
         acc_be.ledger().records()[0].attribution(),
         &Attribution::Exact(span(ORIG, 0, 4))
-    );
-    let map_be = acc_be.edit_map().unwrap();
-    assert_eq!(
-        map_be
-            .project_span(span(ORIG, 6, 16), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(map_be.output_source().id(), 3, 8))
     );
 
     // 5. Native UTF-16 units: "e\u{0301} @name"
@@ -233,22 +169,13 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         ev_units.report().sources()[0].offset_unit(),
         OffsetUnit::Utf16Units
     );
-    let map_units = acc_units.edit_map().unwrap();
-    assert_eq!(
-        map_units
-            .project_span(span(ORIG, 3, 8), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(map_units.output_source().id(), 3, 8))
-    );
 
-    // Default ReportOptions omits EditMap.
+    // Default ReportOptions omits the edit-map section.
     let ev_default = profile_text.evaluate_with_options(
         "e\u{0301} @name",
         full_budget(),
         &ReportOptions::default(),
     );
-    assert!(ev_default.accepted().unwrap().edit_map().is_none());
-    assert!(ev_default.report().edit_map().is_none());
     assert_eq!(ev_default.report().edit_map_state(), SectionState::Omitted);
 
     // Incomplete outcome on exhausted budget.

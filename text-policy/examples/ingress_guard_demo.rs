@@ -3,9 +3,8 @@ use std::fmt;
 
 use bounded_unicode::Edition;
 use text_policy::{
-    Accepted, Attribution, Budget, DecidingTarget, FieldId, Outcome, PackId, PackSet,
-    PolicyBuilder, PolicySpec, Profile, ProjectedSpan, Repertoire, ReportOptions, ResolvedPolicy,
-    RuleId, Span,
+    Attribution, Budget, DecidingTarget, FieldId, Outcome, PackId, PackSet, PolicyBuilder,
+    PolicySpec, Profile, Repertoire, ReportOptions, ResolvedPolicy, RuleId,
 };
 
 #[derive(Debug)]
@@ -111,17 +110,12 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
         _ => return fail("expected mixed-script homograph to be refused"),
     }
 
-    // Trap 4: Messy copy-paste repaired and verified via RepairLedger::replay
+    // Trap 4: Messy copy-paste repaired, each repair recorded in the ledger
     let paste_input = "Line 1\r\nCaf\u{00E9}\u{200B}e\u{0301}";
     let paste_eval =
         profile.evaluate_with_options(paste_input, standard_budget, &ReportOptions::default());
     match paste_eval.outcome() {
         Outcome::Pass(accepted) => {
-            let accepted: &Accepted<'_> = accepted;
-            let replayed = accepted.ledger().replay(paste_input, resolved)?;
-            if replayed != accepted.as_str() {
-                return fail("ledger replay did not reproduce accepted output");
-            }
             let rules: Vec<&str> = accepted
                 .ledger()
                 .records()
@@ -129,7 +123,7 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
                 .map(|r| r.rule().as_str())
                 .collect();
             println!(
-                "  [4] Messy copy-paste -> Pass ({:?}), {} repairs [{}], replay verified",
+                "  [4] Messy copy-paste -> Pass ({:?}), {} repairs [{}]",
                 accepted.as_str(),
                 accepted.ledger().len(),
                 rules.join(", "),
@@ -157,69 +151,6 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
             println!("  [5] Combining-mark DoS -> Incomplete ({exhaustion}), no partial output");
         }
         _ => return fail("expected combining-mark DoS input to return Incomplete"),
-    }
-
-    Ok(())
-}
-
-fn run_mention_projection(profile: &Profile) -> Result<(), Box<dyn Error>> {
-    println!("\n== 2. Structured annotation / mention projection ==");
-    let draft = "e\u{0301} @alice";
-    let eval = profile.evaluate_with_options(
-        draft,
-        Budget::for_max_input(256),
-        &ReportOptions::new().edit_map(true),
-    );
-    let Outcome::Pass(accepted) = eval.outcome() else {
-        return fail("expected mention draft to pass");
-    };
-    let Some(edit_map) = accepted.edit_map() else {
-        return fail("expected EditMap when edit_map(true) was requested");
-    };
-    let orig_id = edit_map.original_source().id();
-    let mut meter = text_policy::WorkBudget::new(100_000);
-
-    // "@alice" starts at byte 4 ("e" + U+0301 + " ") and ends at byte 10.
-    let Some(mention_span) = Span::new(orig_id, 4, 10) else {
-        return fail("invalid mention span");
-    };
-    let projected_mention = edit_map
-        .project_span(mention_span, &mut meter)
-        .map_err(|_| DemoCheckError(String::from("projection work exhausted")))?;
-    match projected_mention {
-        ProjectedSpan::Exact(out_span) => {
-            let slice = out_span
-                .as_usize_range()
-                .and_then(|r| accepted.as_str().get(r))
-                .ok_or_else(|| {
-                    DemoCheckError(String::from("projected mention range out of bounds"))
-                })?;
-            println!(
-                "  Original [4..10) -> Exact [{}..{}) ({slice:?}) in {:?}",
-                out_span.start(),
-                out_span.end(),
-                accepted.as_str(),
-            );
-        }
-        _ => return fail("expected Exact projection for @alice"),
-    }
-
-    // Splitting inside "e\u{0301}" ([0..3)) at [0..1) must report Ambiguous instead of shifting.
-    let Some(split_span) = Span::new(orig_id, 0, 1) else {
-        return fail("invalid split span");
-    };
-    let projected_split = edit_map
-        .project_span(split_span, &mut meter)
-        .map_err(|_| DemoCheckError(String::from("projection work exhausted")))?;
-    match projected_split {
-        ProjectedSpan::Ambiguous { covering } => {
-            println!(
-                "  Split boundary [0..1) inside e+U+0301 -> Ambiguous covering [{}..{}) (refused shift)",
-                covering.start(),
-                covering.end(),
-            );
-        }
-        _ => return fail("expected Ambiguous projection for split normalized cluster"),
     }
 
     Ok(())
@@ -254,7 +185,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     run_five_traps(&profile, &resolved)?;
-    run_mention_projection(&profile)?;
 
     Ok(())
 }

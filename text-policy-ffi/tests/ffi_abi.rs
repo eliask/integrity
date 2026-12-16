@@ -65,9 +65,6 @@ fn abi_version_and_null_fail_closed_defaults() {
         tp_evaluation_free(ptr::null_mut());
     }
 
-    let zero_proj = tp_projected_span_t::default();
-    assert_eq!(zero_proj.kind, TP_PROJECTION_INVALID);
-
     let mut budget = tp_budget_t::default();
     // SAFETY: `budget` is a valid stack slot.
     assert_eq!(
@@ -279,7 +276,7 @@ fn policy_compile_errors_and_canonical_digest_parity() {
 }
 
 #[test]
-fn utf8_and_utf16le_bom_nfc_projection_and_ownership_independence() {
+fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
     let policy = match compile_policy(PROSE_UNRESTRICTED_JSON) {
         Ok(p) => p,
         Err(e) => {
@@ -415,53 +412,6 @@ fn utf8_and_utf16le_bom_nfc_projection_and_ownership_independence() {
         );
         assert!(needed > 4);
         assert_eq!(tp_evaluation_outcome(eval), TP_OUTCOME_PASS);
-    }
-
-    // Span projections across BOM + NFC:
-    let mut proj = tp_projected_span_t::default();
-    // SAFETY: `eval` and `proj` are valid.
-    unsafe {
-        // "@name" at [7, 12) -> [3, 8)
-        assert_eq!(
-            tp_evaluation_project_span(eval, 7, 12, 1024, &raw mut proj),
-            TP_STATUS_OK
-        );
-        assert_eq!(proj.kind, TP_PROJECTION_EXACT);
-        assert_eq!(proj.start, 3);
-        assert_eq!(proj.end, 8);
-
-        // Partial "e" of "e\u0301" at [3, 4) -> ambiguous [0, 2)
-        assert_eq!(
-            tp_evaluation_project_span(eval, 3, 4, 1024, &raw mut proj),
-            TP_STATUS_OK
-        );
-        assert_eq!(proj.kind, TP_PROJECTION_AMBIGUOUS);
-        assert_eq!(proj.start, 0);
-        assert_eq!(proj.end, 2);
-
-        // Consumed BOM at [0, 3) -> deleted left at 0
-        assert_eq!(
-            tp_evaluation_project_span(eval, 0, 3, 1024, &raw mut proj),
-            TP_STATUS_OK
-        );
-        assert_eq!(proj.kind, TP_PROJECTION_DELETED_LEFT);
-        assert_eq!(proj.offset, 0);
-        assert_eq!(proj.affinity, TP_AFFINITY_LEFT);
-
-        // Zero work budget -> unavailable
-        assert_eq!(
-            tp_evaluation_project_span(eval, 7, 12, 0, &raw mut proj),
-            TP_STATUS_OK
-        );
-        assert_eq!(proj.kind, TP_PROJECTION_UNAVAILABLE);
-
-        // Invalid range -> INVALID_ARGUMENT and TP_PROJECTION_INVALID
-        assert_eq!(
-            tp_evaluation_project_span(eval, 10, 5, 1024, &raw mut proj),
-            TP_STATUS_INVALID_ARGUMENT
-        );
-        assert_eq!(proj.kind, TP_PROJECTION_INVALID);
-
         tp_evaluation_free(eval);
     }
 
@@ -483,18 +433,6 @@ fn utf8_and_utf16le_bom_nfc_projection_and_ownership_independence() {
             TP_STATUS_OK
         );
         assert_eq!(tp_evaluation_outcome(eval_le), TP_OUTCOME_PASS);
-        assert_eq!(
-            tp_evaluation_project_span(eval_le, 0, 2, 1024, &raw mut proj),
-            TP_STATUS_OK
-        );
-        assert_eq!(proj.kind, TP_PROJECTION_DELETED_LEFT);
-        assert_eq!(
-            tp_evaluation_project_span(eval_le, 6, 8, 1024, &raw mut proj),
-            TP_STATUS_OK
-        );
-        assert_eq!(proj.kind, TP_PROJECTION_EXACT);
-        assert_eq!(proj.start, 2);
-        assert_eq!(proj.end, 3);
         tp_evaluation_free(eval_le);
 
         // Empty input with NULL pointer is valid.

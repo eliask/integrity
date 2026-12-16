@@ -14,13 +14,12 @@ use crate::execution::{
 };
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
 use crate::ledger::replay_entries_tracked;
-use crate::location::{SourceList, SpanComputeError};
+use crate::location::{EditMap, EditPass, SourceList, SpanComputeError};
 use crate::profile::{RepairConflictCause, rewrite};
 use crate::{
-    Attribution, BomMode, Budget, Classes, Counts, EditMap, EditPass, EncodingFailure, FieldId,
-    FindingKind, IngressConfig, Input, Offset, OffsetUnit, PolicyMatcher, Profile, RepairLedger,
-    RepairRecord, ResolvedPolicy, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span,
-    Unit, scan,
+    Attribution, BomMode, Budget, Classes, Counts, EncodingFailure, FieldId, FindingKind,
+    IngressConfig, Input, Offset, OffsetUnit, PolicyMatcher, Profile, RepairLedger, RepairRecord,
+    ResolvedPolicy, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit, scan,
 };
 
 const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -129,11 +128,6 @@ impl<'a> Accepted<'a> {
     /// Complete coalesced repair ledger proving all authorized edits from decoded input to output.
     pub const fn ledger(&self) -> &RepairLedger {
         &self.ledger
-    }
-
-    /// Optional correspondence map for projecting original spans forward to output.
-    pub const fn edit_map(&self) -> Option<&EditMap> {
-        self.edit_map.as_ref()
     }
 
     /// Original-coordinate span of a consumed leading byte-order mark, if any.
@@ -677,7 +671,7 @@ impl ReportOptions {
         self
     }
 
-    /// Retain [`EditMap`] on [`Accepted::edit_map`] and [`Report::edit_map`].
+    /// Request the edit-map section, whose completeness [`Report::edit_map_state`] reports.
     pub const fn edit_map(mut self, enabled: bool) -> Self {
         self.edit_map = enabled;
         self
@@ -813,11 +807,6 @@ impl Report {
     /// Number of neutral observations omitted due to the [`ReportOptions::observations`] cap.
     pub const fn omitted_observations(&self) -> usize {
         self.omitted_observations
-    }
-
-    /// Correspondence edit map when enabled via [`ReportOptions::edit_map`] on a pass.
-    pub const fn edit_map(&self) -> Option<&EditMap> {
-        self.edit_map.as_ref()
     }
 
     /// Per-unit limit reports for all configured bounds.
@@ -3596,7 +3585,7 @@ mod slice_b_tests {
             or.edit_map_state(),
             "{ctx}: edit_map_state"
         );
-        assert_eq!(ar.edit_map(), or.edit_map(), "{ctx}: edit_map");
+        assert_eq!(ar.edit_map, or.edit_map, "{ctx}: edit_map");
         assert_eq!(ar.limits(), or.limits(), "{ctx}: limits");
         assert_eq!(ar.sources(), or.sources(), "{ctx}: sources");
         assert_eq!(

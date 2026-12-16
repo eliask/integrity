@@ -6,8 +6,8 @@ use text_policy::{
     Attribution, BomMode, Budget, BuildError, DecidingTarget, EncodingErrorKind, Exhaustion,
     FieldId, FitBoundary, IngressConfig, IngressMode, Input, LimitBounds, Limits, MAX_POLICY_INT,
     Outcome, PackId, PackSet, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
-    ProjectedSpan, RefusalClass, RefusalReason, Repertoire, ReportOptions, ResolvedPolicy,
-    RuleAction, RuleEntry, RuleId, Span, Stage, Unit,
+    RefusalClass, RefusalReason, Repertoire, ReportOptions, ResolvedPolicy, RuleAction, RuleEntry,
+    RuleId, Stage, Unit,
 };
 
 fn latin_repertoire() -> Repertoire {
@@ -1325,23 +1325,15 @@ fn unsupported_emoji_repair_and_non_core_documents_are_rejected() {
 }
 
 #[test]
-fn strip_encoded_signature_composes_with_edit_map() {
-    struct UnlimitedMeter;
-    impl bounded_unicode::Meter for UnlimitedMeter {
-        type Error = std::convert::Infallible;
-        fn charge(&mut self, _units: u64) -> Result<(), Self::Error> {
-            Ok(())
-        }
-    }
-
+fn strip_encoded_signature_keeps_original_coordinates() {
     let budget = Budget::new()
         .with_input_bytes(4096)
         .with_work(262_144)
         .with_output_bytes(4096);
     let strip = IngressConfig::strip_encoded_signature();
-    let opts = ReportOptions::new().edit_map(true);
+    let opts = ReportOptions::new();
 
-    // 1. StripEncodedSignature on EF BB BF + "abcdef": raw byte spans shift by -3.
+    // 1. StripEncodedSignature on EF BB BF + "abcdef" reports the signature at [0, 3).
     let strip_only = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .ingress(strip)
@@ -1360,18 +1352,8 @@ fn strip_encoded_signature_composes_with_edit_map() {
         acc.consumed_signature().map(|s| s.start()..s.end()),
         Some(0..3)
     );
-    let map = acc.edit_map().unwrap();
-    let src_id = res.report().sources().first().unwrap().id();
-    let p1 = map
-        .project_span(Span::new(src_id, 3, 4).unwrap(), &mut UnlimitedMeter)
-        .unwrap();
-    let p2 = map
-        .project_span(Span::new(src_id, 8, 9).unwrap(), &mut UnlimitedMeter)
-        .unwrap();
-    assert!(matches!(p1, ProjectedSpan::Exact(s) if s.start() == 0 && s.end() == 1));
-    assert!(matches!(p2, ProjectedSpan::Exact(s) if s.start() == 5 && s.end() == 6));
 
-    // BomMode::Text preserves U+FEFF and keeps raw byte offsets unchanged.
+    // BomMode::Text preserves U+FEFF.
     let keep_bom = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .ingress(IngressConfig::strict_text())
@@ -1387,15 +1369,8 @@ fn strip_encoded_signature_composes_with_edit_map() {
     };
     assert_eq!(kept_acc.as_str(), "\u{FEFF}abcdef");
     assert_eq!(kept_acc.consumed_signature(), None);
-    let kept_src = kept.report().sources().first().unwrap().id();
-    let kept_proj = kept_acc
-        .edit_map()
-        .unwrap()
-        .project_span(Span::new(kept_src, 3, 4).unwrap(), &mut UnlimitedMeter)
-        .unwrap();
-    assert!(matches!(kept_proj, ProjectedSpan::Exact(s) if s.start() == 3 && s.end() == 4));
 
-    // 2. Composed BOM strip + non-nfc@1 repair: [7, 12) ("@name") -> output [3, 8).
+    // 2. Composed BOM strip + non-nfc@1 repair attributes the repair to original bytes [3, 6).
     let strip_nfc = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .ingress(strip)
@@ -1418,16 +1393,6 @@ fn strip_encoded_signature_composes_with_edit_map() {
         nfc_acc.consumed_signature().map(|s| s.start()..s.end()),
         Some(0..3)
     );
-    let nfc_src = nfc_res.report().sources().first().unwrap().id();
-    let projected_handle = nfc_acc
-        .edit_map()
-        .unwrap()
-        .project_span(Span::new(nfc_src, 7, 12).unwrap(), &mut UnlimitedMeter)
-        .unwrap();
-    assert!(matches!(
-        projected_handle,
-        ProjectedSpan::Exact(s) if s.start() == 3 && s.end() == 8
-    ));
     assert_eq!(
         nfc_acc
             .ledger()
@@ -1442,25 +1407,6 @@ fn strip_encoded_signature_composes_with_edit_map() {
             .collect::<Vec<_>>(),
         [(RuleId::NON_NFC_V1, 3..6)]
     );
-
-    // 3. Spans touching deleted BOM trim to surviving text or Deleted; splitting NFC is Ambiguous.
-    let deleted_bom = map
-        .project_span(Span::new(src_id, 0, 3).unwrap(), &mut UnlimitedMeter)
-        .unwrap();
-    assert!(matches!(deleted_bom, ProjectedSpan::Deleted(_)));
-    let crosses_bom = map
-        .project_span(Span::new(src_id, 0, 4).unwrap(), &mut UnlimitedMeter)
-        .unwrap();
-    assert!(matches!(
-        crosses_bom,
-        ProjectedSpan::Exact(s) if s.start() == 0 && s.end() == 1
-    ));
-    let crosses_nfc = nfc_acc
-        .edit_map()
-        .unwrap()
-        .project_span(Span::new(nfc_src, 3, 4).unwrap(), &mut UnlimitedMeter)
-        .unwrap();
-    assert!(matches!(crosses_nfc, ProjectedSpan::Ambiguous { .. }));
 }
 
 #[test]

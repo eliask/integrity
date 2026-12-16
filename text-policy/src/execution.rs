@@ -507,10 +507,6 @@ impl<T> TrackedVec<T> {
         Ok(())
     }
 
-    pub(crate) fn into_vec(self) -> Vec<T> {
-        self.inner
-    }
-
     pub(crate) fn release(&mut self, storage: Option<&mut StorageAccount>) {
         let bytes = self.requested_bytes();
         self.inner = Vec::new();

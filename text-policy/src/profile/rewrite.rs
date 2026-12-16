@@ -7,10 +7,8 @@ use bounded_unicode::{Edition, grapheme};
 
 use crate::accounting::{Accounting, WorkMeter, require_output_bytes};
 use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
-use crate::{
-    EditBlock, EditPass, Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId, checks,
-    scan,
-};
+use crate::location::{EditBlock, EditPass};
+use crate::{Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId, checks, scan};
 
 const INLINE_REPEAT_CAP: usize = 64;
 const NEWLINES_64: &str = "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n";

@@ -400,7 +400,7 @@ reason = "Needed for a mixed-digit signal such as 1 followed by ARABIC-INDIC DIG
 id = "crlf"
 status = "matches only"
 facts = ["rule/cr@1", "rule/line-breaks@1", "rule/controls-except-tab-lf@1"]
-tests = ["worked_ledger_2_label_tab_nbsp_hyphen_nfd_space_crlf", "controls_except_lf_refuses_tab_cr_and_all_cc_except_lf"]
+tests = ["worked_ledgers_all_eight_through_real_engine", "controls_except_lf_refuses_tab_cr_and_all_cc_except_lf"]
 note = "CRLF counts as one line break."
 
 [[mechanism]]

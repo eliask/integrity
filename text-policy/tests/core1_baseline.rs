@@ -3,16 +3,22 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
+mod support {
+    pub mod replay;
+}
+
+use support::replay::{Replay, replay_raw};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use bounded_unicode::Edition;
 use text_policy::{
-    Attribution, Budget, BuildError, DecidingTarget, EditMap, Exhaustion, FindingKind, FitBoundary,
-    Input, JcsInt, JcsObject, JcsValue, Offset, Outcome, ParseLimits, PolicyBuilder,
-    PolicyDocumentError, PolicyMatcher, PolicySpec, Profile, RefusalClass, RefusalReason,
-    RepairConflictCause, RepairLedger, Repertoire, ReportOptions, ResolvedPolicy, RuleId, SourceId,
-    Span, SpanSet, Unit, decode_ingress,
+    Attribution, Budget, BuildError, DecidingTarget, Exhaustion, FindingKind, FitBoundary, Input,
+    JcsInt, JcsObject, JcsValue, Offset, Outcome, ParseLimits, PolicyBuilder, PolicyDocumentError,
+    PolicyMatcher, PolicySpec, Profile, RefusalClass, RefusalReason, RepairConflictCause,
+    Repertoire, ReportOptions, ResolvedPolicy, RuleId, SourceId, Span, SpanSet, Unit,
+    decode_ingress,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -510,23 +516,7 @@ fn refusal_examples() {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LedgerProjection {
     DirectElementaryParity,
-    CoalescedWithEditBlocks,
-}
-
-fn assert_edit_map_elementary_steps(
-    edit_map: &EditMap,
-    expected_steps: &[(RuleId, Attribution)],
-    id: &str,
-) {
-    let mut actual_steps = Vec::new();
-    for (pass_idx, pass) in edit_map.passes().iter().enumerate() {
-        for block in pass.edits() {
-            let r = block.record_before();
-            let attr = edit_map.attribute_pass_range(pass_idx, r.start, r.end);
-            actual_steps.push((pass.rule(), attr));
-        }
-    }
-    assert_eq!(actual_steps, expected_steps, "{id}");
+    Coalesced,
 }
 
 #[test]
@@ -540,10 +530,7 @@ fn worked_ledgers() {
             "l2-label-tab-nbsp-hyphen-nfd-space-crlf",
             LedgerProjection::DirectElementaryParity,
         ),
-        (
-            "l3-prose-nbsp-zwsp-thinsp-cr",
-            LedgerProjection::CoalescedWithEditBlocks,
-        ),
+        ("l3-prose-nbsp-zwsp-thinsp-cr", LedgerProjection::Coalesced),
         (
             "l4-label-cr-zwsp-sp-tab-a-nbsp",
             LedgerProjection::DirectElementaryParity,
@@ -554,7 +541,7 @@ fn worked_ledgers() {
         ),
         (
             "l6-space-variants-and-outer-all-ws",
-            LedgerProjection::CoalescedWithEditBlocks,
+            LedgerProjection::Coalesced,
         ),
         (
             "l7-nfc-reorder-common-edges",
@@ -562,7 +549,7 @@ fn worked_ledgers() {
         ),
         (
             "l8-prose-adjacent-nfc-segments",
-            LedgerProjection::CoalescedWithEditBlocks,
+            LedgerProjection::Coalesced,
         ),
     ]
     .into_iter()
@@ -597,7 +584,7 @@ fn worked_ledgers() {
             "{id}"
         );
         assert_eq!(
-            RepairLedger::replay_raw(
+            replay_raw(
                 &acc.ledger()
                     .records()
                     .iter()
@@ -621,8 +608,6 @@ fn worked_ledgers() {
             })
             .collect();
 
-        let edit_map = acc.edit_map().unwrap();
-
         match mode {
             LedgerProjection::DirectElementaryParity => {
                 assert_eq!(acc.ledger().len(), elementary.len(), "{id}");
@@ -644,7 +629,6 @@ fn worked_ledgers() {
                         .map(|(r, sp)| (*r, Attribution::Exact(span(sp.start, sp.end))))
                         .collect()
                 };
-                assert_edit_map_elementary_steps(edit_map, &expected_attrs, id);
                 for (rec, (exp_rule, exp_attr)) in
                     acc.ledger().records().iter().zip(&expected_attrs)
                 {
@@ -652,24 +636,16 @@ fn worked_ledgers() {
                     assert_eq!(rec.attribution(), exp_attr, "{id}");
                 }
             }
-            LedgerProjection::CoalescedWithEditBlocks => {
+            LedgerProjection::Coalesced => {
                 if id == "l3-prose-nbsp-zwsp-thinsp-cr" {
                     let disjoint_3 =
                         Attribution::Disjoint(SpanSet::new(vec![span(1, 3), span(6, 9)]).unwrap());
-                    let expected_l3_blocks = vec![
-                        (RuleId::CR_V1, Attribution::Exact(span(9, 10))),
-                        (RuleId::PASTE_DEBRIS_V1, Attribution::Exact(span(3, 6))),
-                        (RuleId::SPACE_VARIANTS_V1, Attribution::Exact(span(1, 3))),
-                        (RuleId::SPACE_VARIANTS_V1, Attribution::Exact(span(6, 9))),
-                        (RuleId::LINE_END_WHITESPACE_V1, disjoint_3.clone()),
-                    ];
                     let expected_l3_ledger = vec![
                         (RuleId::CR_V1, Attribution::Exact(span(9, 10))),
                         (RuleId::PASTE_DEBRIS_V1, Attribution::Exact(span(3, 6))),
                         (RuleId::SPACE_VARIANTS_V1, disjoint_3.clone()),
                         (RuleId::LINE_END_WHITESPACE_V1, disjoint_3),
                     ];
-                    assert_edit_map_elementary_steps(edit_map, &expected_l3_blocks, id);
                     assert_eq!(acc.ledger().len(), 4, "{id}");
                     for (rec, (exp_rule, exp_attr)) in
                         acc.ledger().records().iter().zip(&expected_l3_ledger)
@@ -678,12 +654,6 @@ fn worked_ledgers() {
                         assert_eq!(rec.attribution(), exp_attr, "{id}");
                     }
                 } else if id == "l6-space-variants-and-outer-all-ws" {
-                    let expected_l6 = vec![
-                        (RuleId::SPACE_VARIANTS_V1, Attribution::Exact(span(0, 2))),
-                        (RuleId::SPACE_VARIANTS_V1, Attribution::Exact(span(2, 5))),
-                        (RuleId::OUTER_WHITESPACE_V1, Attribution::Exact(span(0, 5))),
-                    ];
-                    assert_edit_map_elementary_steps(edit_map, &expected_l6, id);
                     assert_eq!(acc.ledger().len(), 2, "{id}");
                     assert_eq!(acc.ledger().records()[0].rule(), RuleId::SPACE_VARIANTS_V1);
                     assert_eq!(
@@ -700,11 +670,6 @@ fn worked_ledgers() {
                     );
                 } else {
                     assert_eq!(id, "l8-prose-adjacent-nfc-segments");
-                    let expected_l8 = vec![
-                        (RuleId::NON_NFC_V1, Attribution::Exact(span(0, 3))),
-                        (RuleId::NON_NFC_V1, Attribution::Exact(span(3, 6))),
-                    ];
-                    assert_edit_map_elementary_steps(edit_map, &expected_l8, id);
                     assert_eq!(acc.ledger().len(), 1, "{id}");
                     assert_eq!(acc.ledger().records()[0].rule(), RuleId::NON_NFC_V1);
                     assert_eq!(

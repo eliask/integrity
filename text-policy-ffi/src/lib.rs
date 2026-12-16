@@ -18,9 +18,9 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::{
-    Affinity, Budget, BuildError, Evaluation, Exhaustion, Input, Outcome, PolicyDocumentError,
-    PolicyStringErrorKind, Profile, ProjectedSpan, RefusalClass, RepairConflictCause,
-    ReportOptions, ResolvedPolicy, Span, WorkBudget,
+    Budget, BuildError, Evaluation, Exhaustion, Input, Outcome, PolicyDocumentError,
+    PolicyStringErrorKind, Profile, RefusalClass, RepairConflictCause, ReportOptions,
+    ResolvedPolicy,
 };
 
 use json::{
@@ -70,18 +70,6 @@ pub const TP_REFUSAL_REPAIR_CONFLICT: TpRefusalClass = 4;
 pub const TP_REFUSAL_MAX_LIMIT: TpRefusalClass = 5;
 pub const TP_REFUSAL_MIN_LIMIT: TpRefusalClass = 6;
 
-pub type TpProjectionKind = u32;
-pub const TP_PROJECTION_INVALID: TpProjectionKind = 0;
-pub const TP_PROJECTION_EXACT: TpProjectionKind = 1;
-pub const TP_PROJECTION_AMBIGUOUS: TpProjectionKind = 2;
-pub const TP_PROJECTION_DELETED_LEFT: TpProjectionKind = 3;
-pub const TP_PROJECTION_DELETED_RIGHT: TpProjectionKind = 4;
-pub const TP_PROJECTION_UNAVAILABLE: TpProjectionKind = 5;
-
-pub const TP_AFFINITY_NONE: u32 = 0;
-pub const TP_AFFINITY_LEFT: u32 = 1;
-pub const TP_AFFINITY_RIGHT: u32 = 2;
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct tp_budget_t {
@@ -107,18 +95,6 @@ pub struct tp_report_options_t {
     pub observations: u32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct tp_projected_span_t {
-    pub kind: TpProjectionKind,
-    pub source_id: u32,
-    pub start: u64,
-    pub end: u64,
-    pub offset: u64,
-    pub affinity: u32,
-    pub _reserved: u32,
-}
-
 /// Opaque immutable compiled policy handle (`Send + Sync`).
 pub struct TpPolicy {
     profile: Profile,
@@ -137,7 +113,6 @@ const _: () = {
     assert_send_sync::<TpPolicy>();
     assert!(size_of::<tp_budget_t>() == 56);
     assert!(size_of::<tp_report_options_t>() == 12);
-    assert!(size_of::<tp_projected_span_t>() == 40);
 };
 
 #[repr(align(8))]
@@ -1148,102 +1123,6 @@ pub unsafe extern "C" fn tp_evaluation_report_json(
         };
         // SAFETY: `out_buf`/`out_len` validity checked by `validate_out_buf` and upheld by caller.
         unsafe { write_out_bytes(json.as_bytes(), out_buf, out_cap, out_len) }
-    })
-}
-
-/// Project a half-open original-coordinate span `[start, end)` forward to the accepted output.
-///
-/// # Safety
-/// - `eval` must be non-null and point to a live `TpEvaluation`.
-/// - `out_projected` must be non-null and writable for `tp_projected_span_t`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_evaluation_project_span(
-    eval: *const TpEvaluation,
-    start: u64,
-    end: u64,
-    work_budget: u64,
-    out_projected: *mut tp_projected_span_t,
-) -> TpStatus {
-    run_status_ffi(|| {
-        if !out_projected.is_null() {
-            // SAFETY: `out_projected` is non-null and caller guarantees writable `tp_projected_span_t`.
-            unsafe {
-                out_projected.write(tp_projected_span_t::default());
-            }
-        }
-        if eval.is_null() || out_projected.is_null() || start > end {
-            return TP_STATUS_INVALID_ARGUMENT;
-        }
-        // SAFETY: `eval` is non-null and caller guarantees it points to a live `TpEvaluation`.
-        let eval_ref = unsafe { &*eval };
-        let unavailable = tp_projected_span_t {
-            kind: TP_PROJECTION_UNAVAILABLE,
-            source_id: 0,
-            start: 0,
-            end: 0,
-            offset: 0,
-            affinity: TP_AFFINITY_NONE,
-            _reserved: 0,
-        };
-
-        let projected = if let Some(accepted) = eval_ref.eval.accepted()
-            && let Some(edit_map) = accepted.edit_map()
-            && let Some(orig_span) = Span::new(edit_map.original_source().id(), start, end)
-        {
-            let mut meter = WorkBudget::new(work_budget);
-            match edit_map.project_span(orig_span, &mut meter) {
-                Ok(ProjectedSpan::Exact(span)) => {
-                    u32::try_from(span.source().raw()).map_or(unavailable, |source_id| {
-                        tp_projected_span_t {
-                            kind: TP_PROJECTION_EXACT,
-                            source_id,
-                            start: span.start(),
-                            end: span.end(),
-                            offset: 0,
-                            affinity: TP_AFFINITY_NONE,
-                            _reserved: 0,
-                        }
-                    })
-                }
-                Ok(ProjectedSpan::Ambiguous { covering }) => u32::try_from(covering.source().raw())
-                    .map_or(unavailable, |source_id| tp_projected_span_t {
-                        kind: TP_PROJECTION_AMBIGUOUS,
-                        source_id,
-                        start: covering.start(),
-                        end: covering.end(),
-                        offset: 0,
-                        affinity: TP_AFFINITY_NONE,
-                        _reserved: 0,
-                    }),
-                Ok(ProjectedSpan::Deleted(anchor)) => {
-                    u32::try_from(anchor.source().raw()).map_or(unavailable, |source_id| {
-                        let (kind, affinity) = match anchor.affinity() {
-                            Affinity::Left => (TP_PROJECTION_DELETED_LEFT, TP_AFFINITY_LEFT),
-                            Affinity::Right => (TP_PROJECTION_DELETED_RIGHT, TP_AFFINITY_RIGHT),
-                        };
-                        tp_projected_span_t {
-                            kind,
-                            source_id,
-                            start: 0,
-                            end: 0,
-                            offset: anchor.offset(),
-                            affinity,
-                            _reserved: 0,
-                        }
-                    })
-                }
-                Ok(ProjectedSpan::Unavailable) | Err(_) => unavailable,
-                _ => unavailable,
-            }
-        } else {
-            unavailable
-        };
-
-        // SAFETY: `out_projected` is non-null and writable.
-        unsafe {
-            out_projected.write(projected);
-        }
-        TP_STATUS_OK
     })
 }
 

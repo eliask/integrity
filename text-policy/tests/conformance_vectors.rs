@@ -3,13 +3,18 @@
 
 use std::fmt;
 
-use bounded_unicode::{Edition, Meter};
+mod support {
+    pub mod replay;
+}
+
+use bounded_unicode::Edition;
+use support::replay::{RawReplayRecord, Replay, replay_raw};
 use text_policy::{
-    ACCOUNTING_EDITION, Attribution, Budget, DecidingTarget, EditMap, EncodingErrorKind,
-    Exhaustion, FindingKind, FitBoundary, IngressDecode, Input, Offset, OffsetUnit, Outcome,
-    ParseLimits, PolicyMatcher, PolicySpec, Profile, ProjectedSpan, RawReplayRecord, RefusalClass,
-    RefusalReason, RepairConflictCause, RepairImpact, RepairLedger, ReportOptions, RuleId,
-    SectionState, SourceEncoding, SourceId, Span, SpanSet, Unit, decode_ingress, inspect_input,
+    ACCOUNTING_EDITION, Attribution, Budget, DecidingTarget, EncodingErrorKind, Exhaustion,
+    FindingKind, FitBoundary, IngressDecode, Input, OffsetUnit, Outcome, ParseLimits,
+    PolicyMatcher, PolicySpec, Profile, RefusalClass, RefusalReason, RepairConflictCause,
+    RepairImpact, ReportOptions, RuleId, SectionState, SourceEncoding, SourceId, SourceStage, Span,
+    SpanSet, Unit, decode_ingress, inspect_input,
 };
 
 const ORIG: SourceId = SourceId::new(1);
@@ -58,22 +63,6 @@ fn minimal_report_options() -> ReportOptions {
         .observations(0)
         .refused_candidate(false)
         .edit_map(false)
-}
-
-struct TestMeter {
-    remaining: u64,
-}
-
-#[derive(Debug)]
-struct MeterExhausted;
-
-impl Meter for TestMeter {
-    type Error = MeterExhausted;
-
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-        self.remaining = self.remaining.checked_sub(units).ok_or(MeterExhausted)?;
-        Ok(())
-    }
 }
 
 fn jcs_obj<'a>(
@@ -462,10 +451,13 @@ fn verify_pass_expectations(
         )?;
     }
 
-    let edit_map = acc
-        .edit_map()
-        .ok_or_else(|| format!("{ctx}: expected EditMap in full report"))?;
-    let out_id = edit_map.output_source().id();
+    let out_id = ev
+        .report()
+        .sources()
+        .iter()
+        .find(|info| info.stage() == SourceStage::Output)
+        .ok_or_else(|| format!("{ctx}: missing output SourceInfo"))?
+        .id();
 
     let expected_ledger = jcs_arr(
         jcs_field(expected, "ledger", ctx)?,
@@ -536,7 +528,7 @@ fn verify_pass_expectations(
     let replayed = acc
         .ledger()
         .replay(decoded.text(), resolved)
-        .map_err(|err| format!("{ctx}: RepairLedger::replay failed: {err}"))?;
+        .map_err(|err| format!("{ctx}: ledger replay failed: {err}"))?;
     ensure_eq(
         &replayed.as_str(),
         &expected_output,
@@ -544,74 +536,14 @@ fn verify_pass_expectations(
     )?;
 
     let raw_records: Vec<RawReplayRecord> = acc.ledger().records().iter().map(Into::into).collect();
-    let replayed_raw = RepairLedger::replay_raw(&raw_records, decoded.text(), resolved)
-        .map_err(|err| format!("{ctx}: RepairLedger::replay_raw failed: {err}"))?;
+    let replayed_raw = replay_raw(&raw_records, decoded.text(), resolved)
+        .map_err(|err| format!("{ctx}: raw ledger replay failed: {err}"))?;
     ensure_eq(
         &replayed_raw.as_str(),
         &expected_output,
         &format!("{ctx}.replay_raw"),
     )?;
 
-    if let Some(proj_val) = expected.get("edit_map_projections") {
-        verify_edit_map_projections(edit_map, out_id, jcs_arr(proj_val, ctx)?, ctx)?;
-    }
-
-    if let Some(attr_val) = expected.get("output_attributions") {
-        verify_output_attributions(edit_map, jcs_arr(attr_val, ctx)?, ctx)?;
-    }
-
-    Ok(())
-}
-
-fn verify_edit_map_projections(
-    edit_map: &EditMap,
-    out_id: SourceId,
-    projections: &[text_policy::JcsValue],
-    ctx: &str,
-) -> Result<(), String> {
-    let mut meter = TestMeter { remaining: 1_000 };
-    for (idx, item) in projections.iter().enumerate() {
-        let pctx = format!("{ctx}.edit_map_projections[{idx}]");
-        let obj = jcs_obj(item, &pctx)?;
-        let orig_span = parse_span(jcs_field(obj, "original", &pctx)?, ORIG, &pctx)?;
-        let projected = edit_map
-            .project_span(orig_span, &mut meter)
-            .map_err(|err| format!("{pctx}: project_span meter failed: {err:?}"))?;
-        let exp_obj = jcs_obj(jcs_field(obj, "expected", &pctx)?, &pctx)?;
-        match jcs_str(exp_obj, "kind", &pctx)? {
-            "exact" => {
-                let exp_span = parse_span(jcs_field(exp_obj, "span", &pctx)?, out_id, &pctx)?;
-                ensure_eq(&projected, &ProjectedSpan::Exact(exp_span), &pctx)?;
-            }
-            "ambiguous" => {
-                let exp_span = parse_span(jcs_field(exp_obj, "covering", &pctx)?, out_id, &pctx)?;
-                ensure_eq(
-                    &projected,
-                    &ProjectedSpan::Ambiguous { covering: exp_span },
-                    &pctx,
-                )?;
-            }
-            other => return Err(format!("{pctx}: unsupported projection kind {other:?}")),
-        }
-    }
-    Ok(())
-}
-
-fn verify_output_attributions(
-    edit_map: &EditMap,
-    checks: &[text_policy::JcsValue],
-    ctx: &str,
-) -> Result<(), String> {
-    for (idx, item) in checks.iter().enumerate() {
-        let actx = format!("{ctx}.output_attributions[{idx}]");
-        let obj = jcs_obj(item, &actx)?;
-        let range = parse_range_usize(jcs_field(obj, "output", &actx)?, &actx)?;
-        let start = Offset::try_from(range.start).map_err(|_| format!("{actx}: start overflow"))?;
-        let end = Offset::try_from(range.end).map_err(|_| format!("{actx}: end overflow"))?;
-        let actual = edit_map.attribute_output_range(start, end);
-        let exp = parse_attribution(jcs_field(obj, "expected", &actx)?, ORIG, &actx)?;
-        ensure_eq(&actual, &exp, &actx)?;
-    }
     Ok(())
 }
 

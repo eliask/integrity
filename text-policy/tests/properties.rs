@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod support {
+    pub mod replay;
+}
+
+use support::replay::{RawReplayRecord, Replay, replay_raw};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use bounded_unicode::{Edition, ScalarClasses};
@@ -7,9 +13,9 @@ use text_policy::{
     Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
     Exhaustion, FieldId, IngressConfig, IngressMode, Input, JcsValue, Limits, MeasureOutcome,
     Offset, Outcome, PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError, PolicySpec,
-    Profile, RawReplayRecord, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact,
-    RepairLedger, Repertoire, ReportOptions, ResolvedPolicy, RuleId, SourceEncoding, SourceId,
-    Span, Unit, canonical_policy_digest_hex, edition_manifest_digest_hex, measure_input,
+    Profile, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger,
+    Repertoire, ReportOptions, ResolvedPolicy, RuleId, SourceEncoding, SourceId, Span, Unit,
+    canonical_policy_digest_hex, edition_manifest_digest_hex, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -678,8 +684,8 @@ fn verify_ledger_splice_invariants(
     assert_eq!(replayed, accepted_y);
 
     let raw_records: Vec<RawReplayRecord> = ledger.records().iter().map(Into::into).collect();
-    let raw_replayed = RepairLedger::replay_raw(&raw_records, decoded_x, resolved)
-        .map_err(|err| format!("RepairLedger::replay_raw failed on {decoded_x:?}: {err:?}"))?;
+    let raw_replayed = replay_raw(&raw_records, decoded_x, resolved)
+        .map_err(|err| format!("replay_raw failed on {decoded_x:?}: {err:?}"))?;
     assert_eq!(raw_replayed, accepted_y);
 
     // Track for every byte in `current` whether it originated untouched at `Some(orig_byte_idx)`

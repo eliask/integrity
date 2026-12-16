@@ -1,19 +1,16 @@
 //! Integration tests for strict metered UTF-8, UTF-16LE, UTF-16BE, and native UTF-16 ingress.
 #![allow(clippy::panic, clippy::unwrap_used)]
 
-use std::borrow::Cow;
-
 use bounded_unicode::Meter;
 use text_policy::{
-    Affinity, Anchor, Attribution, Budget, DecodedIngress, EditMap, EditPass, EncodingErrorKind,
-    EncodingFailure, Exhaustion, IngressConfig, IngressDecode, Input, Offset, OffsetUnit,
-    ProjectedSpan, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, decode_ingress,
+    Attribution, Budget, DecodedIngress, EncodingErrorKind, EncodingFailure, Exhaustion,
+    IngressConfig, IngressDecode, Input, Offset, OffsetUnit, Outcome, PolicyBuilder, Repertoire,
+    ReportOptions, RuleId, SourceEncoding, SourceId, Span, decode_ingress,
     decode_ingress_with_accounting,
 };
 
 const ORIG: SourceId = SourceId::new(1);
 const DEC: SourceId = SourceId::new(2);
-const OUT: SourceId = SourceId::new(3);
 
 fn full_budget() -> Budget {
     Budget::new()
@@ -24,15 +21,6 @@ fn full_budget() -> Budget {
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
     Span::new(source, start, end).unwrap()
-}
-
-fn out_info() -> SourceInfo {
-    SourceInfo::new(
-        OUT,
-        SourceEncoding::Utf8,
-        OffsetUnit::Bytes,
-        SourceStage::Output,
-    )
 }
 
 #[derive(Debug)]
@@ -128,10 +116,8 @@ fn decodes_all_five_variants_cleanly() {
         DEC,
         full_budget(),
     ));
-    let (d_str_text, _, d_str_sig) = d_str.into_parts();
-    assert!(matches!(d_str_text, Cow::Borrowed(_)));
-    assert_eq!(d_str_text.as_ptr(), s.as_ptr());
-    assert_eq!(d_str_sig, None);
+    assert_eq!(d_str.text().as_ptr(), s.as_ptr());
+    assert_eq!(d_str.consumed_signature(), None);
 
     // 2. Utf8Bytes (zero-copy borrowed)
     let raw = b"abc";
@@ -142,10 +128,8 @@ fn decodes_all_five_variants_cleanly() {
         DEC,
         full_budget(),
     ));
-    let (d_u8_text, _, d_u8_sig) = d_u8.into_parts();
-    assert!(matches!(d_u8_text, Cow::Borrowed(_)));
-    assert_eq!(d_u8_text.as_ptr(), raw.as_ptr());
-    assert_eq!(d_u8_sig, None);
+    assert_eq!(d_u8.text().as_ptr(), raw.as_ptr());
+    assert_eq!(d_u8.consumed_signature(), None);
 
     // 3. Utf16LeBytes
     let le = [0xFF, 0xFE, b'a', 0x00, b'b', 0x00, b'c', 0x00];
@@ -294,114 +278,6 @@ fn core1_malformed_utf16_examples() {
 }
 
 #[test]
-fn core1_nfd_attribution_and_nfc_edit_map_composition() {
-    let strip = IngressConfig::strip_encoded_signature();
-
-    // UTF-8: "e\u{0301}" -> original [0, 3) bytes.
-    let utf8_decoded = unwrap_decoded(decode_ingress(
-        Input::Utf8Bytes("e\u{0301}".as_bytes()),
-        strip,
-        ORIG,
-        DEC,
-        full_budget(),
-    ));
-    let (utf8_text, utf8_map, _) = utf8_decoded.into_parts();
-    let mut map_utf8 = EditMap::with_ingress(utf8_map, out_info()).unwrap();
-    let (nfc_pass, nfc_out) =
-        EditPass::from_replacements(RuleId::NON_NFC_V1, &utf8_text, &[(0..3, "\u{00E9}")]).unwrap();
-    assert_eq!(nfc_out, "\u{00E9}");
-    assert!(map_utf8.push_pass(nfc_pass.clone()));
-    assert_eq!(
-        map_utf8.attribute_decoded_range(0, 3),
-        Attribution::Exact(span(ORIG, 0, 3))
-    );
-    assert_eq!(
-        map_utf8.attribute_output_range(0, 2),
-        Attribution::Exact(span(ORIG, 0, 3))
-    );
-
-    // UTF-8 with BOM: EF BB BF + "e\u{0301}" -> signature [0, 3), original [3, 6) bytes.
-    let utf8_bom = [0xEF, 0xBB, 0xBF, b'e', 0xCC, 0x81];
-    let utf8_bom_decoded = unwrap_decoded(decode_ingress(
-        Input::Utf8Bytes(&utf8_bom),
-        strip,
-        ORIG,
-        DEC,
-        full_budget(),
-    ));
-    assert_eq!(
-        utf8_bom_decoded.consumed_signature(),
-        Some(span(ORIG, 0, 3))
-    );
-    let (_, utf8_bom_map, _) = utf8_bom_decoded.into_parts();
-    let mut map_utf8_bom = EditMap::with_ingress(utf8_bom_map, out_info()).unwrap();
-    assert!(map_utf8_bom.push_pass(nfc_pass.clone()));
-    assert_eq!(
-        map_utf8_bom.attribute_decoded_range(0, 3),
-        Attribution::Exact(span(ORIG, 3, 6))
-    );
-    assert_eq!(
-        map_utf8_bom.attribute_output_range(0, 2),
-        Attribution::Exact(span(ORIG, 3, 6))
-    );
-    let mut acc = TestAccounting::new(100);
-    assert_eq!(
-        map_utf8_bom
-            .project_span(span(ORIG, 0, 3), &mut acc)
-            .unwrap(),
-        ProjectedSpan::Deleted(Anchor::new(OUT, 0, Affinity::Left))
-    );
-    assert_eq!(
-        map_utf8_bom
-            .project_span(span(ORIG, 3, 6), &mut acc)
-            .unwrap(),
-        ProjectedSpan::Exact(span(OUT, 0, 2))
-    );
-
-    // Native UTF-16: [0x0065, 0x0301] -> original [0, 2) units.
-    let native_decoded = unwrap_decoded(decode_ingress(
-        Input::Utf16Units(&[0x0065, 0x0301]),
-        strip,
-        ORIG,
-        DEC,
-        full_budget(),
-    ));
-    let (_, native_map, _) = native_decoded.into_parts();
-    let mut map_native = EditMap::with_ingress(native_map, out_info()).unwrap();
-    assert!(map_native.push_pass(nfc_pass.clone()));
-    assert_eq!(
-        map_native.attribute_decoded_range(0, 3),
-        Attribution::Exact(span(ORIG, 0, 2))
-    );
-    assert_eq!(
-        map_native.attribute_output_range(0, 2),
-        Attribution::Exact(span(ORIG, 0, 2))
-    );
-
-    // UTF-16LE with BOM: FF FE 65 00 01 03 -> signature [0, 2), original [2, 6) bytes.
-    let le_bom = [0xFF, 0xFE, 0x65, 0x00, 0x01, 0x03];
-    let le_decoded = unwrap_decoded(decode_ingress(
-        Input::Utf16LeBytes(&le_bom),
-        strip,
-        ORIG,
-        DEC,
-        full_budget(),
-    ));
-    assert_eq!(le_decoded.consumed_signature(), Some(span(ORIG, 0, 2)));
-    let (_, le_map, _) = le_decoded.into_parts();
-    let mut map_le = EditMap::with_ingress(le_map, out_info()).unwrap();
-    assert!(map_le.push_pass(nfc_pass));
-    assert_eq!(
-        map_le.attribute_decoded_range(0, 3),
-        Attribution::Exact(span(ORIG, 2, 6))
-    );
-    assert_eq!(
-        map_le.attribute_output_range(0, 2),
-        Attribution::Exact(span(ORIG, 2, 6))
-    );
-}
-
-#[test]
 fn bom_swapped_double_and_text_preservation() {
     let strip = IngressConfig::strip_encoded_signature();
     let keep = IngressConfig::strict_text();
@@ -507,9 +383,20 @@ fn bom_swapped_double_and_text_preservation() {
 }
 
 #[test]
-fn supplementary_scalar_utf16_utf8_backward_and_forward_projection() {
-    let strip = IngressConfig::strip_encoded_signature();
-    let mut acc = TestAccounting::new(100);
+fn supplementary_scalar_attributes_to_its_utf16_code_units() {
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .ingress(IngressConfig::strip_encoded_signature())
+        .reject(RuleId::EMOJI_V1)
+        .compile()
+        .unwrap();
+    let refusal_attribution = |input: Input<'_>| {
+        let ev = profile.evaluate_with_options(input, full_budget(), &ReportOptions::default());
+        match ev.outcome() {
+            Outcome::Refuse(refused) => refused.attribution().clone(),
+            other => panic!("expected Refuse, got {other:?}"),
+        }
+    };
 
     // UTF-16LE + BOM + "a\u{1F600}b":
     // [0, 2): BOM
@@ -517,75 +404,16 @@ fn supplementary_scalar_utf16_utf8_backward_and_forward_projection() {
     // [4, 8): U+1F600 (D83D DE00) -> decoded [1, 5)
     // [8, 10): 'b' -> decoded [5, 6)
     let le = [0xFF, 0xFE, b'a', 0x00, 0x3D, 0xD8, 0x00, 0xDE, b'b', 0x00];
-    let d_le = unwrap_decoded(decode_ingress(
-        Input::Utf16LeBytes(&le),
-        strip,
-        ORIG,
-        DEC,
-        full_budget(),
-    ));
-    assert_eq!(d_le.text(), "a\u{1F600}b");
-    let (_, le_map, _) = d_le.into_parts();
-    let map_le = EditMap::with_ingress(le_map, out_info()).unwrap();
-
-    // Backward attribution from decoded coordinates.
     assert_eq!(
-        map_le.attribute_decoded_range(1, 5),
+        refusal_attribution(Input::Utf16LeBytes(&le)),
         Attribution::Exact(span(ORIG, 4, 8))
-    );
-    assert_eq!(
-        map_le.attribute_decoded_range(2, 5),
-        Attribution::Covering(span(ORIG, 4, 8))
-    );
-
-    // Forward projection from original UTF-16LE byte coordinates.
-    assert_eq!(
-        map_le.project_span(span(ORIG, 0, 2), &mut acc).unwrap(),
-        ProjectedSpan::Deleted(Anchor::new(OUT, 0, Affinity::Left))
-    );
-    assert_eq!(
-        map_le.project_span(span(ORIG, 4, 8), &mut acc).unwrap(),
-        ProjectedSpan::Exact(span(OUT, 1, 5))
-    );
-    // Splitting surrogate pair between high [4, 6) and low [6, 8) units.
-    assert_eq!(
-        map_le.project_span(span(ORIG, 4, 6), &mut acc).unwrap(),
-        ProjectedSpan::Ambiguous {
-            covering: span(OUT, 1, 5)
-        }
-    );
-    // Splitting inside a single 2-byte UTF-16 unit [5, 6).
-    assert_eq!(
-        map_le.project_span(span(ORIG, 5, 6), &mut acc).unwrap(),
-        ProjectedSpan::Ambiguous {
-            covering: span(OUT, 1, 5)
-        }
     );
 
     // Native UTF-16: "a\u{1F600}b" -> [0x0061, 0xD83D, 0xDE00, 0x0062].
     let units = [0x0061, 0xD83D, 0xDE00, 0x0062];
-    let d_units = unwrap_decoded(decode_ingress(
-        Input::Utf16Units(&units),
-        strip,
-        ORIG,
-        DEC,
-        full_budget(),
-    ));
-    let (_, units_map, _) = d_units.into_parts();
-    let map_units = EditMap::with_ingress(units_map, out_info()).unwrap();
     assert_eq!(
-        map_units.attribute_decoded_range(1, 5),
+        refusal_attribution(Input::Utf16Units(&units)),
         Attribution::Exact(span(ORIG, 1, 3))
-    );
-    assert_eq!(
-        map_units.project_span(span(ORIG, 1, 3), &mut acc).unwrap(),
-        ProjectedSpan::Exact(span(OUT, 1, 5))
-    );
-    assert_eq!(
-        map_units.project_span(span(ORIG, 1, 2), &mut acc).unwrap(),
-        ProjectedSpan::Ambiguous {
-            covering: span(OUT, 1, 5)
-        }
     );
 }
 
@@ -809,8 +637,6 @@ fn empty_and_bom_only_inputs() {
             let decoded = unwrap_decoded(decode_ingress(input, config, ORIG, DEC, zero));
             assert_eq!(decoded.text(), "");
             assert_eq!(decoded.consumed_signature(), None);
-            assert_eq!(decoded.map().original_len(), 0);
-            assert_eq!(decoded.map().decoded_len(), 0);
         }
     }
 
@@ -826,8 +652,6 @@ fn empty_and_bom_only_inputs() {
     ));
     assert_eq!(d_u8_bom.text(), "");
     assert_eq!(d_u8_bom.consumed_signature(), Some(span(ORIG, 0, 3)));
-    assert_eq!(d_u8_bom.map().original_len(), 3);
-    assert_eq!(d_u8_bom.map().decoded_len(), 0);
 
     let d_le_bom = unwrap_decoded(decode_ingress(
         Input::Utf16LeBytes(b"\xFF\xFE"),
@@ -838,8 +662,6 @@ fn empty_and_bom_only_inputs() {
     ));
     assert_eq!(d_le_bom.text(), "");
     assert_eq!(d_le_bom.consumed_signature(), Some(span(ORIG, 0, 2)));
-    assert_eq!(d_le_bom.map().original_len(), 2);
-    assert_eq!(d_le_bom.map().decoded_len(), 0);
 
     let d_be_bom = unwrap_decoded(decode_ingress(
         Input::Utf16BeBytes(b"\xFE\xFF"),
@@ -850,6 +672,4 @@ fn empty_and_bom_only_inputs() {
     ));
     assert_eq!(d_be_bom.text(), "");
     assert_eq!(d_be_bom.consumed_signature(), Some(span(ORIG, 0, 2)));
-    assert_eq!(d_be_bom.map().original_len(), 2);
-    assert_eq!(d_be_bom.map().decoded_len(), 0);
 }

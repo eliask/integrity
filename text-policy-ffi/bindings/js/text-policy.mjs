@@ -40,20 +40,8 @@ export const REFUSAL_REPAIR_CONFLICT = 4;
 export const REFUSAL_MAX_LIMIT = 5;
 export const REFUSAL_MIN_LIMIT = 6;
 
-export const PROJECTION_INVALID = 0;
-export const PROJECTION_EXACT = 1;
-export const PROJECTION_AMBIGUOUS = 2;
-export const PROJECTION_DELETED_LEFT = 3;
-export const PROJECTION_DELETED_RIGHT = 4;
-export const PROJECTION_UNAVAILABLE = 5;
-
-export const AFFINITY_NONE = 0;
-export const AFFINITY_LEFT = 1;
-export const AFFINITY_RIGHT = 2;
-
 const BUDGET_STRUCT_SIZE = 56;
 const REPORT_OPTIONS_STRUCT_SIZE = 12;
-const PROJECTED_SPAN_STRUCT_SIZE = 40;
 
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
@@ -62,21 +50,6 @@ const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([0x0001]).buffer)[0] ===
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lossyUtf8Decoder = new TextDecoder("utf-8", { fatal: false, ignoreBOM: true });
-
-const PROJECTION_KIND_NAMES = {
-  [PROJECTION_INVALID]: "invalid",
-  [PROJECTION_EXACT]: "exact",
-  [PROJECTION_AMBIGUOUS]: "ambiguous",
-  [PROJECTION_DELETED_LEFT]: "deleted_left",
-  [PROJECTION_DELETED_RIGHT]: "deleted_right",
-  [PROJECTION_UNAVAILABLE]: "unavailable",
-};
-
-const AFFINITY_NAMES = {
-  [AFFINITY_NONE]: "none",
-  [AFFINITY_LEFT]: "left",
-  [AFFINITY_RIGHT]: "right",
-};
 
 const STATUS_NAMES = {
   [STATUS_OK]: "OK",
@@ -658,41 +631,6 @@ class WasmEvaluation {
     );
     return JSON.parse(utf8Decoder.decode(bytes));
   }
-
-  projectSpan(start, end, workBudget = 1024) {
-    const ptr = this.#requirePtr();
-    const uStart = toU64BigInt(start, "start");
-    const uEnd = toU64BigInt(end, "end");
-    const uWork = toU64BigInt(workBudget, "workBudget");
-
-    return this.#rt.withAlloc(PROJECTED_SPAN_STRUCT_SIZE, (outProjPtr) => {
-      const status =
-        this.#rt.exports.tp_evaluation_project_span(ptr, uStart, uEnd, uWork, outProjPtr) >>> 0;
-      checkStatus(status, "tp_evaluation_project_span");
-      const dv = new DataView(this.#rt.memory.buffer);
-      const kind = dv.getUint32(outProjPtr + 0, true);
-      const sourceId = dv.getUint32(outProjPtr + 4, true);
-      const outStart = u64ToSafeJsNumber(dv.getBigUint64(outProjPtr + 8, true), "projected.start");
-      const outEnd = u64ToSafeJsNumber(dv.getBigUint64(outProjPtr + 16, true), "projected.end");
-      const offset = u64ToSafeJsNumber(dv.getBigUint64(outProjPtr + 24, true), "projected.offset");
-      const affinity = dv.getUint32(outProjPtr + 32, true);
-      const kindName = PROJECTION_KIND_NAMES[kind] ?? "invalid";
-      const affinityName = AFFINITY_NAMES[affinity] ?? "none";
-      const span =
-        kind === PROJECTION_EXACT || kind === PROJECTION_AMBIGUOUS ? [outStart, outEnd] : null;
-      return {
-        kind,
-        kindName,
-        sourceId,
-        start: outStart,
-        end: outEnd,
-        offset,
-        affinity,
-        affinityName,
-        span,
-      };
-    });
-  }
 }
 
 if (typeof Symbol !== "undefined" && Symbol.dispose) {
@@ -980,15 +918,6 @@ export async function loadTextPolicy(wasmSource) {
     REFUSAL_REPAIR_CONFLICT,
     REFUSAL_MAX_LIMIT,
     REFUSAL_MIN_LIMIT,
-    PROJECTION_INVALID,
-    PROJECTION_EXACT,
-    PROJECTION_AMBIGUOUS,
-    PROJECTION_DELETED_LEFT,
-    PROJECTION_DELETED_RIGHT,
-    PROJECTION_UNAVAILABLE,
-    AFFINITY_NONE,
-    AFFINITY_LEFT,
-    AFFINITY_RIGHT,
     TextPolicyError,
     Budget: BoundBudget,
     ReportOptions: BoundReportOptions,

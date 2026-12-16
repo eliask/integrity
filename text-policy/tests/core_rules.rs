@@ -2,6 +2,12 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
+mod support {
+    pub mod replay;
+}
+
+use support::replay::Replay;
+
 use std::collections::BTreeSet;
 use std::ops::Range;
 
