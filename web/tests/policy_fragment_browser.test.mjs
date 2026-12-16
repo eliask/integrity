@@ -9,8 +9,8 @@ import path from "node:path";
 import {
   REPO_ROOT,
   buildSite,
-  findChromiumBinary,
   launchChromiumCdp,
+  requireChromiumBinary,
   startStaticServer,
 } from "./chromium.mjs";
 
@@ -45,12 +45,8 @@ const SETTLED = `() => {
   return answered && verdict && !verdict.startsWith('Checking');
 }`;
 
-test("the URL fragment keeps the policy as a tp1: string", async (t) => {
-  const chromeBin = findChromiumBinary();
-  if (!chromeBin) {
-    t.skip("No Chromium binary available");
-    return;
-  }
+test("the URL fragment keeps the policy as a tp1: string", async () => {
+  const chromeBin = requireChromiumBinary();
   const site = buildSite("integrity-fragment-site-");
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-fragment-chrome-"));
   const { server, port } = await startStaticServer(site);

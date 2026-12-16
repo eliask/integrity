@@ -1,11 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+
+import {
+  REPO_ROOT,
+  buildSite,
+  launchChromiumCdp,
+  requireChromiumBinary,
+  startStaticServer,
+} from "./chromium.mjs";
 
 import { createSpecimen } from "../shared/specimen.mjs";
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
@@ -22,19 +27,6 @@ import {
 } from "../debugger/state.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../..");
-
-const MIME_TYPES = {
-  ".css": "text/css; charset=utf-8",
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".mjs": "application/javascript; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".wasm": "application/wasm",
-};
 
 const BANNED_UI_PATTERNS = [
   { label: "worker", re: /\bworker\b/i },
@@ -54,178 +46,10 @@ const BANNED_UI_PATTERNS = [
   { label: "isGlyphTrack", re: /\bisGlyphTrack\b/ },
 ];
 
-function findChromiumBinary() {
-  if (process.env.CHROMIUM_BIN && fs.existsSync(process.env.CHROMIUM_BIN)) {
-    return process.env.CHROMIUM_BIN;
-  }
-  const cacheDir = path.join(os.homedir(), ".cache", "ms-playwright");
-  if (fs.existsSync(cacheDir)) {
-    const entries = fs.readdirSync(cacheDir).sort().reverse();
-    for (const entry of entries) {
-      if (entry.startsWith("chromium_headless_shell-")) {
-        const candidate = path.join(cacheDir, entry, "chrome-headless-shell-linux64", "chrome-headless-shell");
-        if (fs.existsSync(candidate)) return candidate;
-      }
-      if (entry.startsWith("chromium-")) {
-        const candidate = path.join(cacheDir, entry, "chrome-linux64", "chrome");
-        if (fs.existsSync(candidate)) return candidate;
-      }
-    }
-  }
-  const pathDirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
-  for (const name of ["chromium", "chromium-browser", "google-chrome", "chrome-headless-shell"]) {
-    for (const dir of pathDirs) {
-      const candidate = path.join(dir, name);
-      if (fs.existsSync(candidate)) return candidate;
-    }
-  }
-  return null;
-}
+test("Increment E full Chromium suite: resumable malformed scans, folded floods, 120KB windowing, repair conflict, emoji/family, incomplete budget, XSS containment, wording & 3-size shots", async () => {
+  const chromeBin = requireChromiumBinary();
 
-function buildTempSite() {
-  const tmpSite = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-inc-e-site-"));
-  execFileSync(
-    "uv",
-    ["run", "--offline", "--no-project", "python", "-I", "scripts/build-debugger.py", "--out", tmpSite],
-    { cwd: REPO_ROOT, stdio: "pipe" },
-  );
-  return tmpSite;
-}
-
-function startStaticServer(rootDir) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      const rawUrl = new URL(req.url ?? "/", "http://127.0.0.1");
-      let rel = decodeURIComponent(rawUrl.pathname);
-      if (rel === "/") rel = "/index.html";
-      if (rel.endsWith("/")) rel += "index.html";
-      const filePath = path.resolve(rootDir, `.${rel}`);
-      if (!filePath.startsWith(path.resolve(rootDir) + path.sep) || !fs.existsSync(filePath)) {
-        res.writeHead(404);
-        res.end("Not found");
-        return;
-      }
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" });
-      fs.createReadStream(filePath).pipe(res);
-    });
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve({ server, port: server.address().port }));
-  });
-}
-
-async function launchChromiumCdp(binPath, userDataDir) {
-  const proc = spawn(
-    binPath,
-    [
-      "--headless=new",
-      "--no-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userDataDir}`,
-      "about:blank",
-    ],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-
-  const devUrl = await new Promise((resolve, reject) => {
-    let stderrBuf = "";
-    const timer = setTimeout(() => {
-      reject(new Error(`Timed out waiting for Chromium DevTools URL. Stderr:\n${stderrBuf}`));
-    }, 15000);
-    proc.stderr.on("data", (chunk) => {
-      stderrBuf += chunk.toString("utf8");
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
-        clearTimeout(timer);
-        resolve(new URL(m[1]));
-      }
-    });
-    proc.on("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chromium exited (${code}) before DevTools URL:\n${stderrBuf}`));
-    });
-  });
-
-  const targetsRes = await fetch(`http://127.0.0.1:${devUrl.port}/json/list`);
-  const targets = await targetsRes.json();
-  let pageTarget = targets.find((t) => t.type === "page");
-  if (!pageTarget) {
-    const newRes = await fetch(`http://127.0.0.1:${devUrl.port}/json/new?about:blank`, { method: "PUT" });
-    pageTarget = await newRes.json();
-  }
-
-  const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    ws.addEventListener("open", resolve, { once: true });
-    ws.addEventListener("error", reject, { once: true });
-  });
-
-  let nextId = 1;
-  const pending = new Map();
-  const events = [];
-  ws.addEventListener("message", (ev) => {
-    const msg = JSON.parse(String(ev.data));
-    if (msg.id !== undefined && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
-      pending.delete(msg.id);
-      if (msg.error) reject(new Error(`${msg.error.code}: ${msg.error.message}`));
-      else resolve(msg.result);
-    } else if (msg.method) {
-      events.push(msg);
-    }
-  });
-
-  const send = (method, params = {}) => {
-    const id = nextId++;
-    ws.send(JSON.stringify({ id, method, params }));
-    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
-  };
-
-  const evaluate = async (expression) => {
-    const r = await send("Runtime.evaluate", {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    });
-    if (r.exceptionDetails) {
-      throw new Error(`Page eval exception: ${JSON.stringify(r.exceptionDetails)}`);
-    }
-    return r.result?.value;
-  };
-
-  const waitFor = async (predicateExpr, desc, timeoutMs = 15000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const ok = await evaluate(`Boolean((${predicateExpr})())`);
-      if (ok) return;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    throw new Error(`Timed out waiting for: ${desc}`);
-  };
-
-  const close = async () => {
-    try {
-      ws.close();
-    } catch {
-      // ignore
-    }
-    proc.kill("SIGTERM");
-    await new Promise((r) => setTimeout(r, 150));
-  };
-
-  return { send, evaluate, waitFor, events, close };
-}
-
-test("Increment E full Chromium suite: resumable malformed scans, folded floods, 120KB windowing, repair conflict, emoji/family, incomplete budget, XSS containment, wording & 3-size shots", async (t) => {
-  const chromeBin = findChromiumBinary();
-  if (!chromeBin) {
-    t.skip("No Chromium binary available");
-    return;
-  }
-
-  const tmpSite = buildTempSite();
+  const tmpSite = buildSite("integrity-inc-e-site-");
   const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), "integrity-inc-e-chrome-"));
   const { server, port } = await startStaticServer(tmpSite);
   const originPrefix = `http://127.0.0.1:${port}/`;
@@ -1224,13 +1048,8 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
 });
 
 test("Per-cluster marks invariant: across every curated example and Allowed-characters setting, refusal marks match distinct clusters holding findings", async () => {
-  const buildDir = fs.mkdtempSync(path.join(os.tmpdir(), "itd-cluster-matrix-"));
+  const buildDir = buildSite("itd-cluster-matrix-");
   try {
-    execFileSync(
-      "uv",
-      ["run", "--offline", "--no-project", "python", "-I", "scripts/build-debugger.py", "--out", buildDir],
-      { cwd: REPO_ROOT, stdio: "pipe" },
-    );
     const wasmFile = fs
       .readdirSync(path.join(buildDir, "text-policy/wasm"))
       .find((f) => f.endsWith(".wasm"));

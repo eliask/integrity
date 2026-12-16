@@ -1,4 +1,6 @@
-// Drives the built debugger site in headless Chromium over the DevTools protocol.
+// Drives the built debugger site in headless Chromium over the DevTools protocol. Every browser
+// test uses this file, and none skips: a missing browser fails the run, so the gate cannot pass
+// without the browser checks.
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -18,9 +20,12 @@ const MIME_TYPES = {
   ".wasm": "application/wasm",
 };
 
-export function findChromiumBinary() {
-  if (process.env.CHROMIUM_BIN && fs.existsSync(process.env.CHROMIUM_BIN)) {
-    return process.env.CHROMIUM_BIN;
+/** The Chromium executable to test with; throws with what to install when there is none. */
+export function requireChromiumBinary() {
+  const configured = process.env.CHROMIUM_BIN;
+  if (configured) {
+    if (fs.existsSync(configured)) return configured;
+    throw new Error(`CHROMIUM_BIN is set to ${configured}, which does not exist.`);
   }
   const cacheDir = path.join(os.homedir(), ".cache", "ms-playwright");
   if (fs.existsSync(cacheDir)) {
@@ -42,7 +47,10 @@ export function findChromiumBinary() {
       if (fs.existsSync(candidate)) return candidate;
     }
   }
-  return null;
+  throw new Error(
+    "The debugger browser tests need headless Chromium. Install Chromium or Google Chrome " +
+      "(or run `npx playwright install chromium`), or set CHROMIUM_BIN to its executable.",
+  );
 }
 
 /** Assembles the static site from the release WASM build into a fresh temporary directory. */
@@ -106,7 +114,11 @@ export async function launchChromiumCdp(binPath, userDataDir) {
         resolve(new URL(m[1]));
       }
     });
-    proc.on("exit", (code) => {
+    proc.once("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.once("exit", (code) => {
       clearTimeout(timer);
       reject(new Error(`Chromium exited (${code}) before DevTools URL:\n${stderrBuf}`));
     });
@@ -131,8 +143,9 @@ export async function launchChromiumCdp(binPath, userDataDir) {
   ws.addEventListener("message", (ev) => {
     const msg = JSON.parse(String(ev.data));
     if (msg.id !== undefined && pending.has(msg.id)) {
-      const { resolve, reject } = pending.get(msg.id);
+      const { resolve, reject, timer } = pending.get(msg.id);
       pending.delete(msg.id);
+      clearTimeout(timer);
       if (msg.error) reject(new Error(`${msg.error.code}: ${msg.error.message}`));
       else resolve(msg.result);
     } else if (msg.method) {
@@ -140,10 +153,17 @@ export async function launchChromiumCdp(binPath, userDataDir) {
     }
   });
 
+  // A call that never answers fails the test instead of hanging the run.
   const send = (method, params = {}) => {
     const id = nextId++;
     ws.send(JSON.stringify({ id, method, params }));
-    return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`No DevTools answer to ${method} within 60 seconds`));
+      }, 60000);
+      pending.set(id, { resolve, reject, timer });
+    });
   };
 
   const evaluate = async (expression) => {
@@ -167,14 +187,21 @@ export async function launchChromiumCdp(binPath, userDataDir) {
     throw new Error(`Timed out waiting for: ${desc}`);
   };
 
+  // Waits for Chromium to exit so no browser outlives its test.
   const close = async () => {
+    for (const { timer } of pending.values()) clearTimeout(timer);
+    pending.clear();
     try {
       ws.close();
     } catch {
       // already closed
     }
+    if (proc.exitCode !== null || proc.signalCode !== null) return;
+    const exited = new Promise((resolve) => proc.once("exit", resolve));
     proc.kill("SIGTERM");
-    await new Promise((r) => setTimeout(r, 150));
+    const killTimer = setTimeout(() => proc.kill("SIGKILL"), 2000);
+    await exited;
+    clearTimeout(killTimer);
   };
 
   return { send, evaluate, waitFor, events, close };
