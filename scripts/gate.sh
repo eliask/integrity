@@ -2,8 +2,9 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-# --full adds the checks whose answer does not change with a commit: RustSec advisories, which change
-# when advisories are published, and the ICU4X comparison, which matters when Unicode data changes.
+# --full adds the slow checks: RustSec advisories, which change when advisories are published, the
+# ICU4X comparison, which matters when Unicode data changes, and the behaviour digests of every
+# assigned scalar in context.
 full=false
 case "${1:-}" in
     "") ;;
@@ -269,6 +270,9 @@ node --test web/tests/*.test.mjs
 if $full; then
     echo "== ICU4X property comparison =="
     cargo run --release --locked --offline --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
+
+    echo "== Behaviour digests in context =="
+    cargo test -p text-policy --release --locked --offline --test behaviour_digests -- --ignored
 fi
 
 echo "== Markdown checks =="

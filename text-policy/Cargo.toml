@@ -143,3 +143,7 @@ required-features = ["edition-u18", "anatomy"]
 [[test]]
 name = "versioned_ids"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
+name = "behaviour_digests"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]

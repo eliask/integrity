@@ -32,7 +32,9 @@ use crate::{
 mod inventory;
 
 pub use crate::checks::InvisibleExemption;
-pub use inventory::{Population, ScalarInventory, SingletonPopulation, scalar_inventory};
+pub use inventory::{
+    Population, Probes, ScalarInventory, SingletonPopulation, for_each_probe, scalar_inventory,
+};
 
 /// Format tag for the experimental vocabulary, manifest and result conventions.
 pub const INSPECTION_FORMAT: &str = "inspection-experimental-1";
