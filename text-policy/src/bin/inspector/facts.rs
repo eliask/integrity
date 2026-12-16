@@ -7,11 +7,12 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-use bounded_unicode::Edition;
 use text_policy::inspection::{
     INSPECTION_FORMAT, Inspection, InspectionOutcome, InspectionPlan, Population, scalar_inventory,
 };
-use text_policy::{Budget, Class, Input, JcsValue, ParseLimits, Sha256, hex_digest, sha256};
+use text_policy::{
+    Budget, Class, Edition, Input, JcsValue, ParseLimits, Sha256, hex_digest, sha256,
+};
 
 use crate::render::{exhaustion_id, json_string};
 
@@ -23,7 +24,7 @@ const DEFAULT_WITNESSES: usize = 5;
 const HISTOGRAM_BOUNDS: [u64; 5] = [16, 64, 256, 1024, 4096];
 
 pub(crate) const HELP: &str = "\
-Count what texts contain under the pinned edition. The format is experimental.
+Count what texts contain under one edition. The format is experimental.
 
 Usage:
   text-inspect facts [--spans N] [FILE|-]
@@ -32,11 +33,13 @@ Usage:
   text-inspect facts --manifest
   text-inspect facts --inventory
   text-inspect facts --ranges ID
+Each form also takes --edition ID; the default is the newest edition this build installs.
 
 FILE prints one JSON result. --samples reads JSON Lines records, each an object with a
 string \"id\" and a string \"text\", and prints a summary per value of the string field
 FIELD (one stratum, \"all\", without --by). --results also writes one result per sample.
---merge combines summaries of disjoint samples made with the same vocabulary and options.
+--merge combines summaries of disjoint samples made with the same edition, vocabulary and
+options.
 Counts are complete for every completed text; --spans (default 4) bounds the spans kept per
 feature and --witnesses (default 5) the lowest-hash spans a summary keeps per feature.
 --inventory counts every Unicode scalar value; --ranges lists one population's ranges.
@@ -70,6 +73,7 @@ enum Mode {
 
 struct Options {
     mode: Mode,
+    edition: Edition,
     spans: usize,
     witnesses: usize,
     budget: Budget,
@@ -89,6 +93,7 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
     let mut witnesses = DEFAULT_WITNESSES;
     let mut input_bytes = 131_072u64;
     let mut work = 8_388_608u64;
+    let mut edition: Option<OsString> = None;
     let mut positional = false;
     let mut words = 0usize;
     while let Some(arg) = args.next() {
@@ -120,6 +125,11 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
             }
             Some("--work") => work = number(value("--work")?, "--work")?,
             Some("--merge") => merge = Some(Vec::new()),
+            Some("--edition") => {
+                if edition.replace(value("--edition")?).is_some() {
+                    return Err(usage("specify at most one --edition"));
+                }
+            }
             Some(other) if other != "-" && other.starts_with('-') => {
                 return Err(usage(format!("unknown facts option {other:?}")));
             }
@@ -174,8 +184,19 @@ fn parse(args: impl Iterator<Item = OsString>) -> CliResult<Option<Options>> {
         .with_input_bytes(input_bytes)
         .with_output_bytes(input_bytes.saturating_mul(4))
         .with_work(work);
+    let edition = match edition {
+        None => Edition::newest().ok_or_else(|| usage("this build installs no Unicode edition"))?,
+        Some(raw) => raw.to_str().and_then(Edition::from_id).ok_or_else(|| {
+            let installed: Vec<&str> = Edition::installed().iter().map(|ed| ed.id()).collect();
+            usage(format!(
+                "edition {raw:?} is not installed in this build (installed: {})",
+                installed.join(", ")
+            ))
+        })?,
+    };
     Ok(Some(Options {
         mode,
+        edition,
         spans,
         witnesses,
         budget,
@@ -199,8 +220,7 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> CliResult<u8> {
             .map_err(output_error)?;
         return Ok(0);
     };
-    let edition = Edition::latest().ok_or_else(|| (2, "no edition in this build".to_owned()))?;
-    let plan = InspectionPlan::new(edition)
+    let plan = InspectionPlan::new(options.edition)
         .map_err(|error| (2, error.to_string()))?
         .with_spans_per_feature(options.spans);
     let stdout = io::stdout();
@@ -823,6 +843,13 @@ impl Summary {
         };
         if string(field("format")?, "format")? != SUMMARY_FORMAT {
             return Err(format!("not an {SUMMARY_FORMAT} summary"));
+        }
+        let edition = string(field("edition")?, "edition")?;
+        if edition != plan.edition().id() {
+            return Err(format!(
+                "made under edition {edition}, not {}; select it with --edition",
+                plan.edition().id()
+            ));
         }
         let digest = string(field("feature_digest")?, "feature_digest")?;
         if digest != plan.feature_digest() {

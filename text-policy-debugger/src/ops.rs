@@ -197,11 +197,12 @@ impl DemoEngine {
             RequestOp::Evaluate { key } => self.op_evaluate(req, key),
             RequestOp::InspectRange {
                 key,
+                edition,
                 range,
                 query,
                 lenses,
                 budget,
-            } => self.op_inspect_range(req, key, range, query, lenses, budget),
+            } => self.op_inspect_range(req, key, edition, range, query, lenses, budget),
             RequestOp::ReadValue {
                 run,
                 value,
@@ -1015,7 +1016,10 @@ impl DemoEngine {
                         ev_core_id,
                         out,
                     )?;
-                    let cause_msg = refused.reason().to_string();
+                    let cause_msg = refused
+                        .reason()
+                        .describe(eval.policy().edition())
+                        .to_string();
                     out.write_str(",\"cause\":")?;
                     write_str(out, &cause_msg)?;
                     out.write_str(",\"class\":")?;
@@ -1331,6 +1335,7 @@ impl DemoEngine {
         &mut self,
         req: &ParsedRequest,
         key: &ParsedAnalysisKey,
+        edition: &str,
         range: &ParsedSpan,
         query: &str,
         lenses: &[String],
@@ -1346,13 +1351,15 @@ impl DemoEngine {
             ));
         }
 
-        let edition = Edition::latest().ok_or_else(|| {
+        // The range is explained with the data of the edition the caller names: the edition of
+        // the result beside it.
+        let edition = Edition::from_id(edition).ok_or_else(|| {
             RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
                 req.op_name,
                 RpcErrorCode::UnsupportedCapability,
-                "no compiled Unicode edition available in this build",
+                format!("edition {edition} is not installed in this build"),
             )
         })?;
 
@@ -2726,7 +2733,7 @@ pub(crate) fn write_report_metadata_json(
             out,
         )?;
         out.write_str(",\"kind\":")?;
-        write_str(out, f.kind().name())?;
+        write_str(out, &f.kind().label(eval.policy().edition()))?;
         out.write_str(",\"matcher\":")?;
         write_str(out, matcher_name)?;
         out.write_char('}')?;
@@ -2787,7 +2794,7 @@ pub(crate) fn write_report_metadata_json(
             write_str(out, cls.name())?;
         }
         out.write_str("],\"kind\":")?;
-        write_str(out, obs.kind().name())?;
+        write_str(out, &obs.kind().label(eval.policy().edition()))?;
         out.write_str(",\"scalar\":")?;
         match obs.scalar() {
             Some(ch) => write!(out, "{}", u32::from(ch))?,

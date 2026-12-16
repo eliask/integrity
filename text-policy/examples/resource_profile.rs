@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{
     ACCOUNTING_EDITION, Budget, Exhaustion, FieldId, IngressConfig, Input, Limits, Outcome, PackId,
     PackSet, Profile, Repertoire, ReportOptions,
@@ -59,7 +59,14 @@ fn measure_single(
             Some(accepted.ledger().len()),
             Some(accepted.as_str().to_owned()),
         ),
-        Outcome::Refuse(refused) => (format!("Refuse({})", refused.reason()), None, None),
+        Outcome::Refuse(refused) => (
+            format!(
+                "Refuse({})",
+                refused.reason().describe(eval.policy().edition())
+            ),
+            None,
+            None,
+        ),
         Outcome::Incomplete(exhaustion) => (format!("Incomplete({exhaustion})"), None, None),
     };
 
@@ -140,7 +147,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("text-policy resource profile");
     println!(
         "edition: {} | accounting: {}",
-        Edition::LATEST.id(),
+        Edition::U18_0_2026.id(),
         ACCOUNTING_EDITION
     );
     println!();
@@ -148,7 +155,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let default_opts = ReportOptions::new();
 
     // 1. Clean ASCII prose under prose@1 + latin@1
-    let prose_latin = Profile::field("prose@1", PackSet::new([PackId::LATIN_V1])?)?;
+    let prose_latin = Profile::field(
+        Edition::U18_0_2026,
+        "prose@1",
+        PackSet::new([PackId::LATIN_V1])?,
+    )?;
     let ascii_input = "Plain ASCII field with no repairs.";
     let ascii_len = u64::try_from(ascii_input.len())?;
     let (m1, _) = measure_single(
@@ -165,7 +176,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!();
 
     // 2. Multilingual NFD + CJK input under prose@1 + MULTILINGUAL_LIMITED
-    let prose_multi = Profile::field("prose@1", PackSet::MULTILINGUAL_LIMITED)?;
+    let prose_multi = Profile::field(
+        Edition::U18_0_2026,
+        "prose@1",
+        PackSet::MULTILINGUAL_LIMITED,
+    )?;
     let multi_input = "Příliš žluťoučký café\r\nΚαλημε\u{301}ρα　東京";
     let multi_len = u64::try_from(multi_input.len())?;
     let (m2, _) = measure_single(
@@ -257,6 +272,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // 5. UTF-16LE BOM + NFC
     let utf16_profile = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackSet::new([PackId::LATIN_V1])?),
         Limits::empty(),

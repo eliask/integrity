@@ -1,2 +1,2 @@
-inspect: valid UTF-8 | 8 bytes, 4 scalars, 4 UTF-16 units, 4 grapheme clusters
+inspect: valid UTF-8 | 8 bytes, 4 scalars, 4 UTF-16 units, 4 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
   Source "arabic.input"  \u{0633}\u{0644}\u{0627}\u{0645}

@@ -1,11 +1,12 @@
 use std::fmt;
 
-use bounded_unicode::Edition;
+use crate::Edition;
 
 use crate::canonical::{
     self, CANONICAL_POLICY_DIGEST_DOMAIN, ParseLimits, PolicyDocumentError, PolicySpec, Sha256,
     hex_digest, try_vec_from_slice,
 };
+use crate::ids::{IndexSet, index_set_words};
 use crate::profile::repertoire::check_repertoire_features;
 use crate::{BuildError, FieldId, PackSet, Profile, Repertoire, RuleId, Unit, UnknownId};
 
@@ -319,27 +320,27 @@ impl Limits {
 
 /// A set of versioned rule IDs accepted by [`PolicyBuilder`] rule methods.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct RuleIdSet(u32);
+pub struct RuleIdSet(IndexSet<{ index_set_words(RuleId::ALL.len()) }>);
 
 impl RuleIdSet {
     pub const fn new() -> Self {
-        Self(0)
+        Self(IndexSet::EMPTY)
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.0 == 0
+        self.0.is_empty()
     }
 
     pub const fn len(&self) -> usize {
-        self.0.count_ones() as usize
+        self.0.len()
     }
 
     pub(crate) const fn contains(&self, rule: RuleId) -> bool {
-        (self.0 & (1u32 << rule.index())) != 0
+        self.0.contains(rule.index())
     }
 
     pub(crate) const fn insert(&mut self, rule: RuleId) {
-        self.0 |= 1u32 << rule.index();
+        self.0.insert(rule.index());
     }
 
     pub fn iter(&self) -> impl Iterator<Item = RuleId> + '_ {
@@ -471,13 +472,10 @@ const _: () = {
     assert!(valid_field_rules(LABEL_V1_RULES));
 };
 
-pub(crate) const fn check_rule_feature_for_edition(
-    edition: Edition,
-    rule: RuleId,
-) -> Result<(), BuildError> {
-    if matches!(rule, RuleId::EMOJI_V1 | RuleId::INVISIBLES_V1)
-        && (!cfg!(feature = "emoji-data") || !edition.has_emoji_data())
-    {
+/// Whether this build can run `rule`. Every installed edition has the data the enabled features
+/// need, so availability depends on the features alone.
+pub(crate) const fn check_rule_feature(rule: RuleId) -> Result<(), BuildError> {
+    if matches!(rule, RuleId::EMOJI_V1 | RuleId::INVISIBLES_V1) && !cfg!(feature = "emoji-data") {
         return Err(BuildError::FeatureDisabled {
             feature: "emoji-data",
             id: rule.as_str(),
@@ -535,7 +533,7 @@ impl ResolvedPolicy {
         check_repertoire_features(&repertoire)?;
         let field_rules = Self::field_definition_rules(field);
         for entry in field_rules {
-            check_rule_feature_for_edition(edition, entry.id)?;
+            check_rule_feature(entry.id)?;
         }
         Ok(Self {
             edition,
@@ -898,14 +896,12 @@ impl PolicyBuilder {
         let edition = match self
             .edition
             .or(self.default_edition)
-            .or_else(Edition::latest)
+            .or_else(Edition::newest)
         {
             Some(edition) => edition,
             None => {
-                return Err(BuildError::FeatureDisabled {
-                    feature: "edition-u18",
-                    id: crate::generated_properties::EDITION_ID,
-                });
+                let (id, feature) = crate::editions::newest_known();
+                return Err(BuildError::FeatureDisabled { feature, id });
             }
         };
         let ingress = self
@@ -946,7 +942,7 @@ impl PolicyBuilder {
 
         check_repertoire_features(&repertoire)?;
         for entry in &rules {
-            check_rule_feature_for_edition(edition, entry.id)?;
+            check_rule_feature(entry.id)?;
         }
 
         Ok(ResolvedPolicy {

@@ -4,7 +4,8 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use bounded_unicode::anatomy::{
-    DecodeFailure, DecodePrefixOutcome, GeneralCategory, RawScript, observe_verified_prefix,
+    DecodeFailure, DecodePrefixOutcome, GeneralCategory, RawScript, ScriptExtensions,
+    observe_verified_prefix,
 };
 use bounded_unicode::{Edition, ScalarName, WorkBudget, WorkExhausted};
 use text_policy::{Exhaustion, escape};
@@ -52,11 +53,8 @@ enum ScalarNameInfo {
 }
 
 impl ScalarNameInfo {
-    fn from_edition(edition: Option<Edition>, scalar: char) -> Self {
-        let Some(ed) = edition else {
-            return Self::Unavailable;
-        };
-        match ed.classify_scalar_name(scalar) {
+    fn from_edition(edition: Edition, scalar: char) -> Self {
+        match edition.classify_scalar_name(scalar) {
             ScalarName::Formal(name) => Self::Formal(name),
             ScalarName::Control(name) => Self::Control(name),
             ScalarName::PrivateUse => Self::PrivateUse,
@@ -98,12 +96,12 @@ struct AnatomyScalar {
     utf16_start: usize,
     utf16_end: usize,
     general_category: Option<GeneralCategory>,
-    ccc: Option<u8>,
+    ccc: u8,
     raw_script: Option<RawScript>,
-    script_extensions: Option<&'static [RawScript]>,
+    script_extensions: Option<ScriptExtensions>,
     name: ScalarNameInfo,
-    grapheme_index: Option<usize>,
-    grapheme_boundary_before: Option<bool>,
+    grapheme_index: usize,
+    grapheme_boundary_before: bool,
 }
 
 struct AnatomyGrapheme {
@@ -123,7 +121,7 @@ pub(super) struct AnatomyReport {
     decode_status: DecodeStatus,
     encoding: InputEncoding,
     range: Option<ByteSpan>,
-    edition: Option<Edition>,
+    edition: Edition,
     has_anatomy: bool,
     has_scalar_names: bool,
     valid_prefix_end: usize,
@@ -228,15 +226,16 @@ fn push_grapheme_if_in_range(
 pub(super) fn run_anatomy(
     out: &mut Output,
     args: &Args,
+    edition: text_policy::Edition,
     file: &OsStr,
     range: Option<ByteSpan>,
     encoding: InputEncoding,
 ) -> Result<u8, (u8, String)> {
     let input_cap = usize::try_from(args.budget.input_bytes()).unwrap_or(usize::MAX);
     let input = super::read(file, input_cap)?;
-    let edition = Edition::latest();
-    let has_anatomy = edition.is_some_and(|ed| ed.has_anatomy());
-    let has_scalar_names = edition.is_some_and(|ed| ed.has_scalar_names());
+    let edition = *edition;
+    let has_anatomy = edition.has_anatomy();
+    let has_scalar_names = edition.has_scalar_names();
 
     if input.len() > input_cap {
         let report = AnatomyReport {
@@ -275,7 +274,7 @@ pub(super) fn run_anatomy(
     }
 
     let mut meter = WorkBudget::new(args.budget.work());
-    let mut boundaries = edition.map(|ed| ed.grapheme_boundaries());
+    let mut boundaries = edition.grapheme_boundaries();
     let mut valid_prefix_end = 0usize;
     let mut total_scalars = 0usize;
     let mut total_utf16_units = 0usize;
@@ -300,8 +299,8 @@ pub(super) fn run_anatomy(
             .as_ref()
             .is_none_or(|r| overlaps_byte_range(item.start..item.end, r));
 
-        let (grapheme_index, grapheme_boundary_before) = if let Some(b) = boundaries.as_mut() {
-            let starts = b.starts_cluster(scalar);
+        let (grapheme_index, grapheme_boundary_before) = {
+            let starts = boundaries.starts_cluster(scalar);
             let can_store = graphemes.len() < args.findings_cap;
             if starts {
                 if let Some(prev) = current_grapheme.take() {
@@ -326,7 +325,7 @@ pub(super) fn run_anatomy(
                     in_range,
                     retain_text,
                 )?);
-                (Some(g_idx), Some(true))
+                (g_idx, true)
             } else if let Some(active) = current_grapheme.as_mut() {
                 active.byte_end = item.end;
                 active.utf16_end = utf16_end;
@@ -338,7 +337,7 @@ pub(super) fn run_anatomy(
                     scalar,
                     can_store,
                 )?;
-                (Some(active.index), Some(false))
+                (active.index, false)
             } else {
                 let g_idx = total_graphemes;
                 total_graphemes += 1;
@@ -353,10 +352,8 @@ pub(super) fn run_anatomy(
                     in_range,
                     can_store,
                 )?);
-                (Some(g_idx), Some(true))
+                (g_idx, true)
             }
-        } else {
-            (None, None)
         };
 
         if in_range {
@@ -371,10 +368,10 @@ pub(super) fn run_anatomy(
                     end: item.end,
                     utf16_start,
                     utf16_end,
-                    general_category: edition.and_then(|ed| ed.general_category(scalar)),
-                    ccc: edition.map(|ed| ed.combining_class(scalar)),
-                    raw_script: edition.and_then(|ed| ed.raw_script(scalar)),
-                    script_extensions: edition.and_then(|ed| ed.script_extensions(scalar)),
+                    general_category: edition.general_category(scalar),
+                    ccc: edition.combining_class(scalar),
+                    raw_script: edition.raw_script(scalar),
+                    script_extensions: edition.script_extensions(scalar),
                     name: ScalarNameInfo::from_edition(edition, scalar),
                     grapheme_index,
                     grapheme_boundary_before,
@@ -441,7 +438,7 @@ pub(super) fn run_anatomy(
         valid_prefix_end,
         total_scalars,
         total_utf16_units,
-        total_graphemes: edition.map(|_| total_graphemes),
+        total_graphemes: Some(total_graphemes),
         failure,
         scalars,
         omitted_scalars,
@@ -528,23 +525,18 @@ fn render_anatomy(
                     }
                     write!(
                         out,
-                        ",\"availability\":{{\"edition\":{},\"anatomy\":{},\"scalar_names\":{}}}",
-                        report.edition.is_some(),
-                        report.has_anatomy,
-                        report.has_scalar_names
+                        ",\"availability\":{{\"anatomy\":{},\"scalar_names\":{}}}",
+                        report.has_anatomy, report.has_scalar_names
                     )?;
-                    if let Some(ed) = report.edition {
-                        write!(out, ",\"edition\":")?;
-                        json_string(out, ed.id())?;
-                        write!(out, ",\"edition_digest\":")?;
-                        json_string(out, ed.digest())?;
-                        write!(out, ",\"unicode\":\"{}\"", ed.unicode_version())?;
-                    } else {
-                        write!(
-                            out,
-                            ",\"edition\":null,\"edition_digest\":null,\"unicode\":\"unavailable\""
-                        )?;
-                    }
+                    write!(out, ",\"edition\":")?;
+                    json_string(out, report.edition.id())?;
+                    write!(out, ",\"edition_digest\":")?;
+                    json_string(out, report.edition.digest())?;
+                    write!(
+                        out,
+                        ",\"unicode\":\"{}\"",
+                        report.edition.unicode_version()
+                    )?;
                     write!(
                         out,
                         ",\"valid_prefix_end\":{},\"counts\":{{\"bytes\":{},\"scalars\":{},\"utf16_units\":{},\"graphemes\":",
@@ -596,11 +588,7 @@ fn render_anatomy(
                             Some(gc) => json_string(out, gc.full_name())?,
                             None => write!(out, "\"unavailable\"")?,
                         }
-                        write!(out, ",\"ccc\":")?;
-                        match s.ccc {
-                            Some(ccc) => write!(out, "{ccc}")?,
-                            None => write!(out, "null")?,
-                        }
+                        write!(out, ",\"ccc\":{}", s.ccc)?;
                         write!(out, ",\"raw_script\":")?;
                         match s.raw_script {
                             Some(sc) => json_string(out, sc.code())?,
@@ -625,16 +613,13 @@ fn render_anatomy(
                         }
                         write!(out, ",\"name\":")?;
                         json_string(out, s.name.display_str())?;
-                        write!(out, ",\"name_kind\":\"{}\",\"grapheme_index\":", s.name.kind_id())?;
-                        match s.grapheme_index {
-                            Some(gi) => write!(out, "{gi}")?,
-                            None => write!(out, "null")?,
-                        }
-                        write!(out, ",\"grapheme_boundary_before\":")?;
-                        match s.grapheme_boundary_before {
-                            Some(b) => write!(out, "{b}")?,
-                            None => write!(out, "null")?,
-                        }
+                        write!(
+                            out,
+                            ",\"name_kind\":\"{}\",\"grapheme_index\":{},\"grapheme_boundary_before\":{}",
+                            s.name.kind_id(),
+                            s.grapheme_index,
+                            s.grapheme_boundary_before
+                        )?;
                         write!(out, "}}")?;
                     }
                     write!(
@@ -682,21 +667,16 @@ fn render_anatomy(
                     write!(out, ", graphemes unavailable")?;
                 }
                 write!(out, " | {}", report.encoding.id())?;
-                if let Some(ed) = report.edition {
-                    writeln!(out, " | Unicode {}", ed.unicode_version())?;
-                } else {
-                    writeln!(out, " | Unicode unavailable")?;
-                }
+                writeln!(out, " | edition {}", report.edition.id())?;
 
                 if let Some(ref span) = report.range {
                     writeln!(out, "  range    [{}..{})", span.start, span.end)?;
                 }
-                if report.edition.is_none() || !report.has_anatomy || !report.has_scalar_names {
+                if !report.has_anatomy || !report.has_scalar_names {
                     let avail = |flag: bool| if flag { "available" } else { "unavailable" };
                     writeln!(
                         out,
-                        "  availability  edition={} anatomy={} scalar-names={}",
-                        avail(report.edition.is_some()),
+                        "  availability  anatomy={} scalar-names={}",
                         avail(report.has_anatomy),
                         avail(report.has_scalar_names),
                     )?;
@@ -725,10 +705,7 @@ fn render_anatomy(
                         Some(gc) => write!(out, "  gc={}", gc.code())?,
                         None => write!(out, "  gc=unavailable")?,
                     }
-                    match s.ccc {
-                        Some(ccc) => write!(out, "  ccc={ccc}")?,
-                        None => write!(out, "  ccc=unavailable")?,
-                    }
+                    write!(out, "  ccc={}", s.ccc)?;
                     match s.raw_script {
                         Some(sc) if args.detail => {
                             write!(out, "  sc={} ({})", sc.code(), sc.name())?;
@@ -749,11 +726,8 @@ fn render_anatomy(
                         }
                         None => write!(out, "  scx=unavailable")?,
                     }
-                    match (s.grapheme_index, s.grapheme_boundary_before) {
-                        (Some(gi), Some(true)) => write!(out, "  G{gi}:start")?,
-                        (Some(gi), Some(false)) => write!(out, "  G{gi}:cont")?,
-                        _ => write!(out, "  G:unavailable")?,
-                    }
+                    let position = if s.grapheme_boundary_before { "start" } else { "cont" };
+                    write!(out, "  G{}:{position}", s.grapheme_index)?;
                     writeln!(out, "  {}", s.name.display_str())?;
                 }
                 if report.omitted_scalars > 0 {

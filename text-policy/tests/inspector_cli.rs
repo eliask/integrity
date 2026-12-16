@@ -132,7 +132,7 @@ fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
 fn cli_loads_policy_documents_and_rejects_conflicting_flags() {
     let policy_path = temp_file("policy.json");
     let canonical = text_policy::PolicyBuilder::new()
-        .edition(bounded_unicode::Edition::U18_0_2026)
+        .edition(text_policy::Edition::U18_0_2026)
         .repertoire(text_policy::Repertoire::packs(
             text_policy::PackId::LATIN_V1.into(),
         ))

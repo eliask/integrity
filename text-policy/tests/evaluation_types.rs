@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{
     Attribution, Budget, BuildError, Class, DecidingTarget, EncodingErrorKind, Exhaustion, FieldId,
     FindingKind, FitBoundary, IngressConfig, Input, Limits, MeasureOutcome, Offset, OffsetUnit,
@@ -43,6 +43,7 @@ fn nfc_profile(strip_bom: bool) -> Profile {
 
 fn prose_latin() -> Profile {
     Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),
@@ -679,7 +680,7 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
     let no_obs_opts = ReportOptions::new().counts(false).observations(0);
 
     for (idx, input) in inputs.into_iter().enumerate() {
-        match measure_input(input, full_budget()) {
+        match measure_input(Edition::U18_0_2026, input, full_budget()) {
             MeasureOutcome::Complete(report) => {
                 let c = report.counts().unwrap();
                 assert_eq!(c.bytes, 8, "case {idx}");
@@ -689,12 +690,12 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
                 assert_eq!(report.counts_state(), SectionState::Complete);
                 assert_eq!(report.observations_state(), SectionState::Omitted);
                 assert!(report.observations().is_empty());
-                assert_eq!(report.edition(), Edition::LATEST);
+                assert_eq!(report.edition(), Edition::U18_0_2026);
             }
             other => panic!("expected Complete, got {other:?}"),
         }
 
-        match inspect_input(input, full_budget(), &obs_opts) {
+        match inspect_input(Edition::U18_0_2026, input, full_budget(), &obs_opts) {
             MeasureOutcome::Complete(report) => {
                 assert_eq!(report.counts_state(), SectionState::Complete);
                 assert_eq!(report.observations_state(), SectionState::Complete);
@@ -714,7 +715,7 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
             other => panic!("expected Complete, got {other:?}"),
         }
 
-        match inspect_input(input, full_budget(), &no_obs_opts) {
+        match inspect_input(Edition::U18_0_2026, input, full_budget(), &no_obs_opts) {
             MeasureOutcome::Complete(report) => {
                 assert_eq!(report.counts_state(), SectionState::Omitted);
                 assert!(report.counts().is_none());
@@ -727,11 +728,11 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
 
     // InvalidEncoding in measure_input & inspect_input
     assert!(matches!(
-        measure_input(Input::utf8_bytes(b"\xFF"), full_budget()),
+        measure_input(Edition::U18_0_2026, Input::utf8_bytes(b"\xFF"), full_budget()),
         MeasureOutcome::InvalidEncoding(f) if f.kind() == EncodingErrorKind::InvalidUtf8
     ));
     assert!(matches!(
-        inspect_input(Input::utf16_units(&[0xD800]), full_budget(), &obs_opts),
+        inspect_input(Edition::U18_0_2026, Input::utf16_units(&[0xD800]), full_budget(), &obs_opts),
         MeasureOutcome::InvalidEncoding(f) if f.kind() == EncodingErrorKind::UnpairedHighSurrogate
     ));
 
@@ -741,11 +742,16 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
         .with_work(0)
         .with_output_bytes(100);
     assert_eq!(
-        measure_input("abc", zero_work),
+        measure_input(Edition::U18_0_2026, "abc", zero_work),
         MeasureOutcome::Incomplete(Exhaustion::Work)
     );
     assert_eq!(
-        inspect_input(Input::utf16_units(&[0x0061]), zero_work, &obs_opts),
+        inspect_input(
+            Edition::U18_0_2026,
+            Input::utf16_units(&[0x0061]),
+            zero_work,
+            &obs_opts
+        ),
         MeasureOutcome::Incomplete(Exhaustion::Work)
     );
 
@@ -754,7 +760,7 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
         .with_work(100)
         .with_output_bytes(1);
     assert_eq!(
-        measure_input(Input::utf16_units(&[0x00E9]), tiny_out),
+        measure_input(Edition::U18_0_2026, Input::utf16_units(&[0x00E9]), tiny_out),
         MeasureOutcome::Incomplete(Exhaustion::OutputBytes)
     );
 }
@@ -931,6 +937,7 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
 
     // 1. inspect_input with work=1 and optional_work=None cannot walk 65_536 scalars.
     let limited = inspect_input(
+        Edition::U18_0_2026,
         spaces.as_str(),
         Budget::new().with_input_bytes(65_536).with_work(1),
         &obs_only,
@@ -948,6 +955,7 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
 
     // With an explicit optional_work pool, inspect_input completes the observation scan.
     let with_opt_pool = inspect_input(
+        Edition::U18_0_2026,
         spaces.as_str(),
         Budget::new()
             .with_input_bytes(65_536)
@@ -970,6 +978,7 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
     with_tail_bidi.push('\u{202E}');
     let len = with_tail_bidi.len() as u64;
     let tail_limited = inspect_input(
+        Edition::U18_0_2026,
         with_tail_bidi.as_str(),
         Budget::new().with_input_bytes(len).with_work(1),
         &obs_only,
@@ -985,6 +994,7 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
         other => panic!("expected Complete report, got {other:?}"),
     }
     let tail_complete = inspect_input(
+        Edition::U18_0_2026,
         with_tail_bidi.as_str(),
         Budget::new()
             .with_input_bytes(len)
@@ -1096,9 +1106,12 @@ fn exclude_plain_ascii_whitespace_skips_space_and_lf_while_keeping_special_scala
     let filtered = ReportOptions::new()
         .observations(64)
         .exclude_plain_ascii_whitespace(true);
-    let MeasureOutcome::Complete(report) =
-        inspect_input(text.as_str(), Budget::for_max_input(16_384), &filtered)
-    else {
+    let MeasureOutcome::Complete(report) = inspect_input(
+        Edition::U18_0_2026,
+        text.as_str(),
+        Budget::for_max_input(16_384),
+        &filtered,
+    ) else {
         panic!("expected Complete report for filtered inspect_input");
     };
     assert_eq!(report.observations_state(), SectionState::Complete);
@@ -1119,6 +1132,7 @@ fn exclude_plain_ascii_whitespace_skips_space_and_lf_while_keeping_special_scala
     );
 
     let MeasureOutcome::Complete(default_report) = inspect_input(
+        Edition::U18_0_2026,
         "a \n\u{200B}",
         Budget::for_max_input(16_384),
         &ReportOptions::new().observations(64),

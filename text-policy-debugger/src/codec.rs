@@ -414,6 +414,7 @@ pub(crate) enum RequestOp {
     },
     InspectRange {
         key: ParsedAnalysisKey,
+        edition: String,
         range: ParsedSpan,
         query: String,
         lenses: Vec<String>,
@@ -1102,10 +1103,23 @@ fn validate_provider_identity(
         ctx,
     )?;
 
-    if let Some(ed_val) = obj.get("edition") {
-        let ed = req_object(ed_val, &format!("{label}.edition"), ctx)?;
-        let _ = req_non_empty_str(ed, "id", &format!("{label}.edition.id"), ctx)?;
-        let _ = req_sha256_str(ed, "digest", &format!("{label}.edition.digest"), ctx)?;
+    if let Some(eds_val) = obj.get("editions") {
+        let Some(eds) = eds_val.as_array() else {
+            return Err(ctx.err(
+                RpcErrorCode::InvalidRequest,
+                format!("{label}.editions must be an array"),
+            ));
+        };
+        for (idx, ed_val) in eds.iter().enumerate() {
+            let ed = req_object(ed_val, &format!("{label}.editions[{idx}]"), ctx)?;
+            let _ = req_non_empty_str(ed, "id", &format!("{label}.editions[{idx}].id"), ctx)?;
+            let _ = req_sha256_str(
+                ed,
+                "digest",
+                &format!("{label}.editions[{idx}].digest"),
+                ctx,
+            )?;
+        }
     }
 
     let Some(algs) = obj.get("algorithms").and_then(JcsValue::as_array) else {
@@ -1524,6 +1538,8 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.key is required")
             })?;
             let key = parse_analysis_key(key_val, "operation.key", &ctx)?;
+            let edition =
+                req_non_empty_str(op_obj, "edition", "operation.edition", &ctx)?.to_owned();
             let range_val = op_obj.get("range").ok_or_else(|| {
                 ctx.err(RpcErrorCode::InvalidRequest, "operation.range is required")
             })?;
@@ -1554,6 +1570,7 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
             let budget = parse_debug_budget(budget_val, "operation.budget", &ctx)?;
             RequestOp::InspectRange {
                 key,
+                edition,
                 range,
                 query,
                 lenses,

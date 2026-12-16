@@ -1,13 +1,13 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use bounded_unicode::Edition;
+use crate::Edition;
 
-use crate::policy::{check_rule_feature_for_edition, field_accepts_parameters};
+use crate::policy::{check_rule_feature, field_accepts_parameters};
 use crate::profile::repertoire::check_pack_feature;
 use crate::{
     BomMode, BuildError, FieldId, IngressConfig, IngressMode, LimitBounds, Limits, PackId, PackSet,
-    Repertoire, ResolvedPolicy, RuleAction, RuleEntry, RuleId, Stage, Unit, generated_properties,
+    Repertoire, ResolvedPolicy, RuleAction, RuleEntry, RuleId, Stage, Unit, editions,
 };
 
 /// Maximum integer representable in schema-1 policy documents (`2^53 - 1`).
@@ -1436,16 +1436,11 @@ impl PolicySpec {
 
     /// Resolve this validated policy document against the installed edition and catalogue.
     pub fn resolve(&self) -> Result<ResolvedPolicy, PolicyDocumentError> {
-        let edition = match resolve_installed_edition(&self.edition) {
+        let edition = match Edition::from_id(&self.edition) {
             Some(edition) => edition,
             None => {
-                if !cfg!(feature = "edition-u18")
-                    && crate::str_eq(&self.edition, generated_properties::EDITION_ID)
-                {
-                    return Err(PolicyDocumentError::FeatureDisabled {
-                        feature: "edition-u18",
-                        id: generated_properties::EDITION_ID,
-                    });
+                if let Some((id, feature)) = editions::disabled_feature(&self.edition) {
+                    return Err(PolicyDocumentError::FeatureDisabled { feature, id });
                 }
                 return Err(PolicyDocumentError::UnsupportedEdition);
             }
@@ -1512,7 +1507,7 @@ impl PolicySpec {
                         return Err(PolicyDocumentError::NoRepair);
                     }
                     if let Err(BuildError::FeatureDisabled { feature, id }) =
-                        check_rule_feature_for_edition(edition, rule_id)
+                        check_rule_feature(rule_id)
                     {
                         return Err(PolicyDocumentError::FeatureDisabled { feature, id });
                     }
@@ -1768,17 +1763,6 @@ fn parse_limits(value: &JcsValue) -> Result<Limits, PolicyDocumentError> {
         *limits.get_mut(unit) = bounds;
     }
     Ok(limits)
-}
-
-pub(crate) fn resolve_installed_edition(id: &str) -> Option<Edition> {
-    let edition = Edition::from_id(id)?;
-    if crate::str_eq(edition.id(), generated_properties::EDITION_ID)
-        && crate::str_eq(edition.digest(), generated_properties::EDITION_DIGEST)
-    {
-        Some(edition)
-    } else {
-        None
-    }
 }
 
 pub(crate) fn write_resolved_policy_canonical(

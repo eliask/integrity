@@ -3,6 +3,105 @@ use std::fmt;
 
 use crate::UnknownId;
 
+/// Words an [`IndexSet`] needs to hold every entry of a catalogue with `len` entries.
+pub(crate) const fn index_set_words(len: usize) -> usize {
+    len.div_ceil(64)
+}
+
+/// A set of catalogue entries by index, in as many 64-bit words as the catalogue needs
+/// ([`index_set_words`]), so a catalogue can grow without changing the set's type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(crate) struct IndexSet<const WORDS: usize>([u64; WORDS]);
+
+impl<const WORDS: usize> Default for IndexSet<WORDS> {
+    fn default() -> Self {
+        Self::EMPTY
+    }
+}
+
+impl<const WORDS: usize> IndexSet<WORDS> {
+    pub(crate) const EMPTY: Self = Self([0; WORDS]);
+
+    pub(crate) const fn with(mut self, index: usize) -> Self {
+        self.insert(index);
+        self
+    }
+
+    pub(crate) const fn insert(&mut self, index: usize) {
+        assert!(index < WORDS * 64, "catalogue index outside its set");
+        let mut words: &mut [u64] = &mut self.0;
+        let mut skip = index / 64;
+        while let [word, rest @ ..] = words {
+            if skip == 0 {
+                *word |= 1 << (index % 64);
+                return;
+            }
+            skip -= 1;
+            words = rest;
+        }
+    }
+
+    pub(crate) const fn contains(&self, index: usize) -> bool {
+        let mut words: &[u64] = &self.0;
+        let mut skip = index / 64;
+        while let [word, rest @ ..] = words {
+            if skip == 0 {
+                return *word & (1 << (index % 64)) != 0;
+            }
+            skip -= 1;
+            words = rest;
+        }
+        false
+    }
+
+    pub(crate) const fn union(&self, other: &Self) -> Self {
+        let mut out = *self;
+        let mut words: &mut [u64] = &mut out.0;
+        let mut others: &[u64] = &other.0;
+        while let ([word, rest @ ..], [theirs, their_rest @ ..]) = (words, others) {
+            *word |= *theirs;
+            words = rest;
+            others = their_rest;
+        }
+        out
+    }
+
+    pub(crate) const fn len(&self) -> usize {
+        let mut count = 0;
+        let mut words: &[u64] = &self.0;
+        while let [word, rest @ ..] = words {
+            count += word.count_ones() as usize;
+            words = rest;
+        }
+        count
+    }
+
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// For priorities that number `N` matchers 1 to `N` in some order, the index in `priorities` of
+/// the matcher at each priority. Fails to compile unless the priorities are exactly 1 to `N`.
+pub(crate) const fn priority_order<const N: usize>(priorities: [u16; N]) -> [usize; N] {
+    let mut order = [N; N];
+    let mut i = 0;
+    while i < N {
+        #[allow(clippy::indexing_slicing)] // Asserted in range before use.
+        {
+            let priority = priorities[i] as usize;
+            assert!(
+                priority >= 1 && priority <= N,
+                "matcher priority outside 1..=N"
+            );
+            assert!(order[priority - 1] == N, "two matchers share a priority");
+            order[priority - 1] = i;
+        }
+        i += 1;
+    }
+    order
+}
+
 /// Classification of what a schema-1 repair changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
@@ -351,8 +450,10 @@ pub enum PolicyMatcher {
 }
 
 impl PolicyMatcher {
-    /// Fixed `core@1` matcher priority for the repertoire guard.
-    pub const REPERTOIRE_MATCHER_PRIORITY: u16 = 24;
+    /// `core@1` matcher priority of the repertoire guard: immediately before
+    /// `mixed-script-words@1`.
+    pub const REPERTOIRE_MATCHER_PRIORITY: u16 =
+        RuleId::MIXED_SCRIPT_WORDS_V1.matcher_priority() - 1;
 
     pub const fn matcher_priority(&self) -> u16 {
         match self {
@@ -433,5 +534,56 @@ impl std::str::FromStr for FieldId {
 
     fn from_str(id: &str) -> Result<Self, Self::Err> {
         Self::from_id(id).ok_or(UnknownId)
+    }
+}
+
+#[cfg(test)]
+mod catalogue_growth {
+    #![allow(clippy::indexing_slicing)]
+
+    use super::{IndexSet, index_set_words, priority_order};
+
+    // Catalogues far wider than today's 24 rules and 4 packs, and than the 32 rules and 8 packs
+    // the sets once held.
+    const ENTRIES: usize = 150;
+
+    #[test]
+    fn index_sets_hold_every_entry_of_a_grown_catalogue() {
+        assert_eq!(index_set_words(0), 0);
+        assert_eq!(index_set_words(24), 1);
+        assert_eq!(index_set_words(64), 1);
+        assert_eq!(index_set_words(65), 2);
+        let mut evens = IndexSet::<{ index_set_words(ENTRIES) }>::EMPTY;
+        let mut odds = IndexSet::<{ index_set_words(ENTRIES) }>::default();
+        for index in 0..ENTRIES {
+            if index % 2 == 0 {
+                evens.insert(index);
+            } else {
+                odds = odds.with(index);
+            }
+        }
+        assert_eq!((evens.len(), odds.len()), (ENTRIES / 2, ENTRIES / 2));
+        for index in 0..ENTRIES {
+            assert_eq!(evens.contains(index), index % 2 == 0, "{index}");
+            assert_eq!(odds.contains(index), index % 2 == 1, "{index}");
+        }
+        let all = evens.union(&odds);
+        assert_eq!(all.len(), ENTRIES);
+        assert!((0..ENTRIES).all(|index| all.contains(index)));
+        assert!(!all.contains(ENTRIES) && !all.contains(usize::MAX));
+        assert!(IndexSet::<{ index_set_words(ENTRIES) }>::EMPTY.is_empty());
+    }
+
+    #[test]
+    fn priority_order_ranks_a_grown_catalogue() {
+        // Priorities 1..=ENTRIES in a scrambled order: entry i has priority (i * 7) % ENTRIES + 1.
+        let mut priorities = [0u16; ENTRIES];
+        for (i, priority) in priorities.iter_mut().enumerate() {
+            *priority = u16::try_from((i * 7) % ENTRIES + 1).unwrap_or(u16::MAX);
+        }
+        let order = priority_order(priorities);
+        for (slot, &index) in order.iter().enumerate() {
+            assert_eq!(usize::from(priorities[index]), slot + 1);
+        }
     }
 }

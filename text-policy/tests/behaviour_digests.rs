@@ -60,7 +60,7 @@ use std::io::{BufWriter, Write as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan, Probes, for_each_probe};
 use text_policy::{
     Attribution, Budget, DecidingTarget, FieldId, IngressConfig, JcsValue, Limits, Outcome, PackId,
@@ -312,9 +312,14 @@ fn fields() -> Vec<(String, Profile)> {
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             ),
         ] {
-            let profile =
-                Profile::from_field(field, repertoire, Limits::empty(), IngressConfig::default())
-                    .unwrap();
+            let profile = Profile::from_field(
+                Edition::U18_0_2026,
+                field,
+                repertoire,
+                Limits::empty(),
+                IngressConfig::default(),
+            )
+            .unwrap();
             fields.push((format!("field/{field}:{name}"), profile));
         }
     }

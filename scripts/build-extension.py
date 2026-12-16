@@ -6,8 +6,8 @@ Usage:
 Writes target/extension/ (load its manifest.json from about:debugging), the same
 files zipped as target/extension.zip, and target/extension.SHA256SUMS, one line per
 packaged file. The package holds the extension sources, the text-policy JS binding,
-the text-policy WebAssembly module and catalogue.json generated from
-text-policy/catalogue.toml.
+the text-policy WebAssembly module with only the extension's pinned Unicode edition,
+and catalogue.json generated from text-policy/catalogue.toml.
 
 The WebAssembly module is built in its own target directory with build paths
 remapped and its custom sections (debug info, names) removed, so the module bytes
@@ -37,6 +37,10 @@ WASM = CARGO_TARGET / "wasm32-unknown-unknown/release/text_policy_ffi.wasm"
 BINDING = ROOT / "text-policy-ffi/bindings/js/text-policy.mjs"
 CATALOGUE = ROOT / "text-policy/catalogue.toml"
 
+# The Cargo feature of the one Unicode edition the extension pins (EDITION in src/inspect.mjs).
+# The module compiles no other edition.
+EDITION_FEATURE = "edition-u18"
+
 # Files copied from browser-extension/ into the package, relative to that directory.
 PACKAGED = ("manifest.json", "icons", "src")
 FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
@@ -52,7 +56,8 @@ def build_wasm() -> None:
     subprocess.run(
         [
             "cargo", "build", "-p", "text-policy-ffi", "--target", "wasm32-unknown-unknown",
-            "--release", "--locked", "--offline",
+            "--release", "--locked", "--offline", "--no-default-features",
+            "--features", EDITION_FEATURE,
         ],
         cwd=ROOT,
         env=env,

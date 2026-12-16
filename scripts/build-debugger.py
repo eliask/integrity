@@ -16,7 +16,6 @@ import hashlib
 import http.server
 import json
 import os
-import re
 import shutil
 import socketserver
 import subprocess
@@ -114,16 +113,6 @@ def sha256_file(path: Path) -> tuple[int, str]:
             total += len(chunk)
             h.update(chunk)
     return total, h.hexdigest()
-
-
-def read_edition_constants(repo_root: Path) -> tuple[str, str]:
-    gen_props = repo_root / "bounded-unicode" / "src" / "generated_properties.rs"
-    text = gen_props.read_text(encoding="utf-8")
-    m_id = re.search(r'pub const EDITION_ID:\s*&str\s*=\s*"([^"]+)";', text)
-    m_dig = re.search(r'pub const EDITION_DIGEST:\s*&str\s*=\s*"([0-9a-f]{64})";', text)
-    if not m_id or not m_dig:
-        raise RuntimeError(f"Could not extract EDITION_ID/EDITION_DIGEST from {gen_props}")
-    return m_id.group(1), m_dig.group(1)
 
 
 def read_git_state(repo_root: Path) -> tuple[str, bool]:
@@ -233,15 +222,12 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
         copy_notices(repo_root, tp_dst / "notices")
 
         # 6. Deterministic build metadata & manifest (zero wall-clock timestamps)
-        edition_id, edition_digest = read_edition_constants(repo_root)
         git_revision, git_dirty = read_git_state(repo_root)
         wasm_bytes, wasm_sha256 = sha256_file(wasm_dst)
 
         core_assets = collect_assets(stage_dir)
         build_id_payload = {
             "core_assets": core_assets,
-            "edition_digest": edition_digest,
-            "edition_id": edition_id,
             "format_version": FORMAT_VERSION,
             "git_dirty": git_dirty,
             "git_revision": git_revision,
@@ -252,8 +238,6 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
 
         build_meta = {
             "build_id": build_id,
-            "edition_digest": edition_digest,
-            "edition_id": edition_id,
             "format_version": FORMAT_VERSION,
             "git_dirty": git_dirty,
             "git_revision": git_revision,
@@ -268,8 +252,6 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
         manifest = {
             "assets": final_assets,
             "build_id": build_id,
-            "edition_digest": edition_digest,
-            "edition_id": edition_id,
             "format_version": FORMAT_VERSION,
             "git_dirty": git_dirty,
             "git_revision": git_revision,

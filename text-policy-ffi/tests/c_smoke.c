@@ -39,7 +39,7 @@ int main(void) {
     check(tp_evaluation_exhaustion(NULL) == TP_EXHAUSTION_NONE, "null exhaustion none");
     check(tp_evaluation_refusal_class(NULL) == TP_REFUSAL_NONE, "null refusal none");
 
-    /* 1. Query compiled-in editions JSON. */
+    /* 1. Query the installed editions JSON. */
     size_t ed_len = 0;
     check(tp_editions_json(NULL, 0, &ed_len) == TP_STATUS_BUFFER_TOO_SMALL, "editions probe");
     char *ed_json = malloc(ed_len + 1);
@@ -210,20 +210,32 @@ int main(void) {
     check(memcmp(err_buf, "checksum", 8) == 0, "diagnostic names the checksum");
 
     /* 8. Scripts in UTF-8 text: "Caf\u00e9 \u0430" has four Latin scalars and one Cyrillic. */
+    const char *edition = "u18.0.0-e18.0-cldr49-r1";
     const char *mixed = "Caf\xc3\xa9 \xd0\xb0";
     size_t scripts_len = 0;
     check(
-        tp_scripts_bytes(TP_ENCODING_UTF8, (const uint8_t *)mixed, strlen(mixed), &budget, NULL, 0, &scripts_len)
-            == TP_STATUS_BUFFER_TOO_SMALL,
+        tp_scripts_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
+            strlen(mixed), &budget, NULL, 0, &scripts_len
+        ) == TP_STATUS_BUFFER_TOO_SMALL,
         "scripts probe"
+    );
+    const char *absent = "u99.0.0-e99.0-cldr99-r1";
+    size_t absent_len = 0;
+    check(
+        tp_scripts_bytes(
+            (const uint8_t *)absent, strlen(absent), TP_ENCODING_UTF8, (const uint8_t *)mixed,
+            strlen(mixed), &budget, NULL, 0, &absent_len
+        ) == TP_STATUS_UNSUPPORTED,
+        "scripts refuse an edition this build does not install"
     );
     char *scripts = malloc(scripts_len + 1);
     check(scripts != NULL, "scripts malloc");
     size_t scripts_written = 0;
     check(
         tp_scripts_bytes(
-            TP_ENCODING_UTF8, (const uint8_t *)mixed, strlen(mixed), &budget,
-            (uint8_t *)scripts, scripts_len, &scripts_written
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
+            strlen(mixed), &budget, (uint8_t *)scripts, scripts_len, &scripts_written
         ) == TP_STATUS_OK && scripts_written == scripts_len,
         "scripts json"
     );

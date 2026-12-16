@@ -11,7 +11,7 @@ cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt
 If the file contains `é` followed by a RIGHT-TO-LEFT OVERRIDE and `x`, its report reads as follows.
 
 ```text
-inspect: valid UTF-8 | 6 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters
+inspect: valid UTF-8 | 6 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
   at source 1 bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, Default_Ignorable_Code_Point)
   Source "copied.txt"  \u{00E9}\u{202E}x
 ```
@@ -46,9 +46,11 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 
 Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs (when `--field` is omitted, omitted `--allow` selects an unrestricted repertoire). Field profiles (`prose@1`, `label@1`) accept either `--allow PACK` or `--unrestricted` (not both, and `--unrestricted` requires `--field`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`, and `--policy-string` cannot be combined with any of them or with `--policy`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
 
+Every report names the Unicode edition whose data it used, such as `edition u18.0.0-e18.0-cldr49-r1`. Character names, categories, scripts and grapheme counts all come from that edition. `--edition ID` selects it for `inspect`, `measure`, `anatomy`, `facts`, `target` and a policy built from `--field`, `--allow`, `--reject`, `--repair` or `--limit`; without it, `text-inspect` uses the newest edition the build installs. A policy file or `tp1:` string names its own edition, so `--edition` cannot be combined with `--policy` or `--policy-string`. An edition the build does not install is refused with exit status 2.
+
 ## Count what texts contain
 
-`facts` counts what a text contains under the pinned edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8 and 3 when a budget runs out. The format is experimental, and every result and summary names it in `format`.
+`facts` counts what a text contains under one edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8 and 3 when a budget runs out. The format is experimental, and every result and summary names it in `format`.
 
 ```sh
 text-inspect facts copied.txt
@@ -96,7 +98,7 @@ Check the exit code and standard output before parsing. If the report exceeds `-
 Each object has `schema` set to `5`, an `operation` such as `inspect`, `measure`, `profile`, `prose@1`, `label@1`, `code-bidi`, `terminal`, or `compare`, and an `outcome` (`pass`, `refuse`, or `incomplete`).
 
 - `incomplete` includes `exhaustion` (`input_bytes`, `work`, `output_bytes`, `working_storage`, `allocation_failed`, or `internal`). Reports omit detailed source strings (`source`, `before_source`, `after_source`, `output`, `refused_candidate`) when incomplete.
-- `inspect` and `measure` include `edition`, `edition_digest`, `unicode`, `emoji`, `cldr`, `sources`, `sections` (`counts`, `observations`), `counts`, `consumed_signature`, `omitted_observations`, and `observations`. On invalid UTF-8 `inspect` falls back to bounded raw-byte `observations` with `scanned` so observations after the invalid sequence remain inspectable.
+- `inspect` and `measure` include `edition`, `edition_digest`, `unicode`, `emoji`, `cldr`, `sources`, `sections` (`counts`, `observations`), `counts`, `consumed_signature`, `omitted_observations`, and `observations`. On invalid UTF-8 `inspect` falls back to bounded raw-byte `observations` with `scanned` so observations after the invalid sequence remain inspectable. `terminal` includes `edition`.
 - Each `sections` entry is `complete` (everything found is listed), `truncated` (the list stops at `--findings` and `omitted_findings` or `omitted_observations` counts the rest), `{"incomplete": EXHAUSTION}` (a budget ran out first) or `omitted` (not computed). Any truncated or incomplete list adds `findings_complete: false`.
 - Policy evaluations (`profile`, `prose@1`, `label@1`, `code-bidi`) include `policy` (`semantics: "core@1"`, edition metadata, `field`, `policy_digest`, `policy_string`, `repertoire`, and `rules`), `sources`, `sections` (`counts`, `findings`, `observations`, `edit_map`), `input_counts`, `candidate_counts`, `output_counts`, `consumed_signature`, `omitted_findings`, `findings`, `omitted_observations`, `observations`, `repairs`, and `limits`.
 - Refusals include `reason`, `deciding_refusal` (`class`, `target`, `source`), and `attribution`. Every retained `findings` entry gives `matcher`, `kind`, `name`, optional `scalar`/`classes`/`decomposition_tag`, and `attribution`. Every `repairs` entry gives `rule`, `impact`, `pass_input_range`, `replacement`, `attribution`, and `final_span`. Every `limits` entry gives `unit`, `min`, `max`, `actual`, and `fit_boundary` (`fits_through` with `offset`, `no_fit`, or `unavailable`). With `--detail`, passing evaluations can include `output` and refusals can include `refused_candidate` when candidate text is available within budgets. [Report fixtures](../tests/fixtures/inspector)

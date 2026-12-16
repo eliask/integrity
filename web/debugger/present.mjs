@@ -374,11 +374,6 @@ export function formatExampleSnippet(raw) {
   return out;
 }
 
-export function formatUnicodeVersion(editionId) {
-  const m = String(editionId ?? "").match(/^u(\d+(?:\.\d+)+)/);
-  return m ? m[1] : null;
-}
-
 function titleCaseUnicodeName(raw) {
   if (!raw || typeof raw !== "string") return null;
   const lower = raw.toLowerCase();

@@ -4,8 +4,8 @@
 #![allow(clippy::panic, clippy::unwrap_used)]
 
 use text_policy::{
-    Budget, DecidingTarget, FieldId, IngressConfig, Limits, Outcome, PackId, Profile, Repertoire,
-    ReportOptions,
+    Budget, DecidingTarget, Edition, FieldId, IngressConfig, Limits, Outcome, PackId, Profile,
+    Repertoire, ReportOptions,
 };
 
 const BUDGET: Budget = Budget::for_max_input(4096);
@@ -90,6 +90,7 @@ const CASES: &[OrthographyCase] = &[
 fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
     for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field_id,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -151,6 +152,7 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
 fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
     for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
         let restricted = Profile::from_field(
+            Edition::U18_0_2026,
             field_id,
             Repertoire::packs(PackId::LATIN_V1.into()),
             Limits::empty(),
@@ -158,6 +160,7 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
         )
         .unwrap();
         let unrestricted = Profile::from_field(
+            Edition::U18_0_2026,
             field_id,
             Repertoire::unrestricted(),
             Limits::empty(),

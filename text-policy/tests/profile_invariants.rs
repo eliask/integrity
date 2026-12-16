@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use text_policy::{
-    Attribution, Budget, DecidingRefusal, FieldId, IngressConfig, Limits, Outcome, PackId, PackSet,
-    Profile, Repertoire, ReportOptions, SectionState,
+    Attribution, Budget, DecidingRefusal, Edition, FieldId, IngressConfig, Limits, Outcome, PackId,
+    PackSet, Profile, Repertoire, ReportOptions, SectionState,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -228,6 +228,7 @@ fn configurations(field: FieldId) -> Vec<Profile> {
             )
             .unwrap();
             Profile::from_field(
+                Edition::U18_0_2026,
                 field,
                 Repertoire::packs(packs),
                 Limits::empty(),

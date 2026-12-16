@@ -1,4 +1,4 @@
-code-bidi: refused (bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E) at source 1 bytes 2..5) | 6 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters | Unicode 18.0.0
+code-bidi: refused (bidi-controls@1 matched RIGHT-TO-LEFT OVERRIDE (U+202E) at source 1 bytes 2..5) | 6 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
   at source 1 bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, Default_Ignorable_Code_Point) (bidi-controls@1)
   at source 1 bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, Default_Ignorable_Code_Point)
   Source "bidi.input"  \u{00E9}\u{202E}x

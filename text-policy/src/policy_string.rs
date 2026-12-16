@@ -4,18 +4,17 @@
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 
-use bounded_unicode::Edition;
+use crate::Edition;
 
 use crate::canonical::{
-    is_abnf_definition_id, is_abnf_edition_id, is_abnf_positive, is_abnf_uint,
-    resolve_installed_edition, try_vec_from_slice,
+    is_abnf_definition_id, is_abnf_edition_id, is_abnf_positive, is_abnf_uint, try_vec_from_slice,
 };
-use crate::policy::check_rule_feature_for_edition;
+use crate::policy::check_rule_feature;
 use crate::profile::repertoire::check_pack_feature;
 use crate::{
     BomMode, BuildError, FieldId, IngressConfig, IngressMode, LimitBounds, Limits, MAX_POLICY_INT,
     PackId, PackSet, PolicyDocumentError, Repertoire, ResolvedPolicy, RuleAction, RuleEntry,
-    RuleId, Unit, generated_properties,
+    RuleId, Unit, editions,
 };
 
 const MARKER: &str = "tp1";
@@ -506,29 +505,21 @@ fn parse_edition(token: Token<'_>) -> Result<Edition, PolicyStringError> {
     if !is_abnf_edition_id(token.text) {
         return Err(token.syntax("an edition ID such as u18.0.0-e18.0-cldr49-r1"));
     }
-    if let Some(edition) = resolve_installed_edition(token.text) {
+    if let Some(edition) = Edition::from_id(token.text) {
         return Ok(edition);
     }
-    if !cfg!(feature = "edition-u18") && token.text == generated_properties::EDITION_ID {
-        return Err(token.error(PolicyStringErrorKind::FeatureDisabled {
-            feature: "edition-u18",
-            id: generated_properties::EDITION_ID,
-        }));
+    if let Some((id, feature)) = editions::disabled_feature(token.text) {
+        return Err(token.error(PolicyStringErrorKind::FeatureDisabled { feature, id }));
     }
     Err(token.error(PolicyStringErrorKind::UnsupportedEdition))
 }
 
-/// The newest edition in the supported intersection of both crates in this build.
+/// The newest installed edition, for a short policy, which names none.
 fn default_edition() -> Result<Edition, PolicyStringError> {
-    Edition::latest()
-        .and_then(|edition| resolve_installed_edition(edition.id()))
-        .ok_or(PolicyStringError::new(
-            PolicyStringErrorKind::FeatureDisabled {
-                feature: "edition-u18",
-                id: generated_properties::EDITION_ID,
-            },
-            0..0,
-        ))
+    Edition::newest().ok_or_else(|| {
+        let (id, feature) = editions::newest_known();
+        PolicyStringError::new(PolicyStringErrorKind::FeatureDisabled { feature, id }, 0..0)
+    })
 }
 
 fn parse_profile(token: Token<'_>) -> Result<ProfileSpec, PolicyStringError> {
@@ -631,7 +622,6 @@ struct Parsed {
 fn parse_settings(
     token: Option<Token<'_>>,
     profile: ProfileSpec,
-    edition: Edition,
 ) -> Result<Parsed, PolicyStringError> {
     let base = action_table(profile.base_rules());
     let mut parsed = Parsed {
@@ -687,7 +677,7 @@ fn parse_settings(
                 return Err(setting.error(PolicyStringErrorKind::NoRepair));
             }
             if action.is_some()
-                && let Err(error) = check_rule_feature_for_edition(edition, rule)
+                && let Err(error) = check_rule_feature(rule)
             {
                 return Err(key.error(build_error(error)));
             }
@@ -718,7 +708,7 @@ fn build_policy(
             let mut len = 0;
             for &rule in RuleId::ALL {
                 if let Some(action) = parsed.actions.get(rule.index()).copied().flatten() {
-                    check_rule_feature_for_edition(edition, rule).map_err(fail)?;
+                    check_rule_feature(rule).map_err(fail)?;
                     if let Some(slot) = entries.get_mut(len) {
                         *slot = RuleEntry::new(rule, action);
                         len += 1;
@@ -849,7 +839,7 @@ fn resolve(
 ) -> Result<ResolvedPolicy, PolicyStringError> {
     let profile = parse_profile(profile)?;
     let repertoire = parse_repertoire(repertoire)?;
-    let parsed = parse_settings(settings, profile, edition)?;
+    let parsed = parse_settings(settings, profile)?;
     build_policy(whole, edition, profile, repertoire, parsed)
 }
 
@@ -1025,7 +1015,7 @@ mod tests {
     fn every_unnamed_policy_formats_to_its_shortest_string() {
         // Toggle each rule against each base and check that the string round-trips and that no
         // other base would give a shorter string.
-        let edition = Edition::LATEST;
+        let edition = Edition::U18_0_2026;
         for base in [&[][..], PROSE, LABEL] {
             for &rule in RuleId::ALL {
                 for action in [None, Some(RuleAction::Reject), Some(RuleAction::Repair)] {

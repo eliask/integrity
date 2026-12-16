@@ -11,11 +11,12 @@ use support::replay::Replay;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use bounded_unicode::{Edition, Meter};
+use bounded_unicode::Meter;
+use text_policy::Edition;
 use text_policy::{
-    Attribution, Budget, BuildError, Class, Classes, DecidingTarget, DecompositionTag, Exhaustion,
-    FieldId, FindingKind, FitBoundary, IngressConfig, Input, Limits, Offset, Outcome, PackId,
-    PackSet, PolicyBuilder, PolicyMatcher, PolicySpec, Profile, RefusalClass, RefusalReason,
+    Attribution, Budget, BuildError, Class, DecidingTarget, DecompositionTag, Exhaustion, FieldId,
+    FindingKind, FitBoundary, IngressConfig, Input, Limits, Offset, Outcome, PackId, PackSet,
+    PolicyBuilder, PolicyMatcher, PolicySpec, Profile, RefusalClass, RefusalReason,
     RepairConflictCause, RepairLedger, Repertoire, ReportOptions, ResolvedPolicy, RuleAction,
     RuleId, SourceId, Span, SpanSet, Unit,
 };
@@ -74,7 +75,7 @@ fn span(start: Offset, end: Offset) -> Span {
 fn scalar_kind(scalar: char) -> FindingKind {
     FindingKind::Scalar {
         scalar,
-        classes: Classes::of(scalar),
+        classes: Edition::U18_0_2026.classes(scalar),
     }
 }
 
@@ -379,7 +380,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
             .collect();
     }
     if rule == RuleId::CONTROLS_V1 {
-        return scalar_findings(|c| Classes::of(c).contains(Class::Control));
+        return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::Control));
     }
     if rule == RuleId::CONTROLS_EXCEPT_TAB_LF_V1 {
         let mut out = Vec::new();
@@ -391,7 +392,9 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
                 i += 2;
                 continue;
             }
-            if Classes::of(ch).contains(Class::Control) && !matches!(ch, '\t' | '\n') {
+            if Edition::U18_0_2026.classes(ch).contains(Class::Control)
+                && !matches!(ch, '\t' | '\n')
+            {
                 out.push((i..i + ch.len_utf8(), scalar_kind(ch)));
             }
             i += ch.len_utf8();
@@ -399,14 +402,14 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         return out;
     }
     if rule == RuleId::BIDI_CONTROLS_V1 {
-        return scalar_findings(|c| Classes::of(c).contains(Class::BidiControl));
+        return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::BidiControl));
     }
     if rule == RuleId::PRIVATE_USE_V1 {
-        return scalar_findings(|c| Classes::of(c).contains(Class::PrivateUse));
+        return scalar_findings(|c| Edition::U18_0_2026.classes(c).contains(Class::PrivateUse));
     }
     if rule == RuleId::UNASSIGNED_V1 {
         return scalar_findings(|c| {
-            let cl = Classes::of(c);
+            let cl = Edition::U18_0_2026.classes(c);
             cl.contains(Class::Unassigned) || cl.contains(Class::Noncharacter)
         });
     }
@@ -1783,7 +1786,7 @@ fn scalar_rules_report_distinct_findings() {
             RuleId::PRIVATE_USE_V1,
         ),
     ] {
-        let classes = Classes::of(scalar);
+        let classes = Edition::U18_0_2026.classes(scalar);
         assert!(classes.contains(class));
         let (attr, reason) = eval_rule(rule, text).unwrap_err();
         assert_eq!(attr, Attribution::Exact(span(2, text.len() as u64)));
@@ -2093,6 +2096,7 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
     )
     .unwrap();
     let label = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),
@@ -2664,7 +2668,7 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
                 matcher: PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
                 kind: FindingKind::Scalar {
                     scalar,
-                    classes: Classes::of(scalar),
+                    classes: Edition::U18_0_2026.classes(scalar),
                 },
             }
         );
@@ -2745,7 +2749,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             1..4,
             FindingKind::Scalar {
                 scalar: '\u{2028}',
-                classes: Classes::of('\u{2028}'),
+                classes: Edition::U18_0_2026.classes('\u{2028}'),
             },
         ),
         (
@@ -2753,7 +2757,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             1..4,
             FindingKind::Scalar {
                 scalar: '\u{2029}',
-                classes: Classes::of('\u{2029}'),
+                classes: Edition::U18_0_2026.classes('\u{2029}'),
             },
         ),
         (
@@ -2761,7 +2765,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             0..3,
             FindingKind::Scalar {
                 scalar: '\u{1680}',
-                classes: Classes::of('\u{1680}'),
+                classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
         ),
         (
@@ -2769,7 +2773,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             1..4,
             FindingKind::Scalar {
                 scalar: '\u{1680}',
-                classes: Classes::of('\u{1680}'),
+                classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
         ),
         (
@@ -2777,7 +2781,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             3..6,
             FindingKind::Scalar {
                 scalar: '\u{1680}',
-                classes: Classes::of('\u{1680}'),
+                classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
         ),
         (
@@ -2785,7 +2789,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
             6..9,
             FindingKind::Scalar {
                 scalar: '\u{1680}',
-                classes: Classes::of('\u{1680}'),
+                classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
         ),
         ("\u{3000}", 0..3, FindingKind::IdeographicSpaceContext),
@@ -3059,6 +3063,7 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
     // Non-Mn/Mc/Me GCB Extend/SpacingMark scalars are refused when detached under unrestricted prose@1,
     // while valid attached forms pass and stay idempotent.
     let prose_unr = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::unrestricted(),
         Limits::empty(),
@@ -3261,6 +3266,7 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
     let detached = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
     let prose = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::unrestricted(),
         Limits::empty(),
@@ -3719,6 +3725,7 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
     };
     let field = |id: FieldId| {
         let with_nfc = Profile::from_field(
+            Edition::U18_0_2026,
             id,
             Repertoire::unrestricted(),
             Limits::empty(),

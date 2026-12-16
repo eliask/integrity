@@ -1,8 +1,9 @@
-//! The writing systems a text uses, from the pinned edition's `Script_Extensions` data.
+//! The writing systems a text uses, from an edition's `Script_Extensions` data.
 
 use std::borrow::Cow;
 
-use bounded_unicode::{Edition, RawScript};
+use crate::Edition;
+use bounded_unicode::ScriptExtensions;
 
 use crate::accounting::{Accounting, WorkMeter};
 use crate::execution::{ExecutionUsage, StorageAccount, input_byte_len};
@@ -15,14 +16,14 @@ const DECODED_SOURCE: SourceId = SourceId::new(2);
 /// The scalars of a text that have one `Script_Extensions` value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScriptCount {
-    scripts: &'static [RawScript],
+    scripts: ScriptExtensions,
     scalars: u64,
 }
 
 impl ScriptCount {
     /// The value: one script, or several for a character that writing systems share, such as
     /// the Arabic comma, which Arabic, Syriac, Thaana and four other scripts use.
-    pub const fn scripts(&self) -> &'static [RawScript] {
+    pub const fn scripts(&self) -> ScriptExtensions {
         self.scripts
     }
 
@@ -41,7 +42,7 @@ pub struct ScriptsReport {
 }
 
 impl ScriptsReport {
-    /// Pinned Unicode edition whose `Script_Extensions` data was used.
+    /// The edition whose `Script_Extensions` data was used.
     pub const fn edition(&self) -> Edition {
         self.edition
     }
@@ -66,7 +67,7 @@ pub enum ScriptsOutcome {
     Incomplete(Exhaustion),
 }
 
-/// Count the scripts `input` uses under [`Edition::latest`], within `budget`.
+/// Count the scripts `input` uses under `edition`, within `budget`.
 ///
 /// Each scalar counts once, under its whole `Script_Extensions` value. A character used by a
 /// single script, such as a Thai letter, counts under that script. A character that several
@@ -80,11 +81,12 @@ pub enum ScriptsOutcome {
 ///
 /// Decoding charges `input_bytes` and `output_bytes` like [`crate::inspect_input`]; each scalar
 /// charges one unit of `work`, and the table of counts charges `working_storage_bytes`.
-pub fn scripts_present<'a>(input: impl Into<Input<'a>>, budget: Budget) -> ScriptsOutcome {
+pub fn scripts_present<'a>(
+    edition: Edition,
+    input: impl Into<Input<'a>>,
+    budget: Budget,
+) -> ScriptsOutcome {
     let input = input.into();
-    let Some(edition) = Edition::latest() else {
-        return ScriptsOutcome::Incomplete(Exhaustion::Internal);
-    };
     let mut storage = StorageAccount::new(budget.working_storage_bytes());
     let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut storage));
     let text = match decode_ingress_tracked(
@@ -140,12 +142,13 @@ fn count_scripts(
         let scripts = edition
             .script_extensions(scalar)
             .ok_or(Exhaustion::Internal)?;
-        if let [only] = scripts
+        let mut values = scripts.iter();
+        if let (Some(only), None) = (values.next(), values.next())
             && (only.is_common() || only.is_inherited() || only.is_unknown())
         {
             continue;
         }
-        match counts.binary_search_by(|entry| entry.scripts.cmp(scripts)) {
+        match counts.binary_search_by(|entry| entry.scripts.cmp(&scripts)) {
             Ok(index) => {
                 let entry = counts.get_mut(index).ok_or(Exhaustion::Internal)?;
                 entry.scalars = entry.scalars.saturating_add(1);
@@ -166,7 +169,7 @@ fn count_scripts(
     counts.sort_unstable_by(|a, b| {
         b.scalars
             .cmp(&a.scalars)
-            .then_with(|| a.scripts.cmp(b.scripts))
+            .then_with(|| a.scripts.cmp(&b.scripts))
     });
     Ok(counts)
 }

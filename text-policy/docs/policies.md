@@ -15,7 +15,7 @@ On refusal, show the user which character or span of text was refused and where 
 
 ## Field profiles
 
-Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::field("label@1", PackId::LATIN_V1)` for pack-restricted fields, or use `Profile::from_field(FieldId::PROSE_V1, Repertoire::unrestricted(), Limits::empty(), IngressConfig::default())` or `PolicyBuilder::new().field(FieldId::LABEL_V1).repertoire(Repertoire::unrestricted()).compile()` (or pass packs). To cap or require length, use `PolicyBuilder::min_limit` or `PolicyBuilder::max_limit`. Calling `ResolvedPolicy::into_builder()` gives a builder seeded with the resolved rules, repertoire, ingress configuration, and limits.
+Resolve a field with `Profile::field(edition, "prose@1", PackId::LATIN_V1)` or `Profile::field(edition, "label@1", PackId::LATIN_V1)` for pack-restricted fields, or use `Profile::from_field(edition, FieldId::PROSE_V1, Repertoire::unrestricted(), Limits::empty(), IngressConfig::default())` or `PolicyBuilder::new().field(FieldId::LABEL_V1).repertoire(Repertoire::unrestricted()).compile()` (or pass packs). To cap or require length, use `PolicyBuilder::min_limit` or `PolicyBuilder::max_limit`. Calling `ResolvedPolicy::into_builder()` gives a builder seeded with the resolved rules, repertoire, ingress configuration, and limits.
 
 `prose@1` assumes each line feed (LF) produces a line break and spacing within lines and at the start is visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 

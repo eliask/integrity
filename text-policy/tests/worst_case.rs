@@ -34,7 +34,7 @@ use std::cell::Cell;
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan};
 use text_policy::{
     Budget, DecidingTarget, FieldId, IngressConfig, Limits, Outcome, PackId, PackSet,
@@ -295,7 +295,14 @@ impl Engine {
             builder = builder.reject(rule);
         }
         let field = |id, repertoire| {
-            Profile::from_field(id, repertoire, Limits::empty(), IngressConfig::default()).unwrap()
+            Profile::from_field(
+                Edition::U18_0_2026,
+                id,
+                repertoire,
+                Limits::empty(),
+                IngressConfig::default(),
+            )
+            .unwrap()
         };
         Self {
             admission: builder.compile().unwrap(),

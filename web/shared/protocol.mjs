@@ -457,10 +457,15 @@ function validateProviderIdentity(provider, label = "provider") {
     `${label}.implementation.artifact_sha256`,
   );
 
-  if (provider.edition !== undefined) {
-    assertPlainObject(provider.edition, `${label}.edition`);
-    assertNonEmptyString(provider.edition.id, `${label}.edition.id`);
-    assertSha256(provider.edition.digest, `${label}.edition.digest`);
+  if (provider.editions !== undefined) {
+    if (!Array.isArray(provider.editions)) {
+      throw new ProtocolError("invalid-shape", `${label}.editions must be an array`);
+    }
+    for (let i = 0; i < provider.editions.length; i += 1) {
+      const ed = assertPlainObject(provider.editions[i], `${label}.editions[${i}]`);
+      assertNonEmptyString(ed.id, `${label}.editions[${i}].id`);
+      assertSha256(ed.digest, `${label}.editions[${i}].digest`);
+    }
   }
   if (provider.data_sets !== undefined) {
     if (!Array.isArray(provider.data_sets)) {
@@ -1372,6 +1377,7 @@ function validateRequestOperation(op) {
       return op;
     case "inspect-range":
       validateAnalysisKey(op.key, "operation.key");
+      assertNonEmptyString(op.edition, "operation.edition");
       validateContractSpan(op.range);
       assertNonEmptyString(op.query, "operation.query");
       if (!Array.isArray(op.lenses)) throw new ProtocolError("invalid-request", "operation.lenses must be array");

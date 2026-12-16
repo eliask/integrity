@@ -334,6 +334,8 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     cdll.tp_evaluate_utf16.restype = ctypes.c_uint32
 
     cdll.tp_scripts_bytes.argtypes = [
+        u8_ptr,
+        ctypes.c_size_t,
         ctypes.c_uint32,
         u8_ptr,
         ctypes.c_size_t,
@@ -345,6 +347,8 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     cdll.tp_scripts_bytes.restype = ctypes.c_uint32
 
     cdll.tp_scripts_utf16.argtypes = [
+        u8_ptr,
+        ctypes.c_size_t,
         u16_ptr,
         ctypes.c_size_t,
         budget_ptr,
@@ -475,7 +479,7 @@ def _normalize_encoding(encoding: str | int | None) -> Encoding:
 
 
 def editions(lib_path: str | os.PathLike[str] | None = None) -> list[dict[str, str]]:
-    """Return compiled-in edition metadata as a list of `{id, digest}` dicts."""
+    """Return the editions this library installs, oldest first, as `{id, digest}` dicts."""
     lib = _get_library(lib_path)
     raw = _read_sized_bytes(lib.tp_editions_json, "tp_editions_json")
     return json.loads(raw.decode("utf-8"))
@@ -767,31 +771,40 @@ def _input_buffer(
 
 
 def scripts(
+    edition: str,
     input_data: str | bytes | bytearray | memoryview,
     budget: tp_budget_t,
     *,
     encoding: str | int | None = None,
     lib_path: str | os.PathLike[str] | None = None,
 ) -> dict[str, Any]:
-    """Count the scripts a text uses, from the edition's Script_Extensions data.
+    """Count the scripts a text uses, from the Script_Extensions data of installed `edition`.
 
     Returns the `tp_scripts_*` JSON as a dict: `outcome`, `counts` (most scalars first, each with
     `scalars` and the `scripts` of one Script_Extensions value), `edition`, `encoding`,
     `exhaustion` and `usage`. A character several scripts share counts once, under all of them.
+    An edition the library does not install raises `TextPolicyError` with `STATUS_UNSUPPORTED`.
     """
     lib = _get_library(lib_path)
     _check_budget(budget)
+    edition_bytes = edition.encode("utf-8")
+    edition_buf = (
+        (ctypes.c_uint8 * len(edition_bytes)).from_buffer_copy(edition_bytes) if edition_bytes else None
+    )
+    edition_len = len(edition_bytes)
     units, enc, buf, length = _input_buffer(input_data, encoding)
     if units:
         raw = _read_sized_bytes(
-            lambda out, cap, out_l: lib.tp_scripts_utf16(buf, length, ctypes.byref(budget), out, cap, out_l),
+            lambda out, cap, out_l: lib.tp_scripts_utf16(
+                edition_buf, edition_len, buf, length, ctypes.byref(budget), out, cap, out_l
+            ),
             "tp_scripts_utf16",
             1024,
         )
     else:
         raw = _read_sized_bytes(
             lambda out, cap, out_l: lib.tp_scripts_bytes(
-                int(enc), buf, length, ctypes.byref(budget), out, cap, out_l
+                edition_buf, edition_len, int(enc), buf, length, ctypes.byref(budget), out, cap, out_l
             ),
             "tp_scripts_bytes",
             1024,

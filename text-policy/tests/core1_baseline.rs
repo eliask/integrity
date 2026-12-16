@@ -12,7 +12,7 @@ use support::replay::{Replay, replay_raw};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{
     Attribution, Budget, BuildError, DecidingTarget, Exhaustion, FindingKind, FitBoundary, Input,
     JcsInt, JcsObject, JcsValue, Offset, Outcome, ParseLimits, PolicyBuilder, PolicyDocumentError,

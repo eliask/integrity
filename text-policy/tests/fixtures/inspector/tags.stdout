@@ -1,4 +1,4 @@
-profile: refused (tag-payloads@1 matched tag payload outside a flag or legacy language tag at source 1 bytes 7..31) | 31 bytes, 13 scalars, 19 UTF-16 units, 7 grapheme clusters | Unicode 18.0.0
+profile: refused (tag-payloads@1 matched tag payload outside a flag or legacy language tag at source 1 bytes 7..31) | 31 bytes, 13 scalars, 19 UTF-16 units, 7 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
   at source 1 bytes 7..31  tag payload (tag-payloads@1)
   at source 1 bytes 7..11  TAG LATIN SMALL LETTER S (U+E0073, Cf, Default_Ignorable_Code_Point, Tag_Payload)
   at source 1 bytes 11..15  TAG LATIN SMALL LETTER E (U+E0065, Cf, Default_Ignorable_Code_Point, Tag_Payload)

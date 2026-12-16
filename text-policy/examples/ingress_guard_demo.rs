@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fmt;
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{
     Attribution, Budget, DecidingTarget, FieldId, Outcome, PackId, PackSet, PolicyBuilder,
     PolicySpec, Profile, Repertoire, ReportOptions, ResolvedPolicy, RuleId,
@@ -45,7 +45,7 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
     println!(
         "Policy: field={:?}, edition={}, digest={}",
         resolved.field_id().map(|id| id.as_str().to_owned()),
-        Edition::LATEST.id(),
+        Edition::U18_0_2026.id(),
         profile.policy_digest_hex()?,
     );
 
@@ -63,7 +63,7 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
             }
             println!(
                 "  [1] Tag smuggling -> Refuse ({}) at {}",
-                refused.reason(),
+                refused.reason().describe(resolved.edition()),
                 format_attribution(refused.attribution()),
             );
         }
@@ -83,7 +83,7 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
             }
             println!(
                 "  [2] Bidi spoofing -> Refuse ({}) at {}",
-                refused.reason(),
+                refused.reason().describe(resolved.edition()),
                 format_attribution(refused.attribution()),
             );
         }
@@ -103,7 +103,7 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
             }
             println!(
                 "  [3] Mixed-script homograph -> Refuse ({}) at {}",
-                refused.reason(),
+                refused.reason().describe(resolved.edition()),
                 format_attribution(refused.attribution()),
             );
         }

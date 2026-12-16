@@ -1,9 +1,9 @@
 use std::fmt;
 
-use bounded_unicode::Edition;
+use crate::Edition;
 
 use crate::evaluation::{Evaluation, evaluate_one_shot};
-use crate::policy::check_rule_feature_for_edition;
+use crate::policy::check_rule_feature;
 use crate::profile::repertoire::check_repertoire_features;
 use crate::{
     FieldId, IngressConfig, Input, Limits, ParseLimits, PolicyDocumentError, PolicyMatcher,
@@ -154,42 +154,32 @@ pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 6] = [
     RuleId::OUTER_WHITESPACE_V1,
 ];
 
-const ALL_MATCHERS: [PolicyMatcher; 25] = [
-    PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
-    PolicyMatcher::Rule(RuleId::EMOJI_V1),
-    PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
-    PolicyMatcher::Rule(RuleId::INVISIBLES_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
-    PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
-    PolicyMatcher::Rule(RuleId::PRIVATE_USE_V1),
-    PolicyMatcher::Rule(RuleId::UNASSIGNED_V1),
-    PolicyMatcher::Rule(RuleId::NON_NFC_V1),
-    PolicyMatcher::Rule(RuleId::CR_V1),
-    PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1),
-    PolicyMatcher::Rule(RuleId::PASTE_DEBRIS_V1),
-    PolicyMatcher::Rule(RuleId::SPACE_VARIANTS_V1),
-    PolicyMatcher::Rule(RuleId::HYPHEN_VARIANTS_V1),
-    PolicyMatcher::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
-    PolicyMatcher::Rule(RuleId::LINE_END_WHITESPACE_V1),
-    PolicyMatcher::Rule(RuleId::OUTER_WHITESPACE_V1),
-    PolicyMatcher::Rule(RuleId::REPEATED_SPACES_V1),
-    PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
-    PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
-    PolicyMatcher::Rule(RuleId::BLANK_V1),
-    PolicyMatcher::Repertoire,
-    PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
-];
-
-const _: () = {
-    let mut i = 0usize;
-    while i < ALL_MATCHERS.len() {
-        #[allow(clippy::indexing_slicing)]
-        let matcher = ALL_MATCHERS[i];
-        assert!(matcher.matcher_priority() as usize == i + 1);
+/// Every matcher in `core@1` priority order: each catalogue rule at its descriptor's priority
+/// and the repertoire at its own.
+const ALL_MATCHERS: [PolicyMatcher; RuleId::ALL.len() + 1] = {
+    let mut priorities = [PolicyMatcher::REPERTOIRE_MATCHER_PRIORITY; RuleId::ALL.len() + 1];
+    let mut rules = RuleId::ALL;
+    let mut i = 0;
+    while let [rule, rest @ ..] = rules {
+        #[allow(clippy::indexing_slicing)] // `i` counts the rules, one fewer than the slots.
+        {
+            priorities[i] = rule.matcher_priority();
+        }
         i += 1;
+        rules = rest;
     }
+    let order = crate::ids::priority_order(priorities);
+    let mut matchers = [PolicyMatcher::Repertoire; RuleId::ALL.len() + 1];
+    let mut slot = 0;
+    while slot < matchers.len() {
+        // `order` holds indices below its own length; the last index is the repertoire's.
+        #[allow(clippy::indexing_slicing)]
+        if order[slot] < RuleId::ALL.len() {
+            matchers[slot] = PolicyMatcher::Rule(RuleId::ALL[order[slot]]);
+        }
+        slot += 1;
+    }
+    matchers
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -214,13 +204,12 @@ pub(crate) struct CompiledPlan {
     pub(crate) max_limits: [Option<u64>; 4],
     pub(crate) min_limits: [Option<u64>; 4],
     pub(crate) needs_output_counts: bool,
-    #[cfg(feature = "edition-u18")]
     pub(crate) clean_field_kind: Option<FieldId>,
     pub(crate) can_skip_output_after_nfc: bool,
 }
 
 impl CompiledPlan {
-    #[allow(clippy::indexing_slicing)] // Priorities 1..=25 and Unit::ALL 0..4 are compile-time bounded.
+    #[allow(clippy::indexing_slicing)] // Priorities 1..=ALL_MATCHERS.len() and Unit::ALL 0..4 are compile-time bounded.
     fn from_resolved(resolved: &ResolvedPolicy) -> Self {
         let mut rejects = [false; ALL_MATCHERS.len()];
         let mut repairs = [false; ALL_MATCHERS.len()];
@@ -292,7 +281,6 @@ impl CompiledPlan {
             unit != Unit::Bytes
                 && (max_limits[i].is_some() || min_limits[i].is_some_and(|min| min > 0))
         });
-        #[cfg(feature = "edition-u18")]
         let clean_field_kind = if resolved.rules()
             == ResolvedPolicy::field_definition_rules(FieldId::PROSE_V1)
         {
@@ -302,12 +290,10 @@ impl CompiledPlan {
         } else {
             None
         };
-        #[cfg(feature = "edition-u18")]
-        let can_skip_output_after_nfc = resolved.edition() == Edition::U18_0_2026
-            && !resolved.repertoire().is_unrestricted()
-            && clean_field_kind.is_some();
-        #[cfg(not(feature = "edition-u18"))]
-        let can_skip_output_after_nfc = false;
+        // differential_nfc_closure_skip_and_zwsp_witness checks every installed edition's packs for
+        // closure under NFC.
+        let can_skip_output_after_nfc =
+            !resolved.repertoire().is_unrestricted() && clean_field_kind.is_some();
 
         Self {
             edition: resolved.edition(),
@@ -324,7 +310,6 @@ impl CompiledPlan {
             max_limits,
             min_limits,
             needs_output_counts,
-            #[cfg(feature = "edition-u18")]
             clean_field_kind,
             can_skip_output_after_nfc,
         }
@@ -378,15 +363,8 @@ impl CompiledPlan {
         self.output_matchers_after_nfc_len > 0
     }
 
-    pub(crate) fn supports_clean_fast_path(&self) -> bool {
-        #[cfg(feature = "edition-u18")]
-        {
-            self.clean_field_kind.is_some() && self.edition == Edition::U18_0_2026
-        }
-        #[cfg(not(feature = "edition-u18"))]
-        {
-            false
-        }
+    pub(crate) const fn supports_clean_fast_path(&self) -> bool {
+        self.clean_field_kind.is_some()
     }
 }
 
@@ -399,10 +377,16 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// Resolve a frozen field profile with a non-empty set of writing-system packs.
-    pub fn field(id: &str, packs: impl Into<PackSet>) -> Result<Self, BuildError> {
+    /// Resolve a frozen field profile under `edition` with a non-empty set of writing-system
+    /// packs.
+    pub fn field(
+        edition: Edition,
+        id: &str,
+        packs: impl Into<PackSet>,
+    ) -> Result<Self, BuildError> {
         let field_id = FieldId::from_id(id).ok_or(BuildError::UnknownId)?;
         Self::from_field(
+            edition,
             field_id,
             Repertoire::packs(packs.into()),
             Limits::empty(),
@@ -410,17 +394,15 @@ impl Profile {
         )
     }
 
-    /// Resolve a catalogue field with explicit repertoire, limits and ingress configuration.
+    /// Resolve a catalogue field under `edition` with explicit repertoire, limits and ingress
+    /// configuration.
     pub fn from_field(
+        edition: Edition,
         field_id: FieldId,
         repertoire: Repertoire,
         limits: Limits,
         ingress: IngressConfig,
     ) -> Result<Self, BuildError> {
-        let edition = Edition::latest().ok_or(BuildError::FeatureDisabled {
-            feature: "edition-u18",
-            id: crate::generated_properties::EDITION_ID,
-        })?;
         let resolved = ResolvedPolicy::field(edition, field_id, repertoire, limits, ingress)?;
         Self::from_resolved_policy(resolved)
     }
@@ -429,9 +411,8 @@ impl Profile {
     pub fn from_resolved_policy(resolved: ResolvedPolicy) -> Result<Self, BuildError> {
         resolved.limits().validate()?;
         check_repertoire_features(resolved.repertoire())?;
-        let edition = resolved.edition();
         for entry in resolved.rules() {
-            check_rule_feature_for_edition(edition, entry.id)?;
+            check_rule_feature(entry.id)?;
         }
         let digest = resolved.policy_digest();
         let plan = CompiledPlan::from_resolved(&resolved);

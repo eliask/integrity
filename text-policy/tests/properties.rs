@@ -8,7 +8,8 @@ use support::replay::{RawReplayRecord, Replay, replay_raw};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bounded_unicode::{Edition, ScalarClasses};
+use bounded_unicode::ScalarClasses;
+use text_policy::Edition;
 use text_policy::{
     Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
     Exhaustion, FieldId, IngressConfig, IngressMode, Input, JcsValue, Limits, MeasureOutcome,
@@ -46,12 +47,15 @@ fn pack_set_for_mask(mask: usize) -> Result<PackSet, String> {
 fn field_profile_for_mask(field: FieldId, mask: usize) -> Result<Profile, String> {
     let packs = pack_set_for_mask(mask)?;
     Profile::from_field(
+        Edition::U18_0_2026,
         field,
         Repertoire::packs(packs),
         Limits::empty(),
         IngressConfig::strict_text(),
     )
-    .map_err(|err| format!("Profile::from_field({field}, {mask}) failed: {err:?}"))
+    .map_err(|err| {
+        format!("Profile::from_field(Edition::U18_0_2026, {field}, {mask}) failed: {err:?}")
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,12 +324,17 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     // and "a \u{0301} \n" is refused on the first pass of unrestricted prose@1 by detached-marks@1.
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
             IngressConfig::strict_text(),
         )
-        .map_err(|err| format!("Profile::from_field({field}, unrestricted) failed: {err:?}"))?;
+        .map_err(|err| {
+            format!(
+                "Profile::from_field(Edition::U18_0_2026, {field}, unrestricted) failed: {err:?}"
+            )
+        })?;
 
         for &input in &corpus {
             let eval = profile.evaluate_with_options(input, budget, &ReportOptions::default());
@@ -828,6 +837,7 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
     let prose = field_profile_for_mask(FieldId::PROSE_V1, 1)?;
     let label = field_profile_for_mask(FieldId::LABEL_V1, 1)?;
     let label_strip = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
         Limits::empty(),
@@ -959,6 +969,7 @@ fn mandatory_attribution_contracts() -> TestResult {
     let budget = generous_budget();
 
     let prose = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::PROSE_V1,
         Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
         Limits::empty(),
@@ -1757,6 +1768,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
 
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             Limits::empty(),
@@ -1778,6 +1790,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
 
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -1830,6 +1843,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
     let ext_budget = generous_budget();
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -1937,6 +1951,7 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
     for &field in FieldId::ALL {
         let latin_profile = field_profile_for_mask(field, 1)?;
         let multi_profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
             Limits::empty(),
@@ -1963,6 +1978,7 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
     let budget = generous_budget();
     for &field in FieldId::ALL {
         let unrestricted = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -2217,6 +2233,7 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     for bom_mode in [BomMode::Text, BomMode::StripEncodedSignature] {
         let ingress = IngressConfig::new(IngressMode::Strict, bom_mode);
         let label_profile = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::LABEL_V1,
             Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             Limits::empty(),
@@ -2354,6 +2371,7 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
 
     // Verify leading BOM bytes under BomMode::Text are NOT stripped (treated as U+FEFF text).
     let text_label = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
         Limits::empty(),
@@ -2392,38 +2410,16 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
 // 13. Edition stability and manifest identity across bounded-unicode and text-policy.
 #[test]
 fn edition_stability_and_manifest_identity() -> TestResult {
-    // Edition constants and LATEST resolution agree across bounded-unicode and text-policy.
-    assert_eq!(Edition::LATEST, Edition::U18_0_2026);
-    assert_eq!(Edition::latest(), Some(Edition::U18_0_2026));
-    assert_eq!(Edition::SUPPORTED, &[Edition::U18_0_2026]);
+    // The installed edition resolves by ID, and its versions name the pinned inputs.
+    assert_eq!(Edition::installed(), &[Edition::U18_0_2026]);
+    assert_eq!(Edition::newest(), Some(Edition::U18_0_2026));
     assert_eq!(
         Edition::from_id(Edition::U18_0_2026.id()),
         Some(Edition::U18_0_2026)
     );
-    assert_eq!(
-        Edition::U18_0_2026.unicode_version(),
-        text_policy::UNICODE_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.unicode_version(),
-        bounded_unicode::UNICODE_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.emoji_version(),
-        text_policy::EMOJI_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.emoji_version(),
-        bounded_unicode::EMOJI_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.cldr_version(),
-        text_policy::CLDR_VERSION
-    );
-    assert_eq!(
-        Edition::U18_0_2026.cldr_version(),
-        bounded_unicode::CLDR_VERSION
-    );
+    assert_eq!(Edition::U18_0_2026.unicode_version(), "18.0.0");
+    assert_eq!(Edition::U18_0_2026.emoji_version(), "18.0");
+    assert_eq!(Edition::U18_0_2026.cldr_version(), "49");
 
     // Manifest JSON round-trip and domain-separated digest match spec vector.
     let manifest_json = Edition::U18_0_2026.manifest_json();
@@ -2459,28 +2455,29 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     assert_eq!(manifest_json, vec_canonical);
     assert_eq!(Edition::U18_0_2026.digest(), vec_sha);
 
-    // Profile resolution with Edition::LATEST and Edition::U18_0_2026 agree.
-    let latest_policy = PolicyBuilder::new()
-        .edition(Edition::LATEST)
+    // A policy built without an edition takes the newest installed edition.
+    let default_policy = PolicyBuilder::new()
         .field(FieldId::PROSE_V1)
         .allow(PackId::LATIN_V1)
         .build()
         .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(Some(default_policy.edition()), Edition::newest());
     let pinned_policy = PolicyBuilder::new()
         .edition(Edition::U18_0_2026)
         .field(FieldId::PROSE_V1)
         .allow(PackId::LATIN_V1)
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    assert_eq!(latest_policy, pinned_policy);
-    assert_eq!(latest_policy.edition(), Edition::U18_0_2026);
-    assert_eq!(latest_policy.edition_digest(), Edition::U18_0_2026.digest());
+    assert_eq!(pinned_policy.edition(), Edition::U18_0_2026);
+    assert_eq!(pinned_policy.edition_digest(), Edition::U18_0_2026.digest());
 
     let profile = Profile::from_resolved_policy(pinned_policy).map_err(|e| format!("{e:?}"))?;
     let ev = profile.evaluate_with_options("hello", generous_budget(), &ReportOptions::default());
     assert_eq!(ev.policy().edition(), Edition::U18_0_2026);
     assert_eq!(ev.policy().edition_digest(), Edition::U18_0_2026.digest());
-    if let MeasureOutcome::Complete(measured) = measure_input("hello", generous_budget()) {
+    if let MeasureOutcome::Complete(measured) =
+        measure_input(Edition::U18_0_2026, "hello", generous_budget())
+    {
         assert_eq!(measured.edition(), Edition::U18_0_2026);
     } else {
         return Err("measure_input did not complete".to_owned());
@@ -2692,6 +2689,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
 
     for &field in FieldId::ALL {
         let unrestricted = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -2711,6 +2709,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
 
         for packs in &pack_sets {
             let pack_profile = Profile::from_field(
+                Edition::U18_0_2026,
                 field,
                 Repertoire::packs(*packs),
                 Limits::empty(),
@@ -2874,6 +2873,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
 
     for &field in FieldId::ALL {
         let profile = Profile::from_field(
+            Edition::U18_0_2026,
             field,
             Repertoire::unrestricted(),
             Limits::empty(),

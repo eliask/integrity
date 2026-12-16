@@ -20,16 +20,22 @@ pub(crate) struct ProviderConfig {
 }
 
 impl ProviderConfig {
+    /// A build ID from the crate version and the installed edition set.
     pub(crate) fn default_for_build() -> Self {
-        let ed = Edition::latest();
-        let ed_id = ed.map_or("none", |e| e.id());
-        let ed_digest = ed.map_or("none", |e| e.digest());
-        let has_anat = ed.is_some_and(|e| e.has_anatomy());
-        let has_names = ed.is_some_and(|e| e.has_scalar_names());
-        let fingerprint = format!(
-            "text-policy-debugger:{}:{ACCOUNTING_EDITION}:{ed_id}:{ed_digest}:anatomy={has_anat}:scalar-names={has_names}",
+        let mut fingerprint = format!(
+            "text-policy-debugger:{}:{ACCOUNTING_EDITION}",
             env!("CARGO_PKG_VERSION"),
         );
+        for edition in Edition::installed() {
+            let _ = write!(
+                fingerprint,
+                ":{}:{}:anatomy={}:scalar-names={}",
+                edition.id(),
+                edition.digest(),
+                edition.has_anatomy(),
+                edition.has_scalar_names()
+            );
+        }
         Self {
             id: "text-policy-debugger".to_owned(),
             build_id: sha256_hex(fingerprint.as_bytes()),
@@ -38,11 +44,13 @@ impl ProviderConfig {
     }
 }
 
+/// The provider: its build, the algorithms it runs and every edition it installs. Each result
+/// names the edition it was made with.
 pub(crate) fn write_provider_identity(
     provider: &ProviderConfig,
     out: &mut FallibleString,
 ) -> fmt::Result {
-    let edition = Edition::latest();
+    let installed = Edition::installed();
     let artifact_hex = provider
         .artifact_sha256
         .as_deref()
@@ -53,17 +61,27 @@ pub(crate) fn write_provider_identity(
     out.write_str(",\"build_id\":")?;
     write_str(out, &provider.build_id)?;
     out.write_str("},\"algorithms\":[")?;
-    let u_ver = edition.map(|e| e.unicode_version());
-    let algs: [(&str, Option<&str>); 8] = [
+    let mut algs: Vec<(&str, Option<&str>)> = vec![
         ("core@1", Some("1")),
         ("policy-document@1", Some("1")),
         (ACCOUNTING_EDITION, Some("1")),
         ("strict-decode", Some("1")),
-        ("uax29-grapheme", u_ver),
-        ("uax15-nfc", u_ver),
-        ("canonical-construction", u_ver),
-        ("ucd-anatomy", u_ver),
     ];
+    // The Unicode algorithms run in the version of each installed edition.
+    for alg_id in [
+        "uax29-grapheme",
+        "uax15-nfc",
+        "canonical-construction",
+        "ucd-anatomy",
+    ] {
+        let mut versions: Vec<&str> = installed.iter().map(|e| e.unicode_version()).collect();
+        versions.sort_unstable();
+        versions.dedup();
+        if versions.is_empty() {
+            algs.push((alg_id, None));
+        }
+        algs.extend(versions.into_iter().map(|version| (alg_id, Some(version))));
+    }
     for (idx, (alg_id, ver)) in algs.iter().enumerate() {
         if idx > 0 {
             out.write_char(',')?;
@@ -76,20 +94,31 @@ pub(crate) fn write_provider_identity(
     }
     out.write_char(']')?;
 
-    if let Some(ed) = edition {
-        out.write_str(",\"data_sets\":[{\"digest\":")?;
+    out.write_str(",\"data_sets\":[")?;
+    for (idx, ed) in installed.iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"digest\":")?;
         write_str(out, ed.digest())?;
         out.write_str(",\"id\":")?;
         write_str(out, ed.id())?;
         out.write_str(
-            ",\"purpose\":\"Pinned UCD, Emoji, CLDR, anatomy, and scalar-names tables\"}]",
+            ",\"purpose\":\"Pinned UCD, Emoji, CLDR, anatomy, and scalar-names tables\"}",
         )?;
-        out.write_str(",\"edition\":{\"digest\":")?;
+    }
+    out.write_str("],\"editions\":[")?;
+    for (idx, ed) in installed.iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        out.write_str("{\"digest\":")?;
         write_str(out, ed.digest())?;
         out.write_str(",\"id\":")?;
         write_str(out, ed.id())?;
         out.write_char('}')?;
     }
+    out.write_char(']')?;
 
     out.write_str(",\"id\":")?;
     write_str(out, &provider.id)?;
@@ -334,10 +363,10 @@ pub(crate) fn write_capabilities_json(
     provider: &ProviderConfig,
     out: &mut FallibleString,
 ) -> fmt::Result {
-    let edition = Edition::latest();
-    let has_edition = edition.is_some();
-    let has_anatomy = edition.is_some_and(|e| e.has_anatomy());
-    let has_scalar_names = edition.is_some_and(|e| e.has_scalar_names());
+    let installed = Edition::installed();
+    let has_edition = !installed.is_empty();
+    let has_anatomy = has_edition && installed.iter().all(|e| e.has_anatomy());
+    let has_scalar_names = has_edition && installed.iter().all(|e| e.has_scalar_names());
 
     let caps = [
         CapSpec {

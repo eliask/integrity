@@ -71,8 +71,7 @@ test("Increment A state reducer ignores stale evalSeq, toggles selection cleanly
   assert.equal(presentFieldProfile("prose@1").name, "Multiline prose");
 
   let st = createInitialState();
-  st = reduce(st, { type: "BOOTSTRAP_READY", editionId: "u18.0.0-e18.0-cldr49-r1" });
-  assert.equal(st.unicodeVersion, "18.0.0");
+  st = reduce(st, { type: "BOOTSTRAP_READY" });
 
   st = reduce(st, {
     type: "EVAL_STARTED",

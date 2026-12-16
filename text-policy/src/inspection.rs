@@ -16,17 +16,18 @@ use std::cell::RefCell;
 use std::fmt;
 use std::ops::Range;
 
-use bounded_unicode::{Edition, GeneralCategory, RawScript};
+use crate::Edition;
+use bounded_unicode::{GeneralCategory, RawScript};
 
 use crate::accounting::{Accounting, WorkMeter};
 use crate::checks;
 use crate::execution::{ExecutionUsage, StorageAccount, grow_tracked_vec, input_byte_len};
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
-use crate::policy::check_rule_feature_for_edition;
+use crate::policy::check_rule_feature;
 use crate::profile::repertoire;
 use crate::{
-    Budget, BuildError, Class, Classes, EncodingFailure, Exhaustion, IngressConfig, Input,
-    JcsObject, JcsValue, PackId, PackSet, RuleId, SourceId, hex_digest, scan, sha256,
+    Budget, BuildError, Class, EncodingFailure, Exhaustion, IngressConfig, Input, JcsObject,
+    JcsValue, PackId, PackSet, RuleId, SourceId, hex_digest, scan, sha256,
 };
 
 mod inventory;
@@ -264,7 +265,7 @@ impl InspectionPlan {
         let scripts: Vec<RawScript> = edition.raw_scripts().collect();
         let script_base = features.len();
         for &script in &scripts {
-            let code = edition.raw_script_code(script).unwrap_or_default();
+            let code = script.code();
             features.push(Feature {
                 kind: FeatureKind::Script(script),
                 id: format!("script/sc/{code}@1"),
@@ -272,7 +273,7 @@ impl InspectionPlan {
         }
         let extension_base = features.len();
         for &script in &scripts {
-            let code = edition.raw_script_code(script).unwrap_or_default();
+            let code = script.code();
             features.push(Feature {
                 kind: FeatureKind::ScriptExtension(script),
                 id: format!("script/scx/{code}@1"),
@@ -281,7 +282,7 @@ impl InspectionPlan {
         let mut rules = Vec::new();
         for &rule in RuleId::ALL {
             let id = format!("rule/{}", rule.as_str());
-            match check_rule_feature_for_edition(edition, rule) {
+            match check_rule_feature(rule) {
                 Ok(()) => {
                     rules.push((rule, features.len()));
                     features.push(Feature {
@@ -316,7 +317,7 @@ impl InspectionPlan {
                 }),
             }
         }
-        let invisibles = check_rule_feature_for_edition(edition, RuleId::INVISIBLES_V1);
+        let invisibles = check_rule_feature(RuleId::INVISIBLES_V1);
         let mut exemptions = [None; 5];
         for exemption in InvisibleExemption::ALL {
             let id = format!(
@@ -526,7 +527,7 @@ impl InspectionPlan {
             .copied()
             .flatten()
             .ok_or(Exhaustion::Internal)?;
-        let classes = Classes::for_edition(edition, scalar);
+        let classes = edition.classes(scalar);
         let class_indices: Vec<usize> = self
             .classes
             .iter()
@@ -540,7 +541,7 @@ impl InspectionPlan {
             .ok_or(Exhaustion::Internal)?;
         work.charge_usize(extensions.len())?;
         let mut extension_indices = Vec::with_capacity(extensions.len());
-        for &extension in extensions {
+        for extension in extensions.iter() {
             extension_indices.push(self.script_offset(extension)? + self.extension_base);
         }
         Ok(std::iter::once(category)

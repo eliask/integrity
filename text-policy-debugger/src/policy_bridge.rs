@@ -237,8 +237,10 @@ fn compile_debugger_draft(root: &JcsValue, doc_len: usize) -> PolicyCompileOutco
         }
     }
 
+    // A draft without an edition takes the newest edition this build installs; a named edition
+    // the build lacks is refused, never replaced.
     let edition = match obj.get("edition") {
-        None => match Edition::latest() {
+        None => match Edition::newest() {
             Some(ed) => ed,
             None => {
                 return invalid_doc(

@@ -11,6 +11,8 @@ cargo build -p text-policy-ffi --locked --offline
 cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
 ```
 
+Each Unicode edition the library can install is a Cargo feature; `edition-u18` is on by default. A build that pins one edition enables only that feature (`--no-default-features --features edition-u18`) and carries no other edition's data, as the browser extension does. [Extension build](../scripts/build-extension.py)
+
 ## C11 quick start
 
 Compile a schema-1 policy JSON document once, size a `tp_budget_t` from your configured maximum input length (never an untrusted input's length), evaluate UTF-8 bytes or native UTF-16 code units, and free both handles when done:
@@ -44,7 +46,7 @@ if (tp_policy_compile((const uint8_t *)doc, strlen(doc), &policy, err_buf, sizeo
 }
 ```
 
-To compile a policy string instead, pass a `tp1:` string or a short policy such as `label@1:any` to `tp_policy_compile_string`, which takes the same arguments. `tp_policy_string` borrows the pinned `tp1:` string of any compiled policy, so store that rather than a short policy. [Policy string specification](../text-policy/spec/policy-string-1.md)
+To compile a policy string instead, pass a `tp1:` string or a short policy such as `label@1:any` to `tp_policy_compile_string`, which takes the same arguments. A short policy resolves to the newest edition the library installs. `tp_policy_string` borrows the pinned `tp1:` string of any compiled policy, so store that rather than a short policy. [Policy string specification](../text-policy/spec/policy-string-1.md)
 
 Link `target/debug/libtext_policy_ffi.so` (or `.a`) with `-std=c11 -Itext-policy-ffi/include`, or in C++17 (`std::unique_ptr` RAII handles) with `-std=c++17 -Itext-policy-ffi/include`. [C11 smoke test](tests/c_smoke.c) · [C++17 smoke test](tests/cpp_smoke.cpp)
 
@@ -105,7 +107,7 @@ Serve the repository root locally (for example, `uv run --offline --no-project p
 
 A report's `findings_state` and `observations_state` say whether each list is `complete`, `truncated` at the report options' cap (with `omitted_findings` or `omitted_observations` counting the rest), `incomplete` because a budget ran out, or `omitted` because it was not requested. Treat anything but `complete` as a partial list. Each finding and observation with a single character gives its Unicode `name`, such as `NO-BREAK SPACE` or `RIGHT-TO-LEFT OVERRIDE`.
 
-`tp_scripts_utf16` and `tp_scripts_bytes` (`tp.scripts` in Python and JavaScript) count the scripts a text uses, from the edition's `Script_Extensions` data and within a budget. Each scalar counts once, under its whole value: the Arabic comma counts under the seven scripts that share it, never under each. Common, Inherited and Unknown scalars, such as ASCII digits and spaces, are not counted. [C11 header](include/text_policy.h) · [`scripts_present` in scripts.rs](../text-policy/src/scripts.rs)
+`tp_scripts_utf16` and `tp_scripts_bytes` (`tp.scripts` in Python and JavaScript) count the scripts a text uses, from the `Script_Extensions` data of the edition the caller names and within a budget. An edition the library does not install gives `TP_STATUS_UNSUPPORTED`; `tp_editions_json` lists the installed ones. Each scalar counts once, under its whole value: the Arabic comma counts under the seven scripts that share it, never under each. Common, Inherited and Unknown scalars, such as ASCII digits and spaces, are not counted. [C11 header](include/text_policy.h) · [`scripts_present` in scripts.rs](../text-policy/src/scripts.rs)
 
 ## ABI invariants
 

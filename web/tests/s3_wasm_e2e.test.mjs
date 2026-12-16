@@ -37,6 +37,7 @@ const FIXTURES = new Map(specimensDoc.fixtures.map((f) => [f.id, f]));
 const WASM_BYTES = fs.readFileSync(WASM_PATH);
 const WASM_SHA256 = crypto.createHash("sha256").update(WASM_BYTES).digest("hex");
 const TEST_BUILD_ID = "a".repeat(64);
+const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
 
 function instantiateFixture(id, override = {}) {
   const f = FIXTURES.get(id);
@@ -212,6 +213,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
         provider,
         analysis_options: {},
       },
+      edition: EDITION_ID,
       range: { value: `val-${f04.id}-r1-orig`, space: `space-${f04.id}-r1-orig`, start: 0, end: f04.length },
       query: "q-f04",
       lenses: ["anatomy"],
@@ -240,6 +242,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
           provider,
           analysis_options: {},
         },
+        edition: EDITION_ID,
         range: { value: `val-${spec.id}-r1-orig`, space: `space-${spec.id}-r1-orig`, start: 0, end: spec.length },
         query: `q-${id}`,
         lenses: ["anatomy"],
@@ -265,6 +268,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
         provider,
         analysis_options: {},
       },
+      edition: EDITION_ID,
       range: { value: `val-${f34.id}-r1-orig`, space: `space-${f34.id}-r1-orig`, start: 0, end: 32 },
       query: "q-f34",
       lenses: ["anatomy", "grapheme"],
@@ -591,7 +595,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
   }
 });
 
-test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/invalid build-meta.json or edition mismatch", async () => {
+test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/invalid build-meta.json or module mismatch", async () => {
   // 1. 404 on build-meta.json -> must reject (never fall back to unverified null)
   await assert.rejects(
     () =>
@@ -613,7 +617,7 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
     const metaBytes = fs.readFileSync(path.join(tmpSite, "text-policy/build-meta.json"));
     const metaObj = JSON.parse(metaBytes.toString("utf8"));
 
-    // Valid packaged fetch -> succeeds and verifies edition + hashes
+    // Valid packaged fetch -> succeeds and verifies the module hash and build identity
     const validBoot = await bootstrapPackagedWasmWorker({
       metaUrl: "/text-policy/build-meta.json",
       wasmUrl: "/text-policy/wasm/text_policy_debugger.wasm",
@@ -624,11 +628,11 @@ test("Regression (P2 #4): packaged worker bootstrap fails closed on missing/inva
         return new Response(WASM_BYTES, { status: 200 });
       },
     });
-    assert.equal(validBoot.meta.edition_id, metaObj.edition_id);
+    assert.equal(validBoot.meta.build_id, metaObj.build_id);
     validBoot.handler.dispose();
 
-    // Tampered edition_id in build-meta.json -> fails closed!
-    const badMetaBytes = Buffer.from(JSON.stringify({ ...metaObj, edition_id: "tampered-edition" }), "utf8");
+    // A build-meta.json that names other module bytes -> fails closed!
+    const badMetaBytes = Buffer.from(JSON.stringify({ ...metaObj, wasm_sha256: "0".repeat(64) }), "utf8");
     await assert.rejects(
       () =>
         bootstrapPackagedWasmWorker({

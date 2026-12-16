@@ -40,13 +40,12 @@ if (!args.out || samplePaths.length === 0) {
 
 const pkg = pathToFileURL(args.package.endsWith("/") ? args.package : `${args.package}/`);
 const { loadTextPolicy } = await import(new URL("engine/text-policy.mjs", pkg));
-const { createInspector, MAX_UNITS } = await import(new URL("src/inspect.mjs", pkg));
+const { createInspector, EDITION, MAX_UNITS } = await import(new URL("src/inspect.mjs", pkg));
 const { presentInspection, segmentsText } = await import(new URL("src/present.mjs", pkg));
 const tp = await loadTextPolicy(await readFile(new URL("engine/text_policy_ffi.wasm", pkg)));
 const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", pkg), "utf8"));
 const inspector = createInspector(tp, catalogue);
 
-const [edition] = tp.editions();
 const FIELDS = ["prose@1", "label@1"];
 const REPERTOIRES = {
   any: { mode: "unrestricted" },
@@ -57,7 +56,7 @@ for (const field of FIELDS) {
   for (const [name, repertoire] of Object.entries(REPERTOIRES)) {
     policies.set(
       `${field} ${name}`,
-      tp.Policy.compile({ schema: 1, edition: edition.id, field, repertoire }),
+      tp.Policy.compile({ schema: 1, edition: EDITION, field, repertoire }),
     );
   }
 }

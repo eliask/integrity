@@ -14,7 +14,7 @@ use std::ops::ControlFlow;
 use bounded_unicode::GeneralCategory;
 
 use super::{InspectionOutcome, InspectionPlan};
-use crate::{Budget, Class, Classes, Exhaustion, hex_digest, sha256};
+use crate::{Budget, Class, Exhaustion, hex_digest, sha256};
 
 /// A set of scalar values, kept as ordered disjoint inclusive ranges.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -202,7 +202,7 @@ pub fn scalar_inventory(plan: &InspectionPlan) -> Result<ScalarInventory, Exhaus
                 population.push(cp);
             }
         }
-        let scalar_classes = Classes::for_edition(edition, scalar);
+        let scalar_classes = edition.classes(scalar);
         for (class, population) in &mut classes {
             if scalar_classes.contains(*class) {
                 population.push(cp);

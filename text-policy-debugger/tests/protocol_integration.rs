@@ -106,7 +106,7 @@ fn compile_policy(engine: &mut DemoEngine, doc: &str) -> JcsValue {
 
 fn provider_stub_json(edition_id: &str, edition_digest: &str) -> String {
     format!(
-        "{{\"id\":\"text-policy-debugger\",\"adapter\":{{\"build_id\":\"{ZERO_SHA}\",\"artifact_sha256\":\"{ZERO_SHA}\"}},\"implementation\":{{\"name\":{{\"status\":\"known\",\"value\":\"text-policy-debugger\"}},\"version\":{{\"status\":\"known\",\"value\":\"0.1.0\"}},\"artifact_sha256\":{{\"status\":\"unknown\",\"reason\":\"test\"}}}},\"kind\":\"pinned-engine\",\"edition\":{{\"id\":\"{edition_id}\",\"digest\":\"{edition_digest}\"}},\"algorithms\":[]}}"
+        "{{\"id\":\"text-policy-debugger\",\"adapter\":{{\"build_id\":\"{ZERO_SHA}\",\"artifact_sha256\":\"{ZERO_SHA}\"}},\"implementation\":{{\"name\":{{\"status\":\"known\",\"value\":\"text-policy-debugger\"}},\"version\":{{\"status\":\"known\",\"value\":\"0.1.0\"}},\"artifact_sha256\":{{\"status\":\"unknown\",\"reason\":\"test\"}}}},\"kind\":\"pinned-engine\",\"editions\":[{{\"id\":\"{edition_id}\",\"digest\":\"{edition_digest}\"}}],\"algorithms\":[]}}"
     )
 }
 
@@ -344,18 +344,32 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
 #[test]
 fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_marks() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
 
     // 1. Tiny hostile: Control 0x03 + invalid UTF-8 0xFF 0xFE (F07)
     let _ = register_bytes(&mut engine, "f07", "1", "1", b"\x03\xff\xfe");
-    let insp_f07 = envelope(
-        "anat-f07",
+    let op_f07 = |edition: &str, run: &str| {
+        format!(
+            "{{\"op\":\"inspect-range\",\"edition\":\"{edition}\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f07\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f07-r1-orig\",\"space\":\"space-f07-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f07\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+        )
+    };
+    // An edition this build does not install is refused, never replaced by another.
+    let refused = parse_json(&engine.handle_json_only(&envelope(
+        "anat-absent",
         "1",
-        &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-f07\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f07\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f07-r1-orig\",\"space\":\"space-f07-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f07\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
-        ),
+        &op_f07("u99.0.0-e99.0-cldr99-r1", "run-absent"),
+    )));
+    assert_eq!(at(&refused, &["status"]).as_str(), Some("error"));
+    assert_eq!(
+        at(&refused, &["error", "code"]).as_str(),
+        Some("unsupported-capability")
     );
+    assert_eq!(
+        at(&refused, &["error", "message"]).as_str(),
+        Some("edition u99.0.0-e99.0-cldr99-r1 is not installed in this build")
+    );
+    let insp_f07 = envelope("anat-f07", "1", &op_f07(ed.id(), "run-f07"));
     let res = parse_json(&engine.handle_json_only(&insp_f07));
     let frame = res
         .as_object()
@@ -368,6 +382,15 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         .unwrap()
         .as_object()
         .unwrap();
+
+    // Every evidence record names the edition whose data explains the range.
+    for record in frame.get("evidence_records").unwrap().as_array().unwrap() {
+        let references = at(record, &["references"]).as_array().unwrap();
+        assert!(
+            references.iter().any(|r| r.as_str() == Some(ed.id())),
+            "{references:?}"
+        );
+    }
 
     let anat = frame.get("anatomy").unwrap().as_object().unwrap();
     assert_eq!(anat.get("status").unwrap().as_str(), Some("partial"));
@@ -468,7 +491,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-f04",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-f04\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f04\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"native-utf16\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f04-r1-orig\",\"space\":\"space-f04-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f04\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-f04\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f04\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"native-utf16\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-f04-r1-orig\",\"space\":\"space-f04-r1-orig\",\"start\":0,\"end\":3}},\"query\":\"q-f04\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_f04));
@@ -518,7 +541,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-ae",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-ae\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"ae\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-ae-r1-orig\",\"space\":\"space-ae-r1-orig\",\"start\":0,\"end\":{ae_len}}},\"query\":\"q-ae\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"10000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-ae\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"ae\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-ae-r1-orig\",\"space\":\"space-ae-r1-orig\",\"start\":0,\"end\":{ae_len}}},\"query\":\"q-ae\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"10000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_ae));
@@ -594,7 +617,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-10k",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-10k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k\",\"space\":\"space-10k\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"500000\",\"retained_bytes\":\"4194304\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k\",\"space\":\"space-10k\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"500000\",\"retained_bytes\":\"4194304\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_10k));
@@ -701,7 +724,7 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
         "anat-10k-tight",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-10k-tight\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k-t\",\"space\":\"space-10k-t\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"10\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-10k-tight\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"marks10k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-10k-t\",\"space\":\"space-10k-t\",\"start\":0,\"end\":{marks_len}}},\"query\":\"q-10k-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"10\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"262144\",\"events\":0,\"page_items\":256}}}}"
         ),
     );
     let tight_res = parse_json(&engine.handle_json_only(&insp_10k_tight));
@@ -789,7 +812,7 @@ fn compile_policy_string(engine: &mut DemoEngine, policy_string: &str) -> JcsVal
 #[test]
 fn compile_policy_reads_and_writes_policy_strings() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
     let pinned = format!(
         "tp1:{}:label@1:greek-limited@1+latin@1:graphemes=..80:aa37a523e2713c1c",
         ed.id()
@@ -909,7 +932,7 @@ fn compile_policy_reads_and_writes_policy_strings() {
 #[test]
 fn compile_policy_preserves_field_null_and_rejects_empty_pack_union() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
 
     // 1. Named field prose@1 via schema-1 compact JSON
     let compact = format!(
@@ -1006,10 +1029,15 @@ fn compile_policy_preserves_field_null_and_rejects_empty_pack_union() {
 #[test]
 fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
 
-    let profile = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
+    let profile = Profile::field(
+        text_policy::Edition::U18_0_2026,
+        "prose@1",
+        PackId::LATIN_V1,
+    )
+    .unwrap();
     let canon_doc = profile.resolved_policy().try_to_canonical_json().unwrap();
     let digest = profile.resolved_policy().policy_digest_hex();
     let policy_ident = format!(
@@ -1408,7 +1436,7 @@ fn native_c_abi_smoke_and_custom_policy_roundtrip() {
 #[test]
 fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
 
     let compact = format!(
@@ -1689,7 +1717,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
         "anat-pg",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-anat-pg\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"rep-p\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-rep-p\",\"space\":\"space-rep-p\",\"start\":0,\"end\":5}},\"query\":\"q-anat-pg\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-anat-pg\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"rep-p\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-rep-p\",\"space\":\"space-rep-p\",\"start\":0,\"end\":5}},\"query\":\"q-anat-pg\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let insp_json = parse_json(&engine.handle_json_only(&insp_req));
@@ -1743,7 +1771,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
 #[test]
 fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
 
     // 1. Initial registration succeeds
@@ -1851,7 +1879,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
 #[test]
 fn policy_cache_cap_and_optional_report_states() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
     let _ = register_bytes(&mut engine, "p-spec", "1", "1", b"hello");
 
@@ -1995,7 +2023,11 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
         .unwrap()
         .as_object()
         .unwrap()
-        .get("edition")
+        .get("editions")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .first()
         .unwrap()
         .as_object()
         .unwrap();
@@ -2071,7 +2103,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
             &format!("anat-req-{i}"),
             "1",
             &format!(
-                "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"anat-1-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"query\":\"q-{i}\",\"lenses\":[\"scalars\",\"graphemes\"],\"budget\":{{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
+                "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"anat-1-{i}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}}}},\"range\":{{\"value\":\"val-spec-lru-1-orig\",\"space\":\"space-spec-lru-1-orig-utf8-raw\",\"start\":0,\"end\":6}},\"query\":\"q-{i}\",\"lenses\":[\"scalars\",\"graphemes\"],\"budget\":{{\"work\":\"4096\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":32}}}}"
             ),
         );
         let anat_res = parse_json(&engine.handle_json_only(&req));
@@ -2158,7 +2190,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
 fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_evaluation_stops_strictly()
  {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
 
     // 1. UTF-8 multi-malformation: `61 FF 62 C3 28` => a[FF]b[C3](
@@ -2168,7 +2200,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-mal-e1",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-mal-e1\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-mal-e1\",\"lenses\":[\"anatomy\",\"grapheme\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-mal-e1\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-mal-e1\",\"lenses\":[\"anatomy\",\"grapheme\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&insp_req));
@@ -2337,7 +2369,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-u16",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-u16-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-u16-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res_u16 = parse_json(&engine.handle_json_only(&insp_u16));
@@ -2383,7 +2415,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-u16-tiny",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-u16-tiny\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"3\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-u16-tiny\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-u16\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-16le\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-mal-u16-r1-orig\",\"space\":\"space-mal-u16-r1-orig\",\"start\":0,\"end\":10}},\"query\":\"q-u16-t\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"3\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let res_tiny = parse_json(&engine.handle_json_only(&insp_u16_tiny));
@@ -2434,7 +2466,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-win",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-win-32k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"win-32k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003}},\"query\":\"q-win\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":16}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-win-32k\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"win-32k\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"resume-malformed\"}}}},\"range\":{{\"value\":\"val-win-32k-r1-orig\",\"space\":\"space-win-32k-r1-orig\",\"start\":23998,\"end\":24003}},\"query\":\"q-win\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":16}}}}"
         ),
     );
     let win_res = parse_json(&engine.handle_json_only(&win_req));
@@ -2481,7 +2513,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "anat-bad-scan",
         "1",
         &format!(
-            "{{\"op\":\"inspect-range\",\"key\":{{\"run\":\"run-bad-scan\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"bogus\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-bad\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
+            "{{\"op\":\"inspect-range\",\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"key\":{{\"run\":\"run-bad-scan\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{\"display_scan\":\"bogus\"}}}},\"range\":{{\"value\":\"val-mal-e1-r1-orig\",\"space\":\"space-mal-e1-r1-orig\",\"start\":0,\"end\":5}},\"query\":\"q-bad\",\"lenses\":[\"anatomy\"],\"budget\":{{\"work\":\"1000\",\"retained_bytes\":\"65536\",\"serialized_bytes\":\"65536\",\"events\":0,\"page_items\":64}}}}"
         ),
     );
     let bad_res = parse_json(&engine.handle_json_only(&bad_scan));
@@ -2511,9 +2543,14 @@ fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
 #[test]
 fn findings_and_observations_cut_at_their_caps_report_truncated() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::latest().unwrap();
+    let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
-    let profile = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
+    let profile = Profile::field(
+        text_policy::Edition::U18_0_2026,
+        "prose@1",
+        PackId::LATIN_V1,
+    )
+    .unwrap();
     let canon_doc = profile.resolved_policy().try_to_canonical_json().unwrap();
     let digest = profile.resolved_policy().policy_digest_hex();
     let policy_ident = format!(

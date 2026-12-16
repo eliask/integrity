@@ -5,15 +5,15 @@ mod support {
     pub mod inspector;
 }
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 #[cfg(feature = "edition-u18")]
 use text_policy::{
-    Budget, Input, Outcome, PackSet, ParseLimits, PolicyMatcher, RefusalReason, ReportOptions,
-    ResolvedPolicy,
+    Budget, IngressConfig, Input, Limits, Outcome, PackSet, ParseLimits, PolicyMatcher,
+    RefusalReason, ReportOptions, ResolvedPolicy,
 };
 use text_policy::{
-    BuildError, FieldId, IngressConfig, Limits, PackId, PolicyBuilder, PolicyDocumentError,
-    PolicySpec, Profile, Repertoire, RuleId,
+    BuildError, FieldId, PackId, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
+    Repertoire, RuleId,
 };
 
 #[cfg(feature = "edition-u18")]
@@ -64,8 +64,8 @@ fn catalogue_identifiers_always_parse_regardless_of_enabled_features() {
 #[cfg(not(feature = "edition-u18"))]
 #[test]
 fn disabled_edition_u18_fails_loudly_across_all_builders_and_loaders() {
-    assert!(Edition::SUPPORTED.is_empty());
-    assert_eq!(Edition::latest(), None);
+    assert!(Edition::installed().is_empty());
+    assert_eq!(Edition::newest(), None);
 
     let expected_build = BuildError::FeatureDisabled {
         feature: "edition-u18",
@@ -82,26 +82,7 @@ fn disabled_edition_u18_fails_loudly_across_all_builders_and_loaders() {
             .build(),
         Err(expected_build)
     );
-    assert_eq!(
-        Profile::from_field(
-            FieldId::PROSE_V1,
-            Repertoire::packs(PackId::LATIN_V1.into()),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap_err(),
-        expected_build
-    );
-    assert_eq!(
-        Profile::from_field(
-            FieldId::PROSE_V1,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap_err(),
-        expected_build
-    );
+    // Field profiles take an edition, and this build has none to give them.
 
     let u18_compact = r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#;
     assert_eq!(
@@ -206,6 +187,7 @@ fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
 #[test]
 fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
     let unrestricted_from_field = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::unrestricted(),
         Limits::empty(),
@@ -262,6 +244,7 @@ fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
     }
 
     let from_field_res = Profile::from_field(
+        Edition::U18_0_2026,
         FieldId::LABEL_V1,
         Repertoire::packs(PackId::LATIN_V1.into()),
         Limits::empty(),
@@ -460,7 +443,7 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
             ..
         }
     ));
-    let desc = refused.reason().to_string();
+    let desc = refused.reason().describe(Edition::U18_0_2026).to_string();
     if cfg!(feature = "scalar-names") {
         assert!(desc.contains("RIGHT-TO-LEFT OVERRIDE"), "got: {desc}");
     } else {
@@ -475,7 +458,10 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     let Outcome::Refuse(ctrl_refused) = ctrl_eval.outcome() else {
         panic!("expected Refuse for BEL control");
     };
-    let ctrl_desc = ctrl_refused.reason().to_string();
+    let ctrl_desc = ctrl_refused
+        .reason()
+        .describe(Edition::U18_0_2026)
+        .to_string();
     if cfg!(feature = "scalar-names") {
         assert!(ctrl_desc.contains("BELL"), "got: {ctrl_desc}");
     } else {
@@ -554,22 +540,25 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
 
     let input = "e\u{0301}가".as_bytes();
     let out = pipe(&["anatomy", "--json"], input);
+    if !cfg!(feature = "edition-u18") {
+        // With no edition installed, nothing names characters: the CLI refuses rather than guess.
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("installs no Unicode edition"));
+        return;
+    }
     assert_eq!(out.status.code(), Some(0));
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("decode_status").text(), "complete");
 
+    assert_eq!(report.field("edition").text(), "u18.0.0-e18.0-cldr49-r1");
     let avail = report.field("availability");
     assert_eq!(
-        avail.field("edition"),
-        &Json::Bool(cfg!(feature = "edition-u18"))
-    );
-    assert_eq!(
         avail.field("anatomy"),
-        &Json::Bool(cfg!(all(feature = "edition-u18", feature = "anatomy")))
+        &Json::Bool(cfg!(feature = "anatomy"))
     );
     assert_eq!(
         avail.field("scalar_names"),
-        &Json::Bool(cfg!(all(feature = "edition-u18", feature = "scalar-names")))
+        &Json::Bool(cfg!(feature = "scalar-names"))
     );
 
     let scalars = report.field("scalars").list();
@@ -578,36 +567,24 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
     assert_eq!(e.field("byte_span").span(), 0..1);
     let ga = scalars.get(2).unwrap();
 
-    if cfg!(feature = "edition-u18") {
-        assert_eq!(report.field("counts").field("graphemes").num(), 2);
-        assert_eq!(e.field("ccc").num(), 0);
-        assert_eq!(e.field("grapheme_index").num(), 0);
-        if cfg!(feature = "anatomy") {
-            assert_eq!(e.field("general_category").text(), "Ll");
-            assert_eq!(e.field("raw_script").text(), "Latn");
-        } else {
-            assert_eq!(e.field("general_category").text(), "unavailable");
-            assert_eq!(e.field("raw_script").text(), "unavailable");
-            assert_eq!(e.field("script_extensions"), &Json::Null);
-        }
-        if cfg!(feature = "scalar-names") {
-            assert_eq!(e.field("name").text(), "LATIN SMALL LETTER E");
-        } else {
-            assert_eq!(e.field("name").text(), "unavailable");
-        }
-        // Hangul syllable name is algorithmic when edition-u18 is enabled.
-        assert_eq!(ga.field("name").text(), "HANGUL SYLLABLE GA");
+    assert_eq!(report.field("counts").field("graphemes").num(), 2);
+    assert_eq!(e.field("ccc").num(), 0);
+    assert_eq!(e.field("grapheme_index").num(), 0);
+    if cfg!(feature = "anatomy") {
+        assert_eq!(e.field("general_category").text(), "Ll");
+        assert_eq!(e.field("raw_script").text(), "Latn");
     } else {
-        assert_eq!(report.field("edition"), &Json::Null);
-        assert_eq!(report.field("counts").field("graphemes"), &Json::Null);
         assert_eq!(e.field("general_category").text(), "unavailable");
         assert_eq!(e.field("raw_script").text(), "unavailable");
         assert_eq!(e.field("script_extensions"), &Json::Null);
-        assert_eq!(e.field("ccc"), &Json::Null);
-        assert_eq!(e.field("name").text(), "unavailable");
-        assert_eq!(e.field("grapheme_index"), &Json::Null);
-        assert_eq!(ga.field("name").text(), "unavailable");
     }
+    if cfg!(feature = "scalar-names") {
+        assert_eq!(e.field("name").text(), "LATIN SMALL LETTER E");
+    } else {
+        assert_eq!(e.field("name").text(), "unavailable");
+    }
+    // Hangul syllable name is algorithmic when edition-u18 is enabled.
+    assert_eq!(ga.field("name").text(), "HANGUL SYLLABLE GA");
 }
 
 #[cfg(feature = "edition-u18")]

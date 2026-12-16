@@ -1,0 +1,19 @@
+{
+  "id": "u18.0.0-e18.0-cldr49-r1",
+  "unicode": "18.0.0",
+  "emoji": "18.0",
+  "cldr": "49",
+  "algorithms": {
+    "grapheme": {"standard": "uax-29", "revision": 49, "tailorings": []},
+    "normalization": {"standard": "uax-15", "revision": 58, "tailorings": []},
+    "script_extensions": {"standard": "uax-24", "revision": 41, "tailorings": []},
+    "emoji_sequences": {"standard": "uts-51", "revision": 31, "tailorings": ["cldr-annex-c@1"]}
+  },
+  "checks": {
+    "pinned_files": 24,
+    "grapheme_test_cases": 853,
+    "flag_tag_ids": 5684,
+    "latin_clean_singletons": 1384,
+    "word_script_states": 14
+  }
+}

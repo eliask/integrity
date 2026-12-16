@@ -1,6 +1,6 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::indexing_slicing)]
 
-use bounded_unicode::Edition;
+use text_policy::Edition;
 use text_policy::{
     BomMode, BuildError, CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, FieldId,
     IngressConfig, IngressMode, JcsInt, JcsObject, JcsValue, LimitBounds, Limits, MAX_POLICY_INT,

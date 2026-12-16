@@ -152,7 +152,7 @@ test("scripts counts each Script_Extensions value within the budget", () => {
   const budget = tp.Budget.forMaxInput(4096);
   // "ภาษาไทย" (Thai) beside an Arabic word with a comma.
   const text = "\u0E20\u0E32\u0E29\u0E32\u0E44\u0E17\u0E22 \u0645\u0631\u062D\u0628\u0627\u060C";
-  const result = tp.scripts(text, budget);
+  const result = tp.scripts(EDITION_ID, text, budget);
   assert.equal(result.outcome, "complete");
   assert.equal(result.edition, EDITION_ID);
   assert.deepEqual(
@@ -165,15 +165,19 @@ test("scripts counts each Script_Extensions value within the budget", () => {
   );
   assert.deepEqual(result.counts[1].scripts, [{ code: "Arab", name: "Arabic" }]);
   assert.ok(result.usage.work >= 15);
-  assert.deepEqual(tp.scripts(new TextEncoder().encode(text), budget).counts, result.counts);
+  assert.deepEqual(tp.scripts(EDITION_ID, new TextEncoder().encode(text), budget).counts, result.counts);
 
   const short = new tp.Budget({ ...budget, work: 3 });
-  const cut = tp.scripts(text, short);
+  const cut = tp.scripts(EDITION_ID, text, short);
   assert.deepEqual([cut.outcome, cut.exhaustion, cut.counts, cut.usage], ["incomplete", "work", [], null]);
-  const invalid = tp.scripts("a\uDC00", budget);
+  const invalid = tp.scripts(EDITION_ID, "a\uDC00", budget);
   assert.equal(invalid.outcome, "invalid-encoding");
   assert.equal(invalid.encoding.kind, "unpaired_low_surrogate");
-  assert.throws(() => tp.scripts(text, {}), TextPolicyError);
+  assert.throws(() => tp.scripts(EDITION_ID, text, {}), TextPolicyError);
+  assert.throws(
+    () => tp.scripts("u99.0.0-e99.0-cldr99-r1", text, budget),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
+  );
 });
 
 test("policy compile errors, canonicalJson, digestHex, and dispose lifecycle", () => {

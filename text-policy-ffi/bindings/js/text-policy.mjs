@@ -398,10 +398,14 @@ class WasmRuntime {
   }
 
   /**
-   * Count the scripts `input` uses, from the edition's Script_Extensions data, within `budget`.
+   * Count the scripts `input` uses, from `edition`'s Script_Extensions data, within `budget`.
+   * `edition` is an installed edition ID; any other ID throws STATUS_UNSUPPORTED.
    * A JS string passes as UTF-16 code units; a Uint8Array needs `encoding`.
    */
-  scripts(input, budget, encoding) {
+  scripts(edition, input, budget, encoding) {
+    if (typeof edition !== "string") {
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "scripts requires an edition ID string");
+    }
     if (!(budget instanceof Budget)) {
       throw new TextPolicyError(
         STATUS_INVALID_ARGUMENT,
@@ -409,10 +413,13 @@ class WasmRuntime {
       );
     }
     let budgetPtr = 0;
+    let editionPtr = 0;
+    let editionLen = 0;
     let inPtr = 0;
     let inAllocSize = 0;
     try {
       budgetPtr = this.writeBudgetToWasm(budget);
+      ({ ptr: editionPtr, len: editionLen } = this.copyBytesToWasm(utf8Encoder.encode(edition)));
       let call;
       let context;
       if (typeof input === "string") {
@@ -426,7 +433,16 @@ class WasmRuntime {
         inPtr = copied.ptr;
         inAllocSize = copied.byteLen;
         call = (buf, cap, outLen) =>
-          this.exports.tp_scripts_utf16(inPtr, copied.unitsLen, budgetPtr, buf, cap, outLen);
+          this.exports.tp_scripts_utf16(
+            editionPtr,
+            editionLen,
+            inPtr,
+            copied.unitsLen,
+            budgetPtr,
+            buf,
+            cap,
+            outLen,
+          );
         context = "tp_scripts_utf16";
       } else if (input instanceof Uint8Array) {
         const enc = normalizeEncoding(encoding);
@@ -442,9 +458,28 @@ class WasmRuntime {
         call =
           enc === ENCODING_UTF16_NATIVE
             ? (buf, cap, outLen) =>
-                this.exports.tp_scripts_utf16(inPtr, copied.len / 2, budgetPtr, buf, cap, outLen)
+                this.exports.tp_scripts_utf16(
+                  editionPtr,
+                  editionLen,
+                  inPtr,
+                  copied.len / 2,
+                  budgetPtr,
+                  buf,
+                  cap,
+                  outLen,
+                )
             : (buf, cap, outLen) =>
-                this.exports.tp_scripts_bytes(enc, inPtr, copied.len, budgetPtr, buf, cap, outLen);
+                this.exports.tp_scripts_bytes(
+                  editionPtr,
+                  editionLen,
+                  enc,
+                  inPtr,
+                  copied.len,
+                  budgetPtr,
+                  buf,
+                  cap,
+                  outLen,
+                );
         context = enc === ENCODING_UTF16_NATIVE ? "tp_scripts_utf16" : "tp_scripts_bytes";
       } else {
         throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "input must be a JS string or Uint8Array");
@@ -452,6 +487,7 @@ class WasmRuntime {
       return JSON.parse(utf8Decoder.decode(this.readSizedBytes(call, context, 1024)));
     } finally {
       this.dealloc(inPtr, inAllocSize);
+      this.dealloc(editionPtr, editionLen);
       this.dealloc(budgetPtr, BUDGET_STRUCT_SIZE);
     }
   }
@@ -931,12 +967,13 @@ export async function loadTextPolicy(wasmSource) {
       return rt.editions();
     },
     /**
-     * Count the scripts a text uses: `{outcome, counts, edition, encoding, exhaustion, usage}`.
+     * Count the scripts a text uses under one installed edition:
+     * `{outcome, counts, edition, encoding, exhaustion, usage}`.
      * Each entry of `counts` has `scalars` and the `scripts` ({code, name}) of one
      * Script_Extensions value; a character several scripts share counts once, under all of them.
      */
-    scripts(input, budget, encoding) {
-      return rt.scripts(input, budget, encoding);
+    scripts(edition, input, budget, encoding) {
+      return rt.scripts(edition, input, budget, encoding);
     },
     wasm: {
       memory: rt.memory,

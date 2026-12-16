@@ -3,7 +3,8 @@ use std::{
     str::{CharIndices, Chars},
 };
 
-use bounded_unicode::{Edition, grapheme};
+use crate::Edition;
+use bounded_unicode::grapheme;
 
 use crate::accounting::{Accounting, WorkMeter, require_output_bytes};
 use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
@@ -446,7 +447,7 @@ fn run_rewrite(
             let mut run = None;
             let mut chars = input.char_indices();
             while let Some((at, scalar)) = acct.work.next_char_index(&mut chars)? {
-                if crate::Classes::for_edition(edition, scalar).contains(crate::Class::WhiteSpace) {
+                if edition.classes(scalar).contains(crate::Class::WhiteSpace) {
                     run.get_or_insert(at);
                 } else if run.take() == Some(0) {
                     rewrite.replace(0..at, "", acct)?;

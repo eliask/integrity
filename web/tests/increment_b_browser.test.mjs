@@ -92,7 +92,6 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
   let st = createInitialState();
   st = reduce(st, {
     type: "BOOTSTRAP_READY",
-    editionId: "u18.0.0-e18.0-cldr49-r1",
     baseFieldId: "prose@1",
     baseRules: { "bidi-controls@1": "reject", "invisibles@1": "reject" },
     catalogueRules: { "bidi-controls@1": { supportsRepair: false } },

@@ -1,6 +1,6 @@
 # Verify and regenerate the Unicode tables
 
-Run `./scripts/gate.sh` from the repository root to verify the pinned data and reproduce the Rust tables offline. For a release upgrade, update the data paths and reported versions together before regenerating.
+Run `./scripts/gate.sh` from the repository root to verify the pinned data and reproduce the Rust tables offline. Each edition has its own input directory and generated tables; a Unicode release arrives as a new edition beside the existing ones.
 
 ## Prepare the offline gate
 
@@ -24,7 +24,7 @@ For an offline machine, copy `target/gate/` from a checkout prepared with the sa
 
 ## Verify the pinned inputs
 
-`SHA256SUMS` pins the Unicode 18.0.0 and Emoji 18.0 files, the CLDR 49 locale data, the variation registry and the Unicode notice. `SHA256SUMS.sha256` pins the manifest itself. The gate checks both before building. The local `DerivedJoiningType.txt` comes from the UCD release's `extracted/` directory. [Input manifest](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS) · [Unicode 18 data](https://www.unicode.org/Public/18.0.0/) · [CLDR 49](https://cldr.unicode.org/downloads/cldr-49)
+Each edition's input directory, such as `bounded-unicode/tools/ucd-18.0.0/`, holds the upstream files and `edition.json`, which names the edition and gives its versions, algorithm revisions and the counts the generators check. In that directory, `SHA256SUMS` pins the Unicode 18.0.0 and Emoji 18.0 files, the CLDR 49 locale data, the variation registry and the Unicode notice. `SHA256SUMS.sha256` pins the manifest itself. The gate checks both before building. The local `DerivedJoiningType.txt` comes from the UCD release's `extracted/` directory. [Input manifest](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS) · [Unicode 18 data](https://www.unicode.org/Public/18.0.0/) · [CLDR 49](https://cldr.unicode.org/downloads/cldr-49)
 
 The writing-system tables use `Scripts.txt` for primary scripts and `ScriptExtensions.txt` for the scripts that can use a character. `PropertyValueAliases.txt` maps the long and short script names. `UnicodeData.txt` provides letter and mark categories and decompositions, and `DerivedCoreProperties.txt` provides default ignorables. The independent repertoire test also reads the ASCII whitespace property from `PropList.txt`. [Scripts.txt](../../bounded-unicode/tools/ucd-18.0.0/Scripts.txt) · [ScriptExtensions.txt](../../bounded-unicode/tools/ucd-18.0.0/ScriptExtensions.txt) · [PropertyValueAliases.txt](../../bounded-unicode/tools/ucd-18.0.0/PropertyValueAliases.txt) · [Unicode 18 source for script aliases](https://www.unicode.org/Public/18.0.0/ucd/PropertyValueAliases.txt) · [Repertoire test](../src/profile/tests/repertoire.rs)
 
@@ -32,24 +32,26 @@ The limited packs use `IdentifierStatus.txt` for the default letter rule. The ge
 
 The Han repertoire supplements `Allowed` unified ideographs with unified ideographs listed in `kUnihanCore2020` or `kJIS0213` in the compact extract `Unihan_Selected.txt`. The extract was produced deterministically by `extract_unihan.py` from `Unihan_DictionaryLikeData.txt` (SHA-256 `cce221e3d4719c9fa7f0068d2a86bd0d8f3bf5725a21a77d00fc4f784d5520ed`) and `Unihan_OtherMappings.txt` (SHA-256 `fc7bbb8f923fa1e922a4d421aa15387d1c68250cc5e7619bdf81f575ab38472b`), both from Unicode 18.0.0 `Unihan.zip` whose SHA-256 is `4c93ea9c1f636451729a840978f1667a53886af37ba854fdcce109721c63d43e`. The input manifest pins `Unihan_Selected.txt`. `PropList.txt` identifies unified ideographs. [Unicode 18.0.0 Unihan.zip](https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip) · [Unihan extractor](../../bounded-unicode/tools/extract_unihan.py) · [Unihan_Selected.txt](../../bounded-unicode/tools/ucd-18.0.0/Unihan_Selected.txt) · [PropList.txt](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt) · [Input manifest](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 
-From the repository root, set `ucd` from `UNICODE_VERSION` and verify the inputs. Keep the same shell for the commands below.
+From the repository root, set `ucd` to the edition's input directory and verify the inputs. Keep the same shell for the commands below.
 
 ```sh
-unicode_version=$(awk -F '"' '/^pub const UNICODE_VERSION: / { print $2 }' bounded-unicode/src/lib.rs)
-ucd="bounded-unicode/tools/ucd-$unicode_version"
+ucd=bounded-unicode/tools/ucd-18.0.0
 (cd "$ucd" && sha256sum --strict -c SHA256SUMS.sha256 && sha256sum --strict -c SHA256SUMS)
 ```
 
 ## Change the pinned inputs
 
-For a correction within the pinned release, verify each replacement against that upstream release and keep it in the current input directory.
+For a correction within an edition's release, verify each replacement against that upstream release and keep it in the edition's input directory. A correction changes the edition's manifest digest, so it is only possible before the edition ships.
 
-For a release upgrade, verify the new files against their upstream releases and put them in a matching `bounded-unicode/tools/ucd-<version>/` directory. Update the following together.
+To add an edition, verify the new files against their upstream releases and put them, with `UNICODE-LICENSE.txt`, in a new `bounded-unicode/tools/ucd-<version>/` directory. Then update the following together. The existing editions and their tables stay as they are.
 
-- Set `UNICODE_VERSION`, `EMOJI_VERSION` and `CLDR_VERSION` to match the inputs. Update the normalizer generator's version strings, including the headers it writes into `combining_class.rs`, `decomposition.rs` and `composition.rs`. Update the Unicode source note in `tables.rs`. [Version constants in lib.rs](../../bounded-unicode/src/lib.rs) · [`write_tables` in generate.rs](../../bounded-unicode/src/normalization/generate.rs) · [Normalizer tables](../../bounded-unicode/src/normalization/tables.rs)
-- Update the gate's checksum directory, the reproducibility tests' input directories, and the conformance, normalization and grapheme corpus paths. Update versioned test names and module comments there. Keep the `unicode-normalization` test dependency on the same Unicode release. [Unicode input checksums in gate.sh](../../scripts/gate.sh) · [Regeneration tests in generated_reproducibility.rs](../tests/generated_reproducibility.rs) · [`data!` and `nfc_lines_and_count_units` in conformance.rs](../tests/conformance.rs) · [`whole_and_segmented_nfc_follow_all_five_corpus_columns` in normalization_conformance.rs](../src/profile/tests/normalization_conformance.rs) · [`checks_every_boundary_in_the_unicode_corpus` in grapheme.rs](../../bounded-unicode/src/grapheme.rs) · [Test dependency](../Cargo.toml)
-- Update the version labels and data links here, in the policy guide and in the license map. Include `UNICODE-LICENSE.txt` in the input directory. The release workflow reads `UNICODE_VERSION` to locate the notice when it creates and extracts the archive, then compares the extracted notice with the input. [Policy guide](../docs/policies.md) · [License map](../../bounded-unicode/src/normalization/LICENSES.md) · [Package and verify the archive in release.yml](../../.github/workflows/release.yml)
-- The inspector reads the version constants when it renders reports. Refresh the versions in `arabic.json` and `bidi.json` and update any expected results that change. Keep rule and pack IDs whose definitions are unchanged, since their behaviour under the new data belongs to the new edition; assign a new ID only where the upgrade changes a definition's algorithm, parameters or lists. Use ICU4X data for the same Unicode release in the independent comparison. [`render.rs`](../src/bin/inspector/render.rs) · [Inspector fixtures](../tests/fixtures/inspector) · [Policy IDs](../docs/policies.md) · [Oracle dependencies](unicode-oracle/Cargo.toml)
+- Write the directory's `edition.json`: the edition ID, the Unicode, Emoji and CLDR versions, the algorithm revisions and the generator counts. A generator stops with the count it found when one differs; check that the change is expected before recording it.
+- Generate the edition's tables into new modules, such as `generated_properties_u19.rs`, with the commands under [Regenerate the tables](#regenerate-the-tables). Run the normalization generator into a scratch directory: when its output matches the committed tables, the edition shares them and their feature gate in `tables.rs` widens to include the edition; otherwise the edition needs its own normalization modules. [Normalizer tables](../../bounded-unicode/src/normalization/tables.rs)
+- In bounded-unicode, add an `edition-<name>` Cargo feature, the generated modules, the name and anatomy table statics, a backend static and an `Edition` constant, following the edition-1 ones. [Backends in lib.rs](../../bounded-unicode/src/lib.rs)
+- In text-policy, add a feature that enables bounded-unicode's, the generated module, and an `install!` entry, an `INSTALLED` entry and a `KNOWN` entry in the registry, oldest first. The newest installed edition is the default for short policies and builders. Compilation stops if the policy tables and the Unicode backend are for different editions. [Installed editions](../src/editions.rs)
+- Add the feature to `text-policy-ffi` and to the debugger's dependencies. The browser extension keeps its pinned edition until `EDITION` in its inspector and `EDITION_FEATURE` in its build script change together. [FFI features](../../text-policy-ffi/Cargo.toml) · [Extension inspector](../../browser-extension/src/inspect.mjs) · [Extension build](../../scripts/build-extension.py)
+- Add reproducibility tests for the new directory, a `coverage/<edition>/` record and conformance and normalization tests on its test data. Vectors and fixtures that rely on the default edition, such as short policies and inspector reports without `--edition`, follow the newest edition and change with it. Keep the `unicode-normalization` test dependency on the release of the edition whose normalization tables it checks. [Regeneration tests in generated_reproducibility.rs](../tests/generated_reproducibility.rs) · [`data!` and `nfc_lines_and_count_units` in conformance.rs](../tests/conformance.rs) · [Test dependency](../Cargo.toml)
+- Update the version labels and data links here, in the policy guide and in the license map. The release workflow packages every input directory's `UNICODE-LICENSE.txt`. Keep rule and pack IDs whose definitions are unchanged, since their behaviour under the new data belongs to the new edition; assign a new ID only where the edition changes a definition's algorithm, parameters or lists. Use ICU4X data for the same Unicode release in the independent comparison. [Policy guide](../docs/policies.md) · [License map](../../bounded-unicode/src/normalization/LICENSES.md) · [release.yml](../../.github/workflows/release.yml) · [Policy IDs](../docs/policies.md) · [Oracle dependencies](unicode-oracle/Cargo.toml)
 
 When a dependency pin changes, update its lockfile from the repository root on a connected machine. Run the first command for `unicode-normalization` and the second for `icu_properties`.
 
@@ -60,11 +62,9 @@ cargo update --manifest-path text-policy/tools/unicode-oracle/Cargo.toml -p icu_
 
 Run the locked fetch for each updated lockfile before going offline. [Offline gate fetches](#prepare-the-offline-gate)
 
-After changing inputs, reset `ucd` from the version constant and rebuild both manifests. Add any new input file types to the first `sha256sum` command. Then rerun the checksum verification above.
+After changing inputs, rebuild both manifests of the edition's directory in `ucd`. Add any new input file types to the first `sha256sum` command. Then rerun the checksum verification above.
 
 ```sh
-unicode_version=$(awk -F '"' '/^pub const UNICODE_VERSION: / { print $2 }' bounded-unicode/src/lib.rs)
-ucd="bounded-unicode/tools/ucd-$unicode_version"
 (
   set -e
   cd "$ucd"
@@ -76,7 +76,7 @@ ucd="bounded-unicode/tools/ucd-$unicode_version"
 
 ## Regenerate the tables
 
-After the checksums pass, regenerate from the repository root with the same `ucd` value and run the gate.
+After the checksums pass, regenerate from the repository root with the same `ucd` value and run the gate. The commands write edition 1's modules; another edition writes its own module files.
 
 ```sh
 mkdir -p target
@@ -85,7 +85,8 @@ mkdir -p target
   scratch=$(mktemp -d target/unicode-tables.XXXXXXXX)
   trap 'rm -rf -- "$scratch"' EXIT
   uv run --offline --no-project python -I bounded-unicode/tools/generate_properties.py \
-    "$ucd" bounded-unicode/src/generated_properties.rs bounded-unicode/src/generated_scalar_names.rs
+    "$ucd" bounded-unicode/src/generated_properties.rs bounded-unicode/src/generated_scalar_names.rs \
+    bounded-unicode/src/generated_anatomy.rs
   uv run --offline --no-project python -I text-policy/tools/generate_policy.py \
     "$ucd" text-policy/src/generated_properties.rs
   rustc --edition 2024 -O -D warnings bounded-unicode/src/normalization/generate.rs -o "$scratch/generate-normalization"
@@ -94,7 +95,7 @@ mkdir -p target
 )
 ```
 
-The gate compares all six regenerated files byte for byte, including the inspector's Unicode names. It checks pack membership for every Unicode scalar, checks normalization and grapheme boundaries against the pinned test data, and exercises field profiles, line breaks and counts through the public API.
+The gate compares all seven regenerated files byte for byte, including the inspector's Unicode names. It checks pack membership for every Unicode scalar, checks normalization and grapheme boundaries against the pinned test data, and exercises field profiles, line breaks and counts through the public API.
 
 ## Independent property comparison
 

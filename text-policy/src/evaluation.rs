@@ -5,7 +5,8 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Range;
 
-use bounded_unicode::{Edition, grapheme};
+use crate::Edition;
+use bounded_unicode::grapheme;
 
 use crate::accounting::{Accounting, MatchControl, WorkMeter, require_output_bytes};
 use crate::execution::{
@@ -351,23 +352,37 @@ pub enum RefusalReason {
     InvalidEncoding(EncodingFailure),
 }
 
-impl fmt::Display for RefusalReason {
+impl RefusalReason {
+    /// The reason in words, naming characters with `edition`'s data: the policy's edition.
+    pub const fn describe(&self, edition: Edition) -> impl fmt::Display + '_ {
+        DescribedRefusal {
+            reason: self,
+            edition,
+        }
+    }
+}
+
+struct DescribedRefusal<'a> {
+    reason: &'a RefusalReason,
+    edition: Edition,
+}
+
+impl fmt::Display for DescribedRefusal<'_> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Rule { matcher, kind } => {
+        match self.reason {
+            RefusalReason::Rule { matcher, kind } => {
                 let name = match matcher {
                     PolicyMatcher::Rule(id) => id.as_str(),
                     PolicyMatcher::Repertoire => "repertoire@1",
                 };
                 if let FindingKind::Scalar { scalar, .. } = kind
-                    && crate::scalar_name(*scalar).is_none()
+                    && !self.edition.has_scalar_names()
                 {
-                    #[cfg(not(feature = "scalar-names"))]
                     return write!(out, "{name} matched U+{:04X}", u32::from(*scalar));
                 }
-                write!(out, "{name} matched {}", kind.name())
+                write!(out, "{name} matched {}", kind.label(self.edition))
             }
-            Self::RepairConflict { rule, cause } => {
+            RefusalReason::RepairConflict { rule, cause } => {
                 let msg = match cause {
                     RepairConflictCause::StillMatches => "still matches after repair",
                     RepairConflictCause::SplitsGrapheme => "would split a grapheme cluster",
@@ -377,7 +392,7 @@ impl fmt::Display for RefusalReason {
                 };
                 write!(out, "{rule} {msg}")
             }
-            Self::MaxLimitExceeded(v) => {
+            RefusalReason::MaxLimitExceeded(v) => {
                 write!(
                     out,
                     "maximum {} limit {} exceeded by {}",
@@ -386,7 +401,7 @@ impl fmt::Display for RefusalReason {
                     v.over_by
                 )
             }
-            Self::MinLimitNotMet(v) => {
+            RefusalReason::MinLimitNotMet(v) => {
                 write!(
                     out,
                     "minimum {} limit {} not met (actual {})",
@@ -395,7 +410,7 @@ impl fmt::Display for RefusalReason {
                     v.actual
                 )
             }
-            Self::InvalidEncoding(failure) => write!(out, "{failure}"),
+            RefusalReason::InvalidEncoding(failure) => write!(out, "{failure}"),
         }
     }
 }
@@ -893,22 +908,26 @@ impl MeasureReport {
     }
 }
 
-/// Infallibly decode and measure all four length units of `input` under [`Edition::LATEST`].
-pub fn measure_input<'a>(input: impl Into<Input<'a>>, budget: Budget) -> MeasureOutcome {
+/// Infallibly decode and measure all four length units of `input` under `edition`, which
+/// segments grapheme clusters.
+pub fn measure_input<'a>(
+    edition: Edition,
+    input: impl Into<Input<'a>>,
+    budget: Budget,
+) -> MeasureOutcome {
     let options = ReportOptions::new().counts(true).observations(0);
-    inspect_input(input, budget, &options)
+    inspect_input(edition, input, budget, &options)
 }
 
-/// Infallibly decode, measure, and optionally inspect neutral scalar observations of `input`.
+/// Infallibly decode, measure, and optionally inspect neutral scalar observations of `input`
+/// under `edition`.
 pub fn inspect_input<'a>(
+    edition: Edition,
     input: impl Into<Input<'a>>,
     budget: Budget,
     options: &ReportOptions,
 ) -> MeasureOutcome {
     let input = input.into();
-    let Some(edition) = Edition::latest() else {
-        return MeasureOutcome::Incomplete(Exhaustion::Internal);
-    };
     let mut mandatory_storage = StorageAccount::new(budget.working_storage_bytes());
     let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut mandatory_storage));
     let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
@@ -1183,7 +1202,7 @@ impl OutputMeter {
             scalars: 0,
             utf16_units: 0,
             graphemes: 0,
-            boundaries: grapheme::Boundaries::for_edition(edition),
+            boundaries: edition.grapheme_boundaries(),
             max_limits,
             caps: [0; 4],
         }
@@ -3439,7 +3458,7 @@ fn collect_observations(
         if exclude_plain_ascii_whitespace && matches!(scalar, ' ' | '\n') {
             continue;
         }
-        let classes = Classes::for_edition(edition, scalar);
+        let classes = edition.classes(scalar);
         if classes.is_empty() {
             continue;
         }
@@ -3706,38 +3725,41 @@ mod slice_b_tests {
 
         let budget = Budget::for_max_input(65_536);
 
-        for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-            for (rep_name, rep) in &repertoires {
-                let profile = Profile::from_field(
-                    field,
-                    rep.clone(),
-                    Limits::empty(),
-                    IngressConfig::default(),
-                )
-                .unwrap();
-                for text in &samples {
-                    for opts in &option_sets {
-                        let actual = evaluate_one_shot_with_modes(
-                            &profile,
-                            Input::str(text),
-                            budget,
-                            opts,
-                            true,
-                            true,
-                        );
-                        let oracle = evaluate_one_shot_with_modes(
-                            &profile,
-                            Input::str(text),
-                            budget,
-                            opts,
-                            false,
-                            false,
-                        );
-                        assert_eval_parity(
-                            &actual,
-                            &oracle,
-                            &format!("{field}/{rep_name}/len={}", text.len()),
-                        );
+        for &edition in Edition::installed() {
+            for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+                for (rep_name, rep) in &repertoires {
+                    let profile = Profile::from_field(
+                        edition,
+                        field,
+                        rep.clone(),
+                        Limits::empty(),
+                        IngressConfig::default(),
+                    )
+                    .unwrap();
+                    for text in &samples {
+                        for opts in &option_sets {
+                            let actual = evaluate_one_shot_with_modes(
+                                &profile,
+                                Input::str(text),
+                                budget,
+                                opts,
+                                true,
+                                true,
+                            );
+                            let oracle = evaluate_one_shot_with_modes(
+                                &profile,
+                                Input::str(text),
+                                budget,
+                                opts,
+                                false,
+                                false,
+                            );
+                            assert_eval_parity(
+                                &actual,
+                                &oracle,
+                                &format!("{edition}/{field}/{rep_name}/len={}", text.len()),
+                            );
+                        }
                     }
                 }
             }
@@ -3769,8 +3791,14 @@ mod slice_b_tests {
                 Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
                 Repertoire::unrestricted(),
             ] {
-                let profile =
-                    Profile::from_field(field, rep, limits, IngressConfig::default()).unwrap();
+                let profile = Profile::from_field(
+                    Edition::U18_0_2026,
+                    field,
+                    rep,
+                    limits,
+                    IngressConfig::default(),
+                )
+                .unwrap();
                 for text in [
                     "",
                     "a",
@@ -3814,9 +3842,15 @@ mod slice_b_tests {
 
     #[test]
     fn fast_path_work_budgets_are_strictly_monotonic_from_zero() {
-        let prose_lat = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
-        let label_multi = Profile::field("label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+        let prose_lat = Profile::field(Edition::U18_0_2026, "prose@1", PackId::LATIN_V1).unwrap();
+        let label_multi = Profile::field(
+            Edition::U18_0_2026,
+            "label@1",
+            PackSet::MULTILINGUAL_LIMITED,
+        )
+        .unwrap();
         let prose_open = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::PROSE_V1,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -3888,84 +3922,88 @@ mod slice_b_tests {
             .refused_candidate(true)
             .edit_map(true);
 
-        // 1. All 874 marked spellings across every pack + Hangul + contextual triggers.
-        for &pack in PackId::ALL {
-            for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-                let profile = Profile::from_field(
-                    field,
-                    Repertoire::packs(PackSet::single(pack)),
-                    Limits::empty(),
-                    IngressConfig::default(),
-                )
-                .unwrap();
-                for spelling in pack.marked_spellings() {
-                    for text in [
-                        spelling.clone(),
-                        format!("prefix {spelling} suffix"),
-                        format!("{spelling}\u{3000}〇"),
-                    ] {
-                        let actual = evaluate_one_shot_with_modes(
-                            &profile,
-                            Input::str(&text),
-                            budget,
-                            &opts,
-                            true,
-                            true,
-                        );
-                        let oracle = evaluate_one_shot_with_modes(
-                            &profile,
-                            Input::str(&text),
-                            budget,
-                            &opts,
-                            false,
-                            false,
-                        );
-                        assert_eval_parity(
-                            &actual,
-                            &oracle,
-                            &format!("{field}/{pack}/spelling={text:?}"),
-                        );
+        for &edition in Edition::installed() {
+            // 1. Every marked spelling of every pack, with Hangul and contextual triggers.
+            for &pack in PackId::ALL {
+                for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+                    let profile = Profile::from_field(
+                        edition,
+                        field,
+                        Repertoire::packs(PackSet::single(pack)),
+                        Limits::empty(),
+                        IngressConfig::default(),
+                    )
+                    .unwrap();
+                    for spelling in pack.marked_spellings(edition) {
+                        for text in [
+                            spelling.clone(),
+                            format!("prefix {spelling} suffix"),
+                            format!("{spelling}\u{3000}〇"),
+                        ] {
+                            let actual = evaluate_one_shot_with_modes(
+                                &profile,
+                                Input::str(&text),
+                                budget,
+                                &opts,
+                                true,
+                                true,
+                            );
+                            let oracle = evaluate_one_shot_with_modes(
+                                &profile,
+                                Input::str(&text),
+                                budget,
+                                &opts,
+                                false,
+                                false,
+                            );
+                            assert_eval_parity(
+                                &actual,
+                                &oracle,
+                                &format!("{edition}/{field}/{pack}/spelling={text:?}"),
+                            );
+                        }
                     }
                 }
             }
-        }
 
-        // 2. Hangul L+V, L+V+T, LV+T and contextual triggers under CJK and MULTILINGUAL.
-        let multi = Profile::field("prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
-        let multi_label = Profile::field("label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
-        for profile in [&multi, &multi_label] {
-            for text in [
-                "\u{1100}\u{1161}",
-                "\u{1100}\u{1161}\u{11A8}",
-                "\u{AC00}\u{11A8}",
-                "e\u{0301} \u{1100}\u{1161}\u{3000}東京",
-                "\u{3000}\u{1100}\u{1161}e\u{0301}",
-                "e\u{0301}\u{200B}x",
-                "e\u{0301}\u{200C}x",
-                "e\u{0301}\u{200D}x",
-                "e\u{0301}\u{00AD}x",
-                "e\u{0301}\u{2060}x",
-                "e\u{0301}\u{FEFF}x",
-                "e\u{0301}\u{1680}x",
-                "a\u{0303}\u{200B}\u{0E01}",
-            ] {
-                let actual = evaluate_one_shot_with_modes(
-                    profile,
-                    Input::str(text),
-                    budget,
-                    &opts,
-                    true,
-                    true,
-                );
-                let oracle = evaluate_one_shot_with_modes(
-                    profile,
-                    Input::str(text),
-                    budget,
-                    &opts,
-                    false,
-                    false,
-                );
-                assert_eval_parity(&actual, &oracle, &format!("multi:{text:?}"));
+            // 2. Hangul L+V, L+V+T, LV+T and contextual triggers under CJK and MULTILINGUAL.
+            let multi = Profile::field(edition, "prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+            let multi_label =
+                Profile::field(edition, "label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+            for profile in [&multi, &multi_label] {
+                for text in [
+                    "\u{1100}\u{1161}",
+                    "\u{1100}\u{1161}\u{11A8}",
+                    "\u{AC00}\u{11A8}",
+                    "e\u{0301} \u{1100}\u{1161}\u{3000}東京",
+                    "\u{3000}\u{1100}\u{1161}e\u{0301}",
+                    "e\u{0301}\u{200B}x",
+                    "e\u{0301}\u{200C}x",
+                    "e\u{0301}\u{200D}x",
+                    "e\u{0301}\u{00AD}x",
+                    "e\u{0301}\u{2060}x",
+                    "e\u{0301}\u{FEFF}x",
+                    "e\u{0301}\u{1680}x",
+                    "a\u{0303}\u{200B}\u{0E01}",
+                ] {
+                    let actual = evaluate_one_shot_with_modes(
+                        profile,
+                        Input::str(text),
+                        budget,
+                        &opts,
+                        true,
+                        true,
+                    );
+                    let oracle = evaluate_one_shot_with_modes(
+                        profile,
+                        Input::str(text),
+                        budget,
+                        &opts,
+                        false,
+                        false,
+                    );
+                    assert_eval_parity(&actual, &oracle, &format!("{edition}/multi:{text:?}"));
+                }
             }
         }
 
@@ -3993,6 +4031,12 @@ mod slice_b_tests {
             &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
         );
         // Restricted prose@1 MUST also refuse the witness cleanly.
+        let multi = Profile::field(
+            Edition::U18_0_2026,
+            "prose@1",
+            PackSet::MULTILINGUAL_LIMITED,
+        )
+        .unwrap();
         let ev_restricted = multi.evaluate_with_options(witness, budget, &opts);
         assert!(matches!(ev_restricted.outcome(), Outcome::Refuse(_)));
     }
@@ -4000,6 +4044,7 @@ mod slice_b_tests {
     #[test]
     fn exhaustive_all_scalars_clean_tables_match_run_core() {
         let prose_open = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::PROSE_V1,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -4007,6 +4052,7 @@ mod slice_b_tests {
         )
         .unwrap();
         let label_open = Profile::from_field(
+            Edition::U18_0_2026,
             FieldId::LABEL_V1,
             Repertoire::unrestricted(),
             Limits::empty(),
@@ -4019,8 +4065,9 @@ mod slice_b_tests {
         let mut latin_count = 0usize;
         let mut union_count = 0usize;
         for scalar in (0..=0x10FFFF).filter_map(char::from_u32) {
-            let row = crate::fast_path::singleton_clean_row(scalar);
-            let is_latin = crate::fast_path::latin_clean_contains(scalar);
+            let row = crate::fast_path::singleton_clean_row(Edition::U18_0_2026.tables(), scalar);
+            let is_latin =
+                crate::fast_path::latin_clean_contains(Edition::U18_0_2026.tables(), scalar);
             assert_eq!(is_latin, (row & 8) != 0, "latin mismatch for {scalar:?}");
             if is_latin {
                 latin_count += 1;
