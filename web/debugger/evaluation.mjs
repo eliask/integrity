@@ -2,8 +2,8 @@
  * Evaluation view model for the text-policy debugger (Protocol 0.1).
  *
  * Derives what the page shows from a settled Worker evaluation response, checked
- * against the expected `(specimenId, revision, interpretation, policyDigest,
- * providerBuild, workerEpoch)`. It separates HostStatus from CoreOutcome (`Pass` /
+ * against the expected `(specimenId, revision, interpretation, policy, providerBuild,
+ * workerEpoch)`, where `policy` is the pinned tp1: string. It separates HostStatus from CoreOutcome (`Pass` /
  * `Refuse` / `Incomplete`), labels refused candidates as `"Candidate — not
  * admitted"`, discloses partial `ReportOptions`, and keeps stage work breakdown
  * explicitly `"not recorded until S4"` when absent.
@@ -151,13 +151,8 @@ export function deriveEvaluationViewModel({
         `Revision mismatch: result for revision ${evaluation.key.specimen.revision}, current is ${expectedContext.specimenRevision}`,
       );
     }
-    if (
-      expectedContext.policyDigest !== undefined &&
-      evaluation.key.policy.digest !== expectedContext.policyDigest
-    ) {
-      staleReasons.push(
-        `Policy mismatch: result for ${evaluation.key.policy.digest.slice(0, 12)}, current is ${expectedContext.policyDigest.slice(0, 12)}`,
-      );
+    if (expectedContext.policy !== undefined && evaluation.key.policy !== expectedContext.policy) {
+      staleReasons.push("Policy mismatch: the result is for another policy");
     }
     if (
       expectedContext.providerBuild !== undefined &&
@@ -288,8 +283,7 @@ export function deriveEvaluationViewModel({
       workerEpoch: evaluation.key.worker_epoch,
       specimen: evaluation.key.specimen,
       interpretation: evaluation.key.interpretation,
-      policyDigest: evaluation.key.policy.digest,
-      policyField: evaluation.key.policy.field,
+      policy: evaluation.key.policy,
       providerId: evaluation.key.provider.id,
       providerBuild: evaluation.key.provider.adapter.build_id,
     }),

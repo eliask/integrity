@@ -3,8 +3,8 @@ use std::io::{self, Write};
 use std::ops::Range;
 
 use text_policy::{
-    Attribution, DecidingRefusal, DecidingTarget, Evaluation, Outcome, PolicyIdentity,
-    PolicyMatcher, RefusalClass, RepairRecord, ReportOptions, ResolvedPolicy, Span, escape,
+    Attribution, DecidingRefusal, DecidingTarget, Evaluation, Outcome, Policy, PolicyMatcher,
+    RefusalClass, RepairRecord, ReportOptions, Span, escape,
 };
 
 use super::anatomy::{exhaustion_hyphen_id, format_hex, write_hex};
@@ -12,9 +12,9 @@ use super::render::{
     Decision, DetailWork, Output, ReasonFmt, comma, human_attribution, human_counts_body,
     human_kind_detail, human_limit, impact_id, json_attribution, json_counts,
     json_deciding_refusal, json_escaped, json_finding, json_limit, json_policy, json_section_state,
-    json_source, json_sources, json_string, plural, section_short,
+    json_source, json_sources, json_string, plural, section_short, write_policy_human,
 };
-use super::{Args, ByteSpan, InputEncoding, Profile, Status, remaining_detail_budget};
+use super::{Args, ByteSpan, InputEncoding, Status, remaining_detail_budget};
 
 fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
     if s.len() <= max_bytes {
@@ -139,33 +139,6 @@ fn write_original_span_summary(out: &mut impl Write, attr: &Attribution) -> io::
         Attribution::Inserted(anchor) => write!(out, "inserted@{}", anchor.offset()),
         Attribution::Unavailable | _ => out.write_all(b"unavailable"),
     }
-}
-
-fn write_policy_identity_human(
-    out: &mut impl Write,
-    policy: &PolicyIdentity,
-    resolved: &ResolvedPolicy,
-) -> io::Result<()> {
-    let field = policy.field().map_or("custom", |f| f.as_str());
-    write!(out, " | {field} (")?;
-    if let Some(packs) = resolved.repertoire().pack_set() {
-        for (i, pack) in packs.iter().enumerate() {
-            if i > 0 {
-                out.write_all(b",")?;
-            }
-            out.write_all(pack.as_str().as_bytes())?;
-        }
-    } else {
-        out.write_all(b"unrestricted")?;
-    }
-    let ed = policy.edition();
-    write!(out, ") | {} | policy ", ed.id())?;
-    if let Some(hex) = policy.policy_digest_hex() {
-        out.write_all(hex.as_bytes())?;
-    } else {
-        out.write_all(b"custom")?;
-    }
-    writeln!(out)
 }
 
 fn write_repair_human(
@@ -308,8 +281,7 @@ fn write_repair_json(
 pub(super) fn run_explain(
     out: &mut Output,
     args: &Args,
-    profile: &Profile,
-    resolved: &ResolvedPolicy,
+    policy: &Policy,
     file: &OsStr,
     range: Option<ByteSpan>,
     encoding: InputEncoding,
@@ -339,7 +311,7 @@ pub(super) fn run_explain(
         .observations(args.findings_cap)
         .refused_candidate(true)
         .edit_map(false);
-    let eval = profile.evaluate_with_options(encoding.to_input(&input), budget, &report_options);
+    let eval = policy.evaluate_with_options(encoding.to_input(&input), budget, &report_options);
 
     let status = match eval.outcome() {
         Outcome::Pass(_) => Status::Clear,
@@ -355,7 +327,7 @@ pub(super) fn run_explain(
         args,
         file,
         &input,
-        resolved,
+        policy,
         &eval,
         status,
         range.as_ref(),
@@ -371,7 +343,7 @@ fn render_explain(
     args: &Args,
     file: &OsStr,
     input: &[u8],
-    resolved: &ResolvedPolicy,
+    policy: &Policy,
     eval: &Evaluation<'_>,
     status: Status,
     range: Option<&ByteSpan>,
@@ -379,7 +351,6 @@ fn render_explain(
     detail_allowance: usize,
 ) -> Result<(), (u8, String)> {
     let report = eval.report();
-    let policy = eval.policy();
     let usage = report.usage();
     let findings_incomplete =
         section_short(report.findings_state()) || section_short(report.observations_state());
@@ -472,7 +443,7 @@ fn render_explain(
                         )?;
                     }
                     write!(out, ",\"policy\":")?;
-                    json_policy(out, policy, resolved)?;
+                    json_policy(out, policy)?;
                     write!(out, ",\"sources\":")?;
                     json_sources(out, report.sources())?;
                     write!(out, ",\"sections\":{{\"counts\":")?;
@@ -600,7 +571,7 @@ fn render_explain(
                 }
 
                 // Human output
-                write_policy_identity_human(out, policy, resolved)?;
+                write_policy_human(out, policy)?;
 
                 if let Some(counts) = report.output_counts().or_else(|| report.input_counts()) {
                     out.write_all(b"  counts   ")?;

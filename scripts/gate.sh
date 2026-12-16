@@ -112,17 +112,17 @@ if [[ $recorded != "$actual" ]]; then
     exit 1
 fi
 
-echo "== Policy document digest vectors =="
+echo "== Edition manifest and policy string vectors =="
 (
     generated=$(mktemp "$TMPDIR/policy-vectors.XXXXXX")
     trap 'rm -f -- "$generated"' EXIT
     "${run_python[@]}" text-policy/spec/vectors/make_vectors.py "$generated"
     if ! cmp -s -- text-policy/spec/vectors/vectors.json "$generated"; then
-        echo "Policy document vectors differ. See text-policy/spec/README.md to regenerate them." >&2
+        echo "Edition manifest and policy string vectors differ. See text-policy/spec/README.md to regenerate them." >&2
         exit 1
     fi
 )
-# An independent Node.js reader checks the digests and the policy string vectors.
+# An independent Node.js reader and writer checks the edition digest and the policy string vectors.
 node text-policy/spec/vectors/verify_vectors.mjs
 
 echo "== Dependency policy =="

@@ -35,7 +35,7 @@ fn run_with_stdin_open(args: &[&str], input: &[u8]) -> Output {
 }
 
 #[test]
-fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
+fn cli_checks_packs_and_reports_the_preset_label_and_pack_ids() {
     let args = [
         "--allow", "latin@1", "--field", "prose@1", "--allow", "latin@1", "--json",
     ];
@@ -47,7 +47,9 @@ fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
     assert_eq!(report.field("outcome").text(), "pass");
     let policy = report.field("policy");
     assert_eq!(policy.field("semantics").text(), "core@1");
-    assert_eq!(policy.field("field").text(), "prose@1");
+    assert_eq!(policy.field("label").text(), "prose@1");
+    assert!(policy.field("limits").list().is_empty());
+    assert_eq!(policy.field("bom").text(), "text");
     assert_eq!(policy.field("repertoire").field("mode").text(), "packs");
     let packs = policy.field("repertoire").field("packs").list();
     assert!(packs.iter().map(Json::text).eq(["latin@1"]));
@@ -69,7 +71,8 @@ fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
     let output = pipe(&["--allow", "latin@1", "--json"], "pаri".as_bytes());
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
-    assert_eq!(report.field("operation").text(), "profile");
+    assert_eq!(report.field("operation").text(), "Custom");
+    assert_eq!(report.field("policy").field("label").text(), "Custom");
     let finding = report.field("findings").list().first().unwrap();
     assert_eq!(finding.field("matcher").field("kind").text(), "repertoire");
     assert_eq!(finding.field("attribution").field("span").span(), 1..3);
@@ -108,13 +111,50 @@ fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
     assert_eq!(finding.field("name").text(), "IDEOGRAPHIC SPACE");
     assert_eq!(finding.field("kind").text(), "ideographic_space_context");
 
+    // --reject and --repair change single rules of a preset; the label follows the rules.
+    let output = pipe(
+        &[
+            "--field",
+            "prose@1",
+            "--allow",
+            "latin@1",
+            "--reject",
+            "line-end-whitespace@1",
+            "--json",
+        ],
+        b"a \n",
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("operation").text(), "Custom");
+    assert_eq!(report.field("policy").field("label").text(), "Custom");
+    assert_eq!(
+        report
+            .field("deciding_refusal")
+            .field("target")
+            .field("id")
+            .text(),
+        "line-end-whitespace@1"
+    );
+    let output = pipe(
+        &[
+            "--field",
+            "label@1",
+            "--unrestricted",
+            "--repair",
+            "non-nfc@1",
+            "--json",
+        ],
+        b"Hello",
+    );
+    assert_eq!(output.status.code(), Some(0));
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("operation").text(), "label@1");
+    assert_eq!(report.field("policy").field("label").text(), "label@1");
+
     for (args, reason) in [
-        (&["--field", "label@1"][..], "missing repertoire selection"),
+        (&["--field", "label@1"][..], "select a repertoire"),
         (&["--allow", "latin"][..], "invalid value"),
-        (
-            &["--field", "label@1", "--repair", "non-nfc@1"][..],
-            "--field accepts only",
-        ),
     ] {
         let output = pipe(args, b"");
         assert_eq!(output.status.code(), Some(2));
@@ -129,33 +169,44 @@ fn cli_checks_packs_and_reports_the_frozen_field_and_pack_ids() {
 }
 
 #[test]
-fn cli_loads_policy_documents_and_rejects_conflicting_flags() {
-    let policy_path = temp_file("policy.json");
-    let canonical = text_policy::PolicyBuilder::new()
-        .edition(text_policy::Edition::U18_0_2026)
-        .repertoire(text_policy::Repertoire::packs(
-            text_policy::PackId::LATIN_V1.into(),
-        ))
-        .repair(text_policy::RuleId::CR_V1)
-        .repair(text_policy::RuleId::NON_NFC_V1)
-        .reject(text_policy::RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-        .min_limit(text_policy::Unit::Graphemes, 2)
-        .max_limit(text_policy::Unit::Graphemes, 5)
+fn cli_loads_policy_files_and_rejects_conflicting_flags() {
+    use text_policy::{Action, LimitBounds, PolicyBuilder, PresetId, Repertoire, RuleId, Unit};
+
+    let policy_path = temp_file("policy.tp1");
+    let pinned = PolicyBuilder::new(text_policy::Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(text_policy::PackId::LATIN_V1.into()))
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(2),
+                max: Some(5),
+            },
+        )
         .build()
-        .unwrap()
-        .to_canonical_json();
-    std::fs::write(&policy_path, &canonical).unwrap();
+        .unwrap();
+    std::fs::write(&policy_path, pinned.as_str()).unwrap();
     let path_str = policy_path.to_str().unwrap();
 
     let output = pipe(&["--policy", path_str, "--json"], "a\re\u{0301}".as_bytes());
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("schema").num(), 5);
-    assert_eq!(report.field("operation").text(), "profile");
+    assert_eq!(report.field("operation").text(), "Custom");
     assert_eq!(report.field("outcome").text(), "pass");
     assert_eq!(report.field("repairs").list().len(), 2);
+    let policy = report.field("policy");
+    assert_eq!(policy.field("policy_string").text(), pinned.as_str());
+    let limits = policy.field("limits").list();
+    assert_eq!(limits.len(), 1);
+    let graphemes = limits.first().unwrap();
+    assert_eq!(graphemes.field("unit").text(), "graphemes");
+    assert_eq!(graphemes.field("min").num(), 2);
+    assert_eq!(graphemes.field("max").num(), 5);
 
-    // Min limit not met via --policy document.
+    // Min limit not met via --policy file.
     let output = pipe(&["--policy", path_str, "--json"], b"x");
     assert_eq!(output.status.code(), Some(1));
     let report = Json::parse(&output.stdout);
@@ -172,20 +223,18 @@ fn cli_loads_policy_documents_and_rejects_conflicting_flags() {
         "min_limit"
     );
 
-    // Compact policy document also works.
-    let compact = concat!(
-        "{",
-        "\"schema\":1,",
-        "\"edition\":\"u18.0.0-e18.0-cldr49-r1\",",
-        "\"field\":\"label@1\",",
-        "\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"latin@1\"]}",
-        "}"
-    );
-    std::fs::write(&policy_path, compact).unwrap();
+    // A policy file may end with one newline, and a preset's policy reports the preset.
+    let label = PolicyBuilder::new(text_policy::Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(text_policy::PackId::LATIN_V1.into()))
+        .build()
+        .unwrap();
+    std::fs::write(&policy_path, format!("{label}\n")).unwrap();
     let output = pipe(&["--policy", path_str, "--json"], b"Hello");
     assert_eq!(output.status.code(), Some(0));
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("operation").text(), "label@1");
+    assert_eq!(report.field("policy").field("label").text(), "label@1");
 
     // Conflicting flags and double-stdin are rejected with exit code 2.
     for (args, expected) in [
@@ -324,7 +373,7 @@ fn repaired_pass_reports_counts_and_can_write_output() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, "Café".as_bytes());
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
-    assert!(stderr.starts_with("profile: pass"));
+    assert!(stderr.starts_with("Custom: pass"));
 }
 
 #[test]
@@ -1207,7 +1256,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
         assert_eq!(report.field("operation").text(), "label@1");
         assert_eq!(report.field("outcome").text(), "pass");
         let policy = report.field("policy");
-        assert_eq!(policy.field("field").text(), "label@1");
+        assert_eq!(policy.field("label").text(), "label@1");
         assert_eq!(
             policy.field("repertoire").field("mode").text(),
             "unrestricted"
@@ -1251,7 +1300,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     let report = Json::parse(&prose_pass.stdout);
     assert_eq!(report.field("operation").text(), "prose@1");
     assert_eq!(report.field("outcome").text(), "pass");
-    assert_eq!(report.field("policy").field("field").text(), "prose@1");
+    assert_eq!(report.field("policy").field("label").text(), "prose@1");
     assert_eq!(
         report
             .field("policy")
@@ -1285,7 +1334,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     let report = Json::parse(&latin_v1.stdout);
     assert_eq!(report.field("operation").text(), "prose@1");
     assert_eq!(report.field("outcome").text(), "pass");
-    assert_eq!(report.field("policy").field("field").text(), "prose@1");
+    assert_eq!(report.field("policy").field("label").text(), "prose@1");
     assert_eq!(
         report
             .field("policy")
@@ -1302,12 +1351,13 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     assert!(packs.iter().map(Json::text).eq(["latin@1"]));
 
     // Invalid flag combinations fail with exit status 2.
-    let policy_path = temp_file("policy-unrestricted-conflict.json");
-    std::fs::write(
-        &policy_path,
-        r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"}}"#,
-    )
-    .unwrap();
+    let policy_path = temp_file("policy-unrestricted-conflict.tp1");
+    let label = text_policy::PolicyBuilder::new(text_policy::Edition::U18_0_2026)
+        .preset(text_policy::PresetId::LABEL_V1)
+        .repertoire(text_policy::Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    std::fs::write(&policy_path, label.as_str()).unwrap();
     let policy_str = policy_path.to_str().unwrap();
 
     for (args, expected_err) in [
@@ -1890,7 +1940,17 @@ fn anatomy_bounds_massive_grapheme_excerpt_and_respects_zero_findings() {
 
 #[test]
 fn policy_strings_select_policies_and_report_the_pinned_string() {
-    let pinned = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276";
+    use text_policy::{
+        Action, BomMode, Edition, LimitBounds, PackId, PolicyBuilder, PresetId, Repertoire, RuleId,
+        Unit,
+    };
+
+    let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .build()
+        .unwrap();
+    let pinned = prose_latin.as_str();
 
     // A pinned string is used as given, with nothing extra on stderr.
     let output = pipe(&["--policy-string", pinned, "--json"], b"Hello");
@@ -1898,34 +1958,73 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
     assert!(output.stderr.is_empty());
     let report = Json::parse(&output.stdout);
     let policy = report.field("policy");
-    assert_eq!(policy.field("field").text(), "prose@1");
+    assert_eq!(policy.field("label").text(), "prose@1");
     assert_eq!(policy.field("policy_string").text(), pinned);
 
-    // A short policy resolves to the same pinned string, which stderr records once.
+    // A short form expands under the newest installed edition to the same pinned string, which
+    // stderr records once.
     let output = pipe(&["--policy-string", "prose@1:latin@1", "--json"], b"Hello");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stderr, format!("policy: {pinned}\n").into_bytes());
     let report = Json::parse(&output.stdout);
     assert_eq!(report.field("policy").field("policy_string").text(), pinned);
+    assert_eq!(
+        report.field("policy").field("edition").text(),
+        Edition::newest().unwrap().id()
+    );
 
+    let label_3 = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(3),
+            },
+        )
+        .bom(BomMode::StripEncodedSignature)
+        .build()
+        .unwrap();
     let output = pipe(
-        &["explain", "--policy-string", "label@1:any:graphemes=..3"],
+        &[
+            "explain",
+            "--policy-string",
+            "label@1:any:bom=strip,graphemes=..3",
+        ],
         b"Hello",
     );
     assert_eq!(output.status.code(), Some(1));
-    assert!(output.stdout.starts_with(b"explain: REFUSE"));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.starts_with("policy: tp1:u18.0.0-e18.0-cldr49-r1:label@1:any:graphemes=..3:"));
-    assert_eq!(stderr.lines().count(), 1);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.starts_with("explain: REFUSE"), "{stdout}");
+    assert!(
+        stdout.lines().next().unwrap().ends_with(
+            "| label@1 (unrestricted) | u18.0.0-e18.0-cldr49-r1 | graphemes ..3 \
+                 | strips a byte-order mark"
+        ),
+        "{stdout}"
+    );
+    assert_eq!(
+        output.stderr,
+        format!("policy: {}\n", label_3.as_str()).into_bytes()
+    );
 
+    let repair_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
     let output = pipe(
-        &["--policy-string", "custom:any:non-nfc@1=repair", "--write"],
+        &["--policy-string", "any:non-nfc@1=repair", "--write"],
         "e\u{0301}".as_bytes(),
     );
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, "\u{e9}".as_bytes());
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.starts_with("policy: tp1:u18.0.0-e18.0-cldr49-r1:custom:any:non-nfc@1=repair:"));
+    assert!(
+        stderr.starts_with(&format!("policy: {}\nCustom: pass", repair_nfc.as_str())),
+        "{stderr}"
+    );
 
     // --print-policy-string writes the pinned string for any policy selector.
     for args in [
@@ -1952,31 +2051,41 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
         );
         assert!(output.stderr.is_empty(), "{args:?}");
     }
+    let strip = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .bom(BomMode::StripEncodedSignature)
+        .build()
+        .unwrap();
     let output = pipe(
         &["--print-policy-string", "--policy", "-"],
-        br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"},"ingress":{"bom":"strip-encoded-signature"}}"#,
+        format!("{strip}\n").as_bytes(),
     );
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        output.stdout,
-        b"tp1:u18.0.0-e18.0-cldr49-r1:label@1:any:bom=strip:3aae8d21583880b6\n"
+    assert_eq!(output.stdout, format!("{strip}\n").into_bytes());
+
+    let check = &pinned[pinned.len() - 16..];
+    let wrong_check = if check.ends_with('0') { "1" } else { "0" };
+    let wrong = format!("{}{wrong_check}", &pinned[..pinned.len() - 1]);
+    let wrong_error = format!(
+        "invalid policy string: checksum does not match the policy at \"{}\" (bytes {}..{})",
+        &wrong[wrong.len() - 16..],
+        wrong.len() - 16,
+        wrong.len()
     );
 
     // Invalid strings and combinations are usage errors.
     for (args, expected) in [
         (
-            &[
-                "--policy-string",
-                "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362277",
-            ][..],
-            "invalid policy string: checksum does not match the policy at \"1529e725d7362277\" (bytes 44..60)",
+            &["--policy-string", wrong.as_str()][..],
+            wrong_error.as_str(),
         ),
         (
             &["--policy-string", "prose@1:latin@1:1529e725d7362276"][..],
             "only a tp1: string carries a checksum",
         ),
         (
-            &["--policy-string", "tp1:prose@1:latin@1:1529e725d7362276"][..],
+            &["--policy-string", "tp1:latin@1:1529e725d7362276"][..],
             "expected an edition ID",
         ),
         (
@@ -1984,7 +2093,7 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
             "--policy-string cannot be combined",
         ),
         (
-            &["--policy-string", "prose@1:any", "--policy", "policy.json"][..],
+            &["--policy-string", "prose@1:any", "--policy", "policy.tp1"][..],
             "--policy-string cannot be combined",
         ),
         (

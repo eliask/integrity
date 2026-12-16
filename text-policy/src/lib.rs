@@ -5,7 +5,6 @@ use std::borrow::Cow;
 use std::fmt;
 
 mod accounting;
-mod canonical;
 mod checks;
 mod editions;
 mod emoji;
@@ -17,6 +16,10 @@ mod generated_properties;
 mod ids;
 mod ingress;
 pub mod inspection;
+// The command, the tests and the debugger include this file too and use the parts the library
+// does not.
+#[allow(dead_code)]
+mod json;
 mod ledger;
 mod location;
 mod policy;
@@ -25,16 +28,13 @@ mod profile;
 mod scan;
 #[cfg(feature = "anatomy")]
 mod scripts;
+// The command, the tests and the debugger include this file too.
+#[allow(dead_code)]
+mod sha256;
 
-pub use canonical::{
-    CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, JcsInt, JcsObject, JcsValue,
-    MAX_POLICY_INT, ParseLimits, PolicyDocumentError, PolicySpec, Sha256, canonical_policy_digest,
-    canonical_policy_digest_hex, cmp_utf16, edition_manifest_digest, edition_manifest_digest_hex,
-    hex_digest, sha256, sha256_hex, write_jcs_string,
-};
 pub use evaluation::*;
 pub use execution::{ACCOUNTING_EDITION, Budget, ExecutionUsage};
-pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
+pub use ids::{PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
     decode_ingress_with_accounting,
@@ -45,11 +45,11 @@ pub use location::{
     SourceStage, Span, SpanSet,
 };
 pub use policy::{
-    BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,
-    RuleAction, RuleEntry, RuleIdSet, Stage,
+    Action, BomMode, IngressConfig, IngressMode, LimitBounds, MAX_POLICY_INT, Policy,
+    PolicyBuilder, PresetId,
 };
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
-pub use profile::{BuildError, PackId, PackSet, Profile, RepairConflictCause, Repertoire, Unit};
+pub use profile::{BuildError, PackId, PackSet, RepairConflictCause, Repertoire, Unit};
 #[cfg(feature = "anatomy")]
 pub use scripts::{ScriptCount, ScriptsOutcome, ScriptsReport, scripts_present};
 
@@ -112,7 +112,7 @@ pub struct UnknownId;
 
 impl fmt::Display for UnknownId {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("unknown rule, unit, pack or profile ID")
+        out.write_str("unknown rule, unit, pack or preset ID")
     }
 }
 

@@ -33,7 +33,7 @@ impl Budget {
     /// `input_bytes`, `output_bytes`, and `work` start at `0`,
     /// `working_storage_bytes` defaults to `u64::MAX` unless narrowed with
     /// [`Budget::with_working_storage_bytes`], and `optional_work` / `optional_storage_bytes`
-    /// start as `None`. In [`crate::Profile::evaluate_with_options`] and [`crate::inspect_input`],
+    /// start as `None`. In [`crate::Policy::evaluate_with_options`] and [`crate::inspect_input`],
     /// `None` draws optional reporting from the caller-authorized `work` and
     /// `working_storage_bytes` left after mandatory admission completes.
     ///

@@ -1,6 +1,6 @@
 # The `core@1` evaluation contract
 
-Use this specification to implement single-field admission and to compare decisions and repair ledgers across implementations. Resolve the effective policy using schema 1 and pin its edition, which supplies the Unicode data and algorithms. Consult the policy catalogue for matcher definitions, match boundaries and selector behaviour. [Schema 1](policy-document-1.md) · [Policy catalogue](../docs/policies.md)
+Use this specification to implement single-field admission and to compare decisions and repair ledgers across implementations. Read the policy from its pinned `tp1` string, which names its edition, and take the Unicode data and algorithms from that edition. Consult the policy catalogue for matcher definitions, match boundaries and selector behaviour. [Policy string 1](policy-string-1.md) · [Policy catalogue](../docs/policies.md)
 
 ## Evaluation stages
 
@@ -25,7 +25,7 @@ The tuple is `(refusal class, matcher or limit, source)`. The source is the iden
 | Class | Second element |
 | --- | --- |
 | `Rule` | `Rule(id)` or `Repertoire`. |
-| `RepairConflict(cause)` | `Rule(id)` of the failed repair. Schema 1 repairs can give `ChangesGraphemeSegmentation` or `StillMatches`. `SplitsGrapheme` is reserved for a partial-cluster repair conflict. |
+| `RepairConflict(cause)` | `Rule(id)` of the failed repair. The catalogue's repairs can give `ChangesGraphemeSegmentation` or `StillMatches`. `SplitsGrapheme` is reserved for a partial-cluster repair conflict. |
 | `MaxLimitExceeded` or `MinLimitNotMet` | The unit and configured bound. The class identifies the direction. |
 | `InvalidEncoding` | Absent. The source carries its encoding and offset unit. |
 
@@ -79,7 +79,7 @@ Take the first applicable refusal in evaluation order.
 | Output rejection and failed repair postcondition | Higher-priority matcher wins in the common matcher list. The winning action determines the class. | `CompiledPlan` adds repair postconditions to `output_matchers_after_nfc` and `postcondition_matchers`. `check_matchers` and `run_core` select `RefusalDetail::Rule` or `RefusalDetail::RepairConflict` (`StillMatches`) inside the same loop. CR and NFC postconditions are established by construction. [profile.rs](../src/profile.rs) · [evaluation.rs](../src/evaluation.rs) |
 | Output rule failure and field limit | The output matcher wins. | `run_core` returns `CoreOutcome::Refuse` before calling `OutputMeter::evaluate_limits` if the output `check_matchers` pass has decided a refusal. [evaluation.rs](../src/evaluation.rs) |
 | Several exceeded maxima | For both unchanged and repaired output, take the first exceeded maximum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Both unchanged and repaired evaluation select the first exceeded maximum in `Unit::ALL` order (`bytes`, `scalars`, `utf16`, `graphemes`) in `OutputMeter::evaluate_limits`, deferring lower-priority units during streaming recount while a higher-priority unit can still exceed. The deciding tuple is `(RefusalClass::MaxLimitExceeded, DecidingTarget::MaxLimit { unit, bound }, source)`, verified against `core-1-baseline.json`. [`OutputMeter` and `OutputMeter::evaluate_limits`](../src/evaluation.rs) · [`core-1-baseline.json`](vectors/core-1-baseline.json) |
-| Several unmet minima | Take the first unmet minimum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Core field minima configured via `PolicyBuilder::min_limit` are checked in `Unit::ALL` order in `OutputMeter::evaluate_limits` and decide `(RefusalClass::MinLimitNotMet, DecidingTarget::MinLimit { unit, bound }, source)`. [`OutputMeter::evaluate_limits`](../src/evaluation.rs) · [`PolicyBuilder::min_limit`](../src/policy.rs) |
+| Several unmet minima | Take the first unmet minimum in final-output unit order `bytes`, `scalars`, `utf16`, `graphemes`. | Minima configured via `PolicyBuilder::limit` are checked in `Unit::ALL` order in `OutputMeter::evaluate_limits` and decide `(RefusalClass::MinLimitNotMet, DecidingTarget::MinLimit { unit, bound }, source)`. [`OutputMeter::evaluate_limits`](../src/evaluation.rs) · [`PolicyBuilder::limit`](../src/policy.rs) |
 | Maximum and minimum violated in different units | Exceeded maxima take priority over unmet minima. | `OutputMeter::evaluate_limits` checks exceeded maxima (`first_exceeded.or(deciding)`) and returns `LimitOutcome::RefuseMax` before checking `min_limits`. [`OutputMeter::evaluate_limits`](../src/evaluation.rs) |
 
 An evaluator may decide early once it can prove the winning violation and rule out violations of all higher-priority bounds. Final counts use the number of UTF-8 bytes, Unicode scalar values, 16-bit UTF-16 units, or default extended grapheme clusters in `y`. Minima and maxima are independent across units. A limit's fitting prefix is evidence.
@@ -88,7 +88,7 @@ With an unrestricted repertoire and no rules, `"a"` with minima of two scalars a
 
 ### Ingress and source coordinates
 
-Each source states its stage, encoding and offset unit. Raw UTF-8, UTF-16LE and UTF-16BE input use `bytes` from the start of the supplied buffer. Native UTF-16 slices use `utf16-units`, counting 16-bit units from the start of the slice. Decoded `x` and the later internal text values use UTF-8 byte offsets. The ingress map projects from decoded `x` back to the original input. Report a consumed signature separately at its original byte range `[0,3)` for UTF-8 or `[0,2)` for UTF-16LE or UTF-16BE. Subsequent ingress offsets still count from byte zero. [Ingress members](policy-document-1.md#ingress-members)
+Each source states its stage, encoding and offset unit. Raw UTF-8, UTF-16LE and UTF-16BE input use `bytes` from the start of the supplied buffer. Native UTF-16 slices use `utf16-units`, counting 16-bit units from the start of the slice. Decoded `x` and the later internal text values use UTF-8 byte offsets. The ingress map projects from decoded `x` back to the original input. Report a consumed signature separately at its original byte range `[0,3)` for UTF-8 or `[0,2)` for UTF-16LE or UTF-16BE. Subsequent ingress offsets still count from byte zero. [`bom=strip`](policy-string-1.md#meaning)
 
 Decode strictly and report the first encoding error in source order. For UTF-8, report the first maximal subpart of an ill-formed sequence. For native UTF-16, report the first unpaired surrogate as `[i,i+1)` in `utf16-units`. For raw UTF-16LE or UTF-16BE, read full two-byte units in the declared byte order after any consumed signature. An unpaired high or low surrogate starting at byte `i` has span `[i,i+2)`. If a high surrogate is followed by only one final byte, report the high surrogate's two-byte span. If every preceding unit decoded successfully, an odd trailing byte has span `[len-1,len)`, where `len` is the supplied buffer length in bytes. A budget cutoff that could still complete a valid sequence does not establish an encoding error. [Unicode 18, encoding forms and maximal subparts](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-3/)
 
@@ -116,7 +116,7 @@ The guard annotations in rows 12, 17 and 18 give the normative evaluation stage.
 | 12 | `\u212a` | `P` | `(Rule, Repertoire, input)` | `[0,3)`, candidate |
 | 13 | `a  b\nc` | `L` | `(Rule, line-breaks@1, input)` | `[4,5)` |
 | 14 | `a \u0301` | `P` | `(RepairConflict(ChangesGraphemeSegmentation), line-end-whitespace@1, input)` | `[0,1)` and `[2,4)` |
-| 15 | `\u202e\U0001f600\u0301` | `-R bidi-controls -E emoji` | `(RepairConflict(SplitsGrapheme), emoji@1, input)` in pre-1.0 baseline (schema 1 / current crate rejects `repair(emoji@1)` with `NoRepair`) | `[3,9)` |
+| 15 | `\u202e\U0001f600\u0301` | `-R bidi-controls -E emoji` | `(RepairConflict(SplitsGrapheme), emoji@1, input)` in pre-1.0 baseline (`tp1` and the current crate reject `emoji@1=repair` with `NoRepair`) | `[3,9)` |
 | 16 | `\u202ea\u200b\u0301` | `-R bidi-controls -E paste-debris` | `(RepairConflict(ChangesGraphemeSegmentation), paste-debris@1, input)` | `[3,4)` and `[7,9)` |
 | 17 | `\u0915\u0301\u094d\u200d` | `-R invisibles -E non-nfc` | `(Rule, invisibles@1, input)` | `[8,11)`, output guard after NFC reorders the virama |
 | 18 | `\u0915\u094d\u0334\u200d` | `-R invisibles -E non-nfc` | `(Rule, invisibles@1, input)` | `[8,11)`, candidate guard before NFC could put the virama last |
@@ -128,7 +128,7 @@ The guard annotations in rows 12, 17 and 18 give the normative evaluation stage.
 | 24 | `e\u0301` | `-M scalars=1` | `(MaxLimitExceeded, (scalars, 1), input)` | No match span. Only the scalar maximum is configured. |
 | 25 | `ab` | `-M graphemes=1` | `(MaxLimitExceeded, (graphemes, 1), input)` | No match span. Only the grapheme maximum is configured. |
 
-The command used was the following build and inspector invocation (with schema-1 rule names and expanded options). Substitute the input and expanded options from the table; the example runs row 1. In schema-5 JSON output, the inspector emits `"class":"invalid_encoding"` (`reason: "invalid UTF-8 at ..."`) for encoding refusals and `"class":"max_limit_exceeded"` (`target: {"kind":"max_limit",...}` with `"limits":[...]`) for every maximum. Rows 22–25 identify the limit through the single configured bound and the reported overage. Row 15 records the pre-1.0 emoji repair conflict, which schema 1 and the current crate reject with `NoRepair` (checked in `refusal_examples` in [`core1_baseline.rs`](../tests/core1_baseline.rs)).
+The command used was the following build and inspector invocation (with current rule names and expanded options). Substitute the input and expanded options from the table; the example runs row 1. In schema-5 JSON output, the inspector emits `"class":"invalid_encoding"` (`reason: "invalid UTF-8 at ..."`) for encoding refusals and `"class":"max_limit_exceeded"` (`target: {"kind":"max_limit",...}` with `"limits":[...]`) for every maximum. Rows 22–25 identify the limit through the single configured bound and the reported overage. Row 15 records the pre-1.0 emoji repair conflict, which `tp1` and the current crate reject with `NoRepair` (checked in `refusal_examples` in [`core1_baseline.rs`](../tests/core1_baseline.rs)).
 
 ```sh
 cargo build --locked --offline -p text-policy --bin text-inspect
@@ -181,7 +181,7 @@ For NFC, start a segment at the first scalar and before every subsequent scalar 
 
 For paste, variant and whitespace repairs, require default extended grapheme boundary status to agree at every scalar boundary of each nonempty unchanged run, including both edges. At a deletion both unchanged edges can map to the same output position. A deletion whose first scalar is a grapheme extender (`Extend` or `SpacingMark`) shortens the cluster before it, so at the end of the run before such a deletion a boundary in the output also agrees with no boundary in the input. The run after the deletion is compared as usual. Compare in ascending input order. The first mismatch gives `ChangesGraphemeSegmentation`. CRLF and CR are already whole line-break clusters. NFC preserves grapheme boundaries under canonical equivalence. Both passes are exempt from the run comparison. [`check_segmentation`](../src/profile/rewrite.rs) · [UAX #29 revision 49](https://www.unicode.org/reports/tr29/tr29-49.html)
 
-`SplitsGrapheme` is unreachable in 1.0. The pre-1.0 emoji repair raised it when the matched emoji occupied only part of its enclosing grapheme cluster. Schema 1 excludes that repair, and the supported repairs use the structural rules above and the line-end preflight below. [`apply_repair`](../src/profile/rewrite.rs)
+`SplitsGrapheme` is unreachable in 1.0. The pre-1.0 emoji repair raised it when the matched emoji occupied only part of its enclosing grapheme cluster. `tp1` has no emoji repair, and the supported repairs use the structural rules above and the line-end preflight below. [`apply_repair`](../src/profile/rewrite.rs)
 
 Line-end trimming first examines each line's final grapheme cluster for an attached non-whitespace scalar after a horizontal run that began at a grapheme boundary. Such a final cluster gives `ChangesGraphemeSegmentation` even if the run alone would escape the line-end matcher. Test each run with the segmentation state from before its first whitespace scalar. If the following scalar joins the previous cluster under that state, the current evidence includes that preceding cluster and the suffix from the attached scalar. Otherwise the evidence starts at the final cluster. A subsequent cluster start clears the pending preflight conflict, and a hard break or end of field finalizes it. [`check_line_end_marks`](../src/profile/rewrite.rs)
 
@@ -284,9 +284,9 @@ The examples use the same `P` and `L` as the refusal table. All ranges count UTF
 
 ## Idempotence
 
-Only named field profiles (`prose@1`, `label@1`) guarantee idempotence. Given a fresh, sufficient budget, re-entering their accepted output as decoded text under the same effective policy and edition passes with identical output and an empty repair ledger.
+Only the preset rule maps (`prose@1`, `label@1`) guarantee idempotence, with any repertoire, limits and BOM mode. Given a fresh, sufficient budget, re-entering their accepted output as decoded text under the same policy passes with identical output and an empty repair ledger.
 
-An unrestricted custom policy with only `repair(line-end-whitespace@1)` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end. The second pass refuses with `ChangesGraphemeSegmentation`. Unrestricted `prose@1` refuses `"a \u{0301} \n"`—as well as non-mark grapheme extenders after whitespace or start-of-field such as `" \u{0E33}\u{3000}"`, `"a \u{0EB3} \nb"`, `"a \u{FF9E} \n"`, and `"\u{00A0}\u{1F3FB}\u{2009}"`—on the first pass via `detached-marks@1`, preserving idempotence.
+An unrestricted policy with only `line-end-whitespace@1=repair` accepts `"a \u{0301} \n"` as `"a \u{0301}\n"`. The last space starts a new cluster and clears the pending preflight conflict on the first pass. Trimming it leaves the space with the attached acute accent at the line end. The second pass refuses with `ChangesGraphemeSegmentation`. Unrestricted `prose@1` refuses `"a \u{0301} \n"`—as well as non-mark grapheme extenders after whitespace or start-of-field such as `" \u{0E33}\u{3000}"`, `"a \u{0EB3} \nb"`, `"a \u{FF9E} \n"`, and `"\u{00A0}\u{1F3FB}\u{2009}"`—on the first pass via `detached-marks@1`, preserving idempotence.
 
 Run from the repository root after building `text-inspect` in a UTF-8 locale. The first command shows the accepted bytes in hex. The second feeds those bytes back to the same policy.
 
@@ -302,26 +302,28 @@ printf 'Exit status: %s\n' "$?"
 ```
 
 ```text
-profile: pass | 5 output bytes | edition u18.0.0-e18.0-cldr49-r1
+Custom: pass | 5 output bytes | edition u18.0.0-e18.0-cldr49-r1
  61 20 cc 81 0a
-profile: refused (line-end-whitespace@1 would change grapheme boundaries outside the repaired span at source bytes 0..1, 2..4) | 5 bytes input | edition u18.0.0-e18.0-cldr49-r1
+Custom: refused (line-end-whitespace@1 would change grapheme boundaries outside the repaired span at source bytes 0..1, 2..4) | 5 bytes input | edition u18.0.0-e18.0-cldr49-r1
 Exit status: 1
 ```
 
 ## Declared field equivalences
 
-The domain of each guarantee is pairs of accepted texts under one effective field policy and edition. Both fields promise completeness (equivalent inputs yield identical output bytes) and soundness (identical output bytes imply equivalent accepted inputs). A custom policy inherits neither equivalence guarantee through the use of similar rules. These equivalences concern the stated field renderer.
+The domain of each guarantee is pairs of accepted texts under one policy whose rule map is exactly the `prose@1` or `label@1` expansion, with any repertoire, limits and BOM mode, however it was built. Both fields promise completeness (equivalent inputs yield identical output bytes) and soundness (identical output bytes imply equivalent accepted inputs). A policy with any other rule map inherits neither equivalence guarantee, even when its rules are similar. These equivalences concern the stated field renderer.
 
 Define the relation on decoded strings as follows. First parse a sequence of line bodies and break tokens, including empty bodies. Scan from left to right. An adjacent CRLF is one token. Each other hard-break scalar is its own token. Identify CRLF, CR and LF as the same break type. Parse once. A later deletion cannot fuse two break tokens.
 
-In each body identify U+00AD, U+2060, and U+FEFF with the empty spelling, and identify U+200B with the empty spelling except when — skipping any adjacent U+00AD, U+2060, and U+FEFF scalars on either side (without skipping U+200B itself) — it sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following Southeast Asian letter. Equivalently, first strip U+00AD, U+2060, and U+FEFF, then delete U+200B unless immediately preceded by a Southeast Asian letter/mark and immediately followed by a Southeast Asian letter. Identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the profile's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
+In each body identify U+00AD, U+2060, and U+FEFF with the empty spelling, and identify U+200B with the empty spelling except when — skipping any adjacent U+00AD, U+2060, and U+FEFF scalars on either side (without skipping U+200B itself) — it sits directly between a preceding Southeast Asian (`Thai`, `Khmr`, `Laoo`, `Mymr`) letter or mark and a following Southeast Asian letter. Equivalently, first strip U+00AD, U+2060, and U+FEFF, then delete U+200B unless immediately preceded by a Southeast Asian letter/mark and immediately followed by a Southeast Asian letter. Identify U+200C with the empty spelling when, looking past combining marks (`Mn`, `Mc`, `Me`), U+00AD, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar before it or the nearest scalar after it is `White_Space` or punctuation (`P*`), or no such scalar remains in the body. Decide each U+200C on the body before any identification; a body edge stands for a break token or the end of the text, both of which the repair treats as whitespace. Identify each of U+00A0, U+2000–U+200A, U+202F and U+205F with U+0020 SPACE, and each of U+2010 and U+2011 with U+002D. Apply the profile's renderer equation below to the parsed structure after those substitutions. Compare the remaining structure by break type and compare corresponding bodies by Unicode canonical equivalence, meaning equality of their canonical decompositions in the edition. This definition uses neither admission decisions nor repaired output.
 
-- **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant. U+200B in Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`, modulo U+00AD/U+2060/U+FEFF) stays distinct from empty.
-- **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. U+200B in Southeast Asian letter/mark-to-letter context (modulo U+00AD/U+2060/U+FEFF) stays distinct from empty.
+- **`prose@1`.** The trailing run of horizontal whitespace in every body is equivalent to empty. Leading whitespace in a body that contains later non-whitespace, interior whitespace, and all break tokens remain significant. U+200B in Southeast Asian letter/mark-to-letter context (`Thai`, `Khmr`, `Laoo`, `Mymr`, modulo U+00AD/U+2060/U+FEFF), and U+200C that the rule above keeps, stay distinct from empty.
+- **`label@1`.** A maximal initial or final run of `White_Space` in the whole structure is equivalent to empty. Every parsed break token counts as whitespace at an edge. An all-whitespace label is equivalent to the empty label. An interior break or run of two or more horizontal whitespace scalars is grounds for refusal. The equivalence has no interior space-collapse equation. U+200B in Southeast Asian letter/mark-to-letter context (modulo U+00AD/U+2060/U+FEFF), and U+200C that the rule above keeps, stay distinct from empty.
 
 | Field | Pair | Equivalent? |
 | --- | --- | --- |
 | Both | `"a\u{200B}b"` and `"ab"` | Yes. U+200B is declared paste debris. |
+| Both | `"a\u{200C} b"` and `"a b"` | Yes. U+200C beside a space is declared paste debris. |
+| Both | `"\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}"` and the same text without U+200C | No. Between two Arabic-script letters U+200C changes shaping. Both pass with an unrestricted repertoire. |
 | Both | `"caf\u{00E9}"` and `"cafe\u{0301}"` | Yes. Canonically equivalent. Both pass with `latin@1`. |
 | Both | `"a\u{2011}b"` and `"a-b"` | Yes. The listed hyphen spells a hyphen-minus. |
 | Prose | `"a\r \nb"` and `"a\n\nb"` | Yes. The middle body loses its trailing SPACE and two breaks remain. |
@@ -337,4 +339,4 @@ The accepted-domain restriction matters. For example `"\u{212A}"` and `"K"` are 
 
 The table pairs were checked with the current inspector and `latin@1`, using `--write` to compare accepted output bytes. The last label row returned a `repeated-spaces@1` refusal for the first input.
 
-The schema vectors pin `prose@1` plus `latin@1` to edition digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` and policy digest `1529e725d7362276077de9465684f6378cf9959d311dab703129444a3712d43f`, alongside vectors for `label@1` and custom/derived policies. [Independent vectors](vectors/vectors.json)
+The policy string vectors spell `prose@1` and `label@1` with unrestricted and pack repertoires, alongside edited presets and policies built rule by rule, all in the edition with digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded`. [Independent vectors](vectors/vectors.json)

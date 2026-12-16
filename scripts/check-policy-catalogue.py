@@ -112,16 +112,16 @@ def md_anchors(path: Path) -> set[str]:
     return found
 
 
-def parse_rust_fields(ids_src: str) -> list[str]:
-    if "impl FieldId {" not in ids_src:
-        raise ValueError("missing FieldId impl in ids.rs")
-    block = ids_src.split("pub const ALL: &'static [Self] = &[", 2)[2].split("];", 1)[0]
+def parse_rust_presets(policy_src: str) -> list[str]:
+    if "impl PresetId {" not in policy_src:
+        raise ValueError("missing PresetId impl in policy.rs")
+    block = policy_src.split("impl PresetId {", 1)[1].split("pub const ALL: &'static [Self] = &[", 1)[1].split("];", 1)[0]
     consts = re.findall(r"Self::(\w+)", block)
     matches = dict(
-        re.findall(r'FieldIdInner::(\w+)\s*=>\s*"([^"\n]+)"', ids_src)
+        re.findall(r'PresetIdInner::(\w+)\s*=>\s*"([^"\n]+)"', policy_src)
     )
     const_map = dict(
-        re.findall(r"pub const (\w+): Self = Self\(FieldIdInner::(\w+)\);", ids_src)
+        re.findall(r"pub const (\w+): Self = Self\(PresetIdInner::(\w+)\);", policy_src)
     )
     return [matches[const_map[c]] for c in consts]
 
@@ -146,20 +146,14 @@ def parse_rust_rules(ids_src: str) -> dict[str, dict]:
     )
     desc_re = re.compile(
         r'RuleIdInner::(\w+)\s*=>\s*&RuleDescriptor\s*\{\s*'
-        r'id:\s*"([^"\n]+)",\s*'
-        r'matcher_priority:\s*(\d+),\s*'
-        r'repair_priority:\s*(Some\((\d+)\)|None),',
+        r'id:\s*"([^"\n]+)",[^}]*?'
+        r'repair_priority:\s*(Some|None)\b',
         re.S,
     )
     by_inner = {}
     for m in desc_re.finditer(ids_src):
-        inner, rule_id, mp, rp_raw, rp_num = m.groups()
-        by_inner[inner] = {
-            "id": rule_id,
-            "matcher_priority": int(mp),
-            "repair_priority": int(rp_num) if rp_num is not None else None,
-            "supports_repair": rp_raw.startswith("Some("),
-        }
+        inner, rule_id, repair = m.groups()
+        by_inner[inner] = {"id": rule_id, "supports_repair": repair == "Some"}
     ordered = {}
     for c in consts:
         meta = by_inner[const_map[c]]
@@ -168,25 +162,22 @@ def parse_rust_rules(ids_src: str) -> dict[str, dict]:
 
 
 def parse_rust_field_rules(policy_src: str, ids_src: str) -> dict[str, dict[str, str]]:
-    """Each field's rules and actions ("reject" or "repair"), from the field rule lists in policy.rs."""
-    field_ids = {
-        const: dict(re.findall(r'FieldIdInner::(\w+)\s*=>\s*"([^"\n]+)"', ids_src))[inner]
-        for const, inner in re.findall(r"pub const (\w+): Self = Self\(FieldIdInner::(\w+)\);", ids_src)
-    }
+    """Each preset's rules and actions ("reject" or "repair"), from the preset rule lists in policy.rs."""
+    preset_ids = dict(re.findall(r'PresetIdInner::(\w+)\s*=>\s*"([^"\n]+)"', policy_src))
     rule_ids = dict(re.findall(r'RuleIdInner::(\w+)\s*=>\s*&RuleDescriptor\s*\{\s*id:\s*"([^"\n]+)"', ids_src))
     rule_consts = {
         const: rule_ids[inner]
         for const, inner in re.findall(r"pub const (\w+): Self = Self\(RuleIdInner::(\w+)\);", ids_src)
     }
-    lists = dict(re.findall(r"const (\w+): &\[RuleEntry\] = &\[(.*?)\];", policy_src, re.S))
+    lists = dict(re.findall(r"const (\w+): &\[\(RuleId, Action\)\] = &\[(.*?)\];", policy_src, re.S))
     fields = {}
-    for const, list_name in re.findall(r"FieldId::(\w+) => (\w+_RULES),", policy_src):
-        entries = re.findall(r"RuleEntry::new\(RuleId::(\w+), RuleAction::(Reject|Repair)\)", lists[list_name])
+    for inner, list_name in re.findall(r"PresetIdInner::(\w+) => (\w+_RULES),", policy_src):
+        entries = re.findall(r"\(RuleId::(\w+), Action::(Reject|Repair)\)", lists[list_name])
         if not entries:
             raise ValueError(f"policy.rs: no rule entries in {list_name}")
-        fields[field_ids[const]] = {rule_consts[rule]: action.lower() for rule, action in entries}
-    if set(fields) != set(field_ids.values()):
-        raise ValueError(f"policy.rs: rule lists for {sorted(fields)}, fields are {sorted(field_ids.values())}")
+        fields[preset_ids[inner]] = {rule_consts[rule]: action.lower() for rule, action in entries}
+    if set(fields) != set(preset_ids.values()):
+        raise ValueError(f"policy.rs: rule lists for {sorted(fields)}, presets are {sorted(preset_ids.values())}")
     return fields
 
 
@@ -526,7 +517,7 @@ def validate_and_render(root: Path = ROOT):
     with toml_path.open("rb") as f:
         data = tomllib.load(f)
 
-    rust_fields = set(parse_rust_fields(ids_src))
+    rust_fields = set(parse_rust_presets(policy_src))
     rust_packs = set(parse_rust_packs(packs_src))
     rust_rules = parse_rust_rules(ids_src)
 

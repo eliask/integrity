@@ -20,7 +20,7 @@ import {
   createWasmWorkerHandler,
   loadPackagedBuildMetadata,
 } from "../debugger/worker.mjs";
-import { PolicyComposerController } from "../debugger/policy.mjs";
+import { compilePolicyString } from "../debugger/policy.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
 import { AUTO_CORE_BUDGET, deriveBudgetPolicyForSpecimen } from "../debugger/budget.mjs";
 
@@ -108,7 +108,8 @@ function createRealWasmPortFactory(bridge) {
   return { factory, ports, handler };
 }
 
-// Register the specimen and evaluate it the way the page's engine session does.
+// Register the specimen and evaluate it the way the page's engine session does. `policy` is the
+// pinned tp1: string.
 async function evaluateSpecimen(client, { specimen, policy, provider, coreBudget, reportOptions }) {
   const registered = await client.registerSpecimen(specimen);
   assert.equal(registered.response?.status, "ok");
@@ -132,7 +133,7 @@ async function evaluateSpecimen(client, { specimen, policy, provider, coreBudget
       specimenId: specimen.id,
       specimenRevision: specimen.revision,
       interpretation: specimen.defaultInterpretation,
-      policyDigest: policy.digest,
+      policy,
       providerBuild: provider.adapter.build_id,
     },
     policyIsStale: false,
@@ -150,10 +151,9 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
   assert.ok(bridge.linearMemoryBytes > 0);
 
   const catalogue = bridge.getCatalogue();
-  assert.ok(Array.isArray(catalogue.fields) && catalogue.fields.length >= 2);
+  assert.ok(Array.isArray(catalogue.presets) && catalogue.presets.length >= 2);
   assert.ok(Array.isArray(catalogue.packs) && catalogue.packs.length >= 4);
   assert.ok(Array.isArray(catalogue.rules) && catalogue.rules.length >= 20);
-  assert.ok(Array.isArray(catalogue.recipes) && catalogue.recipes.length >= 4);
 
   const handler = createWasmWorkerHandler({ bridge });
   const capResp = handler({
@@ -288,7 +288,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
   }
 });
 
-test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete budget, and field: null", async () => {
+test("NFC repair (F13), repair ledger attribution, Refusal candidate, and Incomplete budget", async () => {
   const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
     buildId: TEST_BUILD_ID,
     artifactSha256: WASM_SHA256,
@@ -300,13 +300,11 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
     const capSettled = await client.runPrimary({ op: "capabilities" });
     const capabilities = capSettled.response.operation.capabilities;
     const provider = capabilities.provider;
-    const composer = new PolicyComposerController(capabilities.catalogue);
 
-    // 1. Minimal NFC repair recipe keeps field: null
-    composer.applyRecipe("minimal-nfc");
-    const compNfc = await composer.compile({ client });
-    assert.equal(compNfc.compiled, true);
-    assert.equal(compNfc.policy.field, null);
+    // 1. Only NFC repair: rules that match no preset are labelled Custom.
+    const compNfc = await compilePolicyString(client, "any:non-nfc@1=repair");
+    assert.equal(compNfc.ok, true);
+    assert.equal(compNfc.policy.label, "Custom");
 
     const f13 = instantiateFixture("F13"); // "e\u0301" (3 UTF-8 bytes -> 2 UTF-8 bytes)
     const evalBudget = {
@@ -316,7 +314,7 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
     };
     const evalNfc = await evaluateSpecimen(client, {
       specimen: f13,
-      policy: compNfc.policy,
+      policy: compNfc.policy.pinned,
       provider,
       coreBudget: evalBudget,
       reportOptions: { counts: true, refused_candidate: true, edit_map: true, findings: 64, observations: 64 },
@@ -337,15 +335,14 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
     assert.equal(ledgerItems[0].attribution.kind, "exact");
     assert.deepEqual([ledgerItems[0].attribution.source.start, ledgerItems[0].attribution.source.end], [0, 3]);
 
-    // 2. Refusal candidate ("Candidate — not admitted") & backward attribution on F01 under prose-with-emoji-refusal
-    composer.applyRecipe("prose-with-emoji-refusal");
-    const compProseCustom = await composer.compile({ client });
-    assert.equal(compProseCustom.policy.field, null); // field: null never promoted!
+    // 2. Refusal candidate ("Candidate — not admitted") & backward attribution on F01 under the prose preset
+    const compProse = await compilePolicyString(client, "prose@1:any");
+    assert.equal(compProse.policy.label, "prose@1");
 
     const f01 = instantiateFixture("F01");
     const evalRefuse = await evaluateSpecimen(client, {
       specimen: f01,
-      policy: compProseCustom.policy,
+      policy: compProse.policy.pinned,
       provider,
       coreBudget: evalBudget,
       reportOptions: { counts: true, refused_candidate: true, edit_map: true, findings: 64 },
@@ -358,7 +355,7 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
     // 3. Tight budget -> Incomplete(work), distinct from Pass and Refuse
     const evalTight = await evaluateSpecimen(client, {
       specimen: f01,
-      policy: compProseCustom.policy,
+      policy: compProse.policy.pinned,
       provider,
       coreBudget: {
         input_bytes: "65536",
@@ -393,15 +390,13 @@ test("F30 (10k marks) WASM evaluation + Stop recovery", async () => {
 
     const f30 = instantiateFixture("F30");
 
-    const composer = new PolicyComposerController(capabilities.catalogue);
-    composer.applyRecipe("minimal-nfc");
-    const comp = await composer.compile({ client });
+    const comp = await compilePolicyString(client, "any:non-nfc@1=repair");
 
     // Evaluate F30 under manual budget, then verify Stop recovers on F13
     const manualBudget = deriveBudgetPolicyForSpecimen(f30).recommendedBudget;
     const res30 = await evaluateSpecimen(client, {
       specimen: f30,
-      policy: comp.policy,
+      policy: comp.policy.pinned,
       provider,
       coreBudget: manualBudget,
       reportOptions: { counts: true },
@@ -414,7 +409,7 @@ test("F30 (10k marks) WASM evaluation + Stop recovery", async () => {
     const f13 = instantiateFixture("F13");
     const reloadedEval = await evaluateSpecimen(client, {
       specimen: f13,
-      policy: comp.policy,
+      policy: comp.policy.pinned,
       provider,
       coreBudget: AUTO_CORE_BUDGET,
       reportOptions: { counts: true, edit_map: true },

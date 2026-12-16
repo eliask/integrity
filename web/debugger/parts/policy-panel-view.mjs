@@ -9,9 +9,9 @@
  * A host may move it anywhere, such as a full-width area below its columns; the
  * disclosure still opens and closes it there.
  *
- * The policy string (`policyStringElement`) starts at the end of the field policy. A host
- * may move it, for example below the rules on a narrow screen, where it would otherwise push
- * the inspected text down.
+ * The applied policy (`policyStringElement`): its label, each part, and the policy string. It
+ * starts at the end of the field policy. A host may move it, for example below the rules on a
+ * narrow screen, where it would otherwise push the inspected text down.
  */
 
 import { formatDocReference } from "../present.mjs";
@@ -117,15 +117,35 @@ export function createPolicyPanelView(target, callbacks = {}) {
   rulesRoot.append(rulesBody, otherRulesDetails);
 
   const policyStringCode = el("code", { className: "itd-policy-string-code", "data-role": "policy-string" });
+  const appliedLabel = el("p", { className: "itd-applied-label", "data-role": "policy-label" });
+  const appliedNote = el("p", { className: "itd-applied-note", "data-role": "policy-label-note" });
+  const appliedPart = (term, role) => {
+    const value = el("dd", { "data-role": role });
+    return { row: el("div", { className: "itd-applied-row" }, el("dt", { textContent: term }), value), value };
+  };
+  const appliedRepertoire = appliedPart("Allowed characters", "policy-repertoire");
+  const appliedLength = appliedPart("Length", "policy-limits");
+  const appliedBom = appliedPart("Byte-order mark", "policy-bom");
+  const appliedEdition = appliedPart("Unicode edition", "policy-edition");
   const policyStringRoot = el(
     "section",
     {
       className: "itd-part itd-policy-string",
       "data-part": "policy-string",
-      "aria-label": "Policy string",
+      "aria-label": "Applied policy",
       hidden: true,
     },
-    el("p", { className: "itd-eyebrow", textContent: "Policy string" }),
+    el("p", { className: "itd-eyebrow", textContent: "Applied policy" }),
+    appliedLabel,
+    appliedNote,
+    el(
+      "dl",
+      { className: "itd-applied-parts" },
+      appliedRepertoire.row,
+      appliedLength.row,
+      appliedBom.row,
+      appliedEdition.row,
+    ),
     policyStringCode,
     el(
       "p",
@@ -487,9 +507,6 @@ export function createPolicyPanelView(target, callbacks = {}) {
                 "data-role": "policy-diff-text",
                 textContent: panel.diffSummary,
               }),
-              ...(panel.effectiveConfigNotes ?? []).map((line) =>
-                el("p", { className: "itd-policy-diff-note", "data-role": "policy-diff-note", textContent: line }),
-              ),
             ),
             panel.linkError ? null : resetButton(),
           ),
@@ -498,9 +515,17 @@ export function createPolicyPanelView(target, callbacks = {}) {
 
       headBody.replaceChildren(...headChildren);
 
-      policyStringRoot.hidden = !panel.policyString;
-      if ((panel.policyString ?? "") !== policyStringCode.textContent) {
-        policyStringCode.replaceChildren(...policyStringNodes(panel.policyString ?? ""));
+      const applied = panel.applied;
+      policyStringRoot.hidden = !applied;
+      appliedLabel.textContent = applied?.label ?? "";
+      appliedNote.textContent = applied?.labelNote ?? "";
+      appliedNote.hidden = !applied?.labelNote;
+      appliedRepertoire.value.textContent = applied?.repertoire ?? "";
+      appliedLength.value.textContent = applied?.length ?? "";
+      appliedBom.value.textContent = applied?.bom ?? "";
+      appliedEdition.value.textContent = applied?.edition ?? "";
+      if ((applied?.pinned ?? "") !== policyStringCode.textContent) {
+        policyStringCode.replaceChildren(...policyStringNodes(applied?.pinned ?? ""));
       }
 
       // 3. "Affects this text" rules + repertoire refusal explanation, in one list

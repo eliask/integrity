@@ -3,10 +3,10 @@
 
 use bounded_unicode::Meter;
 use text_policy::{
-    Attribution, Budget, DecodedIngress, EncodingErrorKind, EncodingFailure, Exhaustion,
-    IngressConfig, IngressDecode, Input, Offset, OffsetUnit, Outcome, PolicyBuilder, Repertoire,
-    ReportOptions, RuleId, SourceEncoding, SourceId, Span, decode_ingress,
-    decode_ingress_with_accounting,
+    Action, Attribution, BomMode, Budget, DecodedIngress, Edition, EncodingErrorKind,
+    EncodingFailure, Exhaustion, IngressConfig, IngressDecode, Input, Offset, OffsetUnit, Outcome,
+    PolicyBuilder, Repertoire, ReportOptions, RuleId, SourceEncoding, SourceId, Span,
+    decode_ingress, decode_ingress_with_accounting,
 };
 
 const ORIG: SourceId = SourceId::new(1);
@@ -384,11 +384,11 @@ fn bom_swapped_double_and_text_preservation() {
 
 #[test]
 fn supplementary_scalar_attributes_to_its_utf16_code_units() {
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .ingress(IngressConfig::strip_encoded_signature())
-        .reject(RuleId::EMOJI_V1)
-        .compile()
+        .bom(BomMode::StripEncodedSignature)
+        .action(RuleId::EMOJI_V1, Action::Reject)
+        .build()
         .unwrap();
     let refusal_attribution = |input: Input<'_>| {
         let ev = profile.evaluate_with_options(input, full_budget(), &ReportOptions::default());

@@ -51,7 +51,7 @@ function extractResponseBindings(response) {
     specimenPairs: [],
     reenteredSpecimen: null,
     runIds: new Set(),
-    policyDigests: new Set(),
+    policies: new Set(),
     providerBuilds: new Set(),
   };
 
@@ -110,7 +110,7 @@ function extractResponseBindings(response) {
       info.specimenIds.add(ev.key.specimen.id);
       info.specimenRevisions.add(ev.key.specimen.revision);
       info.specimenPairs.push({ id: ev.key.specimen.id, revision: ev.key.specimen.revision });
-      info.policyDigests.add(ev.key.policy.digest);
+      info.policies.add(ev.key.policy);
       info.providerBuilds.add(ev.key.provider.adapter.build_id);
     }
   }
@@ -156,10 +156,10 @@ function checkResponseBindings(response, expectedBindings, currentContext) {
     }
   }
   if (expectedBindings.policyOrRunId !== undefined) {
-    const hasPolicy = actual.policyDigests?.size > 0;
+    const hasPolicy = actual.policies?.size > 0;
     const hasRun = actual.runIds?.size > 0;
     if (hasPolicy || hasRun) {
-      const matchedPolicy = hasPolicy && actual.policyDigests.has(expectedBindings.policyOrRunId);
+      const matchedPolicy = hasPolicy && actual.policies.has(expectedBindings.policyOrRunId);
       const matchedRun = hasRun && actual.runIds.has(expectedBindings.policyOrRunId);
       if (!matchedPolicy && !matchedRun) {
         return `policy-or-run-mismatch: expected ${expectedBindings.policyOrRunId}`;
@@ -361,7 +361,7 @@ export class DebuggerWorkerClient {
       }
       bindings.specimenId ??= operation.key.specimen.id;
       bindings.specimenRevision ??= operation.key.specimen.revision;
-      bindings.policyOrRunId ??= operation.key.policy.digest;
+      bindings.policyOrRunId ??= operation.key.policy;
       bindings.providerBuild ??= operation.key.provider.adapter.build_id;
     } else if (operation.op === "inspect-range") {
       bindings.specimenId ??= operation.key.specimen.id;

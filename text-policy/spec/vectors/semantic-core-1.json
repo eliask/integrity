@@ -7,33 +7,7 @@
   "vectors": [
     {
       "id": "ingress-str-nfc",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:non-nfc@1=repair:6faedb4edc2fe00c",
       "input": {
         "kind": "str",
         "text": "e\u0301 @name"
@@ -72,30 +46,7 @@
     },
     {
       "id": "ingress-utf8-bytes-no-bom",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -138,33 +89,7 @@
     },
     {
       "id": "ingress-utf8-bytes-bom-stripped",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bom=strip,non-nfc@1=repair:4f36ce25d9d1fcc6",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -219,30 +144,7 @@
     },
     {
       "id": "ingress-utf8-bytes-bom-preserved-as-text",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "paste-debris@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:paste-debris@1=repair:1eef922d7c456d6c",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -283,30 +185,7 @@
     },
     {
       "id": "ingress-utf16-units-bom-preserved-as-text",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -349,30 +228,7 @@
     },
     {
       "id": "ingress-utf16-units-nfc",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -414,30 +270,7 @@
     },
     {
       "id": "ingress-utf16le-bytes-bom-stripped",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
       "input": {
         "kind": "utf16le_bytes",
         "bytes": [
@@ -486,30 +319,7 @@
     },
     {
       "id": "ingress-utf16le-bytes-no-bom",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair:4555af9118030016",
       "input": {
         "kind": "utf16le_bytes",
         "bytes": [
@@ -553,33 +363,7 @@
     },
     {
       "id": "ingress-utf16be-bytes-no-bom",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:non-nfc@1=repair:6faedb4edc2fe00c",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -635,30 +419,7 @@
     },
     {
       "id": "ingress-utf16be-bytes-bom-stripped",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,non-nfc@1=repair:93ad2b67c65fb307",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -707,30 +468,7 @@
     },
     {
       "id": "enc-utf8-invalid-byte",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip,controls@1=reject:f2f4e8a892e82341",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -761,35 +499,7 @@
     },
     {
       "id": "enc-utf8-maximal-subpart-before-rule-and-limit",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ],
-        "limits": {
-          "bytes": {
-            "max": 0
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..0,controls@1=reject:fb85d2c556f3542b",
       "input": {
         "kind": "utf8_bytes",
         "bytes": [
@@ -820,21 +530,7 @@
     },
     {
       "id": "enc-utf16-units-lone-low-surrogate",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": []
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip:74700ba2f31c2971",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -864,21 +560,7 @@
     },
     {
       "id": "enc-utf16-units-lone-high-surrogate",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": []
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057",
       "input": {
         "kind": "utf16_units",
         "units": [
@@ -908,21 +590,7 @@
     },
     {
       "id": "enc-utf16le-odd-trailing-byte-bom",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": []
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip:74700ba2f31c2971",
       "input": {
         "kind": "utf16le_bytes",
         "bytes": [
@@ -958,21 +626,7 @@
     },
     {
       "id": "enc-utf16be-unpaired-high-surrogate-bom",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "strip-encoded-signature"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": []
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=strip:74700ba2f31c2971",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -1008,21 +662,7 @@
     },
     {
       "id": "enc-utf16be-odd-trailing-byte-no-bom",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": []
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057",
       "input": {
         "kind": "utf16be_bytes",
         "bytes": [
@@ -1053,21 +693,7 @@
     },
     {
       "id": "ledger-1-prose-zwsp-cr-space-lf",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "input": {
         "kind": "str",
         "text": "a\u200b\r \n"
@@ -1140,21 +766,7 @@
     },
     {
       "id": "ledger-2-label-tab-nbsp-hyphen-nfd-space-crlf",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "label@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:1ed84f8f1f372315",
       "input": {
         "kind": "str",
         "text": "\t\u00a0a\u2010e\u0301 \r\n"
@@ -1281,21 +893,7 @@
     },
     {
       "id": "ledger-3-prose-nbsp-zwsp-thinsp-cr",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "input": {
         "kind": "str",
         "text": "a\u00a0\u200b\u2009\r"
@@ -1397,21 +995,7 @@
     },
     {
       "id": "ledger-4-label-cr-zwsp-sp-tab-a-nbsp",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "label@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:1ed84f8f1f372315",
       "input": {
         "kind": "str",
         "text": "\r\u200b \ta\u00a0"
@@ -1521,21 +1105,7 @@
     },
     {
       "id": "ledger-5-prose-two-lines-nbsp-narrownbsp",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "input": {
         "kind": "str",
         "text": "a\u00a0\r \u202f\r\n"
@@ -1662,38 +1232,7 @@
     },
     {
       "id": "ledger-6-space-variants-and-outer-all-ws",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "outer-whitespace@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "id": "space-variants@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:outer-whitespace@1=repair,space-variants@1=repair:a8016cd737e7b95f",
       "input": {
         "kind": "str",
         "text": "\u00a0\u2009"
@@ -1746,30 +1285,7 @@
     },
     {
       "id": "ledger-7-nfc-reorder-common-edges",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair:4555af9118030016",
       "input": {
         "kind": "str",
         "text": "q\u0315\u0300\u0345"
@@ -1808,21 +1324,7 @@
     },
     {
       "id": "ledger-8-prose-adjacent-nfc-segments",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "input": {
         "kind": "str",
         "text": "e\u0301e\u0301"
@@ -1861,38 +1363,7 @@
     },
     {
       "id": "ledger-overlapping-nfc-common-prefix",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "id": "space-variants@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:non-nfc@1=repair,space-variants@1=repair:c764f9b4aa88715f",
       "input": {
         "kind": "str",
         "text": "\u00a0\u0315\u0300"
@@ -1951,38 +1422,7 @@
     },
     {
       "id": "tiebreak-rule-priority-over-position",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "bidi-controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls@1=reject:db061a7cf2fdb0d6",
       "input": {
         "kind": "str",
         "text": "\u0003a\u202e"
@@ -2009,38 +1449,7 @@
     },
     {
       "id": "tiebreak-tag-payloads-over-bidi",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "bidi-controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "tag-payloads@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,tag-payloads@1=reject:cd0deddedcfa6877",
       "input": {
         "kind": "str",
         "text": "\u202ea\udb40\udc61"
@@ -2067,38 +1476,7 @@
     },
     {
       "id": "tiebreak-emoji-over-bidi",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "bidi-controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "emoji@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,emoji@1=reject:05a3a1659f0c0242",
       "input": {
         "kind": "str",
         "text": "\u202ea\ud83d\ude00"
@@ -2125,38 +1503,7 @@
     },
     {
       "id": "tiebreak-crlf-line-breaks",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "controls-except-tab-lf@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "line-breaks@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:controls-except-tab-lf@1=reject,line-breaks@1=reject:9770b5b42d98fc3a",
       "input": {
         "kind": "str",
         "text": "\ta\r\n"
@@ -2184,22 +1531,7 @@
     },
     {
       "id": "tiebreak-repertoire-before-earlier-mixed-script",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "label@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1",
-            "greek-limited@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:561e50074a82fcbf",
       "input": {
         "kind": "str",
         "text": "a\u03b1b \u0430"
@@ -2227,22 +1559,7 @@
     },
     {
       "id": "tiebreak-mixed-script-when-repertoire-satisfied",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "label@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1",
-            "cyrillic-limited@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:cyrillic-limited@1+latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:73d906a0cd01c16e",
       "input": {
         "kind": "str",
         "text": "p\u0430ypal"
@@ -2269,21 +1586,7 @@
     },
     {
       "id": "tiebreak-candidate-repertoire-before-nfc",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "input": {
         "kind": "str",
         "text": "\u212a"
@@ -2311,38 +1614,7 @@
     },
     {
       "id": "tiebreak-output-guard-after-nfc",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "invisibles@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:invisibles@1=reject,non-nfc@1=repair:2303c5a355490789",
       "input": {
         "kind": "str",
         "text": "\u0915\u0301\u094d\u200d"
@@ -2369,38 +1641,7 @@
     },
     {
       "id": "tiebreak-candidate-guard-before-nfc",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "invisibles@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "non-nfc@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:invisibles@1=reject,non-nfc@1=repair:2303c5a355490789",
       "input": {
         "kind": "str",
         "text": "\u0915\u094d\u0334\u200d"
@@ -2427,38 +1668,7 @@
     },
     {
       "id": "tiebreak-repair-conflict-before-rule",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "bidi-controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "paste-debris@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,paste-debris@1=repair:1c01bce211d75b6b",
       "input": {
         "kind": "str",
         "text": "\u202ea\u200b\u0301"
@@ -2492,46 +1702,7 @@
     },
     {
       "id": "paste-debris-non-joiner-after-comma-shortens-cluster",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "detached-marks@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "invisibles@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "paste-debris@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:detached-marks@1=reject,invisibles@1=reject,paste-debris@1=repair:4f8f7401f699babb",
       "input": {
         "kind": "str",
         "text": "\u0628\u060c\u200c \u0645"
@@ -2567,30 +1738,7 @@
     },
     {
       "id": "paste-debris-non-joiner-after-prepend-conflict",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "paste-debris@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:paste-debris@1=repair:1eef922d7c456d6c",
       "input": {
         "kind": "str",
         "text": "\u0600\u200c "
@@ -2624,21 +1772,7 @@
     },
     {
       "id": "tiebreak-line-end-mark-conflict",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "input": {
         "kind": "str",
         "text": "a \u0301"
@@ -2672,35 +1806,7 @@
     },
     {
       "id": "tiebreak-rule-before-limit",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "bidi-controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ],
-        "limits": {
-          "bytes": {
-            "max": 0
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bytes=..0:1ebd981ad79f616c",
       "input": {
         "kind": "str",
         "text": "a\u202e"
@@ -2727,38 +1833,7 @@
     },
     {
       "id": "tiebreak-multi-limit-repaired-scalars-before-utf16",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "cr@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ],
-        "limits": {
-          "scalars": {
-            "max": 2
-          },
-          "utf16": {
-            "max": 0
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..2,utf16=..0:1243ca20f7d4a496",
       "input": {
         "kind": "str",
         "text": "ab\r"
@@ -2793,35 +1868,7 @@
     },
     {
       "id": "tiebreak-multi-limit-bytes-first",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [],
-        "limits": {
-          "bytes": {
-            "max": 3
-          },
-          "scalars": {
-            "max": 2
-          },
-          "utf16": {
-            "max": 2
-          },
-          "graphemes": {
-            "max": 1
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..3,graphemes=..1,scalars=..2,utf16=..2:26c849376b7631ce",
       "input": {
         "kind": "str",
         "text": "e\u0301a"
@@ -2856,29 +1903,7 @@
     },
     {
       "id": "tiebreak-multi-limit-maxima-before-minima",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [],
-        "limits": {
-          "bytes": {
-            "min": 2
-          },
-          "graphemes": {
-            "max": 0
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=2..,graphemes=..0:08e1ae5891dc2aa7",
       "input": {
         "kind": "str",
         "text": "a"
@@ -2912,29 +1937,7 @@
     },
     {
       "id": "tiebreak-multi-limit-minima-unit-order",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [],
-        "limits": {
-          "scalars": {
-            "min": 2
-          },
-          "graphemes": {
-            "min": 2
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:graphemes=2..,scalars=2..:e3ba1198ede0d2f1",
       "input": {
         "kind": "str",
         "text": "a"
@@ -2965,26 +1968,7 @@
     },
     {
       "id": "limit-max-nofit-multibyte",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [],
-        "limits": {
-          "bytes": {
-            "max": 2
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..2:8319383d66f93d56",
       "input": {
         "kind": "str",
         "text": "\ud83d\ude00"
@@ -3018,35 +2002,7 @@
     },
     {
       "id": "limit-min-repaired-disjoint-attribution",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "paste-debris@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ],
-        "limits": {
-          "bytes": {
-            "min": 4
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=4..,paste-debris@1=repair:7b15ba3044701cfb",
       "input": {
         "kind": "str",
         "text": "a\u200bb"
@@ -3083,18 +2039,7 @@
     },
     {
       "id": "variation-sequence-pass-sv-digit-zero",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7070ecc4540607ed",
       "input": {
         "kind": "str",
         "text": "0\ufe00"
@@ -3122,18 +2067,7 @@
     },
     {
       "id": "variation-sequence-pass-ivd-cjk",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7070ecc4540607ed",
       "input": {
         "kind": "str",
         "text": "\u3402\udb40\udd00"
@@ -3161,18 +2095,7 @@
     },
     {
       "id": "variation-sequence-pass-sv-punct-quote",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7070ecc4540607ed",
       "input": {
         "kind": "str",
         "text": "\u2018\ufe00"
@@ -3200,18 +2123,7 @@
     },
     {
       "id": "variation-sequence-pass-sv-mongolian",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7070ecc4540607ed",
       "input": {
         "kind": "str",
         "text": "\u1820\u180b"
@@ -3239,18 +2151,7 @@
     },
     {
       "id": "variation-sequence-refuse-unregistered",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7070ecc4540607ed",
       "input": {
         "kind": "str",
         "text": "A\ufe00"
@@ -3279,21 +2180,7 @@
   "equivalence_pairs": [
     {
       "id": "equiv-paste-debris-zwsp-prose",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "first": {
         "kind": "str",
         "text": "a\u200bb"
@@ -3306,21 +2193,7 @@
     },
     {
       "id": "equiv-nfc-label",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "label@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:1ed84f8f1f372315",
       "first": {
         "kind": "str",
         "text": "caf\u00e9"
@@ -3333,21 +2206,7 @@
     },
     {
       "id": "equiv-hyphen-variants-prose",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "first": {
         "kind": "str",
         "text": "a\u2011b"
@@ -3360,21 +2219,7 @@
     },
     {
       "id": "equiv-label-edge-ws-and-space-variants",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "label@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:1ed84f8f1f372315",
       "first": {
         "kind": "str",
         "text": "\t a\u00a0b\r\n"
@@ -3387,21 +2232,7 @@
     },
     {
       "id": "equiv-prose-crlf-vs-lf",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "first": {
         "kind": "str",
         "text": "a\r\nb"
@@ -3414,21 +2245,7 @@
     },
     {
       "id": "distinct-prose-crlf-vs-cr-zwsp-lf",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "first": {
         "kind": "str",
         "text": "a\r\nb"
@@ -3441,21 +2258,7 @@
     },
     {
       "id": "equiv-prose-cr-zwsp-lf-vs-lf-lf",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "first": {
         "kind": "str",
         "text": "a\r\u200b\nb"
@@ -3468,21 +2271,7 @@
     },
     {
       "id": "equiv-prose-cr-space-lf-vs-lf-lf",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "first": {
         "kind": "str",
         "text": "a\r \nb"
@@ -3495,21 +2284,7 @@
     },
     {
       "id": "distinct-prose-cr-space-lf-vs-crlf",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "first": {
         "kind": "str",
         "text": "a\r \nb"
@@ -3524,30 +2299,7 @@
   "reentry_cases": [
     {
       "id": "reentry-non-idempotent-line-end-whitespace",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "line-end-whitespace@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:line-end-whitespace@1=repair:5bcbac80624476af",
       "input": {
         "kind": "str",
         "text": "a \u0301 \n"
@@ -3609,21 +2361,7 @@
     },
     {
       "id": "reentry-idempotent-prose-latin",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "input": {
         "kind": "str",
         "text": "a\u00a0\r \u202f\r\n"

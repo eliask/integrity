@@ -5,8 +5,15 @@ mod anatomy_bridge;
 mod catalogue;
 mod codec;
 pub mod generated_catalogue;
+// The JSON reader and writer and SHA-256 of text-policy, which keeps them out of its public API.
+#[allow(dead_code)]
+#[path = "../../text-policy/src/json.rs"]
+mod json;
 mod ops;
 mod policy_bridge;
+#[allow(dead_code)]
+#[path = "../../text-policy/src/sha256.rs"]
+mod sha256;
 #[allow(unsafe_code)]
 pub mod wasm_abi;
 

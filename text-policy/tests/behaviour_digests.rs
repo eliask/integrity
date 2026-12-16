@@ -53,6 +53,15 @@
     clippy::unwrap_used
 )]
 
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
+use json::{JcsValue, ParseLimits};
+#[allow(dead_code)]
+#[path = "../src/sha256.rs"]
+mod sha256;
+use sha256::{Sha256, hex_digest};
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs::File;
@@ -63,9 +72,8 @@ use std::path::{Path, PathBuf};
 use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan, Probes, for_each_probe};
 use text_policy::{
-    Attribution, Budget, DecidingTarget, FieldId, IngressConfig, JcsValue, Limits, Outcome, PackId,
-    PackSet, ParseLimits, Profile, RefusalClass, RepairConflictCause, Repertoire, ReportOptions,
-    Sha256, hex_digest,
+    Attribution, Budget, DecidingTarget, Outcome, PackId, PackSet, Policy, PolicyBuilder, PresetId,
+    RefusalClass, RepairConflictCause, Repertoire, ReportOptions,
 };
 
 const COVERAGE: &str = "coverage/u18.0.0-e18.0-cldr49-r1";
@@ -302,9 +310,9 @@ impl Matchers {
 }
 
 /// The named fields with an unrestricted repertoire and with `latin@1`.
-fn fields() -> Vec<(String, Profile)> {
+fn fields() -> Vec<(String, Policy)> {
     let mut fields = Vec::new();
-    for &field in FieldId::ALL {
+    for &field in PresetId::ALL {
         for (name, repertoire) in [
             ("any", Repertoire::unrestricted()),
             (
@@ -312,14 +320,11 @@ fn fields() -> Vec<(String, Profile)> {
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             ),
         ] {
-            let profile = Profile::from_field(
-                Edition::U18_0_2026,
-                field,
-                repertoire,
-                Limits::empty(),
-                IngressConfig::default(),
-            )
-            .unwrap();
+            let profile = PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(field)
+                .repertoire(repertoire)
+                .build()
+                .unwrap();
             fields.push((format!("field/{field}:{name}"), profile));
         }
     }
@@ -371,7 +376,7 @@ fn span_of(attribution: &Attribution) -> String {
 
 fn field_digest(
     subject: &str,
-    profile: &Profile,
+    profile: &Policy,
     group: Group,
     probes: &mut ProbeSource<'_>,
 ) -> Digest {

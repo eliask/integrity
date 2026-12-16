@@ -1267,12 +1267,6 @@ body.itd-page {
   min-width: 0;
 }
 
-.itd-policy-head .itd-policy-diff-note {
-  margin: 0;
-  font-size: 0.84rem;
-  color: var(--itd-muted);
-}
-
 .itd-policy-head .itd-link-error {
   margin: 0 0 0.6rem;
   padding: 0.5rem 0.65rem;
@@ -1327,6 +1321,49 @@ body.itd-page {
   border: 0;
   border-top: 1px solid var(--itd-border);
   border-radius: 0;
+}
+
+.itd-policy-string .itd-eyebrow {
+  margin-bottom: 0;
+}
+
+.itd-policy-string .itd-applied-label {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.itd-policy-string .itd-applied-note {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--itd-muted);
+}
+
+.itd-policy-string .itd-applied-note[hidden] {
+  display: none !important;
+}
+
+/* Each part of the policy on its own line: the name, then what this policy sets. */
+.itd-policy-string .itd-applied-parts {
+  margin: 0.1rem 0 0.2rem;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.15rem 0.75rem;
+  font-size: 0.84rem;
+}
+
+.itd-policy-string .itd-applied-row {
+  display: contents;
+}
+
+.itd-policy-string .itd-applied-row dt {
+  color: var(--itd-muted);
+}
+
+.itd-policy-string .itd-applied-row dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* The policy string is meant to be copied whole: one click selects all of it. */

@@ -5,8 +5,9 @@ use text_policy::{
     ExecutionUsage, Exhaustion, FindingKind, FitBoundary, LimitReport, Outcome, PolicyMatcher,
     RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger, RepairRecord,
     ScriptsOutcome, SectionState, SourceEncoding, SourceInfo, SourceStage, Span, Unit,
-    write_jcs_string,
 };
+
+use crate::jcs::write_jcs_string;
 
 pub(crate) struct FallibleString {
     buf: String,
@@ -47,26 +48,6 @@ impl FallibleString {
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.buf.as_bytes()
     }
-
-    pub(crate) fn into_string(self) -> String {
-        self.buf
-    }
-}
-
-pub(crate) fn encode_hex_digest(digest: &[u8; 32]) -> Result<[u8; 64], ()> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut buf = [0u8; 64];
-    for (idx, &byte) in digest.iter().enumerate() {
-        let hi = usize::from(byte >> 4);
-        let lo = usize::from(byte & 0x0f);
-        let c_hi = HEX.get(hi).copied().ok_or(())?;
-        let c_lo = HEX.get(lo).copied().ok_or(())?;
-        let slot_hi = buf.get_mut(idx * 2).ok_or(())?;
-        *slot_hi = c_hi;
-        let slot_lo = buf.get_mut(idx * 2 + 1).ok_or(())?;
-        *slot_lo = c_lo;
-    }
-    Ok(buf)
 }
 
 impl fmt::Write for FallibleString {
@@ -410,11 +391,7 @@ pub(crate) fn serialize_refusal_json(eval: &Evaluation<'static>) -> Result<Falli
         let deciding = refused.deciding_refusal();
         let attr = refused.attribution();
         let mut msg = FallibleString::new();
-        write!(
-            msg,
-            "{}",
-            refused.reason().describe(eval.policy().edition())
-        )?;
+        write!(msg, "{}", refused.reason().describe(eval.edition()))?;
 
         out.write_str("{\"attribution\":")?;
         write_attribution(&mut out, attr)?;
@@ -474,7 +451,7 @@ pub(crate) fn serialize_refusal_json(eval: &Evaluation<'static>) -> Result<Falli
             && let Some(ch) = kind.scalar()
         {
             out.write_str(",\"name\":")?;
-            write_scalar_name(&mut out, eval.policy().edition(), Some(ch))?;
+            write_scalar_name(&mut out, eval.edition(), Some(ch))?;
             write!(out, ",\"scalar\":{}", u32::from(ch))?;
         }
 
@@ -523,7 +500,7 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
     let mut out = FallibleString::new();
     let res = (|| -> fmt::Result {
         let report = eval.report();
-        let policy = eval.policy();
+        let edition = eval.edition();
         let consumed_signature = match eval.outcome() {
             Outcome::Pass(acc) => acc.consumed_signature(),
             Outcome::Refuse(refused) => refused.consumed_signature(),
@@ -538,16 +515,6 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
             Outcome::Refuse(_) => "refuse",
             Outcome::Incomplete(_) => "incomplete",
         };
-        let digest_buf = policy
-            .policy_digest()
-            .map(|digest| encode_hex_digest(&digest))
-            .transpose()
-            .map_err(|()| fmt::Error)?;
-        let policy_digest = match digest_buf.as_ref() {
-            Some(buf) => Some(std::str::from_utf8(buf).map_err(|_| fmt::Error)?),
-            None => None,
-        };
-
         out.write_str("{\"consumed_signature\":")?;
         write_opt_span_pair(&mut out, consumed_signature)?;
 
@@ -586,7 +553,7 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
             out.write_str(",\"matcher\":")?;
             write_str_val(&mut out, matcher_str(f.matcher()))?;
             out.write_str(",\"name\":")?;
-            write_scalar_name(&mut out, policy.edition(), f.kind().scalar())?;
+            write_scalar_name(&mut out, edition, f.kind().scalar())?;
             out.write_str(",\"scalar\":")?;
             write_opt_u64(&mut out, f.kind().scalar().map(|c| u64::from(u32::from(c))))?;
             out.write_char('}')?;
@@ -622,7 +589,7 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
             out.write_str("],\"kind\":")?;
             write_str_val(&mut out, finding_kind_str(obs.kind()))?;
             out.write_str(",\"name\":")?;
-            write_scalar_name(&mut out, policy.edition(), obs.scalar())?;
+            write_scalar_name(&mut out, edition, obs.scalar())?;
             out.write_str(",\"scalar\":")?;
             write_opt_u64(&mut out, obs.scalar().map(|c| u64::from(u32::from(c))))?;
             out.write_char('}')?;
@@ -641,13 +608,9 @@ pub(crate) fn serialize_report_json(eval: &Evaluation<'static>) -> Result<Fallib
         write_str_val(&mut out, outcome_str)?;
 
         out.write_str(",\"policy\":{\"edition\":")?;
-        write_str_val(&mut out, policy.edition().id())?;
+        write_str_val(&mut out, edition.id())?;
         out.write_str(",\"edition_digest\":")?;
-        write_str_val(&mut out, policy.edition_digest())?;
-        out.write_str(",\"field\":")?;
-        write_opt_str_val(&mut out, policy.field().map(|f| f.as_str()))?;
-        out.write_str(",\"policy_digest\":")?;
-        write_opt_str_val(&mut out, policy_digest)?;
+        write_str_val(&mut out, edition.digest())?;
         out.write_char('}')?;
 
         out.write_str(",\"sources\":[")?;

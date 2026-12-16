@@ -14,11 +14,16 @@ struct PolicyDeleter {
     void operator()(TpPolicy* p) const noexcept { tp_policy_free(p); }
 };
 
+struct BuilderDeleter {
+    void operator()(TpPolicyBuilder* b) const noexcept { tp_policy_builder_free(b); }
+};
+
 struct EvalDeleter {
     void operator()(TpEvaluation* e) const noexcept { tp_evaluation_free(e); }
 };
 
 using PolicyPtr = std::unique_ptr<TpPolicy, PolicyDeleter>;
+using BuilderPtr = std::unique_ptr<TpPolicyBuilder, BuilderDeleter>;
 using EvalPtr = std::unique_ptr<TpEvaluation, EvalDeleter>;
 
 void require(bool cond, const char* msg) {
@@ -39,27 +44,36 @@ std::string read_json_buf(Fn&& fn) {
     return std::string(reinterpret_cast<const char*>(buf.data()), len);
 }
 
-PolicyPtr compile_policy(const std::string& doc) {
+const uint8_t* bytes(const std::string& text) { return reinterpret_cast<const uint8_t*>(text.data()); }
+
+PolicyPtr preset_policy(const std::string& preset) {
+    const std::string edition = "u18.0.0-e18.0-cldr49-r1";
+    TpPolicyBuilder* raw_builder = nullptr;
+    require(tp_policy_builder_new(bytes(edition), edition.size(), &raw_builder) == TP_STATUS_OK, "builder new");
+    const BuilderPtr builder(raw_builder);
+    require(tp_policy_builder_preset(builder.get(), bytes(preset), preset.size()) == TP_STATUS_OK, "preset");
+    require(tp_policy_builder_repertoire_any(builder.get()) == TP_STATUS_OK, "repertoire any");
     TpPolicy* raw = nullptr;
     std::vector<uint8_t> err(512);
     size_t err_len = 0;
-    const tp_status_t st = tp_policy_compile(
-        reinterpret_cast<const uint8_t*>(doc.data()),
-        doc.size(),
-        &raw,
-        err.data(),
-        err.size(),
-        &err_len);
+    const tp_status_t st = tp_policy_builder_build(builder.get(), &raw, err.data(), err.size(), &err_len);
     if (st != TP_STATUS_OK) {
         std::fprintf(
             stderr,
-            "policy compile failed (%u): %.*s\n",
+            "policy build failed (%u): %.*s\n",
             static_cast<unsigned>(st),
             static_cast<int>(err_len),
             reinterpret_cast<const char*>(err.data()));
         std::abort();
     }
     return PolicyPtr(raw);
+}
+
+std::string policy_string(const TpPolicy* policy) {
+    const uint8_t* ptr = nullptr;
+    size_t len = 0;
+    require(tp_policy_string(policy, &ptr, &len) == TP_STATUS_OK, "policy string");
+    return std::string(reinterpret_cast<const char*>(ptr), len);
 }
 
 std::string eval_accepted_utf8(const TpEvaluation* ev) {
@@ -85,20 +99,18 @@ int main() {
     require(tp_report_options_default(&opts) == TP_STATUS_OK, "report options init");
     opts.edit_map = 1;
 
-    const PolicyPtr label = compile_policy(
-        R"({"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"}})");
-    const PolicyPtr prose = compile_policy(
-        R"({"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"unrestricted"}})");
+    const PolicyPtr label = preset_policy("label@1");
+    const PolicyPtr prose = preset_policy("prose@1");
 
-    const uint8_t* cjson_ptr = nullptr;
-    size_t cjson_len = 0;
-    require(tp_policy_canonical_json(label.get(), &cjson_ptr, &cjson_len) == TP_STATUS_OK, "canonical");
-    require(cjson_len > 0 && cjson_ptr != nullptr, "canonical bytes");
-
-    const uint8_t* digest_ptr = nullptr;
-    size_t digest_len = 0;
-    require(tp_policy_digest_hex(label.get(), &digest_ptr, &digest_len) == TP_STATUS_OK, "digest");
-    require(digest_len == 64 && digest_ptr != nullptr, "digest hex len");
+    // The pinned string parses back to the same policy.
+    const std::string pinned = policy_string(label.get());
+    require(pinned.rfind("tp1:u18.0.0-e18.0-cldr49-r1:any:", 0) == 0, "pinned string prefix");
+    TpPolicy* parsed_raw = nullptr;
+    require(
+        tp_policy_parse(bytes(pinned), pinned.size(), &parsed_raw, nullptr, 0, nullptr) == TP_STATUS_OK,
+        "parse pinned string");
+    const PolicyPtr parsed(parsed_raw);
+    require(policy_string(parsed.get()) == pinned, "pinned string round trip");
 
     // UTF-8 repair and ledger under label@1
     const std::string repair_input = "  hi e\xCC\x81  ";

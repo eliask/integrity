@@ -52,8 +52,6 @@ const NON_JOINER = 0x200c;
 /** Characters looked past on each side of a non-joiner to find the letter beside it. */
 const NON_JOINER_REACH = 4;
 
-const REJECT_STAGES = ["candidate-rejection", "output-rejection"];
-
 /**
  * How each catalogue rule's findings are presented. Loud findings warn: hidden or deceptive
  * content. Quiet findings are ordinary typography, named without a warning. Layout findings
@@ -289,7 +287,7 @@ function scriptCounts(counts) {
 }
 
 /**
- * Build an inspector bound to one loaded binding and catalogue. Policies are compiled once
+ * Build an inspector bound to one loaded binding and catalogue. Policies are built once
  * and reused; call dispose() to free them.
  */
 export function createInspector(tp, catalogue, options = {}) {
@@ -313,27 +311,23 @@ export function createInspector(tp, catalogue, options = {}) {
   const singleLineRules = ruleIds;
   const multilineRules = ruleIds.filter((id) => id !== LINE_BREAKS && id !== CONTROLS_LADDER[0]);
 
-  const compiled = new Map();
+  const built = new Map();
   function policy(rules) {
     const key = JSON.stringify(rules);
-    let handle = compiled.get(key);
+    let handle = built.get(key);
     if (!handle) {
-      handle = tp.Policy.compile(policyDocument(rules));
-      compiled.set(key, handle);
+      handle = tp.Policy.build(policyOptions(rules));
+      built.set(key, handle);
     }
     return handle;
   }
 
-  function policyDocument(rules) {
+  /** `tp.Policy.build` options for a policy that allows any character and rejects with `rules`. */
+  function policyOptions(rules) {
     return {
-      schema: 1,
-      semantics: "core@1",
       edition: edition.id,
-      edition_digest: edition.digest,
-      field: null,
-      ingress: { mode: "strict", bom: "text" },
-      repertoire: { mode: "unrestricted" },
-      rules: rules.map((id) => ({ id, action: "reject", stages: REJECT_STAGES })),
+      repertoire: "any",
+      actions: Object.fromEntries(rules.map((id) => [id, "reject"])),
     };
   }
 
@@ -607,11 +601,11 @@ export function createInspector(tp, catalogue, options = {}) {
   }
 
   function dispose() {
-    for (const handle of compiled.values()) {
+    for (const handle of built.values()) {
       handle.dispose();
     }
-    compiled.clear();
+    built.clear();
   }
 
-  return { inspect, dispose, policyDocument };
+  return { inspect, dispose, policyOptions };
 }

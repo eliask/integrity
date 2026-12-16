@@ -8,6 +8,10 @@
     clippy::indexing_slicing
 )]
 
+// text-policy's JSON string writer, which it keeps out of its public API.
+#[allow(dead_code)]
+#[path = "../../text-policy/src/json.rs"]
+mod jcs;
 mod json;
 
 use std::alloc::{Layout, alloc, dealloc};
@@ -18,14 +22,14 @@ use std::ptr::{self, NonNull};
 use std::slice;
 
 use text_policy::{
-    Budget, BuildError, Edition, Evaluation, Exhaustion, Input, Outcome, PolicyDocumentError,
-    PolicyStringErrorKind, Profile, RefusalClass, RepairConflictCause, ReportOptions,
-    ResolvedPolicy,
+    Action, BomMode, Budget, BuildError, Edition, Evaluation, Exhaustion, Input, LimitBounds,
+    Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyStringErrorKind, PresetId, RefusalClass,
+    RepairConflictCause, Repertoire, ReportOptions, RuleId, Unit,
 };
 
 use json::{
-    FallibleString, encode_hex_digest, serialize_editions_json, serialize_ledger_json,
-    serialize_refusal_json, serialize_report_json, serialize_scripts_json,
+    FallibleString, serialize_editions_json, serialize_ledger_json, serialize_refusal_json,
+    serialize_report_json, serialize_scripts_json,
 };
 
 pub const TP_ABI_VERSION: u32 = 1;
@@ -69,6 +73,21 @@ pub const TP_REFUSAL_REPAIR_CONFLICT: TpRefusalClass = 4;
 pub const TP_REFUSAL_MAX_LIMIT: TpRefusalClass = 5;
 pub const TP_REFUSAL_MIN_LIMIT: TpRefusalClass = 6;
 
+pub type TpAction = u32;
+pub const TP_ACTION_PERMIT: TpAction = 1;
+pub const TP_ACTION_REJECT: TpAction = 2;
+pub const TP_ACTION_REPAIR: TpAction = 3;
+
+pub type TpUnit = u32;
+pub const TP_UNIT_BYTES: TpUnit = 1;
+pub const TP_UNIT_SCALARS: TpUnit = 2;
+pub const TP_UNIT_UTF16: TpUnit = 3;
+pub const TP_UNIT_GRAPHEMES: TpUnit = 4;
+
+pub type TpBom = u32;
+pub const TP_BOM_TEXT: TpBom = 1;
+pub const TP_BOM_STRIP: TpBom = 2;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct tp_budget_t {
@@ -94,12 +113,22 @@ pub struct tp_report_options_t {
     pub observations: u32,
 }
 
-/// Opaque immutable compiled policy handle (`Send + Sync`).
+/// Opaque immutable policy handle (`Send + Sync`).
 pub struct TpPolicy {
-    profile: Profile,
-    canonical_json: String,
-    digest_hex: String,
-    policy_string: String,
+    policy: Policy,
+}
+
+/// Opaque single-owner policy builder handle.
+pub struct TpPolicyBuilder {
+    builder: PolicyBuilder,
+    /// The packs added so far while the repertoire is a set of packs.
+    packs: Option<PackSet>,
+}
+
+impl TpPolicyBuilder {
+    fn set(&mut self, f: impl FnOnce(PolicyBuilder) -> PolicyBuilder) {
+        self.builder = f(self.builder.clone());
+    }
 }
 
 /// Opaque single-owner evaluation result handle.
@@ -261,14 +290,6 @@ fn run_status_ffi(f: impl FnOnce() -> TpStatus) -> TpStatus {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(TP_STATUS_INTERNAL_ERROR)
 }
 
-fn format_hex_digest(digest: &[u8; 32]) -> Result<String, ()> {
-    let buf = encode_hex_digest(digest)?;
-    let hex_str = std::str::from_utf8(&buf).map_err(|_| ())?;
-    let mut out = FallibleString::new();
-    out.try_push_str(hex_str)?;
-    Ok(out.into_string())
-}
-
 fn evaluate_input(
     policy: &TpPolicy,
     input: Input<'_>,
@@ -278,7 +299,7 @@ fn evaluate_input(
     let budget = budget_from_ffi(budget);
     let report_options = options.map_or_else(ReportOptions::default, options_from_ffi);
     let eval = policy
-        .profile
+        .policy
         .evaluate_with_options(input, budget, &report_options);
     let owned = eval
         .try_into_owned()
@@ -376,56 +397,37 @@ pub unsafe extern "C" fn tp_report_options_default(
     })
 }
 
-/// Parse and compile a schema-1 compact or expanded JSON policy document.
+/// Clear `*err_len` and `*out_policy` and check the diagnostic buffer, as every call that makes a
+/// policy does first.
 ///
 /// # Safety
-/// - `out_policy` must be non-null and writable.
-/// - If `doc_len > 0`, `doc_ptr` must be non-null and valid for `doc_len` bytes.
-/// - If `err_len` is non-null, it must be writable.
-/// - If `err_cap > 0`, `err_buf` must be non-null and writable for `err_cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_policy_compile(
-    doc_ptr: *const u8,
-    doc_len: usize,
+/// If non-null, `out_policy` and `err_len` must be writable.
+unsafe fn begin_policy_output(
     out_policy: *mut *mut TpPolicy,
     err_buf: *mut u8,
     err_cap: usize,
     err_len: *mut usize,
-) -> TpStatus {
-    run_status_ffi(|| {
-        if !err_len.is_null() {
-            // SAFETY: `err_len` is non-null and caller guarantees a valid writable `usize`.
-            unsafe {
-                *err_len = 0;
-            }
-        }
-        if out_policy.is_null() {
-            return TP_STATUS_INVALID_ARGUMENT;
-        }
-        // SAFETY: `out_policy` is non-null and caller guarantees a valid writable pointer slot.
+) -> Result<(), TpStatus> {
+    if !err_len.is_null() {
+        // SAFETY: `err_len` is non-null and caller guarantees a valid writable `usize`.
         unsafe {
-            *out_policy = ptr::null_mut();
+            *err_len = 0;
         }
-        if err_buf.is_null() && err_cap > 0 {
-            return TP_STATUS_INVALID_ARGUMENT;
-        }
-        // SAFETY: Caller guarantees `doc_ptr` is valid for `doc_len` bytes when `doc_len > 0`.
-        let Some(doc_bytes) = (unsafe { slice_from_raw_bytes(doc_ptr, doc_len) }) else {
-            return TP_STATUS_INVALID_ARGUMENT;
-        };
-
-        let profile = match Profile::from_policy_doc(doc_bytes) {
-            Ok(profile) => profile,
-            Err(PolicyDocumentError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
-            // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
-            Err(err) => return unsafe { policy_error(&err, err_buf, err_cap, err_len) },
-        };
-        // SAFETY: `out_policy` is non-null and writable.
-        unsafe { store_policy(profile, out_policy) }
-    })
+    }
+    if out_policy.is_null() {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
+    }
+    // SAFETY: `out_policy` is non-null and caller guarantees a valid writable pointer slot.
+    unsafe {
+        *out_policy = ptr::null_mut();
+    }
+    if err_buf.is_null() && err_cap > 0 {
+        return Err(TP_STATUS_INVALID_ARGUMENT);
+    }
+    Ok(())
 }
 
-/// Resolve and compile a `tp1:` policy string or a short policy.
+/// Parse a pinned `tp1:` policy string. A short form is refused.
 ///
 /// # Safety
 /// - `out_policy` must be non-null and writable.
@@ -433,7 +435,7 @@ pub unsafe extern "C" fn tp_policy_compile(
 /// - If `err_len` is non-null, it must be writable.
 /// - If `err_cap > 0`, `err_buf` must be non-null and writable for `err_cap` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_policy_compile_string(
+pub unsafe extern "C" fn tp_policy_parse(
     str_ptr: *const u8,
     str_len: usize,
     out_policy: *mut *mut TpPolicy,
@@ -442,42 +444,23 @@ pub unsafe extern "C" fn tp_policy_compile_string(
     err_len: *mut usize,
 ) -> TpStatus {
     run_status_ffi(|| {
-        if !err_len.is_null() {
-            // SAFETY: `err_len` is non-null and caller guarantees a valid writable `usize`.
-            unsafe {
-                *err_len = 0;
-            }
-        }
-        if out_policy.is_null() {
-            return TP_STATUS_INVALID_ARGUMENT;
-        }
-        // SAFETY: `out_policy` is non-null and caller guarantees a valid writable pointer slot.
-        unsafe {
-            *out_policy = ptr::null_mut();
-        }
-        if err_buf.is_null() && err_cap > 0 {
-            return TP_STATUS_INVALID_ARGUMENT;
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_policy_output(out_policy, err_buf, err_cap, err_len) } {
+            return status;
         }
         // SAFETY: Caller guarantees `str_ptr` is valid for `str_len` bytes when `str_len > 0`.
         let Some(bytes) = (unsafe { slice_from_raw_bytes(str_ptr, str_len) }) else {
             return TP_STATUS_INVALID_ARGUMENT;
         };
-        let resolved = match ResolvedPolicy::from_policy_string(bytes) {
-            Ok(resolved) => resolved,
+        match Policy::parse(bytes) {
+            // SAFETY: `out_policy` is non-null and writable.
+            Ok(policy) => unsafe { store_policy(policy, out_policy) },
             Err(err) if err.kind() == PolicyStringErrorKind::AllocationFailed => {
-                return TP_STATUS_ALLOCATION_FAILED;
+                TP_STATUS_ALLOCATION_FAILED
             }
             // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
-            Err(err) => return unsafe { policy_error(&err, err_buf, err_cap, err_len) },
-        };
-        let profile = match Profile::from_resolved_policy(resolved) {
-            Ok(profile) => profile,
-            Err(BuildError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
-            // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
-            Err(err) => return unsafe { policy_error(&err, err_buf, err_cap, err_len) },
-        };
-        // SAFETY: `out_policy` is non-null and writable.
-        unsafe { store_policy(profile, out_policy) }
+            Err(err) => unsafe { policy_error(&err, err_buf, err_cap, err_len) },
+        }
     })
 }
 
@@ -504,31 +487,12 @@ unsafe fn policy_error(
     TP_STATUS_POLICY_ERROR
 }
 
-/// Box a compiled policy with its canonical JSON, digest and policy string.
+/// Box a policy into a handle.
 ///
 /// # Safety
 /// `out_policy` must be non-null and writable.
-unsafe fn store_policy(profile: Profile, out_policy: *mut *mut TpPolicy) -> TpStatus {
-    let Ok(canonical_json) = profile.resolved_policy().try_to_canonical_json() else {
-        return TP_STATUS_ALLOCATION_FAILED;
-    };
-    let Ok(digest_bytes) = profile.policy_digest() else {
-        return TP_STATUS_INTERNAL_ERROR;
-    };
-    let Ok(digest_hex) = format_hex_digest(&digest_bytes) else {
-        return TP_STATUS_ALLOCATION_FAILED;
-    };
-    let policy_string = match profile.resolved_policy().to_policy_string() {
-        Ok(policy_string) => policy_string,
-        Err(PolicyDocumentError::AllocationFailed) => return TP_STATUS_ALLOCATION_FAILED,
-        Err(_) => return TP_STATUS_INTERNAL_ERROR,
-    };
-    let Some(handle) = try_box(TpPolicy {
-        profile,
-        canonical_json,
-        digest_hex,
-        policy_string,
-    }) else {
+unsafe fn store_policy(policy: Policy, out_policy: *mut *mut TpPolicy) -> TpStatus {
+    let Some(handle) = try_box(TpPolicy { policy }) else {
         return TP_STATUS_ALLOCATION_FAILED;
     };
     // SAFETY: Upheld by the caller.
@@ -538,11 +502,11 @@ unsafe fn store_policy(profile: Profile, out_policy: *mut *mut TpPolicy) -> TpSt
     TP_STATUS_OK
 }
 
-/// Free a compiled policy handle (`NULL` is a safe no-op).
+/// Free a policy handle (`NULL` is a safe no-op).
 ///
 /// # Safety
-/// `policy` must either be `NULL` or a handle returned by `tp_policy_compile` or
-/// `tp_policy_compile_string` that has not already been freed and has no active concurrent
+/// `policy` must either be `NULL` or a handle returned by `tp_policy_parse` or
+/// `tp_policy_builder_build` that has not already been freed and has no active concurrent
 /// readers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tp_policy_free(policy: *mut TpPolicy) {
@@ -554,85 +518,7 @@ pub unsafe extern "C" fn tp_policy_free(policy: *mut TpPolicy) {
     }));
 }
 
-/// Borrow the expanded canonical JSON bytes of `policy`.
-///
-/// # Safety
-/// - `policy` must be non-null and point to a live `TpPolicy`.
-/// - `out_ptr` and `out_len` must be non-null and writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_policy_canonical_json(
-    policy: *const TpPolicy,
-    out_ptr: *mut *const u8,
-    out_len: *mut usize,
-) -> TpStatus {
-    run_status_ffi(|| {
-        if !out_ptr.is_null() {
-            // SAFETY: `out_ptr` is non-null and writable.
-            unsafe {
-                *out_ptr = ptr::null();
-            }
-        }
-        if !out_len.is_null() {
-            // SAFETY: `out_len` is non-null and writable.
-            unsafe {
-                *out_len = 0;
-            }
-        }
-        if policy.is_null() || out_ptr.is_null() || out_len.is_null() {
-            return TP_STATUS_INVALID_ARGUMENT;
-        }
-        // SAFETY: `policy` is non-null and caller guarantees it points to a live `TpPolicy`.
-        let policy_ref = unsafe { &*policy };
-        let bytes = policy_ref.canonical_json.as_bytes();
-        // SAFETY: `out_ptr` and `out_len` are non-null and writable.
-        unsafe {
-            *out_ptr = bytes.as_ptr();
-            *out_len = bytes.len();
-        }
-        TP_STATUS_OK
-    })
-}
-
-/// Borrow the 64-byte lowercase hexadecimal digest of `policy`.
-///
-/// # Safety
-/// - `policy` must be non-null and point to a live `TpPolicy`.
-/// - `out_ptr` and `out_len` must be non-null and writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tp_policy_digest_hex(
-    policy: *const TpPolicy,
-    out_ptr: *mut *const u8,
-    out_len: *mut usize,
-) -> TpStatus {
-    run_status_ffi(|| {
-        if !out_ptr.is_null() {
-            // SAFETY: `out_ptr` is non-null and writable.
-            unsafe {
-                *out_ptr = ptr::null();
-            }
-        }
-        if !out_len.is_null() {
-            // SAFETY: `out_len` is non-null and writable.
-            unsafe {
-                *out_len = 0;
-            }
-        }
-        if policy.is_null() || out_ptr.is_null() || out_len.is_null() {
-            return TP_STATUS_INVALID_ARGUMENT;
-        }
-        // SAFETY: `policy` is non-null and caller guarantees it points to a live `TpPolicy`.
-        let policy_ref = unsafe { &*policy };
-        let bytes = policy_ref.digest_hex.as_bytes();
-        // SAFETY: `out_ptr` and `out_len` are non-null and writable.
-        unsafe {
-            *out_ptr = bytes.as_ptr();
-            *out_len = bytes.len();
-        }
-        TP_STATUS_OK
-    })
-}
-
-/// Borrow the canonical pinned `tp1:` policy string of `policy`.
+/// Borrow the pinned `tp1:` policy string of `policy`.
 ///
 /// # Safety
 /// - `policy` must be non-null and point to a live `TpPolicy`.
@@ -661,7 +547,7 @@ pub unsafe extern "C" fn tp_policy_string(
         }
         // SAFETY: `policy` is non-null and caller guarantees it points to a live `TpPolicy`.
         let policy_ref = unsafe { &*policy };
-        let bytes = policy_ref.policy_string.as_bytes();
+        let bytes = policy_ref.policy.as_str().as_bytes();
         // SAFETY: `out_ptr` and `out_len` are non-null and writable.
         unsafe {
             *out_ptr = bytes.as_ptr();
@@ -669,6 +555,295 @@ pub unsafe extern "C" fn tp_policy_string(
         }
         TP_STATUS_OK
     })
+}
+
+/// The ID at `id_ptr`/`id_len` as `from_id` reads it, or `TP_STATUS_UNSUPPORTED` when it names
+/// nothing this build knows.
+///
+/// # Safety
+/// If `id_len > 0`, `id_ptr` must be non-null and valid for `id_len` bytes.
+unsafe fn id_from_raw<T>(
+    id_ptr: *const u8,
+    id_len: usize,
+    from_id: impl FnOnce(&str) -> Option<T>,
+) -> Result<T, TpStatus> {
+    // SAFETY: Caller guarantees `id_ptr` is valid for `id_len` bytes when nonzero.
+    let bytes =
+        unsafe { slice_from_raw_bytes(id_ptr, id_len) }.ok_or(TP_STATUS_INVALID_ARGUMENT)?;
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(from_id)
+        .ok_or(TP_STATUS_UNSUPPORTED)
+}
+
+/// Run `f` on the live builder behind `builder`; `NULL` gives `TP_STATUS_INVALID_ARGUMENT`.
+///
+/// # Safety
+/// `builder` must be `NULL` or a live builder handle that no other call uses concurrently.
+unsafe fn with_builder(
+    builder: *mut TpPolicyBuilder,
+    f: impl FnOnce(&mut TpPolicyBuilder) -> Result<(), TpStatus>,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        let Some(builder) = (unsafe { builder.as_mut() }) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        match f(builder) {
+            Ok(()) => TP_STATUS_OK,
+            Err(status) => status,
+        }
+    })
+}
+
+/// Start a policy builder under the installed edition named by `edition_ptr`/`edition_len`, with
+/// no rules, no repertoire, no limits and the BOM treated as text.
+///
+/// # Safety
+/// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
+/// - `out_builder` must be non-null and writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_new(
+    edition_ptr: *const u8,
+    edition_len: usize,
+    out_builder: *mut *mut TpPolicyBuilder,
+) -> TpStatus {
+    run_status_ffi(|| {
+        if out_builder.is_null() {
+            return TP_STATUS_INVALID_ARGUMENT;
+        }
+        // SAFETY: `out_builder` is non-null and caller guarantees a valid writable pointer slot.
+        unsafe {
+            *out_builder = ptr::null_mut();
+        }
+        // SAFETY: Caller guarantees the edition ID bytes are valid.
+        let edition = match unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) } {
+            Ok(edition) => edition,
+            Err(status) => return status,
+        };
+        let Some(handle) = try_box(TpPolicyBuilder {
+            builder: PolicyBuilder::new(edition),
+            packs: None,
+        }) else {
+            return TP_STATUS_ALLOCATION_FAILED;
+        };
+        // SAFETY: `out_builder` is non-null and writable.
+        unsafe {
+            *out_builder = handle;
+        }
+        TP_STATUS_OK
+    })
+}
+
+/// Replace the builder's rule map with the expansion of the preset named by
+/// `preset_ptr`/`preset_len`.
+///
+/// # Safety
+/// - `builder` must be a live builder handle that no other call uses concurrently.
+/// - If `preset_len > 0`, `preset_ptr` must be non-null and valid for `preset_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_preset(
+    builder: *mut TpPolicyBuilder,
+    preset_ptr: *const u8,
+    preset_len: usize,
+) -> TpStatus {
+    // SAFETY: Caller guarantees the preset ID bytes are valid.
+    let preset = unsafe { id_from_raw(preset_ptr, preset_len, PresetId::from_id) };
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        with_builder(builder, |builder| {
+            let preset = preset?;
+            builder.set(|b| b.preset(preset));
+            Ok(())
+        })
+    }
+}
+
+/// Set the action of the rule named by `rule_ptr`/`rule_len`. `TP_ACTION_PERMIT` removes the rule.
+///
+/// # Safety
+/// - `builder` must be a live builder handle that no other call uses concurrently.
+/// - If `rule_len > 0`, `rule_ptr` must be non-null and valid for `rule_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_action(
+    builder: *mut TpPolicyBuilder,
+    rule_ptr: *const u8,
+    rule_len: usize,
+    action: TpAction,
+) -> TpStatus {
+    // SAFETY: Caller guarantees the rule ID bytes are valid.
+    let rule = unsafe { id_from_raw(rule_ptr, rule_len, RuleId::from_id) };
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        with_builder(builder, |builder| {
+            let action = match action {
+                TP_ACTION_PERMIT => Action::Permit,
+                TP_ACTION_REJECT => Action::Reject,
+                TP_ACTION_REPAIR => Action::Repair,
+                _ => return Err(TP_STATUS_INVALID_ARGUMENT),
+            };
+            let rule = rule?;
+            builder.set(|b| b.action(rule, action));
+            Ok(())
+        })
+    }
+}
+
+/// Make the repertoire unrestricted.
+///
+/// # Safety
+/// `builder` must be a live builder handle that no other call uses concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_repertoire_any(
+    builder: *mut TpPolicyBuilder,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        with_builder(builder, |builder| {
+            builder.packs = None;
+            builder.set(|b| b.repertoire(Repertoire::unrestricted()));
+            Ok(())
+        })
+    }
+}
+
+/// Add the pack named by `pack_ptr`/`pack_len` to the repertoire. The first pack replaces an
+/// unrestricted repertoire.
+///
+/// # Safety
+/// - `builder` must be a live builder handle that no other call uses concurrently.
+/// - If `pack_len > 0`, `pack_ptr` must be non-null and valid for `pack_len` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_repertoire_pack(
+    builder: *mut TpPolicyBuilder,
+    pack_ptr: *const u8,
+    pack_len: usize,
+) -> TpStatus {
+    // SAFETY: Caller guarantees the pack ID bytes are valid.
+    let pack = unsafe { id_from_raw(pack_ptr, pack_len, PackId::from_id) };
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        with_builder(builder, |builder| {
+            let pack = pack?;
+            let packs = match builder.packs {
+                Some(mut packs) => {
+                    packs.insert(pack);
+                    packs
+                }
+                None => PackSet::single(pack),
+            };
+            builder.packs = Some(packs);
+            builder.set(|b| b.repertoire(Repertoire::packs(packs)));
+            Ok(())
+        })
+    }
+}
+
+/// Set the inclusive bounds for `unit`: `min` when `has_min != 0` and `max` when `has_max != 0`.
+/// Neither removes the limit.
+///
+/// # Safety
+/// `builder` must be a live builder handle that no other call uses concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_limit(
+    builder: *mut TpPolicyBuilder,
+    unit: TpUnit,
+    has_min: u8,
+    min: u64,
+    has_max: u8,
+    max: u64,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        with_builder(builder, |builder| {
+            let unit = match unit {
+                TP_UNIT_BYTES => Unit::Bytes,
+                TP_UNIT_SCALARS => Unit::Scalars,
+                TP_UNIT_UTF16 => Unit::Utf16Units,
+                TP_UNIT_GRAPHEMES => Unit::Graphemes,
+                _ => return Err(TP_STATUS_INVALID_ARGUMENT),
+            };
+            let bounds = LimitBounds {
+                min: (has_min != 0).then_some(min),
+                max: (has_max != 0).then_some(max),
+            };
+            builder.set(|b| b.limit(unit, bounds));
+            Ok(())
+        })
+    }
+}
+
+/// Set byte-order-mark handling: `TP_BOM_TEXT` keeps a leading U+FEFF as text, `TP_BOM_STRIP`
+/// removes an exact initial signature of the declared encoding.
+///
+/// # Safety
+/// `builder` must be a live builder handle that no other call uses concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_bom(
+    builder: *mut TpPolicyBuilder,
+    bom: TpBom,
+) -> TpStatus {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        with_builder(builder, |builder| {
+            let bom = match bom {
+                TP_BOM_TEXT => BomMode::Text,
+                TP_BOM_STRIP => BomMode::StripEncodedSignature,
+                _ => return Err(TP_STATUS_INVALID_ARGUMENT),
+            };
+            builder.set(|b| b.bom(bom));
+            Ok(())
+        })
+    }
+}
+
+/// Build a policy from the builder's settings. The builder stays usable and owned by the caller.
+///
+/// # Safety
+/// - `builder` must be a live builder handle that no other call uses concurrently.
+/// - `out_policy` must be non-null and writable.
+/// - If `err_len` is non-null, it must be writable.
+/// - If `err_cap > 0`, `err_buf` must be non-null and writable for `err_cap` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_build(
+    builder: *const TpPolicyBuilder,
+    out_policy: *mut *mut TpPolicy,
+    err_buf: *mut u8,
+    err_cap: usize,
+    err_len: *mut usize,
+) -> TpStatus {
+    run_status_ffi(|| {
+        // SAFETY: Upheld by the caller.
+        if let Err(status) = unsafe { begin_policy_output(out_policy, err_buf, err_cap, err_len) } {
+            return status;
+        }
+        // SAFETY: Caller guarantees `builder` is `NULL` or a live builder handle.
+        let Some(builder) = (unsafe { builder.as_ref() }) else {
+            return TP_STATUS_INVALID_ARGUMENT;
+        };
+        match builder.builder.clone().build() {
+            // SAFETY: `out_policy` is non-null and writable.
+            Ok(policy) => unsafe { store_policy(policy, out_policy) },
+            Err(BuildError::AllocationFailed) => TP_STATUS_ALLOCATION_FAILED,
+            // SAFETY: `err_buf`/`err_len` validity upheld by caller and checked above.
+            Err(err) => unsafe { policy_error(&err, err_buf, err_cap, err_len) },
+        }
+    })
+}
+
+/// Free a policy builder handle (`NULL` is a safe no-op).
+///
+/// # Safety
+/// `builder` must either be `NULL` or a handle returned by `tp_policy_builder_new` that has not
+/// already been freed and that no other call uses concurrently.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tp_policy_builder_free(builder: *mut TpPolicyBuilder) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: Caller guarantees unique ownership of `builder` or `NULL`.
+        unsafe {
+            free_boxed(builder);
+        }
+    }));
 }
 
 /// Evaluate raw encoded bytes under `policy`.
@@ -796,23 +971,6 @@ pub unsafe extern "C" fn tp_evaluate_utf16(
     })
 }
 
-/// The installed edition named by `edition_ptr`/`edition_len`, or `TP_STATUS_UNSUPPORTED`.
-///
-/// # Safety
-/// If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
-unsafe fn edition_from_raw(
-    edition_ptr: *const u8,
-    edition_len: usize,
-) -> Result<Edition, TpStatus> {
-    // SAFETY: Caller guarantees `edition_ptr` is valid for `edition_len` bytes when nonzero.
-    let bytes = unsafe { slice_from_raw_bytes(edition_ptr, edition_len) }
-        .ok_or(TP_STATUS_INVALID_ARGUMENT)?;
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(Edition::from_id)
-        .ok_or(TP_STATUS_UNSUPPORTED)
-}
-
 fn write_scripts(
     edition: Edition,
     input: Input<'_>,
@@ -870,7 +1028,7 @@ pub unsafe extern "C" fn tp_scripts_bytes(
             _ => return TP_STATUS_INVALID_ARGUMENT,
         };
         // SAFETY: Caller guarantees the edition ID bytes are valid.
-        let edition = match unsafe { edition_from_raw(edition_ptr, edition_len) } {
+        let edition = match unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) } {
             Ok(edition) => edition,
             Err(status) => return status,
         };
@@ -912,7 +1070,7 @@ pub unsafe extern "C" fn tp_scripts_utf16(
             return TP_STATUS_INVALID_ARGUMENT;
         };
         // SAFETY: Caller guarantees the edition ID bytes are valid.
-        let edition = match unsafe { edition_from_raw(edition_ptr, edition_len) } {
+        let edition = match unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) } {
             Ok(edition) => edition,
             Err(status) => return status,
         };

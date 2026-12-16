@@ -2,9 +2,9 @@
 use crate::Edition;
 
 use crate::accounting::WorkMeter;
-use crate::{Budget, Exhaustion, PolicyBuilder, Profile, Repertoire, ReportOptions, RuleId};
+use crate::{Action, Budget, Exhaustion, PolicyBuilder, Repertoire, ReportOptions, RuleId};
 #[cfg(feature = "emoji-data")]
-use crate::{DecidingTarget, Outcome};
+use crate::{DecidingTarget, Outcome, Policy};
 
 #[cfg(feature = "emoji-data")]
 #[path = "../../../../bounded-unicode/src/normalization/composition.rs"]
@@ -29,19 +29,16 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
         .with_work(u64::MAX)
         .with_output_bytes(u64::MAX);
     let opts = ReportOptions::new().counts(false).findings(0);
-    let reject_profiles: Vec<(RuleId, Profile)> = RuleId::ALL
+    let reject_profiles: Vec<(RuleId, Policy)> = RuleId::ALL
         .iter()
         .copied()
         .filter(|id| !id.descriptor().is_repairable())
         .map(|id| {
-            let profile = Profile::from_resolved_policy(
-                PolicyBuilder::new()
-                    .repertoire(Repertoire::unrestricted())
-                    .reject(id)
-                    .build()
-                    .unwrap(),
-            )
-            .unwrap();
+            let profile = PolicyBuilder::new(Edition::U18_0_2026)
+                .repertoire(Repertoire::unrestricted())
+                .action(id, Action::Reject)
+                .build()
+                .unwrap();
             (id, profile)
         })
         .collect();
@@ -131,14 +128,11 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
         .with_input_bytes(u64::MAX)
         .with_work(u64::MAX)
         .with_output_bytes(u64::MAX);
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(&[RuleId::NON_NFC_V1])
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
     let mut rows = 0;
     for line in
         include_str!("../../../../bounded-unicode/tools/ucd-18.0.0/NormalizationTest.txt").lines()

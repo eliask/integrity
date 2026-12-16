@@ -1,564 +1,4 @@
 {
-  "derived_builders": {
-    "duplicate-graphemes-max": {
-      "base": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "limits": {
-          "graphemes": {
-            "max": 100
-          }
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "schema": 1
-      },
-      "error": "DuplicateLimit",
-      "set": [
-        {
-          "limits": {
-            "graphemes": {
-              "max": 80
-            }
-          }
-        },
-        {
-          "limits": {
-            "graphemes": {
-              "max": 80
-            }
-          }
-        }
-      ]
-    },
-    "greek-packs": {
-      "base": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "limits": {
-          "graphemes": {
-            "max": 100
-          }
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "schema": 1
-      },
-      "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"prose@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"graphemes\":{\"max\":100}},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"greek-limited@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-      "expanded": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": "prose@1",
-        "ingress": {
-          "bom": "text",
-          "mode": "strict"
-        },
-        "limits": {
-          "graphemes": {
-            "max": 100
-          }
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "greek-limited@1"
-          ]
-        },
-        "rules": [
-          {
-            "action": "reject",
-            "id": "bidi-controls@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "controls-except-lf@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "cr@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "detached-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "excessive-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "hyphen-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "invisibles@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "line-end-whitespace@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "non-nfc@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "nonstandard-separators@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "paste-debris@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "private-use@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "space-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "tag-payloads@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "unassigned@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ],
-        "schema": 1,
-        "semantics": "core@1"
-      },
-      "set": [
-        {
-          "repertoire": {
-            "mode": "packs",
-            "packs": [
-              "greek-limited@1"
-            ]
-          }
-        }
-      ],
-      "sha256": "122da0ed554a7b9032e8054d5b0ec2cb003e029d70eb6955e238ca37ab79dbc3"
-    },
-    "greek-packs-max-80": {
-      "base": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "limits": {
-          "graphemes": {
-            "max": 100
-          }
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "schema": 1
-      },
-      "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"prose@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"graphemes\":{\"max\":80}},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"greek-limited@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-      "expanded": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": "prose@1",
-        "ingress": {
-          "bom": "text",
-          "mode": "strict"
-        },
-        "limits": {
-          "graphemes": {
-            "max": 80
-          }
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "greek-limited@1"
-          ]
-        },
-        "rules": [
-          {
-            "action": "reject",
-            "id": "bidi-controls@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "controls-except-lf@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "cr@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "detached-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "excessive-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "hyphen-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "invisibles@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "line-end-whitespace@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "non-nfc@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "nonstandard-separators@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "paste-debris@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "private-use@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "space-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "tag-payloads@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "unassigned@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ],
-        "schema": 1,
-        "semantics": "core@1"
-      },
-      "set": [
-        {
-          "repertoire": {
-            "mode": "packs",
-            "packs": [
-              "greek-limited@1"
-            ]
-          }
-        },
-        {
-          "limits": {
-            "graphemes": {
-              "max": 80
-            }
-          }
-        }
-      ],
-      "sha256": "831cb6d6aebfe497c155f80bef14dd4e00191107cf49b1b8c0baf413ce27f42f"
-    },
-    "unrestricted": {
-      "base": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "limits": {
-          "graphemes": {
-            "max": 100
-          }
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "schema": 1
-      },
-      "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"prose@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"graphemes\":{\"max\":100}},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-      "expanded": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": "prose@1",
-        "ingress": {
-          "bom": "text",
-          "mode": "strict"
-        },
-        "limits": {
-          "graphemes": {
-            "max": 100
-          }
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "action": "reject",
-            "id": "bidi-controls@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "controls-except-lf@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "cr@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "detached-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "excessive-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "hyphen-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "invisibles@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "line-end-whitespace@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "non-nfc@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "nonstandard-separators@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "paste-debris@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "private-use@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "space-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "tag-payloads@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "unassigned@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ],
-        "schema": 1,
-        "semantics": "core@1"
-      },
-      "set": [
-        {
-          "repertoire": {
-            "mode": "unrestricted"
-          }
-        }
-      ],
-      "sha256": "76383147803a2c5fe77f8c0d1972c7db78e7a95a9a93fb0ea06797ab7ac10913"
-    }
-  },
   "edition": {
     "canonical": "{\"algorithms\":{\"emoji_sequences\":{\"revision\":31,\"standard\":\"uts-51\",\"tailorings\":[\"cldr-annex-c@1\"]},\"grapheme\":{\"revision\":49,\"standard\":\"uax-29\",\"tailorings\":[]},\"normalization\":{\"revision\":58,\"standard\":\"uax-15\",\"tailorings\":[]},\"script_extensions\":{\"revision\":41,\"standard\":\"uax-24\",\"tailorings\":[]}},\"cldr\":\"49\",\"emoji\":\"18.0\",\"files\":{\"DerivedCoreProperties.txt\":\"09c928886a178fcafd93c29e4bd59073a058e5a100b716d425cb563ab50f68c9\",\"DerivedJoiningType.txt\":\"e2408ff2c92b175b0f7bf62c989bbb54c7b077528fe31f8d69b96fa09e7d61ed\",\"DerivedNormalizationProps.txt\":\"98ac7f67d985fe781e317f6182e885e94cabb0c314769e6dd73e48b226931ccd\",\"GraphemeBreakProperty.txt\":\"0839dcb79e4ac639ecd538b1abf7c9d22e3f9dd265b7e182d33627aa4d75b45a\",\"GraphemeBreakTest.txt\":\"b0cf047ee94485bbdc846de2b902f5f8a815f6b674f9d04223cddadd91c9df31\",\"IVD_Sequences.txt\":\"2b466659c2bfde1c52e60bd9fc883ab14dfa5c583df024b80352420265d2cd87\",\"IdentifierStatus.txt\":\"5863c7d99ca18f213c41c7318aa5528bebfb6d32ec0f1d5944e37192c119aebd\",\"LineBreak.txt\":\"ae8cf1970c73f3f1a12d77852df96c4b2b1723ca8b388e36bb5739250c6849de\",\"NormalizationTest.txt\":\"25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3\",\"PropList.txt\":\"f438f532e8737bb8a2702126cdf9c4af5e357c58c7acf9d9eb2fc7c1a1d955d6\",\"PropertyValueAliases.txt\":\"06c4c8eaf7b0bf34abe73b113da1215bd784ac254d4c223600b90267caa4bbbd\",\"ScriptExtensions.txt\":\"5c9d34a922f687726f2a8bcf57d49f905987e51f1b21b58c95a00fbe255cec23\",\"Scripts.txt\":\"0071fd81b6aeae25f6e8bce8efec3066a6476a91b49bdb2f52dc76e817862a6a\",\"StandardizedVariants.txt\":\"c7ae634a7e2bb0932258548a1e81df984fbb38e30cecf4269391d6a4f94581ac\",\"UNICODE-LICENSE.txt\":\"e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96\",\"UnicodeData.txt\":\"0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950\",\"Unihan_Selected.txt\":\"0e39c83f6e0c4b35a93b40e96694079d5f594af6da7357fc85197dd78586a10c\",\"emoji-data.txt\":\"80d00f8e616a0ef27fd6b8de3b758c06383b5d917e2977709578e68baf733bf1\",\"emoji-sequences.txt\":\"1823dce71f3dd9cb0ad1976797baee4ffbdc1909756f43af8ce4c57f732843a4\",\"emoji-test.txt\":\"8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a\",\"emoji-variation-sequences.txt\":\"ff1707564aa1f1b2fcf4ec92d609d4cb26940bc0d4dcf07f5328ad6879e84da3\",\"emoji-zwj-sequences.txt\":\"f61b5213bdf85a57741a9f903cb38d0f39a3d13be6ff4aca3b39857e859a9191\",\"region.xml\":\"e751e0eedd46b52c38f3cdb72b0fab61ac8b48e052e8b28ba74b6ac26c4c8cb1\",\"subdivision.xml\":\"93b12c9d55938266c96d44a7ccbb66800afeef4f9dd48b0dc16edfab89833d95\"},\"id\":\"u18.0.0-e18.0-cldr49-r1\",\"manifest_schema\":1,\"unicode\":\"18.0.0\"}",
     "manifest": {
@@ -620,613 +60,171 @@
     },
     "sha256": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded"
   },
-  "policies": {
-    "custom": {
-      "builder": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "limits": {
-          "bytes": {
-            "max": 96
-          },
-          "graphemes": {
-            "min": 1
-          }
-        },
-        "reject": [
-          "controls@1",
-          "bidi-controls@1"
-        ],
-        "repair": [
-          "non-nfc@1"
-        ],
-        "repertoire": "unrestricted"
-      },
-      "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"bytes\":{\"max\":96},\"graphemes\":{\"min\":1}},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-      "expanded": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "bom": "text",
-          "mode": "strict"
-        },
-        "limits": {
-          "bytes": {
-            "max": 96
-          },
-          "graphemes": {
-            "min": 1
-          }
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "action": "reject",
-            "id": "bidi-controls@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "controls@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "non-nfc@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ],
-        "schema": 1,
-        "semantics": "core@1"
-      },
-      "sha256": "fb8cf5d99ebf8183684b4c47ff4b661481c0e51ac684f35baec33ac24bcd75fe"
-    },
-    "label@1": {
-      "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"label@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"graphemes\":{\"max\":80}},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"greek-limited@1\",\"latin@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"blank@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"line-breaks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"mixed-script-words@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"outer-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"repeated-spaces@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"styled-alphanumerics@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-      "compact": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": "label@1",
-        "limits": {
-          "graphemes": {
-            "max": 80
-          }
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1",
-            "greek-limited@1"
-          ]
-        },
-        "schema": 1
-      },
-      "expanded": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": "label@1",
-        "ingress": {
-          "bom": "text",
-          "mode": "strict"
-        },
-        "limits": {
-          "graphemes": {
-            "max": 80
-          }
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "greek-limited@1",
-            "latin@1"
-          ]
-        },
-        "rules": [
-          {
-            "action": "reject",
-            "id": "bidi-controls@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "blank@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "controls-except-lf@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "cr@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "detached-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "excessive-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "hyphen-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "invisibles@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "line-breaks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "mixed-script-words@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "non-nfc@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "nonstandard-separators@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "outer-whitespace@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "paste-debris@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "private-use@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "repeated-spaces@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "space-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "styled-alphanumerics@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "tag-payloads@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "unassigned@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ],
-        "schema": 1,
-        "semantics": "core@1"
-      },
-      "sha256": "aa37a523e2713c1c29586f93f06077c8a7775dae75de95c96d38f4ec1ef6cbc4"
-    },
-    "prose@1": {
-      "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"prose@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"latin@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-      "compact": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "schema": 1
-      },
-      "expanded": {
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": "prose@1",
-        "ingress": {
-          "bom": "text",
-          "mode": "strict"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        },
-        "rules": [
-          {
-            "action": "reject",
-            "id": "bidi-controls@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "controls-except-lf@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "cr@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "detached-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "excessive-marks@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "hyphen-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "invisibles@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "line-end-whitespace@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "non-nfc@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "nonstandard-separators@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "paste-debris@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "private-use@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "repair",
-            "id": "space-variants@1",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "tag-payloads@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "action": "reject",
-            "id": "unassigned@1",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ],
-        "schema": 1,
-        "semantics": "core@1"
-      },
-      "sha256": "1529e725d7362276077de9465684f6378cf9959d311dab703129444a3712d43f"
-    }
-  },
   "policy_strings": {
     "invalid": {
+      "bom-value": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=signature:4d6a3cd8cb942e92"
+      },
+      "bounds-without-dots": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=80:0193c31a0008eec6"
+      },
       "checksum-after-truncated-settings": {
         "error": "ChecksumMismatch",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bidi-controls@1=reject,bytes=..96,controls@1=reject,graphemes=1..:fb8cf5d99ebf8183"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bytes=..96,graphemes=1..40,scalars=1..:e892f05b32faeb25"
       },
       "checksum-changed": {
         "error": "ChecksumMismatch",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d736227e"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e217e"
       },
       "checksum-missing": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject"
       },
-      "checksum-of-unnamed-policy": {
+      "checksum-of-other-body": {
         "error": "ChecksumMismatch",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:079242d2d9e9da04"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:c09ce6d2ebc8d4aa"
       },
       "checksum-too-short": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d736227"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e217"
       },
       "checksum-uppercase": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529E725D7362276"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2CAC4230670E2171"
       },
       "conflicting-limits": {
         "error": "ConflictingLimits",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bytes=5..4:3c31cee84734d266"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=5..4:8b76706bc9e4dd6a"
+      },
+      "custom-base-section": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:latin@1:emoji@1=reject:3df918bbe48565ca"
+      },
+      "custom-section": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:36562da6153d3677"
       },
       "duplicate-limit": {
         "error": "Duplicate",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:label@1:greek-limited@1+latin@1:graphemes=..80,graphemes=1..:aa37a523e2713c1c"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:graphemes=..80,graphemes=1..:01f85f51d61c418f"
       },
       "duplicate-pack": {
         "error": "Duplicate",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1+latin@1:1529e725d7362276"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1+latin@1:044949a3a25d3b6b"
       },
       "duplicate-rule": {
         "error": "Duplicate",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bidi-controls@1=reject,bidi-controls@1=reject,bytes=..96,controls@1=reject,graphemes=1..,non-nfc@1=repair:fb8cf5d99ebf8183"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bidi-controls@1=reject:51698962390c76d3"
       },
       "edition-malformed": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49:prose@1:latin@1:1529e725d7362276"
+        "string": "tp1:u18.0.0-e18.0-cldr49:latin@1:e515cb37c56694f7"
       },
       "edition-missing": {
         "error": "InvalidSyntax",
-        "string": "tp1:prose@1:latin@1:1529e725d7362276"
+        "string": "tp1:latin@1:f01f24b5201817e6"
       },
       "edition-unsupported": {
         "error": "UnsupportedEdition",
-        "string": "tp1:u19.0.0-e19.0-cldr50-r1:prose@1:latin@1:1529e725d7362276"
+        "string": "tp1:u19.0.0-e19.0-cldr50-r1:latin@1:3ab7abfd7a76e2f7"
       },
       "empty-bounds": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bytes=..:3c31cee84734d266"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..:cd132aae153b827a"
+      },
+      "empty-repertoire": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1::emoji@1=reject:eda7554d802c7294"
       },
       "empty-settings-section": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1::1529e725d7362276"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1::78bef164970fbd91"
       },
       "integer-out-of-range": {
         "error": "IntegerOutOfRange",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bytes=..9007199254740992:3c31cee84734d266"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..9007199254740992:674606deb1b99f35"
       },
       "invalid-action": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:emoji@1=block:3c31cee84734d266"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=block:f2705f7547d6f3e0"
       },
       "leading-zero": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:label@1:greek-limited@1+latin@1:graphemes=..080:aa37a523e2713c1c"
-      },
-      "longer-base": {
-        "error": "Noncanonical",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:079242d2d9e9da04"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..080,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:a5c950542701ef00"
       },
       "no-repair": {
         "error": "NoRepair",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:emoji@1=repair:3c31cee84734d266"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=repair:fa87898444d82084"
+      },
+      "off": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@1=off:5ebf647af51ec80a"
       },
       "pack-order": {
         "error": "Noncanonical",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:label@1:latin@1+greek-limited@1:graphemes=..80:aa37a523e2713c1c"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1+greek-limited@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:b4ee0b8410670e52"
       },
       "percent-encoded": {
         "error": "InvalidSyntax",
-        "string": "tp1%3Au18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276"
+        "string": "tp1%3Au18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171"
+      },
+      "permit": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:emoji@1=permit:32dce689034c5be3"
       },
       "plus-decoded-as-space": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:label@1:greek-limited@1 latin@1:graphemes=..80:aa37a523e2713c1c"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1 latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:c09ce6d2ebc8d4aa"
+      },
+      "preset-section": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:153a3e9f7c769519"
       },
       "redundant-bom": {
         "error": "RedundantSetting",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:bom=text:1529e725d7362276"
-      },
-      "redundant-off": {
-        "error": "RedundantSetting",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:emoji@1=off:3c31cee84734d266"
-      },
-      "redundant-override": {
-        "error": "RedundantSetting",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:latin@1:cr@1=repair:079242d2d9e9da04"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bom=text:32ebee7891a5b2bd"
       },
       "reserved-member": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:patterns=x:3c31cee84734d266"
-      },
-      "rule-on-named-field": {
-        "error": "FieldRuleMismatch",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:emoji@1=reject:1529e725d7362276"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:patterns=x:74631409562eed24"
       },
       "setting-order": {
         "error": "Noncanonical",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bytes=..96,bidi-controls@1=reject,controls@1=reject,graphemes=1..,non-nfc@1=repair:fb8cf5d99ebf8183"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=..96,bidi-controls@1=reject,graphemes=1..40,scalars=1..,utf16=2..50:f2fff8d1796ec54c"
       },
-      "short-longer-base": {
-        "error": "Noncanonical",
-        "string": "custom:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject"
-      },
-      "short-missing-repertoire": {
+      "short-form": {
         "error": "InvalidSyntax",
-        "string": "prose@1"
+        "string": "prose@1:latin@1"
       },
-      "short-pack-order": {
-        "error": "Noncanonical",
-        "string": "label@1:latin@1+greek-limited@1:graphemes=..80"
-      },
-      "short-redundant-override": {
-        "error": "RedundantSetting",
-        "string": "custom+prose@1:latin@1:cr@1=repair"
-      },
-      "short-setting-order": {
-        "error": "Noncanonical",
-        "string": "custom:any:bytes=..96,bidi-controls@1=reject,controls@1=reject,graphemes=1..,non-nfc@1=repair"
-      },
-      "short-settings-with-checksum": {
-        "error": "UnexpectedChecksum",
-        "string": "label@1:greek-limited@1+latin@1:graphemes=..80:aa37a523e2713c1c"
-      },
-      "short-with-checksum": {
-        "error": "UnexpectedChecksum",
-        "string": "prose@1:latin@1:1529e725d7362276"
-      },
-      "short-with-edition": {
+      "short-form-repertoire": {
         "error": "InvalidSyntax",
-        "string": "u18.0.0-e18.0-cldr49-r1:prose@1:latin@1"
+        "string": "any"
+      },
+      "short-form-with-checksum": {
+        "error": "InvalidSyntax",
+        "string": "prose@1:latin@1:2cac4230670e2171"
+      },
+      "trailing-newline": {
+        "error": "InvalidSyntax",
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171\n"
       },
       "trailing-space": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276 "
-      },
-      "unknown-field": {
-        "error": "UnknownId",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@9:latin@1:1529e725d7362276"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171 "
       },
       "unknown-pack": {
         "error": "UnknownId",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@2:1529e725d7362276"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@2:33764d79cd0dd4bb"
       },
       "unknown-rule": {
         "error": "UnknownId",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:emoji@2=reject:fa490e00a501bbc1"
-      },
-      "unsupported-base": {
-        "error": "InvalidSyntax",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@2:latin@1:079242d2d9e9da04"
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:emoji@2=reject:0a0a4dbff1394a97"
       },
       "unsupported-version": {
         "error": "UnsupportedVersion",
-        "string": "tp2:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276"
+        "string": "tp2:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171"
       },
       "unsupported-version-other-bytes": {
         "error": "UnsupportedVersion",
@@ -1234,123 +232,581 @@
       },
       "uppercase-marker": {
         "error": "InvalidSyntax",
-        "string": "TP1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276"
+        "string": "TP1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171"
       }
     },
-    "unformattable": {
-      "patterns": {
-        "document": "{\"schema\":1,\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"field\":\"prose@1\",\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"latin@1\"]},\"patterns\":[{}]}",
-        "error": "UnsupportedExtension"
+    "short": {
+      "any": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057",
+        "short": "any"
       },
-      "repertoire-additions": {
-        "document": "{\"schema\":1,\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"field\":\"prose@1\",\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"latin@1\"],\"additions\":[\"x\"]}}",
-        "error": "UnsupportedExtension"
+      "any:invisibles@1=reject": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:invisibles@1=reject:1919051dcf6a066e",
+        "short": "any:invisibles@1=reject"
       },
-      "repertoire-exclusions": {
-        "document": "{\"schema\":1,\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"field\":\"prose@1\",\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"latin@1\"],\"exclusions\":[\"x\"]}}",
-        "error": "UnsupportedExtension"
+      "cjk-limited@1+latin@1:bytes=0..,emoji@1=reject": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:cjk-limited@1+latin@1:bytes=0..,emoji@1=reject:0c16f2612cd6a19a",
+        "short": "cjk-limited@1+latin@1:bytes=0..,emoji@1=reject"
       },
-      "rule-exceptions": {
-        "document": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"bytes\":{\"max\":96},\"graphemes\":{\"min\":1}},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"exceptions\":[{}],\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "error": "UnsupportedExtension"
+      "label@1:any": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:06304f32a7d606f7",
+        "short": "label@1:any"
+      },
+      "label@1:any:bom=strip,outer-whitespace@1=permit": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:86f19258838eb22c",
+        "short": "label@1:any:bom=strip,outer-whitespace@1=permit"
+      },
+      "label@1:greek-limited@1+latin@1:graphemes=..80": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:c09ce6d2ebc8d4aa",
+        "short": "label@1:greek-limited@1+latin@1:graphemes=..80"
+      },
+      "latin@1": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:aee5eb225a329274",
+        "short": "latin@1"
+      },
+      "prose@1:any": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7070ecc4540607ed",
+        "short": "prose@1:any"
+      },
+      "prose@1:any:bytes=..65535,line-end-whitespace@1=reject": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bytes=..65535,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:56ce74b310cb4e83",
+        "short": "prose@1:any:bytes=..65535,line-end-whitespace@1=reject"
+      },
+      "prose@1:any:line-end-whitespace@1=permit": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:50529ab4001eff10",
+        "short": "prose@1:any:line-end-whitespace@1=permit"
+      },
+      "prose@1:any:mixed-script-words@1=reject": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2e77ee724771f9e3",
+        "short": "prose@1:any:mixed-script-words@1=reject"
+      },
+      "prose@1:latin@1:emoji@1=reject": {
+        "pinned": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:00fceb6e08de9510",
+        "short": "prose@1:latin@1:emoji@1=reject"
+      }
+    },
+    "short_invalid": {
+      "bom-text": {
+        "error": "RedundantSetting",
+        "short": "prose@1:any:bom=text"
+      },
+      "custom": {
+        "error": "InvalidSyntax",
+        "short": "custom:any"
+      },
+      "custom-base": {
+        "error": "InvalidSyntax",
+        "short": "custom+prose@1:latin@1:emoji@1=reject"
+      },
+      "duplicate-setting": {
+        "error": "Duplicate",
+        "short": "any:emoji@1=reject,emoji@1=reject"
+      },
+      "off": {
+        "error": "InvalidSyntax",
+        "short": "prose@1:any:paste-debris@1=off"
+      },
+      "pack-order": {
+        "error": "Noncanonical",
+        "short": "label@1:latin@1+greek-limited@1"
+      },
+      "permit-for-absent-rule": {
+        "error": "RedundantSetting",
+        "short": "prose@1:any:emoji@1=permit"
+      },
+      "permit-without-preset": {
+        "error": "RedundantSetting",
+        "short": "any:emoji@1=permit"
+      },
+      "preset-without-repertoire": {
+        "error": "InvalidSyntax",
+        "short": "prose@1"
+      },
+      "same-action-as-preset": {
+        "error": "RedundantSetting",
+        "short": "prose@1:any:cr@1=repair"
+      },
+      "setting-order": {
+        "error": "Noncanonical",
+        "short": "any:emoji@1=reject,bidi-controls@1=reject"
+      },
+      "settings-with-checksum": {
+        "error": "UnexpectedChecksum",
+        "short": "any:emoji@1=reject:2d711642b726b044"
+      },
+      "too-many-sections": {
+        "error": "InvalidSyntax",
+        "short": "prose@1:any:emoji@1=reject:bom=strip"
+      },
+      "unknown-preset": {
+        "error": "UnknownId",
+        "short": "prose@9:any"
+      },
+      "with-checksum": {
+        "error": "UnexpectedChecksum",
+        "short": "prose@1:latin@1:2d711642b726b044"
+      },
+      "with-edition": {
+        "error": "InvalidSyntax",
+        "short": "u18.0.0-e18.0-cldr49-r1:prose@1:latin@1"
       }
     },
     "valid": {
-      "all-packs": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"label@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"cjk-limited@1\",\"cyrillic-limited@1\",\"greek-limited@1\",\"latin@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"blank@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"line-breaks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"mixed-script-words@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"outer-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"repeated-spaces@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"styled-alphanumerics@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "21824b62f978c4655beba8d9524e2eac3bb61d7ca8600ce635fc0722becf0eab",
-        "short": "label@1:cjk-limited@1+cyrillic-limited@1+greek-limited@1+latin@1",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:label@1:cjk-limited@1+cyrillic-limited@1+greek-limited@1+latin@1:21824b62f978c465"
-      },
-      "base-empty": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"cjk-limited@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"emoji@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "fa490e00a501bbc197c36b70bb4d12c24415570c045d9b4dcec8dde1864c510d",
-        "short": "custom:cjk-limited@1:emoji@1=reject",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:cjk-limited@1:emoji@1=reject:fa490e00a501bbc1"
-      },
-      "base-label": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"latin@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"blank@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"line-breaks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"mixed-script-words@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"repeated-spaces@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"styled-alphanumerics@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "df1ec2c0b75d3d1fa46bbc3ee49f88de11007ecc50a112af215c0af6079d0ad8",
-        "short": "custom+label@1:latin@1:outer-whitespace@1=off",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+label@1:latin@1:outer-whitespace@1=off:df1ec2c0b75d3d1f"
-      },
-      "base-prose": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"graphemes\":{\"max\":80}},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"greek-limited@1\",\"latin@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"emoji@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "1df30f4916ee9b1f616234c36d11121280a471ce32182549c9086b18c279f685",
-        "short": "custom+prose@1:greek-limited@1+latin@1:emoji@1=reject,graphemes=..80,paste-debris@1=off",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:greek-limited@1+latin@1:emoji@1=reject,graphemes=..80,paste-debris@1=off:1df30f4916ee9b1f"
-      },
       "bom-strip": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"label@1\",\"ingress\":{\"bom\":\"strip-encoded-signature\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"blank@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"line-breaks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"mixed-script-words@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"outer-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"repeated-spaces@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"styled-alphanumerics@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "3aae8d21583880b625bcbb958dd9a9e6ff212bb2b35f1b2423001f583915400c",
-        "short": "label@1:any:bom=strip",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:label@1:any:bom=strip:3aae8d21583880b6"
+        "bom": "strip",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "blank@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-breaks@1": "reject",
+          "mixed-script-words@1": "reject",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "outer-whitespace@1": "repair",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "repeated-spaces@1": "reject",
+          "space-variants@1": "repair",
+          "styled-alphanumerics@1": "reject",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:a13731eef087b886"
       },
       "bom-strip-sorted": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"strip-encoded-signature\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "d40e7ced863d5b6cfca200730fc7b3afb6b7fdd970722b9f1b6db2fc8082f2e3",
-        "short": "custom:any:bidi-controls@1=reject,bom=strip,controls@1=reject",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bidi-controls@1=reject,bom=strip,controls@1=reject:d40e7ced863d5b6c"
+        "bom": "strip",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "controls@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bom=strip,controls@1=reject:0336f1f5f0a3900b"
       },
-      "custom": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"bytes\":{\"max\":96},\"graphemes\":{\"min\":1}},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "fb8cf5d99ebf8183684b4c47ff4b661481c0e51ac684f35baec33ac24bcd75fe",
-        "short": "custom:any:bidi-controls@1=reject,bytes=..96,controls@1=reject,graphemes=1..,non-nfc@1=repair",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bidi-controls@1=reject,bytes=..96,controls@1=reject,graphemes=1..,non-nfc@1=repair:fb8cf5d99ebf8183"
+      "display-name": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {
+          "bytes": {
+            "max": 640,
+            "min": null
+          },
+          "graphemes": {
+            "max": 64,
+            "min": null
+          }
+        },
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "blank@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-breaks@1": "reject",
+          "mixed-script-words@1": "reject",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "outer-whitespace@1": "repair",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "repeated-spaces@1": "reject",
+          "space-variants@1": "repair",
+          "styled-alphanumerics@1": "reject",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,bytes=..640,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..64,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:1fc4d8fb448edd76"
       },
-      "empty-rules": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "3c31cee84734d266ecc53bd4088e815865a99eddb79be9d53e14824f4e4748ab",
-        "short": "custom:any",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:3c31cee84734d266"
+      "every-repair": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": "any",
+        "rules": {
+          "cr@1": "repair",
+          "hyphen-variants@1": "repair",
+          "line-end-whitespace@1": "repair",
+          "non-nfc@1": "repair",
+          "outer-whitespace@1": "repair",
+          "paste-debris@1": "repair",
+          "space-variants@1": "repair"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,hyphen-variants@1=repair,line-end-whitespace@1=repair,non-nfc@1=repair,outer-whitespace@1=repair,paste-debris@1=repair,space-variants@1=repair:ddbdc212d44e4c6f"
+      },
+      "every-rule-rejects": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "blank@1": "reject",
+          "controls-except-lf@1": "reject",
+          "controls-except-tab-lf@1": "reject",
+          "controls@1": "reject",
+          "cr@1": "reject",
+          "detached-marks@1": "reject",
+          "emoji@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "reject",
+          "invisibles@1": "reject",
+          "line-breaks@1": "reject",
+          "line-end-whitespace@1": "reject",
+          "mixed-script-words@1": "reject",
+          "non-nfc@1": "reject",
+          "nonstandard-separators@1": "reject",
+          "outer-whitespace@1": "reject",
+          "paste-debris@1": "reject",
+          "private-use@1": "reject",
+          "repeated-spaces@1": "reject",
+          "space-variants@1": "reject",
+          "styled-alphanumerics@1": "reject",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,controls-except-tab-lf@1=reject,controls@1=reject,cr@1=reject,detached-marks@1=reject,emoji@1=reject,excessive-marks@1=reject,hyphen-variants@1=reject,invisibles@1=reject,line-breaks@1=reject,line-end-whitespace@1=reject,mixed-script-words@1=reject,non-nfc@1=reject,nonstandard-separators@1=reject,outer-whitespace@1=reject,paste-debris@1=reject,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=reject,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:5079889dbc153633"
+      },
+      "every-unit": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {
+          "bytes": {
+            "max": 96,
+            "min": null
+          },
+          "graphemes": {
+            "max": 40,
+            "min": 1
+          },
+          "scalars": {
+            "max": null,
+            "min": 1
+          },
+          "utf16": {
+            "max": 50,
+            "min": 2
+          }
+        },
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bytes=..96,graphemes=1..40,scalars=1..,utf16=2..50:e892f05b32faeb25"
       },
       "explicit-zero": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"prose@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"bytes\":{\"min\":0},\"utf16\":{\"max\":0,\"min\":0}},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "de5eb14e43cad9f1dbe0624e0db2a082a433d0609df752bd7878a48e66de62fa",
-        "short": "prose@1:any:bytes=0..,utf16=0..0",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:any:bytes=0..,utf16=0..0:de5eb14e43cad9f1"
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {
+          "bytes": {
+            "max": null,
+            "min": 0
+          },
+          "scalars": {
+            "max": 0,
+            "min": null
+          },
+          "utf16": {
+            "max": 0,
+            "min": 0
+          }
+        },
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-end-whitespace@1": "repair",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "space-variants@1": "repair",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bytes=0..,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,scalars=..0,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,utf16=0..0:420b6be2265981d5"
       },
-      "label": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"label@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"graphemes\":{\"max\":80}},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"greek-limited@1\",\"latin@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"blank@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"line-breaks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"mixed-script-words@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"outer-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"repeated-spaces@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"styled-alphanumerics@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "aa37a523e2713c1c29586f93f06077c8a7775dae75de95c96d38f4ec1ef6cbc4",
-        "short": "label@1:greek-limited@1+latin@1:graphemes=..80",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:label@1:greek-limited@1+latin@1:graphemes=..80:aa37a523e2713c1c"
+      "label-all-packs": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": [
+          "cjk-limited@1",
+          "cyrillic-limited@1",
+          "greek-limited@1",
+          "latin@1"
+        ],
+        "rules": {
+          "bidi-controls@1": "reject",
+          "blank@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-breaks@1": "reject",
+          "mixed-script-words@1": "reject",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "outer-whitespace@1": "repair",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "repeated-spaces@1": "reject",
+          "space-variants@1": "repair",
+          "styled-alphanumerics@1": "reject",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:cjk-limited@1+cyrillic-limited@1+greek-limited@1+latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:08e9f1fd953e7cc0"
+      },
+      "label-any": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "blank@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-breaks@1": "reject",
+          "mixed-script-words@1": "reject",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "outer-whitespace@1": "repair",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "repeated-spaces@1": "reject",
+          "space-variants@1": "repair",
+          "styled-alphanumerics@1": "reject",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:06304f32a7d606f7"
+      },
+      "label-latin-greek-max-80": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {
+          "graphemes": {
+            "max": 80,
+            "min": null
+          }
+        },
+        "repertoire": [
+          "greek-limited@1",
+          "latin@1"
+        ],
+        "rules": {
+          "bidi-controls@1": "reject",
+          "blank@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-breaks@1": "reject",
+          "mixed-script-words@1": "reject",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "outer-whitespace@1": "repair",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "repeated-spaces@1": "reject",
+          "space-variants@1": "repair",
+          "styled-alphanumerics@1": "reject",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,blank@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=reject,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject:c09ce6d2ebc8d4aa"
+      },
+      "latin-invisibles-nfc": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {
+          "graphemes": {
+            "max": 80,
+            "min": null
+          }
+        },
+        "repertoire": [
+          "latin@1"
+        ],
+        "rules": {
+          "invisibles@1": "reject",
+          "non-nfc@1": "repair"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:graphemes=..80,invisibles@1=reject,non-nfc@1=repair:997a7ef2871bd158"
+      },
+      "markdown-comment": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {
+          "bytes": {
+            "max": 65535,
+            "min": null
+          }
+        },
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-end-whitespace@1": "reject",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "space-variants@1": "repair",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bytes=..65535,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:56ce74b310cb4e83"
       },
       "maximum-integers": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"limits\":{\"bytes\":{\"max\":9007199254740991,\"min\":9007199254740991},\"scalars\":{\"max\":9007199254740991}},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "358d2022a3879b6118a2bfc6b30708ec7ea12441dafac28783149c9a41a5b7ed",
-        "short": "custom:any:bytes=9007199254740991..9007199254740991,scalars=..9007199254740991",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom:any:bytes=9007199254740991..9007199254740991,scalars=..9007199254740991:358d2022a3879b61"
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {
+          "bytes": {
+            "max": 9007199254740991,
+            "min": 9007199254740991
+          },
+          "scalars": {
+            "max": 9007199254740991,
+            "min": null
+          }
+        },
+        "repertoire": "any",
+        "rules": {},
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bytes=9007199254740991..9007199254740991,scalars=..9007199254740991:aa8fd3babda41edb"
       },
-      "prose": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":\"prose@1\",\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"latin@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "1529e725d7362276077de9465684f6378cf9959d311dab703129444a3712d43f",
-        "short": "prose@1:latin@1",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276"
+      "no-rules": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": "any",
+        "rules": {},
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057"
       },
-      "tie-label-prose": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"blank@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"mixed-script-words@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"repeated-spaces@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "032c637c321645bdc4eaff6803ec4dd03987c99a44521400734136416328691f",
-        "short": "custom+label@1:any:line-breaks@1=off,line-end-whitespace@1=reject,outer-whitespace@1=off,styled-alphanumerics@1=off",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+label@1:any:line-breaks@1=off,line-end-whitespace@1=reject,outer-whitespace@1=off,styled-alphanumerics@1=off:032c637c321645bd"
+      "one-pack-no-rules": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": [
+          "cjk-limited@1"
+        ],
+        "rules": {},
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:cjk-limited@1:4454ebd5045a796e"
       },
-      "tie-prose-empty": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "44f6f436f668bee8e1741328bc2703ee31d594191d91f11bbb6552a03b26d8c8",
-        "short": "custom+prose@1:any:hyphen-variants@1=off,invisibles@1=off,line-end-whitespace@1=off,non-nfc@1=off,paste-debris@1=off,private-use@1=off,space-variants@1=off,tag-payloads@1=off",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:any:hyphen-variants@1=off,invisibles@1=off,line-end-whitespace@1=off,non-nfc@1=off,paste-debris@1=off,private-use@1=off,space-variants@1=off,tag-payloads@1=off:44f6f436f668bee8"
+      "post": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {
+          "bytes": {
+            "max": 3000,
+            "min": null
+          },
+          "graphemes": {
+            "max": 300,
+            "min": null
+          }
+        },
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-end-whitespace@1": "repair",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "space-variants@1": "repair",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bytes=..3000,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..300,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:3a2eae710141bf63"
       },
-      "unnamed-label": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"blank@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"line-breaks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"mixed-script-words@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"outer-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"repeated-spaces@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"styled-alphanumerics@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "71bb0a09069850a4b5e104c644089af950c3ba1ed894e81c28e6579afcff756e",
-        "short": "custom+label@1:any",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+label@1:any:71bb0a09069850a4"
+      "prose-any": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": "any",
+        "rules": {
+          "bidi-controls@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-end-whitespace@1": "repair",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "space-variants@1": "repair",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:7070ecc4540607ed"
       },
-      "unnamed-prose": {
-        "canonical": "{\"edition\":\"u18.0.0-e18.0-cldr49-r1\",\"edition_digest\":\"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded\",\"field\":null,\"ingress\":{\"bom\":\"text\",\"mode\":\"strict\"},\"repertoire\":{\"mode\":\"packs\",\"packs\":[\"latin@1\"]},\"rules\":[{\"action\":\"reject\",\"id\":\"bidi-controls@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"controls-except-lf@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"cr@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"detached-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"excessive-marks@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"hyphen-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"invisibles@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"line-end-whitespace@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"repair\",\"id\":\"non-nfc@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"nonstandard-separators@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"paste-debris@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"private-use@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"repair\",\"id\":\"space-variants@1\",\"stages\":[\"repair-input\",\"output-postcondition\"]},{\"action\":\"reject\",\"id\":\"tag-payloads@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]},{\"action\":\"reject\",\"id\":\"unassigned@1\",\"stages\":[\"candidate-rejection\",\"output-rejection\"]}],\"schema\":1,\"semantics\":\"core@1\"}",
-        "sha256": "079242d2d9e9da04f53f7fdaee18f822d2cb28d776b515a8c1f6bd79b58d3117",
-        "short": "custom+prose@1:latin@1",
-        "string": "tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:latin@1:079242d2d9e9da04"
+      "prose-latin": {
+        "bom": "text",
+        "edition": "u18.0.0-e18.0-cldr49-r1",
+        "limits": {},
+        "repertoire": [
+          "latin@1"
+        ],
+        "rules": {
+          "bidi-controls@1": "reject",
+          "controls-except-lf@1": "reject",
+          "cr@1": "repair",
+          "detached-marks@1": "reject",
+          "excessive-marks@1": "reject",
+          "hyphen-variants@1": "repair",
+          "invisibles@1": "reject",
+          "line-end-whitespace@1": "repair",
+          "non-nfc@1": "repair",
+          "nonstandard-separators@1": "reject",
+          "paste-debris@1": "repair",
+          "private-use@1": "reject",
+          "space-variants@1": "repair",
+          "tag-payloads@1": "reject",
+          "unassigned@1": "reject"
+        },
+        "string": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171"
       }
     }
   }

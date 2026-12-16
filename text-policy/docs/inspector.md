@@ -1,6 +1,6 @@
 # Inspect a text file
 
-Run `text-inspect --detail copied.txt` to see unusual characters and the original source order in printable ASCII. Use `--field prose@1 --unrestricted` (or `--field prose@1 --allow latin@1` for pack-restricted checking) to check a multiline field, `--field label@1 --unrestricted` for a display name, `--policy policy.json` to load a schema-1 policy document, or `--policy-string` to select a policy by its one-line `tp1:` string. Use `compare` to see whether two files have the same bytes.
+Run `text-inspect --detail copied.txt` to see unusual characters and the original source order in printable ASCII. Use `--field prose@1 --unrestricted` (or `--field prose@1 --allow latin@1` for pack-restricted checking) to check a multiline field, `--field label@1 --unrestricted` for a display name, `--policy policy.txt` to load a policy file, or `--policy-string` to select a policy by its one-line `tp1:` string. Use `compare` to see whether two files have the same bytes.
 
 From the repository root with Rust 1.95 and a system linker, run the following command with the path to your copy in place of `copied.txt`.
 
@@ -28,8 +28,8 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | --- | --- |
 | `FILE` | UTF-8 validity, counts, and scalar observations |
 | `measure FILE` | Strict UTF-8 validity and the four counts without diagnostic recovery |
-| `--policy POLICY_FILE FILE` | Evaluate against a canonical or compact schema-1 policy JSON document |
-| `--policy-string STRING FILE` | Evaluate against a `tp1:` policy string or a short policy |
+| `--policy POLICY_FILE FILE` | Evaluate against the `tp1:` string in a policy file |
+| `--policy-string STRING FILE` | Evaluate against a `tp1:` policy string or a short form |
 | `--print-policy-string --policy POLICY_FILE` | Print the policy's `tp1:` string. Works with any policy selector in place of `--policy`. |
 | `--field prose@1 --unrestricted FILE` | Check unrestricted multiline prose |
 | `--field label@1 --unrestricted FILE` | Check an unrestricted display name or single-line label |
@@ -66,17 +66,18 @@ text-inspect facts --manifest
 
 ## Policy strings
 
-A `tp1:` string names one exact policy, including its Unicode edition, and ends in a checksum, so it fits in one shell argument, a URL fragment, a config file or a ticket. Get one from any policy selector or from the Policy string card of the text policy debugger, whose page link carries the same string, then pass it to `--policy-string` to check files with exactly that policy, in this build or any later one that supports its edition. A build that cannot reproduce the policy refuses the string.
+A `tp1:` string is one exact policy: its Unicode edition, repertoire, the action of every rule it uses, its length limits and byte-order-mark handling, ending in a checksum. It fits in one shell argument, a URL fragment, a config file or a ticket. Get one from any policy selector or from the Policy string card of the text policy debugger, whose page link carries the same string, then pass it to `--policy-string` to check files with exactly that policy, in this build or any later one that supports its edition. A build that cannot reproduce the policy refuses the string. A policy file holds the string, optionally followed by one newline, which is what `--print-policy-string` writes.
 
 ```sh
-text-inspect --print-policy-string --field prose@1 --allow latin@1
-# tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276
-text-inspect --policy-string tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276 copied.txt
+text-inspect --print-policy-string --field prose@1 --allow latin@1 > prose-latin.txt
+text-inspect --policy prose-latin.txt copied.txt
 ```
 
-You can also type a short policy, which leaves out `tp1:`, the edition and the checksum, such as `custom+prose@1:latin@1:emoji@1=reject` for `prose@1` that also refuses emoji. A short policy uses the newest edition in this build, so `text-inspect` writes the `tp1:` string it resolved to on standard error, here `policy: tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:latin@1:emoji@1=reject:4d096aeab22ee7b9`. Keep that string, because the same short policy can mean a different policy after an edition upgrade. Policy reports from `--json` include the `tp1:` string as `policy.policy_string`.
+The string spells out every rule, so `prose@1` with `latin@1` is 396 bytes: `tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,…,unassigned@1=reject:2cac4230670e2171`. Reports label a policy `prose@1` or `label@1` when its rules are exactly that preset's, whatever its repertoire and limits, and `Custom` otherwise.
 
-`text-inspect` accepts only the canonical spelling: packs and settings in ASCII order, no setting that repeats the profile, and the shortest profile for an unnamed policy. An invalid string exits 2 and names the defect and the bytes that show it. [Policy string specification](../spec/policy-string-1.md)
+You can also type a short form, which leaves out `tp1:`, the edition and the checksum, and can start from a preset, such as `prose@1:latin@1:emoji@1=reject` for `prose@1` that also refuses emoji, or `any:invisibles@1=reject` for one rule alone. `RULE=permit` removes one of the preset's rules. A short form uses the newest edition in this build, so `text-inspect` writes the `tp1:` string it expanded to on standard error, starting `policy: tp1:u18.0.0-e18.0-cldr49-r1:latin@1:`. Keep that string, because the same short form can mean a different policy after an edition upgrade. Policy reports from `--json` include the `tp1:` string as `policy.policy_string`.
+
+`text-inspect` accepts only the canonical spelling: packs and settings in ASCII order, and in a short form no setting that repeats what the preset already does. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it. [Policy string specification](../spec/policy-string-1.md)
 
 ## Exit codes
 
@@ -95,12 +96,12 @@ Add `--json` to write one report object. For raw profile output, use `--write` b
 
 Check the exit code and standard output before parsing. If the report exceeds `--output-bytes`, the inspector keeps the exit code and emits a shorter object with the schema version (`5`), `operation`, `outcome`, and any `exhaustion` limit. It tries to include the `reason`, `deciding_refusal`, `attribution` (or `first_difference` for comparisons), then notices about incomplete findings (`findings_complete: false`), unavailable detail (`detail_unavailable: true`), and `limits` entries. A short rule refusal gives the rule ID in `reason` and omits `attribution` if only the reason and deciding tuple fit. If even the compact object exceeds the cap, it writes the headline to standard error.
 
-Each object has `schema` set to `5`, an `operation` such as `inspect`, `measure`, `profile`, `prose@1`, `label@1`, `code-bidi`, `terminal`, or `compare`, and an `outcome` (`pass`, `refuse`, or `incomplete`).
+Each object has `schema` set to `5`, an `operation` such as `inspect`, `measure`, `prose@1`, `label@1`, `Custom`, `code-bidi`, `terminal`, or `compare`, and an `outcome` (`pass`, `refuse`, or `incomplete`).
 
 - `incomplete` includes `exhaustion` (`input_bytes`, `work`, `output_bytes`, `working_storage`, `allocation_failed`, or `internal`). Reports omit detailed source strings (`source`, `before_source`, `after_source`, `output`, `refused_candidate`) when incomplete.
 - `inspect` and `measure` include `edition`, `edition_digest`, `unicode`, `emoji`, `cldr`, `sources`, `sections` (`counts`, `observations`), `counts`, `consumed_signature`, `omitted_observations`, and `observations`. On invalid UTF-8 `inspect` falls back to bounded raw-byte `observations` with `scanned` so observations after the invalid sequence remain inspectable. `terminal` includes `edition`.
 - Each `sections` entry is `complete` (everything found is listed), `truncated` (the list stops at `--findings` and `omitted_findings` or `omitted_observations` counts the rest), `{"incomplete": EXHAUSTION}` (a budget ran out first) or `omitted` (not computed). Any truncated or incomplete list adds `findings_complete: false`.
-- Policy evaluations (`profile`, `prose@1`, `label@1`, `code-bidi`) include `policy` (`semantics: "core@1"`, edition metadata, `field`, `policy_digest`, `policy_string`, `repertoire`, and `rules`), `sources`, `sections` (`counts`, `findings`, `observations`, `edit_map`), `input_counts`, `candidate_counts`, `output_counts`, `consumed_signature`, `omitted_findings`, `findings`, `omitted_observations`, `observations`, `repairs`, and `limits`.
+- Policy evaluations (`prose@1`, `label@1`, `Custom`, `code-bidi`) include `policy` (`semantics: "core@1"`, edition metadata, `label`, `policy_string`, `repertoire`, `rules`, `limits`, and `bom`), `sources`, `sections` (`counts`, `findings`, `observations`, `edit_map`), `input_counts`, `candidate_counts`, `output_counts`, `consumed_signature`, `omitted_findings`, `findings`, `omitted_observations`, `observations`, `repairs`, and `limits`.
 - Refusals include `reason`, `deciding_refusal` (`class`, `target`, `source`), and `attribution`. Every retained `findings` entry gives `matcher`, `kind`, `name`, optional `scalar`/`classes`/`decomposition_tag`, and `attribution`. Every `repairs` entry gives `rule`, `impact`, `pass_input_range`, `replacement`, `attribution`, and `final_span`. Every `limits` entry gives `unit`, `min`, `max`, `actual`, and `fit_boundary` (`fits_through` with `offset`, `no_fit`, or `unavailable`). With `--detail`, passing evaluations can include `output` and refusals can include `refused_candidate` when candidate text is available within budgets. [Report fixtures](../tests/fixtures/inspector)
 
 ## Budgets

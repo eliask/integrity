@@ -536,17 +536,18 @@ export function validateCapabilities(capabilities) {
 
 export function validateCatalogue(catalogue) {
   assertPlainObject(catalogue, "catalogue");
-  if (!Array.isArray(catalogue.fields) || !Array.isArray(catalogue.packs) || !Array.isArray(catalogue.rules) || !Array.isArray(catalogue.recipes)) {
-    throw new ProtocolError("invalid-catalogue", "catalogue must define fields, packs, rules, and recipes arrays");
+  if (!Array.isArray(catalogue.presets) || !Array.isArray(catalogue.packs) || !Array.isArray(catalogue.rules)) {
+    throw new ProtocolError("invalid-catalogue", "catalogue must define presets, packs, and rules arrays");
   }
-  for (const f of catalogue.fields) {
-    assertPlainObject(f, "catalogue.field");
-    assertNonEmptyString(f.id, "catalogue.field.id");
-    assertString(f.description, "catalogue.field.description");
-    if (f.title !== undefined) assertString(f.title, "catalogue.field.title");
-    if (f.summary !== undefined) assertString(f.summary, "catalogue.field.summary");
-    if (f.doc_target !== undefined) assertString(f.doc_target, "catalogue.field.doc_target");
-    if (f.examples !== undefined) validateJson(f.examples);
+  for (const preset of catalogue.presets) {
+    assertPlainObject(preset, "catalogue.preset");
+    assertNonEmptyString(preset.id, "catalogue.preset.id");
+    assertString(preset.description, "catalogue.preset.description");
+    if (preset.title !== undefined) assertString(preset.title, "catalogue.preset.title");
+    if (preset.summary !== undefined) assertString(preset.summary, "catalogue.preset.summary");
+    if (preset.doc_target !== undefined) assertString(preset.doc_target, "catalogue.preset.doc_target");
+    if (preset.examples !== undefined) validateJson(preset.examples);
+    validateRuleActions(preset.expansion, "catalogue.preset.expansion");
   }
   for (const p of catalogue.packs) {
     assertPlainObject(p, "catalogue.pack");
@@ -570,10 +571,6 @@ export function validateCatalogue(catalogue) {
     if (typeof r.supports_repair !== "boolean") {
       throw new ProtocolError("invalid-catalogue", "catalogue.rule.supports_repair must be boolean");
     }
-    assertIndex(r.matcher_priority, "catalogue.rule.matcher_priority");
-    if (r.repair_priority !== undefined) {
-      assertIndex(r.repair_priority, "catalogue.rule.repair_priority");
-    }
     if (!Array.isArray(r.parameters)) {
       throw new ProtocolError("invalid-catalogue", "catalogue.rule.parameters must be array");
     }
@@ -583,12 +580,6 @@ export function validateCatalogue(catalogue) {
       assertString(param.type, "catalogue.rule.parameter.type");
       validateJson(param.constraints);
     }
-  }
-  for (const rec of catalogue.recipes) {
-    assertPlainObject(rec, "catalogue.recipe");
-    assertNonEmptyString(rec.id, "catalogue.recipe.id");
-    assertString(rec.label, "catalogue.recipe.label");
-    validateJson(rec.source_policy);
   }
   return catalogue;
 }
@@ -847,13 +838,37 @@ function validateValueChunk(chunk, label = "value_chunk") {
   return chunk;
 }
 
-export function validatePolicyIdentity(policy, label = "policy") {
+/** A map from rule IDs to the actions `reject` and `repair`; a rule it leaves out permits. */
+function validateRuleActions(rules, label) {
+  assertPlainObject(rules, label);
+  for (const [ruleId, action] of Object.entries(rules)) {
+    assertNonEmptyString(ruleId, `${label} rule ID`);
+    assertEnum(action, ["reject", "repair"], "unknown-rule-action", `${label}.${ruleId}`);
+  }
+  return rules;
+}
+
+/** A compiled policy as the engine reports it: its pinned string, label and each part. */
+function validateCompiledPolicy(policy, label = "policy") {
   assertPlainObject(policy, label);
-  assertString(policy.canonical_document, `${label}.canonical_document`);
-  assertSha256(policy.digest, `${label}.digest`);
-  if (policy.field !== null) assertNonEmptyString(policy.field, `${label}.field`);
-  assertNonEmptyString(policy.core, `${label}.core`);
-  assertNonEmptyString(policy.schema, `${label}.schema`);
+  assertNonEmptyString(policy.pinned, `${label}.pinned`);
+  assertNonEmptyString(policy.label, `${label}.label`);
+  validateRuleActions(policy.rules, `${label}.rules`);
+  assertPlainObject(policy.repertoire, `${label}.repertoire`);
+  assertEnum(policy.repertoire.mode, ["unrestricted", "packs"], "unknown-repertoire-mode", `${label}.repertoire.mode`);
+  if (policy.repertoire.mode === "packs") {
+    if (!Array.isArray(policy.repertoire.packs) || policy.repertoire.packs.length === 0) {
+      throw new ProtocolError("invalid-shape", `${label}.repertoire.packs must be a nonempty array`);
+    }
+    for (const pack of policy.repertoire.packs) assertNonEmptyString(pack, `${label}.repertoire.packs[]`);
+  }
+  assertPlainObject(policy.limits, `${label}.limits`);
+  for (const [unit, bounds] of Object.entries(policy.limits)) {
+    assertPlainObject(bounds, `${label}.limits.${unit}`);
+    if (bounds.min !== undefined) assertIndex(bounds.min, `${label}.limits.${unit}.min`);
+    if (bounds.max !== undefined) assertIndex(bounds.max, `${label}.limits.${unit}.max`);
+  }
+  assertEnum(policy.bom, ["text", "strip-encoded-signature"], "unknown-bom-mode", `${label}.bom`);
   assertPlainObject(policy.edition, `${label}.edition`);
   assertNonEmptyString(policy.edition.id, `${label}.edition.id`);
   assertSha256(policy.edition.digest, `${label}.edition.digest`);
@@ -896,7 +911,8 @@ function validateAnalysisKey(key, label = "analysis_key") {
 
 function validateRunKey(key, label = "run_key") {
   validateAnalysisKey(key, label);
-  validatePolicyIdentity(key.policy, `${label}.policy`);
+  // The pinned tp1: string, which only the engine reads.
+  assertNonEmptyString(key.policy, `${label}.policy`);
   validateCoreBudget(key.core_budget, `${label}.core_budget`);
   validateJson(key.report_options);
   return key;
@@ -1241,7 +1257,8 @@ function validateCounterfactualResult(cf, label = "counterfactual") {
   assertPlainObject(cf, label);
   assertNonEmptyString(cf.primary_run, `${label}.primary_run`);
   validateJson(cf.variation);
-  validateAvailable(cf.policy, validatePolicyIdentity, `${label}.policy`);
+  // A policy is named by its pinned tp1: string.
+  validateAvailable(cf.policy, assertNonEmptyString, `${label}.policy`);
   validateAvailable(cf.result, validateEvaluationResult, `${label}.result`);
   assertPlainObject(cf.search, `${label}.search`);
   assertNonEmptyString(cf.search.basis_id, `${label}.search.basis_id`);
@@ -1358,19 +1375,19 @@ function validateRequestOperation(op) {
       validateSpecimenRecord(op.specimen, "operation.specimen");
       return op;
     case "compile-policy":
-      // A policy document with its parse limits, or a tp1: or short policy string.
-      if ((op.document === undefined) === (op.policy_string === undefined)) {
+      // A draft of the policy controls, or a tp1: or short policy string.
+      if ((op.draft === undefined) === (op.policy_string === undefined)) {
         throw new ProtocolError(
           "invalid-request",
-          "operation needs exactly one of document and policy_string",
+          "operation needs exactly one of draft and policy_string",
         );
       }
       if (op.policy_string !== undefined) {
         assertString(op.policy_string, "operation.policy_string");
         return op;
       }
-      assertString(op.document, "operation.document");
-      validateJson(op.parse_limits);
+      assertPlainObject(op.draft, "operation.draft");
+      validateJson(op.draft);
       return op;
     case "evaluate":
       validateRunKey(op.key, "operation.key");
@@ -1421,8 +1438,7 @@ function validateRequestEnvelope(req, limits = PROTOCOL_LIMITS) {
 function validatePolicyCompileResult(res, label = "compile_result") {
   assertPlainObject(res, label);
   if (res.kind === "compiled") {
-    validatePolicyIdentity(res.policy, `${label}.policy`);
-    assertNonEmptyString(res.policy_string, `${label}.policy_string`);
+    validateCompiledPolicy(res.policy, `${label}.policy`);
     return res;
   }
   if (res.kind === "invalid") {

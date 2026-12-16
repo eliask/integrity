@@ -34,7 +34,7 @@ docs_data = "[Writing-system packs](#writing-system-packs)"
 doc_target = "text-policy/docs/policies.md#writing-system-packs"
 
 # ---------------------------------------------------------------------------
-# Field profiles (FieldId::ALL)
+# Presets (PresetId::ALL)
 # ---------------------------------------------------------------------------
 
 [[fields]]

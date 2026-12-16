@@ -1,7 +1,8 @@
 // The extension's inspection on adversarial text up to its 524,288-unit cap: CPU time grows
 // within n log n as the text doubles, the WebAssembly memory stays within n log n and under its
 // ceiling, and every inspection ends as the text implies. The same thirteen input classes and
-// growth rules as text-policy/tests/worst_case.rs, run on the packaged engine.
+// CPU growth rules as text-policy/tests/worst_case.rs, run on the packaged engine; that test
+// counts heap use exactly, so it also checks memory between neighbouring sizes.
 //
 // Run after scripts/build-extension.py; scripts/gate.sh --full runs it:
 //
@@ -10,7 +11,9 @@
 // CPU time is the Node.js process's, the best of several runs taken in turn across the sizes; a
 // series that grows too fast is measured again up to twice before the check fails. Memory is the
 // size of the WebAssembly memory of a fresh engine after one inspection, which never shrinks, so
-// it is the peak and the same on every run.
+// it is the peak and the same on every run. The allocator grows that memory in uneven steps, and
+// a larger text can end with less of it, so memory growth is checked over the whole series rather
+// than between neighbouring sizes.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
@@ -138,12 +141,10 @@ for (const cls of CLASSES) {
       failures.push(`${name}: at ${SIZES[index]} units ${described}`);
     }
   }
-  for (let i = 1; i < SIZES.length; i += 1) {
-    const ratio = memory[i] / memory[i - 1];
-    const limit = nLogNGrowth(SIZES[i - 1], SIZES[i]) * MEMORY_SLACK;
-    if (ratio > limit) {
-      failures.push(`${name}: memory grew ${ratio.toFixed(2)}x from ${SIZES[i - 1]} to ${SIZES[i]} units (limit ${limit.toFixed(2)}x)`);
-    }
+  const memoryRatio = memory.at(-1) / memory[0];
+  const memoryLimit = nLogNGrowth(SIZES[0], SIZES.at(-1)) * MEMORY_SLACK;
+  if (memoryRatio > memoryLimit) {
+    failures.push(`${name}: memory grew ${memoryRatio.toFixed(2)}x from ${SIZES[0]} to ${SIZES.at(-1)} units (limit ${memoryLimit.toFixed(2)}x)`);
   }
 
   // CPU time: one warmed engine, sizes in turn, measured again if the growth looks too fast.

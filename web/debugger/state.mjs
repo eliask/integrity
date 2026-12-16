@@ -60,15 +60,11 @@ export function createInitialState(initial = {}) {
       packs: Object.freeze([...(initial.repertoire?.packs ?? [])]),
     }),
     policyDraftError: null,
-    // Length limits in the canonical document's form ({ bytes: { min, max }, ... }) and the
-    // ingress BOM mode. Only a restored link sets them; Reset clears them.
+    // Length limits ({ bytes: { min, max }, ... }), the BOM mode and the edition ID; null is the
+    // newest edition. Only a restored link sets them; Reset clears them.
     limits: Object.freeze({}),
     bom: "text",
-    // The policy is unnamed (`field: null`) although no rule differs from the base field.
-    // Only a restored link sets this; any rule or field edit, or Reset, clears it.
-    unnamed: false,
-    // The pinned tp1: string the engine wrote for the applied policy.
-    policyString: null,
+    edition: null,
     // A link whose policy the engine refused: { input, message, part }. Checking is suspended
     // until the policy is edited or reset.
     policyLinkError: null,
@@ -112,20 +108,20 @@ export function catalogueStateFromProtocol(catalogue) {
       docTarget: rule.doc_target ?? null,
       examples: Array.isArray(rule.examples) ? rule.examples : [],
       supportsRepair: Boolean(rule.supports_repair),
-      matcherPriority: rule.matcher_priority ?? 0,
     };
   }
+  // The presets, which the field selector offers as starting points.
   const catalogueFields = {};
   const catalogueFieldOrder = [];
-  for (const field of catalogue.fields) {
-    catalogueFieldOrder.push(field.id);
-    catalogueFields[field.id] = {
-      id: field.id,
-      title: field.title ?? null,
-      summary: field.summary ?? "",
-      description: field.description ?? "",
-      docTarget: field.doc_target ?? null,
-      examples: Array.isArray(field.examples) ? field.examples : [],
+  for (const preset of catalogue.presets) {
+    catalogueFieldOrder.push(preset.id);
+    catalogueFields[preset.id] = {
+      id: preset.id,
+      title: preset.title ?? null,
+      summary: preset.summary ?? "",
+      description: preset.description ?? "",
+      docTarget: preset.doc_target ?? null,
+      examples: Array.isArray(preset.examples) ? preset.examples : [],
     };
   }
   const cataloguePacks = {};
@@ -301,7 +297,7 @@ export function reduce(state, action) {
 
     case "POLICY_RULE_CHANGED": {
       const nextOverrides = { ...state.ruleOverrides };
-      const defaultAction = state.baseRules[action.ruleId] ?? "off";
+      const defaultAction = state.baseRules[action.ruleId] ?? "permit";
       if (action.nextAction === defaultAction) {
         delete nextOverrides[action.ruleId];
       } else {
@@ -312,13 +308,11 @@ export function reduce(state, action) {
           ...state,
           evalSeq: action.evalSeq,
           ruleOverrides: Object.freeze(nextOverrides),
-          unnamed: false,
           policyLinkError: null,
         });
       }
       return nextEvalState(state, action.evalSeq, {
         ruleOverrides: Object.freeze(nextOverrides),
-        unnamed: false,
         policyLinkError: null,
         policy: action.policy ?? state.policy,
       });
@@ -329,7 +323,6 @@ export function reduce(state, action) {
         baseFieldId: action.baseFieldId,
         baseRules: Object.freeze({ ...(action.baseRules ?? {}) }),
         ruleOverrides: Object.freeze({}),
-        unnamed: false,
         policyLinkError: null,
       };
       if (state.policyDraftError) {
@@ -377,7 +370,7 @@ export function reduce(state, action) {
         ruleOverrides: Object.freeze({}),
         limits: Object.freeze({}),
         bom: "text",
-        unnamed: false,
+        edition: null,
         policy: action.policy ?? state.policy,
       });
 
@@ -394,9 +387,8 @@ export function reduce(state, action) {
         }),
         limits: Object.freeze(structuredClone(action.limits ?? {})),
         bom: action.bom ?? "text",
-        unnamed: Boolean(action.unnamed),
+        edition: action.edition ?? null,
         policy: action.policy,
-        policyString: action.policyString,
       });
 
     case "POLICY_LINK_REFUSED":
@@ -409,7 +401,6 @@ export function reduce(state, action) {
           message: action.message,
           part: action.part ?? null,
         }),
-        policyString: null,
         evaluationVm: null,
         anatomyFrame: null,
         acceptedText: null,
@@ -426,7 +417,6 @@ export function reduce(state, action) {
       return Object.freeze({
         ...state,
         policy: action.policy,
-        policyString: action.policyString,
       });
 
     // A run found the policy suspended (incomplete or refused), so nothing is checked.
@@ -1713,37 +1703,57 @@ const LIMIT_UNIT_NAMES = Object.freeze({
   graphemes: ["grapheme cluster", "grapheme clusters"],
 });
 
-function formatEffectiveConfigNotes(state) {
-  const notes = [];
-  const limitParts = [];
+function formatLimits(limits) {
+  const parts = [];
   for (const [unit, [one, many]] of Object.entries(LIMIT_UNIT_NAMES)) {
-    const { min, max } = state.limits?.[unit] ?? {};
+    const { min, max } = limits?.[unit] ?? {};
     const count = (n) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
     if (typeof min === "number" && typeof max === "number") {
-      limitParts.push(min === max ? `exactly ${count(min)}` : `${min.toLocaleString("en-US")} to ${count(max)}`);
+      parts.push(min === max ? `exactly ${count(min)}` : `${min.toLocaleString("en-US")} to ${count(max)}`);
     } else if (typeof min === "number") {
-      limitParts.push(`at least ${count(min)}`);
+      parts.push(`at least ${count(min)}`);
     } else if (typeof max === "number") {
-      limitParts.push(`at most ${count(max)}`);
+      parts.push(`at most ${count(max)}`);
     }
   }
-  if (limitParts.length > 0) {
-    notes.push(`Length: ${limitParts.join("; ")}.`);
-  }
-  if (state.bom === "strip-encoded-signature") {
-    notes.push("A leading byte-order mark is removed before checking.");
-  }
-  return Object.freeze(notes);
+  if (parts.length === 0) return "No limit";
+  const text = parts.join("; ");
+  return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
+}
+
+const BOM_MODE_TEXT = Object.freeze({
+  text: "Checked as text",
+  "strip-encoded-signature": "Removed from the start of encoded bytes",
+});
+
+/** The applied policy as the engine reports it: its label, each part, and its pinned string. */
+function buildAppliedPolicy(policy, state) {
+  if (!policy || state.policyLinkError) return null;
+  const isPreset = Object.hasOwn(state.catalogueFields, policy.label);
+  const packLabels = (policy.repertoire.packs ?? []).map(
+    (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
+  );
+  return Object.freeze({
+    label: isPreset ? presentFieldProfile(policy.label, state.catalogueFields).name : policy.label,
+    labelNote: isPreset ? null : "Its rules match no preset exactly.",
+    repertoire:
+      policy.repertoire.mode === "packs" ? formatListPlain(packLabels) : "Any writing system",
+    length: formatLimits(policy.limits),
+    bom: BOM_MODE_TEXT[policy.bom],
+    edition: policy.edition.id,
+    pinned: policy.pinned,
+  });
 }
 
 function buildPolicyPanel({ state, repairs, sourceMap }) {
-  const activeFieldId = state.baseFieldId ?? state.policy?.field ?? "prose@1";
+  const activeFieldId = state.baseFieldId ?? "prose@1";
   const catalogueArg = {
     fields: state.catalogueFields,
     packs: state.cataloguePacks,
     rules: state.catalogueRules,
   };
   const fieldPres = presentFieldProfile(activeFieldId, state.catalogueFields);
+  const applied = buildAppliedPolicy(state.policy, state);
 
   const rawFieldOrder =
     state.catalogueFieldOrder.length > 0
@@ -1801,18 +1811,16 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
 
   // Rule text comes from the engine's catalogue, so rule rows wait until it has loaded.
   const catalogueReady = state.catalogueRuleOrder.length > 0;
-  // Length limits and BOM handling come only from a link; they are listed under the summary.
-  const effectiveConfigNotes = formatEffectiveConfigNotes(state);
+  // Length limits and BOM handling come only from a link; the applied policy lists them.
+  const hasLimitsOrBom = Object.keys(state.limits ?? {}).length > 0 || state.bom !== "text";
   const diffSummary = catalogueReady
-    ? (formatPolicyDifference(activeFieldId, state.ruleOverrides, state.repertoire, catalogueArg, {
-        unnamed: state.unnamed,
-      }) ?? (effectiveConfigNotes.length > 0 ? fieldPres.name : null))
+    ? (formatPolicyDifference(activeFieldId, state.ruleOverrides, state.repertoire, catalogueArg) ??
+      (hasLimitsOrBom ? fieldPres.name : null))
     : null;
   const canReset =
     Object.keys(state.ruleOverrides ?? {}).length > 0 ||
     state.repertoire?.mode === "pack-union" ||
-    state.unnamed ||
-    effectiveConfigNotes.length > 0;
+    hasLimitsOrBom;
 
   const {
     vm,
@@ -1849,13 +1857,13 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       const ruleId =
         typeof obs.scalar === "number" ? REPAIR_RULE_BY_SCALAR[obs.scalar] : null;
       if (!ruleId) continue;
-      const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
+      const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "permit";
       if (effAct === "repair") observedRelevantRules.add(ruleId);
     }
     const anatItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
     if (anatItems.some((it) => it.changes_under_nfc)) {
       const nfcAct =
-        state.ruleOverrides["non-nfc@1"] ?? state.baseRules["non-nfc@1"] ?? "off";
+        state.ruleOverrides["non-nfc@1"] ?? state.baseRules["non-nfc@1"] ?? "permit";
       if (nfcAct === "repair") observedRelevantRules.add("non-nfc@1");
     }
   }
@@ -1871,8 +1879,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     (pid) => presentPack(pid, state.cataloguePacks).shortLabel,
   );
   for (const [ruleId, refuserIds] of Object.entries(state.permitProbe?.refusedBy ?? {})) {
-    const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
-    if (effAct !== "off" || refuserIds.length === 0) continue;
+    const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "permit";
+    if (effAct !== "permit" || refuserIds.length === 0) continue;
     permitRefusers.set(
       ruleId,
       refuserIds.map((id) =>
@@ -1892,7 +1900,7 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
   const buildRuleRowVm = (ruleId) => {
     const pres = presentRule(ruleId, state.catalogueRules);
     const currentAction =
-      state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "off";
+      state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "permit";
 
     let effectLine;
     if (ruleId === decidingRuleId) {
@@ -2002,10 +2010,10 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       errorMessage: state.policyDraftError,
     }),
     repertoireRefused,
-    effectiveConfigNotes,
     diffSummary,
     canReset,
-    policyString: state.policyLinkError ? null : state.policyString,
+    applied,
+    policyString: applied?.pinned ?? null,
     linkError: state.policyLinkError,
     affectedRules: Object.freeze(affectedRules),
     otherRules: Object.freeze(otherRules),

@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use bounded_unicode::MajorCategory;
 use text_policy::Edition;
 use text_policy::{
-    Attribution, Budget, BuildError, Class, DecidingTarget, DecompositionTag, EncodingErrorKind,
-    Evaluation, Exhaustion, FieldId, FindingKind, IngressConfig, Input, Limits, MeasureOutcome,
-    Outcome, PolicyBuilder, PolicyMatcher, Profile, RefusalClass, RefusalReason, Repertoire,
+    Action, Attribution, Budget, BuildError, Class, DecidingTarget, DecompositionTag,
+    EncodingErrorKind, Evaluation, Exhaustion, FindingKind, Input, LimitBounds, MeasureOutcome,
+    Outcome, PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire,
     ReportOptions, RuleId, SectionState, Unit, escape, inspect_input, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
@@ -59,10 +59,10 @@ fn exact_range(attr: &Attribution) -> std::ops::Range<usize> {
 }
 
 fn checked(input: &[u8], rule: RuleId, budget: Budget) -> Evaluation<'_> {
-    PolicyBuilder::new()
+    PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .reject(rule)
-        .compile()
+        .action(rule, Action::Reject)
+        .build()
         .unwrap()
         .evaluate_with_options(Input::utf8_bytes(input), budget, &ALL_FINDINGS)
 }
@@ -84,10 +84,10 @@ fn refusals(text: &str, rule: RuleId) -> Vec<(std::ops::Range<usize>, FindingKin
 }
 
 fn edited(input: &str, edit: RuleId, budget: Budget) -> Evaluation<'_> {
-    PolicyBuilder::new()
+    PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(edit)
-        .compile()
+        .action(edit, Action::Repair)
+        .build()
         .unwrap()
         .evaluate_with_options(Input::str(input), budget, &ALL_FINDINGS)
 }
@@ -652,14 +652,11 @@ fn every_registered_variation_pair_and_unlisted_selectors_pass_hidden_content() 
 fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks() {
     let mut sv_count = 0usize;
     let mut punct_count = 0usize;
-    let prose_unrestricted = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::unrestricted(),
-        Limits::empty(),
-        IngressConfig::strict_text(),
-    )
-    .unwrap();
+    let prose_unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
 
     for row in rows(data!("StandardizedVariants.txt")) {
         let s = spelling(row.split_once(';').unwrap().0);
@@ -790,10 +787,10 @@ fn emoji_18_rows_and_presentation_pairs() {
 #[test]
 fn emoji_repair_is_rejected_by_builder() {
     assert_eq!(
-        PolicyBuilder::new()
+        PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::EMOJI_V1)
-            .compile()
+            .action(RuleId::EMOJI_V1, Action::Repair)
+            .build()
             .unwrap_err(),
         BuildError::NoRepair(RuleId::EMOJI_V1)
     );
@@ -956,10 +953,16 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
         MeasureOutcome::Incomplete(Exhaustion::Work)
     );
 
-    let limit = PolicyBuilder::new()
+    let limit = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .limit(Unit::Graphemes, 1);
-    let graphemes = limit.clone().compile().unwrap();
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(1),
+            },
+        );
+    let graphemes = limit.clone().build().unwrap();
     assert!(matches!(
         graphemes
             .evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default())
@@ -967,8 +970,14 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
         Outcome::Pass(_)
     ));
     let bytes = limit
-        .limit(Unit::Bytes, (input.len() - 1) as u64)
-        .compile()
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some((input.len() - 1) as u64),
+            },
+        )
+        .build()
         .unwrap();
     let eval = bytes.evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default());
     let Outcome::Refuse(refused) = eval.outcome() else {
@@ -1131,10 +1140,10 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
     assert!(split_eval.report().findings().is_empty());
 
     let encoded = format!("{} {}", tag("secret"), tag("hidden"));
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::TAG_PAYLOADS_V1)
-        .compile()
+        .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
+        .build()
         .unwrap();
     let observed =
         profile.evaluate_with_options(Input::utf8_bytes(encoded.as_bytes()), FULL, &ALL_FINDINGS);

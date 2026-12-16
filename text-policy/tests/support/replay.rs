@@ -6,7 +6,22 @@
 use std::fmt;
 use std::ops::Range;
 
-use text_policy::{RepairLedger, RepairRecord, ResolvedPolicy, RuleAction, RuleId};
+use text_policy::{Action, Policy, RepairLedger, RepairRecord, RuleId};
+
+/// The repair passes in `core-1.md` "Repair priority" order.
+const REPAIR_ORDER: [RuleId; 7] = [
+    RuleId::CR_V1,
+    RuleId::PASTE_DEBRIS_V1,
+    RuleId::SPACE_VARIANTS_V1,
+    RuleId::HYPHEN_VARIANTS_V1,
+    RuleId::LINE_END_WHITESPACE_V1,
+    RuleId::OUTER_WHITESPACE_V1,
+    RuleId::NON_NFC_V1,
+];
+
+fn repair_position(rule: RuleId) -> Option<usize> {
+    REPAIR_ORDER.iter().position(|&candidate| candidate == rule)
+}
 
 /// String-keyed repair entry for validating unparsed or external repair ledgers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +75,7 @@ impl From<&RepairRecord> for RawReplayRecord {
 pub enum ReplayError {
     /// A raw ledger entry named an unknown rule ID.
     UnknownRule(String),
-    /// A record named a rule not selected with `RuleAction::Repair` in the policy.
+    /// A record named a rule the policy does not repair.
     UnselectedRule(RuleId),
     /// Rule groups were out of `core@1` repair priority order or split across non-consecutive records.
     MisorderedOrSplitGroup(RuleId),
@@ -110,11 +125,11 @@ impl std::error::Error for ReplayError {}
 /// Replay a ledger the engine produced.
 pub trait Replay {
     /// Reconstruct output `y` from decoded UTF-8 `decoded_x`, `policy`, and this ledger.
-    fn replay(&self, decoded_x: &str, policy: &ResolvedPolicy) -> Result<String, ReplayError>;
+    fn replay(&self, decoded_x: &str, policy: &Policy) -> Result<String, ReplayError>;
 }
 
 impl Replay for RepairLedger {
-    fn replay(&self, decoded_x: &str, policy: &ResolvedPolicy) -> Result<String, ReplayError> {
+    fn replay(&self, decoded_x: &str, policy: &Policy) -> Result<String, ReplayError> {
         replay_entries(
             self.records().iter().map(|record| {
                 (
@@ -133,7 +148,7 @@ impl Replay for RepairLedger {
 pub fn replay_raw(
     records: &[RawReplayRecord],
     decoded_x: &str,
-    policy: &ResolvedPolicy,
+    policy: &Policy,
 ) -> Result<String, ReplayError> {
     replay_entries(
         records.iter().map(|record| {
@@ -150,25 +165,21 @@ pub fn replay_raw(
     )
 }
 
-fn is_selected_for_repair(policy: &ResolvedPolicy, rule: RuleId) -> bool {
-    rule.repair_priority().is_some()
-        && policy
-            .rules()
-            .iter()
-            .any(|entry| entry.id == rule && entry.action == RuleAction::Repair)
+fn is_selected_for_repair(policy: &Policy, rule: RuleId) -> bool {
+    repair_position(rule).is_some() && policy.action(rule) == Action::Repair
 }
 
 fn replay_entries<'a>(
     entries: impl IntoIterator<Item = (Result<RuleId, ReplayError>, Range<usize>, &'a str)>,
     decoded_x: &str,
-    policy: &ResolvedPolicy,
+    policy: &Policy,
 ) -> Result<String, ReplayError> {
     let mut cur = String::new();
     cur.try_reserve(decoded_x.len())
         .map_err(|_| ReplayError::AllocationFailed)?;
     cur.push_str(decoded_x);
 
-    let mut current_group: Option<(RuleId, u16)> = None;
+    let mut current_group: Option<(RuleId, usize)> = None;
     let mut next_text = String::new();
     let mut cursor = 0usize;
     let mut has_prev_in_group = false;
@@ -178,9 +189,7 @@ fn replay_entries<'a>(
         if !is_selected_for_repair(policy, rule) {
             return Err(ReplayError::UnselectedRule(rule));
         }
-        let prio = rule
-            .repair_priority()
-            .ok_or(ReplayError::UnselectedRule(rule))?;
+        let prio = repair_position(rule).ok_or(ReplayError::UnselectedRule(rule))?;
 
         match current_group {
             Some((prev_rule, _)) if prev_rule == rule => {}

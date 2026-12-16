@@ -5,9 +5,12 @@ use std::fmt::{self, Write as _};
 
 use text_policy::{
     Affinity, Attribution, Budget, DecidingTarget, Edition, Evaluation, Exhaustion, FitBoundary,
-    Input, JcsValue, Outcome, PolicyMatcher, RefusalClass, RefusalReason, RepairImpact,
-    RepairRecord, ReportOptions, SectionState, sha256_hex,
+    Input, Outcome, Policy, PolicyMatcher, RefusalClass, RefusalReason, RepairImpact, RepairRecord,
+    ReportOptions, SectionState,
 };
+
+use crate::json::JcsValue;
+use crate::sha256::sha256_hex;
 
 use crate::anatomy_bridge::{
     SpecimenPayload, analyze_anatomy, build_anatomy_page_json, write_anatomy_evidence_records,
@@ -23,8 +26,7 @@ use crate::codec::{
     write_buffer_ref, write_schema, write_span, write_specimen_json, write_str,
 };
 use crate::policy_bridge::{
-    CompiledPolicy, PolicyCompileOutcome, compile_policy_document, compile_policy_string,
-    write_compile_result_json, write_policy_identity_json,
+    PolicyCompileOutcome, compile_policy_draft, compile_policy_string, write_compile_result_json,
 };
 
 const MAX_RETAINED_SPECIMENS: usize = 32;
@@ -90,7 +92,8 @@ impl RetainedRun {
 pub struct DemoEngine {
     provider: ProviderConfig,
     specimens: BTreeMap<(String, String), RetainedSpecimen>,
-    policies: BTreeMap<String, CompiledPolicy>,
+    /// Compiled policies by pinned string.
+    policies: BTreeMap<String, Policy>,
     runs: BTreeMap<String, (u64, RetainedRun)>,
     next_seq: u64,
 }
@@ -548,14 +551,14 @@ impl DemoEngine {
         })
     }
 
-    fn insert_policy(&mut self, compiled: CompiledPolicy) {
-        if !self.policies.contains_key(&compiled.digest_hex)
+    fn insert_policy(&mut self, policy: Policy) {
+        if !self.policies.contains_key(policy.as_str())
             && self.policies.len() >= MAX_RETAINED_POLICIES
             && let Some(first_key) = self.policies.keys().next().cloned()
         {
             self.policies.remove(&first_key);
         }
-        self.policies.insert(compiled.digest_hex.clone(), compiled);
+        self.policies.insert(policy.as_str().to_owned(), policy);
     }
 
     fn op_compile_policy(
@@ -564,14 +567,11 @@ impl DemoEngine {
         source: &PolicySource,
     ) -> Result<EngineReply, RequestError> {
         let outcome = match source {
-            PolicySource::Document {
-                document,
-                parse_limits,
-            } => compile_policy_document(document, parse_limits),
+            PolicySource::Draft(draft) => compile_policy_draft(draft),
             PolicySource::String(policy_string) => compile_policy_string(policy_string),
         };
-        if let PolicyCompileOutcome::Compiled(ref compiled) = outcome {
-            self.insert_policy((**compiled).clone());
+        if let PolicyCompileOutcome::Compiled(ref policy) = outcome {
+            self.insert_policy((**policy).clone());
         }
 
         let mut out = FallibleString::new();
@@ -596,52 +596,26 @@ impl DemoEngine {
         })
     }
 
+    /// The policy a run names by its pinned string, which only a pinned string spells.
     fn resolve_policy_for_run(
         &mut self,
         req: &ParsedRequest,
-        policy: &crate::codec::ParsedPolicyIdentity,
-    ) -> Result<CompiledPolicy, RequestError> {
-        let compiled = match self.policies.get(&policy.digest).cloned() {
-            Some(c) if c.canonical_document == policy.canonical_document => c,
-            _ => match compile_policy_document(&policy.canonical_document, &JcsValue::Null) {
-                PolicyCompileOutcome::Compiled(c) => {
-                    self.insert_policy((*c).clone());
-                    *c
-                }
-                PolicyCompileOutcome::Invalid { code, message, .. } => {
-                    return Err(RequestError::new(
-                        &req.request_id,
-                        &req.worker_epoch,
-                        req.op_name,
-                        RpcErrorCode::InvalidRequest,
-                        format!("invalid policy canonical_document ({code}): {message}"),
-                    ));
-                }
-            },
-        };
-        if policy.core != "core@1" || policy.schema != "policy-document@1" {
-            return Err(RequestError::new(
+        pinned: &str,
+    ) -> Result<Policy, RequestError> {
+        if let Some(policy) = self.policies.get(pinned) {
+            return Ok(policy.clone());
+        }
+        let policy = Policy::parse(pinned).map_err(|err| {
+            RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
                 req.op_name,
                 RpcErrorCode::InvalidRequest,
-                "unsupported policy core or schema identifier",
-            ));
-        }
-        if compiled.digest_hex != policy.digest
-            || compiled.field != policy.field
-            || compiled.edition_id != policy.edition_id
-            || compiled.edition_digest != policy.edition_digest
-        {
-            return Err(RequestError::new(
-                &req.request_id,
-                &req.worker_epoch,
-                req.op_name,
-                RpcErrorCode::InvalidRequest,
-                "policy identity fields do not match compiled canonical policy",
-            ));
-        }
-        Ok(compiled)
+                format!("key.policy is not a pinned tp1: string: {err}"),
+            )
+        })?;
+        self.insert_policy(policy.clone());
+        Ok(policy)
     }
 
     fn op_evaluate(
@@ -679,7 +653,7 @@ impl DemoEngine {
             )
         })?;
 
-        let compiled = self.resolve_policy_for_run(req, &key.policy)?;
+        let policy = self.resolve_policy_for_run(req, &key.policy)?;
         let (report_options, report_flags) = parse_report_options_with_flags(&key.report_options)
             .map_err(|msg| {
             RequestError::new(
@@ -696,7 +670,7 @@ impl DemoEngine {
             req,
             key,
             &specimen,
-            &compiled,
+            &policy,
             budget,
             &report_options,
             report_flags,
@@ -709,7 +683,7 @@ impl DemoEngine {
         req: &ParsedRequest,
         key: &ParsedRunKey,
         specimen: &RetainedSpecimen,
-        compiled: &CompiledPolicy,
+        policy: &Policy,
         budget: Budget,
         report_options: &ReportOptions,
         report_flags: ReportFlags,
@@ -763,8 +737,7 @@ impl DemoEngine {
                 }
             };
 
-        let eval_owned = compiled
-            .profile
+        let eval_owned = policy
             .evaluate_with_options(input, budget, report_options)
             .try_into_owned()
             .map_err(|_| {
@@ -810,7 +783,7 @@ impl DemoEngine {
             accepted_val_id: accepted_val_id.clone(),
             accepted_space_id: accepted_space_id.clone(),
             candidate_val_id: candidate_val_id.clone(),
-            edition_id: compiled.edition_id.clone(),
+            edition_id: policy.edition().id().to_owned(),
             eval: eval_owned,
             replacements,
         };
@@ -821,7 +794,6 @@ impl DemoEngine {
         let mut frame_buf = FallibleString::new();
         let frame_res = self.serialize_eval_frame(
             key,
-            compiled,
             report_flags,
             &retained,
             &repl_map,
@@ -870,7 +842,6 @@ impl DemoEngine {
     fn serialize_eval_frame(
         &self,
         key: &ParsedRunKey,
-        compiled: &CompiledPolicy,
         report_flags: ReportFlags,
         ev: &RetainedEval,
         repl_map: &BTreeMap<String, String>,
@@ -1016,10 +987,7 @@ impl DemoEngine {
                         ev_core_id,
                         out,
                     )?;
-                    let cause_msg = refused
-                        .reason()
-                        .describe(eval.policy().edition())
-                        .to_string();
+                    let cause_msg = refused.reason().describe(eval.edition()).to_string();
                     out.write_str(",\"cause\":")?;
                     write_str(out, &cause_msg)?;
                     out.write_str(",\"class\":")?;
@@ -1051,7 +1019,7 @@ impl DemoEngine {
             out.write_str(",\"interpretation\":")?;
             write_interpretation_json(key.analysis.interpretation, out)?;
             out.write_str(",\"policy\":")?;
-            write_policy_identity_json(compiled, out)?;
+            write_str(out, &key.policy)?;
             out.write_str(",\"provider\":")?;
             write_provider_identity(&self.provider, out)?;
             out.write_str(",\"report_options\":")?;
@@ -1142,7 +1110,7 @@ impl DemoEngine {
             };
 
             out.write_str(",\"evidence_records\":[")?;
-            write_eval_core_evidence_record(ev, &compiled.edition_id, &self.provider.id, out)?;
+            write_eval_core_evidence_record(ev, &ev.edition_id, &self.provider.id, out)?;
             out.write_str(",{\"assumptions\":[],\"basis\":\"engine-result\",\"claim_support\":")?;
             write_str(out, opt_claim_support)?;
             out.write_str(",\"domain\":[")?;
@@ -2733,7 +2701,7 @@ pub(crate) fn write_report_metadata_json(
             out,
         )?;
         out.write_str(",\"kind\":")?;
-        write_str(out, &f.kind().label(eval.policy().edition()))?;
+        write_str(out, &f.kind().label(eval.edition()))?;
         out.write_str(",\"matcher\":")?;
         write_str(out, matcher_name)?;
         out.write_char('}')?;
@@ -2794,7 +2762,7 @@ pub(crate) fn write_report_metadata_json(
             write_str(out, cls.name())?;
         }
         out.write_str("],\"kind\":")?;
-        write_str(out, &obs.kind().label(eval.policy().edition()))?;
+        write_str(out, &obs.kind().label(eval.edition()))?;
         out.write_str(",\"scalar\":")?;
         match obs.scalar() {
             Some(ch) => write!(out, "{}", u32::from(ch))?,

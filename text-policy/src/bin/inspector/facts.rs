@@ -10,11 +10,11 @@ use std::path::Path;
 use text_policy::inspection::{
     INSPECTION_FORMAT, Inspection, InspectionOutcome, InspectionPlan, Population, scalar_inventory,
 };
-use text_policy::{
-    Budget, Class, Edition, Input, JcsValue, ParseLimits, Sha256, hex_digest, sha256,
-};
+use text_policy::{Budget, Class, Edition, Input};
 
+use crate::json::{JcsValue, ParseLimits};
 use crate::render::{exhaustion_id, json_string};
+use crate::sha256::{Sha256, hex_digest, sha256};
 
 const SUMMARY_FORMAT: &str = "inspection-summary-experimental-1";
 const RESULT_FORMAT: &str = "inspection-result-experimental-1";

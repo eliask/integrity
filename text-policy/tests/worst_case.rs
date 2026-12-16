@@ -37,8 +37,8 @@ use std::time::Duration;
 use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan};
 use text_policy::{
-    Budget, DecidingTarget, FieldId, IngressConfig, Limits, Outcome, PackId, PackSet,
-    PolicyBuilder, Profile, Repertoire, ReportOptions, RuleId, SectionState,
+    Action, Budget, DecidingTarget, Outcome, PackId, PackSet, Policy, PolicyBuilder, PresetId,
+    Repertoire, ReportOptions, RuleId, SectionState,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -279,36 +279,31 @@ const EXPECTED: [Expected; 52] = [
 
 /// The compiled entry points.
 struct Engine {
-    admission: Profile,
-    prose: Profile,
-    label: Profile,
+    admission: Policy,
+    prose: Policy,
+    label: Policy,
     facts: InspectionPlan,
 }
 
 impl Engine {
     fn new() -> Self {
         let edition = Edition::U18_0_2026;
-        let mut builder = PolicyBuilder::new()
-            .edition(edition)
-            .repertoire(Repertoire::unrestricted());
+        let mut builder = PolicyBuilder::new(edition).repertoire(Repertoire::unrestricted());
         for &rule in RuleId::ALL {
-            builder = builder.reject(rule);
+            builder = builder.action(rule, Action::Reject);
         }
-        let field = |id, repertoire| {
-            Profile::from_field(
-                Edition::U18_0_2026,
-                id,
-                repertoire,
-                Limits::empty(),
-                IngressConfig::default(),
-            )
-            .unwrap()
+        let field = |preset, repertoire| {
+            PolicyBuilder::new(edition)
+                .preset(preset)
+                .repertoire(repertoire)
+                .build()
+                .unwrap()
         };
         Self {
-            admission: builder.compile().unwrap(),
-            prose: field(FieldId::PROSE_V1, Repertoire::unrestricted()),
+            admission: builder.build().unwrap(),
+            prose: field(PresetId::PROSE_V1, Repertoire::unrestricted()),
             label: field(
-                FieldId::LABEL_V1,
+                PresetId::LABEL_V1,
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             ),
             facts: InspectionPlan::new(edition)

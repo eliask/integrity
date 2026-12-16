@@ -3,8 +3,8 @@ use std::fmt;
 
 use text_policy::Edition;
 use text_policy::{
-    Attribution, Budget, DecidingTarget, FieldId, Outcome, PackId, PackSet, PolicyBuilder,
-    PolicySpec, Profile, Repertoire, ReportOptions, ResolvedPolicy, RuleId,
+    Action, Attribution, Budget, DecidingTarget, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Repertoire, ReportOptions, RuleId,
 };
 
 #[derive(Debug)]
@@ -40,14 +40,9 @@ fn format_attribution(attr: &Attribution) -> String {
     }
 }
 
-fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Box<dyn Error>> {
+fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
     println!("== 1. Five real-world ingress-guard traps ==");
-    println!(
-        "Policy: field={:?}, edition={}, digest={}",
-        resolved.field_id().map(|id| id.as_str().to_owned()),
-        Edition::U18_0_2026.id(),
-        profile.policy_digest_hex()?,
-    );
+    println!("Policy: {profile}");
 
     let standard_budget = Budget::for_max_input(1024);
 
@@ -63,7 +58,7 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
             }
             println!(
                 "  [1] Tag smuggling -> Refuse ({}) at {}",
-                refused.reason().describe(resolved.edition()),
+                refused.reason().describe(profile.edition()),
                 format_attribution(refused.attribution()),
             );
         }
@@ -83,7 +78,7 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
             }
             println!(
                 "  [2] Bidi spoofing -> Refuse ({}) at {}",
-                refused.reason().describe(resolved.edition()),
+                refused.reason().describe(profile.edition()),
                 format_attribution(refused.attribution()),
             );
         }
@@ -103,7 +98,7 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
             }
             println!(
                 "  [3] Mixed-script homograph -> Refuse ({}) at {}",
-                refused.reason().describe(resolved.edition()),
+                refused.reason().describe(profile.edition()),
                 format_attribution(refused.attribution()),
             );
         }
@@ -159,15 +154,13 @@ fn run_five_traps(profile: &Profile, resolved: &ResolvedPolicy) -> Result<(), Bo
 fn main() -> Result<(), Box<dyn Error>> {
     let packs = PackSet::new([PackId::LATIN_V1, PackId::CYRILLIC_LIMITED_V1])?;
     // prose@1 leaves mixed-script words to the caller; this guard refuses them.
-    let resolved = PolicyBuilder::new()
-        .field(FieldId::PROSE_V1)
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
         .repertoire(Repertoire::packs(packs))
-        .reject(RuleId::MIXED_SCRIPT_WORDS_V1)
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
         .build()?;
-    let profile = Profile::from_resolved_policy(resolved.clone())?;
-    let spec = PolicySpec::parse_str(&profile.effective_policy()?)?;
-    if spec.resolve()?.policy_digest() != resolved.policy_digest() {
-        return fail("canonical PolicySpec round-trip digest mismatch");
+    if Policy::parse(profile.as_str())? != profile {
+        return fail("pinned string round trip changed the policy");
     }
 
     // Verify all expected guard rules are active in this pinned policy.
@@ -179,12 +172,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         RuleId::CR_V1,
         RuleId::NON_NFC_V1,
     ] {
-        if !resolved.rules().iter().any(|entry| entry.id == required) {
+        if profile.action(required) == Action::Permit {
             return fail("missing required rule in pinned policy");
         }
     }
 
-    run_five_traps(&profile, &resolved)?;
+    run_five_traps(&profile)?;
 
     Ok(())
 }

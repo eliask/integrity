@@ -5,10 +5,10 @@ use std::borrow::Cow;
 
 use text_policy::Edition;
 use text_policy::{
-    Attribution, Budget, BuildError, DecidingTarget, DecompositionTag, Exhaustion, FieldId,
-    FindingKind, IngressConfig, Input, Limits, Outcome, PackId, PackSet, PolicyBuilder,
-    PolicyMatcher, Profile, RefusalClass, RefusalReason, Repertoire, ReportOptions, ResolvedPolicy,
-    RuleAction, RuleId, SourceId, Span, SpanSet,
+    Action, Attribution, Budget, BuildError, DecidingTarget, DecompositionTag, Exhaustion,
+    FindingKind, Input, LimitBounds, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire, ReportOptions, RuleId,
+    SourceId, Span, SpanSet, Unit,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -23,28 +23,32 @@ fn span(start: u64, end: u64) -> Span {
     Span::new(ORIG, start, end).unwrap()
 }
 
-fn field(field_id: FieldId) -> Profile {
-    Profile::from_field(
-        Edition::U18_0_2026,
-        field_id,
-        Repertoire::packs(PackId::LATIN_V1.into()),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap()
+fn field(field_id: PresetId) -> Policy {
+    PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(field_id)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .build()
+        .unwrap()
+}
+
+/// The pack IDs of `policy`'s repertoire, empty when it is unrestricted.
+fn pack_ids(policy: &Policy) -> Vec<&'static str> {
+    policy
+        .repertoire()
+        .pack_set()
+        .into_iter()
+        .flat_map(|packs| packs.iter().map(|pack| pack.as_str()))
+        .collect()
 }
 
 #[test]
 fn library_refusal_display_uses_inspection_names_or_code_points() {
     let scalar = '\u{202E}';
-    let profile_bidi = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::BIDI_CONTROLS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile_bidi = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .build()
+        .unwrap();
     let ev_bidi = profile_bidi.evaluate_with_options("\u{202E}", BUDGET, &ReportOptions::default());
     let Outcome::Refuse(refused_bidi) = ev_bidi.outcome() else {
         panic!("expected Refuse");
@@ -62,7 +66,7 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
         );
     }
 
-    let profile_rep = field(FieldId::PROSE_V1);
+    let profile_rep = field(PresetId::PROSE_V1);
     let ev_rep = profile_rep.evaluate_with_options("\u{0430}", BUDGET, &ReportOptions::default());
     let Outcome::Refuse(refused_rep) = ev_rep.outcome() else {
         panic!("expected Refuse");
@@ -79,13 +83,12 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
 #[test]
 fn pack_configuration_and_frozen_identity() {
     let latin = PackSet::from(PackId::LATIN_V1);
-    let resolved = PolicyBuilder::new()
+    let resolved = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::packs(latin.union(&latin)))
         .build()
         .unwrap();
-    let profile = Profile::from_resolved_policy(resolved.clone()).unwrap();
-    assert_eq!(profile.packs().collect::<Vec<_>>(), ["latin@1"]);
-    assert!(resolved.rules().is_empty());
+    assert_eq!(pack_ids(&resolved), ["latin@1"]);
+    assert!(resolved.rules().next().is_none());
 
     for (packs, ids) in [
         (
@@ -102,15 +105,12 @@ fn pack_configuration_and_frozen_identity() {
             ][..],
         ),
     ] {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            FieldId::PROSE_V1,
-            Repertoire::packs(packs),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
-        assert_eq!(profile.packs().collect::<Vec<_>>(), ids);
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::packs(packs))
+            .build()
+            .unwrap();
+        assert_eq!(pack_ids(&profile), ids);
         let ids = PackSet::new(ids.iter().map(|id| id.parse::<PackId>().unwrap())).unwrap();
         assert_eq!(packs, ids);
     }
@@ -121,49 +121,50 @@ fn pack_configuration_and_frozen_identity() {
     );
     assert_eq!(PackId::from_id("unknown@1"), None);
 
-    for (builder, error) in [
+    let latin = || Repertoire::packs(PackId::LATIN_V1.into());
+    for (builder, last) in [
         (
-            PolicyBuilder::new()
-                .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .repertoire(latin())
                 .repertoire(Repertoire::unrestricted()),
-            BuildError::ConflictingRepertoire,
+            Repertoire::unrestricted(),
         ),
         (
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(Repertoire::unrestricted())
-                .allow(PackId::LATIN_V1),
-            BuildError::ConflictingRepertoire,
+                .repertoire(latin()),
+            latin(),
         ),
     ] {
-        assert_eq!(builder.build().unwrap_err(), error);
+        assert_eq!(builder.build().unwrap().repertoire(), &last);
     }
     assert!(matches!(
-        PolicyBuilder::new()
+        PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::MIXED_SCRIPT_WORDS_V1)
+            .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Repair)
             .build(),
         Err(BuildError::NoRepair(_))
     ));
 
+    let at_most_3 = LimitBounds {
+        min: None,
+        max: Some(3),
+    };
     for (field_id, id_str) in [
-        (FieldId::PROSE_V1, "prose@1"),
-        (FieldId::LABEL_V1, "label@1"),
+        (PresetId::PROSE_V1, "prose@1"),
+        (PresetId::LABEL_V1, "label@1"),
     ] {
-        assert_eq!(FieldId::from_id(id_str), Some(field_id));
-        let mut limits = Limits::empty();
-        limits.scalars.max = Some(3);
-        limits.bytes.max = Some(3);
-        let policy = ResolvedPolicy::field(
-            Edition::U18_0_2026,
-            field_id,
-            Repertoire::packs(PackId::LATIN_V1.into()),
-            limits,
-            IngressConfig::default(),
-        )
-        .unwrap();
-        let profile = Profile::from_resolved_policy(policy.clone()).unwrap();
-        assert_eq!(profile.field_id().map(|f| f.as_str()), Some(id_str));
-        assert_eq!(profile.packs().collect::<Vec<_>>(), ["latin@1"], "{id_str}");
+        assert_eq!(PresetId::from_id(id_str), Some(field_id));
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(field_id)
+            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+            .limit(Unit::Scalars, at_most_3)
+            .limit(Unit::Bytes, at_most_3)
+            .build()
+            .unwrap();
+        let profile = policy.clone();
+        assert_eq!(profile.preset().map(|f| f.as_str()), Some(id_str));
+        assert_eq!(pack_ids(&profile), ["latin@1"], "{id_str}");
         assert!(
             profile
                 .evaluate_with_options("abc", BUDGET, &ReportOptions::default())
@@ -180,10 +181,9 @@ fn pack_configuration_and_frozen_identity() {
         ));
 
         let inherited = policy.clone().into_builder().build().unwrap();
-        assert_eq!(inherited.field_id(), policy.field_id());
+        assert_eq!(inherited, policy);
         assert_eq!(
-            Profile::from_resolved_policy(inherited)
-                .unwrap()
+            inherited
                 .evaluate_with_options("abcd", BUDGET, &ReportOptions::default())
                 .outcome()
                 .clone(),
@@ -199,14 +199,8 @@ fn pack_configuration_and_frozen_identity() {
             .repertoire(Repertoire::packs(PackId::GREEK_LIMITED_V1.into()))
             .build()
             .unwrap();
-        assert_eq!(greek.field_id(), policy.field_id());
-        assert_eq!(
-            Profile::from_resolved_policy(greek)
-                .unwrap()
-                .packs()
-                .collect::<Vec<_>>(),
-            ["greek-limited@1"]
-        );
+        assert_eq!(greek.preset(), policy.preset());
+        assert_eq!(pack_ids(&greek), ["greek-limited@1"]);
 
         let unrestricted = policy
             .clone()
@@ -214,38 +208,27 @@ fn pack_configuration_and_frozen_identity() {
             .repertoire(Repertoire::unrestricted())
             .build()
             .unwrap();
-        assert_eq!(unrestricted.field_id(), Some(field_id));
-        assert_eq!(
-            Profile::from_resolved_policy(unrestricted)
-                .unwrap()
-                .packs()
-                .count(),
-            0
-        );
+        assert_eq!(unrestricted.preset(), Some(field_id));
+        assert!(unrestricted.repertoire().is_unrestricted());
 
         let custom_rules = policy
             .into_builder()
-            .without(RuleId::CR_V1)
+            .action(RuleId::CR_V1, Action::Permit)
             .build()
             .unwrap();
-        assert_eq!(custom_rules.field_id(), None);
+        assert_eq!(custom_rules.preset(), None);
     }
 }
 
 #[test]
 fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .allow(PackId::LATIN_V1)
-            .repair(&[
-                RuleId::PASTE_DEBRIS_V1,
-                RuleId::SPACE_VARIANTS_V1,
-                RuleId::NON_NFC_V1,
-            ])
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
     let ev = profile.evaluate_with_options(
         "hy\u{00AD}phen\u{00A0}e\u{0301}",
         BUDGET,
@@ -264,15 +247,12 @@ fn repairs_run_before_the_repertoire_guard_and_nfc_runs_after_it() {
         let input = format!("\u{FEFF}{scalar}");
         let normalized = nfc.to_string();
         assert_eq!(scalar.to_string().nfc().collect::<String>(), normalized);
-        for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-            let profile = Profile::from_field(
-                Edition::U18_0_2026,
-                field_id,
-                Repertoire::packs(pack.into()),
-                Limits::empty(),
-                IngressConfig::default(),
-            )
-            .unwrap();
+        for field_id in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+            let profile = PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(field_id)
+                .repertoire(Repertoire::packs(pack.into()))
+                .build()
+                .unwrap();
             let ev_ref = profile.evaluate_with_options(input.as_str(), BUDGET, &opts);
             let Outcome::Refuse(refused) = ev_ref.outcome() else {
                 panic!("expected Refuse on {field_id} {pack}");
@@ -372,14 +352,11 @@ fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
         (PackSet::MULTILINGUAL_LIMITED, "が　text"),
         (PackSet::MULTILINGUAL_LIMITED, "Tシャツ iPhone用 K팝"),
     ] {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            FieldId::PROSE_V1,
-            Repertoire::packs(packs),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::packs(packs))
+            .build()
+            .unwrap();
         let nfc: String = sample.nfc().collect();
         let nfd: String = sample.nfd().collect();
         for input in [&nfc, &nfd] {
@@ -398,14 +375,11 @@ fn limited_packs_accept_real_orthographies_in_nfc_and_nfd() {
 
 #[test]
 fn cjk_labels_accept_japanese_marks_and_name_spellings() {
-    let profile = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+        .build()
+        .unwrap();
     for input in [
         "時々",
         "人々",
@@ -522,22 +496,16 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
             FindingKind::OutsideRepertoire { scalar: 'ᆨ' },
         ),
     ] {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            FieldId::PROSE_V1,
-            Repertoire::packs(packs),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
-        let repertoire_only = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .allow(packs)
-                .repair(RuleId::NON_NFC_V1)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::packs(packs))
+            .build()
+            .unwrap();
+        let repertoire_only = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(packs))
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .build()
+            .unwrap();
         let ev_rep =
             repertoire_only.evaluate_with_options(input, BUDGET, &ReportOptions::default());
         let Outcome::Refuse(refused_rep) = ev_rep.outcome() else {
@@ -592,13 +560,13 @@ fn cjk_fields_refuse_circled_kana() {
     let input = "㋐";
     for (field_id, target, matcher, kind) in [
         (
-            FieldId::PROSE_V1,
+            PresetId::PROSE_V1,
             DecidingTarget::Repertoire,
             PolicyMatcher::Repertoire,
             FindingKind::OutsideRepertoire { scalar: '㋐' },
         ),
         (
-            FieldId::LABEL_V1,
+            PresetId::LABEL_V1,
             DecidingTarget::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
             PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
             FindingKind::StyledCompatibility {
@@ -607,14 +575,11 @@ fn cjk_fields_refuse_circled_kana() {
             },
         ),
     ] {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field_id,
-            Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(field_id)
+            .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+            .build()
+            .unwrap();
         let ev = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse");
@@ -631,14 +596,11 @@ fn cjk_fields_refuse_circled_kana() {
 #[test]
 fn mixed_script_checks_letter_and_mark_words() {
     let opts = ReportOptions::new().findings(0);
-    let prose = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::packs(PackSet::EUROPEAN_LIMITED),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    let prose = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackSet::EUROPEAN_LIMITED))
+        .build()
+        .unwrap();
     assert_eq!(
         prose
             .evaluate_with_options("A pаypal", BUDGET, &ReportOptions::default())
@@ -648,14 +610,11 @@ fn mixed_script_checks_letter_and_mark_words() {
         "A pаypal",
         "prose@1 permits mixed-script words"
     );
-    let label = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::packs(PackSet::EUROPEAN_LIMITED),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackSet::EUROPEAN_LIMITED))
+        .build()
+        .unwrap();
     let ev = label.evaluate_with_options("A pаypal", BUDGET, &opts);
     let Outcome::Refuse(refused) = ev.outcome() else {
         panic!("expected Refuse");
@@ -687,14 +646,11 @@ fn mixed_script_checks_letter_and_mark_words() {
         &Attribution::Disjoint(SpanSet::new(vec![span(0, 1), span(4, 8)]).unwrap())
     );
 
-    let standalone = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::MIXED_SCRIPT_WORDS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let standalone = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
+        .build()
+        .unwrap();
     for input in [
         "Tシャツ",
         "iPhone用",
@@ -766,15 +722,13 @@ fn mixed_script_checks_letter_and_mark_words() {
 
 #[test]
 fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
-    let profile = field(FieldId::PROSE_V1);
-    let repertoire_only = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .allow(PackId::LATIN_V1)
-            .repair(&[RuleId::PASTE_DEBRIS_V1, RuleId::NON_NFC_V1])
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = field(PresetId::PROSE_V1);
+    let repertoire_only = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
     for text in ["é", "e\u{0301}", "ế", "ê\u{0301}", "e\u{0302}\u{0301}"] {
         assert!(
             profile
@@ -825,13 +779,10 @@ fn latin_mark_runs_use_admitted_spellings_and_report_original_byte_ranges() {
 
 #[test]
 fn hard_breaks_detach_mark_runs_and_the_first_mark_proves_refusal() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .allow(PackId::LATIN_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .build()
+        .unwrap();
     let input = "a\n\u{0301}x";
     let ev = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
     let Outcome::Refuse(refused) = ev.outcome() else {
@@ -933,13 +884,10 @@ fn impossible_mark_spellings_refuse_before_looking_ahead_for_the_range() {
             0..6,
         ),
     ] {
-        let profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::packs(packs))
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(packs))
+            .build()
+            .unwrap();
         let full = profile.evaluate_with_options(input, BUDGET, &ReportOptions::default());
         let Outcome::Refuse(refused) = full.outcome() else {
             panic!("expected Refuse on {input:?}");
@@ -980,7 +928,7 @@ fn frozen_profiles_accept_real_latin_orthographies_in_nfc_and_nfd() {
         "Ĳmuiden ligt aan zee.",
         "Mae'r dŵr yn oer.",
     ];
-    for profile in [field(FieldId::PROSE_V1), field(FieldId::LABEL_V1)] {
+    for profile in [field(PresetId::PROSE_V1), field(PresetId::LABEL_V1)] {
         for text in samples {
             let nfc: String = text.nfc().collect();
             let nfd: String = text.nfd().collect();
@@ -1005,13 +953,9 @@ fn frozen_profiles_accept_real_latin_orthographies_in_nfc_and_nfd() {
 
 #[test]
 fn frozen_profiles_have_exact_ordered_rules() {
-    use RuleAction::{Reject, Repair};
+    use Action::{Reject, Repair};
 
-    let prose_rules: Vec<(RuleId, RuleAction)> =
-        ResolvedPolicy::field_definition_rules(FieldId::PROSE_V1)
-            .iter()
-            .map(|e| (e.id, e.action))
-            .collect();
+    let prose_rules = PresetId::PROSE_V1.expansion().to_vec();
     let expected_prose = vec![
         (RuleId::BIDI_CONTROLS_V1, Reject),
         (RuleId::CONTROLS_EXCEPT_LF_V1, Reject),
@@ -1031,11 +975,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
     ];
     assert_eq!(prose_rules, expected_prose, "prose@1");
 
-    let label_rules: Vec<(RuleId, RuleAction)> =
-        ResolvedPolicy::field_definition_rules(FieldId::LABEL_V1)
-            .iter()
-            .map(|e| (e.id, e.action))
-            .collect();
+    let label_rules = PresetId::LABEL_V1.expansion().to_vec();
     let expected_label = vec![
         (RuleId::BIDI_CONTROLS_V1, Reject),
         (RuleId::BLANK_V1, Reject),
@@ -1063,10 +1003,10 @@ fn frozen_profiles_have_exact_ordered_rules() {
 
 #[test]
 fn frozen_profile_boundaries_and_refusals() {
-    let prose = field(FieldId::from_id("prose@1").unwrap());
-    let label = field(FieldId::from_id("label@1").unwrap());
-    assert_eq!(prose.field_id().unwrap().as_str(), "prose@1");
-    assert_eq!(label.field_id().unwrap().as_str(), "label@1");
+    let prose = field(PresetId::from_id("prose@1").unwrap());
+    let label = field(PresetId::from_id("label@1").unwrap());
+    assert_eq!(prose.preset().unwrap().as_str(), "prose@1");
+    assert_eq!(label.preset().unwrap().as_str(), "label@1");
 
     for (profile, input, output, rule) in [
         (
@@ -1132,14 +1072,14 @@ fn frozen_profile_boundaries_and_refusals() {
         let text = format!("a{scalar}b");
         for profile in [&prose, &label] {
             // prose@1 permits styled letters, so its pack refuses 𝐀 instead.
-            let target = if scalar == '𝐀' && profile.field_id() == Some(FieldId::PROSE_V1) {
+            let target = if scalar == '𝐀' && profile.preset() == Some(PresetId::PROSE_V1) {
                 DecidingTarget::Repertoire
             } else {
                 target
             };
             let ev =
                 profile.evaluate_with_options(text.as_str(), BUDGET, &ReportOptions::default());
-            if scalar == '\r' && profile.field_id() == Some(FieldId::PROSE_V1) {
+            if scalar == '\r' && profile.preset() == Some(PresetId::PROSE_V1) {
                 assert_eq!(ev.accepted().unwrap().as_str(), "a\nb");
             } else {
                 let Outcome::Refuse(refused) = ev.outcome() else {
@@ -1166,40 +1106,31 @@ fn frozen_profile_boundaries_and_refusals() {
 
 #[test]
 fn multilingual_display_name_and_prose_corpus() {
-    let label_unrestricted = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::unrestricted(),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
-    let prose_unrestricted = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::unrestricted(),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
-    let prose_latin = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::packs(PackId::LATIN_V1.into()),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    let label_unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    let prose_unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
+    let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .build()
+        .unwrap();
 
     assert_eq!(
-        label_unrestricted.field_id(),
-        Some(FieldId::from_id("label@1").unwrap())
+        label_unrestricted.preset(),
+        Some(PresetId::from_id("label@1").unwrap())
     );
     assert_eq!(
-        prose_unrestricted.field_id(),
-        Some(FieldId::from_id("prose@1").unwrap())
+        prose_unrestricted.preset(),
+        Some(PresetId::from_id("prose@1").unwrap())
     );
-    assert_eq!(prose_latin.field_id(), Some(FieldId::PROSE_V1));
+    assert_eq!(prose_latin.preset(), Some(PresetId::PROSE_V1));
 
     for (input, expected_out) in [
         ("𠮷田", "𠮷田"),
@@ -1291,17 +1222,19 @@ fn multilingual_display_name_and_prose_corpus() {
         }
     }
 
-    // "   " trims to "" and passes blank@1; requiring non-empty uses min_limit.
-    let mut non_empty_limits = Limits::empty();
-    non_empty_limits.graphemes.min = Some(1);
-    let non_empty_label = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::unrestricted(),
-        non_empty_limits,
-        IngressConfig::default(),
-    )
-    .unwrap();
+    // "   " trims to "" and passes blank@1; requiring non-empty uses a minimum limit.
+    let non_empty_label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::unrestricted())
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .build()
+        .unwrap();
     let trimmed_empty =
         non_empty_label.evaluate_with_options("   ", BUDGET, &ReportOptions::default());
     let Outcome::Refuse(refused) = trimmed_empty.outcome() else {
@@ -1314,7 +1247,7 @@ fn multilingual_display_name_and_prose_corpus() {
     assert_eq!(
         refused.deciding_refusal().target(),
         &DecidingTarget::MinLimit {
-            unit: text_policy::Unit::Graphemes,
+            unit: Unit::Graphemes,
             bound: 1,
         }
     );
@@ -1413,15 +1346,8 @@ fn multilingual_display_name_and_prose_corpus() {
     }
 
     // Assumption-removal on unrestricted field profiles: removing one structural rule
-    // via into_builder().without(rule) drops that guard while sibling guards remain active.
-    let label_policy = ResolvedPolicy::field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::unrestricted(),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    // with into_builder() and a permit action drops that guard while sibling guards remain
+    // active.
     for (removed_rule, released_witness, still_refused, still_refused_rule) in [
         (
             RuleId::CONTROLS_EXCEPT_LF_V1,
@@ -1454,15 +1380,12 @@ fn multilingual_display_name_and_prose_corpus() {
             RuleId::NONSTANDARD_SEPARATORS_V1,
         ),
     ] {
-        let relaxed = Profile::from_resolved_policy(
-            label_policy
-                .clone()
-                .into_builder()
-                .without(removed_rule)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let relaxed = label_unrestricted
+            .clone()
+            .into_builder()
+            .action(removed_rule, Action::Permit)
+            .build()
+            .unwrap();
         assert!(
             relaxed
                 .evaluate_with_options(released_witness, BUDGET, &ReportOptions::default())

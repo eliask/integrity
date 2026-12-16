@@ -9,21 +9,7 @@
     {
       "id": "work-exhaust-pass-boundary",
       "kind": "work_boundary",
-      "policy": {
-        "schema": 1,
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "packs",
-          "packs": [
-            "latin@1"
-          ]
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:latin@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject:2cac4230670e2171",
       "input": {
         "kind": "str",
         "text": "a\u00a0\u200b\u2009\r"
@@ -63,38 +49,7 @@
     {
       "id": "work-exhaust-refuse-evidence-refinement",
       "kind": "work_boundary",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "cr@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          }
-        ],
-        "limits": {
-          "scalars": {
-            "max": 2
-          },
-          "utf16": {
-            "max": 0
-          }
-        }
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:cr@1=repair,scalars=..2,utf16=..0:1243ca20f7d4a496",
       "input": {
         "kind": "str",
         "text": "ab\rc"
@@ -182,46 +137,7 @@
     {
       "id": "work-monotonicity-sweep-cr-controls-non-nfc",
       "kind": "work_monotonicity_sweep",
-      "policy": {
-        "schema": 1,
-        "semantics": "core@1",
-        "edition": "u18.0.0-e18.0-cldr49-r1",
-        "edition_digest": "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-        "field": null,
-        "ingress": {
-          "mode": "strict",
-          "bom": "text"
-        },
-        "repertoire": {
-          "mode": "unrestricted"
-        },
-        "rules": [
-          {
-            "id": "controls@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          },
-          {
-            "id": "cr@1",
-            "action": "repair",
-            "stages": [
-              "repair-input",
-              "output-postcondition"
-            ]
-          },
-          {
-            "id": "non-nfc@1",
-            "action": "reject",
-            "stages": [
-              "candidate-rejection",
-              "output-rejection"
-            ]
-          }
-        ]
-      },
+      "policy": "tp1:u18.0.0-e18.0-cldr49-r1:any:controls@1=reject,cr@1=repair,non-nfc@1=reject:5e35603a6e6b519a",
       "input": {
         "kind": "str",
         "text": "a\r\u0344"

@@ -2,12 +2,9 @@ use std::fmt;
 
 use crate::Edition;
 
-use crate::evaluation::{Evaluation, evaluate_one_shot};
-use crate::policy::check_rule_feature;
-use crate::profile::repertoire::check_repertoire_features;
+use crate::policy::{Limits, RuleTable};
 use crate::{
-    FieldId, IngressConfig, Input, Limits, ParseLimits, PolicyDocumentError, PolicyMatcher,
-    ReportOptions, ResolvedPolicy, RuleAction, RuleId, UnknownId,
+    Action, BomMode, IngressConfig, IngressMode, PolicyMatcher, PresetId, RuleId, UnknownId,
 };
 
 pub(crate) mod repertoire;
@@ -73,21 +70,11 @@ pub enum RepairConflictCause {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum BuildError {
-    ConflictingRuleAction(RuleId),
     NoRepair(RuleId),
-    DuplicateLimit(Unit),
     ConflictingLimits(Unit),
     LimitOutOfRange(Unit),
     EmptyPacks,
-    ConflictingRepertoire,
     MissingRepertoire,
-    DuplicateIngress,
-    DuplicateEdition,
-    DuplicateField,
-    NotInBase(RuleId),
-    IncompatiblePolicy,
-    UnknownPack,
-    UnknownId,
     AllocationFailed,
     FeatureDisabled {
         feature: &'static str,
@@ -108,32 +95,20 @@ impl BuildError {
 impl fmt::Display for BuildError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::ConflictingRuleAction(rule) => {
-                write!(out, "{rule} has both reject and repair actions")
-            }
             Self::NoRepair(rule) => write!(out, "{rule} has no repair"),
-            Self::DuplicateLimit(unit) => write!(out, "repeated {} limit", unit.id()),
             Self::ConflictingLimits(unit) => {
                 write!(out, "{} minimum limit exceeds maximum", unit.id())
             }
             Self::LimitOutOfRange(unit) => write!(
                 out,
-                "{} limit exceeds schema maximum {}",
+                "{} limit exceeds the maximum {}",
                 unit.id(),
                 crate::MAX_POLICY_INT
             ),
             Self::EmptyPacks => out.write_str("select at least one repertoire pack"),
-            Self::ConflictingRepertoire => out.write_str("conflicting repertoire selection"),
-            Self::MissingRepertoire => out.write_str("missing repertoire selection"),
-            Self::DuplicateIngress => out.write_str("repeated ingress configuration"),
-            Self::DuplicateEdition => out.write_str("repeated edition selection"),
-            Self::DuplicateField => out.write_str("repeated field selection"),
-            Self::NotInBase(rule) => write!(out, "{rule} is not in the base rule set"),
-            Self::IncompatiblePolicy => {
-                out.write_str("policy parameters are incompatible with the selected field")
+            Self::MissingRepertoire => {
+                out.write_str("select a repertoire: unrestricted, or one or more packs")
             }
-            Self::UnknownPack => out.write_str("unknown repertoire pack ID"),
-            Self::UnknownId => out.write_str("expected a single known profile ID"),
             Self::AllocationFailed => out.write_str("memory allocation failed"),
             Self::FeatureDisabled { feature, id } => write!(
                 out,
@@ -204,23 +179,30 @@ pub(crate) struct CompiledPlan {
     pub(crate) max_limits: [Option<u64>; 4],
     pub(crate) min_limits: [Option<u64>; 4],
     pub(crate) needs_output_counts: bool,
-    pub(crate) clean_field_kind: Option<FieldId>,
+    pub(crate) clean_field_kind: Option<PresetId>,
     pub(crate) can_skip_output_after_nfc: bool,
 }
 
 impl CompiledPlan {
     #[allow(clippy::indexing_slicing)] // Priorities 1..=ALL_MATCHERS.len() and Unit::ALL 0..4 are compile-time bounded.
-    fn from_resolved(resolved: &ResolvedPolicy) -> Self {
+    pub(crate) fn new(
+        edition: Edition,
+        repertoire: &Repertoire,
+        rules: &RuleTable,
+        limits: &Limits,
+        bom: BomMode,
+    ) -> Self {
         let mut rejects = [false; ALL_MATCHERS.len()];
         let mut repairs = [false; ALL_MATCHERS.len()];
-        for entry in resolved.rules() {
-            let slot = usize::from(entry.id.matcher_priority() - 1);
-            match entry.action {
-                RuleAction::Reject => rejects[slot] = true,
-                RuleAction::Repair => repairs[slot] = true,
+        for (&rule, &action) in RuleId::ALL.iter().zip(rules) {
+            let slot = usize::from(rule.matcher_priority() - 1);
+            match action {
+                Action::Permit => {}
+                Action::Reject => rejects[slot] = true,
+                Action::Repair => repairs[slot] = true,
             }
         }
-        if !resolved.repertoire().is_unrestricted() {
+        if !repertoire.is_unrestricted() {
             rejects[usize::from(PolicyMatcher::REPERTOIRE_MATCHER_PRIORITY - 1)] = true;
         }
 
@@ -269,7 +251,6 @@ impl CompiledPlan {
             }
         }
 
-        let limits = resolved.limits();
         let mut max_limits = [None; 4];
         let mut min_limits = [None; 4];
         for unit in Unit::ALL {
@@ -281,23 +262,17 @@ impl CompiledPlan {
             unit != Unit::Bytes
                 && (max_limits[i].is_some() || min_limits[i].is_some_and(|min| min > 0))
         });
-        let clean_field_kind = if resolved.rules()
-            == ResolvedPolicy::field_definition_rules(FieldId::PROSE_V1)
-        {
-            Some(FieldId::PROSE_V1)
-        } else if resolved.rules() == ResolvedPolicy::field_definition_rules(FieldId::LABEL_V1) {
-            Some(FieldId::LABEL_V1)
-        } else {
-            None
-        };
+        let clean_field_kind = PresetId::ALL
+            .iter()
+            .copied()
+            .find(|preset| preset.table() == *rules);
         // differential_nfc_closure_skip_and_zwsp_witness checks every installed edition's packs for
         // closure under NFC.
-        let can_skip_output_after_nfc =
-            !resolved.repertoire().is_unrestricted() && clean_field_kind.is_some();
+        let can_skip_output_after_nfc = !repertoire.is_unrestricted() && clean_field_kind.is_some();
 
         Self {
-            edition: resolved.edition(),
-            ingress: resolved.ingress(),
+            edition,
+            ingress: IngressConfig::new(IngressMode::Strict, bom),
             prelim_repairs,
             prelim_repairs_len,
             repair_nfc,
@@ -365,151 +340,6 @@ impl CompiledPlan {
 
     pub(crate) const fn supports_clean_fast_path(&self) -> bool {
         self.clean_field_kind.is_some()
-    }
-}
-
-/// A reusable compiled publication profile with an optional field ID.
-#[derive(Clone, Debug)]
-pub struct Profile {
-    resolved: ResolvedPolicy,
-    digest: [u8; 32],
-    plan: CompiledPlan,
-}
-
-impl Profile {
-    /// Resolve a frozen field profile under `edition` with a non-empty set of writing-system
-    /// packs.
-    pub fn field(
-        edition: Edition,
-        id: &str,
-        packs: impl Into<PackSet>,
-    ) -> Result<Self, BuildError> {
-        let field_id = FieldId::from_id(id).ok_or(BuildError::UnknownId)?;
-        Self::from_field(
-            edition,
-            field_id,
-            Repertoire::packs(packs.into()),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-    }
-
-    /// Resolve a catalogue field under `edition` with explicit repertoire, limits and ingress
-    /// configuration.
-    pub fn from_field(
-        edition: Edition,
-        field_id: FieldId,
-        repertoire: Repertoire,
-        limits: Limits,
-        ingress: IngressConfig,
-    ) -> Result<Self, BuildError> {
-        let resolved = ResolvedPolicy::field(edition, field_id, repertoire, limits, ingress)?;
-        Self::from_resolved_policy(resolved)
-    }
-
-    /// Construct a [`Profile`] from an already-resolved schema-1 policy.
-    pub fn from_resolved_policy(resolved: ResolvedPolicy) -> Result<Self, BuildError> {
-        resolved.limits().validate()?;
-        check_repertoire_features(resolved.repertoire())?;
-        for entry in resolved.rules() {
-            check_rule_feature(entry.id)?;
-        }
-        let digest = resolved.policy_digest();
-        let plan = CompiledPlan::from_resolved(&resolved);
-        Ok(Self {
-            resolved,
-            digest,
-            plan,
-        })
-    }
-
-    /// Parse and resolve a schema-1 JSON policy document into a [`Profile`].
-    pub fn from_policy_doc(bytes: &[u8]) -> Result<Self, PolicyDocumentError> {
-        Self::from_policy_doc_with_limits(bytes, ParseLimits::default())
-    }
-
-    /// Parse and resolve a schema-1 JSON policy document with explicit [`ParseLimits`].
-    pub fn from_policy_doc_with_limits(
-        bytes: &[u8],
-        limits: ParseLimits,
-    ) -> Result<Self, PolicyDocumentError> {
-        let resolved = ResolvedPolicy::from_json_with_limits(bytes, limits)?;
-        Self::from_resolved_policy(resolved).map_err(|err| match err {
-            BuildError::AllocationFailed => PolicyDocumentError::AllocationFailed,
-            BuildError::FeatureDisabled { feature, id } => {
-                PolicyDocumentError::FeatureDisabled { feature, id }
-            }
-            _ => PolicyDocumentError::IncompatiblePolicy,
-        })
-    }
-
-    /// Return the resolved policy representation for this profile.
-    pub const fn resolved_policy(&self) -> &ResolvedPolicy {
-        &self.resolved
-    }
-
-    /// Precompiled execution plan for this profile.
-    pub(crate) const fn plan(&self) -> &CompiledPlan {
-        &self.plan
-    }
-
-    /// Cached SHA-256 policy digest bytes.
-    pub(crate) const fn digest_bytes(&self) -> [u8; 32] {
-        self.digest
-    }
-
-    /// Unicode, Emoji, and CLDR edition bound to this profile.
-    pub const fn edition(&self) -> Edition {
-        self.resolved.edition()
-    }
-
-    /// Domain-separated SHA-256 hex digest of this profile's edition manifest.
-    pub const fn edition_digest(&self) -> &'static str {
-        self.resolved.edition().digest()
-    }
-
-    /// Serialize this profile's effective canonical schema-1 JSON policy document.
-    pub fn effective_policy(&self) -> Result<String, BuildError> {
-        Ok(self.resolved.to_canonical_json())
-    }
-
-    /// Compute the domain-separated policy digest of this profile's effective policy.
-    pub fn policy_digest(&self) -> Result<[u8; 32], BuildError> {
-        Ok(self.digest)
-    }
-
-    /// Compute the domain-separated policy digest as 64 lowercase hexadecimal characters.
-    pub fn policy_digest_hex(&self) -> Result<String, BuildError> {
-        Ok(crate::hex_digest(&self.digest))
-    }
-
-    pub const fn repertoire(&self) -> &Repertoire {
-        self.resolved.repertoire()
-    }
-
-    pub fn packs(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.resolved
-            .repertoire()
-            .pack_set()
-            .into_iter()
-            .flat_map(|packs| packs.iter().map(|pack| pack.as_str()))
-    }
-
-    pub const fn field_id(&self) -> Option<FieldId> {
-        self.resolved.field_id()
-    }
-
-    /// Infallibly evaluate `input` under this profile and explicit [`ReportOptions`].
-    ///
-    /// Reporting preferences in `options` never alter the admission [`crate::Outcome`], accepted text,
-    /// or [`crate::DecidingRefusal`].
-    pub fn evaluate_with_options<'a>(
-        &self,
-        input: impl Into<Input<'a>>,
-        budget: crate::Budget,
-        options: &ReportOptions,
-    ) -> Evaluation<'a> {
-        evaluate_one_shot(self, input.into(), budget, options)
     }
 }
 
@@ -760,10 +590,10 @@ mod tests {
             .copied()
             .filter(|rule| rule.descriptor().is_repairable())
         {
-            let profile = PolicyBuilder::new()
+            let profile = PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(Repertoire::unrestricted())
-                .repair(rule)
-                .compile()
+                .action(rule, Action::Repair)
+                .build()
                 .unwrap();
             let mut edited = false;
             for input in &inputs {
@@ -853,15 +683,17 @@ mod tests {
         };
         for _ in 0..2048 {
             let input: String = (0..next(12)).map(|_| pieces[next(pieces.len())]).collect();
-            let mut builder = PolicyBuilder::new();
+            let mut builder = PolicyBuilder::new(Edition::U18_0_2026);
             let mut has_repertoire = false;
             for &rule in RuleId::ALL
                 .iter()
                 .filter(|&&rule| rule != RuleId::NON_NFC_V1)
             {
                 builder = match next(5) {
-                    0 => builder.reject(rule),
-                    1 | 2 if rule.descriptor().is_repairable() => builder.repair(rule),
+                    0 => builder.action(rule, Action::Reject),
+                    1 | 2 if rule.descriptor().is_repairable() => {
+                        builder.action(rule, Action::Repair)
+                    }
                     _ => builder,
                 };
             }
@@ -873,12 +705,15 @@ mod tests {
                 builder = builder.repertoire(Repertoire::unrestricted());
             }
             if next(3) == 0 {
-                builder = builder.max_limit(
+                builder = builder.limit(
                     Unit::ALL[next(Unit::ALL.len())],
-                    u64::try_from(next(input.len() + 1)).unwrap(),
+                    crate::LimitBounds {
+                        min: None,
+                        max: Some(u64::try_from(next(input.len() + 1)).unwrap()),
+                    },
                 );
             }
-            let without = builder.clone().compile().unwrap();
+            let without = builder.clone().build().unwrap();
             let full_opts = ReportOptions::new().refused_candidate(true);
             let pre_nfc_eval = without.evaluate_with_options(input.as_str(), FULL, &full_opts);
             let pre_nfc = match pre_nfc_eval.outcome() {
@@ -901,7 +736,10 @@ mod tests {
                 continue;
             }
 
-            let with = builder.repair(RuleId::NON_NFC_V1).compile().unwrap();
+            let with = builder
+                .action(RuleId::NON_NFC_V1, Action::Repair)
+                .build()
+                .unwrap();
             let budget = Budget::new()
                 .with_input_bytes(if next(3) == 0 {
                     next(input.len() + 1) as u64
@@ -961,15 +799,15 @@ mod tests {
                 assert_eq!(
                     eval_verdict_tag(&retry_eval),
                     eval_verdict_tag(&plain_eval),
-                    "{input:?}, {:?}, {retry:?}, baseline {baseline_used}, NFC cost {nfc_cost}",
-                    without.resolved_policy().rules()
+                    "{input:?}, {}, {retry:?}, baseline {baseline_used}, NFC cost {nfc_cost}",
+                    without.as_str()
                 );
             } else {
                 assert_eq!(
                     eval_verdict_tag(&norm_eval),
                     eval_verdict_tag(&plain_eval),
-                    "{input:?}, {:?}, {budget:?}",
-                    without.resolved_policy().rules()
+                    "{input:?}, {}, {budget:?}",
+                    without.as_str()
                 );
             }
             for output in [
@@ -998,10 +836,10 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     #[test]
     fn a_repaired_rule_matching_the_final_candidate_refuses_even_without_retained_findings() {
-        let profile = PolicyBuilder::new()
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::PASTE_DEBRIS_V1)
-            .compile()
+            .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+            .build()
             .unwrap();
         let eval = profile.evaluate_with_options(
             "a\u{200B}",
@@ -1035,11 +873,11 @@ mod tests {
 
     #[cfg(feature = "edition-u18")]
     fn assert_repair_exhausts_work(reject: RuleId, repair: RuleId, input: &str, limit: u64) {
-        let profile = PolicyBuilder::new()
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .reject(reject)
-            .repair(repair)
-            .compile()
+            .action(reject, Action::Reject)
+            .action(repair, Action::Repair)
+            .build()
             .unwrap();
         let budget = Budget::new()
             .with_input_bytes(input.len() as u64)
@@ -1072,11 +910,12 @@ mod tests {
     ))]
     #[test]
     fn compiled_plan_tracks_every_matcher_in_priority_order() {
-        let mut builder = PolicyBuilder::new().allow(PackId::LATIN_V1);
+        let mut builder = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()));
         for &rule in RuleId::ALL {
-            builder = builder.reject(rule);
+            builder = builder.action(rule, Action::Reject);
         }
-        let profile = builder.compile().unwrap();
+        let profile = builder.build().unwrap();
         let matchers: Vec<PolicyMatcher> = profile
             .plan()
             .candidate_matchers()

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { createDebuggerSession } from "../debugger/parts/engine-session.mjs";
-import { PolicyComposerController } from "../debugger/policy.mjs";
+import { compilePolicyDraft } from "../debugger/policy.mjs";
 import { WasmDemoBridge } from "../debugger/wasm-bridge.mjs";
 import { createWasmWorkerHandler } from "../debugger/worker.mjs";
 
@@ -17,11 +17,12 @@ const WASM = path.join(REPO_ROOT, "target/wasm32-unknown-unknown/release/text_po
 const VECTORS = JSON.parse(
   fs.readFileSync(path.join(REPO_ROOT, "text-policy/spec/vectors/vectors.json"), "utf8"),
 ).policy_strings;
+const PROSE_ANY = VECTORS.short["prose@1:any"].pinned;
 
 async function startClient() {
   const bridge = await WasmDemoBridge.instantiate(new Uint8Array(fs.readFileSync(WASM)));
   const handler = createWasmWorkerHandler({ bridge });
-  const client = new DebuggerWorkerClient({
+  return new DebuggerWorkerClient({
     workerFactory: () => ({
       onmessage: null,
       onerror: null,
@@ -33,65 +34,125 @@ async function startClient() {
       terminate() {},
     }),
   });
-  const catalogue = (await client.runPrimary({ op: "capabilities" })).response.operation
-    .capabilities.catalogue;
-  return { client, catalogue };
 }
 
-test("repertoire, limit and BOM edits keep a named field; a rule edit unnames it", async () => {
-  const { client, catalogue } = await startClient();
-  const composer = new PolicyComposerController(catalogue);
-  composer.selectNamedFieldPreset("prose@1", { repertoire: { mode: "unrestricted" }, rules: {}, limits: {} });
+test("a draft starts from a preset, and only the rules decide its label", async () => {
+  const client = await startClient();
+  const compile = async (draft) => {
+    const compiled = await compilePolicyDraft(client, draft);
+    assert.equal(compiled.ok, true, JSON.stringify(draft));
+    return compiled.policy;
+  };
+  const latin = { mode: "packs", packs: ["latin@1"] };
 
-  composer.setRepertoire({ mode: "pack-union", packs: ["latin@1"] });
-  let compiled = await composer.compile({ client });
-  assert.equal(compiled.policy.field, "prose@1");
-  assert.equal(compiled.policyString, VECTORS.valid.prose.string);
+  let policy = await compile({ preset: "prose@1", repertoire: latin });
+  assert.equal(policy.label, "prose@1");
+  assert.equal(policy.pinned, VECTORS.valid["prose-latin"].string);
 
-  composer.setLimit("max_graphemes", 80);
-  compiled = await composer.compile({ client });
-  assert.equal(compiled.policy.field, "prose@1");
-  assert.match(compiled.policyString, /:prose@1:latin@1:graphemes=\.\.80:[0-9a-f]{16}$/);
-
-  const label = new PolicyComposerController(catalogue);
-  label.selectNamedFieldPreset("label@1", {
-    repertoire: { mode: "unrestricted" },
-    rules: {},
-    limits: {},
+  // Limits, BOM handling and the repertoire are not rules: the label stays.
+  policy = await compile({
+    preset: "prose@1",
+    repertoire: latin,
+    limits: { graphemes: { max: 80 } },
     bom: "strip-encoded-signature",
   });
-  compiled = await label.compile({ client });
-  assert.equal(compiled.policyString, VECTORS.valid["bom-strip"].string);
+  assert.equal(policy.label, "prose@1");
+  assert.deepEqual(policy.limits, { graphemes: { max: 80 } });
+  assert.equal(policy.bom, "strip-encoded-signature");
 
-  composer.setRuleAction("emoji@1", "reject");
-  compiled = await composer.compile({ client });
-  assert.equal(compiled.policy.field, null);
-  assert.match(compiled.policyString, /:custom\+prose@1:latin@1:emoji@1=reject,graphemes=\.\.80:[0-9a-f]{16}$/);
+  policy = await compile({
+    preset: "label@1",
+    repertoire: { mode: "unrestricted" },
+    bom: "strip-encoded-signature",
+  });
+  assert.equal(policy.pinned, VECTORS.valid["bom-strip"].string);
+
+  // A rule edit is Custom; editing it back to the preset's action is the preset again.
+  policy = await compile({ preset: "prose@1", repertoire: latin, rules: { "emoji@1": "reject" } });
+  assert.equal(policy.label, "Custom");
+  policy = await compile({ preset: "prose@1", repertoire: latin, rules: { "emoji@1": "permit" } });
+  assert.equal(policy.label, "prose@1");
+  assert.equal(policy.pinned, VECTORS.valid["prose-latin"].string);
 });
 
-test("every valid vector restores to controls that spell the same pinned string", async () => {
-  const { client } = await startClient();
-  const session = createDebuggerSession({ client });
+test("the panel label follows the rule map while the preset stays the starting point", async () => {
+  const session = createDebuggerSession({ client: await startClient() });
   await session.init();
-  for (const [name, vector] of Object.entries(VECTORS.valid)) {
-    for (const input of [vector.string, vector.short]) {
-      const vm = await session.applyLinkPolicy(input);
-      assert.equal(vm.policyPanel.linkError, null, `${name}: ${input}`);
-      assert.equal(vm.policyPanel.policyString, vector.string, `${name}: ${input}`);
-      assert.equal(vm.decision.kind === "error", false, `${name}: text is checked`);
-      assert.equal(session.getState().policy.digest, vector.sha256, `${name}: same policy digest`);
-    }
+  const panel = () => session.getViewModel().policyPanel;
+  assert.equal(panel().applied.label, "Multiline prose");
+  assert.equal(panel().policyString, PROSE_ANY);
+
+  await session.setRuleAction("line-end-whitespace@1", "reject");
+  assert.equal(panel().applied.label, "Custom");
+  assert.equal(panel().applied.labelNote, "Its rules match no preset exactly.");
+  assert.equal(panel().fieldId, "prose@1");
+  assert.match(panel().policyString, /,line-end-whitespace@1=reject,/);
+
+  await session.setRuleAction("line-end-whitespace@1", "repair");
+  assert.equal(panel().applied.label, "Multiline prose");
+  assert.equal(panel().policyString, PROSE_ANY);
+  assert.equal(panel().canReset, false);
+});
+
+test("the applied policy lists its repertoire, limits, BOM handling and edition", async () => {
+  const session = createDebuggerSession({ client: await startClient() });
+  await session.init();
+  const vector = VECTORS.valid["label-latin-greek-max-80"];
+  const vm = await session.applyLinkPolicy(vector.string);
+  assert.deepEqual(
+    { ...vm.policyPanel.applied },
+    {
+      label: "Single-line label",
+      labelNote: null,
+      repertoire: "Greek (limited) and Latin",
+      length: "At most 80 grapheme clusters",
+      bom: "Checked as text",
+      edition: vector.edition,
+      pinned: vector.string,
+    },
+  );
+  const strip = await session.applyLinkPolicy(VECTORS.valid["bom-strip"].string);
+  assert.equal(strip.policyPanel.applied.bom, "Removed from the start of encoded bytes");
+  const units = await session.applyLinkPolicy(VECTORS.valid["every-unit"].string);
+  assert.equal(
+    units.policyPanel.applied.length,
+    "At most 96 UTF-8 bytes; at least 1 code point; 2 to 50 UTF-16 units; 1 to 40 grapheme clusters",
+  );
+  assert.equal(units.policyPanel.applied.label, "Custom");
+});
+
+test("every valid vector and short form restores to controls that spell the same pinned string", async () => {
+  const session = createDebuggerSession({ client: await startClient() });
+  await session.init();
+  const cases = [
+    ...Object.entries(VECTORS.valid).map(([name, v]) => [name, v.string, v.string]),
+    ...Object.entries(VECTORS.short).map(([name, v]) => [name, v.short, v.pinned]),
+  ];
+  for (const [name, input, pinned] of cases) {
+    const vm = await session.applyLinkPolicy(input);
+    assert.equal(vm.policyPanel.linkError, null, `${name}: ${input}`);
+    assert.equal(vm.policyPanel.policyString, pinned, `${name}: ${input}`);
+    assert.equal(vm.decision.kind === "error", false, `${name}: text is checked`);
+    assert.equal(session.getState().policy.pinned, pinned, `${name}: the applied policy`);
   }
 });
 
 test("every invalid vector is refused, suspends checking, and Reset resumes it", async () => {
-  const { client } = await startClient();
-  const session = createDebuggerSession({ client });
+  const session = createDebuggerSession({ client: await startClient() });
   await session.init();
-  for (const [name, vector] of Object.entries(VECTORS.invalid)) {
-    const vm = await session.applyLinkPolicy(vector.string);
+  // A link is read as a pinned string when it starts with a version marker and as a short form
+  // otherwise, so the pinned reader's vectors apply to marked strings only.
+  const cases = [
+    ...Object.entries(VECTORS.invalid)
+      .filter(([, v]) => /^tp\d+:/.test(v.string))
+      .map(([name, v]) => [name, v.string]),
+    ...Object.entries(VECTORS.short_invalid).map(([name, v]) => [name, v.short]),
+  ];
+  for (const [name, input] of cases) {
+    const vm = await session.applyLinkPolicy(input);
     assert.equal(vm.policyPanel.policyString, null, name);
-    assert.equal(vm.policyPanel.linkError?.input, vector.string, name);
+    assert.equal(vm.policyPanel.applied, null, name);
+    assert.equal(vm.policyPanel.linkError?.input, input, name);
     assert.match(vm.policyPanel.linkError.message, /^[A-Z].*[^\s]$/, name);
     assert.equal(vm.decision.heading, "Not checked", name);
     assert.equal(session.getState().evaluationVm, null, name);
@@ -103,16 +164,16 @@ test("every invalid vector is refused, suspends checking, and Reset resumes it",
 
   const reset = await session.resetPolicy();
   assert.equal(reset.policyPanel.linkError, null);
-  assert.match(reset.policyPanel.policyString, /^tp1:[^:]+:prose@1:any:[0-9a-f]{16}$/);
+  assert.equal(reset.policyPanel.policyString, PROSE_ANY);
   assert.equal(reset.decision.heading, "Accepted with 1 repair");
 });
 
 test("an empty link selects the default policy", async () => {
-  const { client } = await startClient();
-  const session = createDebuggerSession({ client, initialPolicyString: VECTORS.valid.label.string });
+  const label = VECTORS.valid["label-latin-greek-max-80"].string;
+  const session = createDebuggerSession({ client: await startClient(), initialPolicyString: label });
   await session.init();
-  assert.equal(session.getViewModel().policyPanel.policyString, VECTORS.valid.label.string);
+  assert.equal(session.getViewModel().policyPanel.policyString, label);
   const vm = await session.applyLinkPolicy("");
-  assert.match(vm.policyPanel.policyString, /^tp1:[^:]+:prose@1:any:[0-9a-f]{16}$/);
+  assert.equal(vm.policyPanel.policyString, PROSE_ANY);
   assert.equal(vm.policyPanel.canReset, false);
 });

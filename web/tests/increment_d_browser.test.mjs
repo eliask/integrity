@@ -357,7 +357,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       docHref: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.getAttribute('href') ?? '',
       docLinkText: document.querySelector('[data-rule-row="emoji@1"] a.itd-doc-link')?.textContent ?? '',
     })`);
-    assert.deepEqual(emojiMeta.options, ["reject", "off"]);
+    assert.deepEqual(emojiMeta.options, ["reject", "permit"]);
     assert.equal(
       emojiMeta.docHref,
       "https://github.com/eliask/integrity/blob/master/text-policy/docs/policies.md#emoji-matching",

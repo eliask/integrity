@@ -1,6 +1,6 @@
 # Check text from C, Python, and WebAssembly
 
-Build `text-policy-ffi` to enforce `core@1` policies from C11, zero-dependency Python `ctypes`, and standalone WebAssembly (`wasm32-unknown-unknown`) without runtime dependencies. All workspace crates remain pre-release (`0.1.0`, `publish = false`), so ABI version `1` and binding surfaces stay open to review before a `1.0` freeze. [C11 header](include/text_policy.h) · [Rust policy specification](../text-policy/spec/README.md)
+Build `text-policy-ffi` to enforce text policies from C11, zero-dependency Python `ctypes`, and standalone WebAssembly (`wasm32-unknown-unknown`) without runtime dependencies. All workspace crates remain pre-release (`0.1.0`, `publish = false`), so ABI version `1` and binding surfaces stay open to review before a `1.0` freeze. [C11 header](include/text_policy.h) · [Rust policy specification](../text-policy/spec/README.md)
 
 ## Build targets
 
@@ -13,22 +13,31 @@ cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locke
 
 Each Unicode edition the library can install is a Cargo feature; `edition-u18` is on by default. A build that pins one edition enables only that feature (`--no-default-features --features edition-u18`) and carries no other edition's data, as the browser extension does. [Extension build](../scripts/build-extension.py)
 
+## Make a policy
+
+A policy is one edition, a repertoire, the action of each rule, length limits and byte-order-mark handling. Build it once from a preset such as `label@1` or `prose@1` and the changes you need, then store its pinned `tp1:` string, which spells the whole policy with its edition and a checksum. Later, parse that string to get the same policy back: the parser reads only the pinned string and refuses a short form such as `label@1:any`. [Policy string specification](../text-policy/spec/policy-string-1.md)
+
 ## C11 quick start
 
-Compile a schema-1 policy JSON document once, size a `tp_budget_t` from your configured maximum input length (never an untrusted input's length), evaluate UTF-8 bytes or native UTF-16 code units, and free both handles when done:
+Build a policy once, size a `tp_budget_t` from your configured maximum input length (never an untrusted input's length), evaluate UTF-8 bytes or native UTF-16 code units, and free the handles when done:
 
 ```c
 #include "text_policy.h"
 #include <string.h>
 
-const char *doc =
-    "{\"schema\":1,\"edition\":\"u18.0.0-e18.0-cldr49-r1\","
-    "\"field\":\"label@1\",\"repertoire\":{\"mode\":\"unrestricted\"}}";
+const char *edition = "u18.0.0-e18.0-cldr49-r1";
+TpPolicyBuilder *builder = NULL;
+tp_policy_builder_new((const uint8_t *)edition, strlen(edition), &builder);
+tp_policy_builder_preset(builder, (const uint8_t *)"label@1", 7);
+tp_policy_builder_repertoire_any(builder);
+tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80);
 
 TpPolicy *policy = NULL;
 uint8_t err_buf[256];
 size_t err_len = 0;
-if (tp_policy_compile((const uint8_t *)doc, strlen(doc), &policy, err_buf, sizeof(err_buf), &err_len) == TP_STATUS_OK) {
+tp_status_t built = tp_policy_builder_build(builder, &policy, err_buf, sizeof(err_buf), &err_len);
+tp_policy_builder_free(builder);
+if (built == TP_STATUS_OK) {
     tp_budget_t budget = {0};
     tp_budget_for_max_input(4096, &budget);
 
@@ -46,7 +55,7 @@ if (tp_policy_compile((const uint8_t *)doc, strlen(doc), &policy, err_buf, sizeo
 }
 ```
 
-To compile a policy string instead, pass a `tp1:` string or a short policy such as `label@1:any` to `tp_policy_compile_string`, which takes the same arguments. A short policy resolves to the newest edition the library installs. `tp_policy_string` borrows the pinned `tp1:` string of any compiled policy, so store that rather than a short policy. [Policy string specification](../text-policy/spec/policy-string-1.md)
+`tp_policy_builder_preset` replaces the whole rule map; `tp_policy_builder_action` then sets one rule to `TP_ACTION_REJECT`, `TP_ACTION_REPAIR` or `TP_ACTION_PERMIT`, which removes it. Choose the repertoire with `tp_policy_builder_repertoire_any`, or call `tp_policy_builder_repertoire_pack` once per pack such as `latin@1`. `tp_policy_builder_bom` chooses `TP_BOM_TEXT` or `TP_BOM_STRIP`. A setter returns `TP_STATUS_UNSUPPORTED` for an ID the library does not know, and `tp_policy_builder_build` returns `TP_STATUS_POLICY_ERROR` with a diagnostic for a policy it cannot make, such as one without a repertoire. `tp_policy_string` borrows the pinned string; `tp_policy_parse` reads it back and refuses anything else with `TP_STATUS_POLICY_ERROR` and a diagnostic that names the defect and its byte range.
 
 Link `target/debug/libtext_policy_ffi.so` (or `.a`) with `-std=c11 -Itext-policy-ffi/include`, or in C++17 (`std::unique_ptr` RAII handles) with `-std=c++17 -Itext-policy-ffi/include`. [C11 smoke test](tests/c_smoke.c) · [C++17 smoke test](tests/cpp_smoke.cpp)
 
@@ -58,15 +67,19 @@ The pure-stdlib Python wrapper discovers `TEXT_POLICY_LIB` or `target/{debug,rel
 import text_policy as tp
 
 budget = tp.Budget.for_max_input(4096)
-with tp.Policy.compile(
-    {"schema": 1, "edition": "u18.0.0-e18.0-cldr49-r1", "field": "label@1", "repertoire": {"mode": "unrestricted"}}
+with tp.Policy.build(
+    edition="u18.0.0-e18.0-cldr49-r1",
+    preset="label@1",
+    repertoire="any",
+    limits={"graphemes": {"max": 80}},
 ) as policy:
+    pinned = policy.policy_string
     with policy.evaluate("  Café de Paris  ", budget) as ev:
         if ev.outcome == tp.OUTCOME_PASS:
             accepted = ev.accepted
 ```
 
-`tp.Policy.compile_string("label@1:any")` compiles a policy string, and `policy.policy_string` returns the pinned `tp1:` string.
+`Policy.build` also takes `actions={"emoji@1": "reject"}` (`"reject"`, `"repair"` or `"permit"`), pack IDs such as `repertoire=["latin@1"]`, and `bom="strip"`. `tp.Policy.parse(pinned)` reads a stored pinned string back.
 
 Pass `bytes` or `bytearray` with `encoding="utf-8" | "utf-16-le" | "utf-16-be" | "utf-16-native"` when checking raw wire encodings or embedded NUL bytes. [Python binding](bindings/python/text_policy.py) · [Python tests](bindings/python/test_text_policy.py)
 
@@ -79,11 +92,11 @@ import { OUTCOME_PASS, loadTextPolicy } from "./bindings/js/text-policy.mjs";
 
 const tp = await loadTextPolicy();
 const budget = tp.Budget.forMaxInput(4096);
-const policy = tp.Policy.compile({
-  schema: 1,
+const policy = tp.Policy.build({
   edition: "u18.0.0-e18.0-cldr49-r1",
-  field: "label@1",
-  repertoire: { mode: "unrestricted" },
+  preset: "label@1",
+  repertoire: "any",
+  limits: { graphemes: { max: 80 } },
 });
 try {
   const ev = policy.evaluate("  Café de Paris  ", budget);
@@ -99,7 +112,7 @@ try {
 }
 ```
 
-`tp.Policy.compileString("label@1:any")` compiles a policy string, and `policy.policyString()` returns the pinned `tp1:` string.
+`tp.Policy.build` takes the same options as in Python (`actions`, `repertoire: ["latin@1"]`, `bom: "strip"`). `policy.policyString()` returns the pinned string, and `tp.Policy.parse(pinned)` reads it back.
 
 Serve the repository root locally (for example, `uv run --offline --no-project python -I -m http.server 8000`) and open `/text-policy-ffi/bindings/js/demo.html` to try the offline browser demo against the compiled WASM module. [JS/WASM binding](bindings/js/text-policy.mjs) · [JS/WASM tests](bindings/js/test.mjs) · [Offline browser demo](bindings/js/demo.html)
 
@@ -111,7 +124,7 @@ A report's `findings_state` and `observations_state` say whether each list is `c
 
 ## ABI invariants
 
-- **Zero-enum fail-closed design:** All status, outcome, encoding, exhaustion and refusal discriminants are fixed-width `uint32_t` constants. Zero values fail closed (`TP_OUTCOME_INVALID = 0`, and a zeroed `tp_budget_t` returns `TP_OUTCOME_INCOMPLETE` with `TP_EXHAUSTION_INPUT_BYTES` for any non-empty input, matching Rust's `Budget::zero()`, while `""` requires zero input bytes and zero work).
-- **Thread safety:** `TpPolicy` is immutable after compilation and safe to share across threads (`Send + Sync`) until freed after all readers finish. `TpEvaluation` is a single-owner read-only handle; do not share it across threads without external synchronization or free it concurrently with accessors.
-- **Lifetimes:** Caller input buffers passed to `tp_evaluate_bytes` and `tp_evaluate_utf16` are only borrowed for the duration of the call, because `TpEvaluation` owns its decoded and accepted buffers independently of both the input buffer and `TpPolicy`. Borrowed slices from `tp_policy_canonical_json`, `tp_policy_digest_hex` and `tp_policy_string` stay valid until `tp_policy_free`, and `tp_evaluation_accepted_utf8` stays valid until `tp_evaluation_free`.
-- **WASM linear memory (`memory.grow`):** `tp_wasm_alloc` returns an 8-byte aligned pointer (or a valid non-null 8-byte aligned sentinel for `size == 0`) and `NULL` on failure. Any `tp_wasm_alloc`, `tp_policy_compile`, `tp_evaluate_*`, or JSON call can grow linear memory and detach prior `ArrayBuffer` views, so WASM hosts must re-acquire `Uint8Array`, `Uint16Array`, and `DataView` from `memory.buffer` after every call. [Rust FFI implementation](src/lib.rs) · [FFI ABI tests](tests/ffi_abi.rs)
+- **Zero-enum fail-closed design:** All status, outcome, encoding, exhaustion, refusal, action, unit and BOM discriminants are fixed-width `uint32_t` constants. Zero values fail closed (`TP_OUTCOME_INVALID = 0`, a zero action, unit or BOM mode is `TP_STATUS_INVALID_ARGUMENT`, and a zeroed `tp_budget_t` returns `TP_OUTCOME_INCOMPLETE` with `TP_EXHAUSTION_INPUT_BYTES` for any non-empty input, matching Rust's `Budget::zero()`, while `""` requires zero input bytes and zero work).
+- **Thread safety:** `TpPolicy` is immutable and safe to share across threads (`Send + Sync`) until freed after all readers finish. `TpPolicyBuilder` and `TpEvaluation` are single-owner handles; do not share them across threads without external synchronization or free them concurrently with other calls.
+- **Lifetimes:** Caller input buffers passed to `tp_evaluate_bytes` and `tp_evaluate_utf16` are only borrowed for the duration of the call, because `TpEvaluation` owns its decoded and accepted buffers independently of both the input buffer and `TpPolicy`. The borrowed slice from `tp_policy_string` stays valid until `tp_policy_free`, and `tp_evaluation_accepted_utf8` stays valid until `tp_evaluation_free`.
+- **WASM linear memory (`memory.grow`):** `tp_wasm_alloc` returns an 8-byte aligned pointer (or a valid non-null 8-byte aligned sentinel for `size == 0`) and `NULL` on failure. Any `tp_wasm_alloc`, `tp_policy_builder_*`, `tp_policy_parse`, `tp_evaluate_*`, or JSON call can grow linear memory and detach prior `ArrayBuffer` views, so WASM hosts must re-acquire `Uint8Array`, `Uint16Array`, and `DataView` from `memory.buffer` after every call. [Rust FFI implementation](src/lib.rs) · [FFI ABI tests](tests/ffi_abi.rs)

@@ -14,11 +14,10 @@ use std::ops::Range;
 use bounded_unicode::Meter;
 use text_policy::Edition;
 use text_policy::{
-    Attribution, Budget, BuildError, Class, DecidingTarget, DecompositionTag, Exhaustion, FieldId,
-    FindingKind, FitBoundary, IngressConfig, Input, Limits, Offset, Outcome, PackId, PackSet,
-    PolicyBuilder, PolicyMatcher, PolicySpec, Profile, RefusalClass, RefusalReason,
-    RepairConflictCause, RepairLedger, Repertoire, ReportOptions, ResolvedPolicy, RuleAction,
-    RuleId, SourceId, Span, SpanSet, Unit,
+    Action, Attribution, Budget, BuildError, Class, DecidingTarget, DecompositionTag, Exhaustion,
+    FindingKind, FitBoundary, Input, LimitBounds, Offset, Outcome, PackId, PackSet, Policy,
+    PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, RepairConflictCause,
+    RepairLedger, Repertoire, ReportOptions, RuleId, SourceId, Span, SpanSet, Unit,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -42,6 +41,19 @@ const ALL_REPAIRS: [RuleId; 7] = [
     RuleId::OUTER_WHITESPACE_V1,
     RuleId::NON_NFC_V1,
 ];
+
+/// A policy under `Edition::U18_0_2026` with an unrestricted repertoire and these rule actions,
+/// set in the order given.
+fn unrestricted_policy(actions: impl IntoIterator<Item = (RuleId, Action)>) -> Policy {
+    actions
+        .into_iter()
+        .fold(
+            PolicyBuilder::new(Edition::U18_0_2026).repertoire(Repertoire::unrestricted()),
+            |builder, (rule, action)| builder.action(rule, action),
+        )
+        .build()
+        .unwrap()
+}
 
 fn full_budget() -> Budget {
     Budget::new()
@@ -432,15 +444,11 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
     // Complex Unicode-table matchers probed in isolation so the multi-pass
     // pipeline, matcher priority, conflicts, NFC boundaries, and limits remain
     // independent of the compiled matcher plan.
-    let single = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::unrestricted())
-            .reject(rule)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let single = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(rule, Action::Reject)
+        .build()
+        .unwrap();
     let ev = single.evaluate_with_options(input, full_budget(), &full_options());
     ev.report()
         .findings()
@@ -462,14 +470,10 @@ fn independent_repertoire_matches(
     packs: &PackSet,
     input: &str,
 ) -> Vec<(Range<usize>, FindingKind)> {
-    let single = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::packs(*packs))
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let single = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(*packs))
+        .build()
+        .unwrap();
     let ev = single.evaluate_with_options(input, full_budget(), &full_options());
     ev.report()
         .findings()
@@ -636,20 +640,46 @@ impl ReferenceField {
     }
 }
 
-fn reference_evaluate(policy: &ResolvedPolicy, input: &str) -> RefOutcome {
+/// Every matcher from highest to lowest priority, as `core-1.md` "Matcher order" lists them.
+const MATCHER_ORDER: [PolicyMatcher; 25] = [
+    PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
+    PolicyMatcher::Rule(RuleId::EMOJI_V1),
+    PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
+    PolicyMatcher::Rule(RuleId::INVISIBLES_V1),
+    PolicyMatcher::Rule(RuleId::CONTROLS_V1),
+    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
+    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
+    PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
+    PolicyMatcher::Rule(RuleId::PRIVATE_USE_V1),
+    PolicyMatcher::Rule(RuleId::UNASSIGNED_V1),
+    PolicyMatcher::Rule(RuleId::NON_NFC_V1),
+    PolicyMatcher::Rule(RuleId::CR_V1),
+    PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1),
+    PolicyMatcher::Rule(RuleId::PASTE_DEBRIS_V1),
+    PolicyMatcher::Rule(RuleId::SPACE_VARIANTS_V1),
+    PolicyMatcher::Rule(RuleId::HYPHEN_VARIANTS_V1),
+    PolicyMatcher::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
+    PolicyMatcher::Rule(RuleId::LINE_END_WHITESPACE_V1),
+    PolicyMatcher::Rule(RuleId::OUTER_WHITESPACE_V1),
+    PolicyMatcher::Rule(RuleId::REPEATED_SPACES_V1),
+    PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
+    PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
+    PolicyMatcher::Rule(RuleId::BLANK_V1),
+    PolicyMatcher::Repertoire,
+    PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
+];
+
+fn matcher_rank(matcher: &PolicyMatcher) -> usize {
+    MATCHER_ORDER
+        .iter()
+        .position(|candidate| candidate == matcher)
+        .unwrap()
+}
+
+fn reference_evaluate(policy: &Policy, input: &str) -> RefOutcome {
     let mut field = ReferenceField::new(input);
-    let has_repair = |r: RuleId| {
-        policy
-            .rules()
-            .iter()
-            .any(|e| e.id == r && e.action == RuleAction::Repair)
-    };
-    let has_reject = |r: RuleId| {
-        policy
-            .rules()
-            .iter()
-            .any(|e| e.id == r && e.action == RuleAction::Reject)
-    };
+    let has_repair = |r: RuleId| policy.action(r) == Action::Repair;
+    let has_reject = |r: RuleId| policy.action(r) == Action::Reject;
 
     for rule in [
         RuleId::CR_V1,
@@ -677,7 +707,7 @@ fn reference_evaluate(policy: &ResolvedPolicy, input: &str) -> RefOutcome {
             if policy.repertoire().pack_set().is_some() {
                 matchers.push(PolicyMatcher::Repertoire);
             }
-            matchers.sort_by_key(PolicyMatcher::matcher_priority);
+            matchers.sort_by_key(matcher_rank);
 
             for matcher in matchers {
                 match matcher {
@@ -726,7 +756,7 @@ fn reference_evaluate(policy: &ResolvedPolicy, input: &str) -> RefOutcome {
         (Unit::Graphemes, clusters(output).len() as u64),
     ];
     for (unit, actual) in counts {
-        if let Some(max) = policy.limits().get(unit).max
+        if let Some(max) = policy.limit(unit).max
             && actual > max
         {
             return RefOutcome::Refuse {
@@ -736,7 +766,7 @@ fn reference_evaluate(policy: &ResolvedPolicy, input: &str) -> RefOutcome {
         }
     }
     for (unit, actual) in counts {
-        if let Some(min) = policy.limits().get(unit).min
+        if let Some(min) = policy.limit(unit).min
             && actual < min
         {
             return RefOutcome::Refuse {
@@ -752,49 +782,74 @@ fn reference_evaluate(policy: &ResolvedPolicy, input: &str) -> RefOutcome {
 #[test]
 fn reference_single_field_matches_compiled_evaluator() {
     let policies = vec![
-        PolicyBuilder::new()
-            .field(FieldId::PROSE_V1)
-            .allow(PackId::LATIN_V1)
-            .max_limit(Unit::Graphemes, 16)
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+            .limit(
+                Unit::Graphemes,
+                LimitBounds {
+                    min: None,
+                    max: Some(16),
+                },
+            )
             .build()
             .unwrap(),
-        PolicyBuilder::new()
-            .field(FieldId::LABEL_V1)
-            .allow(PackSet::EUROPEAN_LIMITED)
-            .min_limit(Unit::Scalars, 1)
-            .max_limit(Unit::Bytes, 24)
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::LABEL_V1)
+            .repertoire(Repertoire::packs(PackSet::EUROPEAN_LIMITED))
+            .limit(
+                Unit::Scalars,
+                LimitBounds {
+                    min: Some(1),
+                    max: None,
+                },
+            )
+            .limit(
+                Unit::Bytes,
+                LimitBounds {
+                    min: None,
+                    max: Some(24),
+                },
+            )
             .build()
             .unwrap(),
-        PolicyBuilder::new()
+        PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .repair(&[
-                RuleId::CR_V1,
-                RuleId::PASTE_DEBRIS_V1,
-                RuleId::SPACE_VARIANTS_V1,
-                RuleId::HYPHEN_VARIANTS_V1,
-                RuleId::LINE_END_WHITESPACE_V1,
-                RuleId::OUTER_WHITESPACE_V1,
-                RuleId::NON_NFC_V1,
-            ])
-            .reject(&[
-                RuleId::TAG_PAYLOADS_V1,
-                RuleId::BIDI_CONTROLS_V1,
-                RuleId::INVISIBLES_V1,
-                RuleId::CONTROLS_V1,
-                RuleId::STYLED_ALPHANUMERICS_V1,
-                RuleId::REPEATED_SPACES_V1,
-            ])
-            .min_limit(Unit::Utf16Units, 1)
-            .max_limit(Unit::Scalars, 20)
+            .action(RuleId::CR_V1, Action::Repair)
+            .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+            .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+            .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
+            .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+            .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
+            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .action(RuleId::CONTROLS_V1, Action::Reject)
+            .action(RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject)
+            .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+            .limit(
+                Unit::Utf16Units,
+                LimitBounds {
+                    min: Some(1),
+                    max: None,
+                },
+            )
+            .limit(
+                Unit::Scalars,
+                LimitBounds {
+                    min: None,
+                    max: Some(20),
+                },
+            )
             .build()
             .unwrap(),
-        PolicyBuilder::new()
+        PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
-            .repair(&[RuleId::SPACE_VARIANTS_V1, RuleId::NON_NFC_V1])
-            .reject(&[
-                RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
-                RuleId::MIXED_SCRIPT_WORDS_V1,
-            ])
+            .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+            .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
             .build()
             .unwrap(),
     ];
@@ -821,7 +876,7 @@ fn reference_single_field_matches_compiled_evaluator() {
     ];
 
     for policy in &policies {
-        let profile = Profile::from_resolved_policy(policy.clone()).unwrap();
+        let profile = policy.clone();
         for input in &inputs {
             let expected = reference_evaluate(policy, input);
             let ev = profile.evaluate_with_options(*input, full_budget(), &full_options());
@@ -844,14 +899,7 @@ fn matcher_priority_beats_source_position_and_builder_order() {
         [RuleId::OUTER_WHITESPACE_V1, RuleId::HYPHEN_VARIANTS_V1],
         [RuleId::HYPHEN_VARIANTS_V1, RuleId::OUTER_WHITESPACE_V1],
     ] {
-        let profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::unrestricted())
-                .reject(&rules)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let profile = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
         let ev = profile.evaluate_with_options(" \u{2011}", full_budget(), &minimal_options());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse");
@@ -868,14 +916,7 @@ fn matcher_priority_beats_source_position_and_builder_order() {
         [RuleId::CONTROLS_V1, RuleId::BIDI_CONTROLS_V1],
         [RuleId::BIDI_CONTROLS_V1, RuleId::CONTROLS_V1],
     ] {
-        let profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::unrestricted())
-                .reject(&rules)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let profile = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
         let ev = profile.evaluate_with_options("\0\u{202E}x", full_budget(), &minimal_options());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse");
@@ -897,68 +938,70 @@ fn provisional_run_match_stops_after_required_evidence() {
 
     let cases = [
         (
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(Repertoire::unrestricted())
-                .reject(RuleId::OUTER_WHITESPACE_V1)
+                .action(RuleId::OUTER_WHITESPACE_V1, Action::Reject)
                 .build()
                 .unwrap(),
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(Repertoire::unrestricted())
-                .reject(&[RuleId::OUTER_WHITESPACE_V1, RuleId::MIXED_SCRIPT_WORDS_V1])
+                .action(RuleId::OUTER_WHITESPACE_V1, Action::Reject)
+                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
                 .build()
                 .unwrap(),
             format!("{tail}p\u{0430}"),
             DecidingTarget::Rule(RuleId::OUTER_WHITESPACE_V1),
         ),
         (
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(Repertoire::unrestricted())
-                .reject(RuleId::REPEATED_SPACES_V1)
+                .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
                 .build()
                 .unwrap(),
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(Repertoire::unrestricted())
-                .reject(&[RuleId::REPEATED_SPACES_V1, RuleId::MIXED_SCRIPT_WORDS_V1])
+                .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
                 .build()
                 .unwrap(),
             format!("a{tail}p\u{0430}"),
             DecidingTarget::Rule(RuleId::REPEATED_SPACES_V1),
         ),
         (
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(latin.clone())
                 .build()
                 .unwrap(),
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(latin.clone())
-                .reject(RuleId::MIXED_SCRIPT_WORDS_V1)
+                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
                 .build()
                 .unwrap(),
             format!("{marks}a"),
             DecidingTarget::Repertoire,
         ),
         (
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(latin.clone())
                 .build()
                 .unwrap(),
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(latin)
-                .reject(RuleId::MIXED_SCRIPT_WORDS_V1)
+                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
                 .build()
                 .unwrap(),
             format!("a{marks}b"),
             DecidingTarget::Repertoire,
         ),
         (
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(Repertoire::unrestricted())
-                .reject(RuleId::MIXED_SCRIPT_WORDS_V1)
+                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
                 .build()
                 .unwrap(),
-            PolicyBuilder::new()
+            PolicyBuilder::new(Edition::U18_0_2026)
                 .repertoire(Repertoire::unrestricted())
-                .reject(RuleId::MIXED_SCRIPT_WORDS_V1)
+                .action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)
                 .build()
                 .unwrap(),
             format!("p\u{0430}{marks}b"),
@@ -967,8 +1010,8 @@ fn provisional_run_match_stops_after_required_evidence() {
     ];
 
     for (only_policy, both_policy, input, target) in cases {
-        let p_only = Profile::from_resolved_policy(only_policy).unwrap();
-        let p_both = Profile::from_resolved_policy(both_policy).unwrap();
+        let p_only = only_policy;
+        let p_both = both_policy;
 
         // Low work below run completion stays Incomplete (never falls through to lower-priority
         // matchers, and never emits a partial refusal without its deciding span).
@@ -1021,14 +1064,8 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
     assert!(before_comparison > 0);
     assert!(meter.calls > 0);
 
-    for is_repair in [false, true] {
-        let mut builder = PolicyBuilder::new().repertoire(Repertoire::unrestricted());
-        builder = if is_repair {
-            builder.repair(RuleId::NON_NFC_V1)
-        } else {
-            builder.reject(RuleId::NON_NFC_V1)
-        };
-        let profile = Profile::from_resolved_policy(builder.build().unwrap()).unwrap();
+    for action in [Action::Reject, Action::Repair] {
+        let profile = unrestricted_policy([(RuleId::NON_NFC_V1, action)]);
 
         for work in [16, before_comparison] {
             let budget = Budget::new()
@@ -1097,14 +1134,11 @@ fn repairs_preflight_output_capacity_before_materialization() {
     ];
 
     for (rule, input, cap) in cases {
-        let profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::unrestricted())
-                .repair(rule)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::unrestricted())
+            .action(rule, Action::Repair)
+            .build()
+            .unwrap();
 
         let budget = Budget::for_max_input(input.len() as u64)
             .with_output_bytes(cap)
@@ -1121,15 +1155,18 @@ fn repairs_preflight_output_capacity_before_materialization() {
 
 #[test]
 fn decision_monotonicity_across_input_output_work_and_storage_caps() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .field(FieldId::PROSE_V1)
-            .allow(PackId::LATIN_V1)
-            .max_limit(Unit::Bytes, 8)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(8),
+            },
+        )
+        .build()
+        .unwrap();
 
     #[derive(Clone, Debug, PartialEq, Eq)]
     enum Snap {
@@ -1218,18 +1255,40 @@ fn decision_monotonicity_across_input_output_work_and_storage_caps() {
 #[test]
 fn all_units_measure_final_output_and_fit_complete_prefixes() {
     // Repaired "e\u{0301} 😀\r\n" -> "é 😀\n": 8 bytes, 4 scalars, 5 utf16, 4 graphemes.
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(&[RuleId::CR_V1, RuleId::NON_NFC_V1])
-            .max_limit(Unit::Bytes, 6)
-            .max_limit(Unit::Scalars, 3)
-            .max_limit(Unit::Utf16Units, 3)
-            .max_limit(Unit::Graphemes, 2)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(6),
+            },
+        )
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(3),
+            },
+        )
+        .limit(
+            Unit::Utf16Units,
+            LimitBounds {
+                min: None,
+                max: Some(3),
+            },
+        )
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(2),
+            },
+        )
+        .build()
+        .unwrap();
     let ev = profile.evaluate_with_options("e\u{0301} 😀\r\n", full_budget(), &full_options());
     let Outcome::Refuse(refused) = ev.outcome() else {
         panic!("expected Refuse");
@@ -1265,15 +1324,12 @@ fn all_units_measure_final_output_and_fit_complete_prefixes() {
 
 #[test]
 fn mandatory_refusal_evidence_precedes_optional_reporting() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .reject(RuleId::BIDI_CONTROLS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .build()
+        .unwrap();
 
     let input = "\r\u{202E}";
     let full = profile.evaluate_with_options(input, full_budget(), &full_options());
@@ -1312,22 +1368,8 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         RuleId::HYPHEN_VARIANTS_V1,
         RuleId::OUTER_WHITESPACE_V1,
     ];
-    let repair = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(&rules)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    let reject = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(&rules)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let repair = unrestricted_policy(rules.map(|rule| (rule, Action::Repair)));
+    let reject = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
 
     let input =
         "\u{FEFF}\t hy\u{00AD}phenation\u{2060}: 10\u{00A0}000, call\u{2009}555\u{2011}0123 \n";
@@ -1375,13 +1417,10 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     // Single U+200B between Southeast Asian letters/marks is preserved by paste-debris@1
     // and invisibles@1, while U+200B beside non-SE-Asian text is deleted/rejected.
     let thai = "สวัสดี\u{200B}ครับ";
-    let passthrough = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let passthrough = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
     assert_eq!(
         passthrough
             .evaluate_with_options(thai, full_budget(), &ReportOptions::default())
@@ -1399,14 +1438,11 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         thai
     );
 
-    let invisibles = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::INVISIBLES_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let invisibles = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .build()
+        .unwrap();
     assert_eq!(
         invisibles
             .evaluate_with_options(thai, full_budget(), &ReportOptions::default())
@@ -1455,22 +1491,16 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
 #[test]
 fn line_end_whitespace_matches_every_hard_break_and_field_end() {
     let rule = RuleId::LINE_END_WHITESPACE_V1;
-    let reject = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(rule)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    let repair = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(rule)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let reject = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(rule, Action::Reject)
+        .build()
+        .unwrap();
+    let repair = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(rule, Action::Repair)
+        .build()
+        .unwrap();
 
     for line_break in [
         "\n", "\x0B", "\x0C", "\r", "\r\n", "\u{0085}", "\u{2028}", "\u{2029}",
@@ -1549,14 +1579,7 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
         RuleId::OUTER_WHITESPACE_V1,
     ];
     let reversed: Vec<RuleId> = rules.into_iter().rev().collect();
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(reversed.as_slice())
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = unrestricted_policy(reversed.iter().map(|&rule| (rule, Action::Repair)));
 
     let ev = profile.evaluate_with_options(
         "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}Start\u{3000}",
@@ -1581,64 +1604,37 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
 }
 
 #[test]
-fn policy_builder_rejects_conflicting_or_unsupported_actions() {
+fn policy_builder_rejects_unsupported_actions() {
     for &rule in RuleId::ALL {
-        let base = PolicyBuilder::new().repertoire(Repertoire::unrestricted());
-        if rule.descriptor().is_repairable() {
+        if !rule.descriptor().is_repairable() {
             assert_eq!(
-                base.clone().repair(rule).reject(rule).build(),
-                Err(BuildError::ConflictingRuleAction(rule))
+                PolicyBuilder::new(Edition::U18_0_2026)
+                    .repertoire(Repertoire::unrestricted())
+                    .action(rule, Action::Repair)
+                    .build(),
+                Err(BuildError::NoRepair(rule))
             );
-            assert_eq!(
-                base.reject(rule).repair(rule).build(),
-                Err(BuildError::ConflictingRuleAction(rule))
-            );
-        } else {
-            assert!(matches!(
-                base.repair(rule).build(),
-                Err(BuildError::NoRepair(_))
-            ));
         }
     }
 
     assert_eq!(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .max_limit(Unit::Bytes, 1)
-            .max_limit(Unit::Bytes, 2)
-            .build(),
-        Err(BuildError::DuplicateLimit(Unit::Bytes))
-    );
-    assert_eq!(
-        PolicyBuilder::new()
-            .reject(RuleId::BIDI_CONTROLS_V1)
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
             .build(),
         Err(BuildError::MissingRepertoire)
-    );
-    assert_eq!(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .allow(PackId::LATIN_V1)
-            .build(),
-        Err(BuildError::ConflictingRepertoire)
     );
 }
 
 #[test]
 fn retention_does_not_change_matcher_precedence() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(&[
-                RuleId::INVISIBLES_V1,
-                RuleId::BIDI_CONTROLS_V1,
-                RuleId::INVISIBLES_V1,
-            ])
-            .repair(RuleId::NON_NFC_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
 
     for cap in [0usize, 1, 64] {
         let opts = ReportOptions::new().findings(cap);
@@ -1664,19 +1660,14 @@ fn retention_does_not_change_matcher_precedence() {
         }
     }
 
-    let cr_profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(&[
-                RuleId::LINE_BREAKS_V1,
-                RuleId::CR_V1,
-                RuleId::CONTROLS_V1,
-                RuleId::CONTROLS_EXCEPT_TAB_LF_V1,
-            ])
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let cr_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::LINE_BREAKS_V1, Action::Reject)
+        .action(RuleId::CR_V1, Action::Reject)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .build()
+        .unwrap();
     let ev = cr_profile.evaluate_with_options("\r", full_budget(), &full_options());
     let Outcome::Refuse(refused) = ev.outcome() else {
         panic!("expected Refuse");
@@ -1700,14 +1691,11 @@ fn retention_does_not_change_matcher_precedence() {
 #[test]
 fn scalar_rules_report_distinct_findings() {
     fn eval_rule(rule: RuleId, text: &str) -> Result<(), (Attribution, RefusalReason)> {
-        let p = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::unrestricted())
-                .reject(rule)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let p = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::unrestricted())
+            .action(rule, Action::Reject)
+            .build()
+            .unwrap();
         let ev = p.evaluate_with_options(text, full_budget(), &minimal_options());
         match ev.outcome() {
             Outcome::Pass(_) => Ok(()),
@@ -1807,14 +1795,11 @@ fn scalar_rules_report_distinct_findings() {
 
 #[test]
 fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::STYLED_ALPHANUMERICS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject)
+        .build()
+        .unwrap();
     assert!(
         profile
             .evaluate_with_options("ª º ™ ℹ Ĳ ﬁ Ａ", full_budget(), &ReportOptions::default())
@@ -1855,14 +1840,11 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
 
 #[test]
 fn invisibles_respect_complete_emoji_and_joining_context() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::INVISIBLES_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .build()
+        .unwrap();
 
     let flag = "🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
     for draft in [
@@ -1962,29 +1944,23 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
 
 #[test]
 fn nfc_can_create_or_remove_an_invisibles_match() {
-    let check = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::INVISIBLES_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    let policy = PolicyBuilder::new()
+    let check = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::INVISIBLES_V1)
-        .repair(RuleId::NON_NFC_V1)
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
         .build()
         .unwrap();
-    let profile = Profile::from_resolved_policy(policy.clone()).unwrap();
-    let nfc_only = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::NON_NFC_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
+    let profile = policy.clone();
+    let nfc_only = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .unwrap();
 
     for (created, draft, normalized, range) in [
         (
@@ -2042,14 +2018,11 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
         );
     }
 
-    let with_breaks = Profile::from_resolved_policy(
-        policy
-            .into_builder()
-            .reject(RuleId::LINE_BREAKS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let with_breaks = policy
+        .into_builder()
+        .action(RuleId::LINE_BREAKS_V1, Action::Reject)
+        .build()
+        .unwrap();
     let ev = with_breaks.evaluate_with_options(
         "क\u{0301}\u{094D}\u{200D}\n",
         full_budget(),
@@ -2069,14 +2042,11 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
 #[test]
 fn deleting_zero_width_space_exposes_a_repeated_space_run() {
     let input = "a \u{200B} b";
-    let check_only = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::REPEATED_SPACES_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let check_only = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+        .build()
+        .unwrap();
     assert_eq!(
         check_only
             .evaluate_with_options(input, full_budget(), &ReportOptions::default())
@@ -2086,23 +2056,17 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
         input
     );
 
-    let repaired = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::PASTE_DEBRIS_V1)
-            .reject(RuleId::REPEATED_SPACES_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    let label = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::packs(PackId::LATIN_V1.into()),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    let repaired = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+        .build()
+        .unwrap();
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .build()
+        .unwrap();
 
     for profile in [repaired, label] {
         let ev = profile.evaluate_with_options(input, full_budget(), &full_options());
@@ -2145,14 +2109,11 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
             Attribution::Disjoint(SpanSet::new(vec![span(0, 1), span(2, 4)]).unwrap()),
         ),
     ] {
-        let profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::unrestricted())
-                .repair(rule)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::unrestricted())
+            .action(rule, Action::Repair)
+            .build()
+            .unwrap();
         let ev = profile.evaluate_with_options(input, full_budget(), &full_options());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse on {input:?}");
@@ -2172,20 +2133,19 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
 
 #[test]
 fn multipass_repairs_and_refusals_attribute_to_original_input() {
-    let profile_pass = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(&[RuleId::NON_NFC_V1, RuleId::PASTE_DEBRIS_V1, RuleId::CR_V1])
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile_pass = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::CR_V1, Action::Repair)
+        .build()
+        .unwrap();
     let input = "\r\nx\u{200B}\u{2126}\u{0958}";
     let ev = profile_pass.evaluate_with_options(input, full_budget(), &full_options());
     let acc = ev.accepted().unwrap();
     assert_eq!(acc.as_str(), "\nxΩ\u{0915}\u{093C}");
     assert_eq!(
-        acc.ledger().replay(input, profile_pass.resolved_policy()),
+        acc.ledger().replay(input, &profile_pass),
         Ok(acc.as_str().to_owned())
     );
     let attrs: Vec<_> = acc
@@ -2206,15 +2166,12 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
         ]
     );
 
-    let profile_refuse = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .reject(RuleId::REPEATED_SPACES_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile_refuse = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
+        .build()
+        .unwrap();
     let ev_ref = profile_refuse.evaluate_with_options("a\r\nb  c", full_budget(), &full_options());
     let Outcome::Refuse(refused) = ev_ref.outcome() else {
         panic!("expected Refuse");
@@ -2225,16 +2182,13 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
 
 #[test]
 fn candidate_guard_precedes_nfc() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .repair(RuleId::NON_NFC_V1)
-            .reject(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .build()
+        .unwrap();
     let ev = profile.evaluate_with_options("\r\0e\u{0301}", full_budget(), &full_options());
     let Outcome::Refuse(refused) = ev.outcome() else {
         panic!("expected Refuse");
@@ -2252,18 +2206,39 @@ fn candidate_guard_precedes_nfc() {
 
 #[test]
 fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .max_limit(Unit::Bytes, 7)
-            .max_limit(Unit::Scalars, 2)
-            .max_limit(Unit::Utf16Units, 4)
-            .max_limit(Unit::Graphemes, 2)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(7),
+            },
+        )
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(2),
+            },
+        )
+        .limit(
+            Unit::Utf16Units,
+            LimitBounds {
+                min: None,
+                max: Some(4),
+            },
+        )
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(2),
+            },
+        )
+        .build()
+        .unwrap();
     let ev = profile.evaluate_with_options("a\r\n😀e\u{0301}", full_budget(), &full_options());
     let Outcome::Refuse(refused) = ev.outcome() else {
         panic!("expected Refuse");
@@ -2312,15 +2287,24 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
         ]
     );
 
-    let cluster_boundary = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .max_limit(Unit::Graphemes, 1)
-            .max_limit(Unit::Bytes, 4)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let cluster_boundary = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(1),
+            },
+        )
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(4),
+            },
+        )
+        .build()
+        .unwrap();
     let ev2 = cluster_boundary.evaluate_with_options("e\u{0301}😀", full_budget(), &full_options());
     assert_eq!(
         ev2.report().limits()[0].fit_boundary(),
@@ -2339,46 +2323,67 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
 }
 
 #[test]
-fn equivalent_policy_construction_has_identical_digest_and_outcome() {
-    let p1 = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .field(FieldId::PROSE_V1)
-        .allow(PackSet::new([PackId::LATIN_V1, PackId::GREEK_LIMITED_V1]).unwrap())
-        .max_limit(Unit::Graphemes, 64)
-        .min_limit(Unit::Bytes, 1)
+fn equivalent_policy_construction_has_identical_string_and_outcome() {
+    let p1 = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::LATIN_V1, PackId::GREEK_LIMITED_V1]).unwrap(),
+        ))
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(64),
+            },
+        )
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
         .build()
         .unwrap();
 
-    let p2 = PolicyBuilder::new()
-        .min_limit(Unit::Bytes, 1)
-        .max_limit(Unit::Graphemes, 64)
-        .allow(PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1]).unwrap())
-        .field(FieldId::PROSE_V1)
-        .edition(Edition::U18_0_2026)
+    let p2 = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(64),
+            },
+        )
+        .repertoire(Repertoire::packs(
+            PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1]).unwrap(),
+        ))
         .build()
         .unwrap();
 
     let p3 = p1
         .clone()
         .into_builder()
-        .without(RuleId::CR_V1)
-        .repair(RuleId::CR_V1)
+        .action(RuleId::CR_V1, Action::Permit)
+        .action(RuleId::CR_V1, Action::Repair)
         .build()
         .unwrap();
 
-    let json = p1.to_canonical_json();
-    let p4 = PolicySpec::parse_str(&json).unwrap().resolve().unwrap();
+    let p4 = Policy::parse(p1.as_str()).unwrap();
 
     for p in [&p2, &p3, &p4] {
-        assert_eq!(p.policy_digest(), p1.policy_digest());
-        assert_eq!(p.policy_digest_hex(), p1.policy_digest_hex());
-        assert_eq!(p.to_canonical_json(), json);
+        assert_eq!(p, &p1);
+        assert_eq!(p.as_str(), p1.as_str());
     }
 
-    let profiles: Vec<Profile> = [p1, p2, p3, p4]
-        .into_iter()
-        .map(|p| Profile::from_resolved_policy(p).unwrap())
-        .collect();
+    let profiles = [p1, p2, p3, p4];
     for input in ["", "Cafe\u{0301}\r\n", "Αθήνα\u{202E}", &"a".repeat(65)] {
         let base = profiles[0].evaluate_with_options(input, full_budget(), &full_options());
         for other in &profiles[1..] {
@@ -2410,15 +2415,17 @@ fn inclusive_minima_and_maxima_use_configured_units() {
         let over_text = atom.repeat(count + 1);
         let under_text = atom.repeat(count - 1);
 
-        let profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::unrestricted())
-                .min_limit(unit, exact)
-                .max_limit(unit, exact)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::unrestricted())
+            .limit(
+                unit,
+                LimitBounds {
+                    min: Some(exact),
+                    max: Some(exact),
+                },
+            )
+            .build()
+            .unwrap();
 
         assert!(
             profile
@@ -2460,15 +2467,18 @@ fn inclusive_minima_and_maxima_use_configured_units() {
 
 #[test]
 fn accounting_boundaries_fail_one_unit_before_completion() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .field(FieldId::PROSE_V1)
-            .allow(PackId::LATIN_V1)
-            .max_limit(Unit::Scalars, 12)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(12),
+            },
+        )
+        .build()
+        .unwrap();
 
     let cases: [(&str, &[u8], bool); 6] = [
         ("clean", b"hello world", true),
@@ -2540,14 +2550,11 @@ fn accounting_boundaries_fail_one_unit_before_completion() {
 
 #[test]
 fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::CONTROLS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .build()
+        .unwrap();
 
     // Invalid UTF-8 prefix (\xFF) followed by many NUL bytes refuses at ingress without
     // scanning the tail or retaining optional findings.
@@ -2615,15 +2622,8 @@ fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
     );
 }
 
-fn eval_unrestricted_reject(rule: RuleId) -> Profile {
-    Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(rule)
-            .build()
-            .unwrap(),
-    )
-    .unwrap()
+fn eval_unrestricted_reject(rule: RuleId) -> Policy {
+    unrestricted_policy([(rule, Action::Reject)])
 }
 
 #[test]
@@ -2674,15 +2674,12 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
         );
     }
 
-    let with_cr = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .reject(RuleId::CONTROLS_EXCEPT_LF_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let with_cr = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject)
+        .build()
+        .unwrap();
     assert_eq!(
         with_cr
             .evaluate_with_options("a\r\nb\rc", full_budget(), &ReportOptions::default())
@@ -3040,15 +3037,12 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
 
     // Unrestricted prose@1 combination: line-end-whitespace@1 + detached-marks@1
     // refuses "a \u{0301} \n" instead of accepting "a \u{0301}\n".
-    let prose_like = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::LINE_END_WHITESPACE_V1)
-            .reject(RuleId::DETACHED_MARKS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let prose_like = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
+        .build()
+        .unwrap();
     let ev =
         prose_like.evaluate_with_options("a \u{0301} \n", full_budget(), &ReportOptions::default());
     let Outcome::Refuse(refused) = ev.outcome() else {
@@ -3062,14 +3056,11 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
 
     // Non-Mn/Mc/Me GCB Extend/SpacingMark scalars are refused when detached under unrestricted prose@1,
     // while valid attached forms pass and stay idempotent.
-    let prose_unr = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::unrestricted(),
-        Limits::empty(),
-        IngressConfig::strict_text(),
-    )
-    .unwrap();
+    let prose_unr = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
     for witness in [
         " \u{0E33}\u{3000}",
         "a \u{0EB3} \nb",
@@ -3113,24 +3104,18 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
 
 #[test]
 fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors() {
-    let combined = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::PASTE_DEBRIS_V1)
-            .reject(RuleId::INVISIBLES_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let combined = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .build()
+        .unwrap();
     let invis = eval_unrestricted_reject(RuleId::INVISIBLES_V1);
-    let debris = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::PASTE_DEBRIS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let debris = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .build()
+        .unwrap();
 
     for ok in [
         "สวัสดี\u{200B}ครับ",
@@ -3242,15 +3227,12 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     );
 
     // paste-debris@1 runs before outer-whitespace@1 so "\u{200B} a" trims to "a".
-    let label_repairs = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::PASTE_DEBRIS_V1)
-            .repair(RuleId::OUTER_WHITESPACE_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let label_repairs = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .build()
+        .unwrap();
     assert_eq!(
         label_repairs
             .evaluate_with_options("\u{200B} a", full_budget(), &ReportOptions::default())
@@ -3265,14 +3247,11 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
 fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
     let debris = eval_unrestricted_reject(RuleId::PASTE_DEBRIS_V1);
     let detached = eval_unrestricted_reject(RuleId::DETACHED_MARKS_V1);
-    let prose = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::unrestricted(),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    let prose = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
 
     // Persian spellings from the corpus pilot: after the Arabic comma, after tanwin before a
     // space, at the start of a word, after a closing guillemet and at the ends of the text.
@@ -3441,15 +3420,12 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
     }
 
     // After outer-whitespace@1 trims "   " to "", blank@1 does not match "".
-    let trimmed = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::OUTER_WHITESPACE_V1)
-            .reject(RuleId::BLANK_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let trimmed = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::BLANK_V1, Action::Reject)
+        .build()
+        .unwrap();
     assert_eq!(
         trimmed
             .evaluate_with_options("   ", full_budget(), &ReportOptions::default())
@@ -3471,13 +3447,10 @@ fn assumption_removal_and_cross_rule_interactions() {
     // 1. Assumption-removal: each structural guard enforces its guarantee under
     //    Repertoire::unrestricted() with no packs and no sibling rules, and removing
     //    that single rule drops only its own guarantee.
-    let unrestricted_empty = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let unrestricted_empty = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .build()
+        .unwrap();
     for (rule, witness) in [
         (RuleId::CONTROLS_EXCEPT_LF_V1, "a\tb"),
         (RuleId::NONSTANDARD_SEPARATORS_V1, "  \u{3000}\u{3000}abc"),
@@ -3510,15 +3483,12 @@ fn assumption_removal_and_cross_rule_interactions() {
 
     // 2. Cross-rule interactions:
     // (a) NFC × joiners: reordering can violate or preserve virama-joiner context.
-    let nfc_invis = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::NON_NFC_V1)
-            .reject(RuleId::INVISIBLES_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let nfc_invis = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .build()
+        .unwrap();
     let ev_after_nfc = nfc_invis.evaluate_with_options(
         "\u{0915}\u{0301}\u{094D}\u{200D}",
         full_budget(),
@@ -3555,15 +3525,12 @@ fn assumption_removal_and_cross_rule_interactions() {
     }
 
     // (b) NFC × detached marks: "=\u{0338}" passes detached-marks@1 and normalizes to "≠".
-    let nfc_detached = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::NON_NFC_V1)
-            .reject(RuleId::DETACHED_MARKS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let nfc_detached = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
+        .build()
+        .unwrap();
     let eq_acc = nfc_detached
         .evaluate_with_options("=\u{0338}", full_budget(), &ReportOptions::default())
         .accepted()
@@ -3579,15 +3546,14 @@ fn assumption_removal_and_cross_rule_interactions() {
     assert!(eq_re.ledger().is_empty());
 
     // (c) Variants × detached marks and variation selectors × detached marks.
-    let variants_detached = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(&[RuleId::SPACE_VARIANTS_V1, RuleId::HYPHEN_VARIANTS_V1])
-            .reject(&[RuleId::DETACHED_MARKS_V1, RuleId::INVISIBLES_V1])
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let variants_detached = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+        .action(RuleId::HYPHEN_VARIANTS_V1, Action::Repair)
+        .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
+        .action(RuleId::INVISIBLES_V1, Action::Reject)
+        .build()
+        .unwrap();
     for ok in [
         "‼️",
         "#\u{FE0F}\u{20E3}",
@@ -3669,16 +3635,20 @@ fn assumption_removal_and_cross_rule_interactions() {
     );
 
     // (d) Blank × trimming × min_limit.
-    let label_trim_blank_min = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(&[RuleId::PASTE_DEBRIS_V1, RuleId::OUTER_WHITESPACE_V1])
-            .reject(RuleId::BLANK_V1)
-            .min_limit(text_policy::Unit::Scalars, 1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let label_trim_blank_min = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
+        .action(RuleId::BLANK_V1, Action::Reject)
+        .limit(
+            text_policy::Unit::Scalars,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .build()
+        .unwrap();
     for emptied in ["   ", "\u{200B}"] {
         let ev = label_trim_blank_min.evaluate_with_options(
             emptied,
@@ -3716,32 +3686,25 @@ fn assumption_removal_and_cross_rule_interactions() {
 #[test]
 fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again() {
     let custom = |repairs: &[RuleId], rejects: &[RuleId]| {
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(repairs)
-            .reject(rejects)
-            .compile()
-            .unwrap()
+        unrestricted_policy(
+            repairs
+                .iter()
+                .map(|&rule| (rule, Action::Repair))
+                .chain(rejects.iter().map(|&rule| (rule, Action::Reject))),
+        )
     };
-    let field = |id: FieldId| {
-        let with_nfc = Profile::from_field(
-            Edition::U18_0_2026,
-            id,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
-        let without_nfc = Profile::from_resolved_policy(
-            with_nfc
-                .resolved_policy()
-                .clone()
-                .into_builder()
-                .without(RuleId::NON_NFC_V1)
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+    let field = |preset: PresetId| {
+        let with_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
+        let without_nfc = with_nfc
+            .clone()
+            .into_builder()
+            .action(RuleId::NON_NFC_V1, Action::Permit)
+            .build()
+            .unwrap();
         (with_nfc, without_nfc)
     };
     let invisible = (RefusalClass::Rule, RuleId::INVISIBLES_V1);
@@ -3778,10 +3741,10 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
     let invisibles = custom(&[], &[RuleId::INVISIBLES_V1]);
     let nfc_debris = custom(&[RuleId::PASTE_DEBRIS_V1, RuleId::NON_NFC_V1], &[]);
     let debris = custom(&[RuleId::PASTE_DEBRIS_V1], &[]);
-    let (prose, prose_without_nfc) = field(FieldId::PROSE_V1);
-    let (label, label_without_nfc) = field(FieldId::LABEL_V1);
+    let (prose, prose_without_nfc) = field(PresetId::PROSE_V1);
+    let (label, label_without_nfc) = field(PresetId::LABEL_V1);
 
-    let mut cases: Vec<(&Profile, &Profile, &str, (RefusalClass, RuleId))> = Vec::new();
+    let mut cases: Vec<(&Policy, &Policy, &str, (RefusalClass, RuleId))> = Vec::new();
     for &input in virama.iter().chain(word_break) {
         cases.push((&nfc_invisibles, &invisibles, input, invisible));
     }

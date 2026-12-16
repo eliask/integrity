@@ -1,5 +1,14 @@
 #![forbid(unsafe_code)]
 
+#[allow(dead_code)]
+#[path = "../src/json.rs"]
+mod json;
+use json::{JcsValue, ParseLimits};
+#[allow(dead_code)]
+#[path = "../src/sha256.rs"]
+mod sha256;
+use sha256::{Sha256, hex_digest};
+
 mod support {
     pub mod replay;
 }
@@ -8,15 +17,14 @@ use support::replay::{RawReplayRecord, Replay, replay_raw};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use bounded_unicode::ScalarClasses;
+use bounded_unicode::{MajorCategory, ScalarClasses};
 use text_policy::Edition;
 use text_policy::{
-    Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
-    Exhaustion, FieldId, IngressConfig, IngressMode, Input, JcsValue, Limits, MeasureOutcome,
-    Offset, Outcome, PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError, PolicySpec,
-    Profile, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, RepairLedger,
-    Repertoire, ReportOptions, ResolvedPolicy, RuleId, SourceEncoding, SourceId, Span, Unit,
-    canonical_policy_digest_hex, edition_manifest_digest_hex, measure_input,
+    Action, Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind,
+    Evaluation, Exhaustion, Input, LimitBounds, MeasureOutcome, Offset, Outcome, PackId, PackSet,
+    Policy, PolicyBuilder, PresetId, RefusalClass, RefusalReason, RepairConflictCause,
+    RepairImpact, RepairLedger, Repertoire, ReportOptions, RuleId, SourceEncoding, SourceId, Span,
+    Unit, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -44,18 +52,13 @@ fn pack_set_for_mask(mask: usize) -> Result<PackSet, String> {
     PackSet::new(packs).map_err(|err| format!("PackSet::new({mask}) failed: {err:?}"))
 }
 
-fn field_profile_for_mask(field: FieldId, mask: usize) -> Result<Profile, String> {
+fn preset_policy_for_mask(preset: PresetId, mask: usize) -> Result<Policy, String> {
     let packs = pack_set_for_mask(mask)?;
-    Profile::from_field(
-        Edition::U18_0_2026,
-        field,
-        Repertoire::packs(packs),
-        Limits::empty(),
-        IngressConfig::strict_text(),
-    )
-    .map_err(|err| {
-        format!("Profile::from_field(Edition::U18_0_2026, {field}, {mask}) failed: {err:?}")
-    })
+    PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(preset)
+        .repertoire(Repertoire::packs(packs))
+        .build()
+        .map_err(|err| format!("build {preset} with pack mask {mask} failed: {err:?}"))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,9 +237,9 @@ fn pack_union_never_turns_pass_into_refuse() -> TestResult {
     let budget = generous_budget();
     let corpus = pack_union_corpus();
 
-    for &field in FieldId::ALL {
-        let profiles: Vec<Profile> = (1..PACK_COMBINATIONS)
-            .map(|mask| field_profile_for_mask(field, mask))
+    for &preset in PresetId::ALL {
+        let profiles: Vec<Policy> = (1..PACK_COMBINATIONS)
+            .map(|mask| preset_policy_for_mask(preset, mask))
             .collect::<Result<_, _>>()?;
 
         for &input in &corpus {
@@ -271,13 +274,13 @@ fn pack_union_never_turns_pass_into_refuse() -> TestResult {
                             assert_eq!(
                                 expanded_out,
                                 output,
-                                "{field}: adding pack {} changed output for {input:?} (mask {mask} -> {expanded_mask})",
+                                "{preset}: adding pack {} changed output for {input:?} (mask {mask} -> {expanded_mask})",
                                 PACKS.get(bit).map_or("?", |p| p.as_str())
                             );
                         }
                         other => {
                             return Err(format!(
-                                "{field}: adding pack {} turned Pass into {other:?} for {input:?} (mask {mask} -> {expanded_mask})",
+                                "{preset}: adding pack {} turned Pass into {other:?} for {input:?} (mask {mask} -> {expanded_mask})",
                                 PACKS.get(bit).map_or("?", |p| p.as_str())
                             ));
                         }
@@ -295,9 +298,9 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     let budget = generous_budget();
     let corpus = pack_union_corpus();
 
-    for &field in FieldId::ALL {
+    for &preset in PresetId::ALL {
         for mask in 1..PACK_COMBINATIONS {
-            let profile = field_profile_for_mask(field, mask)?;
+            let profile = preset_policy_for_mask(preset, mask)?;
             for &input in &corpus {
                 let eval = profile.evaluate_with_options(input, budget, &ReportOptions::default());
                 let Some(acc) = eval.accepted() else {
@@ -310,7 +313,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                     profile.evaluate_with_options(accepted_str, budget, &ReportOptions::default());
                 let Some(re_acc) = re_eval.accepted() else {
                     return Err(format!(
-                        "{field} mask={mask} re-entry via evaluate failed: {:?}",
+                        "{preset} mask={mask} re-entry via evaluate failed: {:?}",
                         re_eval.outcome()
                     ));
                 };
@@ -322,23 +325,16 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
 
     // Unrestricted field profiles (prose@1, label@1): idempotent on all accepted outputs,
     // and "a \u{0301} \n" is refused on the first pass of unrestricted prose@1 by detached-marks@1.
-    for &field in FieldId::ALL {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .map_err(|err| {
-            format!(
-                "Profile::from_field(Edition::U18_0_2026, {field}, unrestricted) failed: {err:?}"
-            )
-        })?;
+    for &preset in PresetId::ALL {
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .map_err(|err| format!("build unrestricted {preset} failed: {err:?}"))?;
 
         for &input in &corpus {
             let eval = profile.evaluate_with_options(input, budget, &ReportOptions::default());
-            if field == FieldId::PROSE_V1 && input == "a \u{0301} \n" {
+            if preset == PresetId::PROSE_V1 && input == "a \u{0301} \n" {
                 match eval.outcome() {
                     Outcome::Refuse(refused) => {
                         assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
@@ -364,7 +360,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                 profile.evaluate_with_options(accepted_str, budget, &ReportOptions::default());
             let Some(re_acc) = re_eval.accepted() else {
                 return Err(format!(
-                    "{field} unrestricted re-entry via evaluate failed on {input:?}: {:?}",
+                    "{preset} unrestricted re-entry via evaluate failed on {input:?}: {:?}",
                     re_eval.outcome()
                 ));
             };
@@ -374,14 +370,11 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     }
 
     // Known documented exception: unrestricted custom repair(line-end-whitespace@1) on "a \u{0301} \n".
-    let resolved = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
+    let custom = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::LINE_END_WHITESPACE_V1)
+        .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
         .build()
         .map_err(|err| format!("build custom policy failed: {err:?}"))?;
-    let custom = Profile::from_resolved_policy(resolved)
-        .map_err(|err| format!("from_resolved_policy failed: {err:?}"))?;
 
     let sample = "a \u{0301} \n";
     let first = custom.evaluate_with_options(sample, budget, &ReportOptions::default());
@@ -420,14 +413,18 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
 // 3. ReportOptions never change verdict, deciding tuple, accepted output, or repair ledger.
 #[test]
 fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
-    let resolved_a = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .field(FieldId::PROSE_V1)
-        .allow(PackId::LATIN_V1)
-        .max_limit(Unit::Bytes, 16)
+    let profile_a = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(16),
+            },
+        )
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    let profile_a = Profile::from_resolved_policy(resolved_a).map_err(|e| format!("{e:?}"))?;
 
     // Full 32-combination toggle matrix over ReportOptions.
     let mut all_options = Vec::with_capacity(32);
@@ -500,44 +497,62 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
 // 4 & 5. Decision monotonicity and output stability across budgets and ingress forms.
 #[test]
 fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
-    let valid_profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .repair(RuleId::PASTE_DEBRIS_V1)
-            .repair(RuleId::NON_NFC_V1)
-            .reject(RuleId::CONTROLS_V1)
-            .max_limit(Unit::Scalars, 16)
-            .build()
-            .map_err(|e| format!("{e:?}"))?,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let valid_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(16),
+            },
+        )
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
 
-    let conflict_profile = field_profile_for_mask(FieldId::PROSE_V1, 1)?;
-    let limit_max_profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .max_limit(Unit::Scalars, 2)
-            .max_limit(Unit::Utf16Units, 1)
-            .build()
-            .map_err(|e| format!("{e:?}"))?,
-    )
-    .map_err(|e| format!("{e:?}"))?;
-    let limit_min_profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .allow(PackId::LATIN_V1)
-            .min_limit(Unit::Scalars, 2)
-            .min_limit(Unit::Graphemes, 2)
-            .build()
-            .map_err(|e| format!("{e:?}"))?,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let conflict_profile = preset_policy_for_mask(PresetId::PROSE_V1, 1)?;
+    let limit_max_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(2),
+            },
+        )
+        .limit(
+            Unit::Utf16Units,
+            LimitBounds {
+                min: None,
+                max: Some(1),
+            },
+        )
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
+    let limit_min_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: Some(2),
+                max: None,
+            },
+        )
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(2),
+                max: None,
+            },
+        )
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
 
-    let cases: [(&str, &str, &Profile); 6] = [
+    let cases: [(&str, &str, &Policy); 6] = [
         ("valid_unchanged", "hello", &valid_profile),
         ("repaired", "a\r\u{200B}e\u{0301}b", &valid_profile),
         ("rule_refused", "a\r\u{0344}", &valid_profile),
@@ -680,20 +695,31 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
     Ok(())
 }
 
+/// The repair passes in `core-1.md` "Repair priority" order.
+const REPAIR_ORDER: [RuleId; 7] = [
+    RuleId::CR_V1,
+    RuleId::PASTE_DEBRIS_V1,
+    RuleId::SPACE_VARIANTS_V1,
+    RuleId::HYPHEN_VARIANTS_V1,
+    RuleId::LINE_END_WHITESPACE_V1,
+    RuleId::OUTER_WHITESPACE_V1,
+    RuleId::NON_NFC_V1,
+];
+
 // Helper for verifying pass-by-pass splice reconstructability and edits-only-inside-repairs.
 fn verify_ledger_splice_invariants(
     decoded_x: &str,
     accepted_y: &str,
     ledger: &RepairLedger,
-    resolved: &ResolvedPolicy,
+    policy: &Policy,
 ) -> TestResult {
     let replayed = ledger
-        .replay(decoded_x, resolved)
+        .replay(decoded_x, policy)
         .map_err(|err| format!("ledger.replay failed on {decoded_x:?}: {err:?}"))?;
     assert_eq!(replayed, accepted_y);
 
     let raw_records: Vec<RawReplayRecord> = ledger.records().iter().map(Into::into).collect();
-    let raw_replayed = replay_raw(&raw_records, decoded_x, resolved)
+    let raw_replayed = replay_raw(&raw_records, decoded_x, policy)
         .map_err(|err| format!("replay_raw failed on {decoded_x:?}: {err:?}"))?;
     assert_eq!(raw_replayed, accepted_y);
 
@@ -704,14 +730,18 @@ fn verify_ledger_splice_invariants(
     let mut consumed_orig_bytes = vec![false; decoded_x.len()];
 
     let mut idx = 0usize;
-    let mut last_prio = 0u16;
+    let mut last_prio = None;
     while let Some(first_rec) = ledger.records().get(idx) {
         let rule = first_rec.rule();
-        let prio = rule
-            .repair_priority()
+        let prio = REPAIR_ORDER
+            .iter()
+            .position(|&repair| repair == rule)
             .ok_or_else(|| format!("non-repairable rule {rule} in ledger"))?;
-        assert!(prio > last_prio, "repair groups out of priority order");
-        last_prio = prio;
+        assert!(
+            last_prio.is_none_or(|last| prio > last),
+            "repair groups out of priority order"
+        );
+        last_prio = Some(prio);
 
         let mut next_text = String::new();
         let mut next_origin: Vec<Option<usize>> = Vec::new();
@@ -834,26 +864,20 @@ fn verify_ledger_splice_invariants(
 fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
     let budget = generous_budget();
 
-    let prose = field_profile_for_mask(FieldId::PROSE_V1, 1)?;
-    let label = field_profile_for_mask(FieldId::LABEL_V1, 1)?;
-    let label_strip = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
-        Limits::empty(),
-        IngressConfig::strip_encoded_signature(),
-    )
-    .map_err(|e| format!("{e:?}"))?;
-    let custom_nfc = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::SPACE_VARIANTS_V1)
-            .repair(RuleId::NON_NFC_V1)
-            .build()
-            .map_err(|e| format!("{e:?}"))?,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let prose = preset_policy_for_mask(PresetId::PROSE_V1, 1)?;
+    let label = preset_policy_for_mask(PresetId::LABEL_V1, 1)?;
+    let label_strip = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+        .bom(BomMode::StripEncodedSignature)
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
+    let custom_nfc = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
 
     let inputs = [
         "plain ascii",
@@ -871,8 +895,6 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
     ];
 
     for profile in [&prose, &label, &label_strip, &custom_nfc] {
-        let resolved = profile.resolved_policy();
-
         for &decoded_x in &inputs {
             let units: Vec<u16> = decoded_x.encode_utf16().collect();
             let le = encode_utf16_le(decoded_x, false);
@@ -893,7 +915,7 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
                         decoded_x,
                         acc.as_str(),
                         acc.ledger(),
-                        resolved,
+                        profile,
                     )?;
                 }
             }
@@ -968,14 +990,12 @@ fn assert_native_char_attribution(
 fn mandatory_attribution_contracts() -> TestResult {
     let budget = generous_budget();
 
-    let prose = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
-        Limits::empty(),
-        IngressConfig::strip_encoded_signature(),
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let prose = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+        .bom(BomMode::StripEncodedSignature)
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
 
     // Check repairs and Rule / Repertoire / RepairConflict refusals across all 5 ingress forms (+ BOM).
     let texts = [
@@ -1186,16 +1206,24 @@ fn mandatory_attribution_contracts() -> TestResult {
     }
 
     // Limits / MinLimitNotMet: Evaluation report has zero match findings and whole-field attribution.
-    let limit_profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .repertoire(Repertoire::unrestricted())
-            .min_limit(Unit::Scalars, 2)
-            .max_limit(Unit::Bytes, 3)
-            .build()
-            .map_err(|e| format!("{e:?}"))?,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let limit_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: Some(2),
+                max: None,
+            },
+        )
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(3),
+            },
+        )
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
 
     for (input, expected_class, expected_target) in [
         (
@@ -1272,14 +1300,12 @@ fn no_laundering_through_nfc_alone() -> TestResult {
     ];
 
     for (rule, inputs) in rule_cases {
-        let resolved = PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::NON_NFC_V1)
-            .reject(rule)
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(rule, Action::Reject)
             .build()
             .map_err(|e| format!("build rule {rule}: {e:?}"))?;
-        let profile = Profile::from_resolved_policy(resolved).map_err(|e| format!("{e:?}"))?;
 
         for &input in inputs {
             let snap = snapshot_evaluation(&profile.evaluate_with_options(
@@ -1334,13 +1360,11 @@ fn no_laundering_through_nfc_alone() -> TestResult {
     ];
 
     for (pack, inputs) in rep_cases {
-        let resolved = PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .allow(pack)
-            .repair(RuleId::NON_NFC_V1)
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(pack.into()))
+            .action(RuleId::NON_NFC_V1, Action::Repair)
             .build()
             .map_err(|e| format!("{e:?}"))?;
-        let profile = Profile::from_resolved_policy(resolved).map_err(|e| format!("{e:?}"))?;
 
         for &input in inputs {
             let snap = snapshot_evaluation(&profile.evaluate_with_options(
@@ -1366,7 +1390,8 @@ fn no_laundering_through_nfc_alone() -> TestResult {
     Ok(())
 }
 
-// 9. Builder and derived builder order independence.
+// 9. Settings of different rules, units, the repertoire and BOM handling commute, from a new
+// builder or one derived from a policy.
 #[test]
 fn builder_and_derived_order_independence() -> TestResult {
     let packs_a = PackSet::new([
@@ -1382,125 +1407,199 @@ fn builder_and_derived_order_independence() -> TestResult {
     ])
     .map_err(|e| format!("{e:?}"))?;
 
-    let c1 = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .allow(packs_a)
-        .ingress(IngressConfig::strip_encoded_signature())
-        .reject(RuleId::CONTROLS_V1)
-        .reject(RuleId::BIDI_CONTROLS_V1)
-        .reject(RuleId::UNASSIGNED_V1)
-        .repair(RuleId::CR_V1)
-        .repair(RuleId::NON_NFC_V1)
-        .repair(RuleId::PASTE_DEBRIS_V1)
-        .min_limit(Unit::Bytes, 1)
-        .min_limit(Unit::Graphemes, 1)
-        .max_limit(Unit::Bytes, 512)
-        .max_limit(Unit::Scalars, 256)
+    let c1 = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(packs_a))
+        .bom(BomMode::StripEncodedSignature)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::UNASSIGNED_V1, Action::Reject)
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: Some(1),
+                max: Some(512),
+            },
+        )
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(256),
+            },
+        )
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    let c2 = PolicyBuilder::new()
-        .max_limit(Unit::Scalars, 256)
-        .repair(RuleId::PASTE_DEBRIS_V1)
-        .min_limit(Unit::Graphemes, 1)
-        .reject(&[RuleId::UNASSIGNED_V1, RuleId::CONTROLS_V1])
-        .max_limit(Unit::Bytes, 512)
-        .repair(RuleId::NON_NFC_V1)
-        .ingress(IngressConfig::strip_encoded_signature())
-        .min_limit(Unit::Bytes, 1)
-        .reject(RuleId::BIDI_CONTROLS_V1)
-        .repair(RuleId::CR_V1)
-        .allow(packs_b)
-        .edition(Edition::U18_0_2026)
+    let c2 = PolicyBuilder::new(Edition::U18_0_2026)
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(256),
+            },
+        )
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .action(RuleId::UNASSIGNED_V1, Action::Reject)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: Some(1),
+                max: Some(512),
+            },
+        )
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .bom(BomMode::StripEncodedSignature)
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::CR_V1, Action::Repair)
+        .repertoire(Repertoire::packs(packs_b))
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    assert_eq!(c1.to_canonical_json(), c2.to_canonical_json());
-    assert_eq!(c1.policy_digest_hex(), c2.policy_digest_hex());
-    assert_eq!(
-        canonical_policy_digest_hex(c1.to_canonical_json().as_bytes()),
-        c1.policy_digest_hex()
-    );
+    assert_eq!(c1, c2);
+    assert_eq!(c1.as_str(), c2.as_str());
 
-    // Field builder permutations.
-    let f1 = PolicyBuilder::new()
-        .field(FieldId::PROSE_V1)
-        .edition(Edition::U18_0_2026)
-        .allow(packs_a)
-        .max_limit(Unit::Graphemes, 100)
-        .min_limit(Unit::Scalars, 1)
-        .ingress(IngressConfig::strip_encoded_signature())
+    // Preset builder permutations.
+    let f1 = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(packs_a))
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(100),
+            },
+        )
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .bom(BomMode::StripEncodedSignature)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    let f2 = PolicyBuilder::new()
-        .ingress(IngressConfig::strip_encoded_signature())
-        .min_limit(Unit::Scalars, 1)
-        .max_limit(Unit::Graphemes, 100)
-        .allow(
+    let f2 = PolicyBuilder::new(Edition::U18_0_2026)
+        .bom(BomMode::StripEncodedSignature)
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: Some(1),
+                max: None,
+            },
+        )
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(100),
+            },
+        )
+        .repertoire(Repertoire::packs(
             PackSet::new([
                 PackId::CJK_LIMITED_V1,
                 PackId::GREEK_LIMITED_V1,
                 PackId::LATIN_V1,
             ])
             .map_err(|e| format!("{e:?}"))?,
-        )
-        .edition(Edition::U18_0_2026)
-        .field(FieldId::PROSE_V1)
+        ))
+        .preset(PresetId::PROSE_V1)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    assert_eq!(f1.to_canonical_json(), f2.to_canonical_json());
-    assert_eq!(f1.policy_digest_hex(), f2.policy_digest_hex());
-    assert_eq!(f1.field_id(), Some(FieldId::PROSE_V1));
+    assert_eq!(f1, f2);
+    assert_eq!(f1.preset(), Some(PresetId::PROSE_V1));
 
-    // Derived builder edits in different orders (net-zero preserving field ID, and modified custom).
+    // Derived builder edits in different orders. Calls for one rule keep their order, since each
+    // replaces the last: a net-zero edit keeps the preset label, a real edit drops it.
     let d1 = f1
         .clone()
         .into_builder()
-        .without(RuleId::CR_V1)
-        .repair(RuleId::CR_V1)
+        .action(RuleId::CR_V1, Action::Permit)
+        .action(RuleId::CR_V1, Action::Repair)
         .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_LIMITED_V1)))
-        .max_limit(Unit::Graphemes, 80)
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(80),
+            },
+        )
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let d2 = f1
         .clone()
         .into_builder()
-        .max_limit(Unit::Graphemes, 80)
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(80),
+            },
+        )
         .repertoire(Repertoire::packs(PackSet::single(PackId::GREEK_LIMITED_V1)))
-        .repair(RuleId::CR_V1)
-        .without(RuleId::CR_V1)
+        .action(RuleId::CR_V1, Action::Permit)
+        .action(RuleId::CR_V1, Action::Repair)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    assert_eq!(d1.to_canonical_json(), d2.to_canonical_json());
-    assert_eq!(d1.policy_digest_hex(), d2.policy_digest_hex());
-    assert_eq!(d1.field_id(), Some(FieldId::PROSE_V1));
+    assert_eq!(d1, d2);
+    assert_eq!(d1.preset(), Some(PresetId::PROSE_V1));
 
     let m1 = f1
         .clone()
         .into_builder()
-        .without(RuleId::CR_V1)
-        .reject(RuleId::CR_V1)
-        .reject(RuleId::EMOJI_V1)
+        .action(RuleId::CR_V1, Action::Permit)
+        .action(RuleId::CR_V1, Action::Reject)
+        .action(RuleId::EMOJI_V1, Action::Reject)
         .repertoire(Repertoire::unrestricted())
-        .min_limit(Unit::Bytes, 2)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: Some(2),
+                max: None,
+            },
+        )
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let m2 = f1
         .into_builder()
-        .min_limit(Unit::Bytes, 2)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: Some(2),
+                max: None,
+            },
+        )
         .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::EMOJI_V1)
-        .reject(RuleId::CR_V1)
-        .without(RuleId::CR_V1)
+        .action(RuleId::EMOJI_V1, Action::Reject)
+        .action(RuleId::CR_V1, Action::Permit)
+        .action(RuleId::CR_V1, Action::Reject)
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    assert_eq!(m1.to_canonical_json(), m2.to_canonical_json());
-    assert_eq!(m1.policy_digest_hex(), m2.policy_digest_hex());
-    assert_eq!(m1.field_id(), None);
+    assert_eq!(m1, m2);
+    assert_eq!(m1.action(RuleId::CR_V1), Action::Reject);
+    assert_eq!(m1.preset(), None);
 
     Ok(())
 }
@@ -1556,15 +1655,43 @@ fn is_se_asian_zwsp(prev: Option<char>, rest: &str) -> Result<bool, String> {
         }))
 }
 
+/// Whether a U+200C with these neighbours in a body is declared empty: looking past combining
+/// marks, U+00AD, U+2060, U+FEFF, U+200B and U+200C, the nearest scalar on either side is
+/// `White_Space` or punctuation, or the body ends there.
+fn is_declared_empty_zwnj(before: &str, after: &str) -> bool {
+    let skipped = |ch: char| {
+        matches!(
+            ch,
+            '\u{00AD}' | '\u{2060}' | '\u{FEFF}' | '\u{200B}' | '\u{200C}'
+        ) || Edition::U18_0_2026.major_category(ch) == MajorCategory::Mark
+    };
+    let separates = |nearest: Option<char>| {
+        nearest.is_none_or(|ch| {
+            is_edition_ws(ch)
+                || Edition::U18_0_2026.major_category(ch) == MajorCategory::Punctuation
+        })
+    };
+    separates(before.chars().rev().find(|&ch| !skipped(ch)))
+        || separates(after.chars().find(|&ch| !skipped(ch)))
+}
+
 fn substitute_declared_spellings(raw: &str) -> Result<String, String> {
     let mut out = String::with_capacity(raw.len());
     let mut prev = None;
     let mut chars = raw.char_indices();
-    while let Some((_, ch)) = chars.next() {
+    while let Some((at, ch)) = chars.next() {
         match ch {
             '\u{00AD}' | '\u{2060}' | '\u{FEFF}' => continue,
             '\u{200B}' => {
                 if is_se_asian_zwsp(prev, chars.as_str())? {
+                    out.push(ch);
+                }
+            }
+            '\u{200C}' => {
+                let before = raw
+                    .get(..at)
+                    .ok_or_else(|| "body slice failed".to_owned())?;
+                if !is_declared_empty_zwnj(before, chars.as_str()) {
                     out.push(ch);
                 }
             }
@@ -1577,7 +1704,7 @@ fn substitute_declared_spellings(raw: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn reference_equivalence_normalize(field: FieldId, input: &str) -> Result<String, String> {
+fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<String, String> {
     // Step 1: Parse sequence of alternating bodies and break tokens, CRLF as one token.
     let mut segments: Vec<RefSegment> = Vec::new();
     let bytes = input.as_bytes();
@@ -1622,8 +1749,8 @@ fn reference_equivalence_normalize(field: FieldId, input: &str) -> Result<String
     segments.push(RefSegment::Body(substitute_declared_spellings(tail)?));
 
     // Step 2: Apply profile renderer equation.
-    match field {
-        FieldId::PROSE_V1 => {
+    match preset {
+        PresetId::PROSE_V1 => {
             for seg in &mut segments {
                 if let RefSegment::Body(body) = seg {
                     let trimmed_end = body.trim_end_matches(is_horiz_ws).len();
@@ -1631,7 +1758,7 @@ fn reference_equivalence_normalize(field: FieldId, input: &str) -> Result<String
                 }
             }
         }
-        FieldId::LABEL_V1 => {
+        PresetId::LABEL_V1 => {
             // Strip maximal initial run of White_Space (where every break token is whitespace at edge).
             while let Some(first) = segments.first_mut() {
                 match first {
@@ -1690,8 +1817,8 @@ fn reference_equivalence_normalize(field: FieldId, input: &str) -> Result<String
 }
 
 fn check_completeness_and_soundness<'a>(
-    field: FieldId,
-    profile: &Profile,
+    preset: PresetId,
+    profile: &Policy,
     inputs: impl IntoIterator<Item = &'a str>,
     label: &str,
 ) -> Result<(usize, usize), String> {
@@ -1711,17 +1838,17 @@ fn check_completeness_and_soundness<'a>(
 
         let actual_str = acc.as_str();
         let actual_bytes = actual_str.as_bytes().to_vec();
-        let expected_equiv = reference_equivalence_normalize(field, input)?;
+        let expected_equiv = reference_equivalence_normalize(preset, input)?;
 
         assert_eq!(
             actual_str, expected_equiv,
-            "{label}/{field}: engine output diverged from spec equivalence normalizer on {input:?}"
+            "{label}/{preset}: engine output diverged from spec equivalence normalizer on {input:?}"
         );
 
         if let Some(prev_out) = equiv_to_output.get(&expected_equiv) {
             assert_eq!(
                 prev_out, &actual_bytes,
-                "{label}/{field}: completeness violation for equiv={expected_equiv:?} on {input:?}"
+                "{label}/{preset}: completeness violation for equiv={expected_equiv:?} on {input:?}"
             );
         } else {
             equiv_to_output.insert(expected_equiv.clone(), actual_bytes.clone());
@@ -1730,7 +1857,7 @@ fn check_completeness_and_soundness<'a>(
         if let Some(prev_equiv) = output_to_equiv.get(&actual_bytes) {
             assert_eq!(
                 prev_equiv, &expected_equiv,
-                "{label}/{field}: soundness violation for output={actual_str:?} on {input:?}"
+                "{label}/{preset}: soundness violation for output={actual_str:?} on {input:?}"
             );
         } else {
             output_to_equiv.insert(actual_bytes, expected_equiv);
@@ -1766,17 +1893,14 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         }
     }
 
-    for &field in FieldId::ALL {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field,
-            Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+    for &preset in PresetId::ALL {
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
         let (total, accepted) = check_completeness_and_soundness(
-            field,
+            preset,
             &profile,
             all_strings.iter().map(String::as_str),
             "exhaustive_0_to_3",
@@ -1784,21 +1908,18 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         assert_eq!(total, 4369);
         assert!(
             accepted > 1000,
-            "{field}: expected >1000 accepted, got {accepted}"
+            "{preset}: expected >1000 accepted, got {accepted}"
         );
     }
 
-    for &field in FieldId::ALL {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+    for &preset in PresetId::ALL {
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
         let (total, accepted) = check_completeness_and_soundness(
-            field,
+            preset,
             &profile,
             all_strings.iter().map(String::as_str),
             "exhaustive_0_to_3_unrestricted",
@@ -1806,7 +1927,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         assert_eq!(total, 4369);
         assert!(
             accepted > 1000,
-            "{field} unrestricted: expected >1000 accepted, got {accepted}"
+            "{preset} unrestricted: expected >1000 accepted, got {accepted}"
         );
     }
 
@@ -1841,15 +1962,12 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         }
     }
     let ext_budget = generous_budget();
-    for &field in FieldId::ALL {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+    for &preset in PresetId::ALL {
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
         for input in &ext_strings {
             if let Some(acc) = profile
                 .evaluate_with_options(input.as_str(), ext_budget, &ReportOptions::default())
@@ -1862,7 +1980,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
                 );
                 let re_acc = re_ev
                     .accepted()
-                    .ok_or_else(|| format!("{field} extender idempotence failed on {input:?}"))?;
+                    .ok_or_else(|| format!("{preset} extender idempotence failed on {input:?}"))?;
                 assert_eq!(re_acc.as_str(), acc.as_str());
                 assert!(re_acc.ledger().is_empty());
             }
@@ -1875,7 +1993,7 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
 // 10b. Canonical completeness & soundness over structure-aware fragments.
 #[test]
 fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResult {
-    let base_fragments: [&str; 54] = [
+    let base_fragments: [&str; 60] = [
         // Line break structures (CRLF vs CR+ZWSP+LF vs CR+space+LF)
         "a\r\nb",
         "a\r\u{200B}\nb",
@@ -1910,6 +2028,13 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         "#\u{FE0F}\u{20E3}",
         "a\u{200C}b",
         "a\u{200D}b",
+        // U+200C beside whitespace, punctuation or a body edge, and between two Arabic letters
+        "a\u{200C} b",
+        "\u{200C}a",
+        "a\u{200C}",
+        "a,\u{200C}b",
+        "a\u{0301}\u{200C} b",
+        "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}",
         // Orthographies across Latin, Greek, Cyrillic, CJK, Hangul
         "Hyvää päivää",
         "Hyva\u{0308}a\u{0308} pa\u{0308}iva\u{0308}a\u{0308}",
@@ -1948,25 +2073,22 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         }
     }
 
-    for &field in FieldId::ALL {
-        let latin_profile = field_profile_for_mask(field, 1)?;
-        let multi_profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field,
-            Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+    for &preset in PresetId::ALL {
+        let latin_profile = preset_policy_for_mask(preset, 1)?;
+        let multi_profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
 
         let (_, acc_latin) = check_completeness_and_soundness(
-            field,
+            preset,
             &latin_profile,
             generated.iter().map(String::as_str),
             "structure_latin",
         )?;
         let (_, acc_multi) = check_completeness_and_soundness(
-            field,
+            preset,
             &multi_profile,
             generated.iter().map(String::as_str),
             "structure_multi",
@@ -1976,17 +2098,14 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
     }
 
     let budget = generous_budget();
-    for &field in FieldId::ALL {
-        let unrestricted = Profile::from_field(
-            Edition::U18_0_2026,
-            field,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+    for &preset in PresetId::ALL {
+        let unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
         let (_, acc_unrestricted) = check_completeness_and_soundness(
-            field,
+            preset,
             &unrestricted,
             generated.iter().map(String::as_str),
             "structure_unrestricted",
@@ -2003,13 +2122,13 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
             let out_with = unrestricted
                 .evaluate_with_options(with_zwsp, budget, &ReportOptions::default())
                 .accepted()
-                .ok_or_else(|| format!("{field} rejected {with_zwsp:?}"))?
+                .ok_or_else(|| format!("{preset} rejected {with_zwsp:?}"))?
                 .as_str()
                 .to_owned();
             let out_without = unrestricted
                 .evaluate_with_options(without_zwsp, budget, &ReportOptions::default())
                 .accepted()
-                .ok_or_else(|| format!("{field} rejected {without_zwsp:?}"))?
+                .ok_or_else(|| format!("{preset} rejected {without_zwsp:?}"))?
                 .as_str()
                 .to_owned();
             assert_eq!(out_with, with_zwsp);
@@ -2023,13 +2142,13 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
             let out_with = unrestricted
                 .evaluate_with_options(with_zwsp, budget, &ReportOptions::default())
                 .accepted()
-                .ok_or_else(|| format!("{field} rejected {with_zwsp:?}"))?
+                .ok_or_else(|| format!("{preset} rejected {with_zwsp:?}"))?
                 .as_str()
                 .to_owned();
             let out_without = unrestricted
                 .evaluate_with_options(without_zwsp, budget, &ReportOptions::default())
                 .accepted()
-                .ok_or_else(|| format!("{field} rejected {without_zwsp:?}"))?
+                .ok_or_else(|| format!("{preset} rejected {without_zwsp:?}"))?
                 .as_str()
                 .to_owned();
             assert_eq!(out_with, out_without);
@@ -2039,62 +2158,62 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
     Ok(())
 }
 
-// 11. Policy spec round-trip and canonicalization.
+// 11. Every policy reads back from its pinned string, and a short form expands to the policy the
+// builder makes.
 #[test]
-fn policy_spec_round_trip_and_canonicalization() -> TestResult {
-    // 1. All named fields across all 15 pack combinations, limits, and ingress modes.
-    let mut policies = Vec::new();
-    for &field in FieldId::ALL {
-        for mask in 1..PACK_COMBINATIONS {
-            let packs = pack_set_for_mask(mask)?;
-            for &ingress in &[
-                IngressConfig::strict_text(),
-                IngressConfig::strip_encoded_signature(),
-            ] {
-                let mut limits = Limits::empty();
-                limits.bytes.min = Some(0);
-                limits.bytes.max = Some(256);
-                limits.graphemes.max = Some(80);
-                let resolved = ResolvedPolicy::field(
-                    Edition::U18_0_2026,
-                    field,
-                    Repertoire::packs(packs),
-                    limits,
-                    ingress,
-                )
-                .map_err(|e| format!("{e:?}"))?;
-                policies.push(resolved);
-            }
-        }
-    }
-    for &field in FieldId::ALL {
-        for &ingress in &[
-            IngressConfig::strict_text(),
-            IngressConfig::strip_encoded_signature(),
-        ] {
-            let mut limits = Limits::empty();
-            limits.bytes.min = Some(0);
-            limits.bytes.max = Some(256);
-            limits.graphemes.min = Some(1);
-            limits.graphemes.max = Some(80);
-            let resolved = ResolvedPolicy::field(
-                Edition::U18_0_2026,
-                field,
-                Repertoire::unrestricted(),
-                limits,
-                ingress,
+fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
+    let limited = |builder: PolicyBuilder, graphemes_min| {
+        builder
+            .limit(
+                Unit::Bytes,
+                LimitBounds {
+                    min: Some(0),
+                    max: Some(256),
+                },
             )
-            .map_err(|e| format!("{e:?}"))?;
-            policies.push(resolved);
+            .limit(
+                Unit::Graphemes,
+                LimitBounds {
+                    min: graphemes_min,
+                    max: Some(80),
+                },
+            )
+    };
+
+    // 1. Every preset across all 15 pack combinations and the unrestricted repertoire, with
+    // limits and both BOM modes.
+    let mut policies = Vec::new();
+    for &preset in PresetId::ALL {
+        for bom in [BomMode::Text, BomMode::StripEncodedSignature] {
+            for mask in 1..PACK_COMBINATIONS {
+                let builder = PolicyBuilder::new(Edition::U18_0_2026)
+                    .preset(preset)
+                    .repertoire(Repertoire::packs(pack_set_for_mask(mask)?))
+                    .bom(bom);
+                policies.push(
+                    limited(builder, None)
+                        .build()
+                        .map_err(|e| format!("{e:?}"))?,
+                );
+            }
+            let builder = PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(preset)
+                .repertoire(Repertoire::unrestricted())
+                .bom(bom);
+            policies.push(
+                limited(builder, Some(1))
+                    .build()
+                    .map_err(|e| format!("{e:?}"))?,
+            );
         }
     }
 
-    // 2. Derived policies (preserving field and dropping to unnamed) & custom policies.
+    // 2. Derived and custom policies.
     if let Some(base) = policies.first().cloned() {
         policies.push(
             base.clone()
                 .into_builder()
-                .without(RuleId::CR_V1)
+                .action(RuleId::CR_V1, Action::Permit)
                 .build()
                 .map_err(|e| format!("{e:?}"))?,
         );
@@ -2106,121 +2225,74 @@ fn policy_spec_round_trip_and_canonicalization() -> TestResult {
         );
     }
     policies.push(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
+        PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::BIDI_CONTROLS_V1)
-            .repair(RuleId::NON_NFC_V1)
-            .min_limit(Unit::Scalars, 1)
-            .max_limit(Unit::Utf16Units, 128)
+            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .limit(
+                Unit::Scalars,
+                LimitBounds {
+                    min: Some(1),
+                    max: None,
+                },
+            )
+            .limit(
+                Unit::Utf16Units,
+                LimitBounds {
+                    min: None,
+                    max: Some(128),
+                },
+            )
             .build()
             .map_err(|e| format!("{e:?}"))?,
     );
 
-    for resolved in &policies {
-        let canonical = resolved.to_canonical_json();
-        let reparsed = ResolvedPolicy::from_json(canonical.as_bytes())
-            .map_err(|e| format!("from_json round-trip failed: {e:?}"))?;
-        assert_eq!(&reparsed, resolved);
-        assert_eq!(reparsed.to_canonical_json(), canonical);
-        assert_eq!(reparsed.policy_digest_hex(), resolved.policy_digest_hex());
-        assert_eq!(
-            canonical_policy_digest_hex(canonical.as_bytes()),
-            resolved.policy_digest_hex()
-        );
-        let spec = PolicySpec::parse(canonical.as_bytes())
-            .map_err(|e| format!("PolicySpec::parse failed: {e:?}"))?;
-        assert!(!spec.is_compact());
-        assert_eq!(spec.resolve().map_err(|e| format!("{e:?}"))?, *resolved);
+    for policy in &policies {
+        let reparsed = Policy::parse(policy.as_str())
+            .map_err(|e| format!("parse {} failed: {e}", policy.as_str()))?;
+        assert_eq!(&reparsed, policy);
+        assert_eq!(reparsed.as_str(), policy.as_str());
+        assert_eq!(reparsed.preset(), policy.preset());
+        let typed = Policy::parse_or_expand(policy.as_str(), Edition::U18_0_2026)
+            .map_err(|e| format!("parse_or_expand {} failed: {e}", policy.as_str()))?;
+        assert_eq!(&typed, policy);
     }
 
-    // 3. Non-canonical compact & expanded documents normalize to the exact same canonical digest.
-    let target_field = ResolvedPolicy::field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::packs(
+    // 3. Short forms expand to the builder's policies.
+    let label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(
             PackSet::new([PackId::GREEK_LIMITED_V1, PackId::LATIN_V1])
                 .map_err(|e| format!("{e:?}"))?,
-        ),
-        Limits {
-            graphemes: text_policy::LimitBounds {
+        ))
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
                 min: None,
                 max: Some(80),
             },
-            ..Limits::empty()
-        },
-        IngressConfig::strict_text(),
-    )
-    .map_err(|e| format!("{e:?}"))?;
-
-    let compact_non_canonical = format!(
-        "  {{ \n\
-          \"patterns\" : [], \
-          \"repertoire\" : {{ \"exclusions\" : [], \"packs\" : [ \"latin@1\", \"greek-limited@1\", \"latin@1\" ], \"mode\" : \"packs\", \"additions\" : [] }}, \
-          \"limits\" : {{ \"bytes\" : {{}}, \"graphemes\" : {{ \"max\" : 80 }} }}, \
-          \"fi\\u0065ld\" : \"label@1\", \
-          \"ed\\u0069tion\" : \"{}\", \
-          \"schema\" : 1 \
-        }} \t ",
-        Edition::U18_0_2026.id()
-    );
-    let from_compact = ResolvedPolicy::from_json(compact_non_canonical.as_bytes())
-        .map_err(|e| format!("compact non-canonical parse failed: {e:?}"))?;
-    assert_eq!(from_compact, target_field);
-    assert_eq!(
-        from_compact.to_canonical_json(),
-        target_field.to_canonical_json()
-    );
-    assert_eq!(
-        from_compact.policy_digest_hex(),
-        target_field.policy_digest_hex()
-    );
-
-    // Unsorted custom expanded document with duplicate stages, redundant whitespace, empty extensions.
-    let custom_target = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::CONTROLS_V1)
-        .reject(RuleId::BIDI_CONTROLS_V1)
-        .repair(RuleId::NON_NFC_V1)
+        )
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    let custom_non_canonical = format!(
-        " {{ \
-          \"semantics\" : \"core@1\", \
-          \"schema\" : 1, \
-          \"rules\" : [ \
-            {{ \"exceptions\": [], \"stages\": [\"output-postcondition\", \"repair-input\", \"repair-input\"], \"id\": \"non-nfc@1\", \"action\": \"repair\" }}, \
-            {{ \"stages\": [\"output-rejection\", \"candidate-rejection\"], \"action\": \"reject\", \"id\": \"controls@1\" }}, \
-            {{ \"id\": \"bidi-controls@1\", \"action\": \"reject\", \"stages\": [\"candidate-rejection\", \"output-rejection\"] }} \
-          ], \
-          \"repertoire\": {{ \"mode\": \"unrestricted\", \"additions\": [], \"exclusions\": [] }}, \
-          \"limits\": {{}}, \
-          \"ingress\": {{ \"bom\": \"text\", \"mode\": \"strict\" }}, \
-          \"field\": null, \
-          \"edition_digest\": \"{}\", \
-          \"edition\": \"{}\" \
-        }} ",
-        Edition::U18_0_2026.digest(),
-        Edition::U18_0_2026.id()
-    );
-    let from_expanded = ResolvedPolicy::from_json(custom_non_canonical.as_bytes())
-        .map_err(|e| format!("expanded non-canonical parse failed: {e:?}"))?;
-    assert_eq!(from_expanded, custom_target);
-    assert_eq!(
-        from_expanded.to_canonical_json(),
-        custom_target.to_canonical_json()
-    );
-    assert_eq!(
-        from_expanded.policy_digest_hex(),
-        custom_target.policy_digest_hex()
-    );
-
-    // Unknown or invalid JSON stays rejected.
-    assert_eq!(
-        ResolvedPolicy::from_json(b"\xEF\xBB\xBF{}"),
-        Err(PolicyDocumentError::InvalidJson)
-    );
+    let custom = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
+    for (short, expected) in [
+        ("label@1:greek-limited@1+latin@1:graphemes=..80", &label),
+        (
+            "any:bidi-controls@1=reject,controls@1=reject,non-nfc@1=repair",
+            &custom,
+        ),
+    ] {
+        let expanded = Policy::parse_or_expand(short, Edition::U18_0_2026)
+            .map_err(|e| format!("expand {short} failed: {e}"))?;
+        assert_eq!(&expanded, expected, "{short}");
+        assert!(Policy::parse(short).is_err(), "{short}");
+    }
 
     Ok(())
 }
@@ -2231,31 +2303,30 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     let budget = generous_budget();
 
     for bom_mode in [BomMode::Text, BomMode::StripEncodedSignature] {
-        let ingress = IngressConfig::new(IngressMode::Strict, bom_mode);
-        let label_profile = Profile::from_field(
-            Edition::U18_0_2026,
-            FieldId::LABEL_V1,
-            Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
-            Limits::empty(),
-            ingress,
-        )
-        .map_err(|e| format!("{e:?}"))?;
-        let custom_profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .edition(Edition::U18_0_2026)
-                .repertoire(Repertoire::unrestricted())
-                .ingress(ingress)
-                .repair(RuleId::CR_V1)
-                .repair(RuleId::SPACE_VARIANTS_V1)
-                .repair(RuleId::NON_NFC_V1)
-                .reject(RuleId::BIDI_CONTROLS_V1)
-                .max_limit(Unit::Graphemes, 12)
-                .build()
-                .map_err(|e| format!("{e:?}"))?,
-        )
-        .map_err(|e| format!("{e:?}"))?;
+        let label_profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::LABEL_V1)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+            .bom(bom_mode)
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
+        let custom_profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::unrestricted())
+            .bom(bom_mode)
+            .action(RuleId::CR_V1, Action::Repair)
+            .action(RuleId::SPACE_VARIANTS_V1, Action::Repair)
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+            .limit(
+                Unit::Graphemes,
+                LimitBounds {
+                    min: None,
+                    max: Some(12),
+                },
+            )
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
 
-        let test_cases: [(&Profile, &str); 6] = [
+        let test_cases: [(&Policy, &str); 6] = [
             (&label_profile, "\t\u{00A0}a\u{2010}e\u{0301} \r\n"),
             (&label_profile, "p\u{0430}ypal"),
             (&label_profile, "a \u{0301}"),
@@ -2370,14 +2441,11 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     }
 
     // Verify leading BOM bytes under BomMode::Text are NOT stripped (treated as U+FEFF text).
-    let text_label = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
-        Limits::empty(),
-        IngressConfig::strict_text(),
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let text_label = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::LABEL_V1)
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
     let le_with_bom_bytes = encode_utf16_le("abc", true);
     let ev_text_bom = text_label.evaluate_with_options(
         Input::utf16_le_bytes(&le_with_bom_bytes),
@@ -2429,8 +2497,11 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     )
     .map_err(|e| format!("manifest JCS parse failed: {e:?}"))?;
     assert_eq!(parsed_manifest.to_canonical_string(), manifest_json);
+    let mut manifest_hasher = Sha256::new();
+    manifest_hasher.update(b"text-policy-edition-manifest-v1\0");
+    manifest_hasher.update(manifest_json.as_bytes());
     assert_eq!(
-        edition_manifest_digest_hex(manifest_json.as_bytes()),
+        hex_digest(&manifest_hasher.finalize()),
         Edition::U18_0_2026.digest()
     );
 
@@ -2455,26 +2526,16 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     assert_eq!(manifest_json, vec_canonical);
     assert_eq!(Edition::U18_0_2026.digest(), vec_sha);
 
-    // A policy built without an edition takes the newest installed edition.
-    let default_policy = PolicyBuilder::new()
-        .field(FieldId::PROSE_V1)
-        .allow(PackId::LATIN_V1)
-        .build()
-        .map_err(|e| format!("{e:?}"))?;
-    assert_eq!(Some(default_policy.edition()), Edition::newest());
-    let pinned_policy = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .field(FieldId::PROSE_V1)
-        .allow(PackId::LATIN_V1)
+    // A policy pinned to the edition evaluates under it.
+    let pinned_policy = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
     assert_eq!(pinned_policy.edition(), Edition::U18_0_2026);
-    assert_eq!(pinned_policy.edition_digest(), Edition::U18_0_2026.digest());
-
-    let profile = Profile::from_resolved_policy(pinned_policy).map_err(|e| format!("{e:?}"))?;
-    let ev = profile.evaluate_with_options("hello", generous_budget(), &ReportOptions::default());
-    assert_eq!(ev.policy().edition(), Edition::U18_0_2026);
-    assert_eq!(ev.policy().edition_digest(), Edition::U18_0_2026.digest());
+    let ev =
+        pinned_policy.evaluate_with_options("hello", generous_budget(), &ReportOptions::default());
+    assert_eq!(ev.edition(), Edition::U18_0_2026);
     if let MeasureOutcome::Complete(measured) =
         measure_input(Edition::U18_0_2026, "hello", generous_budget())
     {
@@ -2502,14 +2563,10 @@ fn edition_stability_and_manifest_identity() -> TestResult {
 
     let budget = generous_budget();
     for (pack, fixture_text) in pack_fixtures {
-        let pack_profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .edition(Edition::U18_0_2026)
-                .allow(pack)
-                .build()
-                .map_err(|e| format!("{e:?}"))?,
-        )
-        .map_err(|e| format!("{e:?}"))?;
+        let pack_profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(pack.into()))
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
 
         let mut in_marked_section = false;
         let mut included_ranges = Vec::new();
@@ -2625,14 +2682,10 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     }
 
     // Contextual U+3000 and algorithmic Hangul composition in cjk-limited@1.
-    let cjk_profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .allow(PackId::CJK_LIMITED_V1)
-            .build()
-            .map_err(|e| format!("{e:?}"))?,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let cjk_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
     assert!(
         cjk_profile
             .evaluate_with_options("漢\u{3000}!", budget, &ReportOptions::default())
@@ -2687,15 +2740,12 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
         .map(pack_set_for_mask)
         .collect::<Result<_, _>>()?;
 
-    for &field in FieldId::ALL {
-        let unrestricted = Profile::from_field(
-            Edition::U18_0_2026,
-            field,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+    for &preset in PresetId::ALL {
+        let unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
 
         let mut unrestricted_snaps = Vec::with_capacity(inputs.len());
         for &input in &inputs {
@@ -2708,14 +2758,11 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
         }
 
         for packs in &pack_sets {
-            let pack_profile = Profile::from_field(
-                Edition::U18_0_2026,
-                field,
-                Repertoire::packs(*packs),
-                Limits::empty(),
-                IngressConfig::strict_text(),
-            )
-            .map_err(|e| format!("{e:?}"))?;
+            let pack_profile = PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(preset)
+                .repertoire(Repertoire::packs(*packs))
+                .build()
+                .map_err(|e| format!("{e:?}"))?;
 
             for (idx, &input) in inputs.iter().enumerate() {
                 let pack_snap = snapshot_evaluation(&pack_profile.evaluate_with_options(
@@ -2739,12 +2786,12 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
                     } => {
                         assert_eq!(
                             unr_out, &pack_out,
-                            "{field} mode consistency mismatch for {input:?} with {packs:?}"
+                            "{preset} mode consistency mismatch for {input:?} with {packs:?}"
                         );
                     }
                     other => {
                         return Err(format!(
-                            "{field} repertoire relaxation violated for {input:?} with {packs:?}: packs passed, unrestricted gave {other:?}"
+                            "{preset} repertoire relaxation violated for {input:?} with {packs:?}: packs passed, unrestricted gave {other:?}"
                         ));
                     }
                 }
@@ -2815,14 +2862,11 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
     };
 
     let budget = generous_budget();
-    let paste_only = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::PASTE_DEBRIS_V1)
-            .build()
-            .map_err(|e| format!("{e:?}"))?,
-    )
-    .map_err(|e| format!("{e:?}"))?;
+    let paste_only = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .build()
+        .map_err(|e| format!("{e:?}"))?;
 
     for input in &all_strings {
         let ev =
@@ -2871,17 +2915,14 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         assert_eq!(strip_other_debris_first(input), expected, "{input:?}");
     }
 
-    for &field in FieldId::ALL {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .map_err(|e| format!("{e:?}"))?;
+    for &preset in PresetId::ALL {
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .map_err(|e| format!("{e:?}"))?;
         let (total, accepted) = check_completeness_and_soundness(
-            field,
+            preset,
             &profile,
             all_strings.iter().map(String::as_str),
             "debris_interaction_7scalar",
@@ -2897,7 +2938,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
                     profile.evaluate_with_options(acc.as_str(), budget, &ReportOptions::default());
                 let re_acc = re_ev
                     .accepted()
-                    .ok_or_else(|| format!("{field} idempotence failed on {input:?}"))?;
+                    .ok_or_else(|| format!("{preset} idempotence failed on {input:?}"))?;
                 assert_eq!(re_acc.as_str(), acc.as_str());
                 assert!(re_acc.ledger().is_empty());
             }

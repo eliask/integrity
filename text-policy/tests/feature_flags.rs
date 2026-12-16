@@ -5,41 +5,21 @@ mod support {
     pub mod inspector;
 }
 
-use text_policy::Edition;
+#[allow(dead_code)]
+#[path = "../src/sha256.rs"]
+mod sha256;
+
 #[cfg(feature = "edition-u18")]
 use text_policy::{
-    Budget, IngressConfig, Input, Limits, Outcome, PackSet, ParseLimits, PolicyMatcher,
-    RefusalReason, ReportOptions, ResolvedPolicy,
+    Action, Budget, BuildError, Input, Outcome, PackSet, PolicyBuilder, PolicyMatcher,
+    RefusalReason, Repertoire, ReportOptions,
 };
-use text_policy::{
-    BuildError, FieldId, PackId, PolicyBuilder, PolicyDocumentError, PolicySpec, Profile,
-    Repertoire, RuleId,
-};
+use text_policy::{Edition, PackId, Policy, PolicyStringErrorKind, PresetId, RuleId};
 
-#[cfg(feature = "edition-u18")]
-fn expanded_single_rule_json(rule_id: &str, action: &str, stages: &str) -> String {
-    format!(
-        r#"{{"edition":"{}","edition_digest":"{}","field":null,"ingress":{{"bom":"text","mode":"strict"}},"repertoire":{{"mode":"unrestricted"}},"rules":[{{"action":"{action}","id":"{rule_id}","stages":{stages}}}],"schema":1,"semantics":"core@1"}}"#,
-        Edition::U18_0_2026.id(),
-        Edition::U18_0_2026.digest(),
-    )
-}
-
-#[cfg(feature = "edition-u18")]
-fn compact_field_json(field_id: &str, pack_id: &str) -> String {
-    format!(
-        r#"{{"schema":1,"edition":"{}","field":"{field_id}","repertoire":{{"mode":"packs","packs":["{pack_id}"]}}}}"#,
-        Edition::U18_0_2026.id(),
-    )
-}
-
-#[cfg(feature = "edition-u18")]
-fn expanded_pack_json(pack_id: &str) -> String {
-    format!(
-        r#"{{"edition":"{}","edition_digest":"{}","field":null,"ingress":{{"bom":"text","mode":"strict"}},"repertoire":{{"mode":"packs","packs":["{pack_id}"]}},"rules":[{{"action":"reject","id":"controls@1","stages":["candidate-rejection","output-rejection"]}}],"schema":1,"semantics":"core@1"}}"#,
-        Edition::U18_0_2026.id(),
-        Edition::U18_0_2026.digest(),
-    )
+/// `body` followed by its checksum, the first 16 hex digits of SHA-256 over the body.
+fn pinned(body: &str) -> String {
+    let digest = sha256::sha256_hex(body.as_bytes());
+    format!("{body}:{}", digest.get(..16).unwrap())
 }
 
 #[test]
@@ -52,251 +32,167 @@ fn catalogue_identifiers_always_parse_regardless_of_enabled_features() {
         assert_eq!(pack.as_str().parse::<PackId>(), Ok(pack));
         assert_eq!(PackId::from_id(pack.as_str()), Some(pack));
     }
-    for &field in FieldId::ALL {
-        assert_eq!(field.as_str().parse::<FieldId>(), Ok(field));
-        assert_eq!(FieldId::from_id(field.as_str()), Some(field));
+    for &preset in PresetId::ALL {
+        assert_eq!(preset.as_str().parse::<PresetId>(), Ok(preset));
+        assert_eq!(PresetId::from_id(preset.as_str()), Some(preset));
     }
     assert!("unknown-rule@1".parse::<RuleId>().is_err());
     assert!("unknown-pack@1".parse::<PackId>().is_err());
-    assert!("unknown-field@1".parse::<FieldId>().is_err());
+    assert!("unknown-preset@1".parse::<PresetId>().is_err());
 }
 
 #[cfg(not(feature = "edition-u18"))]
 #[test]
-fn disabled_edition_u18_fails_loudly_across_all_builders_and_loaders() {
+fn disabled_edition_u18_fails_loudly_when_a_policy_names_it() {
     assert!(Edition::installed().is_empty());
     assert_eq!(Edition::newest(), None);
+    // A builder takes an edition, and this build has none to give it.
 
-    let expected_build = BuildError::FeatureDisabled {
-        feature: "edition-u18",
-        id: "u18.0.0-e18.0-cldr49-r1",
-    };
-    let expected_doc = PolicyDocumentError::FeatureDisabled {
-        feature: "edition-u18",
-        id: "u18.0.0-e18.0-cldr49-r1",
-    };
-
+    let u18 = pinned("tp1:u18.0.0-e18.0-cldr49-r1:latin@1");
     assert_eq!(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .build(),
-        Err(expected_build)
-    );
-    // Field profiles take an edition, and this build has none to give them.
-
-    let u18_compact = r#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#;
-    assert_eq!(
-        PolicySpec::parse_str(u18_compact).unwrap().resolve(),
-        Err(expected_doc)
-    );
-    assert_eq!(
-        Profile::from_policy_doc(u18_compact.as_bytes()).unwrap_err(),
-        expected_doc
+        Policy::parse(&u18).unwrap_err().kind(),
+        PolicyStringErrorKind::FeatureDisabled {
+            feature: "edition-u18",
+            id: "u18.0.0-e18.0-cldr49-r1",
+        }
     );
 
-    let other_compact = r#"{"schema":1,"edition":"u19.0.0-e19.0-cldr50-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#;
+    let other = pinned("tp1:u19.0.0-e19.0-cldr50-r1:latin@1");
     assert_eq!(
-        PolicySpec::parse_str(other_compact).unwrap().resolve(),
-        Err(PolicyDocumentError::UnsupportedEdition)
+        Policy::parse(&other).unwrap_err().kind(),
+        PolicyStringErrorKind::UnsupportedEdition
     );
 }
 
 #[cfg(feature = "edition-u18")]
 #[test]
 fn emoji_data_feature_gating_is_strict_across_all_construction_paths() {
-    assert_eq!(
-        Edition::U18_0_2026.has_emoji_data(),
-        cfg!(feature = "emoji-data")
-    );
+    let edition = Edition::U18_0_2026;
+    assert_eq!(edition.has_emoji_data(), cfg!(feature = "emoji-data"));
 
-    let base_resolved = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
+    let base = PolicyBuilder::new(edition)
         .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::CONTROLS_V1)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
         .build()
         .unwrap();
 
     for rule_id in [RuleId::INVISIBLES_V1, RuleId::EMOJI_V1] {
-        let policy_res = PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
+        let built = PolicyBuilder::new(edition)
             .repertoire(Repertoire::unrestricted())
-            .reject(rule_id)
+            .action(rule_id, Action::Reject)
             .build();
-
-        let resolved_derived_res = base_resolved.clone().into_builder().reject(rule_id).build();
-
-        let expanded_json = expanded_single_rule_json(
-            rule_id.as_str(),
-            "reject",
-            r#"["candidate-rejection","output-rejection"]"#,
-        );
-        let spec_res = PolicySpec::parse_str(&expanded_json).unwrap().resolve();
-        let doc_res = Profile::from_policy_doc(expanded_json.as_bytes());
-        let doc_limits_res =
-            Profile::from_policy_doc_with_limits(expanded_json.as_bytes(), ParseLimits::default());
+        let derived = base
+            .clone()
+            .into_builder()
+            .action(rule_id, Action::Reject)
+            .build();
+        let parsed = Policy::parse(pinned(&format!(
+            "tp1:{}:any:{rule_id}=reject",
+            edition.id()
+        )));
+        let expanded = Policy::parse_or_expand(format!("any:{rule_id}=reject"), edition);
 
         if cfg!(feature = "emoji-data") {
-            let built = policy_res.unwrap();
-            assert!(Profile::from_resolved_policy(built).is_ok());
-            assert!(resolved_derived_res.is_ok());
-            assert!(spec_res.is_ok());
-            assert!(doc_res.is_ok());
-            assert!(doc_limits_res.is_ok());
+            let built = built.unwrap();
+            assert!(derived.is_ok());
+            assert_eq!(parsed.unwrap(), built);
+            assert_eq!(expanded.unwrap(), built);
         } else {
             let expected_build = BuildError::FeatureDisabled {
                 feature: "emoji-data",
                 id: rule_id.as_str(),
             };
-            let expected_doc = PolicyDocumentError::FeatureDisabled {
+            let expected_string = PolicyStringErrorKind::FeatureDisabled {
                 feature: "emoji-data",
                 id: rule_id.as_str(),
             };
-            assert_eq!(policy_res, Err(expected_build));
-            assert_eq!(resolved_derived_res, Err(expected_build));
-            assert_eq!(spec_res, Err(expected_doc));
-            assert_eq!(doc_res.unwrap_err(), expected_doc);
-            assert_eq!(doc_limits_res.unwrap_err(), expected_doc);
+            assert_eq!(built.unwrap_err(), expected_build);
+            assert_eq!(derived.unwrap_err(), expected_build);
+            assert_eq!(parsed.unwrap_err().kind(), expected_string);
+            assert_eq!(expanded.unwrap_err().kind(), expected_string);
             assert_eq!(
                 expected_build.disabled_feature(),
                 Some(("emoji-data", rule_id.as_str()))
             );
-            assert_eq!(
-                expected_doc.disabled_feature(),
-                Some(("emoji-data", rule_id.as_str()))
-            );
             assert!(expected_build.to_string().contains("emoji-data"));
             assert!(expected_build.to_string().contains(rule_id.as_str()));
-            assert!(expected_doc.to_string().contains("emoji-data"));
-            assert!(expected_doc.to_string().contains(rule_id.as_str()));
+            assert!(expected_string.to_string().contains("emoji-data"));
+            assert!(expected_string.to_string().contains(rule_id.as_str()));
         }
     }
 
     // Unknown rule IDs must stay UnknownId rather than FeatureDisabled.
-    let unknown_rule_json = expanded_single_rule_json(
-        "nonexistent-rule@1",
-        "reject",
-        r#"["candidate-rejection","output-rejection"]"#,
-    );
     assert_eq!(
-        PolicySpec::parse_str(&unknown_rule_json).unwrap().resolve(),
-        Err(PolicyDocumentError::UnknownId)
+        Policy::parse_or_expand("any:nonexistent-rule@1=reject", edition)
+            .unwrap_err()
+            .kind(),
+        PolicyStringErrorKind::UnknownId
     );
 }
 
 #[cfg(feature = "edition-u18")]
 #[test]
-fn prose_and_label_fields_enforce_invisibles_emoji_data_dependency() {
-    let unrestricted_from_field = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::unrestricted(),
-        Limits::empty(),
-        IngressConfig::default(),
-    );
-    let unrestricted_resolved = ResolvedPolicy::field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::unrestricted(),
-        Limits::empty(),
-        IngressConfig::default(),
-    );
-    let unrestricted_builder = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .field(FieldId::PROSE_V1)
-        .repertoire(Repertoire::unrestricted())
-        .build();
-    let compact_unrestricted_json = format!(
-        r#"{{"schema":1,"edition":"{}","field":"label@1","repertoire":{{"mode":"unrestricted"}}}}"#,
-        Edition::U18_0_2026.id(),
-    );
-    let compact_unrestricted_res = PolicySpec::parse_str(&compact_unrestricted_json)
-        .unwrap()
-        .resolve();
-    let compact_unrestricted_doc_res = Profile::from_policy_doc_with_limits(
-        compact_unrestricted_json.as_bytes(),
-        ParseLimits::default(),
-    );
+fn prose_and_label_presets_enforce_invisibles_emoji_data_dependency() {
+    let edition = Edition::U18_0_2026;
+    let build = |preset, repertoire| {
+        PolicyBuilder::new(edition)
+            .preset(preset)
+            .repertoire(repertoire)
+            .build()
+    };
+    let expand = |short: &str| Policy::parse_or_expand(short, edition);
 
-    if cfg!(feature = "emoji-data") {
-        assert!(unrestricted_from_field.is_ok());
-        assert!(unrestricted_resolved.is_ok());
-        assert!(unrestricted_builder.is_ok());
-        assert!(compact_unrestricted_res.is_ok());
-        assert!(compact_unrestricted_doc_res.is_ok());
-    } else {
-        let expected_build = BuildError::FeatureDisabled {
-            feature: "emoji-data",
-            id: "invisibles@1",
-        };
-        let expected_doc = PolicyDocumentError::FeatureDisabled {
-            feature: "emoji-data",
-            id: "invisibles@1",
-        };
-        assert_eq!(unrestricted_from_field.unwrap_err(), expected_build);
-        assert_eq!(unrestricted_resolved, Err(expected_build));
-        assert_eq!(unrestricted_builder, Err(expected_build));
-        assert_eq!(compact_unrestricted_res, Err(expected_doc));
-        assert_eq!(compact_unrestricted_doc_res.unwrap_err(), expected_doc);
+    let mut cases = vec![
+        (
+            build(PresetId::LABEL_V1, Repertoire::unrestricted()),
+            expand("label@1:any"),
+        ),
+        (
+            build(PresetId::PROSE_V1, Repertoire::unrestricted()),
+            expand("prose@1:any"),
+        ),
+    ];
+    if cfg!(feature = "pack-latin") {
+        let latin = || Repertoire::packs(PackId::LATIN_V1.into());
+        cases.push((
+            build(PresetId::LABEL_V1, latin()),
+            expand("label@1:latin@1"),
+        ));
+        cases.push((
+            build(PresetId::PROSE_V1, latin()),
+            expand("prose@1:latin@1"),
+        ));
     }
 
-    if !cfg!(feature = "pack-latin") {
-        return;
-    }
-
-    let from_field_res = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::LABEL_V1,
-        Repertoire::packs(PackId::LATIN_V1.into()),
-        Limits::empty(),
-        IngressConfig::default(),
-    );
-    let resolved_field_res = ResolvedPolicy::field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::packs(PackId::LATIN_V1.into()),
-        Limits::empty(),
-        IngressConfig::default(),
-    );
-    let builder_res = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .field(FieldId::PROSE_V1)
-        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
-        .build();
-    let compact_json = compact_field_json("prose@1", PackId::LATIN_V1.as_str());
-    let compact_res = PolicySpec::parse_str(&compact_json).unwrap().resolve();
-    let compact_doc_res =
-        Profile::from_policy_doc_with_limits(compact_json.as_bytes(), ParseLimits::default());
-
-    if cfg!(feature = "emoji-data") {
-        assert!(from_field_res.is_ok());
-        assert!(resolved_field_res.is_ok());
-        assert!(builder_res.is_ok());
-        assert!(compact_res.is_ok());
-        assert!(compact_doc_res.is_ok());
-    } else {
-        let expected_build = BuildError::FeatureDisabled {
-            feature: "emoji-data",
-            id: "invisibles@1",
-        };
-        let expected_doc = PolicyDocumentError::FeatureDisabled {
-            feature: "emoji-data",
-            id: "invisibles@1",
-        };
-        assert_eq!(from_field_res.unwrap_err(), expected_build);
-        assert_eq!(resolved_field_res, Err(expected_build));
-        assert_eq!(builder_res, Err(expected_build));
-        assert_eq!(compact_res, Err(expected_doc));
-        assert_eq!(compact_doc_res.unwrap_err(), expected_doc);
+    for (built, expanded) in cases {
+        if cfg!(feature = "emoji-data") {
+            assert_eq!(expanded.unwrap(), built.unwrap());
+        } else {
+            assert_eq!(
+                built.unwrap_err(),
+                BuildError::FeatureDisabled {
+                    feature: "emoji-data",
+                    id: "invisibles@1",
+                }
+            );
+            assert_eq!(
+                expanded.unwrap_err().kind(),
+                PolicyStringErrorKind::FeatureDisabled {
+                    feature: "emoji-data",
+                    id: "invisibles@1",
+                }
+            );
+        }
     }
 }
 
 #[cfg(feature = "edition-u18")]
 #[test]
 fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
-    let base_resolved = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
+    let edition = Edition::U18_0_2026;
+    let base = PolicyBuilder::new(edition)
         .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::CONTROLS_V1)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
         .build()
         .unwrap();
 
@@ -321,84 +217,67 @@ fn pack_features_are_enforced_without_falling_back_to_unknown_id() {
 
     for (pack_id, enabled, feature_name) in cases {
         let packs = PackSet::single(pack_id);
-        let policy_res = PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
+        let built = PolicyBuilder::new(edition)
             .repertoire(Repertoire::packs(packs))
-            .reject(RuleId::CONTROLS_V1)
+            .action(RuleId::CONTROLS_V1, Action::Reject)
             .build();
-        let resolved_derived_res = base_resolved
+        let derived = base
             .clone()
             .into_builder()
             .repertoire(Repertoire::packs(packs))
             .build();
-        let expanded_json = expanded_pack_json(pack_id.as_str());
-        let spec_res = PolicySpec::parse_str(&expanded_json).unwrap().resolve();
-        let doc_res = Profile::from_policy_doc(expanded_json.as_bytes());
-        let doc_limits_res =
-            Profile::from_policy_doc_with_limits(expanded_json.as_bytes(), ParseLimits::default());
+        let parsed = Policy::parse(pinned(&format!(
+            "tp1:{}:{pack_id}:controls@1=reject",
+            edition.id()
+        )));
+        let expanded = Policy::parse_or_expand(format!("{pack_id}:controls@1=reject"), edition);
 
         if enabled {
-            assert!(
-                policy_res.is_ok(),
-                "{pack_id} should build when {feature_name} is enabled"
-            );
-            assert!(resolved_derived_res.is_ok());
-            assert!(spec_res.is_ok());
-            assert!(doc_res.is_ok());
-            assert!(doc_limits_res.is_ok());
+            let built = built.unwrap_or_else(|error| {
+                panic!("{pack_id} should build when {feature_name} is enabled: {error}")
+            });
+            assert_eq!(derived.unwrap(), built);
+            assert_eq!(parsed.unwrap(), built);
+            assert_eq!(expanded.unwrap(), built);
         } else {
             let expected_build = BuildError::FeatureDisabled {
                 feature: feature_name,
                 id: pack_id.as_str(),
             };
-            let expected_doc = PolicyDocumentError::FeatureDisabled {
+            let expected_string = PolicyStringErrorKind::FeatureDisabled {
                 feature: feature_name,
                 id: pack_id.as_str(),
             };
-            assert_eq!(policy_res, Err(expected_build));
-            assert_eq!(resolved_derived_res, Err(expected_build));
-            assert_eq!(spec_res, Err(expected_doc));
-            assert_eq!(doc_res.unwrap_err(), expected_doc);
-            assert_eq!(doc_limits_res.unwrap_err(), expected_doc);
+            assert_eq!(built.unwrap_err(), expected_build);
+            assert_eq!(derived.unwrap_err(), expected_build);
+            assert_eq!(parsed.unwrap_err().kind(), expected_string);
+            assert_eq!(expanded.unwrap_err().kind(), expected_string);
         }
     }
 
     // Genuinely unknown pack IDs still produce UnknownId.
-    let unknown_pack_json = expanded_pack_json("martian@1");
     assert_eq!(
-        PolicySpec::parse_str(&unknown_pack_json).unwrap().resolve(),
-        Err(PolicyDocumentError::UnknownId)
+        Policy::parse_or_expand("martian@1:controls@1=reject", edition)
+            .unwrap_err()
+            .kind(),
+        PolicyStringErrorKind::UnknownId
     );
 }
 
 #[cfg(feature = "edition-u18")]
 #[test]
 fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
-    let resolved = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(&[RuleId::CR_V1, RuleId::NON_NFC_V1])
-        .reject(&[
-            RuleId::CONTROLS_V1,
-            RuleId::BIDI_CONTROLS_V1,
-            RuleId::TAG_PAYLOADS_V1,
-        ])
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
         .build()
         .unwrap();
 
-    let canonical = resolved.to_canonical_json();
-    let reparsed = PolicySpec::parse_str(&canonical)
-        .unwrap()
-        .resolve()
-        .unwrap();
-    assert_eq!(reparsed, resolved);
-    assert_eq!(ResolvedPolicy::from_json_str(&canonical).unwrap(), resolved);
-
-    let profile = Profile::from_resolved_policy(reparsed).unwrap();
-    assert_eq!(profile.effective_policy().unwrap(), canonical);
-
-    let reloaded = Profile::from_policy_doc(canonical.as_bytes()).unwrap();
-    assert_eq!(reloaded.effective_policy().unwrap(), canonical);
+    assert_eq!(Policy::parse(profile.as_str()).unwrap(), profile);
 
     // Passing evaluation with repair (NFD -> NFC).
     let pass_eval = profile.evaluate_with_options(
@@ -472,19 +351,19 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
 #[cfg(feature = "edition-u18")]
 #[test]
 fn common_rules_without_emoji_data_work_under_minimal_edition() {
-    let profile = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
+    let mut builder = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::PASTE_DEBRIS_V1)
-        .reject(&[
-            RuleId::CONTROLS_EXCEPT_LF_V1,
-            RuleId::NONSTANDARD_SEPARATORS_V1,
-            RuleId::DETACHED_MARKS_V1,
-            RuleId::EXCESSIVE_MARKS_V1,
-            RuleId::BLANK_V1,
-        ])
-        .compile()
-        .unwrap();
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair);
+    for rule in [
+        RuleId::CONTROLS_EXCEPT_LF_V1,
+        RuleId::NONSTANDARD_SEPARATORS_V1,
+        RuleId::DETACHED_MARKS_V1,
+        RuleId::EXCESSIVE_MARKS_V1,
+        RuleId::BLANK_V1,
+    ] {
+        builder = builder.action(rule, Action::Reject);
+    }
+    let profile = builder.build().unwrap();
 
     for ok in [
         "hello\n",

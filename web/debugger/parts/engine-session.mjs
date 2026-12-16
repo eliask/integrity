@@ -14,7 +14,7 @@ import {
 import { DebuggerWorkerClient } from "../../shared/worker-client.mjs";
 import { deriveBudgetPolicyForSpecimen } from "../budget.mjs";
 import { deriveEvaluationViewModel } from "../evaluation.mjs";
-import { PolicyComposerController, compilePolicyString } from "../policy.mjs";
+import { compilePolicyDraft, compilePolicyString } from "../policy.mjs";
 import {
   detectEncodingFromBytes,
   spliceBackingUnits,
@@ -111,16 +111,6 @@ const REPORT_OPTIONS_DEFAULT = Object.freeze({
 
 const utf8DecoderLenient = new TextDecoder("utf-8");
 
-// The composer takes limits as flat `min_UNIT` and `max_UNIT` keys.
-function draftLimits(limits) {
-  const flat = {};
-  for (const [unit, bounds] of Object.entries(limits ?? {})) {
-    if (typeof bounds?.min === "number") flat[`min_${unit}`] = bounds.min;
-    if (typeof bounds?.max === "number") flat[`max_${unit}`] = bounds.max;
-  }
-  return flat;
-}
-
 // Plain words for a policy string the engine refused, with the part of it to blame.
 function describeLinkRefusal(input, refusal) {
   const raw = String(refusal.message ?? "").trim() || "the engine refused it";
@@ -209,7 +199,6 @@ export function createDebuggerSession(options = {}) {
   let backingRevision = 0;
   // Bumped by every policy edit, so a link restore that finishes later does not undo one.
   let policyEdits = 0;
-  const fieldRulesCache = new Map();
   let activeRunLoop = false;
   let hasQueuedRun = false;
   let runSeq = 0;
@@ -242,57 +231,47 @@ export function createDebuggerSession(options = {}) {
       client.registerSpecimen(s, { lane: "secondary", ignoreCurrentContext: true }),
   });
 
-  const compileRepertoireForState = (rep) =>
-    rep?.mode === "pack-union" && Array.isArray(rep.packs) && rep.packs.length > 0
-      ? { mode: "pack-union", packs: [...rep.packs] }
-      : { mode: "unrestricted" };
+  /** The action of every catalogue rule when a policy starts from the preset. */
+  const presetRules = (presetId) => {
+    const preset = capabilities.catalogue.presets.find((p) => p.id === presetId);
+    if (!preset) return null;
+    const rules = {};
+    for (const rule of capabilities.catalogue.rules) {
+      rules[rule.id] = preset.expansion[rule.id] ?? "permit";
+    }
+    return Object.freeze(rules);
+  };
 
   /**
-   * A composer holding policy `p` (state's policy fields), optionally with another
-   * repertoire or rule actions for a probe. A rule setting makes the policy unnamed, so the
-   * rules are only listed for a probe, a changed rule or an unnamed policy.
+   * The draft of policy `p` (state's policy fields), optionally with another repertoire or rule
+   * actions for a probe. It lists only the rules whose action differs from the preset's.
    */
-  const composePolicy = (p, { repertoire = p.repertoire, actions = null } = {}) => {
-    const composer = new PolicyComposerController(capabilities.catalogue);
-    composer.selectNamedFieldPreset(p.baseFieldId, {
-      repertoire: compileRepertoireForState(repertoire),
-      rules: {},
-      limits: draftLimits(p.limits),
+  const policyDraft = (p, { repertoire = p.repertoire, actions = null } = {}) => {
+    const rules = {};
+    for (const [ruleId, presetAction] of Object.entries(p.baseRules)) {
+      const current = p.ruleOverrides[ruleId] ?? presetAction;
+      const action = actions ? actions(ruleId, current) : current;
+      if (action !== presetAction) rules[ruleId] = action;
+    }
+    return {
+      ...(p.edition ? { edition: p.edition } : {}),
+      preset: p.baseFieldId,
+      rules,
+      repertoire:
+        repertoire?.mode === "pack-union" && repertoire.packs?.length > 0
+          ? { mode: "packs", packs: [...repertoire.packs] }
+          : { mode: "unrestricted" },
+      limits: p.limits,
       bom: p.bom,
-    });
-    if (actions || p.unnamed || Object.keys(p.ruleOverrides).length > 0) {
-      for (const [ruleId, baseAction] of Object.entries(p.baseRules)) {
-        const current = p.ruleOverrides[ruleId] ?? baseAction;
-        composer.setRuleAction(ruleId, actions ? actions(ruleId, current) : current);
-      }
-    }
-    return composer;
+    };
   };
 
-  /** Compiles a composer's policy; null when the engine refuses it. */
-  const compileComposed = async (composer) => {
-    const isoClient = makeIsolatedClient();
-    const compiled = await enqueueWorkerTask(client, () => composer.compile({ client: isoClient }));
-    return compiled?.compiled ? compiled : null;
-  };
-
-  /** The action of every catalogue rule in a named field. Field definitions never change. */
-  const fieldRulesFor = async (fieldId) => {
-    if (!fieldRulesCache.has(fieldId)) {
-      const composer = new PolicyComposerController(capabilities.catalogue);
-      composer.selectNamedFieldPreset(fieldId, {
-        repertoire: { mode: "unrestricted" },
-        rules: {},
-        limits: {},
-      });
-      if (!(await compileComposed(composer))) return null;
-      const rules = {};
-      for (const row of composer.getRuleRows()) {
-        rules[row.id] = row.currentAction;
-      }
-      fieldRulesCache.set(fieldId, Object.freeze(rules));
-    }
-    return fieldRulesCache.get(fieldId);
+  /** The compiled policy a draft describes; null when the engine refuses it. */
+  const compileDraft = async (draft) => {
+    const compiled = await enqueueWorkerTask(client, () =>
+      compilePolicyDraft(makeIsolatedClient(), draft),
+    );
+    return compiled.ok ? compiled.policy : null;
   };
 
   const compileCurrentPolicy = async () => {
@@ -305,50 +284,39 @@ export function createDebuggerSession(options = {}) {
           "Choose at least one writing-system pack, or switch to Any writing system.",
       );
     }
-    const compiled = await compileComposed(composePolicy(state));
-    if (!compiled) {
+    const policy = await compileDraft(policyDraft(state));
+    if (!policy) {
       throw new Error("Could not prepare the field policy.");
     }
-    return compiled;
+    return policy;
   };
 
   /**
-   * The debugger's policy fields for a canonical policy document from the engine. An
-   * unnamed policy is shown as changes to the field it differs from least.
+   * The debugger's policy fields for a compiled policy. Its rules are shown as changes to the
+   * preset they differ from least, which is the preset itself when the label names one.
    */
-  const policyStateFromCanonical = async (canonicalDocument) => {
-    const doc = JSON.parse(canonicalDocument);
-    const actions = {};
-    for (const rule of doc.rules ?? []) {
-      actions[rule.id] = rule.action;
-    }
-    const changesFrom = (baseRules) => {
-      const changes = {};
-      for (const [ruleId, baseAction] of Object.entries(baseRules)) {
-        const action = actions[ruleId] ?? "off";
-        if (action !== baseAction) changes[ruleId] = action;
-      }
-      return changes;
-    };
+  const policyStateFromCompiled = (policy) => {
     let best = null;
-    const fieldIds = doc.field ? [doc.field] : capabilities.catalogue.fields.map((f) => f.id);
-    for (const fieldId of fieldIds) {
-      const baseRules = await fieldRulesFor(fieldId);
-      if (!baseRules) return null;
-      const ruleOverrides = doc.field ? {} : changesFrom(baseRules);
+    for (const preset of capabilities.catalogue.presets) {
+      const baseRules = presetRules(preset.id);
+      const ruleOverrides = {};
+      for (const [ruleId, presetAction] of Object.entries(baseRules)) {
+        const action = policy.rules[ruleId] ?? "permit";
+        if (action !== presetAction) ruleOverrides[ruleId] = action;
+      }
       if (!best || Object.keys(ruleOverrides).length < Object.keys(best.ruleOverrides).length) {
-        best = { baseFieldId: fieldId, baseRules, ruleOverrides };
+        best = { baseFieldId: preset.id, baseRules, ruleOverrides };
       }
     }
     return {
       ...best,
       repertoire:
-        doc.repertoire?.mode === "packs"
-          ? { mode: "pack-union", packs: [...doc.repertoire.packs] }
+        policy.repertoire.mode === "packs"
+          ? { mode: "pack-union", packs: [...policy.repertoire.packs] }
           : { mode: "unrestricted", packs: [] },
-      limits: doc.limits ?? {},
-      bom: doc.ingress?.bom ?? "text",
-      unnamed: doc.field === null && Object.keys(best.ruleOverrides).length === 0,
+      limits: policy.limits,
+      bom: policy.bom,
+      edition: policy.edition.id,
     };
   };
 
@@ -372,10 +340,10 @@ export function createDebuggerSession(options = {}) {
         }
 
         try {
-          const { policy, policyString } = await compileCurrentPolicy();
+          const policy = await compileCurrentPolicy();
           if (disposed || targetSeq !== state.evalSeq || hasQueuedRun) continue;
-          if (policyString !== state.policyString || policy.digest !== state.policy?.digest) {
-            dispatch({ type: "POLICY_COMPILED", evalSeq: targetSeq, policy, policyString });
+          if (policy.pinned !== state.policy?.pinned) {
+            dispatch({ type: "POLICY_COMPILED", evalSeq: targetSeq, policy });
           }
 
           runSeq += 1;
@@ -399,7 +367,7 @@ export function createDebuggerSession(options = {}) {
                   interpretation: targetSpecimen.defaultInterpretation,
                   provider: capabilities.provider,
                   analysis_options: {},
-                  policy,
+                  policy: policy.pinned,
                   core_budget: coreBudget,
                   report_options: REPORT_OPTIONS_DEFAULT,
                 },
@@ -415,7 +383,7 @@ export function createDebuggerSession(options = {}) {
               specimenId: targetSpecimen.id,
               specimenRevision: targetSpecimen.revision,
               interpretation: targetSpecimen.defaultInterpretation,
-              policyDigest: policy.digest,
+              policy: policy.pinned,
               providerBuild: capabilities.provider.adapter.build_id,
             },
             policyIsStale: false,
@@ -585,13 +553,14 @@ export function createDebuggerSession(options = {}) {
     evalSeq,
   ) => {
     try {
-      const altComposer = composePolicy(state, {
-        repertoire:
-          decidingTargetKind === "repertoire" ? { mode: "unrestricted" } : state.repertoire,
-        actions: (rid, current) =>
-          decidingTargetKind === "rule" && rid === decidingRuleId ? "off" : current,
-      });
-      const compiled = await compileComposed(altComposer);
+      const compiled = await compileDraft(
+        policyDraft(state, {
+          repertoire:
+            decidingTargetKind === "repertoire" ? { mode: "unrestricted" } : state.repertoire,
+          actions: (rid, current) =>
+            decidingTargetKind === "rule" && rid === decidingRuleId ? "permit" : current,
+        }),
+      );
       if (disposed || evalSeq !== state.evalSeq || !compiled) return;
 
       const coreBudget =
@@ -607,7 +576,7 @@ export function createDebuggerSession(options = {}) {
               interpretation: specimen.defaultInterpretation,
               provider: capabilities.provider,
               analysis_options: {},
-              policy: compiled.policy,
+              policy: compiled.pinned,
               core_budget: coreBudget,
               report_options: {
                 counts: true,
@@ -629,7 +598,7 @@ export function createDebuggerSession(options = {}) {
           specimenId: specimen.id,
           specimenRevision: specimen.revision,
           interpretation: specimen.defaultInterpretation,
-          policyDigest: compiled.policy.digest,
+          policy: compiled.pinned,
           providerBuild: capabilities.provider.adapter.build_id,
         },
         policyIsStale: false,
@@ -697,7 +666,7 @@ export function createDebuggerSession(options = {}) {
   const runPermitProbe = async (specimen, evalSeq) => {
     const effectiveAction = (rid) => state.ruleOverrides[rid] ?? state.baseRules[rid];
     const permitted = new Set(
-      Object.keys(state.baseRules).filter((rid) => effectiveAction(rid) === "off"),
+      Object.keys(state.baseRules).filter((rid) => effectiveAction(rid) === "permit"),
     );
     // Settles with no overlaps when the probe cannot run, so permitted rules keep their plain line.
     const settle = (refusedBy = {}) => {
@@ -709,10 +678,11 @@ export function createDebuggerSession(options = {}) {
       return;
     }
     try {
-      const probeComposer = composePolicy(state, {
-        actions: (rid, current) => (permitted.has(rid) ? "reject" : current),
-      });
-      const compiled = await compileComposed(probeComposer);
+      const compiled = await compileDraft(
+        policyDraft(state, {
+          actions: (rid, current) => (permitted.has(rid) ? "reject" : current),
+        }),
+      );
       if (disposed || evalSeq !== state.evalSeq) return;
       if (!compiled) {
         settle();
@@ -730,7 +700,7 @@ export function createDebuggerSession(options = {}) {
               interpretation: specimen.defaultInterpretation,
               provider: capabilities.provider,
               analysis_options: {},
-              policy: compiled.policy,
+              policy: compiled.pinned,
               core_budget:
                 options.coreBudgetOverride ??
                 deriveBudgetPolicyForSpecimen(specimen).recommendedBudget,
@@ -753,7 +723,7 @@ export function createDebuggerSession(options = {}) {
           specimenId: specimen.id,
           specimenRevision: specimen.revision,
           interpretation: specimen.defaultInterpretation,
-          policyDigest: compiled.policy.digest,
+          policy: compiled.pinned,
           providerBuild: capabilities.provider.adapter.build_id,
         },
         policyIsStale: false,
@@ -846,8 +816,7 @@ export function createDebuggerSession(options = {}) {
       }
       if (disposed) return;
 
-      const baseRules = await fieldRulesFor(baseFieldId);
-      if (disposed) return;
+      const baseRules = presetRules(baseFieldId);
       if (!baseRules) {
         dispatch({
           type: "EVAL_FAILED",
@@ -879,8 +848,7 @@ export function createDebuggerSession(options = {}) {
         CURATED_EXAMPLES.find((ex) => ex.id === exampleId) ?? CURATED_EXAMPLES[0];
       // An example that only shows its point under one field selects that field.
       if (capabilities && example.fieldId && example.fieldId !== state.baseFieldId) {
-        const baseRules = await fieldRulesFor(example.fieldId);
-        if (disposed) return latestVm;
+        const baseRules = presetRules(example.fieldId);
         if (baseRules) {
           policyEdits += 1;
           dispatch({
@@ -1024,14 +992,11 @@ export function createDebuggerSession(options = {}) {
 
     async selectFieldProfile(nextFieldId) {
       if (!capabilities) return latestVm;
-      if (!capabilities.catalogue.fields.some((f) => f.id === nextFieldId)) {
-        return latestVm;
-      }
-      policyEdits += 1;
-      const nextBaseRules = await fieldRulesFor(nextFieldId);
+      const nextBaseRules = presetRules(nextFieldId);
       if (disposed || !nextBaseRules) {
         return latestVm;
       }
+      policyEdits += 1;
       const evalSeq = state.evalSeq + 1;
       dispatch({
         type: "FIELD_PROFILE_CHANGED",
@@ -1158,7 +1123,7 @@ export function createDebuggerSession(options = {}) {
       let restored;
       let expected = null;
       if (policyString === "") {
-        const baseRules = await fieldRulesFor(baseFieldId);
+        const baseRules = presetRules(baseFieldId);
         if (!baseRules) return refuse({ message: "the default field policy could not be prepared" });
         restored = {
           baseFieldId,
@@ -1167,20 +1132,19 @@ export function createDebuggerSession(options = {}) {
           repertoire: { mode: "unrestricted", packs: [] },
           limits: {},
           bom: "text",
-          unnamed: false,
+          edition: null,
         };
       } else {
         expected = await enqueueWorkerTask(client, () =>
           compilePolicyString(makeIsolatedClient(), policyString),
         );
         if (!expected.ok) return refuse(expected);
-        restored = await policyStateFromCanonical(expected.policy.canonical_document);
-        if (!restored) return refuse({ message: "the field rules could not be prepared" });
+        restored = policyStateFromCompiled(expected.policy);
       }
       // The controls must spell exactly the policy the engine read, or nothing is applied.
-      const check = await compileComposed(composePolicy(restored));
+      const check = await compileDraft(policyDraft(restored));
       if (disposed || edits !== policyEdits) return latestVm;
-      if (!check || (expected && check.policy.digest !== expected.policy.digest)) {
+      if (!check || (expected && check.pinned !== expected.policy.pinned)) {
         return refuse({ message: "this debugger cannot show that policy exactly" });
       }
       const evalSeq = state.evalSeq + 1;
@@ -1188,8 +1152,7 @@ export function createDebuggerSession(options = {}) {
         type: "POLICY_RESTORED",
         evalSeq,
         ...restored,
-        policy: check.policy,
-        policyString: check.policyString,
+        policy: check,
       });
       // Before the first text is chosen there is nothing to check yet.
       if (!state.specimen) return latestVm;

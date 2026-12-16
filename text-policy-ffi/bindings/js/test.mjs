@@ -10,6 +10,7 @@ import {
   REFUSAL_INVALID_ENCODING,
   REFUSAL_RULE,
   ReportOptions,
+  STATUS_INVALID_ARGUMENT,
   STATUS_POLICY_ERROR,
   STATUS_UNSUPPORTED,
   TextPolicyError,
@@ -19,36 +20,14 @@ import {
 const REPO_ROOT = new URL("../../../", import.meta.url);
 const WASM_URL = new URL("target/wasm32-unknown-unknown/release/text_policy_ffi.wasm", REPO_ROOT);
 const VECTORS_URL = new URL("text-policy/spec/vectors/semantic-core-1.json", REPO_ROOT);
-const DIGEST_VECTORS_URL = new URL("text-policy/spec/vectors/vectors.json", REPO_ROOT);
+const POLICY_STRING_VECTORS_URL = new URL("text-policy/spec/vectors/vectors.json", REPO_ROOT);
 
 const EDITION_ID = "u18.0.0-e18.0-cldr49-r1";
 const EDITION_DIGEST = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
 
-const PROSE_UNRESTRICTED = {
-  schema: 1,
-  edition: EDITION_ID,
-  field: "prose@1",
-  ingress: { mode: "strict", bom: "strip-encoded-signature" },
-  repertoire: { mode: "unrestricted" },
-};
-
-const LABEL_UNRESTRICTED = {
-  schema: 1,
-  edition: EDITION_ID,
-  field: "label@1",
-  repertoire: { mode: "unrestricted" },
-};
-
-const EMPTY_UNRESTRICTED = {
-  schema: 1,
-  semantics: "core@1",
-  edition: EDITION_ID,
-  edition_digest: EDITION_DIGEST,
-  field: null,
-  ingress: { mode: "strict", bom: "text" },
-  repertoire: { mode: "unrestricted" },
-  rules: [],
-};
+const PROSE_STRIP = { edition: EDITION_ID, preset: "prose@1", repertoire: "any", bom: "strip" };
+const LABEL_ANY = { edition: EDITION_ID, preset: "label@1", repertoire: "any" };
+const NO_RULES = { edition: EDITION_ID, repertoire: "any" };
 
 const tp = await loadTextPolicy(await readFile(WASM_URL));
 
@@ -106,13 +85,9 @@ test("ABI metadata, editions, budgets, report options, and wasm alloc(0)", async
 });
 
 test("a capped findings list reads truncated and findings name their characters", () => {
-  const stages = ["candidate-rejection", "output-rejection"];
-  const policy = tp.Policy.compile({
-    ...EMPTY_UNRESTRICTED,
-    rules: [
-      { id: "bidi-controls@1", action: "reject", stages },
-      { id: "space-variants@1", action: "reject", stages },
-    ],
+  const policy = tp.Policy.build({
+    ...NO_RULES,
+    actions: { "bidi-controls@1": "reject", "space-variants@1": "reject" },
   });
   const budget = tp.Budget.forMaxInput(1024);
   const text = "a\u00A0b\u00A0c\u202Ed";
@@ -180,63 +155,128 @@ test("scripts counts each Script_Extensions value within the budget", () => {
   );
 });
 
-test("policy compile errors, canonicalJson, digestHex, and dispose lifecycle", () => {
+test("Policy.build refuses what it cannot make", () => {
+  const cases = [
+    [{ preset: "prose@1" }, STATUS_POLICY_ERROR, "select a repertoire: unrestricted, or one or more packs"],
+    [{ repertoire: "any", actions: { "emoji@1": "repair" } }, STATUS_POLICY_ERROR, "emoji@1 has no repair"],
+    [
+      { repertoire: "any", limits: { graphemes: { min: 3, max: 2 } } },
+      STATUS_POLICY_ERROR,
+      "graphemes minimum limit exceeds maximum",
+    ],
+    [
+      { repertoire: "any", limits: { bytes: { max: 2n ** 53n } } },
+      STATUS_POLICY_ERROR,
+      "bytes limit exceeds the maximum 9007199254740991",
+    ],
+    [
+      { repertoire: "any", actions: { "emoij@1": "reject" } },
+      STATUS_UNSUPPORTED,
+      'this library does not know rule "emoij@1"',
+    ],
+    [{ repertoire: ["klingon@1"] }, STATUS_UNSUPPORTED, 'this library does not know pack "klingon@1"'],
+    [{ preset: "prose@9", repertoire: "any" }, STATUS_UNSUPPORTED, 'this library does not know preset "prose@9"'],
+    [
+      { repertoire: "any", actions: { "emoji@1": "off" } },
+      STATUS_INVALID_ARGUMENT,
+      'action must be one of "permit", "reject", "repair", got "off"',
+    ],
+    [
+      { repertoire: "latin@1" },
+      STATUS_INVALID_ARGUMENT,
+      'repertoire must be "any" or an array of pack IDs, got "latin@1"',
+    ],
+    [
+      { repertoire: "any", limits: { lines: { max: 1 } } },
+      STATUS_INVALID_ARGUMENT,
+      'unit must be one of "bytes", "scalars", "utf16", "graphemes", got "lines"',
+    ],
+    [
+      { repertoire: "any", limits: { bytes: { maximum: 1 } } },
+      STATUS_INVALID_ARGUMENT,
+      'bytes bounds take min and max, got ["maximum"]',
+    ],
+    [
+      { repertoire: "any", limits: { bytes: { max: -1 } } },
+      STATUS_INVALID_ARGUMENT,
+      "bytes max must be a non-negative safe integer or BigInt",
+    ],
+    [
+      { repertoire: "any", bom: "signature" },
+      STATUS_INVALID_ARGUMENT,
+      'bom must be one of "text", "strip", got "signature"',
+    ],
+  ];
+  for (const [options, status, message] of cases) {
+    assert.throws(
+      () => tp.Policy.build({ edition: EDITION_ID, ...options }),
+      (err) => err instanceof TextPolicyError && err.status === status && err.message === message,
+      message,
+    );
+  }
   assert.throws(
-    () => tp.Policy.compile('{"schema":99}'),
-    (err) => err instanceof TextPolicyError && err.status === STATUS_POLICY_ERROR && err.message.length > 0,
+    () => tp.Policy.build({ edition: "u99.0.0-e99.0-cldr99-r1", repertoire: "any" }),
+    (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED,
   );
-  assert.throws(
-    () => tp.Policy.compile(""),
-    (err) => err instanceof TextPolicyError && err.status === STATUS_POLICY_ERROR && err.message.length > 0,
-  );
+});
 
-  const policy = tp.Policy.compile(LABEL_UNRESTRICTED);
+test("a built policy round-trips through its pinned string, and dispose is idempotent", () => {
+  const policy = tp.Policy.build({
+    edition: EDITION_ID,
+    preset: "prose@1",
+    actions: { "emoji@1": "reject", "line-end-whitespace@1": "permit" },
+    repertoire: ["latin@1", "greek-limited@1"],
+    limits: { graphemes: { max: 80 }, bytes: { min: 0, max: null } },
+    bom: "strip",
+  });
   try {
-    const canon = JSON.parse(policy.canonicalJson());
-    assert.equal(canon.schema, 1);
-    assert.equal(canon.field, "label@1");
-    assert.deepEqual(canon.repertoire, { mode: "unrestricted" });
-
-    const digest = policy.digestHex();
-    assert.match(digest, /^[0-9a-f]{64}$/);
-
-    const reparsed = tp.Policy.compile(policy.canonicalJson());
+    const pinned = policy.policyString();
+    assert.equal(
+      pinned.slice(0, pinned.lastIndexOf(":")),
+      `tp1:${EDITION_ID}:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
+        "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
+        "excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject," +
+        "non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair," +
+        "private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject",
+    );
+    const parsed = tp.Policy.parse(pinned);
     try {
-      assert.equal(reparsed.digestHex(), digest);
+      assert.equal(parsed.policyString(), pinned);
     } finally {
-      reparsed.dispose();
+      parsed.dispose();
     }
   } finally {
     policy.dispose();
     policy.dispose();
   }
-
-  assert.throws(() => policy.digestHex(), TextPolicyError);
+  assert.throws(() => policy.policyString(), TextPolicyError);
 });
 
-test("policy strings compile, format and refuse like the vectors", async () => {
-  const vectors = JSON.parse(await readFile(DIGEST_VECTORS_URL, "utf8")).policy_strings;
+test("policy strings parse, build and refuse like the vectors", async () => {
+  const vectors = JSON.parse(await readFile(POLICY_STRING_VECTORS_URL, "utf8")).policy_strings;
   for (const [name, entry] of Object.entries(vectors.valid)) {
-    for (const text of [entry.string, entry.short]) {
-      const policy = tp.Policy.compileString(text);
-      try {
-        assert.equal(policy.policyString(), entry.string, name);
-        assert.equal(policy.canonicalJson(), entry.canonical, name);
-        assert.equal(policy.digestHex(), entry.sha256, name);
-      } finally {
-        policy.dispose();
-      }
-    }
-    const fromDocument = tp.Policy.compile(entry.canonical);
+    const parsed = tp.Policy.parse(entry.string);
     try {
-      assert.equal(fromDocument.policyString(), entry.string, name);
+      assert.equal(parsed.policyString(), entry.string, name);
     } finally {
-      fromDocument.dispose();
+      parsed.dispose();
+    }
+    const built = tp.Policy.build({
+      edition: entry.edition,
+      repertoire: entry.repertoire,
+      actions: entry.rules,
+      limits: entry.limits,
+      bom: entry.bom,
+    });
+    try {
+      assert.equal(built.policyString(), entry.string, name);
+    } finally {
+      built.dispose();
     }
   }
   for (const [name, entry] of Object.entries(vectors.invalid)) {
     assert.throws(
-      () => tp.Policy.compileString(entry.string),
+      () => tp.Policy.parse(entry.string),
       (error) =>
         error instanceof TextPolicyError &&
         error.status === STATUS_POLICY_ERROR &&
@@ -244,15 +284,34 @@ test("policy strings compile, format and refuse like the vectors", async () => {
       name,
     );
   }
+  // The strict reader refuses every short form, even one that expands to a valid policy.
+  for (const [name, entry] of Object.entries(vectors.short)) {
+    assert.throws(
+      () => tp.Policy.parse(entry.short),
+      (error) =>
+        error instanceof TextPolicyError &&
+        error.status === STATUS_POLICY_ERROR &&
+        error.message.includes("(bytes "),
+      name,
+    );
+    const pinned = tp.Policy.parse(entry.pinned);
+    try {
+      assert.equal(pinned.policyString(), entry.pinned, name);
+    } finally {
+      pinned.dispose();
+    }
+  }
+  const prose = vectors.valid["prose-any"].string;
+  const start = prose.length - 16;
   assert.throws(
-    () => tp.Policy.compileString(`${vectors.valid.prose.string.slice(0, -1)}e`),
-    (error) => error.message.startsWith("checksum does not match the policy"),
+    () => tp.Policy.parse(`${prose.slice(0, -1)}${prose.endsWith("0") ? "1" : "0"}`),
+    (error) => error.message === `checksum does not match the policy (bytes ${start}..${start + 16})`,
   );
-  assert.throws(() => tp.Policy.compileString(new Uint8Array(4)), TextPolicyError);
+  assert.throws(() => tp.Policy.parse(new Uint8Array(4)), TextPolicyError);
 });
 
 test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer detachment", () => {
-  const policy = tp.Policy.compile(PROSE_UNRESTRICTED);
+  const policy = tp.Policy.build(PROSE_STRIP);
   try {
     const initialBytes = tp.wasm.memory.buffer.byteLength;
     // Exceed initial WASM memory (~1.8 MB) to force WebAssembly.Memory.grow during evaluation.
@@ -282,7 +341,7 @@ test("large input forcing WebAssembly.Memory growth avoids stale ArrayBuffer det
 });
 
 test("JS string lone surrogates are preserved verbatim with exact utf16-units spans", () => {
-  const policy = tp.Policy.compile(PROSE_UNRESTRICTED);
+  const policy = tp.Policy.build(PROSE_STRIP);
   const budget = tp.Budget.forMaxInput(1024);
   try {
     for (const [sample, expectedKind, expectedSpan] of [
@@ -315,8 +374,8 @@ test("JS string lone surrogates are preserved verbatim with exact utf16-units sp
 });
 
 test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
-  const prose = tp.Policy.compile(PROSE_UNRESTRICTED);
-  const allowNul = tp.Policy.compile(EMPTY_UNRESTRICTED);
+  const prose = tp.Policy.build(PROSE_STRIP);
+  const allowNul = tp.Policy.build(NO_RULES);
   const budget = tp.Budget.forMaxInput(1024);
   const opts = tp.ReportOptions.default();
   opts.editMap = true;
@@ -416,8 +475,8 @@ test("UTF-8, UTF-16LE, UTF-16BE + BOM + NFC and embedded NUL", () => {
 });
 
 test("label@1 unrestricted multilingual display names and prose@1", () => {
-  const label = tp.Policy.compile(LABEL_UNRESTRICTED);
-  const prose = tp.Policy.compile(PROSE_UNRESTRICTED);
+  const label = tp.Policy.build(LABEL_ANY);
+  const prose = tp.Policy.build(PROSE_STRIP);
   const budget = tp.Budget.forMaxInput(4096);
 
   try {
@@ -474,7 +533,7 @@ test("full semantic parity across all vectors in semantic-core-1.json", async ()
     const vid = vec.id;
     const inp = vec.input;
     const exp = vec.expected;
-    const policy = tp.Policy.compile(vec.policy);
+    const policy = tp.Policy.parse(vec.policy);
 
     try {
       let inputBytes;

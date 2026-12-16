@@ -4,18 +4,18 @@ Core `core@1` policies in `text-policy` are single-field and platform-free. They
 
 ## Expressible ordinary limits
 
-When a receiving system limits length in UTF-8 bytes, Unicode scalars, UTF-16 code units, or extended grapheme clusters, set those inclusive bounds directly via `PolicyBuilder::min_limit` and `PolicyBuilder::max_limit` or the `limits` object in a schema-1 policy document.
+When a receiving system limits length in UTF-8 bytes, Unicode scalars, UTF-16 code units, or extended grapheme clusters, set those inclusive bounds directly with `PolicyBuilder::limit` or the `bytes`, `scalars`, `utf16` and `graphemes` settings of a policy string.
 
 | Need | Core configuration | Notes |
 | --- | --- | --- |
-| Byte, scalar, UTF-16, or grapheme bounds | `PolicyBuilder::min_limit` / `max_limit` | Measured on final output `y`. |
-| Multiline body text | `FieldId::PROSE_V1` with `Repertoire` | Repairs CR and line-end whitespace; checks rejected rules and optional repertoire before NFC; `prose@1` accepts `Unrestricted` or packs. |
-| Compact single-line labels and display names | `FieldId::LABEL_V1` with `Repertoire` | Trims outer whitespace, normalizes spaces/hyphens, rejects line breaks, repeated spaces, styled letters, mixed-script words and `blank@1`; `label@1` accepts `Unrestricted` or packs. |
+| Byte, scalar, UTF-16, or grapheme bounds | `PolicyBuilder::limit` | Measured on final output `y`. |
+| Multiline body text | `PresetId::PROSE_V1` with `Repertoire` | Repairs CR and line-end whitespace; checks rejected rules and optional repertoire before NFC; `prose@1` accepts `Unrestricted` or packs. |
+| Compact single-line labels and display names | `PresetId::LABEL_V1` with `Repertoire` | Trims outer whitespace, normalizes spaces/hyphens, rejects line breaks, repeated spaces, styled letters, mixed-script words and `blank@1`; `label@1` accepts `Unrestricted` or packs. |
 
 ## Adapter-specific checks
 
-Platform rules that go beyond single-field `core@1` semantics—such as weighted URL/emoji counting, combining a body with a separate warning field, serializing tag lists, or enforcing platform-specific character filters—belong in an outer adapter layer around `text-policy`. An adapter evaluates each field with `Profile::evaluate_with_options`, keeps any limit on the whole request itself, and carries rich-text ranges through the repairs listed in each field's ledger. [Keep annotation ranges and cap a request](design.md#keep-annotation-ranges-and-cap-a-request) · [Ingress guard demo](../examples/ingress_guard_demo.rs)
+Platform rules that go beyond single-field `core@1` semantics—such as weighted URL/emoji counting, combining a body with a separate warning field, serializing tag lists, or enforcing platform-specific character filters—belong in an outer adapter layer around `text-policy`. An adapter evaluates each field with `Policy::evaluate_with_options`, keeps any limit on the whole request itself, and carries rich-text ranges through the repairs listed in each field's ledger. [Keep annotation ranges and cap a request](design.md#keep-annotation-ranges-and-cap-a-request) · [Ingress guard demo](../examples/ingress_guard_demo.rs)
 
 ## Preset IDs
 
-Built-in destination presets are retired from `text-policy` and `text-inspect`. When an outer adapter envelope versions a destination-specific contract, it uses its own envelope and dated adapter identifiers (such as `name@YYYY-MM`, with `-rN` for intra-month revisions) outside the core schema-1 policy document. [Policy document schema](../spec/policy-document-1.md)
+Built-in destination presets are retired from `text-policy` and `text-inspect`. When an outer adapter envelope versions a destination-specific contract, it uses its own envelope and dated adapter identifiers (such as `name@YYYY-MM`, with `-rN` for intra-month revisions) outside the core policy string. [Policy string](../spec/policy-string-1.md)

@@ -23,31 +23,9 @@ import text_policy as tp  # noqa: E402
 EDITION_ID = "u18.0.0-e18.0-cldr49-r1"
 EDITION_DIGEST = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded"
 
-PROSE_UNRESTRICTED = {
-    "schema": 1,
-    "edition": EDITION_ID,
-    "field": "prose@1",
-    "ingress": {"mode": "strict", "bom": "strip-encoded-signature"},
-    "repertoire": {"mode": "unrestricted"},
-}
-
-LABEL_UNRESTRICTED = {
-    "schema": 1,
-    "edition": EDITION_ID,
-    "field": "label@1",
-    "repertoire": {"mode": "unrestricted"},
-}
-
-EMPTY_UNRESTRICTED = {
-    "schema": 1,
-    "semantics": "core@1",
-    "edition": EDITION_ID,
-    "edition_digest": EDITION_DIGEST,
-    "field": None,
-    "ingress": {"mode": "strict", "bom": "text"},
-    "repertoire": {"mode": "unrestricted"},
-    "rules": [],
-}
+PROSE_STRIP = {"edition": EDITION_ID, "preset": "prose@1", "repertoire": "any", "bom": "strip"}
+LABEL_ANY = {"edition": EDITION_ID, "preset": "label@1", "repertoire": "any"}
+NO_RULES = {"edition": EDITION_ID, "repertoire": "any"}
 
 
 def _check_attribution_matches(
@@ -117,17 +95,10 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(opts.observations, 0)
 
     def test_capped_findings_read_truncated_and_name_their_characters(self) -> None:
-        reject = ["candidate-rejection", "output-rejection"]
-        doc = dict(
-            EMPTY_UNRESTRICTED,
-            rules=[
-                {"id": "bidi-controls@1", "action": "reject", "stages": reject},
-                {"id": "space-variants@1", "action": "reject", "stages": reject},
-            ],
-        )
+        actions = {"bidi-controls@1": "reject", "space-variants@1": "reject"}
         budget = tp.Budget.for_max_input(1024)
         text = "a\u00a0b\u00a0c\u202ed"
-        with tp.Policy.compile(doc) as policy:
+        with tp.Policy.build(**NO_RULES, actions=actions) as policy:
             reports = {}
             for cap in (0, 1, 8):
                 opts = tp.ReportOptions.default()
@@ -179,61 +150,130 @@ class TestTextPolicyBindings(unittest.TestCase):
             tp.scripts("u99.0.0-e99.0-cldr99-r1", text, budget)
         self.assertEqual(absent.exception.status, tp.STATUS_UNSUPPORTED)
 
-    def test_invalid_policy_diagnostic_and_canonical_digest(self) -> None:
+    def test_build_refuses_what_it_cannot_make(self) -> None:
+        unknown = tp.STATUS_UNSUPPORTED
+        invalid = tp.STATUS_INVALID_ARGUMENT
+        refused = tp.STATUS_POLICY_ERROR
+        cases = [
+            (
+                {"preset": "prose@1", "repertoire": []},
+                refused,
+                "select a repertoire: unrestricted, or one or more packs",
+            ),
+            ({"repertoire": "any", "actions": {"emoji@1": "repair"}}, refused, "emoji@1 has no repair"),
+            (
+                {"repertoire": "any", "limits": {"graphemes": {"min": 3, "max": 2}}},
+                refused,
+                "graphemes minimum limit exceeds maximum",
+            ),
+            (
+                {"repertoire": "any", "limits": {"bytes": {"max": 2**53}}},
+                refused,
+                "bytes limit exceeds the maximum 9007199254740991",
+            ),
+            (
+                {"repertoire": "any", "actions": {"emoij@1": "reject"}},
+                unknown,
+                "this library does not know rule 'emoij@1'",
+            ),
+            ({"repertoire": ["klingon@1"]}, unknown, "this library does not know pack 'klingon@1'"),
+            ({"preset": "prose@9", "repertoire": "any"}, unknown, "this library does not know preset 'prose@9'"),
+            (
+                {"repertoire": "any", "actions": {"emoji@1": "off"}},
+                invalid,
+                "action must be one of 'permit', 'reject', 'repair', got 'off'",
+            ),
+            ({"repertoire": "latin@1"}, invalid, "repertoire must be \"any\" or a list of pack IDs, got 'latin@1'"),
+            (
+                {"repertoire": "any", "limits": {"lines": {"max": 1}}},
+                invalid,
+                "unit must be one of 'bytes', 'scalars', 'utf16', 'graphemes', got 'lines'",
+            ),
+            (
+                {"repertoire": "any", "limits": {"bytes": {"maximum": 1}}},
+                invalid,
+                "bytes bounds take min and max, got ['maximum']",
+            ),
+            ({"repertoire": "any", "limits": {"bytes": {"max": -1}}}, invalid, "bytes max out of u64 range"),
+            ({"repertoire": "any", "bom": "signature"}, invalid, "bom must be one of 'text', 'strip', got 'signature'"),
+        ]
+        for kwargs, status, message in cases:
+            with self.subTest(message), self.assertRaises(tp.TextPolicyError) as ctx:
+                tp.Policy.build(edition=EDITION_ID, **kwargs)
+            self.assertEqual(ctx.exception.status, status)
+            self.assertEqual(str(ctx.exception), message)
         with self.assertRaises(tp.TextPolicyError) as ctx:
-            tp.Policy.compile('{"schema": 99}')
-        self.assertEqual(ctx.exception.status, tp.STATUS_POLICY_ERROR)
-        self.assertTrue(str(ctx.exception))
+            tp.Policy.build(edition="u99.0.0-e99.0-cldr99-r1", repertoire="any")
+        self.assertEqual(ctx.exception.status, tp.STATUS_UNSUPPORTED)
 
-        with self.assertRaises(tp.TextPolicyError) as empty_ctx:
-            tp.Policy.compile(b"")
-        self.assertEqual(empty_ctx.exception.status, tp.STATUS_POLICY_ERROR)
-        self.assertTrue(str(empty_ctx.exception))
-
-        with tp.Policy.compile(LABEL_UNRESTRICTED) as policy:
-            canon = json.loads(policy.canonical_json)
-            self.assertEqual(canon["schema"], 1)
-            self.assertEqual(canon["field"], "label@1")
-            self.assertEqual(canon["repertoire"], {"mode": "unrestricted"})
-            digest = policy.digest_hex
-            self.assertEqual(len(digest), 64)
-            self.assertTrue(all(c in "0123456789abcdef" for c in digest))
-
-            # Re-compiling expanded canonical JSON produces the same digest.
-            with tp.Policy.compile(policy.canonical_json) as reparsed:
-                self.assertEqual(reparsed.digest_hex, digest)
+    def test_a_built_policy_round_trips_through_its_pinned_string(self) -> None:
+        with tp.Policy.build(
+            edition=EDITION_ID,
+            preset="prose@1",
+            actions={"emoji@1": "reject", "line-end-whitespace@1": "permit"},
+            repertoire=["latin@1", "greek-limited@1"],
+            limits={"graphemes": {"max": 80}, "bytes": {"min": 0, "max": None}},
+            bom="strip",
+        ) as policy:
+            pinned = policy.policy_string
+            self.assertEqual(
+                pinned.rsplit(":", 1)[0],
+                f"tp1:{EDITION_ID}:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,bytes=0..,"
+                "controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
+                "excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,invisibles@1=reject,"
+                "non-nfc@1=repair,nonstandard-separators@1=reject,paste-debris@1=repair,"
+                "private-use@1=reject,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject",
+            )
+            with tp.Policy.parse(pinned) as parsed:
+                self.assertEqual(parsed.policy_string, pinned)
 
         # Idempotent close & closed-handle rejection.
         policy.close()
         with self.assertRaises(tp.TextPolicyError):
-            _ = policy.digest_hex
+            _ = policy.policy_string
 
-    def test_policy_strings_compile_format_and_refuse_like_the_vectors(self) -> None:
+    def test_policy_strings_parse_build_and_refuse_like_the_vectors(self) -> None:
         for name, entry in POLICY_STRING_VECTORS["valid"].items():
-            for text in (entry["string"], entry["short"]):
-                with self.subTest(name=name, text=text), tp.Policy.compile_string(text) as policy:
+            with self.subTest(name=name):
+                with tp.Policy.parse(entry["string"]) as policy:
                     self.assertEqual(policy.policy_string, entry["string"])
-                    self.assertEqual(policy.canonical_json, entry["canonical"])
-                    self.assertEqual(policy.digest_hex, entry["sha256"])
-            with tp.Policy.compile(entry["canonical"]) as policy:
-                self.assertEqual(policy.policy_string, entry["string"], name)
+                with tp.Policy.build(
+                    edition=entry["edition"],
+                    repertoire=entry["repertoire"],
+                    actions=entry["rules"],
+                    limits=entry["limits"],
+                    bom=entry["bom"],
+                ) as policy:
+                    self.assertEqual(policy.policy_string, entry["string"])
 
         for name, entry in POLICY_STRING_VECTORS["invalid"].items():
             with self.subTest(name=name), self.assertRaises(tp.TextPolicyError) as ctx:
-                tp.Policy.compile_string(entry["string"])
+                tp.Policy.parse(entry["string"])
             self.assertEqual(ctx.exception.status, tp.STATUS_POLICY_ERROR)
             self.assertIn("(bytes ", str(ctx.exception))
 
-        prose = POLICY_STRING_VECTORS["valid"]["prose"]["string"]
+        # The strict reader refuses every short form, even one that expands to a valid policy.
+        for name, entry in POLICY_STRING_VECTORS["short"].items():
+            with self.subTest(name=name):
+                with self.assertRaises(tp.TextPolicyError) as ctx:
+                    tp.Policy.parse(entry["short"])
+                self.assertEqual(ctx.exception.status, tp.STATUS_POLICY_ERROR)
+                self.assertIn("(bytes ", str(ctx.exception))
+                with tp.Policy.parse(entry["pinned"]) as policy:
+                    self.assertEqual(policy.policy_string, entry["pinned"])
+
+        prose = POLICY_STRING_VECTORS["valid"]["prose-any"]["string"]
+        changed = prose[:-1] + ("0" if prose[-1] != "0" else "1")
         with self.assertRaises(tp.TextPolicyError) as ctx:
-            tp.Policy.compile_string(prose[:-1] + "e")
-        self.assertTrue(str(ctx.exception).startswith("checksum does not match the policy"))
+            tp.Policy.parse(changed)
+        start = len(prose) - 16
+        self.assertEqual(str(ctx.exception), f"checksum does not match the policy (bytes {start}..{start + 16})")
         with self.assertRaises(TypeError):
-            tp.Policy.compile_string(prose.encode("ascii"))  # type: ignore[arg-type]
+            tp.Policy.parse(prose.encode("ascii"))  # type: ignore[arg-type]
 
     def test_label_unrestricted_multilingual_and_prose(self) -> None:
         budget = tp.Budget.for_max_input(4096)
-        with tp.Policy.compile(LABEL_UNRESTRICTED) as label_policy:
+        with tp.Policy.build(**LABEL_ANY) as label_policy:
             for sample in ("𠮷田", "محمد", "Kalāʻau", "สวัสดี\u200bครับ"):
                 with label_policy.evaluate(sample, budget) as ev:
                     self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
@@ -258,7 +298,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 self.assertEqual(ref["matcher"], "line-breaks@1")
                 self.assertEqual(ref["match_kind"], "hard_break")
 
-        with tp.Policy.compile(PROSE_UNRESTRICTED) as prose_policy:
+        with tp.Policy.build(**PROSE_STRIP) as prose_policy:
             with prose_policy.evaluate("Hyvää päivää!\r\nKuinka voit?", budget) as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "Hyvää päivää!\nKuinka voit?")
@@ -276,7 +316,7 @@ class TestTextPolicyBindings(unittest.TestCase):
 
     def test_python_str_lone_surrogates_and_native_utf16_spans(self) -> None:
         budget = tp.Budget.for_max_input(1024)
-        with tp.Policy.compile(PROSE_UNRESTRICTED) as policy:
+        with tp.Policy.build(**PROSE_STRIP) as policy:
             for sample, expected_kind, expected_span in [
                 ("\ud800", "unpaired_high_surrogate", [0, 1]),
                 ("a\udc00b", "unpaired_low_surrogate", [1, 2]),
@@ -303,7 +343,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         opts = tp.ReportOptions.default()
         opts.edit_map = 1
 
-        with tp.Policy.compile(EMPTY_UNRESTRICTED) as allow_nul:
+        with tp.Policy.build(**NO_RULES) as allow_nul:
             mutable = bytearray(b"a\x00b")
             ev = allow_nul.evaluate(mutable, budget, opts, encoding="utf-8")
             # Mutate and drop input buffer AND close policy before reading evaluation.
@@ -320,7 +360,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             with self.assertRaises(tp.TextPolicyError):
                 _ = ev.outcome
 
-        with tp.Policy.compile(PROSE_UNRESTRICTED) as prose:
+        with tp.Policy.build(**PROSE_STRIP) as prose:
             with prose.evaluate(b"a\x00b", budget, encoding="utf-8") as ev_ref:
                 self.assertEqual(ev_ref.outcome, tp.OUTCOME_REFUSE)
                 self.assertEqual(ev_ref.refusal_class, tp.REFUSAL_RULE)
@@ -333,7 +373,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         opts = tp.ReportOptions.default()
         opts.edit_map = 1
 
-        with tp.Policy.compile(PROSE_UNRESTRICTED) as policy:
+        with tp.Policy.build(**PROSE_STRIP) as policy:
             # UTF-8 BOM + "e\u0301 @name" -> "\u00e9 @name".
             utf8_bom_input = b"\xef\xbb\xbfe\xcc\x81 @name"
             with policy.evaluate(utf8_bom_input, budget, opts, encoding="utf-8") as ev:
@@ -386,7 +426,7 @@ class TestTextPolicyBindings(unittest.TestCase):
             exp = vec["expected"]
 
             with self.subTest(vector=vid):
-                with tp.Policy.compile(vec["policy"]) as policy:
+                with tp.Policy.parse(vec["policy"]) as policy:
                     kind = inp["kind"]
                     if kind == "str":
                         raw_input: bytes = inp["text"].encode("utf-8", "surrogatepass")

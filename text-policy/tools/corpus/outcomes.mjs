@@ -1,14 +1,16 @@
 /**
- * Record what readers receive for each corpus sample: the decision of each field profile, and
- * what the browser extension shows after a copy.
+ * Record what readers receive for each corpus sample: the decision of each preset, and what the
+ * browser extension shows after a copy.
  *
- * Field decisions evaluate the original text under `prose@1` and `label@1` with an unrestricted
+ * Preset decisions evaluate the original text under `prose@1` and `label@1` with an unrestricted
  * repertoire and, for varieties written in Latin script (`*_Latn`), with `latin@1`. Each gives
  * "unchanged", "repaired" with the repairs it made, "refused" with the deciding rule, or
- * "incomplete". The notification runs the extension's own inspection and presentation code
- * (src/inspect.mjs and src/present.mjs) with its WebAssembly engine and catalogue, all loaded
- * from the built package, and records whether the headline warns, names ordinary typography,
- * names only the writing system, or says the check could not finish.
+ * "incomplete". A passing decision also records the SHA-256 of the accepted UTF-8 bytes, so two
+ * runs can be compared on what each policy wrote, not only on which repairs it made. The
+ * notification runs the extension's own inspection and presentation code (src/inspect.mjs and
+ * src/present.mjs) with its WebAssembly engine and catalogue, all loaded from the built package,
+ * and records whether the headline warns, names ordinary typography, names only the writing
+ * system, or says the check could not finish.
  *
  * Offline. Build the package first with scripts/build-extension.py. Each output line holds a
  * sample's ID, its variety and the results, including the extension's headline and the word it
@@ -20,6 +22,7 @@
  *         text-policy/tools/corpus/fixtures/attention-1.jsonl
  */
 
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
@@ -46,18 +49,12 @@ const tp = await loadTextPolicy(await readFile(new URL("engine/text_policy_ffi.w
 const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", pkg), "utf8"));
 const inspector = createInspector(tp, catalogue);
 
-const FIELDS = ["prose@1", "label@1"];
-const REPERTOIRES = {
-  any: { mode: "unrestricted" },
-  "latin@1": { mode: "packs", packs: ["latin@1"] },
-};
+const PRESETS = ["prose@1", "label@1"];
+const REPERTOIRES = { any: "any", "latin@1": ["latin@1"] };
 const policies = new Map();
-for (const field of FIELDS) {
+for (const preset of PRESETS) {
   for (const [name, repertoire] of Object.entries(REPERTOIRES)) {
-    policies.set(
-      `${field} ${name}`,
-      tp.Policy.compile({ schema: 1, edition: EDITION, field, repertoire }),
-    );
+    policies.set(`${preset} ${name}`, tp.Policy.build({ edition: EDITION, preset, repertoire }));
   }
 }
 const NO_FINDINGS = new tp.ReportOptions({ counts: false, findings: 0 });
@@ -69,7 +66,8 @@ function decide(handle, text) {
   try {
     if (ev.outcome === tp.OUTCOME_PASS) {
       const repairs = [...new Set(ev.ledger.map((record) => record.rule))].sort();
-      return repairs.length > 0 ? { decision: "repaired", repairs } : { decision: "unchanged" };
+      const output = createHash("sha256").update(ev.acceptedBytes).digest("hex");
+      return repairs.length > 0 ? { decision: "repaired", repairs, output } : { decision: "unchanged", output };
     }
     if (ev.outcome === tp.OUTCOME_REFUSE) {
       const refusal = ev.refusal;
