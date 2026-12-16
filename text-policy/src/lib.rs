@@ -16,6 +16,7 @@ mod ingress;
 mod ledger;
 mod location;
 mod policy;
+mod policy_string;
 mod profile;
 mod scan;
 pub mod trace;
@@ -43,6 +44,7 @@ pub use policy::{
     BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,
     RuleAction, RuleEntry, RuleIdSet, Stage,
 };
+pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
 pub use profile::{BuildError, PackId, PackSet, Profile, RepairConflictCause, Repertoire, Unit};
 
 use bounded_unicode::ScalarClasses;

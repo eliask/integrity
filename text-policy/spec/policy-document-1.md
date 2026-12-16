@@ -1,6 +1,6 @@
 # Policy document schema 1
 
-Use the expanded policy document to store, exchange or identify an effective single-field policy. Compile it against the named edition and verify its edition digest before evaluation. A compact request names a catalogue field and resolves to that expanded document. [Evaluation semantics](core-1.md)
+Use the expanded policy document to store, exchange or identify an effective single-field policy. Compile it against the named edition and verify its edition digest before evaluation. A compact request names a catalogue field and resolves to that expanded document. A `tp1:` policy string spells the same document on one line. [Evaluation semantics](core-1.md) · [Policy string 1](policy-string-1.md)
 
 ## JSON and canonical form
 

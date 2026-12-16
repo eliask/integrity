@@ -1148,11 +1148,11 @@ impl JsonParser<'_> {
 // ABNF Identifier Validation
 // ============================================================================
 
-fn is_abnf_uint(s: &str) -> bool {
+pub(crate) fn is_abnf_uint(s: &str) -> bool {
     s == "0" || is_abnf_positive(s)
 }
 
-fn is_abnf_positive(s: &str) -> bool {
+pub(crate) fn is_abnf_positive(s: &str) -> bool {
     let mut bytes = s.bytes();
     let Some(first) = bytes.next() else {
         return false;
@@ -1184,7 +1184,7 @@ fn is_abnf_name(s: &str) -> bool {
     !prev_hyphen
 }
 
-fn is_abnf_definition_id(s: &str) -> bool {
+pub(crate) fn is_abnf_definition_id(s: &str) -> bool {
     let Some((name, rev)) = s.split_once('@') else {
         return false;
     };
@@ -1209,7 +1209,7 @@ fn is_abnf_version_tuple(s: &str, min_parts: usize, max_parts: usize) -> bool {
     count >= min_parts
 }
 
-fn is_abnf_edition_id(s: &str) -> bool {
+pub(crate) fn is_abnf_edition_id(s: &str) -> bool {
     let Some(rest) = s.strip_prefix('u') else {
         return false;
     };

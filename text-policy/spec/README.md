@@ -6,7 +6,8 @@ The crate is adopting this contract in stages before its first release. Until it
 
 - The evaluation contract defines stages, refusal precedence, repair replay and field equivalences. [core-1.md](core-1.md)
 - The document schema defines policy resolution, canonical JSON and digests. [policy-document-1.md](policy-document-1.md)
-- The digest vectors contain canonical bytes and SHA-256 digests. The Python generator writes them, and the Node checker independently recomputes them. [vectors.json](vectors/vectors.json) · [make_vectors.py](vectors/make_vectors.py) · [verify_vectors.mjs](vectors/verify_vectors.mjs)
+- The policy string defines `tp1:` strings, one permanent line per policy for shell arguments and URL fragments, and the short policies that readers also accept. [policy-string-1.md](policy-string-1.md)
+- The digest vectors contain canonical bytes and SHA-256 digests, and the policy string vectors. The Python generator writes them, and the Node checker independently recomputes them. [vectors.json](vectors/vectors.json) · [make_vectors.py](vectors/make_vectors.py) · [verify_vectors.mjs](vectors/verify_vectors.mjs)
 - The baseline records the pre-1.0 UTF-8 refusal, repair, equivalence and field maximum examples, including elementary repair ranges in original input bytes. [core-1-baseline.json](vectors/core-1-baseline.json)
 - The semantic conformance suite specifies budget-free `core@1` evaluation vectors across all five ingress forms, encoding refusals, coalesced repair ledgers, refusal tie-breaks, declared equivalences and re-entry counterexamples using embedded schema-1 policy documents. [semantic-core-1.json](vectors/semantic-core-1.json)
 - The accounting conformance suite specifies resource-bounded evaluation, monotonicity sweeps, bounded optional reporting, working-storage boundaries, mandatory edit-map exhaustion and multi-field isolation vectors pinned to `text-policy-accounting-v1`. [accounting-v1.json](vectors/accounting-v1.json)

@@ -663,5 +663,255 @@ for (const badStr of ["\uD800", "\uDC00", "ok\uD800", "\uD83Dabc", "\uDC00\uD800
     assert.throws(() => escapeJcsString(badStr), /InvalidString/);
 }
 
+// ---------------------------------------------------------------------------
+// 5. Policy strings (policy-string-1.md): an independent strict reader and writer
+// ---------------------------------------------------------------------------
+// Rule IDs with whether each has a schema-1 repair.
+const CATALOGUE_RULES = {
+    "tag-payloads@1": false,
+    "emoji@1": false,
+    "bidi-controls@1": false,
+    "invisibles@1": false,
+    "controls@1": false,
+    "controls-except-tab-lf@1": false,
+    "controls-except-lf@1": false,
+    "styled-alphanumerics@1": false,
+    "private-use@1": false,
+    "unassigned@1": false,
+    "non-nfc@1": true,
+    "cr@1": true,
+    "line-breaks@1": false,
+    "paste-debris@1": true,
+    "space-variants@1": true,
+    "hyphen-variants@1": true,
+    "nonstandard-separators@1": false,
+    "line-end-whitespace@1": true,
+    "outer-whitespace@1": true,
+    "repeated-spaces@1": false,
+    "detached-marks@1": false,
+    "excessive-marks@1": false,
+    "blank@1": false,
+    "mixed-script-words@1": false,
+};
+const CATALOGUE_PACKS = new Set(["cjk-limited@1", "cyrillic-limited@1", "greek-limited@1", "latin@1"]);
+const COMPRESSION_BASES = { "custom+label@1": "label@1", "custom+prose@1": "prose@1" };
+const INSTALLED_EDITION = "u18.0.0-e18.0-cldr49-r1";
+const LIMIT_UNITS = ["bytes", "scalars", "utf16", "graphemes"];
+
+const UINT = "(?:0|[1-9][0-9]*)";
+const POSITIVE = "[1-9][0-9]*";
+const DEFINITION_ID = new RegExp(`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@${POSITIVE}$`);
+const EDITION_ID = new RegExp(
+    `^u${UINT}\\.${UINT}\\.${UINT}-e${UINT}\\.${UINT}-cldr${UINT}(?:\\.${UINT}(?:\\.${UINT})?)?-r${POSITIVE}$`,
+);
+const BOUNDS = new RegExp(`^(${UINT})?\\.\\.(${UINT})?$`);
+const CHECK = /^[0-9a-f]{16}$/;
+
+class PolicyStringError extends Error {}
+function refuse(name) {
+    throw new PolicyStringError(name);
+}
+
+function fieldRuleMap(field) {
+    return Object.fromEntries(FROZEN_FIELD_RULES[field].map((r) => [r.id, r.action]));
+}
+
+function policyStringBody(doc) {
+    const rules = Object.fromEntries(doc.rules.map((r) => [r.id, r.action]));
+    const packs = doc.repertoire.mode === "unrestricted" ? "any" : doc.repertoire.packs.join("+");
+    const body = (profile, base) => {
+        const settings = {};
+        for (const id of new Set([...Object.keys(rules), ...Object.keys(base)])) {
+            if (rules[id] !== base[id]) {
+                settings[id] = rules[id] ?? "off";
+            }
+        }
+        for (const [unit, bounds] of Object.entries(doc.limits ?? {})) {
+            settings[unit] = `${bounds.min ?? ""}..${bounds.max ?? ""}`;
+        }
+        if (doc.ingress.bom === "strip-encoded-signature") {
+            settings.bom = "strip";
+        }
+        const tail = Object.keys(settings)
+            .sort(cmpAscii)
+            .map((key) => `${key}=${settings[key]}`)
+            .join(",");
+        return `${profile}:${packs}${tail ? `:${tail}` : ""}`;
+    };
+    if (doc.field !== null) {
+        const fieldRules = FROZEN_FIELD_RULES[doc.field].map((r) => ({ ...r, stages: stagesForAction(r.action) }));
+        assert.equal(
+            serializeJcs(doc.rules),
+            serializeJcs(fieldRules.sort((a, b) => cmpAscii(a.id, b.id))),
+            "named field with other rules",
+        );
+        return body(doc.field, rules);
+    }
+    const candidates = [
+        body("custom", {}),
+        ...Object.entries(COMPRESSION_BASES).map(([token, field]) => body(token, fieldRuleMap(field))),
+    ];
+    candidates.sort((a, b) => a.length - b.length || cmpAscii(a, b));
+    return candidates[0];
+}
+
+function formatPolicyString(doc) {
+    const sha256 = domainSha256("text-policy-canonical-v1", serializeJcs(doc));
+    return `tp1:${doc.edition}:${policyStringBody(doc)}:${sha256.slice(0, 16)}`;
+}
+
+// Returns the canonical expanded document, or throws a PolicyStringError named in the spec.
+function readPolicyString(text) {
+    const marker = text.split(":")[0];
+    if (marker !== text && marker !== "tp1" && /^tp[1-9][0-9]*$/.test(marker)) {
+        refuse("UnsupportedVersion");
+    }
+    if (!/^[a-z0-9.@+,=:-]*$/.test(text)) refuse("InvalidSyntax");
+    const sections = text.split(":");
+    let edition;
+    let body;
+    let check = null;
+    if (sections[0] === "tp1") {
+        if (sections.length !== 5 && sections.length !== 6) refuse("InvalidSyntax");
+        [, edition] = sections;
+        check = sections.at(-1);
+        if (!EDITION_ID.test(edition) || !CHECK.test(check)) refuse("InvalidSyntax");
+        if (edition !== INSTALLED_EDITION) refuse("UnsupportedEdition");
+        body = sections.slice(2, -1);
+    } else {
+        if ((sections.length === 3 || sections.length === 4) && CHECK.test(sections.at(-1))) {
+            refuse("UnexpectedChecksum");
+        }
+        if (sections.length !== 2 && sections.length !== 3) refuse("InvalidSyntax");
+        edition = INSTALLED_EDITION;
+        body = sections;
+    }
+    const [profile, repertoireText, settingsText] = body;
+
+    let field = null;
+    let rules = {};
+    if (profile === "custom") {
+        rules = {};
+    } else if (profile in COMPRESSION_BASES) {
+        rules = fieldRuleMap(COMPRESSION_BASES[profile]);
+    } else if (profile.startsWith("custom+") || !DEFINITION_ID.test(profile)) {
+        refuse("InvalidSyntax");
+    } else if (profile in FROZEN_FIELD_RULES) {
+        field = profile;
+        rules = fieldRuleMap(profile);
+    } else {
+        refuse("UnknownId");
+    }
+
+    let repertoire = { mode: "unrestricted" };
+    if (repertoireText !== "any") {
+        const packs = repertoireText.split("+");
+        packs.forEach((pack, i) => {
+            if (!DEFINITION_ID.test(pack)) refuse("InvalidSyntax");
+            if (i > 0 && pack === packs[i - 1]) refuse("Duplicate");
+            if (i > 0 && cmpAscii(pack, packs[i - 1]) < 0) refuse("Noncanonical");
+            if (!CATALOGUE_PACKS.has(pack)) refuse("UnknownId");
+        });
+        repertoire = { mode: "packs", packs };
+    }
+
+    const limits = {};
+    let bom = "text";
+    let previousKey = null;
+    for (const setting of settingsText === undefined ? [] : settingsText.split(",")) {
+        const eq = setting.indexOf("=");
+        if (eq < 0) refuse("InvalidSyntax");
+        const key = setting.slice(0, eq);
+        const value = setting.slice(eq + 1);
+        if (previousKey !== null && key === previousKey) refuse("Duplicate");
+        if (previousKey !== null && cmpAscii(key, previousKey) < 0) refuse("Noncanonical");
+        previousKey = key;
+        if (key === "bom") {
+            if (value === "text") refuse("RedundantSetting");
+            if (value !== "strip") refuse("InvalidSyntax");
+            bom = "strip-encoded-signature";
+        } else if (LIMIT_UNITS.includes(key)) {
+            const m = BOUNDS.exec(value);
+            if (!m || (m[1] === undefined && m[2] === undefined)) refuse("InvalidSyntax");
+            const bounds = {};
+            for (const [side, digits] of [["min", m[1]], ["max", m[2]]]) {
+                if (digits === undefined) continue;
+                if (BigInt(digits) > BigInt(MAX_POLICY_INT)) refuse("IntegerOutOfRange");
+                bounds[side] = Number(digits);
+            }
+            if (bounds.min !== undefined && bounds.max !== undefined && bounds.min > bounds.max) {
+                refuse("ConflictingLimits");
+            }
+            limits[key] = bounds;
+        } else if (DEFINITION_ID.test(key)) {
+            if (!["reject", "repair", "off"].includes(value)) refuse("InvalidSyntax");
+            if (field !== null) refuse("FieldRuleMismatch");
+            if (!(key in CATALOGUE_RULES)) refuse("UnknownId");
+            const action = value === "off" ? undefined : value;
+            if (rules[key] === action) refuse("RedundantSetting");
+            if (action === "repair" && !CATALOGUE_RULES[key]) refuse("NoRepair");
+            if (action === undefined) {
+                delete rules[key];
+            } else {
+                rules[key] = action;
+            }
+        } else {
+            refuse("InvalidSyntax");
+        }
+    }
+
+    const doc = expandBuilderPolicy(
+        {
+            edition,
+            field,
+            ingress: { mode: "strict", bom },
+            repertoire,
+            limits,
+            rules: Object.entries(rules).map(([id, action]) => ({ id, action })),
+        },
+        editionSha256,
+    );
+    if (policyStringBody(doc) !== body.join(":")) refuse("Noncanonical");
+    if (check !== null && formatPolicyString(doc).slice(-16) !== check) refuse("ChecksumMismatch");
+    return doc;
+}
+
+function reservedMembersEmpty(doc) {
+    const empty = (value) => value === undefined || value.length === 0;
+    return (
+        empty(doc.patterns) &&
+        empty(doc.repertoire?.additions) &&
+        empty(doc.repertoire?.exclusions) &&
+        (doc.rules ?? []).every((rule) => empty(rule.exceptions))
+    );
+}
+
+const stringVectors = refVectors.policy_strings;
+for (const [name, entry] of Object.entries(stringVectors.valid)) {
+    const doc = readPolicyString(entry.string);
+    const canonical = serializeJcs(doc);
+    assert.equal(canonical, entry.canonical, `policy string ${name}: canonical document`);
+    assert.equal(domainSha256("text-policy-canonical-v1", canonical), entry.sha256, `policy string ${name}: digest`);
+    assert.equal(entry.string.slice(-16), entry.sha256.slice(0, 16), `policy string ${name}: checksum`);
+    assert.equal(serializeJcs(readPolicyString(entry.short)), canonical, `policy string ${name}: short form`);
+    assert.equal(formatPolicyString(JSON.parse(entry.canonical)), entry.string, `policy string ${name}: writer`);
+}
+for (const [name, entry] of Object.entries(stringVectors.invalid)) {
+    assert.throws(
+        () => readPolicyString(entry.string),
+        (error) => error instanceof PolicyStringError && error.message === entry.error,
+        `policy string ${name}: expected ${entry.error}`,
+    );
+}
+for (const [name, entry] of Object.entries(stringVectors.unformattable)) {
+    assert.equal(entry.error, "UnsupportedExtension");
+    assert.ok(!reservedMembersEmpty(JSON.parse(entry.document)), `policy string ${name}: reserved member`);
+}
+console.log(
+    `POLICY_STRINGS: ${Object.keys(stringVectors.valid).length} valid strings round-trip, ` +
+        `${Object.keys(stringVectors.invalid).length} invalid strings give their errors, ` +
+        `${Object.keys(stringVectors.unformattable).length} documents have no string`,
+);
+
 console.log("DISK_SHA256SUMS: 24/24 files verified on disk");
 console.log("JCS_ADVERSARIAL: UTF-16 key sort, all 32 C0 escapes, unescaped '/' & non-NFC, 2^53-1 bounds, and lone-surrogate rejections passed");
