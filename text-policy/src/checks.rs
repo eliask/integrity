@@ -84,8 +84,8 @@ fn unspaced_scripts(edition: Edition) -> ScriptSet {
     resolve_script_set(edition, UNSPACED_SCRIPTS)
 }
 
-/// Whether a word ends between two adjacent letters with these scripts: the scripts differ, one
-/// is written without spaces between words, and the Highly Restrictive combinations do not
+/// Whether a word can end between two adjacent letters with these scripts: the scripts differ,
+/// one is written without spaces between words, and the Highly Restrictive combinations do not
 /// cover both. Those combinations judge mixes among their own scripts, such as Hangul and
 /// Katakana, within one word as before.
 fn script_change_ends_word(
@@ -97,6 +97,29 @@ fn script_change_ends_word(
     !previous.intersects(next)
         && (previous.intersects(unspaced) || next.intersects(unspaced))
         && !(previous.is_subset_of(restrictive) && next.is_subset_of(restrictive))
+}
+
+/// The first letter after the run of letters from scripts written without spaces that starts
+/// `rest`, past marks and letters without a script of their own: its offset in `rest` and its
+/// scripts. `Some(None)` if a non-letter or the end of a closed text comes first, and `None` if
+/// an open prefix ends first.
+fn letter_after_unspaced_run(
+    edition: Edition,
+    rest: &str,
+    closed: bool,
+    unspaced: ScriptSet,
+    work: &mut WorkMeter<'_>,
+) -> Result<Option<Option<(usize, ScriptSet)>>, Exhaustion> {
+    let mut chars = rest.char_indices();
+    while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
+        match edition.letter_scripts(scalar) {
+            None if edition.is_mark(scalar) => {}
+            None => return Ok(Some(None)),
+            Some(scripts) if scripts.is_empty() || scripts.intersects(unspaced) => {}
+            Some(scripts) => return Ok(Some(Some((offset, scripts)))),
+        }
+    }
+    Ok(closed.then_some(None))
 }
 
 pub(super) fn mixed_script_words(
@@ -121,45 +144,79 @@ pub(super) fn mixed_script_words(
         .iter()
         .fold(ScriptSet::EMPTY, |all, &group| all.union(group));
     let unspaced = unspaced_scripts(edition);
+    let cursive = joining_scripts(edition);
     let mut possible_scripts: Option<ScriptSet> = None;
     let mut possible_groups = ALL_WORD_SCRIPT_GROUPS;
     let mut failed = false;
     let mut start = None;
-    // Scripts of the word's latest letter that has a script of its own.
+    // Scripts of the latest letter in this run of letters that has a script of its own and does
+    // not cause joining.
     let mut latest: Option<ScriptSet> = None;
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
-        let scripts = edition.letter_scripts(scalar);
-        // Elongation letters such as U+0640 ARABIC TATWEEL join a prefix to any word.
-        let word_break = (scripts.is_none() && !edition.is_mark(scalar))
-            || edition.joining_type(scalar) == JoiningType::JoinCausing;
-        let script_break = !word_break
-            && scripts.is_some_and(|next| {
-                !next.is_empty()
-                    && latest.is_some_and(|previous| {
-                        script_change_ends_word(previous, next, unspaced, restrictive)
-                    })
-            });
-        if word_break || script_break {
+    // The letter that ends a run of letters from scripts written without spaces inserted into
+    // a word of another script.
+    let mut insertion_end: Option<usize> = None;
+    macro_rules! end_word {
+        ($at:expr) => {
             if let Some(start) = start.take()
                 && failed
-                && matches!(emit(Some(start..at), work)?, MatchControl::Decided(()))
+                && matches!(emit(Some(start..$at), work)?, MatchControl::Decided(()))
             {
                 return Ok(MatchControl::Decided(()));
             }
             possible_scripts = None;
             possible_groups = ALL_WORD_SCRIPT_GROUPS;
             failed = false;
+        };
+    }
+    let mut chars = text.char_indices();
+    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+        let scripts = edition.letter_scripts(scalar);
+        if scripts.is_none() && !edition.is_mark(scalar) {
+            end_word!(at);
             latest = None;
-            if word_break {
+            insertion_end = None;
+            continue;
+        }
+        let concrete = scripts.filter(|scripts| !scripts.is_empty());
+        let joins = scripts.is_some() && edition.joining_type(scalar) == JoiningType::JoinCausing;
+        if joins {
+            // Tatweel after a cursive letter ends a prefix such as Arabic LAM, which can come
+            // before a word in any script. Elsewhere it stays inside the word.
+            if latest.is_some_and(|previous| previous.intersects(cursive)) {
+                end_word!(at);
                 continue;
+            }
+        } else if let (Some(next), Some(previous)) = (concrete, latest) {
+            let inserted = insertion_end.is_some_and(|end| at <= end);
+            if !inserted && script_change_ends_word(previous, next, unspaced, restrictive) {
+                // Letters from scripts written without spaces between letters of one other
+                // script are inserted into its word, such as a Myanmar letter in a Latin word.
+                let enclosed = if !previous.intersects(unspaced) && next.intersects(unspaced) {
+                    let rest = text.get(at..).ok_or(Exhaustion::Internal)?;
+                    match letter_after_unspaced_run(edition, rest, closed, unspaced, work)? {
+                        None => return Ok(MatchControl::Continue),
+                        Some(Some((offset, after))) if after.intersects(previous) => {
+                            insertion_end = Some(at + offset);
+                            true
+                        }
+                        Some(_) => false,
+                    }
+                } else {
+                    false
+                };
+                if !enclosed {
+                    end_word!(at);
+                }
+            }
+            if insertion_end.is_some_and(|end| at >= end) {
+                insertion_end = None;
             }
         }
         start.get_or_insert(at);
-        if let Some(scripts) = scripts
-            && !scripts.is_empty()
+        if let Some(next) = concrete
+            && !joins
         {
-            latest = Some(scripts);
+            latest = Some(next);
         }
         if let Some(scripts) = scripts
             && !scripts.is_empty()
@@ -274,7 +331,7 @@ pub(super) fn scalar_rule(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum NonJoinerContext {
     /// Beside a space, punctuation or an end of the text, where it cannot affect shaping:
-    /// paste debris. `paste-debris@1` matches it and `invisibles@1` leaves it to that rule.
+    /// paste debris, which both `paste-debris@1` and `invisibles@1` match.
     Debris,
     /// Between two letters that share a cursive-joining script, as in Persian spelling.
     Orthographic,
@@ -504,12 +561,13 @@ pub(crate) fn invisible(
             if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable)) {
                 continue;
             }
-            if scalar == '\u{200C}' && non_joiner.is_none_or(|ctx| ctx == NonJoinerContext::Debris)
-            {
-                // Paste debris, or an open prefix that ends before the context is known.
+            if scalar == '\u{200C}' && non_joiner.is_none() {
+                // An open prefix ends before the context is known.
                 continue;
             }
-            if after_virama {
+            // Paste debris matches here too, as U+200B outside a word break does, so a policy
+            // that refuses invisibles without repairing paste debris still refuses it.
+            if after_virama && non_joiner != Some(NonJoinerContext::Debris) {
                 exempt(at..end, InvisibleExemption::ViramaJoiner)?;
                 continue;
             }

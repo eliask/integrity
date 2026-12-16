@@ -310,10 +310,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                 };
                 let refuses = match rule {
                     RuleId::BIDI_CONTROLS_V1 => has(Class::BidiControl),
-                    // Beside a space, U+200C is paste debris, which paste-debris@1 matches.
-                    RuleId::INVISIBLES_V1 => {
-                        (has(Class::Format) || has(Class::DefaultIgnorable)) && c != '\u{200C}'
-                    }
+                    RuleId::INVISIBLES_V1 => has(Class::Format) || has(Class::DefaultIgnorable),
                     RuleId::CONTROLS_V1 => has(Class::Control),
                     RuleId::CONTROLS_EXCEPT_TAB_LF_V1 => {
                         has(Class::Control) && !matches!(c, '\t' | '\n')
@@ -458,7 +455,7 @@ fn joiner_contexts_match_unicode_data() {
             ] {
                 text.extend(prefix);
                 text.push(c);
-                positions.push((text.len(), c, debris || virama || orthographic, debris));
+                positions.push((text.len(), c, !debris && (virama || orthographic), debris));
                 text.push(middle);
                 text.extend(suffix);
                 text.push(' ');
@@ -468,7 +465,7 @@ fn joiner_contexts_match_unicode_data() {
                 (Some(beh), solid_open, mark(c) || cursive_pair(beh, c)),
             ] {
                 text.push(beh);
-                positions.push((text.len(), c, debris || orthographic, debris));
+                positions.push((text.len(), c, !debris && orthographic, debris));
                 text.push('\u{200C}');
                 text.push(c);
                 text.extend(suffix);

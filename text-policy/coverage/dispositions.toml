@@ -161,15 +161,14 @@ relation = "exact"
 predicate = "prop/gc/Cf@1"
 kind = "rule"
 definition = "invisibles@1"
-relation = "overlap"
-note = "Alone, U+200C is paste debris, which paste-debris@1 matches instead."
+relation = "subset"
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
 kind = "rule"
 definition = "invisibles@1"
-relation = "overlap"
-note = "Includes unassigned default-ignorable code points, which unassigned@1 also matches. Alone, U+200C is paste debris, which paste-debris@1 matches instead."
+relation = "subset"
+note = "Includes unassigned default-ignorable code points, which unassigned@1 also matches."
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
@@ -182,8 +181,7 @@ mechanism = "invisible-contexts"
 predicate = "prop/Join_Control@1"
 kind = "rule"
 definition = "invisibles@1"
-relation = "overlap"
-note = "Alone, U+200C is paste debris, which paste-debris@1 matches instead."
+relation = "subset"
 
 [[disposition]]
 predicate = "prop/Variation_Selector@1"
@@ -482,7 +480,7 @@ id = "mixed-script-words"
 status = "exercised"
 facts = ["rule/mixed-script-words@1"]
 tests = ["a_mixed_script_word_is_one_occurrence_over_the_word", "mixed_script_checks_letter_and_mark_words"]
-note = "A word is a run of letters and marks that also ends at tatweel and where a script written without spaces between words meets another script."
+note = "A word is a run of letters and marks that also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script."
 
 [[mechanism]]
 id = "pack-spellings"

@@ -66,7 +66,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces@1`, match not
 | `rule/tag-payloads@1` | 95 | 1 | Cf 95 |
 | `rule/emoji@1` | 1,202 | 79 | So 1,195, Sk 5, Sm 2 |
 | `rule/bidi-controls@1` | 12 | 4 | Cf 12 |
-| `rule/invisibles@1` | 4,205 | 26 | Cn 3,769, Mn 263, Cf 169, Lo 4 |
+| `rule/invisibles@1` | 4,206 | 25 | Cn 3,769, Mn 263, Cf 170, Lo 4 |
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
@@ -127,10 +127,10 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/White_Space@1` | 25 | rule | `blank@1` | subset | With the rule's listed blank-looking scalars, such as U+2800 and U+3164. |
 | `prop/White_Space@1` | 25 | rule | `blank@1` | conditional: [whole-field-blank](#mechanisms) |  |
 | `prop/Bidi_Control@1` | 12 | rule | `bidi-controls@1` | exact |  |
-| `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | overlap | Alone, U+200C is paste debris, which paste-debris@1 matches instead. |
-| `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | overlap | Includes unassigned default-ignorable code points, which unassigned@1 also matches. Alone, U+200C is paste debris, which paste-debris@1 matches instead. |
+| `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | subset |  |
+| `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | subset | Includes unassigned default-ignorable code points, which unassigned@1 also matches. |
 | `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | conditional: [invisible-contexts](#mechanisms) |  |
-| `prop/Join_Control@1` | 2 | rule | `invisibles@1` | overlap | Alone, U+200C is paste debris, which paste-debris@1 matches instead. |
+| `prop/Join_Control@1` | 2 | rule | `invisibles@1` | subset |  |
 | `prop/Variation_Selector@1` | 260 | rule | `invisibles@1` | subset |  |
 | `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | superset | U+00AD, U+200B, U+200C, U+2060 and U+FEFF. |
 | `prop/gc/Cf@1` | 170 | rule | `paste-debris@1` | conditional: [invisible-contexts](#mechanisms) | U+200B passes between Southeast Asian letters. U+200C matches only beside a space, punctuation or an end of the text. |
@@ -174,7 +174,7 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 | mark-attachment | exercised | `rule/detached-marks@1` | `detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_idempotence` |
 | mark-runs | exercised | `rule/excessive-marks@1` | `an_excessive_mark_run_is_one_occurrence`, `excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotonicity`. One occurrence per run, however far it exceeds six marks; the run length is not yet a fact. |
 | ogham-cjk-spacing | matches only | `rule/nonstandard-separators@1` | `nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions`, `ideographic_space_context_agrees_for_every_admitted_scalar`. An ideographic space beside CJK text passes without a fact. |
-| mixed-script-words | exercised | `rule/mixed-script-words@1` | `a_mixed_script_word_is_one_occurrence_over_the_word`, `mixed_script_checks_letter_and_mark_words`. A word is a run of letters and marks that also ends at tatweel and where a script written without spaces between words meets another script. |
+| mixed-script-words | exercised | `rule/mixed-script-words@1` | `a_mixed_script_word_is_one_occurrence_over_the_word`, `mixed_script_checks_letter_and_mark_words`. A word is a run of letters and marks that also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script. |
 | pack-spellings | exercised | `repertoire/latin@1`, `repertoire/greek-limited@1`, `repertoire/cyrillic-limited@1`, `repertoire/cjk-limited@1` | `generated_spellings_agree_with_pinned_inputs`, `canonical_spellings_require_admitted_source_scalars` |
 | grapheme-boundaries | deferred |  | a grapheme-cluster count and length facts |
 | decimal-runs | deferred |  | decimal digit sets and a mixed-decimal-run signal |

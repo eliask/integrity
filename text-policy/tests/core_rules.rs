@@ -1886,11 +1886,6 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         "क्\u{200D}ष",
         "क्\u{200C}ष",
         "\u{094D}\u{200D}",
-        // Beside a space, punctuation or an end of the text, U+200C is paste debris.
-        "ب\u{200C}\u{0650}",
-        "\u{060C}\u{200C} ب",
-        "ا\u{064B}\u{200C} ب",
-        "\u{200C}ب",
     ] {
         assert!(
             profile.evaluate(draft, full_budget()).accepted().is_some(),
@@ -1906,6 +1901,13 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         ("\u{0710}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
         ("ب\u{200C}\u{200C}ب", 2..5, scalar_kind('\u{200C}')),
         ("۱۲\u{200C}ب", 4..7, scalar_kind('\u{200C}')),
+        // Beside a space, punctuation or an end of the text, U+200C is paste debris, which
+        // this rule refuses too.
+        ("ب\u{200C}\u{0650}", 2..5, scalar_kind('\u{200C}')),
+        ("\u{060C}\u{200C} ب", 2..5, scalar_kind('\u{200C}')),
+        ("ا\u{064B}\u{200C} ب", 4..7, scalar_kind('\u{200C}')),
+        ("\u{200C}ب", 0..3, scalar_kind('\u{200C}')),
+        ("क्\u{200C} ष", 6..9, scalar_kind('\u{200C}')),
         ("👩\u{200C}🔬", 4..7, scalar_kind('\u{200C}')),
         (
             "🏴\u{200C}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",

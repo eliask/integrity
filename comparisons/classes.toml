@@ -164,7 +164,7 @@ tests = [
     { test = "text-policy/tests/core_rules.rs::invisibles_respect_complete_emoji_and_joining_context", rule = "invisibles@1", scalar = "U+200C" },
 ]
 incidents = []
-gaps = "Repertoire packs impose additional restrictions. Orthographies outside these contexts need their own policy. A non-joiner beside a space or punctuation passes invisibles@1; repair paste-debris@1 to delete it."
+gaps = "Repertoire packs impose additional restrictions. Orthographies outside these contexts need their own policy."
 
 [[classes]]
 family = "Contextual invisibles"
@@ -374,7 +374,7 @@ tests = [
     { test = "text-policy/tests/field_profiles.rs::mixed_script_checks_letter_and_mark_words", rule = "mixed-script-words@1" },
 ]
 incidents = [{ label = "Firefox mixed-script IDN display (CVE-2017-7764)", url = "https://www.mozilla.org/en-US/security/advisories/mfsa2017-15/#CVE-2017-7764" }]
-gaps = "The rule allows reviewed script combinations and does not compute visual similarity. A word ends where a script written without spaces meets another, so a Thai, Lao, Khmer or Myanmar lookalike between Latin letters passes."
+gaps = "The rule allows reviewed script combinations and does not compute visual similarity. A Thai, Lao, Khmer or Myanmar lookalike at the very start or end of a Latin word passes, because a word ends where those scripts meet another. Only writing-system packs close this today; UTS #39 confusable data could close it later."
 
 [[classes]]
 family = "Visual deception"

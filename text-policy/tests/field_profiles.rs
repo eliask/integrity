@@ -676,6 +676,17 @@ fn mixed_script_checks_letter_and_mark_words() {
         // A lookalike word inside unspaced text or after tatweel is still one word.
         ("ภาษาp\u{0430}ypalไทย", 12..19),
         ("ل\u{0640}p\u{0430}ypal", 4..11),
+        // Tatweel after a Latin letter stays inside the word.
+        ("p\u{0640}\u{0430}\u{0640}ypal", 0..11),
+        // Letters from scripts written without spaces between letters of one other script
+        // are inserted into its word: Thai, Lao, Khmer and Myanmar lookalikes in Latin words.
+        ("ba\u{0E17}k", 0..6),
+        ("yo\u{0E9A}tube", 0..9),
+        ("face\u{1794}ook", 0..10),
+        ("g\u{101D}ogle", 0..8),
+        ("ใช้g\u{101D}ogle", 9..17),
+        // So is an ordinary Thai word between Latin words written without spaces.
+        ("ใช้Facebookและline", 9..30),
         // Latin and Han are both Highly Restrictive scripts, so 用 stays in the word.
         ("p\u{0430}ypal用", 0..10),
     ] {
