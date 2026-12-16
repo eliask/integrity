@@ -1174,6 +1174,29 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     await capture("increment-e-incomplete-390x844");
     await setViewport(1280, 800);
 
+    // This host has no other-rules slot, so the full rule list stays inside the disclosure.
+    await cdp.evaluate("document.querySelector('[data-role=\"other-rules\"] > summary').click()");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"policy-other-rules\"]')?.hidden === false",
+      "Unplaced Other rules list opens in place",
+    );
+    const unplaced = await cdp.evaluate(`(() => {
+      const region = document.querySelector('[data-part="policy-other-rules"]');
+      const rules = document.querySelector('[data-part="policy-rules"]').getBoundingClientRect();
+      const r = region.getBoundingClientRect();
+      return {
+        inDisclosure: region.parentElement === document.querySelector('[data-role="other-rules"]'),
+        withinRulesPart: r.left >= rules.left && r.right <= rules.right && r.bottom <= rules.bottom,
+        selects: region.querySelectorAll('select.itd-rule-action-select').length,
+      };
+    })()`);
+    assert.deepEqual(
+      { inDisclosure: unplaced.inDisclosure, withinRulesPart: unplaced.withinRulesPart },
+      { inDisclosure: true, withinRulesPart: true },
+    );
+    assert.ok(unplaced.selects > 0, "Unplaced full rule list must still offer rule actions");
+    await checkInvariants("Unplaced Other rules open 1280x800");
+
     for (const ev of cdp.events) {
       if (ev.method === "Runtime.exceptionThrown") {
         pageErrors.push(JSON.stringify(ev.params));

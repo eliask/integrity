@@ -267,7 +267,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     const checkInvariants = async (label) => {
       const info = await cdp.evaluate(`(() => {
         const appOwnedParts = Array.from(
-          document.querySelectorAll('[data-part="decision"], [data-part="policy-head"], [data-part="policy-rules"], [data-part="character-detail"], [data-role="marked-list"], footer')
+          document.querySelectorAll('[data-part="decision"], [data-part="policy-head"], [data-part="policy-rules"], [data-part="policy-other-rules"], [data-part="character-detail"], [data-role="marked-list"], footer')
         ).map((n) => n.textContent).join('\\n');
         const hiddenNonNone = Array.from(document.querySelectorAll('[hidden]'))
           .filter((el) => getComputedStyle(el).display !== 'none')
@@ -473,11 +473,69 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       "Emoji text accepted under default prose",
     );
 
-    // Open Other rules + check Emoji rule has ONLY Off/Refuse + inspect its Examples & docs disclosure
+    // Open Other rules from the keyboard: the full list opens as a card grid spanning
+    // the page below both columns, and Tab goes from the toggle into it.
+    const pressKey = async (key, code, keyCode, text) => {
+      await cdp.send("Input.dispatchKeyEvent", {
+        type: text ? "keyDown" : "rawKeyDown",
+        key,
+        code,
+        windowsVirtualKeyCode: keyCode,
+        text,
+      });
+      await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
+    };
+    await cdp.evaluate("document.querySelector('[data-role=\"other-rules\"] > summary').focus()");
+    await pressKey("Enter", "Enter", 13, "\r");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"policy-other-rules\"]')?.hidden === false",
+      "Other rules opens from the keyboard",
+    );
+    const readRulesGrid = () => cdp.evaluate(`(() => {
+      const summary = document.querySelector('[data-role="other-rules"] > summary');
+      const region = document.querySelector('[data-part="policy-other-rules"]');
+      const main = document.querySelector('.itd-main-surface').getBoundingClientRect();
+      const rules = document.querySelector('[data-part="policy-rules"]').getBoundingClientRect();
+      const r = region.getBoundingClientRect();
+      const cards = Array.from(region.querySelectorAll('.itd-rule-row'));
+      return {
+        expanded: summary.getAttribute('aria-expanded'),
+        controlsRegion: summary.ariaControlsElements?.length === 1 && summary.ariaControlsElements[0] === region,
+        insideRulesPart: region.closest('[data-part="policy-rules"]') !== null,
+        leftGap: Math.abs(r.left - Math.min(main.left, rules.left)),
+        rightGap: Math.abs(r.right - Math.max(main.right, rules.right)),
+        belowColumns: r.top >= Math.max(main.bottom, rules.bottom),
+        columns: new Set(cards.map((c) => Math.round(c.getBoundingClientRect().left))).size,
+        cardCount: cards.length,
+        summaryCount: Number(summary.textContent.match(/\\((\\d+)\\)/)?.[1]),
+      };
+    })()`);
+    const grid1280 = await readRulesGrid();
+    assert.equal(grid1280.expanded, "true");
+    assert.equal(grid1280.controlsRegion, true, "Other rules toggle must control the moved list");
+    assert.equal(grid1280.insideRulesPart, false, "Full rule list must leave the right column");
+    assert.ok(grid1280.leftGap <= 1 && grid1280.rightGap <= 1, `Full rule list must span both columns: ${JSON.stringify(grid1280)}`);
+    assert.equal(grid1280.belowColumns, true, "Full rule list must sit below both columns");
+    assert.ok(grid1280.columns >= 2, `Expected at least 2 card columns at 1280px, got ${grid1280.columns}`);
+    assert.equal(grid1280.cardCount, grid1280.summaryCount);
+    await pressKey("Tab", "Tab", 9);
+    const tabTarget = await cdp.evaluate(`(() => {
+      const region = document.querySelector('[data-part="policy-other-rules"]');
+      return document.activeElement === region.querySelector('select.itd-rule-action-select');
+    })()`);
+    assert.equal(tabTarget, true, "Tab from Other rules must reach the first rule in the list");
+    await checkInvariants("Other rules open 1280x800");
+
+    await setViewport(390, 844);
+    const grid390 = await readRulesGrid();
+    assert.ok(grid390.leftGap <= 1 && grid390.rightGap <= 1, `Full rule list must span the 390px page: ${JSON.stringify(grid390)}`);
+    assert.equal(grid390.columns, 1, "Full rule list must use one card column at 390px");
+    await checkInvariants("Other rules open 390x844");
+    await setViewport(1280, 800);
+
+    // Check Emoji rule has ONLY Off/Refuse + inspect its Examples & docs disclosure
     await cdp.evaluate(`(() => {
-      const det = document.querySelector('[data-role="other-rules"]');
-      det.open = true;
-      const emojiDet = det.querySelector('[data-rule-row="emoji@1"] details.itd-doc-disclosure');
+      const emojiDet = document.querySelector('[data-rule-row="emoji@1"] details.itd-doc-disclosure');
       emojiDet.open = true;
     })()`);
     const emojiMeta = await cdp.evaluate(`({
@@ -508,11 +566,13 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       diffText: document.querySelector('[data-role="policy-diff-text"]').textContent,
       decText: document.querySelector('[data-part="decision"]').textContent,
       otherOpen: document.querySelector('[data-role="other-rules"]').open,
+      listShown: document.querySelector('[data-part="policy-other-rules"]').hidden === false,
     })`);
     assert.equal(emojiAfter.diffText, "Multiline prose, plus Emoji: refuse");
     assert.match(emojiAfter.decText, /😀 Grinning face is an emoji, and this field's Emoji rule refuses emoji\./);
     assert.doesNotMatch(emojiAfter.decText, /Rejected by Emoji\./);
     assert.equal(emojiAfter.otherOpen, true, "Other rules <details> stays open across live toggles");
+    assert.equal(emojiAfter.listShown, true, "Full rule list stays shown across live toggles");
     await checkInvariants("Other rules emoji refusal 1280x800");
     await capture("increment-d-other-rules-1280x800");
 

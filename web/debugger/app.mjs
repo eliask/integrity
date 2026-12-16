@@ -146,6 +146,9 @@ export function mountDebuggerPage(rootEl, options = {}) {
       },
     },
   );
+  // The full rule list spans the page below both columns. A host without this
+  // slot keeps it inside the "Other rules" disclosure.
+  slot("other-rules")?.replaceChildren(policyPanel.otherRulesElement);
 
   const footerSlot = slot("footer");
 

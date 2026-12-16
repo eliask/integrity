@@ -136,6 +136,9 @@ body.itd-page {
 .itd-slot-policy-head { grid-area: policy-head; min-width: 0; }
 .itd-main-surface { grid-area: main; min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .itd-slot-policy-rules { grid-area: policy-rules; min-width: 0; }
+.itd-slot-other-rules { grid-column: 1 / -1; min-width: 0; }
+/* No row, and so no row gap, while the full rule list is closed. */
+.itd-slot-other-rules:is(:empty, :has(> [hidden])) { display: none; }
 
 @media (max-width: 820px) {
   .itd-layout {
@@ -1095,19 +1098,19 @@ body.itd-page {
   min-width: 0;
 }
 
-.itd-policy-rules .itd-rule-row {
+:is(.itd-policy-rules, .itd-policy-other-rules) .itd-rule-row {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
   min-width: 0;
 }
 
-.itd-policy-rules .itd-rule-row + .itd-rule-row {
+.itd-policy-rules .itd-policy-rules-list > .itd-rule-row + .itd-rule-row {
   padding-top: 0.75rem;
   border-top: 1px solid var(--itd-border);
 }
 
-.itd-policy-rules .itd-rule-row-head {
+:is(.itd-policy-rules, .itd-policy-other-rules) .itd-rule-row-head {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -1116,7 +1119,7 @@ body.itd-page {
   min-width: 0;
 }
 
-.itd-policy-rules .itd-rule-title {
+:is(.itd-policy-rules, .itd-policy-other-rules) .itd-rule-title {
   margin: 0;
   font-size: 0.96rem;
   font-weight: 600;
@@ -1124,7 +1127,7 @@ body.itd-page {
   overflow-wrap: anywhere;
 }
 
-.itd-policy-rules select.itd-rule-action-select {
+:is(.itd-policy-rules, .itd-policy-other-rules) select.itd-rule-action-select {
   min-height: 1.95rem;
   max-width: 100%;
   padding: 0.16rem 0.45rem;
@@ -1137,13 +1140,13 @@ body.itd-page {
   cursor: pointer;
 }
 
-.itd-policy-rules .itd-rule-desc {
+:is(.itd-policy-rules, .itd-policy-other-rules) .itd-rule-desc {
   margin: 0;
   font-size: 0.88rem;
   color: var(--itd-muted);
 }
 
-.itd-policy-rules .itd-rule-effect {
+:is(.itd-policy-rules, .itd-policy-other-rules) .itd-rule-effect {
   margin: 0;
   font-size: 0.85rem;
   font-weight: 600;
@@ -1274,8 +1277,27 @@ body.itd-page {
   cursor: pointer;
 }
 
-.itd-policy-rules .itd-other-rules-body {
+.itd-policy-other-rules .itd-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr));
+  gap: 0.75rem;
+}
+
+.itd-policy-other-rules .itd-rule-row {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--itd-border);
+  border-radius: 0.45rem;
+}
+
+/* Left unplaced, the list stays inside the disclosure and the summary names it. */
+.itd-other-rules > .itd-policy-other-rules {
   margin-top: 0.65rem;
+  padding: 0;
+  border: 0;
+}
+
+.itd-other-rules > .itd-policy-other-rules > .itd-eyebrow {
+  display: none;
 }
 
 .itd-part .itd-doc-disclosure {

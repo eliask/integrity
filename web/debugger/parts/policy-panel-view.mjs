@@ -1,8 +1,13 @@
 /**
- * Embeddable policy-panel part (`.itd-part.itd-policy-head` + `.itd-part.itd-policy-rules`).
+ * Embeddable policy-panel part (`.itd-part.itd-policy-head` + `.itd-part.itd-policy-rules`
+ * + `.itd-part.itd-policy-other-rules`).
  *
  * Accepts either one unified container OR `{ headContainer, rulesContainer }` so
  * host pages can place the field profile above/beside the text independently.
+ *
+ * The full rule list (`otherRulesElement`) starts inside the "Other rules" disclosure.
+ * A host may move it anywhere, such as a full-width area below its columns; the
+ * disclosure still opens and closes it there.
  */
 
 import { formatDocReference } from "../present.mjs";
@@ -66,18 +71,36 @@ export function createPolicyPanelView(target, callbacks = {}) {
     el("p", { className: "itd-eyebrow", textContent: "Affects this text" }),
   );
   const rulesBody = el("div", { "data-role": "policy-rules-body" });
+  const otherRulesSummaryEl = el("summary", {
+    className: "itd-other-rules-summary",
+    "aria-expanded": "false",
+    textContent: "Other rules",
+  });
   const otherRulesDetails = el(
     "details",
     { className: "itd-other-rules", "data-role": "other-rules", hidden: true },
-    el("summary", { className: "itd-other-rules-summary", textContent: "Other rules" }),
-    el("div", { className: "itd-other-rules-body", "data-role": "other-rules-body" }),
+    otherRulesSummaryEl,
   );
-  const otherRulesSummaryEl = otherRulesDetails.querySelector("summary");
-  const otherRulesBodyEl = otherRulesDetails.querySelector('[data-role="other-rules-body"]');
-  otherRulesBodyEl.hidden = true;
-  otherRulesDetails.addEventListener("toggle", () => {
-    otherRulesBodyEl.hidden = !otherRulesDetails.open;
-  });
+  const otherRulesGrid = el("div", { className: "itd-rule-grid" });
+  const otherRulesRoot = el(
+    "section",
+    {
+      className: "itd-part itd-policy-other-rules",
+      "data-part": "policy-other-rules",
+      "aria-label": "Other rules",
+      hidden: true,
+    },
+    el("p", { className: "itd-eyebrow", textContent: "Other rules" }),
+    otherRulesGrid,
+  );
+  // Element reflection links the toggle to the list wherever the host puts it, without ids.
+  otherRulesSummaryEl.ariaControlsElements = [otherRulesRoot];
+  otherRulesDetails.append(otherRulesRoot);
+  const syncOtherRules = () => {
+    otherRulesSummaryEl.setAttribute("aria-expanded", String(otherRulesDetails.open));
+    otherRulesRoot.hidden = otherRulesDetails.hidden || !otherRulesDetails.open;
+  };
+  otherRulesDetails.addEventListener("toggle", syncOtherRules);
   rulesRoot.append(rulesBody, otherRulesDetails);
 
   const openDisclosures = new Set();
@@ -203,6 +226,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
   return {
     headElement: headRoot,
     rulesElement: rulesRoot,
+    otherRulesElement: otherRulesRoot,
 
     update(vm) {
       const panel = vm?.policyPanel;
@@ -210,6 +234,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
         headBody.replaceChildren();
         rulesBody.replaceChildren();
         otherRulesDetails.hidden = true;
+        syncOtherRules();
         return;
       }
 
@@ -465,19 +490,19 @@ export function createPolicyPanelView(target, callbacks = {}) {
       if (otherList.length > 0 && vm.phase !== "loading") {
         otherRulesDetails.hidden = false;
         otherRulesSummaryEl.textContent = `Other rules (${otherList.length})`;
-        otherRulesBodyEl.replaceChildren(
-          el("div", { className: "itd-policy-rules-list" }, ...otherList.map(renderRuleRow)),
-        );
+        otherRulesGrid.replaceChildren(...otherList.map(renderRuleRow));
       } else {
         otherRulesDetails.hidden = true;
-        otherRulesBodyEl.replaceChildren();
+        otherRulesGrid.replaceChildren();
       }
+      syncOtherRules();
     },
 
     destroy() {
       openDisclosures.clear();
       headRoot.replaceChildren();
       rulesRoot.replaceChildren();
+      otherRulesRoot.remove();
     },
   };
 }
