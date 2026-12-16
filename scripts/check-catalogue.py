@@ -364,9 +364,9 @@ def render(catalogue, allowed, passed):
         "4. When the receiving platform counts length its own way, set limits in its `Unit` "
         "(`bytes`, `scalars`, `utf16`, or `graphemes`). "
         "[Adapter guidance](../text-policy/docs/destinations.md)\n"
-        "5. Set input, work, findings, and output budgets via `Budget` and `ReportOptions`.",
+        "5. Set input, output and storage caps with `Options`, and retained findings with `ReportOptions` counts.",
         "[Field profiles and rules](../text-policy/docs/policies.md) · "
-        "[Budgets](../text-policy/docs/inspector.md#budgets) · "
+        "[Caps](../text-policy/docs/inspector.md#caps) · "
         "[Adapter guidance](../text-policy/docs/destinations.md)",
         "A **gate-tested** configuration has a regression test in the repository gate. "
         "**Evidence-only** points to recorded trials or fixtures. **Unsupported** marks an open handling gap. "
