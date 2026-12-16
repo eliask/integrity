@@ -3,8 +3,8 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 # --full adds the slow checks: RustSec advisories, which change when advisories are published, the
-# ICU4X comparison, which matters when Unicode data changes, and the behaviour digests of every
-# assigned scalar in context.
+# ICU4X comparison, which matters when Unicode data changes, the behaviour digests of every assigned
+# scalar in context, and worst-case growth up to the 512 KiB and 524,288-unit caps.
 full=false
 case "${1:-}" in
     "") ;;
@@ -271,8 +271,10 @@ if $full; then
     echo "== ICU4X property comparison =="
     cargo run --release --locked --offline --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
 
-    echo "== Behaviour digests in context =="
-    cargo test -p text-policy --release --locked --offline --test behaviour_digests -- --ignored
+    echo "== Behaviour digests in context and worst-case growth at the cap =="
+    cargo test -p text-policy --release --locked --offline --test behaviour_digests --test worst_case \
+        -- --ignored --nocapture
+    node browser-extension/tests/worst-case.mjs
 fi
 
 echo "== Markdown checks =="

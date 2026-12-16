@@ -13,7 +13,7 @@ CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked
 
 Run `./scripts/gate.sh` after preparation. It checks every commit's work, and CI runs it on each push to master.
 
-`./scripts/gate.sh --full` adds the slow checks: RustSec advisories through cargo-deny 0.20.2, the ICU4X comparison below, and the behaviour digests of every assigned scalar in context. Run it after regenerating the Unicode tables, after changing how the engine matches or repairs, and before a release; CI runs it for release tags and manual runs. Prepare it with cargo-deny on `PATH` (a release binary or `cargo install --locked --version 0.20.2 cargo-deny`) and:
+`./scripts/gate.sh --full` adds the slow checks: RustSec advisories through cargo-deny 0.20.2, the ICU4X comparison below, the behaviour digests of every assigned scalar in context, and worst-case growth up to the input caps. Run it after regenerating the Unicode tables, after changing how the engine matches, repairs or allocates, and before a release; CI runs it for release tags and manual runs. Prepare it with cargo-deny on `PATH` (a release binary or `cargo install --locked --version 0.20.2 cargo-deny`) and:
 
 ```sh
 CARGO_HOME="$PWD/target/gate/cargo" cargo fetch --locked --manifest-path text-policy/tools/unicode-oracle/Cargo.toml
