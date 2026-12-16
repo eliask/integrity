@@ -31,9 +31,9 @@ jobs:
         run: node --version
       - name: Build integrity-debugger-wasm release WASM
         run: cargo +1.95.0 build --release --locked --target wasm32-unknown-unknown -p integrity-debugger-wasm
-      - name: Run debugger and paste explorer tests
+      - name: Run debugger tests
         run: |
-          for f in web/shared/*.mjs web/debugger/*.mjs web/paste/*.mjs web/tests/*.mjs; do
+          for f in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
             node --check "$f"
           done
           node --test web/tests/*.test.mjs
@@ -47,7 +47,6 @@ jobs:
             --zip target/integrity-debugger-offline-verify.zip
           cmp -s target/debugger-site/manifest.json target/debugger-site-verify/manifest.json
           cmp -s target/debugger-site/text-policy/build-meta.json target/debugger-site-verify/text-policy/build-meta.json
-          cmp -s target/debugger-site/paste/data/summary.json target/debugger-site-verify/paste/data/summary.json
           cmp -s target/integrity-debugger-offline.zip target/integrity-debugger-offline-verify.zip
           rm -rf target/debugger-site-verify target/integrity-debugger-offline-verify.zip
       - name: Configure GitHub Pages

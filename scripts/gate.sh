@@ -54,6 +54,28 @@ if ! "${run_python[@]}" -c '' 2>/dev/null; then
     exit 1
 fi
 
+# The JavaScript bindings, the browser extension and the debugger are built for WebAssembly and
+# tested under Node.js. The debugger's browser tests drive headless Chromium through the
+# WebSocket client that Node.js 22 made built in.
+if ! command -v node >/dev/null; then
+    echo "node is required for the policy vector cross-check and the WebAssembly and debugger tests." >&2
+    exit 1
+fi
+if ! node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)'; then
+    printf 'Node.js 22 or newer is required for the debugger browser tests (found %s).\n' "$(node --version)" >&2
+    exit 1
+fi
+if ! node --input-type=module -e '
+    import { requireChromiumBinary } from "./web/tests/chromium.mjs";
+    try { requireChromiumBinary(); } catch (error) { console.error(error.message); process.exit(1); }
+'; then
+    exit 1
+fi
+if ! { command -v rustup >/dev/null && rustup target list --installed | grep -qx wasm32-unknown-unknown; }; then
+    echo "The wasm32-unknown-unknown Rust target is required: rustup target add wasm32-unknown-unknown" >&2
+    exit 1
+fi
+
 echo "== Paste conformance self-test =="
 "${run_python[@]}" paste/tests/conformance.py --self-test
 
@@ -91,10 +113,6 @@ echo "== Policy document digest vectors =="
     fi
 )
 # An independent Node.js reader checks the digests and the policy string vectors.
-if ! command -v node >/dev/null; then
-    echo "node is required to cross-check the policy document vectors." >&2
-    exit 1
-fi
 node text-policy/spec/vectors/verify_vectors.mjs
 
 echo "== Dependency policy =="
@@ -235,19 +253,20 @@ fi
 "${run_python[@]}" text-policy-ffi/bindings/python/test_text_policy.py -v
 
 echo "== WebAssembly build and JS/WASM bindings =="
-if command -v rustup >/dev/null && rustup target list --installed | grep -qx 'wasm32-unknown-unknown'; then
-    cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
-    if command -v node >/dev/null; then
-        node --test text-policy-ffi/bindings/js/test.mjs
-        echo "== Browser extension package and engine tests =="
-        "${run_python[@]}" scripts/build-extension.py
-        node --test browser-extension/tests/*.test.mjs
-    else
-        echo "Skipped JS/WASM and browser extension tests because node is not installed."
-    fi
-else
-    echo "Skipped WASM build and JS/WASM tests because wasm32-unknown-unknown target is not installed."
-fi
+cargo build -p text-policy-ffi --target wasm32-unknown-unknown --release --locked --offline
+node --test text-policy-ffi/bindings/js/test.mjs
+
+echo "== Browser extension package and engine tests =="
+"${run_python[@]}" scripts/build-extension.py
+node --test browser-extension/tests/*.test.mjs
+
+# The release build the Pages workflow deploys; the tests assemble the site from it.
+echo "== Debugger WebAssembly build and web tests =="
+cargo build -p integrity-debugger-wasm --target wasm32-unknown-unknown --release --locked --offline
+for module in web/shared/*.mjs web/debugger/*.mjs web/debugger/parts/*.mjs web/tests/*.mjs; do
+    node --check "$module"
+done
+node --test web/tests/*.test.mjs
 
 if $full; then
     echo "== ICU4X property comparison =="
