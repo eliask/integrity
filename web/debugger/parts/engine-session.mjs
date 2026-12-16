@@ -61,6 +61,8 @@ export const CURATED_EXAMPLES = Object.freeze([
     title: "Latin word containing a Cyrillic letter",
     text: "p\u0430ypal",
     bytes: utf8Encoder.encode("p\u0430ypal"),
+    // Multiline prose permits mixed-script words; the label refuses them.
+    fieldId: "label@1",
   }),
   Object.freeze({
     id: "malformed-utf8-bytes",
@@ -883,6 +885,20 @@ export function createDebuggerSession(options = {}) {
     async selectExample(exampleId) {
       const example =
         CURATED_EXAMPLES.find((ex) => ex.id === exampleId) ?? CURATED_EXAMPLES[0];
+      // An example that only shows its point under one field selects that field.
+      if (capabilities && example.fieldId && example.fieldId !== state.baseFieldId) {
+        const baseRules = await fieldRulesFor(example.fieldId);
+        if (disposed) return latestVm;
+        if (baseRules) {
+          policyEdits += 1;
+          dispatch({
+            type: "FIELD_PROFILE_CHANGED",
+            evalSeq: state.evalSeq + 1,
+            baseFieldId: example.fieldId,
+            baseRules,
+          });
+        }
+      }
       const specimen = createSpecimen({
         id: `${sessionId}-ex-${example.id}`,
         revision: nextRevision(),

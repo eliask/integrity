@@ -145,15 +145,20 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     await checkInvariants("Single-line label 1280x800");
     await capture("increment-d-label-1280x800");
 
-    // --- 2. Example #5: Latin word containing a Cyrillic letter, which the label refuses ---
+    // --- 2. Example #5: Latin word containing a Cyrillic letter selects the label, which refuses it ---
+    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').getAttribute('aria-pressed') === 'true'",
+      "Return to Multiline prose",
+    );
     await cdp.evaluate(`(() => {
       const sel = document.querySelector('[data-role="example-select"]');
       sel.value = 'mixed-script-spoof';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('[data-part=\"decision\"]').textContent.includes('Mixed-script words')",
-      "Example #5 mixed-script refusal",
+      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"label@1\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-part=\"decision\"]').textContent.includes('Refused') && document.querySelector('[data-part=\"decision\"]').textContent.includes('Mixed-script words')",
+      "Example #5 selects Single-line label and is refused",
     );
     await cdp.evaluate("document.querySelector('[data-role=\"jump-refusal\"]').click()");
     await cdp.waitFor(
