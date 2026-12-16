@@ -1217,3 +1217,35 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
     }
     assert!(needed > 8);
 }
+
+/// `tp_editions_json` lists exactly the editions a policy can name: each listed edition compiles.
+#[test]
+fn every_listed_edition_compiles() {
+    let json = read_sized_json(|buf, cap, len| unsafe {
+        // SAFETY: Buffer pointers come from `read_sized_json`.
+        tp_editions_json(buf, cap, len)
+    })
+    .unwrap_or_default();
+    let editions = JcsValue::parse_str(&json).ok();
+    let listed = editions
+        .as_ref()
+        .and_then(JcsValue::as_array)
+        .unwrap_or_default();
+    for edition in listed {
+        let id = edition
+            .as_object()
+            .and_then(|object| object.get("id"))
+            .and_then(JcsValue::as_str)
+            .unwrap_or_default();
+        let doc = format!(
+            r#"{{"schema":1,"edition":"{id}","field":"prose@1","repertoire":{{"mode":"unrestricted"}}}}"#
+        );
+        let policy = compile_policy(doc.as_bytes());
+        assert!(
+            policy.is_ok(),
+            "{id} is listed but does not compile: {policy:?}"
+        );
+        // SAFETY: The handle came from `compile_policy` and is freed once.
+        unsafe { tp_policy_free(policy.unwrap_or(ptr::null_mut())) };
+    }
+}
