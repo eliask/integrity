@@ -28,14 +28,12 @@ Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::
 | `hyphen-variants@1` | Repairs | Look-alike hyphens, such as the non-breaking hyphen in some pasted phone numbers, which give the same visible text another spelling. Repair replaces each with an ordinary hyphen (-). |
 | `non-nfc@1` | Repairs | Accented letters spelled as a letter plus a separate accent, which look the same as the one-character spelling but compare as different text. Repair rewrites each in its composed form (NFC). |
 | `repertoire@1` | Refuses | Characters outside the packs you chose, such as symbols, emoji and other writing systems. |
-| `mixed-script-words@1` | Refuses | Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a. |
 | `bidi-controls@1` | Refuses | Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. |
 | `invisibles@1` | Refuses | Invisible formatting characters that can hide data or split a word so a filter misses it. Joiners that emoji and some scripts need still pass. |
 | `controls-except-lf@1` | Refuses | Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass. |
 | `tag-payloads@1` | Refuses | Hidden text written in invisible tag characters, which software reads but people cannot see. Flags such as Scotland's, built from these characters, still pass. |
 | `private-use@1` | Refuses | Characters whose look depends on a particular font or app, so readers elsewhere see something else. |
 | `unassigned@1` | Refuses | Character codes Unicode has not assigned or has reserved, which have no defined meaning as text. |
-| `styled-alphanumerics@1` | Refuses | Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly. |
 | `nonstandard-separators@1` | Refuses | Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data. |
 | `detached-marks@1` | Refuses | Accents and other combining marks with no letter to attach to, which can stack onto neighboring text or show as stray symbols. |
 | `excessive-marks@1` | Refuses | Stacks of seven or more marks on one letter, which can spill over neighboring lines. |
@@ -44,7 +42,11 @@ Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::
 | `outer-whitespace@1` | Repairs, labels only | Spaces and line breaks around a label, which the display discards and which can carry hidden data. Repair trims them. |
 | `line-breaks@1` | Refuses, labels only | Line breaks, which a one-line label cannot show and which can make one entry look like several. |
 | `repeated-spaces@1` | Refuses, labels only | Runs of two or more spaces inside a label, which display as one space and can carry hidden data. |
+| `styled-alphanumerics@1` | Refuses, labels only | Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly. |
+| `mixed-script-words@1` | Refuses, labels only | Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a. |
 <!-- END TABLE: field-rules -->
+
+`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, and words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `reject` on the builder from `into_builder()` or in a policy string such as `custom+prose@1:any:mixed-script-words@1=reject`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
 
 ## Writing-system packs
 
@@ -52,7 +54,7 @@ Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::
 
 `latin@1` uses the precomposed-canonical spelling model; callers needing multi-scalar Latin orthographies (such as Yoruba, Navajo, Guarani, or Lithuanian) should select `Repertoire::unrestricted()`.
 
-`PackSet::EUROPEAN_LIMITED` selects Latin, Greek and Cyrillic. `PackSet::MULTILINGUAL_LIMITED` also selects CJK. Use either with `Profile::field` to apply the mixed-script word rule alongside the repertoire.
+`PackSet::EUROPEAN_LIMITED` selects Latin, Greek and Cyrillic. `PackSet::MULTILINGUAL_LIMITED` also selects CJK. `label@1` applies the mixed-script word rule alongside either; add the rule to `prose@1` to do the same there.
 
 | Shared by every pack | Reason |
 | --- | --- |
@@ -102,7 +104,7 @@ Hangul admits the conjoining jamo that spell an admitted syllable, including a p
 
 ### Mixed-script words
 
-`mixed-script-words@1` protects multi-pack fields against lookalike letters from different scripts in one word. It rejects `pаypal` with Cyrillic `а` and reports the entire word. A word is a maximal run of Unicode letters and marks. An intersection of the letters’ `Script_Extensions` passes if it contains a script after ignoring Common and Inherited. A word also passes if every letter with a concrete script can use a script from the same UTS #39 Highly Restrictive combination. The combinations are Latin + Han + Hiragana + Katakana, Latin + Han + Bopomofo, and Latin + Han + Hangul. This allows `Tシャツ`, `iPhone用` and `K팝`. Add the rule explicitly to custom profiles that select multiple packs. [UTS #39 18.0.0 restriction levels](https://www.unicode.org/reports/tr39/tr39-34.html#Restriction_Level_Detection)
+`mixed-script-words@1` protects multi-pack fields against lookalike letters from different scripts in one word. It rejects `pаypal` with Cyrillic `а` and reports the entire word. A word is a maximal run of Unicode letters and marks. An intersection of the letters’ `Script_Extensions` passes if it contains a script after ignoring Common and Inherited. A word also passes if every letter with a concrete script can use a script from the same UTS #39 Highly Restrictive combination. The combinations are Latin + Han + Hiragana + Katakana, Latin + Han + Bopomofo, and Latin + Han + Hangul. This allows `Tシャツ`, `iPhone用` and `K팝`. `label@1` selects the rule; add it explicitly to `prose@1` and custom profiles where a lookalike word would deceive readers. [UTS #39 18.0.0 restriction levels](https://www.unicode.org/reports/tr39/tr39-34.html#Restriction_Level_Detection)
 
 A word also ends where a script written without spaces between words meets another script, so Thai with a Latin abbreviation, as in `ต้องwfhรับ`, and Chinese `α粒子` pass. These scripts are the ones most of whose letters have `Line_Break` SA, ID or CJ, such as Thai, Lao, Khmer, Myanmar, Han, Hiragana, Katakana and Yi. A run of such letters with letters of one script written with spaces directly on both sides is inserted into that script's word, not a boundary, so `g\u{101D}ogle` with U+101D MYANMAR LETTER WA is refused. So is an ordinary Thai word written between Latin words without spaces, as in `Facebookและline`. Between two scripts that the combinations above name, such as Hangul and Katakana, the combinations still decide, so `한カ` is refused. A word also ends at a letter of `Joining_Type` Join_Causing, such as U+0640 ARABIC TATWEEL, after a letter of a cursive script, so the Arabic prefix `لـ` can come before a name in any script. After any other letter it stays inside the word, so `p\u{0640}\u{0430}\u{0640}ypal` is refused. A Persian word whose final YEH is a Latin `i` is still one word and refused. [Line-break classes](../../bounded-unicode/tools/ucd-18.0.0/LineBreak.txt) · [Unicode joining types](../../bounded-unicode/tools/ucd-18.0.0/DerivedJoiningType.txt)
 
@@ -226,7 +228,7 @@ Use `cr@1` with `controls-except-tab-lf@1` to require LF line endings. Repairing
 
 ## Styled alphanumerics
 
-`styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. Use this check for fields that can give up styled characters used in mathematics or phonetic text. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
+`styled-alphanumerics@1` refuses a scalar if its Unicode compatibility decomposition has a `<font>`, `<super>`, `<sub>`, `<circle>` or `<square>` tag and contains a letter or decimal digit. Findings give the scalar and tag. This catches spellings such as 𝐀 and ①. Ordinals ª and º, trademark ™ and information sign ℹ are allowed. `label@1` selects it; `prose@1` does not, because mathematics, units and phonetic text use these characters. Add it to prose fields that can give them up. [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
 ## Private-use and unassigned scalars
 

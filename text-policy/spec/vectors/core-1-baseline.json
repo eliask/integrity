@@ -69,7 +69,7 @@
     {
       "id": "refusal-10",
       "input_hex": "70d0b07970616c",
-      "policy": {"field": "prose@1", "packs": ["latin@1", "cyrillic-limited@1"]},
+      "policy": {"field": "label@1", "packs": ["latin@1", "cyrillic-limited@1"]},
       "expected": {"outcome": "rule", "matcher": "mixed-script-words@1", "source_ranges": [[0, 7]]}
     },
     {

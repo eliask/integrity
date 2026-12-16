@@ -843,18 +843,18 @@ fn compile_policy_reads_and_writes_policy_strings() {
     );
 
     // A refusal names the reader's error and the bytes that show it.
-    let bad = format!("tp1:{}:prose@1:latin@1:4b4c804777481ace", ed.id());
+    let bad = format!("tp1:{}:prose@1:latin@1:1529e725d7362277", ed.id());
     let check_start = bad.len() - 16;
     let cases = [
         (bad.as_str(), "checksum-mismatch", check_start, bad.len()),
         (
-            "tp2:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481acd",
+            "tp2:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276",
             "unsupported-version",
             0,
             3,
         ),
         (
-            "tp1:u19.0.0-e19.0-cldr50-r1:prose@1:latin@1:4b4c804777481acd",
+            "tp1:u19.0.0-e19.0-cldr50-r1:prose@1:latin@1:1529e725d7362276",
             "unsupported-edition",
             4,
             27,

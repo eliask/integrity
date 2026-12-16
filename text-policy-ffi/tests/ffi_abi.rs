@@ -952,7 +952,7 @@ fn policy_strings_compile_format_and_refuse_like_the_vectors() {
         assert!(message.contains("(bytes "), "{name}: {message}");
     }
 
-    let prose = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481ace";
+    let prose = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362277";
     let (_, _, message) = compile_string(prose);
     assert!(message.contains("checksum"), "{message}");
 

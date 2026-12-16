@@ -38,13 +38,16 @@ RULE_KEYS = {
     "summary",
     "description",
     "repair_effect",
-    "docs_field_action",
     "docs_data",
     "doc_target",
     "examples",
 }
+# The repertoire is a field parameter rather than a rule in the field lists, so the catalogue
+# states its action in the field table.
+REPERTOIRE_DOC_KEYS = RULE_KEYS | {"docs_field_action"}
 
-# Order matching the introductory "Field profiles" summary table in policies.md.
+# Row order of the "Field profiles" table in policies.md: every rule some field selects, and the
+# repertoire. The actions come from the field rule lists in policy.rs.
 FIELD_TABLE_ORDER = [
     "cr@1",
     "paste-debris@1",
@@ -52,14 +55,12 @@ FIELD_TABLE_ORDER = [
     "hyphen-variants@1",
     "non-nfc@1",
     "repertoire@1",
-    "mixed-script-words@1",
     "bidi-controls@1",
     "invisibles@1",
     "controls-except-lf@1",
     "tag-payloads@1",
     "private-use@1",
     "unassigned@1",
-    "styled-alphanumerics@1",
     "nonstandard-separators@1",
     "detached-marks@1",
     "excessive-marks@1",
@@ -68,7 +69,11 @@ FIELD_TABLE_ORDER = [
     "outer-whitespace@1",
     "line-breaks@1",
     "repeated-spaces@1",
+    "styled-alphanumerics@1",
+    "mixed-script-words@1",
 ]
+# How the field table names each field when only one selects a rule.
+FIELD_TABLE_SCOPE = {"prose@1": "prose only", "label@1": "labels only"}
 
 
 def slug(text):
@@ -160,6 +165,29 @@ def parse_rust_rules(ids_src: str) -> dict[str, dict]:
         meta = by_inner[const_map[c]]
         ordered[meta["id"]] = meta
     return ordered
+
+
+def parse_rust_field_rules(policy_src: str, ids_src: str) -> dict[str, dict[str, str]]:
+    """Each field's rules and actions ("reject" or "repair"), from the field rule lists in policy.rs."""
+    field_ids = {
+        const: dict(re.findall(r'FieldIdInner::(\w+)\s*=>\s*"([^"\n]+)"', ids_src))[inner]
+        for const, inner in re.findall(r"pub const (\w+): Self = Self\(FieldIdInner::(\w+)\);", ids_src)
+    }
+    rule_ids = dict(re.findall(r'RuleIdInner::(\w+)\s*=>\s*&RuleDescriptor\s*\{\s*id:\s*"([^"\n]+)"', ids_src))
+    rule_consts = {
+        const: rule_ids[inner]
+        for const, inner in re.findall(r"pub const (\w+): Self = Self\(RuleIdInner::(\w+)\);", ids_src)
+    }
+    lists = dict(re.findall(r"const (\w+): &\[RuleEntry\] = &\[(.*?)\];", policy_src, re.S))
+    fields = {}
+    for const, list_name in re.findall(r"FieldId::(\w+) => (\w+_RULES),", policy_src):
+        entries = re.findall(r"RuleEntry::new\(RuleId::(\w+), RuleAction::(Reject|Repair)\)", lists[list_name])
+        if not entries:
+            raise ValueError(f"policy.rs: no rule entries in {list_name}")
+        fields[field_ids[const]] = {rule_consts[rule]: action.lower() for rule, action in entries}
+    if set(fields) != set(field_ids.values()):
+        raise ValueError(f"policy.rs: rule lists for {sorted(fields)}, fields are {sorted(field_ids.values())}")
+    return fields
 
 
 def check_plain_ui_text(val: str, ctx: str, *, allow_empty: bool = False) -> str:
@@ -271,9 +299,27 @@ def rust_opt_str(val) -> str:
     return f"Some({rust_str(val)})" if val is not None else "None"
 
 
-def render_policies_tables(data: dict) -> tuple[str, str]:
+def field_action(rid: str, field_rules: dict[str, dict[str, str]]) -> str:
+    """The field table's action for a rule: "Refuses" or "Repairs", scoped when one field selects it."""
+    actions = {field: rules[rid] for field, rules in field_rules.items() if rid in rules}
+    if len(set(actions.values())) != 1:
+        raise ValueError(f"{rid}: the fields select it with different actions {actions}; the field table cannot show that")
+    action = {"reject": "Refuses", "repair": "Repairs"}[next(iter(actions.values()))]
+    if len(actions) == len(field_rules):
+        return action
+    return f"{action}, {FIELD_TABLE_SCOPE[next(iter(actions))]}"
+
+
+def render_policies_tables(data: dict, field_rules: dict[str, dict[str, str]]) -> tuple[str, str]:
     repertoire_doc = data["repertoire_doc"]
     rules_by_id = {r["id"]: r for r in data["rules"]}
+    selected = {rid for rules in field_rules.values() for rid in rules}
+    if set(FIELD_TABLE_ORDER) != selected | {"repertoire@1"} or len(FIELD_TABLE_ORDER) != len(set(FIELD_TABLE_ORDER)):
+        raise ValueError(
+            "FIELD_TABLE_ORDER must list each rule a field selects once, and the repertoire: "
+            f"missing {sorted(selected - set(FIELD_TABLE_ORDER))}, "
+            f"not in a field {sorted(set(FIELD_TABLE_ORDER) - selected - {'repertoire@1'})}"
+        )
 
     field_rows = [
         "| Rule | Action | What it stops |",
@@ -282,11 +328,10 @@ def render_policies_tables(data: dict) -> tuple[str, str]:
     for rid in FIELD_TABLE_ORDER:
         if rid == "repertoire@1":
             entry = repertoire_doc
+            action = entry["docs_field_action"]
         else:
             entry = rules_by_id[rid]
-        action = entry.get("docs_field_action")
-        if not action:
-            continue
+            action = field_action(rid, field_rules)
         stops = entry["summary"]
         if action.startswith("Repairs"):
             stops += f" Repair {entry['repair_effect']}."
@@ -475,6 +520,7 @@ def validate_and_render(root: Path = ROOT):
     toml_path = root / "text-policy/catalogue.toml"
     ids_src = (root / "text-policy/src/ids.rs").read_text(encoding="utf-8")
     packs_src = (root / "text-policy/src/profile/repertoire.rs").read_text(encoding="utf-8")
+    policy_src = (root / "text-policy/src/policy.rs").read_text(encoding="utf-8")
     policies_src = (root / "text-policy/docs/policies.md").read_text(encoding="utf-8")
 
     with toml_path.open("rb") as f:
@@ -512,8 +558,11 @@ def validate_and_render(root: Path = ROOT):
 
     repertoire_doc = data.get("repertoire_doc", {})
     check_plain_ui_text(repertoire_doc.get("summary", ""), "repertoire_doc.summary")
-    for rid, r in [*rules_by_id.items(), ("repertoire@1", repertoire_doc)]:
-        if unknown := set(r) - RULE_KEYS:
+    for rid, r, keys in [
+        *((rid, r, RULE_KEYS) for rid, r in rules_by_id.items()),
+        ("repertoire@1", repertoire_doc, REPERTOIRE_DOC_KEYS),
+    ]:
+        if unknown := set(r) - keys:
             raise ValueError(f"rules.{rid}: unknown keys {sorted(unknown)}")
     for rid, r in rules_by_id.items():
         meta = rust_rules[rid]
@@ -552,7 +601,7 @@ def validate_and_render(root: Path = ROOT):
         "rule content labels",
     )
 
-    field_table, fp_table = render_policies_tables(data)
+    field_table, fp_table = render_policies_tables(data, parse_rust_field_rules(policy_src, ids_src))
     tables = {"field-rules": field_table, "first-principles-rules": fp_table}
     found_markers = []
 

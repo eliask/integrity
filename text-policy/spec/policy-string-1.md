@@ -3,7 +3,7 @@
 Use a `tp1:` string to name one exact schema-1 policy in a single shell word or URL fragment. It spells the canonical expanded policy document, pins its edition and ends in a checksum, so every build either resolves it to the same document and policy digest or refuses it. Short policies leave out `tp1:`, the edition and the checksum for typing convenience; readers accept them, and writers never emit them. [Policy document schema 1](policy-document-1.md)
 
 ```text
-tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:greek-limited@1+latin@1:emoji@1=reject,graphemes=..80,paste-debris@1=off:f6cfec04250d887e
+tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:greek-limited@1+latin@1:emoji@1=reject,graphemes=..80,paste-debris@1=off:1df30f4916ee9b1f
 ```
 
 This string selects the Unicode 18 edition and the `prose@1` rules with two changes: refuse emoji and leave paste debris unrepaired. Greek and Latin letters are allowed, and a value may have at most 80 grapheme clusters. Because the rules differ from `prose@1`, the document is unnamed (`"field":null`). The final 16 hex digits begin its policy digest.
@@ -52,7 +52,7 @@ Every string uses only lowercase ASCII letters, digits and `-` `.` `@` `+` `,` `
 | `bom=strip` | `"bom":"strip-encoded-signature"`. Without it, `"bom":"text"`. |
 | Check | The first 16 hex digits of the policy digest. |
 
-The two compression bases are frozen as part of `tp1`. `custom+prose@1` starts from the 17 rules and actions of the [`prose@1` worked expansion](policy-document-1.md#prose1) and `custom+label@1` from the 20 of the [`label@1` worked expansion](policy-document-1.md#label1). Both decode to an unnamed policy, including when no settings follow. `tp1` never gains a base, because a new candidate could change the canonical string of a policy that already has one.
+The two compression bases are frozen as part of `tp1`. `custom+prose@1` starts from the 15 rules and actions of the [`prose@1` worked expansion](policy-document-1.md#prose1) and `custom+label@1` from the 20 of the [`label@1` worked expansion](policy-document-1.md#label1). Both decode to an unnamed policy, including when no settings follow. `tp1` never gains a base, because a new candidate could change the canonical string of a policy that already has one.
 
 ## Write the canonical string
 

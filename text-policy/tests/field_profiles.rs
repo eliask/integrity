@@ -556,8 +556,26 @@ fn limited_packs_refuse_characters_outside_their_spelling_and_space_rules() {
 
 #[test]
 fn cjk_fields_refuse_circled_kana() {
+    // label@1 refuses the styled letter; prose@1 permits styled letters, and the pack leaves out
+    // circled forms.
     let input = "㋐";
-    for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+    for (field_id, target, matcher, kind) in [
+        (
+            FieldId::PROSE_V1,
+            DecidingTarget::Repertoire,
+            PolicyMatcher::Repertoire,
+            FindingKind::OutsideRepertoire { scalar: '㋐' },
+        ),
+        (
+            FieldId::LABEL_V1,
+            DecidingTarget::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
+            PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
+            FindingKind::StyledCompatibility {
+                scalar: '㋐',
+                tag: DecompositionTag::Circle,
+            },
+        ),
+    ] {
         let profile = Profile::from_field(
             field_id,
             Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
@@ -569,20 +587,8 @@ fn cjk_fields_refuse_circled_kana() {
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse");
         };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::STYLED_ALPHANUMERICS_V1)
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
-                kind: FindingKind::StyledCompatibility {
-                    scalar: '㋐',
-                    tag: DecompositionTag::Circle,
-                },
-            }
-        );
+        assert_eq!(refused.deciding_refusal().target(), &target);
+        assert_eq!(refused.reason(), &RefusalReason::Rule { matcher, kind });
         assert_eq!(
             refused.attribution(),
             &Attribution::Exact(span(0, input.len() as u64))
@@ -593,45 +599,59 @@ fn cjk_fields_refuse_circled_kana() {
 #[test]
 fn mixed_script_checks_letter_and_mark_words() {
     let opts = ReportOptions::new().findings(0);
-    for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-        let profile = Profile::from_field(
-            field_id,
-            Repertoire::packs(PackSet::EUROPEAN_LIMITED),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
-        let ev = profile.evaluate_with_options("A pаypal", BUDGET, &opts);
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
-                kind: FindingKind::MixedScriptWord,
-            }
-        );
-        assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 9)));
+    let prose = Profile::from_field(
+        FieldId::PROSE_V1,
+        Repertoire::packs(PackSet::EUROPEAN_LIMITED),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        prose
+            .evaluate("A pаypal", BUDGET)
+            .accepted()
+            .unwrap()
+            .as_str(),
+        "A pаypal",
+        "prose@1 permits mixed-script words"
+    );
+    let label = Profile::from_field(
+        FieldId::LABEL_V1,
+        Repertoire::packs(PackSet::EUROPEAN_LIMITED),
+        Limits::empty(),
+        IngressConfig::default(),
+    )
+    .unwrap();
+    let ev = label.evaluate_with_options("A pаypal", BUDGET, &opts);
+    let Outcome::Refuse(refused) = ev.outcome() else {
+        panic!("expected Refuse");
+    };
+    assert_eq!(
+        refused.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
+    );
+    assert_eq!(
+        refused.reason(),
+        &RefusalReason::Rule {
+            matcher: PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
+            kind: FindingKind::MixedScriptWord,
+        }
+    );
+    assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 9)));
 
-        let input = "x\u{FEFF}éа";
-        let ev2 = profile.evaluate(input, BUDGET);
-        let Outcome::Refuse(refused2) = ev2.outcome() else {
-            panic!("expected Refuse");
-        };
-        assert_eq!(
-            refused2.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
-        );
-        assert_eq!(
-            refused2.attribution(),
-            &Attribution::Disjoint(SpanSet::new(vec![span(0, 1), span(4, 8)]).unwrap())
-        );
-    }
+    let input = "x\u{FEFF}éа";
+    let ev2 = label.evaluate(input, BUDGET);
+    let Outcome::Refuse(refused2) = ev2.outcome() else {
+        panic!("expected Refuse");
+    };
+    assert_eq!(
+        refused2.deciding_refusal().target(),
+        &DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1)
+    );
+    assert_eq!(
+        refused2.attribution(),
+        &Attribution::Disjoint(SpanSet::new(vec![span(0, 1), span(4, 8)]).unwrap())
+    );
 
     let standalone = Profile::from_resolved_policy(
         PolicyBuilder::new()
@@ -956,13 +976,11 @@ fn frozen_profiles_have_exact_ordered_rules() {
         (RuleId::HYPHEN_VARIANTS_V1, Repair),
         (RuleId::INVISIBLES_V1, Reject),
         (RuleId::LINE_END_WHITESPACE_V1, Repair),
-        (RuleId::MIXED_SCRIPT_WORDS_V1, Reject),
         (RuleId::NON_NFC_V1, Repair),
         (RuleId::NONSTANDARD_SEPARATORS_V1, Reject),
         (RuleId::PASTE_DEBRIS_V1, Repair),
         (RuleId::PRIVATE_USE_V1, Reject),
         (RuleId::SPACE_VARIANTS_V1, Repair),
-        (RuleId::STYLED_ALPHANUMERICS_V1, Reject),
         (RuleId::TAG_PAYLOADS_V1, Reject),
         (RuleId::UNASSIGNED_V1, Reject),
     ];
@@ -1067,6 +1085,12 @@ fn frozen_profile_boundaries_and_refusals() {
     ] {
         let text = format!("a{scalar}b");
         for profile in [&prose, &label] {
+            // prose@1 permits styled letters, so its pack refuses 𝐀 instead.
+            let target = if scalar == '𝐀' && profile.field_id() == Some(FieldId::PROSE_V1) {
+                DecidingTarget::Repertoire
+            } else {
+                target
+            };
             let ev = profile.evaluate(text.as_str(), BUDGET);
             if scalar == '\r' && profile.field_id() == Some(FieldId::PROSE_V1) {
                 assert_eq!(ev.accepted().unwrap().as_str(), "a\nb");
@@ -1169,6 +1193,7 @@ fn multilingual_display_name_and_prose_corpus() {
     for (input, expected_rule) in [
         ("p\u{0430}ypal", RuleId::MIXED_SCRIPT_WORDS_V1),
         ("\u{24B6}dmin", RuleId::STYLED_ALPHANUMERICS_V1),
+        ("p\u{1D41A}ypal", RuleId::STYLED_ALPHANUMERICS_V1),
         ("a\tb", RuleId::CONTROLS_EXCEPT_LF_V1),
         ("a\u{1680}b", RuleId::NONSTANDARD_SEPARATORS_V1),
         ("a\u{3000}b", RuleId::NONSTANDARD_SEPARATORS_V1),

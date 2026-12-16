@@ -1,6 +1,6 @@
 # Rule incidence in multilingual text
 
-In 7,976 edited sentences in eight languages, most rules match nothing or match real defects, and readers see the same: `prose@1` with any writing system refuses 13 sentences and the browser extension warns for 22, each for a defect in the source text such as an accent with no letter to attach to. 3% of Persian sentences contain a zero-width non-joiner beside a space or punctuation, which `invisibles@1` and `paste-debris@1` both match as paste debris and the paste-debris repair deletes. Keep `non-nfc@1` a repair, since 30% of Yoruba and 9% of Hindi sentences are not in NFC.
+In 7,976 edited sentences in eight languages, most rules match nothing or match real defects, and readers see the same: `prose@1` with any writing system refuses 12 sentences and the browser extension warns for 22, each for a defect in the source text such as an accent with no letter to attach to. 3% of Persian sentences contain a zero-width non-joiner beside a space or punctuation, which `invisibles@1` and `paste-debris@1` both match as paste debris and the paste-debris repair deletes. Keep `non-nfc@1` a repair, since 30% of Yoruba and 9% of Hindi sentences are not in NFC.
 
 ## What was counted
 
@@ -14,7 +14,7 @@ FLORES sentences are professional translations of the same 997 English sentences
 
 **Persian zero-width non-joiners.** The Persian sentences contain 1,712 U+200C ZERO WIDTH NON-JOINER. `invisibles@1` passes the 1,675 in 713 sentences that sit between two Persian letters. 9 of those follow a letter that never joins to the left, mostly REH (U+0631), before the plural suffix spelled U+0647 U+0627, which is standard Persian spelling. The other 37, in 34 sentences (3%), sit beside a space or punctuation, where they cannot affect display: 33 directly before a space, mostly after the Arabic comma (U+060C) or after the tanwin mark U+064B, and 4 at the start of a word. `invisibles@1` and `paste-debris@1` both match these 37, and the paste-debris repair deletes them. A policy that refuses `invisibles@1` without that repair refuses the 34 sentences. They also produce all 21 of Persian's `detached-marks@1` matches, because after punctuation or a space they have no base to attach to. Under `prose@1` with an unrestricted repertoire, the repair removes them, and with them every `invisibles@1` and `detached-marks@1` match, before the guard checks the text.
 
-**Mixed-script words.** `mixed-script-words@1` matches one Persian sentence, in which a Latin "i" replaces the final YEH (U+06CC) of a word: a real substitution of the kind the rule exists for. It matches nothing in Thai, where the Latin abbreviation "wfh" sits inside a clause written without spaces, or in Arabic, where a Latin name follows the prefix LAM (U+0644) and TATWEEL (U+0640), which is ordinary Arabic typography. A word ends at tatweel after a cursive letter such as LAM, and where a script written without spaces between words meets another script, unless those letters sit inside a word of one other script.
+**Mixed-script words.** `mixed-script-words@1` matches one Persian sentence, in which a Latin "i" replaces the final YEH (U+06CC) of a word: a real substitution of the kind the rule exists for. `label@1` refuses that sentence; `prose@1`, which leaves the rule out, accepts it. It matches nothing in Thai, where the Latin abbreviation "wfh" sits inside a clause written without spaces, or in Arabic, where a Latin name follows the prefix LAM (U+0644) and TATWEEL (U+0640), which is ordinary Arabic typography. A word ends at tatweel after a cursive letter such as LAM, and where a script written without spaces between words meets another script, unless those letters sit inside a word of one other script.
 
 **Normalization.** `non-nfc@1` matched 297 Yoruba sentences (30%), with 1,985 segments that spell a tone mark or the dot below as a separate combining character, such as n followed by U+0300 COMBINING GRAVE ACCENT. It matched 90 Hindi sentences (9%). Of their 131 segments, 129 use a precomposed nukta letter such as U+095E DEVANAGARI LETTER FA, which NFC decomposes, and 2 type the nukta after the virama. In Arabic it matched 10 sentences that type SHADDA (U+0651) before FATHA or KASRA, the reverse of canonical order. These are ordinary spellings, and both field profiles repair this rule rather than refuse it.
 
@@ -174,15 +174,14 @@ Each sentence was evaluated as it stands under `prose@1` and `label@1` with any 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Sentences | 997 | 997 | 997 | 997 | 997 | 997 | 997 | 997 |
 | **`prose@1`** | | | | | | | | |
-| Passed unchanged | 997 | 851 | 775 | 962 | 967 | 997 | 887 | 698 |
+| Passed unchanged | 997 | 851 | 775 | 963 | 967 | 997 | 887 | 698 |
 | Passed with repairs | · | 146 | 221 | 34 | 28 | · | 109 | 291 |
 | Repaired by `non-nfc@1` | · | · | · | · | 9 | · | 89 | 291 |
 | Repaired by `paste-debris@1` | · | · | 2 | 34 | · | · | 7 | · |
 | Repaired by `space-variants@1` | · | 146 | · | · | · | · | · | · |
 | Repaired by `line-end-whitespace@1` | · | 2 | 219 | · | 19 | · | 13 | · |
-| Refused | · | · | 1 | 1 | 2 | · | 1 | 8 |
+| Refused | · | · | 1 | · | 2 | · | 1 | 8 |
 | Refused by `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
-| Refused by `mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
 | **`label@1`** | | | | | | | | |
 | Passed unchanged | 996 | 847 | 774 | 959 | 967 | 997 | 878 | 696 |
 | Passed with repairs | · | 146 | 221 | 37 | 28 | · | 111 | 293 |
@@ -196,7 +195,7 @@ Each sentence was evaluated as it stands under `prose@1` and `label@1` with any 
 | Refused by `mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
 <!-- END TABLE: decisions -->
 
-The fields refuse ordinary edited text only for its own typing errors: `prose@1` refuses 13 of the 7,976 sentences, 12 for an accent or vowel sign with no letter to attach to and 1 for the Latin letter in a Persian word, and `label@1` also refuses the 13 with a double space.
+The fields refuse ordinary edited text only for its own typing errors and the one lookalike: `prose@1` refuses 12 of the 7,976 sentences, each for an accent or vowel sign with no letter to attach to, and `label@1` also refuses the 13 with a double space and the Persian sentence with a Latin letter in a word.
 
 With `latin@1` in place of any writing system, the English, French and Yoruba sentences give these decisions.
 
@@ -267,19 +266,19 @@ For the project fixtures, the table gives the decisions of both fields with any 
 <!-- BEGIN TABLE: fixture-outcomes -->
 | Fixture | `prose@1` | `label@1` | Extension headline |
 | --- | --- | --- | --- |
-| `maths/area-unit` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
-| `maths/mass-energy` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript two` |
-| `maths/subscripts` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
-| `maths/water` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 subscript two` |
-| `maths/number-sets` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
+| `maths/area-unit` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
+| `maths/mass-energy` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript two` |
+| `maths/subscripts` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
+| `maths/water` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 subscript two` |
+| `maths/number-sets` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · Styled letters and digits (2)` |
 | `maths/fraction-degree` | passes | passes | names: `Latin text` |
-| `maths/bold-vector` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical bold small v` |
-| `maths/prime-minus` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript two` |
+| `maths/bold-vector` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical bold small v` |
+| `maths/prime-minus` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript two` |
 | `maths/inequality` | passes | passes | names: `Latin text` |
 | `maths/temperature` | passes | passes | names: `Latin text` |
-| `maths/exponent` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript three` |
-| `maths/ordinal` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits (2)` |
-| `maths/italic-variable` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical italic small x` |
+| `maths/exponent` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 superscript three` |
+| `maths/ordinal` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits (2)` |
+| `maths/italic-variable` | passes | refuses: `styled-alphanumerics@1` | names: `Latin text · 1 mathematical italic small x` |
 | `braille/two-words` | passes | passes | names: `Braille text` |
 | `braille/blank-only` | passes | refuses: `blank@1` | names: `Braille text` |
 | `braille/inside-latin` | passes | passes | names: `Latin and Braille text` |
@@ -300,7 +299,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `words/arabic-tatweel` | passes | passes | names: `Latin and Arabic text` |
 | `words/chinese-greek` | passes | passes | names: `Han and Greek text` |
 | `words/japanese-latin` | passes | passes | names: `Katakana and Latin text` |
-| `altered/cyrillic-a` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
 | `altered/zwsp-command` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |
 | `altered/rlo-filename` | refuses: `bidi-controls@1` | refuses: `bidi-controls@1` | warns: `Direction controls: right-to-left override · U+202E` |
 | `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | warns: `Control characters: bell · U+0007` |
@@ -318,19 +317,19 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/replacement` | passes | passes | names: `Latin text` |
 | `altered/latin-zwnj` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: zero width non-joiner · U+200C` |
 | `altered/emoji-zwnj` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: zero width non-joiner · U+200C` |
-| `altered/persian-latin-i` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: <0645><0631><062F>[i] · Latin U+0069` |
-| `altered/greek-o` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<03BF>][<03BF>]gle` |
-| `altered/thai-cyrillic-a` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
-| `altered/tatweel-cyrillic-a` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
-| `altered/bold-letter` | refuses: `styled-alphanumerics@1` | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits: mathematical bold small a · <1D41A>` |
-| `altered/tatweel-split` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0640>][<0430>][<0640>]ypal` |
-| `altered/thai-insertion` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: ba[<0E17>]k · Thai U+0E17` |
-| `altered/lao-insertion` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: yo[<0E9A>]tube · Lao U+0E9A` |
-| `altered/khmer-insertion` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: face[<1794>]ook · Khmer U+1794` |
-| `altered/myanmar-insertion` | refuses: `mixed-script-words@1` | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<101D>]ogle · Myanmar U+101D` |
+| `altered/persian-latin-i` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: <0645><0631><062F>[i] · Latin U+0069` |
+| `altered/greek-o` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<03BF>][<03BF>]gle` |
+| `altered/thai-cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/tatweel-cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
+| `altered/bold-letter` | passes | refuses: `styled-alphanumerics@1` | warns: `Styled letters and digits: mathematical bold small a · <1D41A>` |
+| `altered/tatweel-split` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0640>][<0430>][<0640>]ypal` |
+| `altered/thai-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: ba[<0E17>]k · Thai U+0E17` |
+| `altered/lao-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: yo[<0E9A>]tube · Lao U+0E9A` |
+| `altered/khmer-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: face[<1794>]ook · Khmer U+1794` |
+| `altered/myanmar-insertion` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: g[<101D>]ogle · Myanmar U+101D` |
 <!-- END TABLE: fixture-outcomes -->
 
-Of the 28 altered fixtures, both fields refuse 20, including the 10 that hide a letter of another script in a word and the mathematical bold a in `altered/bold-letter`. They delete the hidden character from 4 with the paste-debris repair, trim the trailing spaces from 1 and pass the 3 whose effect no rule matches. The extension warns for 22. It names `altered/private-use` without a warning, as it does every private-use character, and `altered/zalgo` without a warning as a letter with separate accents: `non-nfc@1` and `excessive-marks@1` both match its stack of eight marks, and the extension names a spot by the first of its rules in catalogue order, which here is the quiet one.
+Of the 28 altered fixtures, `label@1` refuses 20: the 10 that hide a letter of another script in a word, the mathematical bold a in `altered/bold-letter` and 9 others, which `prose@1` refuses too. Both delete the hidden character from 4 with the paste-debris repair, trim the trailing spaces from 1 and pass the 3 whose effect no rule matches. `prose@1` passes the 10 mathematical fixtures with styled letters or digits, and `label@1` refuses them. The extension warns for 22 altered fixtures, including `altered/bold-letter`, and for the ordinal 1ˢᵗ, whose two styled letters touch. It names `altered/private-use` without a warning, as it does every private-use character, and `altered/zalgo` without a warning as a letter with separate accents: `non-nfc@1` and `excessive-marks@1` both match its stack of eight marks, and the extension names a spot by the first of its rules in catalogue order, which here is the quiet one.
 
 ## Sources and reproduction
 

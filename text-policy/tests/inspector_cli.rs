@@ -1890,7 +1890,7 @@ fn anatomy_bounds_massive_grapheme_excerpt_and_respects_zero_findings() {
 
 #[test]
 fn policy_strings_select_policies_and_report_the_pinned_string() {
-    let pinned = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481acd";
+    let pinned = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276";
 
     // A pinned string is used as given, with nothing extra on stderr.
     let output = pipe(&["--policy-string", pinned, "--json"], b"Hello");
@@ -1967,16 +1967,16 @@ fn policy_strings_select_policies_and_report_the_pinned_string() {
         (
             &[
                 "--policy-string",
-                "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481ace",
+                "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362277",
             ][..],
-            "invalid policy string: checksum does not match the policy at \"4b4c804777481ace\" (bytes 44..60)",
+            "invalid policy string: checksum does not match the policy at \"1529e725d7362277\" (bytes 44..60)",
         ),
         (
-            &["--policy-string", "prose@1:latin@1:4b4c804777481acd"][..],
+            &["--policy-string", "prose@1:latin@1:1529e725d7362276"][..],
             "only a tp1: string carries a checksum",
         ),
         (
-            &["--policy-string", "tp1:prose@1:latin@1:4b4c804777481acd"][..],
+            &["--policy-string", "tp1:prose@1:latin@1:1529e725d7362276"][..],
             "expected an edition ID",
         ),
         (

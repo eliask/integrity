@@ -2301,7 +2301,7 @@
       "policy": {
         "schema": 1,
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
+        "field": "label@1",
         "ingress": {
           "mode": "strict",
           "bom": "text"
@@ -2344,7 +2344,7 @@
       "policy": {
         "schema": 1,
         "edition": "u18.0.0-e18.0-cldr49-r1",
-        "field": "prose@1",
+        "field": "label@1",
         "ingress": {
           "mode": "strict",
           "bom": "text"

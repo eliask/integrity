@@ -10,7 +10,7 @@ When a receiving system limits length in UTF-8 bytes, Unicode scalars, UTF-16 co
 | --- | --- | --- |
 | Byte, scalar, UTF-16, or grapheme bounds | `PolicyBuilder::min_limit` / `max_limit` | Measured on final output `y`. |
 | Multiline body text | `FieldId::PROSE_V1` with `Repertoire` | Repairs CR and line-end whitespace; checks rejected rules and optional repertoire before NFC; `prose@1` accepts `Unrestricted` or packs. |
-| Compact single-line labels and display names | `FieldId::LABEL_V1` with `Repertoire` | Trims outer whitespace, normalizes spaces/hyphens, rejects line breaks, repeated spaces, and `blank@1`; `label@1` accepts `Unrestricted` or packs. |
+| Compact single-line labels and display names | `FieldId::LABEL_V1` with `Repertoire` | Trims outer whitespace, normalizes spaces/hyphens, rejects line breaks, repeated spaces, styled letters, mixed-script words and `blank@1`; `label@1` accepts `Unrestricted` or packs. |
 | Rich-text span preservation | `AdmissionRequirements::new().with_require_edit_map(true)` | Projects original spans with `EditMap::project_span`; refuses ambiguous or deleted spans. |
 
 ## Adapter-specific checks

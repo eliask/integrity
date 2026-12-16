@@ -145,12 +145,7 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     await checkInvariants("Single-line label 1280x800");
     await capture("increment-d-label-1280x800");
 
-    // --- 2. Example #5: Latin word containing a Cyrillic letter ---
-    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");
-    await cdp.waitFor(
-      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').getAttribute('aria-pressed') === 'true'",
-      "Return to Multiline prose",
-    );
+    // --- 2. Example #5: Latin word containing a Cyrillic letter, which the label refuses ---
     await cdp.evaluate(`(() => {
       const sel = document.querySelector('[data-role="example-select"]');
       sel.value = 'mixed-script-spoof';
@@ -174,6 +169,13 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
     assert.match(mixedCheck.detail, /Script: Cyrillic/);
     await checkInvariants("Mixed-script Example #5 1280x800");
     await capture("increment-d-mixed-script-1280x800");
+
+    // Multiline prose permits mixed-script words.
+    await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').getAttribute('aria-pressed') === 'true' && document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
+      "Multiline prose accepts the mixed-script example",
+    );
 
     // --- 3. Allowed characters (writing-system packs) & empty-pack fail-closed ---
     await cdp.evaluate(`(() => {

@@ -405,13 +405,11 @@ const PROSE_V1_RULES: &[RuleEntry] = &[
     RuleEntry::new(RuleId::HYPHEN_VARIANTS_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::INVISIBLES_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::LINE_END_WHITESPACE_V1, RuleAction::Repair),
-    RuleEntry::new(RuleId::MIXED_SCRIPT_WORDS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::NON_NFC_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::NONSTANDARD_SEPARATORS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::PASTE_DEBRIS_V1, RuleAction::Repair),
     RuleEntry::new(RuleId::PRIVATE_USE_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::SPACE_VARIANTS_V1, RuleAction::Repair),
-    RuleEntry::new(RuleId::STYLED_ALPHANUMERICS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::TAG_PAYLOADS_V1, RuleAction::Reject),
     RuleEntry::new(RuleId::UNASSIGNED_V1, RuleAction::Reject),
 ];

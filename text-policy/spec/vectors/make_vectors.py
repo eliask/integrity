@@ -119,14 +119,17 @@ def rule_entries(reject, repair):
 FIELD_REJECTS = [
     "tag-payloads@1", "bidi-controls@1", "invisibles@1",
     "controls-except-lf@1", "nonstandard-separators@1",
-    "styled-alphanumerics@1", "private-use@1", "unassigned@1",
-    "excessive-marks@1", "detached-marks@1", "mixed-script-words@1",
+    "private-use@1", "unassigned@1",
+    "excessive-marks@1", "detached-marks@1",
 ]
 PASTE_REPAIRS = ["cr@1", "paste-debris@1", "space-variants@1", "hyphen-variants@1"]
 FIELD_ACTIONS = {
     "prose@1": (FIELD_REJECTS, [*PASTE_REPAIRS, "line-end-whitespace@1", "non-nfc@1"]),
     "label@1": (
-        [*FIELD_REJECTS[:-1], "line-breaks@1", "repeated-spaces@1", "blank@1", FIELD_REJECTS[-1]],
+        [
+            *FIELD_REJECTS, "line-breaks@1", "repeated-spaces@1", "blank@1",
+            "styled-alphanumerics@1", "mixed-script-words@1",
+        ],
         [*PASTE_REPAIRS, "outer-whitespace@1", "non-nfc@1"],
     ),
 }
@@ -285,14 +288,17 @@ def policy_string_examples(edition_sha256):
         "emoji@1": "reject",
     }
     tie_label_prose = {
-        **{rule: action for rule, action in prose.items() if rule != "line-end-whitespace@1"},
-        "outer-whitespace@1": "repair",
+        **prose,
+        "line-end-whitespace@1": "reject",
+        "blank@1": "reject",
+        "mixed-script-words@1": "reject",
+        "repeated-spaces@1": "reject",
     }
     tie_prose_empty = {
         rule: prose[rule]
         for rule in (
-            "bidi-controls@1", "controls-except-lf@1", "detached-marks@1", "excessive-marks@1",
-            "mixed-script-words@1", "nonstandard-separators@1", "styled-alphanumerics@1",
+            "bidi-controls@1", "controls-except-lf@1", "cr@1", "detached-marks@1", "excessive-marks@1",
+            "nonstandard-separators@1", "unassigned@1",
         )
     }
     documents = {

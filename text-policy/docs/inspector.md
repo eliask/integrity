@@ -68,11 +68,11 @@ A `tp1:` string names one exact policy, including its Unicode edition, and ends 
 
 ```sh
 text-inspect --print-policy-string --field prose@1 --allow latin@1
-# tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481acd
-text-inspect --policy-string tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:4b4c804777481acd copied.txt
+# tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276
+text-inspect --policy-string tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276 copied.txt
 ```
 
-You can also type a short policy, which leaves out `tp1:`, the edition and the checksum, such as `custom+prose@1:latin@1:emoji@1=reject` for `prose@1` that also refuses emoji. A short policy uses the newest edition in this build, so `text-inspect` writes the `tp1:` string it resolved to on standard error, here `policy: tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:latin@1:emoji@1=reject:940ccca47a315a22`. Keep that string, because the same short policy can mean a different policy after an edition upgrade. Policy reports from `--json` include the `tp1:` string as `policy.policy_string`.
+You can also type a short policy, which leaves out `tp1:`, the edition and the checksum, such as `custom+prose@1:latin@1:emoji@1=reject` for `prose@1` that also refuses emoji. A short policy uses the newest edition in this build, so `text-inspect` writes the `tp1:` string it resolved to on standard error, here `policy: tp1:u18.0.0-e18.0-cldr49-r1:custom+prose@1:latin@1:emoji@1=reject:4d096aeab22ee7b9`. Keep that string, because the same short policy can mean a different policy after an edition upgrade. Policy reports from `--json` include the `tp1:` string as `policy.policy_string`.
 
 `text-inspect` accepts only the canonical spelling: packs and settings in ASCII order, no setting that repeats the profile, and the shortest profile for an unnamed policy. An invalid string exits 2 and names the defect and the bytes that show it. [Policy string specification](../spec/policy-string-1.md)
 

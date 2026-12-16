@@ -196,13 +196,11 @@ Expanded document
     {"action":"repair","id":"hyphen-variants@1","stages":["repair-input","output-postcondition"]},
     {"action":"reject","id":"invisibles@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"line-end-whitespace@1","stages":["repair-input","output-postcondition"]},
-    {"action":"reject","id":"mixed-script-words@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"non-nfc@1","stages":["repair-input","output-postcondition"]},
     {"action":"reject","id":"nonstandard-separators@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"paste-debris@1","stages":["repair-input","output-postcondition"]},
     {"action":"reject","id":"private-use@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"repair","id":"space-variants@1","stages":["repair-input","output-postcondition"]},
-    {"action":"reject","id":"styled-alphanumerics@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"reject","id":"tag-payloads@1","stages":["candidate-rejection","output-rejection"]},
     {"action":"reject","id":"unassigned@1","stages":["candidate-rejection","output-rejection"]}
   ],
@@ -211,7 +209,7 @@ Expanded document
 }
 ```
 
-Policy digest `4b4c804777481acd27c747aa00b4a7d4af2b0abf491c2d716c9b7d742c8ae726`.
+Policy digest `1529e725d7362276077de9465684f6378cf9959d311dab703129444a3712d43f`.
 
 ### `label@1`
 

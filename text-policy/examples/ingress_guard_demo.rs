@@ -309,9 +309,11 @@ fn run_shared_execution_isolation(profile: &Profile) -> Result<(), Box<dyn Error
 
 fn main() -> Result<(), Box<dyn Error>> {
     let packs = PackSet::new([PackId::LATIN_V1, PackId::CYRILLIC_LIMITED_V1])?;
+    // prose@1 leaves mixed-script words to the caller; this guard refuses them.
     let resolved = PolicyBuilder::new()
         .field(FieldId::PROSE_V1)
         .repertoire(Repertoire::packs(packs))
+        .reject(RuleId::MIXED_SCRIPT_WORDS_V1)
         .build()?;
     let profile = Profile::from_resolved_policy(resolved.clone())?;
     let spec = PolicySpec::parse_str(&profile.effective_policy()?)?;

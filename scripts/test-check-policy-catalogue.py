@@ -28,6 +28,7 @@ class PolicyCatalogueTests(unittest.TestCase):
             for rel in [
                 "text-policy/catalogue.toml",
                 "text-policy/src/ids.rs",
+                "text-policy/src/policy.rs",
                 "text-policy/src/profile/repertoire.rs",
                 "text-policy/docs/policies.md",
                 "integrity-debugger-wasm/src/generated_catalogue.rs",
@@ -94,6 +95,22 @@ class PolicyCatalogueTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "disallowed implementation token"):
+                MOD.validate_and_render(tmp_root)
+            toml_file.write_text(orig_toml, encoding="utf-8")
+
+            # 5. The field table lists exactly the rules the fields in policy.rs select
+            policy_file = tmp_root / "text-policy/src/policy.rs"
+            tag_payloads = "    RuleEntry::new(RuleId::TAG_PAYLOADS_V1, RuleAction::Reject),\n"
+            self.assertIn(tag_payloads, policy_file.read_text(encoding="utf-8"))
+            policy_file.write_text(
+                policy_file.read_text(encoding="utf-8").replace(
+                    tag_payloads,
+                    "    RuleEntry::new(RuleId::EMOJI_V1, RuleAction::Reject),\n" + tag_payloads,
+                    1,
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "FIELD_TABLE_ORDER"):
                 MOD.validate_and_render(tmp_root)
 
 

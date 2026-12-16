@@ -111,7 +111,7 @@ The guard annotations in rows 12, 17 and 18 give the normative evaluation stage.
 | 7 | `\ue000a\U0001d400` | `-R private-use -R styled-alphanumerics` | `(Rule, styled-alphanumerics@1, input)` | `[4,8)` |
 | 8 | `\ufdd0a\ue000` | `-R private-use -R unassigned` | `(Rule, private-use@1, input)` | `[4,7)` |
 | 9 | `p\u0430ypal` | `P` | `(Rule, Repertoire, input)` | `[1,3)` |
-| 10 | `p\u0430ypal` | `P -A cyrillic-limited` | `(Rule, mixed-script-words@1, input)` | `[0,7)` |
+| 10 | `p\u0430ypal` | `L -A cyrillic-limited` | `(Rule, mixed-script-words@1, input)` | `[0,7)` |
 | 11 | `\u0301a` | `P` | `(Rule, detached-marks@1, input)` | `[0,2)` |
 | 12 | `\u212a` | `P` | `(Rule, Repertoire, input)` | `[0,3)`, candidate |
 | 13 | `a  b\nc` | `L` | `(Rule, line-breaks@1, input)` | `[4,5)` |
@@ -337,4 +337,4 @@ The accepted-domain restriction matters. For example `"\u{212A}"` and `"K"` are 
 
 The table pairs were checked with the current inspector and `latin@1`, using `--write` to compare accepted output bytes. The last label row returned a `repeated-spaces@1` refusal for the first input.
 
-The schema vectors pin `prose@1` plus `latin@1` to edition digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` and policy digest `4b4c804777481acd27c747aa00b4a7d4af2b0abf491c2d716c9b7d742c8ae726`, alongside vectors for `label@1` and custom/derived policies. [Independent vectors](vectors/vectors.json)
+The schema vectors pin `prose@1` plus `latin@1` to edition digest `6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded` and policy digest `1529e725d7362276077de9465684f6378cf9959d311dab703129444a3712d43f`, alongside vectors for `label@1` and custom/derived policies. [Independent vectors](vectors/vectors.json)

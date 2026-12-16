@@ -625,7 +625,7 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         IngressConfig::strict_text(),
     )
     .unwrap();
-    let expected_prose_digest = "4b4c804777481acd27c747aa00b4a7d4af2b0abf491c2d716c9b7d742c8ae726";
+    let expected_prose_digest = "1529e725d7362276077de9465684f6378cf9959d311dab703129444a3712d43f";
 
     for profile in [&prose_from_spec, &prose_from_doc, &prose_from_field] {
         assert_eq!(profile.edition(), Edition::U18_0_2026);

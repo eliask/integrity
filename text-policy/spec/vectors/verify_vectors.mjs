@@ -182,11 +182,9 @@ const FROZEN_FIELD_RULES = {
         { id: "tag-payloads@1", action: "reject" },
         { id: "private-use@1", action: "reject" },
         { id: "unassigned@1", action: "reject" },
-        { id: "styled-alphanumerics@1", action: "reject" },
         { id: "nonstandard-separators@1", action: "reject" },
         { id: "excessive-marks@1", action: "reject" },
         { id: "detached-marks@1", action: "reject" },
-        { id: "mixed-script-words@1", action: "reject" },
         { id: "cr@1", action: "repair" },
         { id: "paste-debris@1", action: "repair" },
         { id: "space-variants@1", action: "repair" },
@@ -480,7 +478,7 @@ const checks = [
 
 const PINNED_SHA256 = {
     edition: "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded",
-    "prose@1": "4b4c804777481acd27c747aa00b4a7d4af2b0abf491c2d716c9b7d742c8ae726",
+    "prose@1": "1529e725d7362276077de9465684f6378cf9959d311dab703129444a3712d43f",
     "label@1": "aa37a523e2713c1c29586f93f06077c8a7775dae75de95c96d38f4ec1ef6cbc4",
     custom: "fb8cf5d99ebf8183684b4c47ff4b661481c0e51ac684f35baec33ac24bcd75fe",
 };
