@@ -25,6 +25,8 @@ Each answer leaves the next question open. A recipient can survive the interacti
 
 In the [PDF incident](../paste/cases/pdf-to-terminal.md), a printed bracket became U+0003 on the clipboard. Given only that character, a downstream repair cannot distinguish the bracket from a source that actually contained U+0003. It can refuse the character or display it visibly. Recovering the bracket requires further evidence, such as a trustworthy glyph mapping. A perfect copy of the clipboard can still be a poor copy of the page.
 
+The terminal chain shows the same limit one step later. Once a paste has lost its framing, the rest of it reaches the shell as the same bytes a person would type, and only typed text should run. Nothing the shell observes separates the two, by construction. The measurements show the failure happening, not the equivalence: even with a guard protecting the prompt, a pasted Ctrl+C that arrived in the few milliseconds after a command exited, before the guard took effect, let a later line run in 96 of 149 Bash trials and 178 of 178 zsh trials. A stalled paste looks like a finished one until more bytes arrive, and an end marker inside pasted text looks like the real one; the conformance suite keeps both as rows no route can pass. [Paste at command end](../paste/evidence/2026-12-10-races.md#a-paste-as-a-command-ends) · [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass)
+
 Now grant perfect extraction and [delivery to the intended program](../paste/docs/model.md). Consider a hypothetical editor with consecutive replacement prompts A and B. Both accept the same text.
 
 | History | Order of events | Required effect |
@@ -35,8 +37,6 @@ Now grant perfect extraction and [delivery to the intended program](../paste/doc
 Suppose the receiver sees only the text, the program identity and the current prompt B. The observations agree. Any decision based solely on them must give the same answer in both rows. Randomization gives the same distribution of answers. Neither can guarantee both results.
 
 More generally, for each observation, collect the histories that can produce it. A local decision can meet the specification only if those histories share at least one permissible action. For a single decision with an unrestricted choice of action, that condition also suffices. It says nothing about whether a particular implementation can compute or enforce the choice in time.
-
-Terminals already contain such pairs. Text still arriving when a command exits reaches the shell as ordinary input, byte for byte the same as text typed at the prompt, and only typed text should run. Even with a guard protecting the prompt, a pasted Ctrl+C that arrived in the few milliseconds after a command exited, before the guard took effect, let a later line run in 96 of 149 Bash trials and 178 of 178 zsh trials. A stalled paste looks like a finished one until more bytes arrive, and an end marker inside pasted text looks like the real one. The conformance suite keeps these as rows no route can pass. [Paste at command end](../paste/evidence/2026-12-10-races.md#a-paste-as-a-command-ends) · [Limits no route can pass](../paste/evidence/2026-12-14-conformance.md#limits-no-route-can-pass)
 
 Allow refusal in both rows and the contradiction disappears. So does the promise to serve the second request. Allow a fresh question to the user and the available information changes. Prevent A from closing until its pending operations settle and the first history may become unreachable. Check how cancellation and a stalled sender affect that last design.
 
@@ -57,7 +57,7 @@ This design assumes cooperating components and a reliable association between th
 
 Suppose the editor exits while another component still advertises A. A replacement editor starts. It must have no way to accept the old request as input for a new interaction. For example, scope identifiers to a fresh editor lifetime and require a matching live interaction at commit. A stale advertisement can then cause a failed attempt without authorizing an edit.
 
-A protocol that travels in the same byte stream as input has one more requirement. An offer that no component accepted still reaches whatever reads the stream next, so it must be inert there. Bracketed paste markers are not: if a program that turned on bracketed paste exits without turning it off, the next program receives each paste as an escape followed by keys it may act on.
+A protocol that shares a stream with ordinary input adds one more requirement. An operation must stay harmless to every consumer that has not accepted responsibility for interpreting it, including while acceptance is still being negotiated. Otherwise the protocol moves the original problem into its own setup. Bracketed paste markers fail this: if a program that turned on bracketed paste exits without turning it off, the next program receives each paste as an escape followed by keys it may act on. If any program might read the stream, no nonempty in-band offer may be harmless to all of them; the design then has to constrain who reads, keep the negotiation apart, or use another channel.
 
 Track three results separately.
 
