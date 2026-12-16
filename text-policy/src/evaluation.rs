@@ -3725,39 +3725,41 @@ mod slice_b_tests {
 
         let budget = Budget::for_max_input(65_536);
 
-        for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-            for (rep_name, rep) in &repertoires {
-                let profile = Profile::from_field(
-                    Edition::U18_0_2026,
-                    field,
-                    rep.clone(),
-                    Limits::empty(),
-                    IngressConfig::default(),
-                )
-                .unwrap();
-                for text in &samples {
-                    for opts in &option_sets {
-                        let actual = evaluate_one_shot_with_modes(
-                            &profile,
-                            Input::str(text),
-                            budget,
-                            opts,
-                            true,
-                            true,
-                        );
-                        let oracle = evaluate_one_shot_with_modes(
-                            &profile,
-                            Input::str(text),
-                            budget,
-                            opts,
-                            false,
-                            false,
-                        );
-                        assert_eval_parity(
-                            &actual,
-                            &oracle,
-                            &format!("{field}/{rep_name}/len={}", text.len()),
-                        );
+        for &edition in Edition::installed() {
+            for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+                for (rep_name, rep) in &repertoires {
+                    let profile = Profile::from_field(
+                        edition,
+                        field,
+                        rep.clone(),
+                        Limits::empty(),
+                        IngressConfig::default(),
+                    )
+                    .unwrap();
+                    for text in &samples {
+                        for opts in &option_sets {
+                            let actual = evaluate_one_shot_with_modes(
+                                &profile,
+                                Input::str(text),
+                                budget,
+                                opts,
+                                true,
+                                true,
+                            );
+                            let oracle = evaluate_one_shot_with_modes(
+                                &profile,
+                                Input::str(text),
+                                budget,
+                                opts,
+                                false,
+                                false,
+                            );
+                            assert_eval_parity(
+                                &actual,
+                                &oracle,
+                                &format!("{edition}/{field}/{rep_name}/len={}", text.len()),
+                            );
+                        }
                     }
                 }
             }
@@ -3920,95 +3922,88 @@ mod slice_b_tests {
             .refused_candidate(true)
             .edit_map(true);
 
-        // 1. All 874 marked spellings across every pack + Hangul + contextual triggers.
-        for &pack in PackId::ALL {
-            for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-                let profile = Profile::from_field(
-                    Edition::U18_0_2026,
-                    field,
-                    Repertoire::packs(PackSet::single(pack)),
-                    Limits::empty(),
-                    IngressConfig::default(),
-                )
-                .unwrap();
-                for spelling in pack.marked_spellings(Edition::U18_0_2026) {
-                    for text in [
-                        spelling.clone(),
-                        format!("prefix {spelling} suffix"),
-                        format!("{spelling}\u{3000}〇"),
-                    ] {
-                        let actual = evaluate_one_shot_with_modes(
-                            &profile,
-                            Input::str(&text),
-                            budget,
-                            &opts,
-                            true,
-                            true,
-                        );
-                        let oracle = evaluate_one_shot_with_modes(
-                            &profile,
-                            Input::str(&text),
-                            budget,
-                            &opts,
-                            false,
-                            false,
-                        );
-                        assert_eval_parity(
-                            &actual,
-                            &oracle,
-                            &format!("{field}/{pack}/spelling={text:?}"),
-                        );
+        for &edition in Edition::installed() {
+            // 1. Every marked spelling of every pack, with Hangul and contextual triggers.
+            for &pack in PackId::ALL {
+                for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+                    let profile = Profile::from_field(
+                        edition,
+                        field,
+                        Repertoire::packs(PackSet::single(pack)),
+                        Limits::empty(),
+                        IngressConfig::default(),
+                    )
+                    .unwrap();
+                    for spelling in pack.marked_spellings(edition) {
+                        for text in [
+                            spelling.clone(),
+                            format!("prefix {spelling} suffix"),
+                            format!("{spelling}\u{3000}〇"),
+                        ] {
+                            let actual = evaluate_one_shot_with_modes(
+                                &profile,
+                                Input::str(&text),
+                                budget,
+                                &opts,
+                                true,
+                                true,
+                            );
+                            let oracle = evaluate_one_shot_with_modes(
+                                &profile,
+                                Input::str(&text),
+                                budget,
+                                &opts,
+                                false,
+                                false,
+                            );
+                            assert_eval_parity(
+                                &actual,
+                                &oracle,
+                                &format!("{edition}/{field}/{pack}/spelling={text:?}"),
+                            );
+                        }
                     }
                 }
             }
-        }
 
-        // 2. Hangul L+V, L+V+T, LV+T and contextual triggers under CJK and MULTILINGUAL.
-        let multi = Profile::field(
-            Edition::U18_0_2026,
-            "prose@1",
-            PackSet::MULTILINGUAL_LIMITED,
-        )
-        .unwrap();
-        let multi_label = Profile::field(
-            Edition::U18_0_2026,
-            "label@1",
-            PackSet::MULTILINGUAL_LIMITED,
-        )
-        .unwrap();
-        for profile in [&multi, &multi_label] {
-            for text in [
-                "\u{1100}\u{1161}",
-                "\u{1100}\u{1161}\u{11A8}",
-                "\u{AC00}\u{11A8}",
-                "e\u{0301} \u{1100}\u{1161}\u{3000}東京",
-                "\u{3000}\u{1100}\u{1161}e\u{0301}",
-                "e\u{0301}\u{200B}x",
-                "e\u{0301}\u{200C}x",
-                "e\u{0301}\u{200D}x",
-                "e\u{0301}\u{00AD}x",
-                "e\u{0301}\u{2060}x",
-                "e\u{0301}\u{FEFF}x",
-                "e\u{0301}\u{1680}x",
-                "a\u{0303}\u{200B}\u{0E01}",
-            ] {
-                let actual = evaluate_one_shot_with_modes(
-                    profile,
-                    Input::str(text),
-                    budget,
-                    &opts,
-                    true,
-                    true,
-                );
-                let oracle = evaluate_one_shot_with_modes(
-                    profile,
-                    Input::str(text),
-                    budget,
-                    &opts,
-                    false,
-                    false,
-                );
-                assert_eval_parity(&actual, &oracle, &format!("multi:{text:?}"));
+            // 2. Hangul L+V, L+V+T, LV+T and contextual triggers under CJK and MULTILINGUAL.
+            let multi = Profile::field(edition, "prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+            let multi_label =
+                Profile::field(edition, "label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+            for profile in [&multi, &multi_label] {
+                for text in [
+                    "\u{1100}\u{1161}",
+                    "\u{1100}\u{1161}\u{11A8}",
+                    "\u{AC00}\u{11A8}",
+                    "e\u{0301} \u{1100}\u{1161}\u{3000}東京",
+                    "\u{3000}\u{1100}\u{1161}e\u{0301}",
+                    "e\u{0301}\u{200B}x",
+                    "e\u{0301}\u{200C}x",
+                    "e\u{0301}\u{200D}x",
+                    "e\u{0301}\u{00AD}x",
+                    "e\u{0301}\u{2060}x",
+                    "e\u{0301}\u{FEFF}x",
+                    "e\u{0301}\u{1680}x",
+                    "a\u{0303}\u{200B}\u{0E01}",
+                ] {
+                    let actual = evaluate_one_shot_with_modes(
+                        profile,
+                        Input::str(text),
+                        budget,
+                        &opts,
+                        true,
+                        true,
+                    );
+                    let oracle = evaluate_one_shot_with_modes(
+                        profile,
+                        Input::str(text),
+                        budget,
+                        &opts,
+                        false,
+                        false,
+                    );
+                    assert_eval_parity(&actual, &oracle, &format!("{edition}/multi:{text:?}"));
+                }
             }
         }
 
@@ -4036,6 +4031,12 @@ mod slice_b_tests {
             &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
         );
         // Restricted prose@1 MUST also refuse the witness cleanly.
+        let multi = Profile::field(
+            Edition::U18_0_2026,
+            "prose@1",
+            PackSet::MULTILINGUAL_LIMITED,
+        )
+        .unwrap();
         let ev_restricted = multi.evaluate_with_options(witness, budget, &opts);
         assert!(matches!(ev_restricted.outcome(), Outcome::Refuse(_)));
     }

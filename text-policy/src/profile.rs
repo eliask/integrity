@@ -290,7 +290,8 @@ impl CompiledPlan {
         } else {
             None
         };
-        // differential_nfc_closure_skip_and_zwsp_witness checks the packs for closure under NFC.
+        // differential_nfc_closure_skip_and_zwsp_witness checks every installed edition's packs for
+        // closure under NFC.
         let can_skip_output_after_nfc =
             !resolved.repertoire().is_unrestricted() && clean_field_kind.is_some();
 
