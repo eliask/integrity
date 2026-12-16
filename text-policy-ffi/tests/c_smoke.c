@@ -1,9 +1,16 @@
+/* mmap and MAP_ANONYMOUS under -std=c11. */
+#define _DEFAULT_SOURCE
 #include "text_policy.h"
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/mman.h>
+#define SMOKE_HAS_MMAP 1
+#endif
 
 static void check(int cond, const char *msg) {
     if (!cond) {
@@ -36,7 +43,6 @@ static char *read_json_alloc(
 int main(void) {
     check(tp_abi_version() == TP_ABI_VERSION, "abi version == 1");
     check(tp_evaluation_outcome(NULL) == TP_OUTCOME_INVALID, "null outcome invalid");
-    check(tp_evaluation_exhaustion(NULL) == TP_EXHAUSTION_NONE, "null exhaustion none");
     check(tp_evaluation_refusal_class(NULL) == TP_REFUSAL_NONE, "null refusal none");
 
     /* 1. Query the installed editions JSON. */
@@ -98,9 +104,10 @@ int main(void) {
     tp_policy_builder_free(builder);
 
     /* 4. Evaluate UTF-8 bytes with BOM + NFC. */
-    tp_budget_t budget;
-    memset(&budget, 0, sizeof(budget));
-    check(tp_budget_for_max_input(1024, &budget) == TP_STATUS_OK, "budget init");
+    tp_options_t options;
+    memset(&options, 0, sizeof(options));
+    check(tp_options_for_max_input(1024, &options) == TP_STATUS_OK, "options init");
+    check(options.input_bytes == 1024 && options.output_bytes == 4096, "default caps");
 
     tp_report_options_t opts;
     memset(&opts, 0, sizeof(opts));
@@ -115,7 +122,7 @@ int main(void) {
             TP_ENCODING_UTF8,
             utf8_in,
             sizeof(utf8_in),
-            &budget,
+            &options,
             &opts,
             &eval_pass
         ) == TP_STATUS_OK,
@@ -134,16 +141,34 @@ int main(void) {
     check(strstr(ledger, "\"non-nfc@1\"") != NULL, "ledger has non-nfc@1");
     free(ledger);
 
-    char *report = read_json_alloc(tp_evaluation_report_json, eval_pass, NULL);
+    size_t report_len = 0;
+    char *report = read_json_alloc(tp_evaluation_report_json, eval_pass, &report_len);
     check(strstr(report, "\"consumed_signature\":[0,3]") != NULL, "report has consumed_signature");
+    check(strstr(report, "\"usage\"") == NULL, "report has no usage");
     free(report);
+
+    /* A buffer one byte short gets the needed length and no bytes. */
+    uint8_t *short_buf = malloc(report_len);
+    check(short_buf != NULL, "short buffer malloc");
+    memset(short_buf, 0xA5, report_len);
+    size_t short_len = 0;
+    check(
+        tp_evaluation_report_json(eval_pass, short_buf, report_len - 1, &short_len)
+            == TP_STATUS_BUFFER_TOO_SMALL,
+        "report into a short buffer"
+    );
+    check(short_len == report_len, "short buffer gets the needed length");
+    for (size_t i = 0; i < report_len; i++) {
+        check(short_buf[i] == 0xA5, "short buffer untouched");
+    }
+    free(short_buf);
     tp_evaluation_free(eval_pass);
 
     /* 5. Evaluate native UTF-16 lone surrogate -> Refuse + refusal_json. */
     const uint16_t utf16_bad[] = {0x0061u, 0xDC00u};
     TpEvaluation *eval_ref = NULL;
     check(
-        tp_evaluate_utf16(policy, utf16_bad, 2, &budget, &opts, &eval_ref) == TP_STATUS_OK,
+        tp_evaluate_utf16(policy, utf16_bad, 2, &options, &opts, &eval_ref) == TP_STATUS_OK,
         "evaluate utf16 lone surrogate"
     );
     check(tp_evaluation_outcome(eval_ref) == TP_OUTCOME_REFUSE, "outcome refuse");
@@ -157,18 +182,78 @@ int main(void) {
     free(refusal);
     tp_evaluation_free(eval_ref);
 
-    /* 6. Zero-initialized budget fails closed with Incomplete. */
-    tp_budget_t zero_budget;
-    memset(&zero_budget, 0, sizeof(zero_budget));
-    TpEvaluation *eval_inc = NULL;
+    /* 6. Zero-initialized options fail closed: a non-empty input is not evaluated. */
+    tp_options_t zero_options;
+    memset(&zero_options, 0, sizeof(zero_options));
+    TpEvaluation *eval_zero = NULL;
     check(
-        tp_evaluate_bytes(policy, TP_ENCODING_UTF8, (const uint8_t *)"hi", 2, &zero_budget, NULL, &eval_inc)
-            == TP_STATUS_OK,
-        "evaluate zero budget"
+        tp_evaluate_bytes(policy, TP_ENCODING_UTF8, (const uint8_t *)"hi", 2, &zero_options, NULL, &eval_zero)
+            == TP_STATUS_INPUT_TOO_LARGE,
+        "evaluate with zero options"
     );
-    check(tp_evaluation_outcome(eval_inc) == TP_OUTCOME_INCOMPLETE, "outcome incomplete");
-    check(tp_evaluation_exhaustion(eval_inc) == TP_EXHAUSTION_INPUT_BYTES, "exhaustion input_bytes");
-    tp_evaluation_free(eval_inc);
+    check(eval_zero == NULL, "no evaluation over the input cap");
+
+    /* One byte over the input cap is not evaluated, malformed from its first byte or not. */
+    const uint8_t malformed[] = {0xFF, 'a', 'b'};
+    tp_options_t two = options;
+    two.input_bytes = 2;
+    check(
+        tp_evaluate_bytes(policy, TP_ENCODING_UTF8, malformed, 3, &two, NULL, &eval_zero)
+            == TP_STATUS_INPUT_TOO_LARGE && eval_zero == NULL,
+        "malformed input over the cap"
+    );
+    const uint16_t lone[] = {0xDC00u, 0x0061u};
+    tp_options_t three = options;
+    three.input_bytes = 3;
+    check(
+        tp_evaluate_utf16(policy, lone, 2, &three, NULL, &eval_zero) == TP_STATUS_INPUT_TOO_LARGE
+            && eval_zero == NULL,
+        "UTF-16 over the cap counts two bytes a unit"
+    );
+    uint8_t scripts_out[256];
+    size_t scripts_out_len = 1;
+    check(
+        tp_scripts_bytes(
+            (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, malformed, 3, &two,
+            scripts_out, sizeof(scripts_out), &scripts_out_len
+        ) == TP_STATUS_INPUT_TOO_LARGE && scripts_out_len == 0,
+        "scripts over the cap"
+    );
+    three.input_bytes = 4;
+    TpEvaluation *eval_at_cap = NULL;
+    check(
+        tp_evaluate_utf16(policy, lone, 2, &three, NULL, &eval_at_cap) == TP_STATUS_OK
+            && tp_evaluation_refusal_class(eval_at_cap) == TP_REFUSAL_INVALID_ENCODING,
+        "UTF-16 at the cap is evaluated"
+    );
+    tp_evaluation_free(eval_at_cap);
+
+#ifdef SMOKE_HAS_MMAP
+    /* The cap is checked before any byte is read: these pages fault when touched. */
+    size_t unread_len = 1u << 16;
+    void *unread = mmap(NULL, unread_len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    check(unread != MAP_FAILED, "mmap");
+    tp_options_t under = options;
+    under.input_bytes = unread_len - 1;
+    check(
+        tp_evaluate_bytes(policy, TP_ENCODING_UTF8, unread, unread_len, &under, NULL, &eval_zero)
+            == TP_STATUS_INPUT_TOO_LARGE,
+        "unread bytes over the cap"
+    );
+    check(
+        tp_evaluate_utf16(policy, unread, unread_len / 2, &under, NULL, &eval_zero)
+            == TP_STATUS_INPUT_TOO_LARGE,
+        "unread units over the cap"
+    );
+    check(
+        tp_scripts_utf16(
+            (const uint8_t *)edition, strlen(edition), unread, unread_len / 2, &under,
+            scripts_out, sizeof(scripts_out), &scripts_out_len
+        ) == TP_STATUS_INPUT_TOO_LARGE,
+        "unread script input over the cap"
+    );
+    check(munmap(unread, unread_len) == 0, "munmap");
+#endif
 
     /* 7. The pinned string of the built policy parses back to the same policy. */
     const uint8_t *ps_ptr = NULL;
@@ -211,7 +296,7 @@ int main(void) {
     check(
         tp_scripts_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
-            strlen(mixed), &budget, NULL, 0, &scripts_len
+            strlen(mixed), &options, NULL, 0, &scripts_len
         ) == TP_STATUS_BUFFER_TOO_SMALL,
         "scripts probe"
     );
@@ -220,7 +305,7 @@ int main(void) {
     check(
         tp_scripts_bytes(
             (const uint8_t *)absent, strlen(absent), TP_ENCODING_UTF8, (const uint8_t *)mixed,
-            strlen(mixed), &budget, NULL, 0, &absent_len
+            strlen(mixed), &options, NULL, 0, &absent_len
         ) == TP_STATUS_UNSUPPORTED,
         "scripts refuse an edition this build does not install"
     );
@@ -230,7 +315,7 @@ int main(void) {
     check(
         tp_scripts_bytes(
             (const uint8_t *)edition, strlen(edition), TP_ENCODING_UTF8, (const uint8_t *)mixed,
-            strlen(mixed), &budget, (uint8_t *)scripts, scripts_len, &scripts_written
+            strlen(mixed), &options, (uint8_t *)scripts, scripts_len, &scripts_written
         ) == TP_STATUS_OK && scripts_written == scripts_len,
         "scripts json"
     );
