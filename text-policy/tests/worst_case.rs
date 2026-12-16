@@ -1,10 +1,12 @@
 //! Worst-case growth on adversarial inputs: time and memory stay within n log n as the input
 //! doubles, and every run completes with the verdict and counts the input implies.
 //!
-//! Thirteen input classes, each one unit repeated to the target size, run through four entry
-//! points: admission with every rule refusing, `prose@1` with an unrestricted repertoire,
-//! `label@1` with `latin@1`, and inspection facts. Budgets are unlimited, so the checks see the
-//! engine's own growth rather than a budget stopping it.
+//! Fourteen input classes, each one unit repeated to the target size between a fixed prefix and
+//! suffix, run through four entry points: admission with every rule refusing, `prose@1` with an
+//! unrestricted repertoire, `label@1` with `latin@1`, and inspection facts. Each runs on the text
+//! as UTF-8 and as native UTF-16, with every report section on, and within the default caps for
+//! the 512 KiB operational cap (1 MiB as UTF-16). Every class must complete within them, so the
+//! default storage ceiling admits the worst class at the cap.
 //!
 //! Each series is measured at four sizes that double. Two kinds of check apply to each doubling:
 //!
@@ -37,8 +39,8 @@ use std::time::Duration;
 use text_policy::Edition;
 use text_policy::inspection::{InspectionOutcome, InspectionPlan};
 use text_policy::{
-    Action, Budget, DecidingTarget, Outcome, PackId, PackSet, Policy, PolicyBuilder, PresetId,
-    Repertoire, ReportOptions, RuleId, SectionState,
+    Action, DecidingTarget, Input, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Repertoire, ReportOptions, RuleId, SectionState,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -115,18 +117,24 @@ fn thread_cpu() -> Option<Duration> {
     Some(Duration::from_nanos(nanos))
 }
 
-/// One adversarial input class: `prefix` followed by `unit` repeated to fill the target size.
+/// One adversarial input class: `prefix`, `unit` repeated to fill the target size, `suffix`.
 struct Class {
     name: &'static str,
     prefix: &'static str,
     unit: &'static str,
+    suffix: &'static str,
 }
 
 const fn class(name: &'static str, prefix: &'static str, unit: &'static str) -> Class {
-    Class { name, prefix, unit }
+    Class {
+        name,
+        prefix,
+        unit,
+        suffix: "",
+    }
 }
 
-const CLASSES: [Class; 13] = [
+const CLASSES: [Class; 14] = [
     class("mark-run", "a", "\u{301}"),
     class("unsorted-marks", "a", "\u{301}\u{316}"),
     class("zwsp-every-char", "", "\u{200B}"),
@@ -140,18 +148,73 @@ const CLASSES: [Class; 13] = [
     class("decomposed-e", "", "e\u{301} "),
     class("hangul-jamo", "", "\u{1100}\u{1161}"),
     class("repeated-spaces", "a", " "),
+    // Each space ends a line, so line-end whitespace repairs one record per CR.
+    Class {
+        name: "spaces-before-crs",
+        prefix: "a",
+        unit: " \r",
+        suffix: "a",
+    },
 ];
 
 impl Class {
     /// Units that fit in `bytes`, at least one.
     fn units(&self, bytes: usize) -> usize {
-        ((bytes - self.prefix.len()) / self.unit.len()).max(1)
+        ((bytes - self.prefix.len() - self.suffix.len()) / self.unit.len()).max(1)
     }
 
-    fn text(&self, bytes: usize) -> String {
+    fn text(&self, bytes: usize, encoding: Encoding) -> Text {
         let mut text = String::from(self.prefix);
         text.push_str(&self.unit.repeat(self.units(bytes)));
-        text
+        text.push_str(self.suffix);
+        match encoding {
+            Encoding::Utf8 => Text::Utf8(text),
+            Encoding::Utf16 => Text::Utf16(text.encode_utf16().collect()),
+        }
+    }
+}
+
+/// The largest input the suite runs, as UTF-8.
+const OPERATIONAL_CAP: u64 = 524_288;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Encoding {
+    Utf8,
+    Utf16,
+}
+
+const ENCODINGS: [Encoding; 2] = [Encoding::Utf8, Encoding::Utf16];
+
+impl Encoding {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Utf16 => "UTF-16",
+        }
+    }
+
+    /// The default caps for the operational cap: a text that is 512 KiB as UTF-8 takes up to
+    /// 1 MiB as UTF-16, two bytes a unit.
+    const fn caps(self) -> Options {
+        Options::for_max_input(match self {
+            Self::Utf8 => OPERATIONAL_CAP,
+            Self::Utf16 => 2 * OPERATIONAL_CAP,
+        })
+    }
+}
+
+/// A class's text in one encoding.
+enum Text {
+    Utf8(String),
+    Utf16(Vec<u16>),
+}
+
+impl Text {
+    fn input(&self) -> Input<'_> {
+        match self {
+            Self::Utf8(text) => Input::Str(text),
+            Self::Utf16(units) => Input::Utf16Units(units),
+        }
     }
 }
 
@@ -180,8 +243,8 @@ impl Entry {
     }
 }
 
-/// What a complete run reports, with its count `per_unit * units + offset`: findings for a
-/// refusal, repairs for a pass, and rule matches for facts.
+/// What a complete run reports in either encoding, with its count `per_unit * units + offset`:
+/// findings for a refusal, repairs for a pass, and rule matches for facts.
 struct Expected {
     class: &'static str,
     entry: Entry,
@@ -208,9 +271,9 @@ const fn expect(
 
 use Entry::{Admission, Facts, Label, Prose};
 
-/// The results the engine gave when this check was introduced. Each count is linear in the
-/// units, so a run that stops early cannot match it.
-const EXPECTED: [Expected; 52] = [
+/// The results the engine gave when each class was added. Each count is linear in the units, so
+/// a run that stops early cannot match it.
+const EXPECTED: [Expected; 56] = [
     expect("mark-run", Admission, "refuse non-nfc@1", 0, 2),
     expect("mark-run", Prose, "refuse excessive-marks@1", 0, 1),
     expect("mark-run", Label, "refuse excessive-marks@1", 0, 2),
@@ -275,6 +338,10 @@ const EXPECTED: [Expected; 52] = [
     expect("repeated-spaces", Prose, "pass", 0, 1),
     expect("repeated-spaces", Label, "pass", 0, 1),
     expect("repeated-spaces", Facts, "complete", 0, 3),
+    expect("spaces-before-crs", Admission, "refuse controls@1", 6, 0),
+    expect("spaces-before-crs", Prose, "pass", 2, 0),
+    expect("spaces-before-crs", Label, "refuse line-breaks@1", 1, 0),
+    expect("spaces-before-crs", Facts, "complete", 6, 0),
 ];
 
 /// The compiled entry points.
@@ -312,23 +379,17 @@ impl Engine {
         }
     }
 
-    /// Run `entry` on `text` and describe the result as `verdict count`. Evaluations report every
-    /// finding and observation, as `text-inspect --detail` does.
-    fn run(&self, entry: Entry, text: &str) -> (String, u64) {
-        // Unlimited, so only the engine's own behaviour decides.
-        let budget = Budget::new()
-            .with_input_bytes(1 << 30)
-            .with_output_bytes(1 << 34)
-            .with_work(u64::MAX / 4)
-            .with_optional_work(u64::MAX / 4)
-            .with_optional_storage_bytes(u64::MAX / 4);
+    /// Run `entry` on `input` within `caps` and describe the result as `verdict count`.
+    /// Evaluations report every section in full: counts, every finding and observation, the
+    /// refused candidate and the edit map.
+    fn run(&self, entry: Entry, input: Input<'_>, caps: Options) -> (String, u64) {
         let profile = match entry {
             Entry::Admission => &self.admission,
             Entry::Prose => &self.prose,
             Entry::Label => &self.label,
             Entry::Facts => {
-                return match self.facts.inspect(text, budget) {
-                    InspectionOutcome::Complete(inspection) => {
+                return match self.facts.inspect(input, caps) {
+                    Ok(InspectionOutcome::Complete(inspection)) => {
                         let matches = self
                             .facts
                             .features()
@@ -343,8 +404,16 @@ impl Engine {
                 };
             }
         };
-        let options = ReportOptions::new().findings(1 << 26).observations(1 << 26);
-        let evaluation = profile.evaluate_with_options(text, budget, &options);
+        let options = ReportOptions::new()
+            .counts(true)
+            .findings(1 << 26)
+            .observations(1 << 26)
+            .refused_candidate(true)
+            .edit_map(true);
+        let evaluation = match profile.evaluate_with_options(input, caps, &options) {
+            Ok(evaluation) => evaluation,
+            Err(error) => return (format!("error: {error}"), 0),
+        };
         let findings = evaluation.report().findings().len() as u64;
         let findings_complete = evaluation.report().findings_state() == SectionState::Complete;
         match evaluation.outcome() {
@@ -358,7 +427,6 @@ impl Engine {
                 (format!("refuse {decider}"), findings)
             }
             Outcome::Refuse(_) => ("refuse with incomplete findings".to_owned(), findings),
-            Outcome::Incomplete(exhaustion) => (format!("incomplete {exhaustion:?}"), 0),
         }
     }
 }
@@ -372,7 +440,16 @@ struct Sample {
 }
 
 /// Run `entry` on `text` once, check its result, and count its heap use and CPU time.
-fn measure(engine: &Engine, class: &Class, entry: Entry, bytes: usize, text: &str) -> Sample {
+fn measure(
+    engine: &Engine,
+    class: &Class,
+    entry: Entry,
+    encoding: Encoding,
+    bytes: usize,
+    text: &Text,
+) -> Sample {
+    let input = text.input();
+    let caps = encoding.caps();
     let start = thread_cpu();
     HEAP.with(|cell| {
         cell.set(Heap {
@@ -380,7 +457,7 @@ fn measure(engine: &Engine, class: &Class, entry: Entry, bytes: usize, text: &st
             ..Heap::default()
         });
     });
-    let (verdict, count) = engine.run(entry, text);
+    let (verdict, count) = engine.run(entry, input, caps);
     let heap = HEAP.with(|cell| {
         let heap = cell.get();
         cell.set(Heap::default());
@@ -402,9 +479,10 @@ fn measure(engine: &Engine, class: &Class, entry: Entry, bytes: usize, text: &st
                 .checked_add_signed(expected.offset)
                 .unwrap()
         ),
-        "{} {} at {bytes} bytes ({units} units): result differs",
+        "{} {} {} at {bytes} bytes ({units} units): result differs",
         class.name,
         entry.name(),
+        encoding.name(),
     );
     Sample {
         cpu,
@@ -434,15 +512,19 @@ fn measure_series(
     engine: &Engine,
     class: &Class,
     entry: Entry,
+    encoding: Encoding,
     sizes: &[usize],
     runs: usize,
 ) -> Series {
-    let texts: Vec<String> = sizes.iter().map(|&bytes| class.text(bytes)).collect();
+    let texts: Vec<Text> = sizes
+        .iter()
+        .map(|&bytes| class.text(bytes, encoding))
+        .collect();
     let mut samples: Vec<Option<Sample>> = vec![None; sizes.len()];
     // Take the sizes in turn so a change in load affects them alike.
     for _ in 0..runs {
         for ((slot, &bytes), text) in samples.iter_mut().zip(sizes).zip(&texts) {
-            let sample = measure(engine, class, entry, bytes, text);
+            let sample = measure(engine, class, entry, encoding, bytes, text);
             *slot = Some(match *slot {
                 Some(best) => Sample {
                     cpu: best.cpu.zip(sample.cpu).map(|(a, b)| a.min(b)),
@@ -523,38 +605,39 @@ impl Series {
     }
 }
 
-/// Measure every class and entry over `sizes` and check growth, measuring a failing series
-/// again up to twice. Returns the series at the largest size per entry.
-fn check_growth(sizes: &[usize], runs: usize) -> Vec<(Entry, &'static str, Series)> {
+/// Measure every class, entry and encoding over `sizes` and check growth, measuring a failing
+/// series again up to twice. Returns every series.
+fn check_growth(sizes: &[usize], runs: usize) -> Vec<(Entry, String, Series)> {
     let engine = Engine::new();
     let mut failures = Vec::new();
     let mut measured = Vec::new();
     let mut remeasured = Vec::new();
     for class in &CLASSES {
         for entry in ENTRIES {
-            let mut series = measure_series(&engine, class, entry, sizes, runs);
-            let mut attempt = 1;
-            while !series.violations().is_empty() && attempt < 3 {
-                remeasured.push(format!(
-                    "{} {}: {}",
-                    class.name,
-                    entry.name(),
-                    series.violations().join("; ")
-                ));
-                attempt += 1;
-                series = measure_series(&engine, class, entry, sizes, runs * 2);
+            for encoding in ENCODINGS {
+                let name = format!("{} {}", class.name, encoding.name());
+                let mut series = measure_series(&engine, class, entry, encoding, sizes, runs);
+                let mut attempt = 1;
+                while !series.violations().is_empty() && attempt < 3 {
+                    remeasured.push(format!(
+                        "{name} {}: {}",
+                        entry.name(),
+                        series.violations().join("; ")
+                    ));
+                    attempt += 1;
+                    series = measure_series(&engine, class, entry, encoding, sizes, runs * 2);
+                }
+                let violations = series.violations();
+                if !violations.is_empty() {
+                    failures.push(format!(
+                        "{name} {}: {}\n{}",
+                        entry.name(),
+                        violations.join("; "),
+                        series.describe()
+                    ));
+                }
+                measured.push((entry, name, series));
             }
-            let violations = series.violations();
-            if !violations.is_empty() {
-                failures.push(format!(
-                    "{} {}: {}\n{}",
-                    class.name,
-                    entry.name(),
-                    violations.join("; "),
-                    series.describe()
-                ));
-            }
-            measured.push((entry, class.name, series));
         }
     }
     if thread_cpu().is_none() {
@@ -579,10 +662,10 @@ fn worst_case_growth() {
 /// CPU and peak heap ceilings at 512 KiB, measured in release at low load and set about four
 /// times above the CPU and 1.5 times above the heap peaks then. A quadratic step costs minutes.
 const CEILINGS: [(Entry, Duration, u64); 4] = [
-    (Entry::Admission, Duration::from_millis(600), 112 << 20),
-    (Entry::Prose, Duration::from_millis(400), 80 << 20),
+    (Entry::Admission, Duration::from_millis(600), 184 << 20),
+    (Entry::Prose, Duration::from_millis(400), 148 << 20),
     (Entry::Label, Duration::from_millis(400), 80 << 20),
-    (Entry::Facts, Duration::from_millis(500), 8 << 20),
+    (Entry::Facts, Duration::from_millis(500), 32 << 20),
 ];
 
 #[test]
@@ -599,10 +682,10 @@ fn worst_case_at_the_cap() {
             if let Some(cpu) = sample.cpu
                 && cpu > worst_cpu.0
             {
-                worst_cpu = (cpu, class);
+                worst_cpu = (cpu, class.as_str());
             }
             if sample.peak > worst_heap.0 {
-                worst_heap = (sample.peak, class);
+                worst_heap = (sample.peak, class.as_str());
             }
         }
         let _ = writeln!(
