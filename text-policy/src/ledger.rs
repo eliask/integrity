@@ -481,9 +481,6 @@ pub(crate) fn replay_entries_tracked<'a>(
         ) {
             fail!(Accounting::map_storage_fail(sf));
         }
-        if let Err(ex) = acct.work.read(decoded_x.len()) {
-            fail!(ex);
-        }
         cur.inner.push_str(decoded_x);
     }
 
@@ -492,9 +489,6 @@ pub(crate) fn replay_entries_tracked<'a>(
     let mut has_prev_in_group = false;
 
     for entry in entries {
-        if let Err(ex) = acct.work.charge_u64(1) {
-            fail!(ex);
-        }
         let (rule, range, replacement) = match entry {
             Ok(item) => item,
             Err(ex) => fail!(ex),
@@ -515,9 +509,6 @@ pub(crate) fn replay_entries_tracked<'a>(
                 let Some(tail) = cur.inner.get(cursor..) else {
                     fail!(Exhaustion::Internal);
                 };
-                if let Err(ex) = acct.work.read(tail.len()) {
-                    fail!(ex);
-                }
                 if let Err(ex) =
                     acct.push_str_tracked(&mut next_text.inner, &mut next_text.requested_cap, tail)
                 {
@@ -569,12 +560,6 @@ pub(crate) fn replay_entries_tracked<'a>(
         {
             fail!(Accounting::map_storage_fail(sf));
         }
-        if let Err(ex) = acct.work.read(gap.len()) {
-            fail!(ex);
-        }
-        if let Err(ex) = acct.work.read(replacement.len()) {
-            fail!(ex);
-        }
         next_text.inner.push_str(gap);
         next_text.inner.push_str(replacement);
         cursor = range.end;
@@ -598,9 +583,6 @@ pub(crate) fn replay_entries_tracked<'a>(
             )
         {
             fail!(Accounting::map_storage_fail(sf));
-        }
-        if let Err(ex) = acct.work.read(tail.len()) {
-            fail!(ex);
         }
         next_text.inner.push_str(tail);
         cur.release(acct.storage.as_deref_mut());
@@ -635,7 +617,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err, Exhaustion::WorkingStorage);
         assert_eq!(tight.live_bytes(), 0);
-        assert_eq!(tight.peak_bytes(), 0);
 
         // Exact working storage for Overflow succeeds and charges ov_size.
         let mut exact = StorageAccount::new(ov_size);
@@ -650,7 +631,6 @@ mod tests {
         .unwrap();
         assert_eq!(rec.final_span(), zero_span);
         assert_eq!(exact.live_bytes(), ov_size);
-        assert_eq!(exact.peak_bytes(), ov_size);
 
         // Owned (>20B) + Overflow: if Overflow fails WorkingStorage, Owned's reservation is rolled back.
         let owned_repl = "x".repeat(25);
@@ -666,7 +646,6 @@ mod tests {
         .unwrap_err();
         assert_eq!(err_partial, Exhaustion::WorkingStorage);
         assert_eq!(partial.live_bytes(), 0);
-        assert_eq!(partial.peak_bytes(), 25);
 
         // With 25 + ov_size, both Owned and Overflow succeed and charge exact total.
         let mut both = StorageAccount::new(25 + ov_size);

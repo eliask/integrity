@@ -3,10 +3,8 @@
 use std::fmt;
 use std::ops::Range;
 
-use bounded_unicode::Meter;
-
-use crate::RuleId;
 use crate::execution::{StorageAccount, StorageFail, TrackedVec, grow_tracked_vec};
+use crate::{Exhaustion, RuleId};
 
 /// Monotonic coordinate offset within a text value (bytes or UTF-16 code units).
 pub type Offset = u64;
@@ -467,31 +465,6 @@ impl PartialEq for IngressMap {
 impl Eq for IngressMap {}
 
 impl IngressMap {
-    pub(crate) fn try_clone_tracked(
-        &self,
-        storage: Option<&mut StorageAccount>,
-    ) -> Result<Self, StorageFail> {
-        let mut runs = Vec::new();
-        let mut requested_runs_cap = 0usize;
-        if !self.runs.is_empty() {
-            grow_tracked_vec(
-                &mut runs,
-                &mut requested_runs_cap,
-                self.runs.len(),
-                false,
-                storage,
-            )?;
-            runs.extend_from_slice(&self.runs);
-        }
-        Ok(Self {
-            original: self.original,
-            decoded: self.decoded,
-            original_len: self.original_len,
-            decoded_len: self.decoded_len,
-            signature_len: self.signature_len,
-            runs,
-        })
-    }
     /// Construct a UTF-8 identity ingress map with zero consumed signature.
     pub(crate) fn utf8_identity(
         original: SourceInfo,
@@ -792,31 +765,6 @@ impl EditPass {
         (self.edits, self.requested_edits_cap)
     }
 
-    pub(crate) fn try_clone_tracked(
-        &self,
-        storage: Option<&mut StorageAccount>,
-    ) -> Result<Self, StorageFail> {
-        let mut edits = Vec::new();
-        let mut requested_edits_cap = 0usize;
-        if !self.edits.is_empty() {
-            grow_tracked_vec(
-                &mut edits,
-                &mut requested_edits_cap,
-                self.edits.len(),
-                false,
-                storage,
-            )?;
-            edits.extend_from_slice(&self.edits);
-        }
-        Ok(Self {
-            rule: self.rule,
-            input_len: self.input_len,
-            output_len: self.output_len,
-            edits,
-            requested_edits_cap,
-        })
-    }
-
     /// The rule identifying this pass.
     pub(crate) const fn rule(&self) -> RuleId {
         self.rule
@@ -903,33 +851,6 @@ impl EditMap {
         Ok(true)
     }
 
-    pub(crate) fn try_clone_tracked(
-        &self,
-        mut storage: Option<&mut StorageAccount>,
-    ) -> Result<Self, StorageFail> {
-        let ingress = self.ingress.try_clone_tracked(storage.as_deref_mut())?;
-        let mut passes = Vec::new();
-        let mut requested_passes_cap = 0usize;
-        if !self.passes.is_empty() {
-            grow_tracked_vec(
-                &mut passes,
-                &mut requested_passes_cap,
-                self.passes.len(),
-                false,
-                storage.as_deref_mut(),
-            )?;
-            for pass in &self.passes {
-                passes.push(pass.try_clone_tracked(storage.as_deref_mut())?);
-            }
-        }
-        Ok(Self {
-            ingress,
-            output: self.output,
-            passes,
-            requested_passes_cap,
-        })
-    }
-
     /// Ingress correspondence between original and decoded sources.
     pub(crate) const fn ingress(&self) -> &IngressMap {
         &self.ingress
@@ -952,56 +873,28 @@ impl EditMap {
         &self.passes
     }
 
-    /// Attribute a half-open byte range `[start, end)` in decoded coordinates to the original source.
-    pub(crate) fn attribute_decoded_range(&self, start: Offset, end: Offset) -> Attribution {
-        self.attribute_pass_range(0, start, end)
-    }
-
-    pub(crate) fn attribute_output_range_tracked<M: Meter + ?Sized>(
+    pub(crate) fn attribute_output_range_tracked(
         &self,
         start: Offset,
         end: Offset,
-        accounting: &mut M,
         storage: Option<&mut StorageAccount>,
-    ) -> Result<Attribution, SpanComputeError<M::Error>> {
-        self.try_attribute_pass_range_tracked(self.passes.len(), start, end, accounting, storage)
+    ) -> Result<Attribution, Exhaustion> {
+        self.try_attribute_pass_range_tracked(self.passes.len(), start, end, storage)
     }
 
     /// Attribute a half-open UTF-8 byte range `[start, end)` in the input to `pass_index`
     /// (`0` = decoded input, `passes().len()` = final output) back to the original source.
-    pub(crate) fn attribute_pass_range(
+    pub(crate) fn try_attribute_pass_range_tracked(
         &self,
         pass_index: usize,
         start: Offset,
         end: Offset,
-    ) -> Attribution {
-        self.try_attribute_pass_range(pass_index, start, end, &mut NoopMeter)
-            .unwrap_or(Attribution::Unavailable)
-    }
-
-    pub(crate) fn try_attribute_pass_range<M: Meter + ?Sized>(
-        &self,
-        pass_index: usize,
-        start: Offset,
-        end: Offset,
-        accounting: &mut M,
-    ) -> Result<Attribution, SpanComputeError<M::Error>> {
-        self.try_attribute_pass_range_tracked(pass_index, start, end, accounting, None)
-    }
-
-    pub(crate) fn try_attribute_pass_range_tracked<M: Meter + ?Sized>(
-        &self,
-        pass_index: usize,
-        start: Offset,
-        end: Offset,
-        accounting: &mut M,
         mut storage: Option<&mut StorageAccount>,
-    ) -> Result<Attribution, SpanComputeError<M::Error>> {
+    ) -> Result<Attribution, Exhaustion> {
         match self.try_attribute_pass_range_raw_tracked(
             pass_index,
             start,
             end,
-            accounting,
             storage.as_deref_mut(),
         )? {
             AttributedOutcome::Exact(span) => Ok(Attribution::Exact(span)),
@@ -1020,20 +913,18 @@ impl EditMap {
         }
     }
 
-    pub(crate) fn try_attribute_pass_range_raw_tracked<M: Meter + ?Sized>(
+    pub(crate) fn try_attribute_pass_range_raw_tracked(
         &self,
         pass_index: usize,
         start: Offset,
         end: Offset,
-        accounting: &mut M,
         mut storage: Option<&mut StorageAccount>,
-    ) -> Result<AttributedOutcome, SpanComputeError<M::Error>> {
+    ) -> Result<AttributedOutcome, Exhaustion> {
         let mut scratch = CoalescedScratch::new();
         let res = self.try_attribute_pass_range_raw_with_scratch(
             pass_index,
             start,
             end,
-            accounting,
             storage.as_deref_mut(),
             &mut scratch,
         );
@@ -1041,15 +932,14 @@ impl EditMap {
         res
     }
 
-    fn try_attribute_pass_range_raw_with_scratch<M: Meter + ?Sized>(
+    fn try_attribute_pass_range_raw_with_scratch(
         &self,
         pass_index: usize,
         start: Offset,
         end: Offset,
-        accounting: &mut M,
         mut storage: Option<&mut StorageAccount>,
         scratch: &mut CoalescedScratch,
-    ) -> Result<AttributedOutcome, SpanComputeError<M::Error>> {
+    ) -> Result<AttributedOutcome, Exhaustion> {
         let Some(stage_len) = self.stage_len(pass_index) else {
             return Ok(AttributedOutcome::Unavailable);
         };
@@ -1062,7 +952,7 @@ impl EditMap {
 
         if start == end {
             return Ok(
-                match self.try_attribute_empty_range(earlier_passes, start, accounting)? {
+                match self.try_attribute_empty_range(earlier_passes, start)? {
                     Attribution::Exact(span) => AttributedOutcome::Exact(span),
                     Attribution::Covering(span) => AttributedOutcome::Covering(span),
                     Attribution::Inserted(anchor) => AttributedOutcome::Inserted(anchor),
@@ -1091,7 +981,6 @@ impl EditMap {
         let mut inserted_anchor: Option<(usize, Offset)> = None;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
-            accounting.charge(1).map_err(SpanComputeError::Meter)?;
             scratch.next_ranges.inner.clear();
             for q in scratch.ranges.as_slice().iter().copied() {
                 try_walk_range_backward_tracked(
@@ -1101,7 +990,6 @@ impl EditMap {
                     &mut scratch.next_ranges,
                     &mut approximate,
                     &mut inserted_anchor,
-                    accounting,
                     storage.as_deref_mut(),
                 )?;
             }
@@ -1160,9 +1048,8 @@ impl EditMap {
         count
     }
 
-    pub(crate) fn visit_coalesced_spans_tracked<M: Meter + ?Sized>(
+    pub(crate) fn visit_coalesced_spans_tracked(
         &self,
-        accounting: &mut M,
         mut storage: Option<&mut StorageAccount>,
         mut visitor: impl FnMut(
             usize,
@@ -1171,23 +1058,14 @@ impl EditMap {
             Range<Offset>,
             Attribution,
             Option<Span>,
-            &mut M,
             Option<&mut StorageAccount>,
-        ) -> Result<(), SpanComputeError<M::Error>>,
-    ) -> Result<(), SpanComputeError<M::Error>> {
+        ) -> Result<(), Exhaustion>,
+    ) -> Result<(), Exhaustion> {
         let mut scratch = CoalescedScratch::new();
         for (pass_index, pass) in self.passes.iter().enumerate() {
-            if let Err(err) = accounting.charge(1) {
-                scratch.release(storage);
-                return Err(SpanComputeError::Meter(err));
-            }
             let mut cursor = 0usize;
             let edits = pass.edits();
             while let Some(first) = edits.get(cursor) {
-                if let Err(err) = accounting.charge(1) {
-                    scratch.release(storage);
-                    return Err(SpanComputeError::Meter(err));
-                }
                 let in_start = first.record_before.start;
                 let out_start = first.record_after.start;
                 let mut in_end = first.record_before.end;
@@ -1198,10 +1076,6 @@ impl EditMap {
                     if next.record_before.start != in_end {
                         break;
                     }
-                    if let Err(err) = accounting.charge(1) {
-                        scratch.release(storage);
-                        return Err(SpanComputeError::Meter(err));
-                    }
                     in_end = next.record_before.end;
                     out_end = next.record_after.end;
                     cursor += 1;
@@ -1211,7 +1085,6 @@ impl EditMap {
                     pass_index,
                     in_start,
                     in_end,
-                    accounting,
                     storage.as_deref_mut(),
                     &mut scratch,
                 ) {
@@ -1240,7 +1113,6 @@ impl EditMap {
                     pass_index,
                     out_start,
                     out_end,
-                    accounting,
                     storage.as_deref_mut(),
                     &mut scratch,
                 ) {
@@ -1257,7 +1129,6 @@ impl EditMap {
                     out_start..out_end,
                     attribution,
                     surviving,
-                    accounting,
                     storage.as_deref_mut(),
                 ) {
                     scratch.release(storage);
@@ -1269,15 +1140,14 @@ impl EditMap {
         Ok(())
     }
 
-    fn try_surviving_span_with_scratch<M: Meter + ?Sized>(
+    fn try_surviving_span_with_scratch(
         &self,
         pass_index: usize,
         out_start: Offset,
         out_end: Offset,
-        accounting: &mut M,
         mut storage: Option<&mut StorageAccount>,
         scratch: &mut CoalescedScratch,
-    ) -> Result<Option<Span>, SpanComputeError<M::Error>> {
+    ) -> Result<Option<Span>, Exhaustion> {
         let Some(pass) = self.passes.get(pass_index) else {
             return Ok(None);
         };
@@ -1297,14 +1167,12 @@ impl EditMap {
             storage.as_deref_mut(),
         )?;
         for later in later_passes {
-            accounting.charge(1).map_err(SpanComputeError::Meter)?;
             scratch.next_ranges.inner.clear();
             for mark in scratch.ranges.as_slice().iter().copied() {
                 try_propagate_mark_forward_tracked(
                     later,
                     mark,
                     &mut scratch.next_ranges,
-                    accounting,
                     storage.as_deref_mut(),
                 )?;
             }
@@ -1334,18 +1202,16 @@ impl EditMap {
         }
     }
 
-    fn try_attribute_empty_range<M: Meter + ?Sized>(
+    fn try_attribute_empty_range(
         &self,
         earlier_passes: &[EditPass],
         offset: Offset,
-        accounting: &mut M,
-    ) -> Result<Attribution, SpanComputeError<M::Error>> {
+    ) -> Result<Attribution, Exhaustion> {
         let mut cur_start = offset;
         let mut cur_end = offset;
         let mut approximate = false;
 
         for (idx, pass) in earlier_passes.iter().enumerate().rev() {
-            accounting.charge(1).map_err(SpanComputeError::Meter)?;
             if cur_start != cur_end {
                 let Some(next_start) = map_widened_bound(pass, cur_start, Affinity::Left) else {
                     return Ok(Attribution::Unavailable);
@@ -1415,13 +1281,13 @@ impl EditMap {
         })
     }
 
-    fn try_finalize_attribution<E>(
+    fn try_finalize_attribution(
         &self,
         ranges: &[Interval],
         approximate: bool,
         storage: Option<&mut StorageAccount>,
         scratch_spans: &mut TrackedVec<Span>,
-    ) -> Result<AttributedOutcome, SpanComputeError<E>> {
+    ) -> Result<AttributedOutcome, Exhaustion> {
         if approximate {
             let (Some(first), Some(last)) = (ranges.first(), ranges.last()) else {
                 return Ok(AttributedOutcome::Unavailable);
@@ -1454,8 +1320,8 @@ impl EditMap {
         scratch_spans
             .try_reserve_exact(ranges.len(), storage)
             .map_err(|sf| match sf {
-                StorageFail::WorkingStorage => SpanComputeError::WorkingStorage,
-                StorageFail::AllocationFailed => SpanComputeError::AllocationFailed,
+                StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
+                StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
             })?;
         let mut ingress_approx = false;
         for range in ranges {
@@ -1527,12 +1393,6 @@ pub(crate) enum AttributedOutcome {
     Unavailable,
 }
 
-pub(crate) enum SpanComputeError<E> {
-    Meter(E),
-    AllocationFailed,
-    WorkingStorage,
-}
-
 pub(crate) fn count_coalesced_runs(edits: &[EditBlock]) -> usize {
     let mut count = 0usize;
     let mut cursor = 0usize;
@@ -1551,24 +1411,14 @@ pub(crate) fn count_coalesced_runs(edits: &[EditBlock]) -> usize {
     count
 }
 
-struct NoopMeter;
-
-impl Meter for NoopMeter {
-    type Error = std::convert::Infallible;
-
-    fn charge(&mut self, _units: u64) -> Result<(), Self::Error> {
-        Ok(())
-    }
-}
-
-fn tracked_push<T, E>(
+fn tracked_push<T>(
     values: &mut TrackedVec<T>,
     value: T,
     storage: Option<&mut StorageAccount>,
-) -> Result<(), SpanComputeError<E>> {
+) -> Result<(), Exhaustion> {
     values.try_push(value, storage).map_err(|sf| match sf {
-        StorageFail::WorkingStorage => SpanComputeError::WorkingStorage,
-        StorageFail::AllocationFailed => SpanComputeError::AllocationFailed,
+        StorageFail::WorkingStorage => Exhaustion::WorkingStorage,
+        StorageFail::AllocationFailed => Exhaustion::AllocationFailed,
     })
 }
 
@@ -1585,16 +1435,15 @@ impl Interval {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn try_walk_range_backward_tracked<M: Meter + ?Sized>(
+fn try_walk_range_backward_tracked(
     pass: &EditPass,
     q: Interval,
     pass_idx: usize,
     out: &mut TrackedVec<Interval>,
     approximate: &mut bool,
     inserted_anchor: &mut Option<(usize, Offset)>,
-    accounting: &mut M,
     mut storage: Option<&mut StorageAccount>,
-) -> Result<(), SpanComputeError<M::Error>> {
+) -> Result<(), Exhaustion> {
     let mut i = pass.edits.partition_point(|b| b.after.end <= q.start);
     let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
     let mut prev_before_end = prev.map_or(0, |b| b.before.end);
@@ -1605,7 +1454,6 @@ fn try_walk_range_backward_tracked<M: Meter + ?Sized>(
         if b.after.start >= q.end {
             break;
         }
-        accounting.charge(1).map_err(SpanComputeError::Meter)?;
         if cursor_out < b.after.start {
             let in_start = prev_before_end + (cursor_out - prev_after_end);
             let in_end = in_start + (b.after.start - cursor_out);
@@ -1690,13 +1538,12 @@ fn map_widened_bound(pass: &EditPass, offset: Offset, affinity: Affinity) -> Opt
     })
 }
 
-fn try_propagate_mark_forward_tracked<M: Meter + ?Sized>(
+fn try_propagate_mark_forward_tracked(
     pass: &EditPass,
     mark: Interval,
     out: &mut TrackedVec<Interval>,
-    accounting: &mut M,
     mut storage: Option<&mut StorageAccount>,
-) -> Result<(), SpanComputeError<M::Error>> {
+) -> Result<(), Exhaustion> {
     let mut i = pass.edits.partition_point(|b| b.before.end <= mark.start);
     let prev = i.checked_sub(1).and_then(|idx| pass.edits.get(idx));
     let mut prev_before_end = prev.map_or(0, |b| b.before.end);
@@ -1707,7 +1554,6 @@ fn try_propagate_mark_forward_tracked<M: Meter + ?Sized>(
         if b.before.start >= mark.end {
             break;
         }
-        accounting.charge(1).map_err(SpanComputeError::Meter)?;
         if cursor < b.before.start {
             let out_start = prev_after_end + (cursor - prev_before_end);
             let out_end = out_start + (b.before.start - cursor);

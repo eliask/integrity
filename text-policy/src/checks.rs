@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::accounting::{MatchBreak, MatchControl, WorkMeter};
+use crate::accounting::{MatchBreak, MatchControl, Unmetered};
 use crate::{Class, Edition, Exhaustion, FindingKind, RuleId, emoji, range_value};
 use bounded_unicode::{JoiningType, MajorCategory, Script, ScriptSet, VariationSequenceKind};
 
@@ -21,33 +21,27 @@ fn script_change_ends_word(
 
 /// The first letter after the run of letters from scripts written without spaces that starts
 /// `rest`, past marks and letters without a script of their own: its offset in `rest` and its
-/// scripts. `Some(None)` if a non-letter or the end of a closed text comes first, and `None` if
-/// an open prefix ends first.
+/// scripts. `None` if a non-letter or the end of the text comes first.
 fn letter_after_unspaced_run(
     edition: Edition,
     rest: &str,
-    closed: bool,
     unspaced: ScriptSet,
-    work: &mut WorkMeter,
-) -> Result<Option<Option<(usize, ScriptSet)>>, Exhaustion> {
-    let mut chars = rest.char_indices();
-    while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
+) -> Option<(usize, ScriptSet)> {
+    for (offset, scalar) in rest.char_indices() {
         match edition.letter_scripts(scalar) {
             None if edition.is_mark(scalar) => {}
-            None => return Ok(Some(None)),
+            None => return None,
             Some(scripts) if scripts.is_empty() || scripts.intersects(unspaced) => {}
-            Some(scripts) => return Ok(Some(Some((offset, scripts)))),
+            Some(scripts) => return Some((offset, scripts)),
         }
     }
-    Ok(closed.then_some(None))
+    None
 }
 
 pub(super) fn mixed_script_words(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Option<Range<usize>>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let tables = edition.tables();
     let word_script_groups = tables.word_script_groups;
@@ -75,7 +69,7 @@ pub(super) fn mixed_script_words(
         ($at:expr) => {
             if let Some(start) = start.take()
                 && failed
-                && matches!(emit(Some(start..$at), work)?, MatchControl::Decided(()))
+                && matches!(emit(Some(start..$at))?, MatchControl::Decided(()))
             {
                 return Ok(MatchControl::Decided(()));
             }
@@ -84,8 +78,7 @@ pub(super) fn mixed_script_words(
             failed = false;
         };
     }
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    for (at, scalar) in text.char_indices() {
         let scripts = edition.letter_scripts(scalar);
         if scripts.is_none() && !edition.is_mark(scalar) {
             end_word!(at);
@@ -109,13 +102,12 @@ pub(super) fn mixed_script_words(
                 // script are inserted into its word, such as a Myanmar letter in a Latin word.
                 let enclosed = if !previous.intersects(unspaced) && next.intersects(unspaced) {
                     let rest = text.get(at..).ok_or(Exhaustion::Internal)?;
-                    match letter_after_unspaced_run(edition, rest, closed, unspaced, work)? {
-                        None => return Ok(MatchControl::Continue),
-                        Some(Some((offset, after))) if after.intersects(previous) => {
+                    match letter_after_unspaced_run(edition, rest, unspaced) {
+                        Some((offset, after)) if after.intersects(previous) => {
                             insertion_end = Some(at + offset);
                             true
                         }
-                        Some(_) => false,
+                        _ => false,
                     }
                 } else {
                     false
@@ -153,19 +145,15 @@ pub(super) fn mixed_script_words(
             possible_groups &= matching_groups;
             if next_scripts.is_empty() && possible_groups == 0 {
                 failed = true;
-                if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                if matches!(emit(None)?, MatchControl::Decided(())) {
                     return Ok(MatchControl::Decided(()));
                 }
             }
         }
     }
     if let Some(start) = start
-        && closed
         && failed
-        && matches!(
-            emit(Some(start..text.len()), work)?,
-            MatchControl::Decided(())
-        )
+        && matches!(emit(Some(start..text.len()))?, MatchControl::Decided(()))
     {
         return Ok(MatchControl::Decided(()));
     }
@@ -175,60 +163,45 @@ pub(super) fn mixed_script_words(
 pub(super) fn scalar_rule(
     edition: Edition,
     text: &str,
-    closed: bool,
     rule: RuleId,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Range<usize>, FindingKind) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    while let Some((at, scalar)) = chars.next() {
         let end = at + scalar.len_utf8();
         let classes = edition.classes(scalar);
         let control = match rule {
             RuleId::BIDI_CONTROLS_V1 if classes.contains(Class::BidiControl) => {
-                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+                emit(at..end, FindingKind::Scalar { scalar, classes })?
             }
             RuleId::CONTROLS_V1 if classes.contains(Class::Control) => {
-                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+                emit(at..end, FindingKind::Scalar { scalar, classes })?
             }
             RuleId::CONTROLS_EXCEPT_TAB_LF_V1
                 if classes.contains(Class::Control) && !matches!(scalar, '\t' | '\n') =>
             {
-                if scalar == '\r' {
-                    let rest = chars.as_str();
-                    let in_crlf = if rest.is_empty() {
-                        !closed
-                    } else {
-                        work.read(1)?;
-                        rest.as_bytes().first() == Some(&b'\n')
-                    };
-                    if in_crlf {
-                        continue;
-                    }
+                if scalar == '\r' && chars.as_str().starts_with('\n') {
+                    continue;
                 }
-                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+                emit(at..end, FindingKind::Scalar { scalar, classes })?
             }
             RuleId::CONTROLS_EXCEPT_LF_V1 if classes.contains(Class::Control) && scalar != '\n' => {
-                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+                emit(at..end, FindingKind::Scalar { scalar, classes })?
             }
             RuleId::STYLED_ALPHANUMERICS_V1 => {
                 if let Some(tag) = range_value(edition.tables().styled_compatibility, scalar) {
-                    emit(
-                        at..end,
-                        FindingKind::StyledCompatibility { scalar, tag },
-                        work,
-                    )?
+                    emit(at..end, FindingKind::StyledCompatibility { scalar, tag })?
                 } else {
                     MatchControl::Continue
                 }
             }
             RuleId::PRIVATE_USE_V1 if classes.contains(Class::PrivateUse) => {
-                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+                emit(at..end, FindingKind::Scalar { scalar, classes })?
             }
             RuleId::UNASSIGNED_V1
                 if classes.contains(Class::Unassigned) || classes.contains(Class::Noncharacter) =>
             {
-                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?
+                emit(at..end, FindingKind::Scalar { scalar, classes })?
             }
             _ => MatchControl::Continue,
         };
@@ -295,47 +268,38 @@ impl NonJoinerScan {
         }
     }
 
-    /// The context of the U+200C that ends at byte `end` of `text`, or `None` if an open
-    /// prefix ends before the context is known.
+    /// The context of the U+200C that ends at byte `end` of `text`.
     pub(crate) fn classify(
         &mut self,
         edition: Edition,
         text: &str,
         end: usize,
-        closed: bool,
-        work: &mut WorkMeter,
-    ) -> Result<Option<NonJoinerContext>, Exhaustion> {
+    ) -> Result<NonJoinerContext, Exhaustion> {
         if self
             .debris_side
             .is_none_or(|before| opens_text(edition, before))
         {
-            return Ok(Some(NonJoinerContext::Debris));
+            return Ok(NonJoinerContext::Debris);
         }
         let rest = text.get(end..).ok_or(Exhaustion::Internal)?;
         // A run of marks and deletable characters is read once, however many non-joiners it has.
         let opens = match self.ahead {
             Some((stop, opens)) if end <= stop => opens,
             _ => {
-                let mut chars = rest.char_indices();
-                let mut found = None;
-                while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
-                    if !passed_by_debris_test(edition, scalar) {
-                        found = Some((end + offset, opens_text(edition, scalar)));
-                        break;
-                    }
-                }
-                let Some(found) = found.or(closed.then_some((text.len(), true))) else {
-                    return Ok(None);
-                };
+                let found = rest
+                    .char_indices()
+                    .find(|&(_, scalar)| !passed_by_debris_test(edition, scalar))
+                    .map_or((text.len(), true), |(offset, scalar)| {
+                        (end + offset, opens_text(edition, scalar))
+                    });
                 self.ahead = Some(found);
                 found.1
             }
         };
         if opens {
-            return Ok(Some(NonJoinerContext::Debris));
+            return Ok(NonJoinerContext::Debris);
         }
-        let mut chars = rest.char_indices();
-        while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
+        for scalar in rest.chars() {
             if edition.is_mark(scalar) {
                 continue;
             }
@@ -348,14 +312,14 @@ impl NonJoinerScan {
                         .intersection(after)
                         .intersects(edition.tables().joining_scripts)
                 });
-            return Ok(Some(if shared {
+            return Ok(if shared {
                 NonJoinerContext::Orthographic
             } else {
                 NonJoinerContext::Other
-            }));
+            });
         }
-        // Only marks follow, and the debris test found no end of text: an open prefix.
-        Ok(None)
+        // The debris test stopped at a scalar that is not a mark, so the loop returned there.
+        Err(Exhaustion::Internal)
     }
 }
 
@@ -373,13 +337,9 @@ pub(crate) const fn is_unconditional_paste_debris(scalar: char) -> bool {
     matches!(scalar, '\u{00AD}' | '\u{2060}' | '\u{FEFF}')
 }
 
-pub(crate) fn se_asian_zwsp_context(
-    edition: Edition,
-    prev: Option<char>,
-    rest: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-) -> Result<Option<bool>, Exhaustion> {
+/// Whether a U+200B after `prev` and before `rest` stands between Southeast Asian letters,
+/// past the characters `paste-debris@1` always deletes.
+pub(crate) fn se_asian_zwsp_context(edition: Edition, prev: Option<char>, rest: &str) -> bool {
     let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
     let prev_ok = prev.is_some_and(|ch| {
         edition
@@ -389,21 +349,15 @@ pub(crate) fn se_asian_zwsp_context(
                 .mark_scripts(ch)
                 .is_some_and(|s| s.intersects(se_asian))
     });
-    if !prev_ok {
-        return Ok(Some(false));
-    }
-    let mut lookahead = rest.char_indices();
-    while let Some((_, next)) = work.next_char_index(&mut lookahead)? {
-        if is_unconditional_paste_debris(next) {
-            continue;
-        }
-        return Ok(Some(
-            edition
-                .letter_scripts(next)
-                .is_some_and(|s| s.intersects(se_asian)),
-        ));
-    }
-    Ok(closed.then_some(false))
+    prev_ok
+        && rest
+            .chars()
+            .find(|&next| !is_unconditional_paste_debris(next))
+            .is_some_and(|next| {
+                edition
+                    .letter_scripts(next)
+                    .is_some_and(|s| s.intersects(se_asian))
+            })
 }
 
 /// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
@@ -426,25 +380,22 @@ pub enum InvisibleExemption {
 pub(crate) fn invisible(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Range<usize>, FindingKind) -> Result<MatchControl, Exhaustion>,
     mut exempt: impl FnMut(Range<usize>, InvisibleExemption) -> Result<(), Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut previous = None;
     let mut prev_zwsp = None;
     let mut non_joiners = NonJoinerScan::new();
-    let res = edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
+    let res = edition.grapheme_clusters(text, true, &mut Unmetered, |base, cluster, _| {
         let mut listed = None;
         let mut payload_start = None;
-        let mut chars = cluster.char_indices();
-        while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
+        for (offset, scalar) in cluster.char_indices() {
             let at = base + offset;
             let end = at + scalar.len_utf8();
             let classes = edition.classes(scalar);
             let tag_payload = classes.contains(Class::TagPayload);
             let non_joiner = if scalar == '\u{200C}' {
-                non_joiners.classify(edition, text, end, closed, work)?
+                Some(non_joiners.classify(edition, text, end)?)
             } else {
                 None
             };
@@ -460,17 +411,13 @@ pub(crate) fn invisible(
             if !tag_payload
                 && let Some(start) = payload_start.take()
                 && matches!(
-                    emit(start..at, FindingKind::TagPayload, work)?,
+                    emit(start..at, FindingKind::TagPayload)?,
                     MatchControl::Decided(())
                 )
             {
                 return Err(MatchBreak::Decided);
             }
             if !(classes.contains(Class::Format) || classes.contains(Class::DefaultIgnorable)) {
-                continue;
-            }
-            if scalar == '\u{200C}' && non_joiner.is_none() {
-                // An open prefix ends before the context is known.
                 continue;
             }
             // Paste debris matches here too, as U+200B outside a word break does, so a policy
@@ -484,9 +431,7 @@ pub(crate) fn invisible(
                     edition,
                     prev_zwsp_scalar,
                     text.get(end..).ok_or(Exhaustion::Internal)?,
-                    closed,
-                    work,
-                )? != Some(false)
+                )
             {
                 exempt(at..end, InvisibleExemption::WordBreakZwsp)?;
                 continue;
@@ -498,20 +443,18 @@ pub(crate) fn invisible(
             if offset > 0
                 && classes.contains(Class::VariationSelector)
                 && let Some(base) = prev_scalar
-            {
-                work.read(1)?;
-                if matches!(
+                && matches!(
                     edition.registered_variation_sequence(base, scalar),
                     Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
-                ) {
-                    exempt(at..end, InvisibleExemption::RegisteredVariation)?;
-                    continue;
-                }
+                )
+            {
+                exempt(at..end, InvisibleExemption::RegisteredVariation)?;
+                continue;
             }
             let allowed = match listed {
                 Some(allowed) => allowed,
                 None => {
-                    let allowed = emoji::listed_cluster(edition, cluster, work)?;
+                    let allowed = emoji::listed_cluster(edition, cluster);
                     listed = Some(allowed);
                     allowed
                 }
@@ -521,7 +464,7 @@ pub(crate) fn invisible(
             } else if tag_payload {
                 payload_start.get_or_insert(at);
             } else if matches!(
-                emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
+                emit(at..end, FindingKind::Scalar { scalar, classes })?,
                 MatchControl::Decided(())
             ) {
                 return Err(MatchBreak::Decided);
@@ -529,7 +472,7 @@ pub(crate) fn invisible(
         }
         if let Some(start) = payload_start
             && matches!(
-                emit(start..base + cluster.len(), FindingKind::TagPayload, work)?,
+                emit(start..base + cluster.len(), FindingKind::TagPayload)?,
                 MatchControl::Decided(())
             )
         {
@@ -565,9 +508,7 @@ fn is_cjk_context_scalar(edition: Edition, cjk_scripts: ScriptSet, scalar: char)
 pub(super) fn nonstandard_separators(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Range<usize>, FindingKind) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let ogam = edition.script_from_name("Ogam");
     let cjk_scripts = resolve_script_set(edition, &["Hani", "Hira", "Kana", "Hang", "Bopo"]);
@@ -575,7 +516,7 @@ pub(super) fn nonstandard_separators(
     let mut prev_cjk = false;
     let mut cjk_space_run: Option<bool> = None;
     let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    while let Some((at, scalar)) = chars.next() {
         let end = at + scalar.len_utf8();
         if scalar != '\u{3000}' {
             cjk_space_run = None;
@@ -586,34 +527,25 @@ pub(super) fn nonstandard_separators(
                 prev_cjk = false;
                 let classes = edition.classes(scalar);
                 if matches!(
-                    emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
+                    emit(at..end, FindingKind::Scalar { scalar, classes })?,
                     MatchControl::Decided(())
                 ) {
                     return Ok(MatchControl::Decided(()));
                 }
             }
             '\u{1680}' => {
-                let has_ogam = if prev_ogam {
-                    true
-                } else {
-                    let rest = chars.as_str();
-                    if rest.is_empty() {
-                        if !closed {
-                            break;
-                        }
-                        false
-                    } else {
-                        let mut lookahead = rest.char_indices();
-                        work.next_char_index(&mut lookahead)?
-                            .is_some_and(|(_, next)| is_ogham_letter(edition, ogam, next))
-                    }
-                };
+                let has_ogam = prev_ogam
+                    || chars
+                        .as_str()
+                        .chars()
+                        .next()
+                        .is_some_and(|next| is_ogham_letter(edition, ogam, next));
                 prev_ogam = false;
                 prev_cjk = false;
                 if !has_ogam {
                     let classes = edition.classes(scalar);
                     if matches!(
-                        emit(at..end, FindingKind::Scalar { scalar, classes }, work)?,
+                        emit(at..end, FindingKind::Scalar { scalar, classes })?,
                         MatchControl::Decided(())
                     ) {
                         return Ok(MatchControl::Decided(()));
@@ -626,27 +558,18 @@ pub(super) fn nonstandard_separators(
                 } else if prev_cjk {
                     true
                 } else {
-                    let mut lookahead = chars.as_str().char_indices();
-                    let mut found = None;
-                    while let Some((_, next)) = work.next_char_index(&mut lookahead)? {
-                        if next == '\u{3000}' {
-                            continue;
-                        }
-                        found = Some(is_cjk_context_scalar(edition, cjk_scripts, next));
-                        break;
-                    }
-                    match found {
-                        Some(valid) => valid,
-                        None if !closed => break,
-                        None => false,
-                    }
+                    chars
+                        .as_str()
+                        .chars()
+                        .find(|&next| next != '\u{3000}')
+                        .is_some_and(|next| is_cjk_context_scalar(edition, cjk_scripts, next))
                 };
                 prev_ogam = false;
                 prev_cjk = false;
                 cjk_space_run = Some(has_cjk);
                 if !has_cjk
                     && matches!(
-                        emit(at..end, FindingKind::IdeographicSpaceContext, work)?,
+                        emit(at..end, FindingKind::IdeographicSpaceContext)?,
                         MatchControl::Decided(())
                     )
                 {
@@ -669,46 +592,41 @@ fn visit_nfd_leaves(
     edition: Edition,
     scalar: char,
     depth: u8,
-    work: &mut WorkMeter,
-    visit: &mut impl FnMut(char, &mut WorkMeter) -> Result<(), MatchBreak>,
+    visit: &mut impl FnMut(char) -> Result<(), MatchBreak>,
 ) -> Result<(), MatchBreak> {
     if depth > 32 {
         return Err(MatchBreak::Exhausted(Exhaustion::Internal));
     }
-    work.charge_u64(1)?;
     let values = edition
         .decomposition_values(scalar)
         .map_err(|_| MatchBreak::Exhausted(Exhaustion::Internal))?;
     if let Some(values) = values {
         for &value in values {
             let sub = char::from_u32(value).ok_or(MatchBreak::Exhausted(Exhaustion::Internal))?;
-            visit_nfd_leaves(edition, sub, depth + 1, work, visit)?;
+            visit_nfd_leaves(edition, sub, depth + 1, visit)?;
         }
         Ok(())
     } else {
-        visit(scalar, work)
+        visit(scalar)
     }
 }
 
 pub(super) fn excessive_marks(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Option<Range<usize>>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut mark_count = 0usize;
     let mut run_start: Option<usize> = None;
     let mut failed = false;
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
-        let res = visit_nfd_leaves(edition, scalar, 0, work, &mut |leaf, work| {
+    for (at, scalar) in text.char_indices() {
+        let res = visit_nfd_leaves(edition, scalar, 0, &mut |leaf| {
             if edition.is_mark(leaf) {
                 run_start.get_or_insert(at);
                 mark_count += 1;
                 if mark_count > MAX_CONSECUTIVE_NFD_MARKS && !failed {
                     failed = true;
-                    if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                    if matches!(emit(None)?, MatchControl::Decided(())) {
                         return Err(MatchBreak::Decided);
                     }
                 }
@@ -717,7 +635,7 @@ pub(super) fn excessive_marks(
                     let start = run_start
                         .take()
                         .ok_or(MatchBreak::Exhausted(Exhaustion::Internal))?;
-                    if matches!(emit(Some(start..at), work)?, MatchControl::Decided(())) {
+                    if matches!(emit(Some(start..at))?, MatchControl::Decided(())) {
                         return Err(MatchBreak::Decided);
                     }
                 }
@@ -733,13 +651,9 @@ pub(super) fn excessive_marks(
             Err(MatchBreak::Exhausted(ex)) => return Err(ex),
         }
     }
-    if closed
-        && failed
+    if failed
         && let Some(start) = run_start.take()
-        && matches!(
-            emit(Some(start..text.len()), work)?,
-            MatchControl::Decided(())
-        )
+        && matches!(emit(Some(start..text.len()))?, MatchControl::Decided(()))
     {
         return Ok(MatchControl::Decided(()));
     }
@@ -755,38 +669,29 @@ enum MarkAttachState {
     EmojiVariationBase,
 }
 
-fn is_non_mark_variation_pair(
-    edition: Edition,
-    prev_scalar: Option<char>,
-    scalar: char,
-    work: &mut WorkMeter,
-) -> Result<bool, Exhaustion> {
+fn is_non_mark_variation_pair(edition: Edition, prev_scalar: Option<char>, scalar: char) -> bool {
     let Some(base) = prev_scalar else {
-        return Ok(false);
+        return false;
     };
     if edition.is_mark(base) || edition.is_grapheme_extender(base) {
-        return Ok(false);
+        return false;
     }
-    work.read(1)?;
-    Ok(matches!(
+    matches!(
         edition.registered_variation_sequence(base, scalar),
         Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
-    ))
+    )
 }
 
 pub(super) fn detached_marks(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Option<Range<usize>>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut state = MarkAttachState::Detached;
     let mut prev_scalar: Option<char> = None;
     let mut bad_start: Option<usize> = None;
     let mut failed = false;
-    let mut chars = text.char_indices();
-    while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
+    for (at, scalar) in text.char_indices() {
         if edition.is_mark(scalar) || edition.is_grapheme_extender(scalar) {
             let mut is_detached = false;
             match state {
@@ -808,9 +713,7 @@ pub(super) fn detached_marks(
                     _ if is_digit => {
                         state = MarkAttachState::Attached;
                     }
-                    _ if !failed
-                        && is_non_mark_variation_pair(edition, prev_scalar, scalar, work)? =>
-                    {
+                    _ if !failed && is_non_mark_variation_pair(edition, prev_scalar, scalar) => {
                         state = MarkAttachState::Detached;
                     }
                     _ => {
@@ -828,8 +731,7 @@ pub(super) fn detached_marks(
                 }
                 MarkAttachState::EmojiVariationBase => {
                     if matches!(scalar, '\u{FE0E}' | '\u{FE0F}')
-                        || (!failed
-                            && is_non_mark_variation_pair(edition, prev_scalar, scalar, work)?)
+                        || (!failed && is_non_mark_variation_pair(edition, prev_scalar, scalar))
                     {
                         state = MarkAttachState::Detached;
                     } else {
@@ -838,7 +740,7 @@ pub(super) fn detached_marks(
                     }
                 }
                 MarkAttachState::Detached => {
-                    if !failed && is_non_mark_variation_pair(edition, prev_scalar, scalar, work)? {
+                    if !failed && is_non_mark_variation_pair(edition, prev_scalar, scalar) {
                         state = MarkAttachState::Detached;
                     } else {
                         is_detached = true;
@@ -849,7 +751,7 @@ pub(super) fn detached_marks(
                 bad_start.get_or_insert(at);
                 if !failed {
                     failed = true;
-                    if matches!(emit(None, work)?, MatchControl::Decided(())) {
+                    if matches!(emit(None)?, MatchControl::Decided(())) {
                         return Ok(MatchControl::Decided(()));
                     }
                 }
@@ -860,7 +762,7 @@ pub(super) fn detached_marks(
 
         if failed {
             let start = bad_start.take().ok_or(Exhaustion::Internal)?;
-            if matches!(emit(Some(start..at), work)?, MatchControl::Decided(())) {
+            if matches!(emit(Some(start..at))?, MatchControl::Decided(())) {
                 return Ok(MatchControl::Decided(()));
             }
             failed = false;
@@ -896,13 +798,9 @@ pub(super) fn detached_marks(
         prev_scalar = Some(scalar);
     }
 
-    if closed
-        && failed
+    if failed
         && let Some(start) = bad_start.take()
-        && matches!(
-            emit(Some(start..text.len()), work)?,
-            MatchControl::Decided(())
-        )
+        && matches!(emit(Some(start..text.len()))?, MatchControl::Decided(()))
     {
         return Ok(MatchControl::Decided(()));
     }
@@ -931,21 +829,10 @@ fn is_blank_scalar(edition: Edition, scalar: char) -> bool {
 pub(super) fn blank(
     edition: Edition,
     text: &str,
-    closed: bool,
-    work: &mut WorkMeter,
-    mut emit: impl FnMut(Range<usize>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Range<usize>) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
-    if text.is_empty() {
+    if text.is_empty() || !text.chars().all(|scalar| is_blank_scalar(edition, scalar)) {
         return Ok(MatchControl::Continue);
     }
-    let mut chars = text.char_indices();
-    while let Some((_, scalar)) = work.next_char_index(&mut chars)? {
-        if !is_blank_scalar(edition, scalar) {
-            return Ok(MatchControl::Continue);
-        }
-    }
-    if closed {
-        return emit(0..text.len(), work);
-    }
-    Ok(MatchControl::Continue)
+    emit(0..text.len())
 }

@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used)]
 use crate::Edition;
 
-use crate::accounting::WorkMeter;
-use crate::{Action, Budget, Exhaustion, PolicyBuilder, Repertoire, ReportOptions, RuleId};
+use crate::accounting::Unmetered;
+use crate::{Action, Exhaustion, Options, PolicyBuilder, Repertoire, ReportOptions, RuleId};
 #[cfg(feature = "emoji-data")]
 use crate::{DecidingTarget, Outcome, Policy};
 
@@ -14,9 +14,9 @@ mod composition;
 #[allow(dead_code)]
 mod decomposition;
 
-fn nfc(input: &str, work: &mut WorkMeter) -> Result<String, Exhaustion> {
+fn nfc(input: &str) -> Result<String, Exhaustion> {
     Ok(Edition::U18_0_2026
-        .nfc_scalars(input, work)?
+        .nfc_scalars(input, &mut Unmetered)?
         .into_iter()
         .collect())
 }
@@ -24,10 +24,7 @@ fn nfc(input: &str, work: &mut WorkMeter) -> Result<String, Exhaustion> {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
-    let budget = Budget::new()
-        .with_input_bytes(u64::MAX)
-        .with_work(u64::MAX)
-        .with_output_bytes(u64::MAX);
+    let budget = Options::for_max_input(u64::MAX).with_output_bytes(u64::MAX);
     let opts = ReportOptions::new().counts(false).findings(0);
     let reject_profiles: Vec<(RuleId, Policy)> = RuleId::ALL
         .iter()
@@ -45,8 +42,10 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
     let matches = |text: &str| {
         let mut matched = Vec::new();
         for &(id, ref profile) in &reject_profiles {
-            if let Outcome::Refuse(refused) =
-                profile.evaluate_with_options(text, budget, &opts).outcome()
+            if let Outcome::Refuse(refused) = profile
+                .evaluate_with_options(text, budget, &opts)
+                .unwrap()
+                .outcome()
             {
                 assert_eq!(
                     refused.deciding_refusal().target(),
@@ -70,7 +69,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
             .normalization_changes(
                 ch.encode_utf8(&mut [0; 4]),
                 true,
-                &mut WorkMeter::new(u64::MAX),
+                &mut Unmetered,
                 |change, _| {
                     compare(
                         change.source(),
@@ -98,7 +97,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
             .iter()
             .map(|&cp| scalar(cp))
             .collect();
-        compare(&input, &nfc(&input, &mut WorkMeter::new(u64::MAX)).unwrap());
+        compare(&input, &nfc(&input).unwrap());
     }
 
     let hangul = (0x1100..=0x1112)
@@ -115,7 +114,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
         .chain(hangul)
     {
         let input: String = [scalar(a), scalar(b)].into_iter().collect();
-        let normalized = nfc(&input, &mut WorkMeter::new(u64::MAX)).unwrap();
+        let normalized = nfc(&input).unwrap();
         compare(&input, &normalized);
         pairs += 1;
     }
@@ -124,10 +123,7 @@ fn nfc_table_inputs_preserve_reject_only_matches_in_isolation() {
 
 #[test]
 fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
-    let budget = Budget::new()
-        .with_input_bytes(u64::MAX)
-        .with_work(u64::MAX)
-        .with_output_bytes(u64::MAX);
+    let budget = Options::for_max_input(u64::MAX).with_output_bytes(u64::MAX);
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::NON_NFC_V1, Action::Repair)
@@ -154,14 +150,11 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
         let cols: [String; 5] = std::array::from_fn(|_| columns.next().unwrap());
         let [c1, c2, c3, c4, c5] = &cols;
         for (input, expected) in [(c1, c2), (c2, c2), (c3, c2), (c4, c4), (c5, c4)] {
-            assert_eq!(
-                &nfc(input, &mut WorkMeter::new(u64::MAX)).unwrap(),
-                expected,
-                "{row}"
-            );
+            assert_eq!(&nfc(input).unwrap(), expected, "{row}");
             assert_eq!(
                 profile
                     .evaluate_with_options(input.as_str(), budget, &ReportOptions::default())
+                    .unwrap()
                     .accepted()
                     .unwrap()
                     .as_str(),

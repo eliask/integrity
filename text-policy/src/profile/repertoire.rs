@@ -3,7 +3,7 @@ use std::fmt;
 use std::ops::Range;
 
 use crate::Edition;
-use crate::accounting::{MatchControl, WorkMeter};
+use crate::accounting::MatchControl;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
 #[cfg(any(
@@ -552,15 +552,13 @@ fn cjk_on_right(
     edition: Edition,
     next: Option<(usize, char)>,
     chars: &std::str::CharIndices<'_>,
-    work: &mut WorkMeter,
 ) -> Result<bool, Exhaustion> {
     let Some((_, scalar)) = next else {
         return Ok(false);
     };
     Ok(cjk_neighbor(edition.tables(), scalar)
         || (edition.modern_hangul_lead(scalar)
-            && admitted_hangul_pair(edition, scalar, work.next_char_index(&mut chars.clone())?)?
-                .is_some()))
+            && admitted_hangul_pair(edition, scalar, chars.clone().next())?.is_some()))
 }
 
 const fn is_contextual_trigger(scalar: char) -> bool {
@@ -581,34 +579,24 @@ pub(crate) fn matches(
     edition: Edition,
     packs: &PackSet,
     text: &str,
-    work: &mut WorkMeter,
-    emit: impl FnMut(
-        Option<Range<usize>>,
-        FindingKind,
-        &mut WorkMeter,
-    ) -> Result<MatchControl, Exhaustion>,
+    emit: impl FnMut(Option<Range<usize>>, FindingKind) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut saw_trigger = false;
-    matches_with_triggers(edition, packs, text, work, &mut saw_trigger, emit)
+    matches_with_triggers(edition, packs, text, &mut saw_trigger, emit)
 }
 
 pub(crate) fn matches_with_triggers(
     edition: Edition,
     packs: &PackSet,
     text: &str,
-    work: &mut WorkMeter,
     saw_trigger: &mut bool,
-    mut emit: impl FnMut(
-        Option<Range<usize>>,
-        FindingKind,
-        &mut WorkMeter,
-    ) -> Result<MatchControl, Exhaustion>,
+    mut emit: impl FnMut(Option<Range<usize>>, FindingKind) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let tables = edition.tables();
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;
     let mut chars = text.char_indices();
-    let mut next = work.next_char_index(&mut chars)?;
+    let mut next = chars.next();
     while let Some((start, scalar)) = next {
         if is_contextual_trigger(scalar) {
             *saw_trigger = true;
@@ -625,42 +613,40 @@ pub(crate) fn matches_with_triggers(
                 emit(
                     Some(start..start + scalar.len_utf8()),
                     FindingKind::OutsideRepertoire { scalar },
-                    work,
                 )?,
                 MatchControl::Decided(())
             ) {
                 return Ok(MatchControl::Decided(()));
             }
             previous_cjk = false;
-            next = work.next_char_index(&mut chars)?;
+            next = chars.next();
             continue;
         }
         let mut invalid = detached;
         if invalid
             && matches!(
-                emit(None, FindingKind::InvalidMarkSequence, work)?,
+                emit(None, FindingKind::InvalidMarkSequence)?,
                 MatchControl::Decided(())
             )
         {
             return Ok(MatchControl::Decided(()));
         }
-        next = work.next_char_index(&mut chars)?;
+        next = chars.next();
         let mut last_base = scalar;
         let mut current_cjk = cjk && cjk_neighbor(tables, scalar);
         if cjk && let Some(syllable) = admitted_hangul_pair(edition, scalar, next)? {
             last_base = syllable;
             current_cjk = true;
-            next = work.next_char_index(&mut chars)?;
+            next = chars.next();
             if hangul_lead && let Some(syllable) = admitted_hangul_pair(edition, syllable, next)? {
                 last_base = syllable;
-                next = work.next_char_index(&mut chars)?;
+                next = chars.next();
             }
         } else if hangul_lead {
             if matches!(
                 emit(
                     Some(start..start + scalar.len_utf8()),
                     FindingKind::OutsideRepertoire { scalar },
-                    work,
                 )?,
                 MatchControl::Decided(())
             ) {
@@ -669,12 +655,11 @@ pub(crate) fn matches_with_triggers(
             previous_cjk = false;
             continue;
         }
-        if space && !previous_cjk && !cjk_on_right(edition, next, &chars, work)? {
+        if space && !previous_cjk && !cjk_on_right(edition, next, &chars)? {
             if matches!(
                 emit(
                     Some(start..start + scalar.len_utf8()),
                     FindingKind::IdeographicSpaceContext,
-                    work,
                 )?,
                 MatchControl::Decided(())
             ) {
@@ -725,20 +710,20 @@ pub(crate) fn matches_with_triggers(
                 // Once no spelling can extend this prefix, only the range needs lookahead.
                 if invalid
                     && matches!(
-                        emit(None, FindingKind::InvalidMarkSequence, work)?,
+                        emit(None, FindingKind::InvalidMarkSequence)?,
                         MatchControl::Decided(())
                     )
                 {
                     return Ok(MatchControl::Decided(()));
                 }
             }
-            next = work.next_char_index(&mut chars)?;
+            next = chars.next();
         }
         previous_cjk = accepted && current_cjk;
         if !accepted {
             let end = next.map_or(text.len(), |(at, _)| at);
             if matches!(
-                emit(Some(start..end), FindingKind::InvalidMarkSequence, work)?,
+                emit(Some(start..end), FindingKind::InvalidMarkSequence)?,
                 MatchControl::Decided(())
             ) {
                 return Ok(MatchControl::Decided(()));

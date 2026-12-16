@@ -363,25 +363,20 @@ mod tests {
 
     #[cfg(feature = "edition-u18")]
     use super::*;
+    #[cfg(all(
+        feature = "edition-u18",
+        feature = "pack-latin",
+        feature = "pack-greek",
+        feature = "pack-cyrillic",
+        feature = "pack-cjk"
+    ))]
+    use crate::Exhaustion;
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     use crate::FindingKind;
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     use crate::accounting::MatchControl;
-    #[cfg(all(
-        feature = "edition-u18",
-        any(
-            feature = "emoji-data",
-            all(
-                feature = "pack-latin",
-                feature = "pack-greek",
-                feature = "pack-cyrillic",
-                feature = "pack-cjk"
-            )
-        )
-    ))]
-    use crate::accounting::WorkMeter;
     #[cfg(feature = "edition-u18")]
-    use crate::{Budget, Exhaustion, Outcome, PolicyBuilder, ReportOptions};
+    use crate::{Options, Outcome, PolicyBuilder, ReportOptions};
     #[cfg(all(
         feature = "edition-u18",
         any(
@@ -408,36 +403,26 @@ mod tests {
             )
         )
     ))]
-    const FULL: Budget = Budget::new()
-        .with_input_bytes(4096)
-        .with_work(262_144)
-        .with_output_bytes(4096);
+    const FULL: Options = Options::for_max_input(4096).with_output_bytes(4096);
 
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     fn matches(rule: RuleId, text: &str) -> Vec<(Range<usize>, FindingKind)> {
         let mut matches = Vec::new();
         if rule == RuleId::NON_NFC_V1 {
-            let mut acct = crate::accounting::Accounting::new(WorkMeter::new(u64::MAX), None);
-            crate::scan::run_non_nfc(Edition::U18_0_2026, text, true, &mut acct, |span, _| {
+            let mut acct = crate::accounting::Accounting::new(None);
+            crate::scan::run_non_nfc(Edition::U18_0_2026, text, &mut acct, |span, _| {
                 matches.push((span, FindingKind::NonNfc));
                 Ok(MatchControl::Continue)
             })
             .unwrap();
             return matches;
         }
-        crate::scan::run_rule(
-            Edition::U18_0_2026,
-            text,
-            true,
-            rule,
-            &mut WorkMeter::new(u64::MAX),
-            |span, kind, _| {
-                if let Some(span) = span {
-                    matches.push((span, kind));
-                }
-                Ok(MatchControl::Continue)
-            },
-        )
+        crate::scan::run_rule(Edition::U18_0_2026, text, rule, |span, kind| {
+            if let Some(span) = span {
+                matches.push((span, kind));
+            }
+            Ok(MatchControl::Continue)
+        })
         .unwrap();
         matches
     }
@@ -455,7 +440,7 @@ mod tests {
             .grapheme_clusters(
                 text,
                 true,
-                &mut WorkMeter::new(u64::MAX),
+                &mut crate::accounting::Unmetered,
                 |start, cluster, _| {
                     ranges.push(start..start + cluster.len());
                     Ok::<_, Exhaustion>(())
@@ -597,8 +582,9 @@ mod tests {
                 .unwrap();
             let mut edited = false;
             for input in &inputs {
-                let eval =
-                    profile.evaluate_with_options(input.as_str(), FULL, &ReportOptions::default());
+                let eval = profile
+                    .evaluate_with_options(input.as_str(), FULL, &ReportOptions::default())
+                    .unwrap();
                 match eval.outcome() {
                     Outcome::Refuse(refused)
                         if matches!(
@@ -634,7 +620,9 @@ mod tests {
                         }
                         edited |= !actual.is_empty();
                     }
-                    other => panic!("{rule}, {input:?}: unexpected outcome {other:?}"),
+                    other @ Outcome::Refuse(_) => {
+                        panic!("{rule}, {input:?}: unexpected outcome {other:?}")
+                    }
                 }
             }
             assert!(edited, "{rule} had no successful edits in the corpus");
@@ -647,7 +635,7 @@ mod tests {
         feature = "pack-latin"
     ))]
     #[test]
-    fn unchanged_nfc_preserves_verdicts_at_random_budgets() {
+    fn unchanged_nfc_preserves_verdicts_at_random_caps() {
         let pieces = [
             "a",
             "\0",
@@ -674,13 +662,14 @@ mod tests {
             random ^= random << 5;
             random as usize % bound
         };
-        let eval_verdict_tag = |eval: &crate::Evaluation<'_>| -> u8 {
-            match eval.outcome() {
-                Outcome::Pass(_) => 0,
-                Outcome::Refuse(_) => 1,
-                Outcome::Incomplete(_) => 2,
-            }
-        };
+        let eval_verdict_tag =
+            |eval: &Result<crate::Evaluation<'_>, crate::OperationError>| match eval {
+                Ok(eval) => match eval.outcome() {
+                    Outcome::Pass(_) => 0,
+                    Outcome::Refuse(_) => 1,
+                },
+                Err(_) => 2,
+            };
         for _ in 0..2048 {
             let input: String = (0..next(12)).map(|_| pieces[next(pieces.len())]).collect();
             let mut builder = PolicyBuilder::new(Edition::U18_0_2026);
@@ -715,7 +704,9 @@ mod tests {
             }
             let without = builder.clone().build().unwrap();
             let full_opts = ReportOptions::new().refused_candidate(true);
-            let pre_nfc_eval = without.evaluate_with_options(input.as_str(), FULL, &full_opts);
+            let pre_nfc_eval = without
+                .evaluate_with_options(input.as_str(), FULL, &full_opts)
+                .unwrap();
             let pre_nfc = match pre_nfc_eval.outcome() {
                 Outcome::Pass(acc) => Some(acc.as_str().to_owned()),
                 Outcome::Refuse(refused)
@@ -727,7 +718,7 @@ mod tests {
                 {
                     refused.diagnostic_candidate().map(str::to_owned)
                 }
-                _ => None,
+                Outcome::Refuse(_) => None,
             };
             if pre_nfc
                 .as_deref()
@@ -740,84 +731,30 @@ mod tests {
                 .action(RuleId::NON_NFC_V1, Action::Repair)
                 .build()
                 .unwrap();
-            let budget = Budget::new()
+            let options = FULL
                 .with_input_bytes(if next(3) == 0 {
                     next(input.len() + 1) as u64
                 } else {
                     FULL.input_bytes()
-                })
-                .with_work(if next(3) == 0 {
-                    FULL.work()
-                } else {
-                    next(192) as u64
                 })
                 .with_output_bytes(if next(3) == 0 {
                     FULL.output_bytes()
                 } else {
                     next(input.len() + 1) as u64
                 });
-            let plain_eval = without.evaluate_with_options(input.as_str(), budget, &full_opts);
-            let norm_eval = with.evaluate_with_options(input.as_str(), budget, &full_opts);
-            let reaches_nfc = match plain_eval.outcome() {
-                Outcome::Incomplete(Exhaustion::OutputBytes) => {
-                    pre_nfc.as_deref() == Some(input.as_str())
-                }
-                Outcome::Incomplete(_) => false,
-                Outcome::Refuse(refused)
-                    if matches!(
-                        refused.reason(),
-                        crate::RefusalReason::Rule { .. }
-                            | crate::RefusalReason::RepairConflict { .. }
-                            | crate::RefusalReason::InvalidEncoding(_)
-                    ) =>
-                {
-                    false
-                }
-                _ => pre_nfc.is_some(),
-            };
-            if reaches_nfc {
-                let baseline_used = without
-                    .evaluate_with_options(
-                        input.as_str(),
-                        FULL.with_input_bytes(budget.input_bytes())
-                            .with_output_bytes(budget.output_bytes()),
-                        &ReportOptions::new().counts(false).findings(0),
-                    )
-                    .report()
-                    .usage()
-                    .work();
-                let mut work = WorkMeter::new(FULL.work());
-                Edition::U18_0_2026
-                    .normalization_changes(pre_nfc.as_deref().unwrap(), true, &mut work, |_, _| {
-                        panic!("the generated input is already NFC")
-                    })
-                    .unwrap();
-                let nfc_cost = FULL.work() - work.remaining();
-                let exact_work = baseline_used + nfc_cost;
-                let retry = budget.with_work(exact_work);
-                let retry_eval = with.evaluate_with_options(input.as_str(), retry, &full_opts);
-                assert_eq!(
-                    eval_verdict_tag(&retry_eval),
-                    eval_verdict_tag(&plain_eval),
-                    "{input:?}, {}, {retry:?}, baseline {baseline_used}, NFC cost {nfc_cost}",
-                    without.as_str()
-                );
-            } else {
-                assert_eq!(
-                    eval_verdict_tag(&norm_eval),
-                    eval_verdict_tag(&plain_eval),
-                    "{input:?}, {}, {budget:?}",
-                    without.as_str()
-                );
-            }
-            for output in [
-                plain_eval.accepted().map(|a| a.as_str()),
-                norm_eval.accepted().map(|a| a.as_str()),
-            ]
-            .into_iter()
-            .flatten()
+            let plain_eval = without.evaluate_with_options(input.as_str(), options, &full_opts);
+            let norm_eval = with.evaluate_with_options(input.as_str(), options, &full_opts);
+            assert_eq!(
+                eval_verdict_tag(&norm_eval),
+                eval_verdict_tag(&plain_eval),
+                "{input:?}, {}, {options:?}",
+                without.as_str()
+            );
+            for output in [&plain_eval, &norm_eval]
+                .into_iter()
+                .filter_map(|eval| eval.as_ref().ok()?.accepted())
             {
-                assert!(u64::try_from(output.len()).unwrap() <= budget.output_bytes());
+                assert!(u64::try_from(output.as_str().len()).unwrap() <= options.output_bytes());
             }
         }
     }
@@ -841,25 +778,14 @@ mod tests {
             .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
             .build()
             .unwrap();
-        let eval = profile.evaluate_with_options(
-            "a\u{200B}",
-            Budget::new()
-                .with_input_bytes(16)
-                .with_output_bytes(16)
-                .with_work(100),
-            &ReportOptions::new().findings(0).counts(false),
-        );
         // Paste debris deletes U+200B so it passes; use check_matchers directly with
         // postcondition matcher to verify StillMatches refusal without retained findings.
-        let _ = eval;
         let matchers = profile.plan().postcondition_matchers().collect::<Vec<_>>();
-        let mut work = WorkMeter::new(100);
         let matched = crate::evaluation::check_matchers_for_test(
             Edition::U18_0_2026,
             matchers.into_iter(),
             None,
             "a\u{200B}",
-            &mut work,
         )
         .unwrap()
         .unwrap();
@@ -869,38 +795,6 @@ mod tests {
         );
         assert!(matched.is_repair_postcondition);
         assert_eq!(matched.span, 1..4);
-    }
-
-    #[cfg(feature = "edition-u18")]
-    fn assert_repair_exhausts_work(reject: RuleId, repair: RuleId, input: &str, limit: u64) {
-        let profile = PolicyBuilder::new(Edition::U18_0_2026)
-            .repertoire(Repertoire::unrestricted())
-            .action(reject, Action::Reject)
-            .action(repair, Action::Repair)
-            .build()
-            .unwrap();
-        let budget = Budget::new()
-            .with_input_bytes(input.len() as u64)
-            .with_work(limit)
-            .with_output_bytes(input.len() as u64);
-        let eval = profile.evaluate_with_options(
-            input,
-            budget,
-            &ReportOptions::new().counts(false).findings(0),
-        );
-        assert_eq!(eval.outcome(), &Outcome::Incomplete(Exhaustion::Work));
-    }
-
-    #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
-    #[test]
-    fn nfc_repair_runs_out_of_work_before_decoding() {
-        assert_repair_exhausts_work(RuleId::INVISIBLES_V1, RuleId::NON_NFC_V1, "é", 1);
-    }
-
-    #[cfg(feature = "edition-u18")]
-    #[test]
-    fn cr_repair_runs_out_of_work_before_consuming_lf() {
-        assert_repair_exhausts_work(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, RuleId::CR_V1, "\r\n", 1);
     }
 
     #[cfg(all(

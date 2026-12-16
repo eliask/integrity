@@ -15,7 +15,7 @@ use bounded_unicode::GeneralCategory;
 
 use super::{InspectionOutcome, InspectionPlan};
 use crate::sha256::{hex_digest, sha256};
-use crate::{Budget, Class, Exhaustion};
+use crate::{Class, OperationError, Options};
 
 /// A set of scalar values, kept as ordered disjoint inclusive ranges.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -166,11 +166,11 @@ pub fn for_each_probe<B>(
 ///
 /// # Errors
 ///
-/// The [`Exhaustion`] of an inspection that did not complete, which indicates a defect because
-/// each scalar gets a budget far above what one scalar needs.
-pub fn scalar_inventory(plan: &InspectionPlan) -> Result<ScalarInventory, Exhaustion> {
+/// The [`OperationError`] of an inspection that did not complete, which indicates a defect
+/// because each scalar gets caps far above what one scalar needs.
+pub fn scalar_inventory(plan: &InspectionPlan) -> Result<ScalarInventory, OperationError> {
     let edition = plan.edition();
-    let budget = Budget::for_max_input(4);
+    let options = Options::for_max_input(4);
     let plan = plan.clone().with_spans_per_feature(0);
     let mut features = vec![Population::default(); plan.features().len()];
     let mut classes: Vec<(Class, Population)> = Class::ALL
@@ -187,15 +187,15 @@ pub fn scalar_inventory(plan: &InspectionPlan) -> Result<ScalarInventory, Exhaus
     let mut scalars = 0u64;
     let visited = for_each_probe(&plan, Probes::Scalars, |text| {
         let Some(scalar) = text.chars().next() else {
-            return ControlFlow::Break(Exhaustion::Internal);
+            return ControlFlow::Break(OperationError::Internal);
         };
         let cp = u32::from(scalar);
         scalars += 1;
-        let inspection = match plan.inspect(text, budget) {
-            InspectionOutcome::Complete(inspection) => inspection,
-            InspectionOutcome::Incomplete(ex) => return ControlFlow::Break(ex),
-            InspectionOutcome::InvalidEncoding(_) => {
-                return ControlFlow::Break(Exhaustion::Internal);
+        let inspection = match plan.inspect(text, options) {
+            Ok(InspectionOutcome::Complete(inspection)) => inspection,
+            Err(error) => return ControlFlow::Break(error),
+            Ok(InspectionOutcome::InvalidEncoding(_)) => {
+                return ControlFlow::Break(OperationError::Internal);
             }
         };
         for (population, &count) in features.iter_mut().zip(inspection.counts()) {
@@ -210,7 +210,7 @@ pub fn scalar_inventory(plan: &InspectionPlan) -> Result<ScalarInventory, Exhaus
             }
         }
         let Some(category) = edition.general_category(scalar) else {
-            return ControlFlow::Break(Exhaustion::Internal);
+            return ControlFlow::Break(OperationError::Internal);
         };
         for (index, by_category, by_class) in &mut singletons {
             if inspection.counts().get(*index).copied().unwrap_or(0) == 0 {

@@ -1,4 +1,4 @@
-//! Evaluation allowances and engine-requested storage accounting.
+//! Operational caps and engine-requested storage accounting.
 
 use std::mem::size_of;
 
@@ -6,226 +6,118 @@ use crate::Exhaustion;
 use crate::ingress::Input;
 use crate::location::{Attribution, Span, SpanSet};
 
-/// Identifier for the resource-accounting rules used by [`Budget`].
-pub const ACCOUNTING_EDITION: &str = "text-policy-accounting-v1";
+/// Mandatory storage bytes [`Options::for_max_input`] allows per input byte, on top of
+/// [`BASE_STORAGE_BYTES`].
+const STORAGE_PER_INPUT_BYTE: u64 = 64;
+/// Mandatory storage bytes [`Options::for_max_input`] allows whatever the input size.
+const BASE_STORAGE_BYTES: u64 = 65_536;
 
-/// Bounds chosen by the caller for one operation.
+/// Operational caps for one call: the input it takes, the longest text it may produce and the
+/// mandatory working storage it may hold at once.
 ///
-/// Storage bounds follow the **engine-requested live allocation layouts** model:
-/// the engine computes each buffer's deterministic target capacity, charges
-/// `(target_cap - old_requested_cap) * size_of::<T>()` via checked arithmetic
-/// before calling `try_reserve_exact`, and never uses uncharged allocator slack
-/// past `requested_cap`. Allocator rounding, heap metadata headers, and transient
-/// relocation old+new block overlap during `realloc` are outside the tracked bound.
+/// A cap is not part of a policy. An input over the input cap is not decoded or evaluated, and a
+/// call that needs more output or storage than its cap gives
+/// [`OperationError::Capacity`](crate::OperationError::Capacity) instead of a result. Retained
+/// detail, such as findings and observations, is bounded by the counts in
+/// [`ReportOptions`](crate::ReportOptions) and never counts against these caps; a refused
+/// candidate longer than the output cap is left out of the refusal.
+///
+/// Storage is counted as the engine requests it, before each allocation: the capacity of every
+/// buffer it grows, times the element size. Allocator rounding and metadata are not counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Budget {
+pub struct Options {
     input_bytes: u64,
     output_bytes: u64,
-    working_storage_bytes: u64,
-    work: u64,
-    optional_work: Option<u64>,
-    optional_storage_bytes: Option<u64>,
+    storage_bytes: u64,
 }
 
-impl Budget {
-    /// Construct a zeroed baseline budget with unconstrained working storage and unset optional pools.
+impl Options {
+    /// Caps for an entry point whose inputs are at most `max_input_bytes` long: that many input
+    /// bytes, four times as many output bytes, and 64 bytes of storage per input byte plus
+    /// 64 KiB.
     ///
-    /// `input_bytes`, `output_bytes`, and `work` start at `0`,
-    /// `working_storage_bytes` defaults to `u64::MAX` unless narrowed with
-    /// [`Budget::with_working_storage_bytes`], and `optional_work` / `optional_storage_bytes`
-    /// start as `None`. In [`crate::Policy::evaluate_with_options`] and [`crate::inspect_input`],
-    /// `None` draws optional reporting from the caller-authorized `work` and
-    /// `working_storage_bytes` left after mandatory admission completes.
-    ///
-    /// For production entry points, prefer [`Budget::for_max_input`]; for a truly zero-initialized,
-    /// fail-closed budget, use [`Budget::zero`].
-    pub const fn new() -> Self {
-        Self {
-            input_bytes: 0,
-            output_bytes: 0,
-            working_storage_bytes: u64::MAX,
-            work: 0,
-            optional_work: None,
-            optional_storage_bytes: None,
-        }
-    }
-
-    /// Construct a truly zero-initialized, fail-closed budget.
-    ///
-    /// All mandatory bounds (`input_bytes`, `output_bytes`, `working_storage_bytes`, `work`)
-    /// are `0`, and optional reporting pools (`optional_work`, `optional_storage_bytes`) are `Some(0)`.
-    pub const fn zero() -> Self {
-        Self {
-            input_bytes: 0,
-            output_bytes: 0,
-            working_storage_bytes: 0,
-            work: 0,
-            optional_work: Some(0),
-            optional_storage_bytes: Some(0),
-        }
-    }
-
-    /// Documented default budget sized from the largest input byte length the caller accepts.
-    ///
-    /// Never pass an untrusted input's own length to this constructor; pass the caller's
-    /// configured maximum accepted input size so the bound cannot be defeated by oversized inputs.
-    ///
-    /// Derived defaults (all using saturating arithmetic):
-    /// - `input_bytes`: `max_input_bytes`
-    /// - `output_bytes`: `4 * max_input_bytes`
-    /// - `working_storage_bytes`: `64 * max_input_bytes + 65_536`
-    /// - `work`: `256 * max_input_bytes + 65_536`
-    /// - `optional_work`: `Some(128 * max_input_bytes + 65_536)`
-    /// - `optional_storage_bytes`: `Some(64 * max_input_bytes + 65_536)`
+    /// Pass the largest input the entry point accepts, never the length of the input at hand.
     pub const fn for_max_input(max_input_bytes: u64) -> Self {
         Self {
             input_bytes: max_input_bytes,
             output_bytes: max_input_bytes.saturating_mul(4),
-            working_storage_bytes: max_input_bytes.saturating_mul(64).saturating_add(65_536),
-            work: max_input_bytes.saturating_mul(256).saturating_add(65_536),
-            optional_work: Some(max_input_bytes.saturating_mul(128).saturating_add(65_536)),
-            optional_storage_bytes: Some(max_input_bytes.saturating_mul(64).saturating_add(65_536)),
+            storage_bytes: max_input_bytes
+                .saturating_mul(STORAGE_PER_INPUT_BYTE)
+                .saturating_add(BASE_STORAGE_BYTES),
         }
     }
 
-    /// Set the aggregate input byte allowance.
+    /// Set the input cap: supplied bytes, two per native UTF-16 code unit.
     pub const fn with_input_bytes(mut self, bytes: u64) -> Self {
         self.input_bytes = bytes;
         self
     }
 
-    /// Set the aggregate materialized output byte allowance.
+    /// Set the output cap: the UTF-8 length of each text the call produces, checked one text at
+    /// a time. That is the accepted text, whether or not it is a copy of the input, the decoded
+    /// text of a UTF-16 input, and each repaired text.
     pub const fn with_output_bytes(mut self, bytes: u64) -> Self {
         self.output_bytes = bytes;
         self
     }
 
-    /// Set the peak simultaneous mandatory working-storage allowance in bytes.
-    pub const fn with_working_storage_bytes(mut self, bytes: u64) -> Self {
-        self.working_storage_bytes = bytes;
+    /// Set the cap on mandatory working storage held at once, in bytes.
+    pub const fn with_storage_bytes(mut self, bytes: u64) -> Self {
+        self.storage_bytes = bytes;
         self
     }
 
-    /// Set the mandatory work unit allowance.
-    pub const fn with_work(mut self, work: u64) -> Self {
-        self.work = work;
-        self
-    }
-
-    /// Set the separate optional reporting work unit allowance.
-    pub const fn with_optional_work(mut self, work: u64) -> Self {
-        self.optional_work = Some(work);
-        self
-    }
-
-    /// Set the separate optional reporting storage allowance in bytes.
-    pub const fn with_optional_storage_bytes(mut self, bytes: u64) -> Self {
-        self.optional_storage_bytes = Some(bytes);
-        self
-    }
-
-    /// Configured aggregate input byte allowance.
+    /// The input cap in supplied bytes.
     pub const fn input_bytes(&self) -> u64 {
         self.input_bytes
     }
 
-    /// Configured aggregate materialized output byte allowance.
+    /// The output cap in bytes.
     pub const fn output_bytes(&self) -> u64 {
         self.output_bytes
     }
 
-    /// Configured mandatory working-storage allowance in bytes.
-    pub const fn working_storage_bytes(&self) -> u64 {
-        self.working_storage_bytes
+    /// The storage cap in bytes.
+    pub const fn storage_bytes(&self) -> u64 {
+        self.storage_bytes
     }
 
-    /// Configured mandatory work unit allowance.
-    pub const fn work(&self) -> u64 {
-        self.work
+    /// `Err` when `input` is longer than the input cap, before anything reads it.
+    pub(crate) fn admit_input(&self, input: Input<'_>) -> Result<(), crate::OperationError> {
+        match input_byte_len(input) {
+            Some(len) if len <= self.input_bytes => Ok(()),
+            _ => Err(crate::OperationError::InputTooLarge {
+                limit: self.input_bytes,
+            }),
+        }
     }
 
-    /// Configured separate optional reporting work unit allowance, if explicitly set.
-    pub const fn optional_work(&self) -> Option<u64> {
-        self.optional_work
-    }
-
-    /// Configured separate optional reporting storage allowance in bytes, if explicitly set.
-    pub const fn optional_storage_bytes(&self) -> Option<u64> {
-        self.optional_storage_bytes
-    }
-}
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Resource usage observed during one evaluation.
-///
-/// Storage metrics follow the **engine-requested live allocation layouts** model:
-/// only `requested_cap * size_of::<T>()` bytes are counted (allocator rounding,
-/// metadata headers, and transient realloc old+new overlap are outside this bound).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ExecutionUsage {
-    pub(crate) input_bytes: u64,
-    pub(crate) output_bytes: u64,
-    pub(crate) work: u64,
-    pub(crate) optional_work: u64,
-    pub(crate) live_working_storage_bytes: u64,
-    pub(crate) peak_working_storage_bytes: u64,
-    pub(crate) live_optional_storage_bytes: u64,
-    pub(crate) peak_optional_storage_bytes: u64,
-}
-
-impl ExecutionUsage {
-    /// Total input bytes charged against this evaluation.
-    pub const fn input_bytes(&self) -> u64 {
-        self.input_bytes
-    }
-
-    /// Total materialized output bytes charged against this evaluation.
-    pub const fn output_bytes(&self) -> u64 {
-        self.output_bytes
-    }
-
-    /// Cumulative mandatory work units charged against this evaluation.
-    pub const fn work(&self) -> u64 {
-        self.work
-    }
-
-    /// Cumulative optional reporting work units charged against this evaluation.
-    pub const fn optional_work(&self) -> u64 {
-        self.optional_work
-    }
-
-    /// Currently retained mandatory working-storage bytes during this evaluation.
-    pub const fn live_working_storage_bytes(&self) -> u64 {
-        self.live_working_storage_bytes
-    }
-
-    /// Peak simultaneous mandatory working-storage bytes observed during this evaluation.
-    pub const fn peak_working_storage_bytes(&self) -> u64 {
-        self.peak_working_storage_bytes
-    }
-
-    /// Currently retained optional reporting storage bytes during this evaluation.
-    pub const fn live_optional_storage_bytes(&self) -> u64 {
-        self.live_optional_storage_bytes
-    }
-
-    /// Peak simultaneous optional reporting storage bytes observed during this evaluation.
-    pub const fn peak_optional_storage_bytes(&self) -> u64 {
-        self.peak_optional_storage_bytes
+    /// The public error for an operation that stopped with `ex`.
+    pub(crate) const fn error(&self, ex: Exhaustion) -> crate::OperationError {
+        use crate::{OperationError, Resource};
+        match ex {
+            Exhaustion::InputBytes => OperationError::InputTooLarge {
+                limit: self.input_bytes,
+            },
+            Exhaustion::OutputBytes => OperationError::Capacity {
+                resource: Resource::Output,
+                limit: self.output_bytes,
+            },
+            Exhaustion::WorkingStorage => OperationError::Capacity {
+                resource: Resource::Storage,
+                limit: self.storage_bytes,
+            },
+            Exhaustion::AllocationFailed => OperationError::AllocationFailed,
+            Exhaustion::Internal => OperationError::Internal,
+        }
     }
 }
 
-/// Internal storage-cap account tracking engine-requested live capacity and peak bytes.
+/// The mandatory storage an operation holds, against its storage cap.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StorageAccount {
     limit: u64,
     live_bytes: u64,
-    peak_bytes: u64,
 }
 
 impl StorageAccount {
@@ -233,21 +125,12 @@ impl StorageAccount {
         Self {
             limit,
             live_bytes: 0,
-            peak_bytes: 0,
         }
-    }
-
-    pub(crate) const fn remaining(&self) -> u64 {
-        self.limit.saturating_sub(self.live_bytes)
     }
 
     #[cfg(test)]
     pub(crate) const fn live_bytes(&self) -> u64 {
         self.live_bytes
-    }
-
-    pub(crate) const fn peak_bytes(&self) -> u64 {
-        self.peak_bytes
     }
 
     pub(crate) fn reserve(&mut self, bytes: u64) -> Result<(), ()> {
@@ -256,9 +139,6 @@ impl StorageAccount {
             return Err(());
         }
         self.live_bytes = next_live;
-        if next_live > self.peak_bytes {
-            self.peak_bytes = next_live;
-        }
         Ok(())
     }
 

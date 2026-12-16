@@ -5,7 +5,7 @@
 //! and deterministically to the full `run_core` evaluator. The tables come from the
 //! policy's edition.
 
-use crate::accounting::{WorkMeter, require_output_bytes};
+use crate::accounting::require_output_bytes;
 use crate::editions::PolicyTables;
 use crate::profile::CompiledPlan;
 use crate::{Counts, Exhaustion, PackId, PackSet, PresetId, Unit};
@@ -29,8 +29,6 @@ pub(crate) fn try_clean_fast_path(
     packs: Option<&PackSet>,
     decoded: &str,
     output_limit: u64,
-    decoded_already_charged: bool,
-    work: &mut WorkMeter,
 ) -> Result<Option<CleanCert>, Exhaustion> {
     let Some(field) = plan.clean_field_kind else {
         return Ok(None);
@@ -52,9 +50,7 @@ pub(crate) fn try_clean_fast_path(
         if plan.min_limits.iter().flatten().any(|&min| min > 0) {
             return Ok(None);
         }
-        if !decoded_already_charged {
-            require_output_bytes(0, output_limit)?;
-        }
+        require_output_bytes(0, output_limit)?;
         return Ok(Some(CleanCert {
             counts: Counts {
                 bytes: 0,
@@ -70,12 +66,11 @@ pub(crate) fn try_clean_fast_path(
     let is_label = field == PresetId::LABEL_V1;
     let ascii_admits_latin = packs.is_none_or(|p| p.contains(PackId::LATIN_V1));
     let (scalars, utf16_units) = if ascii_admits_latin {
-        match scan_ascii_blocked(decoded.as_bytes(), is_label, work)? {
+        match scan_ascii_blocked(decoded.as_bytes(), is_label)? {
             AsciiScan::CleanAscii => (decoded.len(), decoded.len()),
             AsciiScan::DirectRunCore => return Ok(None),
             AsciiScan::Fallback(clean_end) => {
-                let Some(pair) =
-                    scan_singleton_from(tables, decoded, clean_end, is_label, packs, work)?
+                let Some(pair) = scan_singleton_from(tables, decoded, clean_end, is_label, packs)?
                 else {
                     return Ok(None);
                 };
@@ -83,7 +78,7 @@ pub(crate) fn try_clean_fast_path(
             }
         }
     } else {
-        let Some(pair) = scan_singleton_from(tables, decoded, 0, is_label, packs, work)? else {
+        let Some(pair) = scan_singleton_from(tables, decoded, 0, is_label, packs)? else {
             return Ok(None);
         };
         pair
@@ -113,9 +108,7 @@ pub(crate) fn try_clean_fast_path(
         }
     }
 
-    if !decoded_already_charged {
-        require_output_bytes(total_bytes, output_limit)?;
-    }
+    require_output_bytes(total_bytes, output_limit)?;
 
     Ok(Some(CleanCert {
         counts: Counts {
@@ -188,16 +181,11 @@ fn reduce_pairs_bad(prev: &[u8], curr: &[u8], is_label: bool) -> bool {
     }
 }
 
-fn scan_ascii_blocked(
-    bytes: &[u8],
-    is_label: bool,
-    work: &mut WorkMeter,
-) -> Result<AsciiScan, Exhaustion> {
+fn scan_ascii_blocked(bytes: &[u8], is_label: bool) -> Result<AsciiScan, Exhaustion> {
     let n = bytes.len();
     let Some(&b0) = bytes.first() else {
         return Ok(AsciiScan::CleanAscii);
     };
-    work.read(1)?;
     if is_label {
         if b0 == b' ' {
             return Ok(AsciiScan::DirectRunCore);
@@ -223,18 +211,15 @@ fn scan_ascii_blocked(
         let (Some(prev), Some(curr)) = (bytes.get(i - 1..end - 1), bytes.get(i..end)) else {
             return Err(Exhaustion::Internal);
         };
-        work.read(BLOCK)?;
         if reduce_pairs_bad(prev, curr, is_label) {
             return Ok(AsciiScan::Fallback(i));
         }
         i = end;
     }
     if i < n {
-        let tail_len = n - i;
         let (Some(prev), Some(curr)) = (bytes.get(i - 1..n - 1), bytes.get(i..n)) else {
             return Err(Exhaustion::Internal);
         };
-        work.read(tail_len)?;
         if reduce_pairs_bad(prev, curr, is_label) {
             return Ok(AsciiScan::Fallback(i));
         }
@@ -298,7 +283,6 @@ fn scan_singleton_from(
     clean_end: usize,
     is_label: bool,
     packs: Option<&PackSet>,
-    work: &mut WorkMeter,
 ) -> Result<Option<(usize, usize)>, Exhaustion> {
     let Some(tail) = text.get(clean_end..) else {
         return Err(Exhaustion::Internal);
@@ -312,13 +296,7 @@ fn scan_singleton_from(
 
     #[cfg(feature = "pack-latin")]
     if packs.is_some_and(|p| p.is_latin_only()) {
-        let mut chars = tail.chars();
-        while !chars.as_str().is_empty() {
-            work.charge_u64(1)?;
-            let Some(ch) = chars.next() else {
-                break;
-            };
-            work.record_reads(ch.len_utf8());
+        for ch in tail.chars() {
             if !latin_clean_contains(tables, ch) {
                 return Ok(None);
             }
@@ -351,13 +329,7 @@ fn scan_singleton_from(
     } else {
         0x3F
     };
-    let mut chars = tail.chars();
-    while !chars.as_str().is_empty() {
-        work.charge_u64(1)?;
-        let Some(ch) = chars.next() else {
-            break;
-        };
-        work.record_reads(ch.len_utf8());
+    for ch in tail.chars() {
         let row = singleton_clean_row(tables, ch);
         if (row & selected_mask) == 0 {
             return Ok(None);
