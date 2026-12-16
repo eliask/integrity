@@ -48,7 +48,7 @@ Resolve a field with `Profile::field("prose@1", PackId::LATIN_V1)` or `Profile::
 
 ## Writing-system packs
 
-`repertoire@1` rejects text outside the union of the selected packs. A pack ID fixes the set of characters and spellings the pack admits. Any change to that set, including one caused by a Unicode upgrade, gets a new ID. Use `PolicyBuilder::new().allow(PackId::LATIN_V1)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. `profile.repertoire()` reports the selected repertoire (`PackSet` or unrestricted). The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
+`repertoire@1` rejects text outside the union of the selected packs. Each pack is a selector: it picks letters and spellings from the edition's Unicode data and applies its own exclusions and additions. Its membership follows the edition, so a Unicode upgrade arrives as a new edition under the same pack ID, while a change to the selector or its lists gets a new pack ID. [What an ID promises](#what-an-id-promises) Use `PolicyBuilder::new().allow(PackId::LATIN_V1)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. `profile.repertoire()` reports the selected repertoire (`PackSet` or unrestricted). The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
 
 `latin@1` uses the precomposed-canonical spelling model; callers needing multi-scalar Latin orthographies (such as Yoruba, Navajo, Guarani, or Lithuanian) should select `Repertoire::unrestricted()`.
 
@@ -144,7 +144,21 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 | `repertoire@1` | Scalars and combining sequences outside the selected pack union |  | [Writing-system packs](#writing-system-packs) |
 <!-- END TABLE: first-principles-rules -->
 
-A change to accepted spellings, finding boundaries or repaired output requires a new rule ID. [Unicode input digests](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
+## What an ID promises
+
+A rule, pack or field ID names a definition: an algorithm with its parameters and fixed lists, applied to the edition's Unicode data. The same ID can therefore admit different characters under a later edition, and a result's behaviour is fixed only by its IDs, its edition and the evaluation semantics (`core@1`) together. Pin the edition with the IDs to keep a behaviour; a `tp1:` policy string does both. [Edition manifest](../spec/policy-document-1.md#edition-manifest) · [Repertoire members](../spec/policy-document-1.md#repertoire-members) · [Unicode input digests](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
+
+| Change | New identity |
+| --- | --- |
+| Unicode changes a character's properties, such as its Script_Extensions | Edition |
+| Unicode revises grapheme segmentation | Edition |
+| The emoji registry gains a sequence | Edition |
+| A rule changes when it matches, accepts or repairs a character, such as a joiner | Rule ID |
+| A selector pack changes its selector, exclusions or additions | Pack ID |
+| A list pack gains or loses a character | Pack ID |
+| A field changes its selected rules or actions | Field ID |
+| Evaluation changes repair-stage semantics | Semantics version |
+| The implementation is corrected to meet an existing contract | A defect notice naming the affected builds |
 
 ## Hidden tag payloads
 
