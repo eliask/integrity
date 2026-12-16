@@ -990,10 +990,10 @@ fn run_policy_evaluation(
                 .and_then(|()| stdout.flush())
                 .map_err(output_error)?;
             eprintln!(
-                "{op_name}: pass | {} output byte{} | Unicode {}",
+                "{op_name}: pass | {} output byte{} | edition {}",
                 bytes.len(),
                 render::plural(bytes.len()),
-                accepted.policy().edition().unicode_version()
+                accepted.policy().edition().id()
             );
             return Ok(status.exit());
         }
@@ -1259,6 +1259,7 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 &mut out,
                 &args,
                 Target::Terminal,
+                *edition,
                 file,
                 &bytes,
                 &check,

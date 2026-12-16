@@ -550,8 +550,8 @@ fn text_inspect_anatomy_respects_feature_availability_honestly() {
     let report = Json::parse(&out.stdout);
     assert_eq!(report.field("decode_status").text(), "complete");
 
+    assert_eq!(report.field("edition").text(), "u18.0.0-e18.0-cldr49-r1");
     let avail = report.field("availability");
-    assert_eq!(avail.field("edition"), &Json::Bool(true));
     assert_eq!(
         avail.field("anatomy"),
         &Json::Bool(cfg!(feature = "anatomy"))

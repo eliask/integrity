@@ -1,4 +1,4 @@
-terminal: attention needed (etx at source bytes 8..9)
+terminal: attention needed (etx at source bytes 8..9) | edition u18.0.0-e18.0-cldr49-r1
   terminal bytes 8..9  If the byte reaches a tty with its usual VINTR assignment and ISIG enabled, the tty sends SIGINT to the foreground process group. This interrupts the reader by default. Unless NOFLSH is set, the tty can flush queued input, including an unread opening paste marker. Later lines can reach the shell after the reader exits or stops.
   terminal bytes 9..10  A receiving editor may submit the line at an unbracketed prompt or insert editable text if it recognizes the paste.
   terminal bytes 18..19  A receiving editor may submit the line at an unbracketed prompt or insert editable text if it recognizes the paste.

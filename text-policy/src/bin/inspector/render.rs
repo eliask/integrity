@@ -1441,19 +1441,18 @@ pub(super) fn measure_report(
                 if args.json {
                     write!(out, ",\"path\":")?;
                     json_escaped(out, file.as_encoded_bytes())?;
+                    write!(out, ",\"edition\":")?;
+                    json_string(out, edition.id())?;
+                    write!(out, ",\"edition_digest\":")?;
+                    json_string(out, edition.digest())?;
+                    write!(
+                        out,
+                        ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\"",
+                        edition.unicode_version(),
+                        edition.emoji_version(),
+                        edition.cldr_version()
+                    )?;
                     if let Some(report) = report {
-                        let ed = report.edition();
-                        write!(out, ",\"edition\":")?;
-                        json_string(out, ed.id())?;
-                        write!(out, ",\"edition_digest\":")?;
-                        json_string(out, ed.digest())?;
-                        write!(
-                            out,
-                            ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\"",
-                            ed.unicode_version(),
-                            ed.emoji_version(),
-                            ed.cldr_version()
-                        )?;
                         write!(out, ",\"sources\":")?;
                         json_sources(out, report.sources())?;
                         write!(out, ",\"sections\":{{\"counts\":")?;
@@ -1479,17 +1478,6 @@ pub(super) fn measure_report(
                         }
                         write!(out, "]")?;
                     } else {
-                        write!(out, ",\"edition\":")?;
-                        json_string(out, edition.id())?;
-                        write!(out, ",\"edition_digest\":")?;
-                        json_string(out, edition.digest())?;
-                        write!(
-                            out,
-                            ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\"",
-                            edition.unicode_version(),
-                            edition.emoji_version(),
-                            edition.cldr_version()
-                        )?;
                         let sources = [
                             SourceInfo::new(
                                 SourceId::new(1),
@@ -1546,7 +1534,7 @@ pub(super) fn measure_report(
                     if let Some(counts) = report.counts() {
                         human_counts(out, *counts)?;
                     }
-                    writeln!(out)?;
+                    writeln!(out, " | edition {}", edition.id())?;
                     let selected = if args.detail {
                         report.observations()
                     } else {
@@ -1580,7 +1568,7 @@ pub(super) fn measure_report(
                             plural(raw.scanned_end)
                         )?;
                     }
-                    writeln!(out)?;
+                    writeln!(out, " | edition {}", edition.id())?;
                     if let Some(raw) = raw {
                         let selected = if args.detail {
                             raw.observations.as_slice()
@@ -1622,6 +1610,7 @@ pub(super) fn terminal(
     out: &mut Output,
     args: &Args,
     target: Target,
+    edition: Edition,
     file: &OsStr,
     bytes: &[u8],
     check: &Check,
@@ -1661,6 +1650,8 @@ pub(super) fn terminal(
                     };
                     write!(out, ",\"status\":\"{status_label}\",\"path\":")?;
                     json_escaped(out, file.as_encoded_bytes())?;
+                    write!(out, ",\"edition\":")?;
+                    json_string(out, edition.id())?;
                     write!(
                         out,
                         ",\"rules_version\":{},\"scanned\":[0,{examined}],\"omitted_findings\":{},\"findings\":[",
@@ -1691,7 +1682,7 @@ pub(super) fn terminal(
                     return Ok(());
                 }
 
-                writeln!(out)?;
+                writeln!(out, " | edition {}", edition.id())?;
                 let selected = if args.detail {
                     check.findings.as_slice()
                 } else {
