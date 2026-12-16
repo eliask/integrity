@@ -41,10 +41,7 @@ const WASM_PATH = path.join(
   REPO_ROOT,
   "target/wasm32-unknown-unknown/release/integrity_debugger_wasm.wasm",
 );
-const SPECIMENS_PATH = path.join(
-  REPO_ROOT,
-  "notes_internal/Integrity_Debugger_Spec_2026-12-15/specimens.json",
-);
+const SPECIMENS_PATH = path.join(__dirname, "specimens.json");
 const specimensDoc = JSON.parse(fs.readFileSync(SPECIMENS_PATH, "utf8"));
 const FIXTURES = new Map(specimensDoc.fixtures.map((f) => [f.id, f]));
 

@@ -1,0 +1,580 @@
+{
+  "format": "integrity-debugger-specimens",
+  "version": 1,
+  "fixtures": [
+    {
+      "id": "F01",
+      "label": "10-byte unclosed RLO",
+      "storage": {
+        "kind": "bytes",
+        "hex": "e280ae7478742e657865",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 10,
+      "storage_bytes": 10,
+      "raw_payload_sha256": "01687fe459a83e65a4bc4e39862a6e98976162bc37f80ce37cd91c172a6a82b6",
+      "readable_text": "\u202etxt.exe"
+    },
+    {
+      "id": "F02",
+      "label": "Unclosed left-to-right isolate",
+      "storage": {
+        "kind": "bytes",
+        "hex": "4ce281a6616263",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 7,
+      "storage_bytes": 7,
+      "raw_payload_sha256": "d0cfd99419cb97d1ed72ab78abfc2266ae1c8291a1fc8eb4f0f9201af826029c",
+      "readable_text": "L\u2066abc"
+    },
+    {
+      "id": "F03",
+      "label": "Hidden word separator",
+      "storage": {
+        "kind": "bytes",
+        "hex": "68656c6c6fe2808b776f726c64",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 13,
+      "storage_bytes": 13,
+      "raw_payload_sha256": "b8a413953f9f5b1b60b494711a5e92cc5f692d9d562bdcedfa582676cc50864a",
+      "readable_text": "hello\u200bworld"
+    },
+    {
+      "id": "F04",
+      "label": "Lone high surrogate between ASCII",
+      "storage": {
+        "kind": "utf16-units",
+        "units": [
+          65,
+          55296,
+          66
+        ]
+      },
+      "length_in_native_axis": 3,
+      "storage_bytes": 6,
+      "raw_payload_sha256": "44d513da45ca5e9559e715a1f5664e65c78594b8ecb7544ae02d3a85c3ef99db"
+    },
+    {
+      "id": "F05",
+      "label": "Valid astral surrogate pair",
+      "storage": {
+        "kind": "utf16-units",
+        "units": [
+          97,
+          55357,
+          56832,
+          98
+        ]
+      },
+      "length_in_native_axis": 4,
+      "storage_bytes": 8,
+      "raw_payload_sha256": "5edeaa328793b227772ee0191c405fa048d89982b6593783a4b20e45822dc0d5"
+    },
+    {
+      "id": "F06",
+      "label": "Truncated UTF-8 suffix",
+      "storage": {
+        "kind": "bytes",
+        "hex": "61e282",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 3,
+      "storage_bytes": 3,
+      "raw_payload_sha256": "e4115755b1fbfccd2501725d68fd7fdf75e1acde4e7f10fad048fa149774e975"
+    },
+    {
+      "id": "F07",
+      "label": "Control followed by malformed UTF-8",
+      "storage": {
+        "kind": "bytes",
+        "hex": "03fffe",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 3,
+      "storage_bytes": 3,
+      "raw_payload_sha256": "9078695821a58e28c7714329211661a108f4e62f3b7a30a90745caffb15d9ac5"
+    },
+    {
+      "id": "F08",
+      "label": "UTF-16LE BOM and odd byte",
+      "storage": {
+        "kind": "bytes",
+        "hex": "fffe610062",
+        "declared_encoding": "utf-16le"
+      },
+      "length_in_native_axis": 5,
+      "storage_bytes": 5,
+      "raw_payload_sha256": "fbe42dddb7bdb8189412921098967fffee2385ba64c219a4e5a399cea9aebaaf"
+    },
+    {
+      "id": "F09",
+      "label": "UTF-16BE high surrogate and odd byte",
+      "storage": {
+        "kind": "bytes",
+        "hex": "feffd800dc",
+        "declared_encoding": "utf-16be"
+      },
+      "length_in_native_axis": 5,
+      "storage_bytes": 5,
+      "raw_payload_sha256": "194c897a65a8137fc7ba8aab45ba2e8a5b39776f16e70c4c6623918d45913a55"
+    },
+    {
+      "id": "F10",
+      "label": "Duplicate UTF-8 signatures",
+      "storage": {
+        "kind": "bytes",
+        "hex": "efbbbfefbbbf61",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 7,
+      "storage_bytes": 7,
+      "raw_payload_sha256": "58ec80754531a907ad753d43f675e04e0ffdf4f5fb51c6be2a428f18c5a3704b"
+    },
+    {
+      "id": "F11",
+      "label": "Exact native CRLF",
+      "storage": {
+        "kind": "utf16-units",
+        "units": [
+          65,
+          13,
+          10,
+          66
+        ]
+      },
+      "length_in_native_axis": 4,
+      "storage_bytes": 8,
+      "raw_payload_sha256": "6659a321a5ab814f2fa416a70ed7a082a8b90e40819aba4ecbf4d2d78c52a069"
+    },
+    {
+      "id": "F12",
+      "label": "Exact native CR",
+      "storage": {
+        "kind": "utf16-units",
+        "units": [
+          65,
+          13,
+          66
+        ]
+      },
+      "length_in_native_axis": 3,
+      "storage_bytes": 6,
+      "raw_payload_sha256": "cb0f83650831a0319a64504b7a1850bddd05d26afe8f091dd21ebd29793a57d2"
+    },
+    {
+      "id": "F13",
+      "label": "Decomposed e acute",
+      "storage": {
+        "kind": "bytes",
+        "hex": "65cc81",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 3,
+      "storage_bytes": 3,
+      "raw_payload_sha256": "bf12767b0f2a56b2190075bae8169f656e3ce8d6357d4aff184bc6c7ea48f9f6",
+      "readable_text": "e\u0301"
+    },
+    {
+      "id": "F14",
+      "label": "Composed e acute",
+      "storage": {
+        "kind": "bytes",
+        "hex": "c3a9",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 2,
+      "storage_bytes": 2,
+      "raw_payload_sha256": "4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c",
+      "readable_text": "\u00e9"
+    },
+    {
+      "id": "F15",
+      "label": "One CRLF break",
+      "storage": {
+        "kind": "bytes",
+        "hex": "0d0a",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 2,
+      "storage_bytes": 2,
+      "raw_payload_sha256": "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6",
+      "readable_text": "\r\n"
+    },
+    {
+      "id": "F16",
+      "label": "Two breaks separated by a space",
+      "storage": {
+        "kind": "bytes",
+        "hex": "610d200a62",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 5,
+      "storage_bytes": 5,
+      "raw_payload_sha256": "61947353c56a65a5250305e3012ef5d3566b24920efeb8be3c31f26c83d96fe6",
+      "readable_text": "a\r \nb"
+    },
+    {
+      "id": "F17",
+      "label": "One CRLF between letters",
+      "storage": {
+        "kind": "bytes",
+        "hex": "610d0a62",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 4,
+      "storage_bytes": 4,
+      "raw_payload_sha256": "18745f36a05e29072709042d6062ce54f1b08ff36c27ba80c39f81fb010c8ce2",
+      "readable_text": "a\r\nb"
+    },
+    {
+      "id": "F18",
+      "label": "Custom-policy idempotence counterexample",
+      "storage": {
+        "kind": "bytes",
+        "hex": "6120cc81200a",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 6,
+      "storage_bytes": 6,
+      "raw_payload_sha256": "1531ec438aff0c9b845d5936e7da5944fd91fbd08a1c725178c1619bd4347f6d",
+      "readable_text": "a \u0301 \n"
+    },
+    {
+      "id": "F19",
+      "label": "Kelvin sign before normalization",
+      "storage": {
+        "kind": "bytes",
+        "hex": "e284aa",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 3,
+      "storage_bytes": 3,
+      "raw_payload_sha256": "2bc4fb873d7946d68d07d81372a77658c633312fb8cbf171a9779c1132fcd04c",
+      "readable_text": "\u212a"
+    },
+    {
+      "id": "F20",
+      "label": "ASCII K",
+      "storage": {
+        "kind": "bytes",
+        "hex": "4b",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 1,
+      "storage_bytes": 1,
+      "raw_payload_sha256": "86be9a55762d316a3026c2836d044f5fc76e34da10e1b45feee5f18be7edb177",
+      "readable_text": "K"
+    },
+    {
+      "id": "F21",
+      "label": "Latin and Cyrillic visual similarity",
+      "storage": {
+        "kind": "bytes",
+        "hex": "70d0b07970616c",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 7,
+      "storage_bytes": 7,
+      "raw_payload_sha256": "4ed3d5db4b12df161cdd0915db85bd9d400bb8fe2bafbbcf1eafc245143b2c62",
+      "readable_text": "p\u0430ypal"
+    },
+    {
+      "id": "F22",
+      "label": "Legitimate Yoruba multiple diacritics",
+      "storage": {
+        "kind": "bytes",
+        "hex": "e1bab9cc8120e1bb8dcc80206dcc84206ecc84",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 19,
+      "storage_bytes": 19,
+      "raw_payload_sha256": "88b7bf7da8b2c0dc96257ae944b82a8e54bbe0bfd645f0004d20966bc07e797e",
+      "readable_text": "\u1eb9\u0301 \u1ecd\u0300 m\u0304 n\u0304"
+    },
+    {
+      "id": "F23",
+      "label": "Persian ZWNJ context",
+      "storage": {
+        "kind": "bytes",
+        "hex": "d985db8ce2808cd8b1d988d985",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 13,
+      "storage_bytes": 13,
+      "raw_payload_sha256": "b5992bb1f025974c6317d8ffc13487b6103034b9ccfca1e04a633c4ebd614dd4",
+      "readable_text": "\u0645\u06cc\u200c\u0631\u0648\u0645"
+    },
+    {
+      "id": "F24",
+      "label": "Arabic lam alef context",
+      "storage": {
+        "kind": "bytes",
+        "hex": "d984d8a7",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 4,
+      "storage_bytes": 4,
+      "raw_payload_sha256": "2bd073516a87c4092e24379fd4953cee9339b5d2b966b5074cd7209ae130cb82",
+      "readable_text": "\u0644\u0627"
+    },
+    {
+      "id": "F25",
+      "label": "Virama context changed by NFC",
+      "storage": {
+        "kind": "bytes",
+        "hex": "e0a495cc81e0a58de2808d",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 11,
+      "storage_bytes": 11,
+      "raw_payload_sha256": "2c5c856e4c304ba706619fc17387cd63d00cd4134fd8a4ce3fd77dbee1bd3d85",
+      "readable_text": "\u0915\u0301\u094d\u200d"
+    },
+    {
+      "id": "F26",
+      "label": "Candidate guard before NFC",
+      "storage": {
+        "kind": "bytes",
+        "hex": "e0a495e0a58dccb4e2808d",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 11,
+      "storage_bytes": 11,
+      "raw_payload_sha256": "27bf491a62f253ae18c27b3079c324c58c982cbd2efd57e648fd955f3deb9fb3",
+      "readable_text": "\u0915\u094d\u0334\u200d"
+    },
+    {
+      "id": "F27",
+      "label": "Emoji ZWJ sequence",
+      "storage": {
+        "kind": "bytes",
+        "hex": "f09f91a9e2808df09f92bb",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 11,
+      "storage_bytes": 11,
+      "raw_payload_sha256": "427274538f1f24ef137872891551ffb4263f6edd90c80c533534578e8a5a9893",
+      "readable_text": "\ud83d\udc69\u200d\ud83d\udcbb"
+    },
+    {
+      "id": "F28",
+      "label": "Variation selector pair to classify",
+      "storage": {
+        "kind": "bytes",
+        "hex": "30efb880",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 4,
+      "storage_bytes": 4,
+      "raw_payload_sha256": "97dd4028b88a4b25704a176a7f9cc4789eab8eecfba08a21c393bc86b6e0340f",
+      "notes": "Registration must be checked against the pinned standardized-variation provider; fixture text alone is not proof.",
+      "readable_text": "0\ufe00"
+    },
+    {
+      "id": "F29",
+      "label": "Different variation selector context",
+      "storage": {
+        "kind": "bytes",
+        "hex": "41efb880",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 4,
+      "storage_bytes": 4,
+      "raw_payload_sha256": "8231827537077e5ec5aa73660d62a90085ab733e9ef1aa8582ed68bcc7d99935",
+      "notes": "Classify from pinned data rather than assuming every VS pair is valid or invalid.",
+      "readable_text": "A\ufe00"
+    },
+    {
+      "id": "F30",
+      "label": "10,000 combining marks",
+      "storage": {
+        "kind": "utf16-units",
+        "generator": {
+          "prefix_units": [
+            97
+          ],
+          "repeated_units": [
+            769
+          ],
+          "repeat": 10000
+        }
+      },
+      "length_in_native_axis": 10001,
+      "storage_bytes": 20002,
+      "raw_payload_sha256": "05fb60e779403b13f5691c8969b5a5b2b9055ab7fd728f263d53bc0ead02bb61"
+    },
+    {
+      "id": "F31",
+      "label": "4,096 Hangul leading jamo, zero combining marks",
+      "storage": {
+        "kind": "utf16-units",
+        "generator": {
+          "prefix_units": [],
+          "repeated_units": [
+            4352
+          ],
+          "repeat": 4096
+        }
+      },
+      "length_in_native_axis": 4096,
+      "storage_bytes": 8192,
+      "raw_payload_sha256": "ec0894cfc44b433d6d5d71749e455b486ff6b8843ea51990ff959a2d6b543c92"
+    },
+    {
+      "id": "F32",
+      "label": "Long ASCII run",
+      "storage": {
+        "kind": "utf16-units",
+        "generator": {
+          "prefix_units": [],
+          "repeated_units": [
+            97
+          ],
+          "repeat": 32768
+        }
+      },
+      "length_in_native_axis": 32768,
+      "storage_bytes": 65536,
+      "raw_payload_sha256": "cab913272071abfc6441aae84b417d49195bf24cd6b56b56f00a2906697fa495"
+    },
+    {
+      "id": "F33",
+      "label": "Dense CR repairs",
+      "storage": {
+        "kind": "utf16-units",
+        "generator": {
+          "prefix_units": [],
+          "repeated_units": [
+            97,
+            13
+          ],
+          "repeat": 5000
+        }
+      },
+      "length_in_native_axis": 10000,
+      "storage_bytes": 20000,
+      "raw_payload_sha256": "92b1fff9df880d5649be21de53b092440b95fd98dd69818ce8c508215ff9e89c"
+    },
+    {
+      "id": "F34",
+      "label": "Realistic approximately 300-word multilingual prose",
+      "storage": {
+        "kind": "bytes",
+        "hex": "546f646179206f7572206e65696768626f7572732061726520707265706172696e67206120736d616c6c207075626c69632065786869626974696f6e2061626f757420746865206e616d65732070656f706c65206769766520746f2066616d696c69617220706c616365732e2054686520696e7669746174696f6e2061736b732065766572796f6e6520746f206272696e6720612073686f7274206465736372697074696f6e20696e20746865206c616e67756167652074686579206e6f726d616c6c792075736520617420686f6d652e2041206e616d65206d617920636f6e7461696e20616363656e74732c207370616365732c2070756e6374756174696f6e2c206f72206c657474657273207468617420616e6f746865722076697369746f7220686173206e6576657220656e636f756e74657265642e2054686520646973706c61792073686f756c642070726573657276652074686f73652063686f69636573207768696c65206d616b696e6720756e6578706563746564207472616e73666f726d6174696f6e73206561737920746f20696e7665737469676174652e204e6f626f64792073686f756c64206861766520746f207265777269746520616e206f7264696e6172792073656e74656e6365206d6572656c7920626563617573652074686520736f6674776172652077617320746573746564206f6e2061206e6172726f77657220616c7068616265742e20576520616c736f2077616e7420746f20636f6d706172652077686174207761732074797065642c2077686174207761732073746f7265642c20616e642077686174207468652062726f777365722073686f777320776974686f757420636f6e667573696e672074686f7365207175657374696f6e732e204120636f7272656374696f6e206d61792062652075736566756c2c2062757420746865206f726967696e616c2073686f756c642072656d61696e20617661696c61626c652062657369646520746865206578706c616e6174696f6e2e2053656c656374696f6e2073686f756c6420666f6c6c6f77207468652073616d652070617373616765207768656e20612076697369746f72206f70656e732069747320556e69636f64652064657461696c73206f722072657475726e7320746f20746865207265616461626c65207061726167726170682e2053756f6d656e6b69656c6973657373c3a42074656b7374697373c3a4206c756b65653a2079687465696e656e206b69726a6173746f20617661757475752061616d756c6c612c206a61206cc3a468656c6cc3a42061737576617420766f697661742074756f6461206d756b61616e206f6d6961206d756973746f6a61616e2e204f686a656c6d616e20706974c3a4c3a42073c3a4696c797474c3a4c3a4206e696d6574206a612076c3a46c696d65726b69742074c3a4736dc3a46c6c65656e2c207661696b6b61206b69726a6f697474616a6120766169687461697369206ec3a46b796dc3a4c3a420746169207461726b617374656c69736920796b73697474c3a4697374c3a4206d65726b6b69c3a42e205069656e65746b696e206d7575746f6b73657420766f69766174206f6c6c61206d65726b6974796b73656c6c697369c3a42c206a6f74656e206a6f6b61697365737461206d7575746f6b73657374612074617276697461616e20796d6dc3a47272657474c3a476c3a42073656c69747973206a61206d6168646f6c6c69737575732070616c61746120616c6b75706572c3a4697365656e2074656b737469696e2e20456e206672616ec3a76169732c20756e65207061727469636970616e746520c3a963726974203a20c2ab20566f696369206e6f74726520636166c3a9207072c3a966c3a972c3a9203b206e6f75732079207061726c6f6e73206465206d7573697175652c20646520766f7961676573206574206465206c61207669652071756f74696469656e6e652e20c2bb20456c6c6520736f75686169746520676172646572206c657320616363656e7473206574206c65732065737061636573206465207361207068726173652c20707569732076c3a97269666965722073c3a9706172c3a96d656e74206c65732072c3a8676c65732063686f697369657320706f7572207361207075626c69636174696f6e2e20e1bb8c72e1bab9206d69206be1bb8d2070c3a920c3a077e1bb8d6e206f72c3ba6be1bb8d2079e1bab9206bc3ad20c3b32064c3ba72c3b32062c3ad206120e1b9a365206be1bb8d2077e1bb8dcc816e2e20d982d8a7d984d8aa20d8a5d8add8afd98920d8a7d984d985d8b4d8a7d8b1d983d8a7d8aa20d8a5d98620d8a7d984d8a3d8b3d985d8a7d8a120d8aad8add985d98420d8b0d983d8b1d98ad8a7d8aa20d985d987d985d8a9d88c20d988d984d8b0d984d98320d98ad8acd8a820d8a3d98620d8aad8a8d982d98920d8a7d984d983d984d985d8a7d8aa20d988d8a7d8b6d8add8a920d988d98ad985d983d98620d985d8b1d8a7d8acd8b9d8a920d983d98420d8aad8bad98ad98ad8b12e20e0a48fe0a49520e0a4aae0a4bee0a4a0e0a49520e0a4a8e0a58720e0a4b2e0a4bfe0a496e0a4be20e0a495e0a4bf20e0a4ade0a4bee0a4b7e0a4be20e0a495e0a58020e0a49be0a58be0a49fe0a58020e0a4ace0a4bee0a4a4e0a587e0a48220e0a4ade0a58020e0a485e0a4b0e0a58de0a4a520e0a4ace0a4a6e0a4b220e0a4b8e0a495e0a4a4e0a58020e0a4b9e0a588e0a48220e0a494e0a4b020e0a4aee0a582e0a4b220e0a4aae0a4bee0a4a020e0a4b8e0a581e0a4b0e0a495e0a58de0a4b7e0a4bfe0a4a420e0a4b0e0a4b9e0a4a8e0a4be20e0a49ae0a4bee0a4b9e0a4bfe0a48fe0a5a420e697a5e69cace8aa9ee381aee69687e7aba0e38282e38081ed959ceab5adec96b420ebacb8ec9ea5eb8f84e38081e3819de381aee381bee381bee8aaade381bfe381aae3818ce38289e7a2bae8aa8de381a7e3818de381bee38199e3808220e0b881e0b8b2e0b8a3e0b895e0b8a3e0b8a7e0b888e0b882e0b989e0b8ade0b884e0b8a7e0b8b2e0b8a1e0b884e0b8a7e0b8a3e0b980e0b881e0b987e0b89ae0b895e0b989e0b899e0b889e0b89ae0b8b1e0b89ae0b984e0b8a7e0b989e0b980e0b8aae0b8a1e0b8ade38082",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 2278,
+      "storage_bytes": 2278,
+      "raw_payload_sha256": "5d63daaa0870d853aad10dccc1f089e689cd519f6d5c7b2eabb437e144de05b5",
+      "notes": "Original fixture prose. Whitespace-token count is recorded as a reproducible size proxy, not a linguistic word segmentation oracle.",
+      "readable_text": "Today our neighbours are preparing a small public exhibition about the names people give to familiar places. The invitation asks everyone to bring a short description in the language they normally use at home. A name may contain accents, spaces, punctuation, or letters that another visitor has never encountered. The display should preserve those choices while making unexpected transformations easy to investigate. Nobody should have to rewrite an ordinary sentence merely because the software was tested on a narrower alphabet. We also want to compare what was typed, what was stored, and what the browser shows without confusing those questions. A correction may be useful, but the original should remain available beside the explanation. Selection should follow the same passage when a visitor opens its Unicode details or returns to the readable paragraph. Suomenkielisess\u00e4 tekstiss\u00e4 lukee: yhteinen kirjasto avautuu aamulla, ja l\u00e4hell\u00e4 asuvat voivat tuoda mukaan omia muistojaan. Ohjelman pit\u00e4\u00e4 s\u00e4ilytt\u00e4\u00e4 nimet ja v\u00e4limerkit t\u00e4sm\u00e4lleen, vaikka kirjoittaja vaihtaisi n\u00e4kym\u00e4\u00e4 tai tarkastelisi yksitt\u00e4ist\u00e4 merkki\u00e4. Pienetkin muutokset voivat olla merkityksellisi\u00e4, joten jokaisesta muutoksesta tarvitaan ymm\u00e4rrett\u00e4v\u00e4 selitys ja mahdollisuus palata alkuper\u00e4iseen tekstiin. En fran\u00e7ais, une participante \u00e9crit : \u00ab Voici notre caf\u00e9 pr\u00e9f\u00e9r\u00e9 ; nous y parlons de musique, de voyages et de la vie quotidienne. \u00bb Elle souhaite garder les accents et les espaces de sa phrase, puis v\u00e9rifier s\u00e9par\u00e9ment les r\u00e8gles choisies pour sa publication. \u1eccr\u1eb9 mi k\u1ecd p\u00e9 \u00e0w\u1ecdn or\u00fak\u1ecd y\u1eb9 k\u00ed \u00f3 d\u00far\u00f3 b\u00ed a \u1e63e k\u1ecd w\u1ecd\u0301n. \u0642\u0627\u0644\u062a \u0625\u062d\u062f\u0649 \u0627\u0644\u0645\u0634\u0627\u0631\u0643\u0627\u062a \u0625\u0646 \u0627\u0644\u0623\u0633\u0645\u0627\u0621 \u062a\u062d\u0645\u0644 \u0630\u0643\u0631\u064a\u0627\u062a \u0645\u0647\u0645\u0629\u060c \u0648\u0644\u0630\u0644\u0643 \u064a\u062c\u0628 \u0623\u0646 \u062a\u0628\u0642\u0649 \u0627\u0644\u0643\u0644\u0645\u0627\u062a \u0648\u0627\u0636\u062d\u0629 \u0648\u064a\u0645\u0643\u0646 \u0645\u0631\u0627\u062c\u0639\u0629 \u0643\u0644 \u062a\u063a\u064a\u064a\u0631. \u090f\u0915 \u092a\u093e\u0920\u0915 \u0928\u0947 \u0932\u093f\u0916\u093e \u0915\u093f \u092d\u093e\u0937\u093e \u0915\u0940 \u091b\u094b\u091f\u0940 \u092c\u093e\u0924\u0947\u0902 \u092d\u0940 \u0905\u0930\u094d\u0925 \u092c\u0926\u0932 \u0938\u0915\u0924\u0940 \u0939\u0948\u0902 \u0914\u0930 \u092e\u0942\u0932 \u092a\u093e\u0920 \u0938\u0941\u0930\u0915\u094d\u0937\u093f\u0924 \u0930\u0939\u0928\u093e \u091a\u093e\u0939\u093f\u090f\u0964 \u65e5\u672c\u8a9e\u306e\u6587\u7ae0\u3082\u3001\ud55c\uad6d\uc5b4 \ubb38\uc7a5\ub3c4\u3001\u305d\u306e\u307e\u307e\u8aad\u307f\u306a\u304c\u3089\u78ba\u8a8d\u3067\u304d\u307e\u3059\u3002 \u0e01\u0e32\u0e23\u0e15\u0e23\u0e27\u0e08\u0e02\u0e49\u0e2d\u0e04\u0e27\u0e32\u0e21\u0e04\u0e27\u0e23\u0e40\u0e01\u0e47\u0e1a\u0e15\u0e49\u0e19\u0e09\u0e1a\u0e31\u0e1a\u0e44\u0e27\u0e49\u0e40\u0e2a\u0e21\u0e2d\u3002",
+      "whitespace_tokens": 280
+    },
+    {
+      "id": "F35",
+      "label": "Empty source",
+      "storage": {
+        "kind": "bytes",
+        "hex": "",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 0,
+      "storage_bytes": 0,
+      "raw_payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "F36",
+      "label": "Lone low surrogate",
+      "storage": {
+        "kind": "utf16-units",
+        "units": [
+          56320
+        ]
+      },
+      "length_in_native_axis": 1,
+      "storage_bytes": 2,
+      "raw_payload_sha256": "d63ddb2bdab1f3ff8d05c2e27b763c45e9aecc16dfa5265d4825d9e2fbc2e229"
+    },
+    {
+      "id": "F37",
+      "label": "Native leading FEFF is text, not an encoded signature",
+      "storage": {
+        "kind": "utf16-units",
+        "units": [
+          65279,
+          65
+        ]
+      },
+      "length_in_native_axis": 2,
+      "storage_bytes": 4,
+      "raw_payload_sha256": "53c523bad1a04b0d2fce18ee10dacb6a7362f3804cdcbdaf68ff1ae76e8a51cd"
+    },
+    {
+      "id": "F38",
+      "label": "Astral scalar in UTF-8",
+      "storage": {
+        "kind": "bytes",
+        "hex": "f09f9880",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 4,
+      "storage_bytes": 4,
+      "raw_payload_sha256": "f0443a342c5ef54783a111b51ba56c938e474c32324d90c3a60c9c8e3a37e2d9",
+      "readable_text": "\ud83d\ude00"
+    },
+    {
+      "id": "F39",
+      "label": "Reordered combining marks",
+      "storage": {
+        "kind": "bytes",
+        "hex": "61cc95cc80",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 5,
+      "storage_bytes": 5,
+      "raw_payload_sha256": "0ccc9a950ceeb4458b413334e062d9fbdf05a6f96516815b7b11b55f09c4facc",
+      "readable_text": "a\u0315\u0300"
+    },
+    {
+      "id": "F40",
+      "label": "Combining grapheme joiner context",
+      "storage": {
+        "kind": "bytes",
+        "hex": "61cd8fcc81",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 5,
+      "storage_bytes": 5,
+      "raw_payload_sha256": "7d0344674c8b1c88fd9dd099fefc7c951232442e84a8910554abe70c9a4ad5c4",
+      "readable_text": "a\u034f\u0301"
+    },
+    {
+      "id": "F41",
+      "label": "Equal-CCC combining marks",
+      "storage": {
+        "kind": "bytes",
+        "hex": "61cc81cc80",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 5,
+      "storage_bytes": 5,
+      "raw_payload_sha256": "bfa94d4bbf37bac2f503f855ff4a2861cb15bd6339906816034ce79c4428a51e",
+      "readable_text": "a\u0301\u0300"
+    },
+    {
+      "id": "F42",
+      "label": "Literal markup remains data",
+      "storage": {
+        "kind": "bytes",
+        "hex": "3c696d67207372633d78206f6e6572726f723d616c6572742831293e20262022203c2f7363726970743e",
+        "declared_encoding": "utf-8"
+      },
+      "length_in_native_axis": 42,
+      "storage_bytes": 42,
+      "raw_payload_sha256": "c9b26426bf3e46e49dd3f9fdc1f575e5d73a8c3b04c661f35d6fd41480171265",
+      "readable_text": "<img src=x onerror=alert(1)> & \" </script>"
+    }
+  ]
+}

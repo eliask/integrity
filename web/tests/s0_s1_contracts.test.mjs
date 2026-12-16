@@ -66,11 +66,7 @@ import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { createStubProviderIdentity, createWorkerHandler } from "../debugger/worker.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../..");
-const SPECIMENS_PATH = path.join(
-  REPO_ROOT,
-  "notes_internal/Integrity_Debugger_Spec_2026-12-15/specimens.json",
-);
+const SPECIMENS_PATH = path.join(__dirname, "specimens.json");
 const specimensDoc = JSON.parse(fs.readFileSync(SPECIMENS_PATH, "utf8"));
 const FIXTURES = new Map(specimensDoc.fixtures.map((f) => [f.id, f]));
 
