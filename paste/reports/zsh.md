@@ -1,6 +1,6 @@
 # zsh: a pasted Ctrl+C can discard the paste opener before ZLE reads it
 
-A pasted `^C` can make the kernel terminal device discard the opening paste marker before ZLE, zsh’s line editor, reads it. Later lines can then run as commands. Setting `NOFLSH` in ZLE’s editing settings stopped this in the prompt cases tested, including pastes split across two writes, and commands still discarded a line typed ahead of `^C`. It also changes what `^C` does to a line typed ahead while ZLE runs widgets, completion functions and hooks, so it is not proposed unconditionally. Whether to pursue it as an option is an open question with the zsh maintainers. [Patched zsh results][noflsh] · [POSIX terminal interface][posix]
+A pasted `^C` can make the kernel terminal device discard the opening paste marker before ZLE, zsh’s line editor, reads it. Later lines can then run as commands. Setting `NOFLSH` in ZLE’s editing settings stopped this in the prompt cases tested, including pastes split across two writes, and commands still discarded a line typed ahead of `^C`. It also changes what `^C` does to a line typed ahead while ZLE runs widgets, completion functions and hooks, so it is not proposed unconditionally. Shared with the zsh maintainers in December 2026; they considered the trade-off already known, and it is not being pursued. [Patched zsh results][noflsh] · [POSIX terminal interface][posix]
 
 ## Change ZLE’s terminal setup
 
