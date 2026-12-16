@@ -158,7 +158,7 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
 
   const handler = createWasmWorkerHandler({ bridge });
   const capResp = handler({
-    schema: { family: "integrity-debugger", major: 0, minor: 1, required_extensions: [] },
+    schema: { family: "text-policy-debugger", major: 0, minor: 1, required_extensions: [] },
     request: "req-cap-1",
     worker_epoch: "1",
     buffers: [],
@@ -547,7 +547,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
       const timer = setTimeout(() => resolve(null), 3000);
       serverProc.stdout.on("data", (chunk) => {
         out += chunk.toString("utf8");
-        const m = /Serving Integrity Debugger at (http:\/\/127\.0\.0\.1:\d+\/text-policy\/)/.exec(out);
+        const m = /Serving the text-policy debugger at (http:\/\/127\.0\.0\.1:\d+\/text-policy\/)/.exec(out);
         if (m) {
           clearTimeout(timer);
           resolve(m[1]);

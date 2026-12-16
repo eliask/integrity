@@ -703,10 +703,10 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
 
   for (const badSchema of [
     { family: "other", major: 0, minor: 1, required_extensions: [] },
-    { family: "integrity-debugger", major: 1, minor: 0, required_extensions: [] },
-    { family: "integrity-debugger", major: 0, minor: 2, required_extensions: [] },
-    { family: "integrity-debugger", major: 0, minor: 0, required_extensions: [] },
-    { family: "integrity-debugger", major: 0, minor: 1, required_extensions: ["future-semantic-v2"] },
+    { family: "text-policy-debugger", major: 1, minor: 0, required_extensions: [] },
+    { family: "text-policy-debugger", major: 0, minor: 2, required_extensions: [] },
+    { family: "text-policy-debugger", major: 0, minor: 0, required_extensions: [] },
+    { family: "text-policy-debugger", major: 0, minor: 1, required_extensions: ["future-semantic-v2"] },
   ]) {
     assert.throws(() => validateSchema(badSchema), (err) => err instanceof ProtocolError);
   }

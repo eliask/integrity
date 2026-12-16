@@ -1,6 +1,6 @@
 /**
  * Typed coordinate spaces, revision-bound half-open spans, anchors, and
- * provenance relation helpers for the Integrity Debugger (Protocol 0.1).
+ * provenance relation helpers for the text-policy debugger (Protocol 0.1).
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */

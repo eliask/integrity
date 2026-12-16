@@ -174,7 +174,7 @@ impl DemoEngine {
 
     fn error_reply(&self, err: &RequestError) -> EngineReply {
         let json = serialize_error_response(err).unwrap_or_else(|()| {
-            "{\"buffers\":[],\"evidence_records\":[],\"error\":{\"code\":\"internal-error\",\"message\":\"error serialization failed\"},\"op\":\"capabilities\",\"request\":\"unknown-invalid-request\",\"schema\":{\"family\":\"integrity-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[]},\"status\":\"error\",\"worker_epoch\":\"0\"}".to_owned()
+            "{\"buffers\":[],\"evidence_records\":[],\"error\":{\"code\":\"internal-error\",\"message\":\"error serialization failed\"},\"op\":\"capabilities\",\"request\":\"unknown-invalid-request\",\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[]},\"status\":\"error\",\"worker_epoch\":\"0\"}".to_owned()
         });
         EngineReply {
             json,

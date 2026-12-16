@@ -1,6 +1,6 @@
 /**
  * CoreBudget editor, auto-64 KiB vs manual-1 MiB threshold advisor, and
- * actual resource Usage readout for the Integrity Debugger (Protocol 0.1).
+ * actual resource Usage readout for the text-policy debugger (Protocol 0.1).
  *
  * Invariants (D20 / D21 / T014 / T050 / T071 / §10.1 / §10.2):
  * - Auto budget matches `Budget::for_max_input(65_536)`:

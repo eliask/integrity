@@ -1,5 +1,5 @@
 /**
- * Dedicated module Worker and Protocol 0.1 request router for the Integrity Debugger.
+ * Dedicated module Worker and Protocol 0.1 request router for the text-policy debugger.
  *
  * - Exports `createWasmWorkerHandler` routing every Protocol 0.1 request through
  *   `WasmDemoBridge` (`capabilities`, `register-specimen`, `release-specimen`,
@@ -88,13 +88,13 @@ function extractInboundPayload(rawRequest, explicitBinaryPayload) {
 
 export function createStubProviderIdentity(buildId = ZERO_SHA256, artifactSha256 = ZERO_SHA256) {
   return {
-    id: "integrity-debugger-s1-stub",
+    id: "text-policy-debugger-s1-stub",
     adapter: {
       build_id: buildId,
       artifact_sha256: artifactSha256,
     },
     implementation: {
-      name: { status: "known", value: "integrity-debugger-worker-stub" },
+      name: { status: "known", value: "text-policy-debugger-worker-stub" },
       version: { status: "known", value: "0.1.0-s1" },
       artifact_sha256: { status: "unknown", reason: "WASM engine not attached in S1 stub" },
     },

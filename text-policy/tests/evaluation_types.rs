@@ -1001,7 +1001,7 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
         other => panic!("expected Complete report, got {other:?}"),
     }
 
-    // 2. Profile::evaluate / evaluate_with_options never manufacture optional work outside Budget.
+    // 2. evaluate_with_options never manufactures optional work outside Budget.
     let profile = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .repertoire(Repertoire::unrestricted())

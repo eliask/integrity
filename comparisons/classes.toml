@@ -874,13 +874,10 @@ class = "Invalidated offsets after repair"
 description = "Existing byte offsets may shift or become invalid after editing."
 example = "Facet for #sky after deleting \\u{200B} and normalizing e\\u{0301}"
 consequence = "A facet can refer to the wrong bytes."
-handling = "With text-policy, request EditMap (`ReportOptions::edit_map(true)`) and project caller byte ranges in the adapter."
-status = "gate-tested"
-tests = [
-    { test = "text-policy/tests/adapter_seam.rs::projection_across_deletion_and_normalization_preserves_unedited_annotations", scalar = "U+0301" },
-]
+handling = "text-policy does not move caller ranges. Its repair ledger lists each edit's range in that pass's input and its replacement, in repair order, so the adapter can carry facet offsets through the repairs."
+status = "unsupported"
 incidents = []
-gaps = "Arbitrary application ranges and semantic annotation correctness remain the caller’s responsibility."
+gaps = "No gate test maps caller ranges through a ledger."
 
 [[classes]]
 family = "Repair integrity"

@@ -1,6 +1,6 @@
 /**
  * Catalogue-driven Policy Composer, strict JSON/numeric draft validator, and
- * compiler-synchronized identity controller for the Integrity Debugger (Protocol 0.1).
+ * compiler-synchronized identity controller for the text-policy debugger (Protocol 0.1).
  *
  * Invariants (D26 / D27 / T046 / T047 / T048 / T049 / T050 / §7):
  * - Consumes `Catalogue` dynamically from the selected WASM provider (zero hardcoded

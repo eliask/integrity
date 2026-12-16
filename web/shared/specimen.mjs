@@ -1,7 +1,7 @@
 /**
  * Immutable specimen storage, exact byte/UTF-16 import/export, strict hex/u16
  * editing grammars, explicit conversions, native textarea eligibility checks,
- * and render-risk preflight for the Integrity Debugger.
+ * and render-risk preflight for the text-policy debugger.
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
@@ -346,7 +346,7 @@ export async function computeSpecimenContentDigest(specimen) {
     throw new SpecimenError("crypto-unavailable", "WebCrypto SubtleCrypto is required for SHA-256 hashing");
   }
   const encoder = new TextEncoder();
-  const header = encoder.encode(`integrity-debugger:specimen:v1:${specimen.kind}:${specimen.length}:`);
+  const header = encoder.encode(`text-policy-debugger:specimen:v1:${specimen.kind}:${specimen.length}:`);
   const payload = specimen.serializePayloadBytes();
   const digest = await subtle.digest("SHA-256", concatBytes([header, payload]));
   return bytesToLowerHex(new Uint8Array(digest));

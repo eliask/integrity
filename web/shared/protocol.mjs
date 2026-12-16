@@ -1,6 +1,6 @@
 /**
  * Bounded fail-closed protocol envelope encoders, decoders, and validators for
- * Integrity Debugger Protocol 0.1 (`debugger-contracts.d.ts`).
+ * text-policy debugger Protocol 0.1 (`debugger-contracts.d.ts`).
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
@@ -17,7 +17,7 @@ import {
   validateSourceBackedAttribution,
 } from "./coordinates.mjs";
 
-export const SCHEMA_FAMILY = "integrity-debugger";
+export const SCHEMA_FAMILY = "text-policy-debugger";
 export const SCHEMA_MAJOR = 0;
 export const SCHEMA_MINOR = 1;
 export const SUPPORTED_MINORS = Object.freeze([1]);
@@ -402,7 +402,7 @@ function validateKnown(val, innerValidator, label) {
 
 /**
  * Fail-closed schema validation:
- * - requires family === "integrity-debugger"
+ * - requires family === "text-policy-debugger"
  * - requires major === 0 and explicitly supported minor (1)
  * - rejects any unknown required_extensions
  */

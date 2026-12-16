@@ -1,4 +1,4 @@
-name: Deploy Integrity Debugger Pages
+name: Deploy the text-policy debugger to Pages
 
 on:
   workflow_dispatch:
@@ -41,14 +41,14 @@ jobs:
         run: |
           uv run --offline --no-project python -I scripts/build-debugger.py \
             --out target/debugger-site \
-            --zip target/integrity-debugger-offline.zip
+            --zip target/text-policy-debugger-offline.zip
           uv run --offline --no-project python -I scripts/build-debugger.py \
             --out target/debugger-site-verify \
-            --zip target/integrity-debugger-offline-verify.zip
+            --zip target/text-policy-debugger-offline-verify.zip
           cmp -s target/debugger-site/manifest.json target/debugger-site-verify/manifest.json
           cmp -s target/debugger-site/text-policy/build-meta.json target/debugger-site-verify/text-policy/build-meta.json
-          cmp -s target/integrity-debugger-offline.zip target/integrity-debugger-offline-verify.zip
-          rm -rf target/debugger-site-verify target/integrity-debugger-offline-verify.zip
+          cmp -s target/text-policy-debugger-offline.zip target/text-policy-debugger-offline-verify.zip
+          rm -rf target/debugger-site-verify target/text-policy-debugger-offline-verify.zip
       - name: Configure GitHub Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72edd16d5ed # v5
       - name: Upload Pages artifact
@@ -58,8 +58,8 @@ jobs:
       - name: Upload offline debugger ZIP artifact
         uses: actions/upload-artifact@834a144ee9954ad04b110eafb3b426ec04c55136 # v4.3.3
         with:
-          name: integrity-debugger-offline
-          path: target/integrity-debugger-offline.zip
+          name: text-policy-debugger-offline
+          path: target/text-policy-debugger-offline.zip
 
   deploy:
     needs: build
