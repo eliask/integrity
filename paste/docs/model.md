@@ -34,6 +34,10 @@ The kernel’s terminal device (tty) processes input before the application read
 
 The tty acts on each byte before the reader sees it, but it follows the settings the reader installed. So which pasted controls raise a signal depends on the program at the prompt. While editing, zsh's line editor sets the quit and suspend characters to undefined, so only Ctrl+C raises a signal there. Bash leaves Ctrl+C, Ctrl+backslash and Ctrl+Z all set. A signal character also makes the tty discard the input queued before it, including the opening paste marker, so the rest of the paste reaches the reader as typed keys and the shell's paste handling never sees the control. A paste filter tested with one shell has been tested against that shell's settings only. [Which controls run the later line][guards-controls]
 
+### Keystrokes are a separate operation
+
+A paste delivers data. Sending control characters as keystrokes, for example a key sequence for a raw-mode program, is a different operation the user must ask for separately, with the characters named before they are sent. kitty asks per paste, with "Sanitize and paste" as the default; xterm's `allowPasteControls` switches it on globally. A control character that should simply be part of the content needs no such path. It needs a delivery that keeps it as data, such as reading the clipboard directly with `wl-paste`.
+
 ## Framing, handoff and queues
 
 | Fault class | Invariant | Layer that can enforce it | Results |
