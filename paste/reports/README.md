@@ -14,7 +14,7 @@ Check your component’s status and follow its next step to use a fix, review a 
 | [PDFium](pdfium.md) | Replacing unresolved controls in page text is a feature request. | [Follow Chromium issue 594838299][pdfium] |
 | [WezTerm](wezterm.md) | Signal-character substitution in ordinary pastes is pending. | [Follow WezTerm issue #8455][wezterm-8455] |
 | [xterm.js](xtermjs.md) | [Merged PR #5716][xtermjs-pr] substitutes ESC in bracketed paste on [master at `196f7bca`][xtermjs-master]. The tested [6.0.0 release][xtermjs-results] predates the change. Both forward the usual interrupt, quit and suspend characters. | [Follow xterm.js issue #6402][xtermjs-6402] |
-| [Alacritty](alacritty.md) | Bracketed paste strips ESC and interrupt. Quit and suspend still pass through; #9131 was closed on December 16 without a change. | [Reproduce it on master](../evidence/alacritty-9131/README.md) |
+| [Alacritty](alacritty.md) | Bracketed paste strips ESC and interrupt. Quit and suspend still pass through; [#9131][alacritty-9131] was closed on December 16 without a change. | [Reproduce it on master](../evidence/alacritty-9131/README.md) |
 | [kitty](kitty.md) | Sanitized paste displays DEL as `⑿`. | [Follow kitty issue #11116][kitty-11116] |
 | [st](st.md) | Selection paste forwards ESC and the usual interrupt, quit and suspend characters. | [Filter in the selection handler][st-selection] |
 | [ghostty-web](ghostty-web.md) | The change to replace controls with spaces in web pastes, with bracketed paste on or off, is open. | [Review PR #193][ghostty-web] |

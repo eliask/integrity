@@ -49,7 +49,7 @@ next = "[Follow xterm.js issue #6402][xtermjs-6402]"
 [[reports]]
 page = "alacritty.md"
 component = "Alacritty"
-status = "Bracketed paste strips ESC and interrupt. Quit and suspend still pass through; #9131 was closed on December 16 without a change."
+status = "Bracketed paste strips ESC and interrupt. Quit and suspend still pass through; [#9131][alacritty-9131] was closed on December 16 without a change."
 next = "[Reproduce it on master](../evidence/alacritty-9131/README.md)"
 
 [[reports]]
