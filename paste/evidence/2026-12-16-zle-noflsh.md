@@ -1,6 +1,6 @@
-# zsh: one line in ZLE stops a pasted Ctrl+C from running later lines at the prompt
+# zsh 5.9: effects of setting NOFLSH while ZLE is active
 
-zsh 5.9 was patched to set NOFLSH in the terminal settings that ZLE, its line editor, uses while editing. With that change, a pasted `^C` at the prompt never ran a later pasted line, including when the paste arrived as two writes up to 100 ms apart. Stock zsh ran it in every trial when the paste arrived in one write. NOFLSH is a terminal setting: with it on, an interrupt no longer discards input that is queued but not yet read. Commands keep today's behaviour, because zsh restores its own settings before running them: `^C` during `sleep` still discards a line typed ahead.
+zsh 5.9 was patched to set NOFLSH in the terminal settings that ZLE, its line editor, uses while editing. NOFLSH is a terminal setting: with it on, an interrupt no longer discards input that is queued but not yet read. The change stopped later pasted lines from running in the prompt cases tested, including when the paste arrived as two writes. It kept normal interrupt behaviour during ordinary external commands, because zsh restores its own settings before running them: `^C` during `sleep` still discards a line typed ahead. It changed what happens when an interrupt arrives while ZLE itself is running code. Testing also exposed an existing terminal-settings leak in stock zsh 5.9.
 
 Three cases stay open:
 - **Typing ahead while ZLE runs code.** If ZLE is running a widget, a completion function, a hook or a `sched` event, a line typed ahead now survives `^C` and runs.
