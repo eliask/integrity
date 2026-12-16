@@ -18,7 +18,7 @@ Four patches, prepared as separate pull requests, fix these in dependency order.
    - A paste goes into a text prompt up to its first control character. Confirmation, single-key and numeric prompts, menus, dead panes and display-panes ignore it.
    - Pasted keys keep their order with typed keys while `wait-for` blocks the command queue.
    - A paste still open five seconds after it began gets an end marker.
-   - An end marker that arrives outside a paste goes to the pane, as on master, but never to a prompt, menu or binding. Keys cannot produce one, so it means the start arrived as typed keys.
+   - An end marker that arrives outside a paste goes to the pane, as on master, but never to a prompt, menu or binding. No key sends one, so it means the start arrived as typed keys.
 2. **End a bracketed paste after five seconds without input.** The limit counts from the last byte, so a slow paste stays text.
 3. **Keep a bracketed paste with its original recipients.**
    - The panes that received the start keep the paste when the active pane, window or session changes.
@@ -29,7 +29,7 @@ Four patches, prepared as separate pull requests, fix these in dependency order.
 
 ## What the series trades
 
-- **A late tail.** After five seconds of silence, the paste ends. Keys cannot produce an end marker, so a later tail that brings the end marker is still delivered as paste. Any part of the tail read before its end marker arrives runs as typed input. Master holds the paste open instead, so a lost end marker swallows typed keys until the next paste. [Limits no route can pass][limits]
+- **A late tail.** After five seconds of silence, the paste ends. No key sends an end marker, so a later tail that brings the end marker is still delivered as paste. Any part of the tail read before its end marker arrives runs as typed input. Master holds the paste open instead, so a lost end marker swallows typed keys until the next paste. [Limits no route can pass][limits]
 - **The first patch alone.** It ends a paste five seconds after the start, not after the last byte, so a slow paste is cut. The second patch fixes this.
 
 ## What remains

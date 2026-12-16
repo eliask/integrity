@@ -358,7 +358,7 @@ Master and +PR1 to +PR4 come from one run on December 16, in an Ubuntu 26.04 vir
 - `ui-edit`;
 - `ui-submit`, `ui-answer` and `ui-menu`, which now refuse the paste.
 
-PR1 also ends a paste five seconds after it *starts*. A paste whose end marker never arrives then stops holding typed input (`timing-recovery`). Keys cannot produce an end marker, so text that arrives after the limit and ends with one is the rest of that paste: PR1 delivers it as a paste of its own, and passes `timing-ambiguity` as well. Zellij main passes `timing-ambiguity` and fails `timing-recovery`. PR1's limit also cuts a slow paste (`timing-slow`).
+PR1 also ends a paste five seconds after it *starts*. A paste whose end marker never arrives then stops holding typed input (`timing-recovery`). PR1 treats an end marker as something only a paste sends, since no key sends one, so text that arrives after the limit and ends with one is the rest of that paste: PR1 delivers it as a paste of its own, and passes `timing-ambiguity` as well. Zellij main passes `timing-ambiguity` and fails `timing-recovery`. PR1's limit also cuts a slow paste (`timing-slow`).
 
 **PR2** makes the limit five seconds without input, which fixes `timing-slow`.
 
@@ -417,7 +417,7 @@ Routes that pass these rows still have these limits:
 - **A late tail** (`timing-ambiguity` against `timing-recovery`).
   - When a paste stalls, the receiver cannot know whether more of it will come.
   - Ending the paste after a timeout lets a late tail run as typed input. Holding the paste open swallows typed input until the end marker arrives.
-  - tmux with the series and eliask/zellij `08276e29a` pass both rows: keys cannot produce an end marker, so after the timeout they deliver text that ends with one as the rest of the paste. In tmux, any part of the tail that is read before its end marker arrives still runs as typed input. Every other route fails at least one of the two rows.
+  - tmux with the series and eliask/zellij `08276e29a` pass both rows: both treat an end marker as something only a paste sends, since no key sends one, so after the timeout they deliver text that ends with one as the rest of the paste. In tmux, any part of the tail that is read before its end marker arrives still runs as typed input. Every other route fails at least one of the two rows.
   - zsh itself ends a paste on a pause, which is why `timing-ambiguity` fails for zsh even on direct input.
   - Closing the gap for every tail needs the sender to declare the paste's length up front, or to send a heartbeat while it is still sending.
 - **A pane is not a reader.**

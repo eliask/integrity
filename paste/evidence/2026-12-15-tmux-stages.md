@@ -71,7 +71,7 @@ Each probe runs one trial in a fresh pair of tmux servers: the build under test,
 ## A start marker split between reads
 
 When the terminal's input splits the start marker `\e[200~` between reads further apart than `escape-time`, tmux reads the start as typed keys, which reach the pane. The program there then waits for an end marker.
-- Keys cannot produce an end marker. So from PR1 on, tmux sends one it reads outside a paste to the pane the typed keys reached, if that pane has bracketed paste on. It never goes to a prompt, menu or binding.
+- No key sends an end marker, so one read outside a paste means the start arrived as typed keys. From PR1 on, tmux sends it to the pane those keys reached, if that pane has bracketed paste on. It never goes to a prompt, menu or binding.
 - PR3 does not send it to a pane that is receiving another client's paste. PR4 does not send it where the pane's tty would turn the marker into a signal.
 - tmux drops such a marker only as the late end of a paste that its five-second limit already ended.
 
