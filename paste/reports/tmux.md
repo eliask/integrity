@@ -5,7 +5,7 @@ tmux master escapes control characters in a bracketed paste from the outer termi
 Pasted input still misbehaves in other ways:
 - It still acts as keys in prompts, menus and dead panes.
 - Terminal reports and focus events inside a paste are still decoded.
-- A paste whose end marker is lost never ends.
+- A paste whose end marker is lost never ends in the pane. tmux stops treating input as paste on the next key more than five seconds after the start, but sends the pane no end marker.
 - A paste follows focus to another pane.
 - A remapped `intr` or `ISTRIP` still turns a paste into a signal.
 
@@ -29,7 +29,7 @@ Four patches fix these in dependency order. The first is open as [PR #6029][tmux
 
 ## What the series trades
 
-- **A late tail.** After five seconds of silence, the paste ends. No key sends an end marker, so a later tail that brings the end marker is still delivered as paste. Any part of the tail read before its end marker arrives runs as typed input. Master holds the paste open instead, so a lost end marker swallows typed keys until the next paste. [Limits no route can pass][limits]
+- **A late tail.** After five seconds of silence, the paste ends. No key sends an end marker, so a later tail that brings the end marker is still delivered as paste. Any part of the tail read before its end marker arrives runs as typed input. On master, tmux itself stops treating input as paste on the next key after five seconds, but the program in the pane receives no end marker and keeps treating typed keys as paste until its own recovery, if it has one. [Limits no route can pass][limits]
 - **The first patch alone.** It ends a paste five seconds after the start, not after the last byte, so a slow paste is cut. The second patch fixes this.
 
 ## What remains
