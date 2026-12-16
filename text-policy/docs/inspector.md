@@ -42,8 +42,25 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `compare BEFORE AFTER` | Byte equality or the first differing offset, including for malformed UTF-8 |
 | `target code-bidi FILE` | Refusal for literal controls that affect text direction. ASCII escape spellings pass. |
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
+| `facts FILE` | Counts of every category, script, rule match and exemption, as JSON. Experimental. |
 
 Repeat `--reject ID` or `--repair ID` to select rules. Repeat `--allow PACK` to allow a union of writing-system packs (when `--field` is omitted, omitted `--allow` selects an unrestricted repertoire). Field profiles (`prose@1`, `label@1`) accept either `--allow PACK` or `--unrestricted` (not both, and `--unrestricted` requires `--field`). `--policy FILE` cannot be combined with `--field`, `--allow`, `--unrestricted`, `--reject`, `--repair`, or `--limit`, and `--policy-string` cannot be combined with any of them or with `--policy`. The inspector checks rejected rules before NFC and requires the output to pass every selected rule. Set `--limit UNIT=MAX` using `bytes`, `scalars`, `utf16`, or `graphemes`. Run `text-inspect --help` for rule IDs and repair order. [Field profiles and rules](policies.md)
+
+## Count what texts contain
+
+`facts` counts what a text contains under the pinned edition, independently of any policy, so a statistical tool or a corpus study can use the counts without running or parsing a policy. A match is a fact, not a refusal: `facts` exits 0 whenever counting completes, 1 for malformed UTF-8 and 3 when a budget runs out. The format is experimental, and every result and summary names it in `format`.
+
+```sh
+text-inspect facts copied.txt
+text-inspect facts --samples samples.jsonl --by language --results results.jsonl > summary.json
+text-inspect facts --merge part-1.json part-2.json > summary.json
+text-inspect facts --manifest
+```
+
+- **Features.** Each feature has an ID such as `prop/gc/Cf@1` (General_Category), `script/scx/Thai@1` (Script_Extensions membership), `rule/invisibles@1` (every completed match of that rule against the original text, without repairs), `repertoire/latin@1` (what that one pack refuses) or `exempt/invisibles@1/word-break-zwsp` (a zero-width space that `invisibles@1` passes between Thai words). `--manifest` lists them in order with their counting unit. Every result carries `feature_digest`, the SHA-256 of that manifest, so counts from different vocabularies cannot be mixed by mistake.
+- **One text.** A result gives the lengths, the nonzero counts, up to `--spans` byte spans per feature (default 4) and two flags. `counts_complete` is false only when counting stopped. `detail_complete` is false when spans were left out, which never changes a count.
+- **Samples.** `--samples` reads JSON Lines records with a string `id` and a string `text`, inspects each text on its own, and prints a summary per value of the `--by` field. The summary holds integer counts as decimal strings, the SHA-256 of each samples file, and up to `--witnesses` spans per feature (default 5). It keeps the spans with the lowest hash of sample, feature and span, so `--merge` of summaries over disjoint samples gives the same summary as one run. Merging the same samples file twice fails.
+- **Scalar inventory.** `--inventory` inspects every Unicode scalar value alone, and `--ranges ID` lists one population. [Coverage audit](../coverage/u18.0.0-e18.0-cldr49-r1/audit.md)
 
 ## Policy strings
 

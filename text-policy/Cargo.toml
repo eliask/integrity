@@ -89,6 +89,10 @@ name = "field_profiles"
 required-features = ["edition-u18", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 
 [[test]]
+name = "coverage_inventory"
+required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+
+[[test]]
 name = "facts_cli"
 required-features = ["edition-u18", "anatomy", "scalar-names", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 

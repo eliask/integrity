@@ -97,5 +97,61 @@ class PolicyCatalogueTests(unittest.TestCase):
                 MOD.validate_and_render(tmp_root)
 
 
+class CoverageTests(unittest.TestCase):
+    FILES = [
+        "text-policy/catalogue.toml",
+        "text-policy/coverage/dispositions.toml",
+        "text-policy/coverage/u18.0.0-e18.0-cldr49-r1/inventory.json",
+        "text-policy/coverage/u18.0.0-e18.0-cldr49-r1/audit.md",
+    ]
+
+    def copy(self, tmp_root):
+        for rel in self.FILES:
+            dst = tmp_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / rel, dst)
+        # Mechanisms cite test functions anywhere in the crate's Rust sources.
+        for src in (ROOT / "text-policy").rglob("*.rs"):
+            dst = tmp_root / src.relative_to(ROOT)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+    def test_repo_dispositions_hold_against_the_inventory(self):
+        (page, current, generated), = MOD.validate_coverage(ROOT)
+        self.assertEqual(page.name, "audit.md")
+        self.assertEqual(current, generated)
+
+    def test_rejects_a_wrong_relation_and_an_uncovered_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            self.copy(tmp_root)
+            dispositions = tmp_root / "text-policy/coverage/dispositions.toml"
+            text = dispositions.read_text(encoding="utf-8")
+            exact = 'definition = "controls@1"\nrelation = "exact"'
+            self.assertIn(exact, text)
+            dispositions.write_text(text.replace(exact, exact.replace("exact", "subset")), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "relation is exact, not subset"):
+                MOD.validate_coverage(tmp_root)
+            dispositions.write_text(
+                text.replace('definition = "private-use@1"', 'definition = "unassigned@1"'),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "private-use@1"):
+                MOD.validate_coverage(tmp_root)
+
+    def test_a_deferred_predicate_that_becomes_inspectable_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            self.copy(tmp_root)
+            dispositions = tmp_root / "text-policy/coverage/dispositions.toml"
+            text = dispositions.read_text(encoding="utf-8")
+            dispositions.write_text(
+                text.replace('predicate = "prop/Deprecated@1"', 'predicate = "prop/gc/Sk@1"'),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "now inspectable"):
+                MOD.validate_coverage(tmp_root)
+
+
 if __name__ == "__main__":
     unittest.main()

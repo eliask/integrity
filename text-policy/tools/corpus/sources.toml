@@ -1,0 +1,103 @@
+# Pinned corpus sources, identified by SHA-256 and size. fetch.py caches the
+# archive as target/corpus/sha256/<sha256>; prepare.py reads the members below
+# from it offline, in this order.
+
+[source]
+id = "flores200-dev"
+sha256 = "b8b0b76783024b85797e5cc75064eb83fc5288b41e9654dabc7be6ae944011f6"
+size = 25585843
+# Locations to try in order; each must supply exactly these bytes. The second
+# is the link the pinned flores200/README.md publishes; it redirects to the first.
+urls = [
+    "https://dl.fbaipublicfiles.com/nllb/flores200_dataset.tar.gz",
+    "https://tinyurl.com/flores200dataset",
+]
+upstream_repo = "https://github.com/facebookresearch/flores"
+upstream_commit = "a6c830c6e1051fb4ac1a44b32358f00463f332bd"
+upstream_readme = "https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/flores200/README.md"
+
+[license]
+name = "CC BY-SA 4.0"
+url = "https://creativecommons.org/licenses/by-sa/4.0/"
+# The archive contains no license file. Its only README
+# (./flores200_dataset/README) describes the file layout and states no terms.
+# The statement below is the "Licenses" list in the repository README.
+statement = "FLORES-200: CC-BY-SA 4.0"
+statement_location = "https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/README.md#licenses"
+text = "https://github.com/facebookresearch/flores/blob/a6c830c6e1051fb4ac1a44b32358f00463f332bd/LICENSE_CC-BY-SA"
+
+# Both pinned READMEs ask users of the data to cite nllb2022.
+# flores200/README.md also lists the two earlier FLORES papers.
+[[citation]]
+key = "nllb2022"
+authors = "NLLB Team, Marta R. Costa-jussà, James Cross, Onur Çelebi, Maha Elbayad, Kenneth Heafield, Kevin Heffernan, Elahe Kalbassi, Janice Lam, Daniel Licht, Jean Maillard, Anna Sun, Skyler Wang, Guillaume Wenzek, Al Youngblood, Bapi Akula, Loic Barrault, Gabriel Mejia Gonzalez, Prangthip Hansanti, John Hoffman, Semarley Jarrett, Kaushik Ram Sadagopan, Dirk Rowe, Shannon Spruit, Chau Tran, Pierre Andrews, Necip Fazil Ayan, Shruti Bhosale, Sergey Edunov, Angela Fan, Cynthia Gao, Vedanuj Goswami, Francisco Guzmán, Philipp Koehn, Alexandre Mourachko, Christophe Ropers, Safiyyah Saleem, Holger Schwenk, Jeff Wang"
+title = "No Language Left Behind: Scaling Human-Centered Machine Translation"
+year = 2022
+
+[[citation]]
+authors = "Naman Goyal, Cynthia Gao, Vishrav Chaudhary, Peng-Jen Chen, Guillaume Wenzek, Da Ju, Sanjana Krishnan, Marc'Aurelio Ranzato, Francisco Guzmán, Angela Fan"
+title = "The FLORES-101 Evaluation Benchmark for Low-Resource and Multilingual Machine Translation"
+year = 2021
+
+[[citation]]
+authors = "Francisco Guzmán, Peng-Jen Chen, Myle Ott, Juan Pino, Guillaume Lample, Philipp Koehn, Vishrav Chaudhary, Marc'Aurelio Ranzato"
+title = "Two New Evaluation Datasets for Low-Resource Machine Translation: Nepali-English and Sinhala-English"
+year = 2019
+
+# Dev split: 997 parallel sentences per variety, line N of every file
+# translating the same source sentence.
+[[member]]
+variety = "eng_Latn"
+path = "./flores200_dataset/dev/eng_Latn.dev"
+sha256 = "51a25f527fd81f428b6933d85a2f5e5544af92aa82042c7fbf0c4120327fba0a"
+size = 126287
+lines = 997
+
+[[member]]
+variety = "fra_Latn"
+path = "./flores200_dataset/dev/fra_Latn.dev"
+sha256 = "7c1e1043b9d8cc6cb6fd4388ce068060f36518fd3597357a381cfdbe8ce5ab00"
+size = 155574
+lines = 997
+
+[[member]]
+variety = "tha_Thai"
+path = "./flores200_dataset/dev/tha_Thai.dev"
+sha256 = "87430676335bd14f1a578c982695c61ce2179dfa6df8ec530c4762fbc6b8ad27"
+size = 347718
+lines = 997
+
+[[member]]
+variety = "pes_Arab"
+path = "./flores200_dataset/dev/pes_Arab.dev"
+sha256 = "13b25899ffbb0547dd7f48365a50375103d3aec7f4979004cc82f4c1c31bc3f0"
+size = 215646
+lines = 997
+
+[[member]]
+variety = "arb_Arab"
+path = "./flores200_dataset/dev/arb_Arab.dev"
+sha256 = "abf6f8ae0a4a93e0a6855b9a42bc5a772fa0c72d11baaa0ff1c8650bea42fd6c"
+size = 201592
+lines = 997
+
+[[member]]
+variety = "jpn_Jpan"
+path = "./flores200_dataset/dev/jpn_Jpan.dev"
+sha256 = "17a422e2729f2eaecf7bf98aea70e3e72b8cac8acd72547d6ec1ada07ff92f4f"
+size = 161045
+lines = 997
+
+[[member]]
+variety = "hin_Deva"
+path = "./flores200_dataset/dev/hin_Deva.dev"
+sha256 = "639d0f659eb74c98bcb82d0946495a7041d894dcd2c20a10daac54da9a935e22"
+size = 323267
+lines = 997
+
+[[member]]
+variety = "yor_Latn"
+path = "./flores200_dataset/dev/yor_Latn.dev"
+sha256 = "7539fdb2f6cb31b56cd4fa65e786d117ae80ad26529b14739ea4dc6a24493cd3"
+size = 162333
+lines = 997

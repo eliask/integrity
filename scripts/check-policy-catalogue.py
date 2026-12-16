@@ -1,6 +1,8 @@
-"""Verify the single-source policy catalogue and regenerate docs tables + Rust catalogue data."""
+"""Verify the single-source policy catalogue and the coverage dispositions, and regenerate docs
+tables, the Rust catalogue data and the coverage audit tables."""
 
 import argparse
+import json
 import re
 import sys
 import tomllib
@@ -576,12 +578,324 @@ def validate_and_render(root: Path = ROOT):
     )
 
 
+# ---------------------------------------------------------------------------
+# Coverage dispositions (text-policy/coverage)
+# ---------------------------------------------------------------------------
+
+COVERAGE = "text-policy/coverage"
+SCALAR_VALUES = 0x110000 - 0x800
+RELATIONS = {"exact", "subset", "superset", "overlap", "disjoint"}
+DISPOSITION_KINDS = {"rule", "repertoire", "described", "unrestricted", "deferred"}
+DISPOSITION_KEYS = {
+    "predicate", "kind", "definition", "relation", "mechanism", "scope", "reason", "missing", "note",
+}
+MECHANISM_KEYS = {"id", "status", "facts", "tests", "missing", "note"}
+MECHANISM_STATUSES = {"exercised", "matches only", "deferred"}
+RUST_FN = re.compile(r"\bfn ([a-z0-9_]+)\s*\(")
+
+
+def matches_predicate(pattern: str, ident: str) -> bool:
+    if pattern.endswith("*"):
+        return ident.startswith(pattern[:-1])
+    return ident == pattern
+
+
+def relation_of(predicate: int, singleton: int, both: int) -> str:
+    """The predicate population relative to a rule's singleton population."""
+    if both == 0:
+        return "disjoint"
+    if both == predicate == singleton:
+        return "exact"
+    if both == predicate:
+        return "subset"
+    if both == singleton:
+        return "superset"
+    return "overlap"
+
+
+def rust_test_names(root: Path) -> set[str]:
+    names = set()
+    for path in (root / "text-policy").rglob("*.rs"):
+        names.update(RUST_FN.findall(path.read_text(encoding="utf-8")))
+    return names
+
+
+def number(n: int) -> str:
+    return f"{n:,}"
+
+
+def load_inventory(path: Path):
+    inventory = json.loads(path.read_text(encoding="utf-8"))
+    features = {entry["id"]: entry for entry in inventory["features"]}
+    classes = {entry["id"]: entry for entry in inventory["classes"]}
+    if len(features) != len(inventory["features"]) or len(classes) != len(inventory["classes"]):
+        raise ValueError(f"{path}: duplicate population IDs")
+    if inventory["scalars"] != SCALAR_VALUES:
+        raise ValueError(f"{path}: {inventory['scalars']} scalars, expected {SCALAR_VALUES}")
+    for prefix in ("prop/gc/", "script/sc/"):
+        total = sum(e["scalars"] for i, e in features.items() if i.startswith(prefix))
+        if total != SCALAR_VALUES:
+            raise ValueError(f"{path}: {prefix} populations sum to {total}")
+    return inventory, features, classes
+
+
+def class_aliases(features: dict, classes: dict) -> dict[str, str]:
+    """Each class's feature with the same population, found by fingerprint."""
+    by_print = {}
+    for ident, entry in features.items():
+        if "population" not in entry:
+            by_print.setdefault(entry["fingerprint"], ident)
+    return {
+        cid: by_print[c["fingerprint"]] for cid, c in classes.items() if c["fingerprint"] in by_print
+    }
+
+
+def predicate_overlap(predicate: str, definition_id: str, features, classes, aliases, ctx):
+    """Scalars in both the predicate population and the singleton population of definition_id."""
+    singleton = features.get(definition_id)
+    if singleton is None or singleton.get("population") != "singleton":
+        raise ValueError(f"{ctx}: no singleton population {definition_id}")
+    if predicate == definition_id:
+        return singleton["scalars"], singleton
+    if predicate.startswith("prop/gc/") and predicate in features:
+        code = predicate.removeprefix("prop/gc/").removesuffix("@1")
+        return singleton["by_category"].get(code, 0), singleton
+    class_id = predicate if predicate in classes else {v: k for k, v in aliases.items()}.get(predicate)
+    if class_id is None:
+        raise ValueError(f"{ctx}: cannot relate {predicate} to a singleton population")
+    return singleton["by_class"].get(class_id, 0), singleton
+
+
+def validate_coverage(root: Path = ROOT):
+    """Check dispositions and mechanisms against each edition's inventory; render its summary."""
+    with (root / "text-policy/catalogue.toml").open("rb") as f:
+        catalogue = tomllib.load(f)
+    rules = {r["id"] for r in catalogue["rules"]}
+    with (root / COVERAGE / "dispositions.toml").open("rb") as f:
+        data = tomllib.load(f)
+    dispositions = data.get("disposition", [])
+    mechanisms = {}
+    tests = rust_test_names(root)
+    for m in data.get("mechanism", []):
+        ctx = f"mechanism {m.get('id')}"
+        if unknown := set(m) - MECHANISM_KEYS:
+            raise ValueError(f"{ctx}: unknown keys {sorted(unknown)}")
+        if m["id"] in mechanisms:
+            raise ValueError(f"{ctx}: repeated")
+        if m.get("status") not in MECHANISM_STATUSES:
+            raise ValueError(f"{ctx}: status must be one of {sorted(MECHANISM_STATUSES)}")
+        if m["status"] == "deferred":
+            if not m.get("missing") or m.get("tests") or m.get("facts"):
+                raise ValueError(f"{ctx}: a deferred mechanism names what is missing and nothing else")
+        elif not m.get("tests") or not m.get("facts"):
+            raise ValueError(f"{ctx}: needs tests and facts")
+        for name in m.get("tests", []):
+            if name not in tests:
+                raise ValueError(f"{ctx}: no test function {name} under text-policy/")
+        mechanisms[m["id"]] = m
+
+    for d in dispositions:
+        ctx = f"disposition {d.get('predicate')} {d.get('kind')} {d.get('definition', '')}".rstrip()
+        if unknown := set(d) - DISPOSITION_KEYS:
+            raise ValueError(f"{ctx}: unknown keys {sorted(unknown)}")
+        kind = d.get("kind")
+        if kind not in DISPOSITION_KINDS:
+            raise ValueError(f"{ctx}: kind must be one of {sorted(DISPOSITION_KINDS)}")
+        if "mechanism" in d and d["mechanism"] not in mechanisms:
+            raise ValueError(f"{ctx}: unknown mechanism {d['mechanism']}")
+        if kind == "rule":
+            if d.get("definition") not in rules:
+                raise ValueError(f"{ctx}: definition must be a catalogue rule")
+            if d.get("relation") == "conditional":
+                if "mechanism" not in d:
+                    raise ValueError(f"{ctx}: a conditional relation names its mechanism")
+            elif d.get("relation") not in RELATIONS:
+                raise ValueError(f"{ctx}: relation must be conditional or one of {sorted(RELATIONS)}")
+        elif "definition" in d or "relation" in d:
+            raise ValueError(f"{ctx}: only a rule disposition has a definition and relation")
+        if kind in {"described", "unrestricted", "repertoire", "deferred"} and not d.get("reason"):
+            raise ValueError(f"{ctx}: give the reason")
+        if kind == "deferred" and not d.get("missing"):
+            raise ValueError(f"{ctx}: name what is missing")
+        if kind == "unrestricted" and not d.get("scope"):
+            raise ValueError(f"{ctx}: name the scope in which it is unrestricted")
+    defined = {d["definition"] for d in dispositions if d["kind"] == "rule"}
+    if missing := sorted(rules - defined):
+        raise ValueError(f"rules without a disposition: {missing}")
+
+    outputs = []
+    for path in sorted((root / COVERAGE).glob("*/inventory.json")):
+        inventory, features, classes = load_inventory(path)
+        populations = {**features, **classes}
+        aliases = class_aliases(features, classes)
+        ctx = str(path.relative_to(root))
+        cn = features["prop/gc/Cn@1"]["scalars"]
+        nonchar = features["prop/Noncharacter_Code_Point@1"]["scalars"]
+        if classes["class/Unassigned"]["scalars"] + nonchar != cn:
+            raise ValueError(f"{ctx}: Class::Unassigned plus noncharacters must equal Cn")
+        for m in mechanisms.values():
+            for fact in m.get("facts", []):
+                if fact not in features:
+                    raise ValueError(f"{ctx}: mechanism {m['id']} names unknown fact {fact}")
+        rows = []
+        for d in dispositions:
+            dctx = f"{ctx}: {d['predicate']} {d['kind']} {d.get('definition', '')}".rstrip()
+            matched = [i for i in populations if matches_predicate(d["predicate"], i)]
+            if d["kind"] == "deferred":
+                if matched:
+                    raise ValueError(f"{dctx}: now inspectable; review and replace the deferral")
+                rows.append((d, "", "deferred"))
+                continue
+            if not matched:
+                raise ValueError(f"{dctx}: matches no population")
+            size = (
+                number(populations[d["predicate"]]["scalars"])
+                if d["predicate"] in populations
+                else f"{len(matched)} populations"
+            )
+            shown = d.get("relation", d["kind"])
+            if d["kind"] == "rule" and d["relation"] != "conditional":
+                if d["predicate"] not in populations:
+                    raise ValueError(f"{dctx}: a relation needs a single population")
+                both, singleton = predicate_overlap(
+                    d["predicate"], f"rule/{d['definition']}", features, classes, aliases, dctx
+                )
+                actual = relation_of(populations[d["predicate"]]["scalars"], singleton["scalars"], both)
+                if actual != d["relation"]:
+                    raise ValueError(f"{dctx}: relation is {actual}, not {d['relation']}")
+            rows.append((d, size, shown))
+        # A rule's own population is covered by the dispositions that name the rule.
+        uncovered = [
+            i for i in populations
+            if i.removeprefix("rule/") not in defined
+            and not any(
+                matches_predicate(d["predicate"], i) for d in dispositions if d["kind"] != "deferred"
+            )
+        ]
+        if uncovered:
+            raise ValueError(f"{ctx}: populations without a disposition: {uncovered}")
+        page = path.parent / "audit.md"
+        current = page.read_text(encoding="utf-8") if page.is_file() else ""
+        tables = {
+            "coverage-totals": render_coverage_totals(inventory, features, classes),
+            "coverage-classes": render_coverage_classes(classes, aliases),
+            "coverage-singletons": render_coverage_singletons(features),
+            "coverage-dispositions": render_coverage_dispositions(rows),
+            "coverage-deferred": render_coverage_deferred(rows),
+            "coverage-mechanisms": render_coverage_mechanisms(mechanisms),
+        }
+        found = []
+
+        def replace(match):
+            found.append(match.group(2))
+            if match.group(2) not in tables:
+                raise ValueError(f"{page}: unexpected table marker {match.group(2)}")
+            return match.group(1) + tables[match.group(2)] + match.group(3)
+
+        expected = TABLE_MARKER.sub(replace, current)
+        if set(found) != set(tables):
+            raise ValueError(f"{page}: table markers mismatch: found {found}")
+        outputs.append((page, current, expected))
+    if not outputs:
+        raise ValueError(f"no inventory.json under {COVERAGE}")
+    return tuple(outputs)
+
+
+def render_coverage_totals(inventory, features, classes) -> str:
+    gc = {i: e for i, e in features.items() if i.startswith("prop/gc/")}
+    sc = {i: e for i, e in features.items() if i.startswith("script/sc/")}
+    scx = {i: e for i, e in features.items() if i.startswith("script/scx/")}
+    cn = features["prop/gc/Cn@1"]["scalars"]
+    rows = [
+        ("Scalar values", number(inventory["scalars"])),
+        ("Assigned (General_Category other than Cn)", number(inventory["scalars"] - cn)),
+        ("Unassigned (Cn), matched by `unassigned@1`", number(cn)),
+        ("Noncharacters, part of Cn", number(features["prop/Noncharacter_Code_Point@1"]["scalars"])),
+        ("`Class::Unassigned`: Cn without noncharacters", number(classes["class/Unassigned"]["scalars"])),
+        ("Private use (Co)", number(features["prop/gc/Co@1"]["scalars"])),
+        ("Format (Cf)", number(features["prop/gc/Cf@1"]["scalars"])),
+        ("Default_Ignorable_Code_Point", number(features["prop/Default_Ignorable_Code_Point@1"]["scalars"])),
+        (
+            "General_Category values with scalars",
+            f"{sum(1 for e in gc.values() if e['scalars'])} of {len(gc)}",
+        ),
+        ("Raw Script values with scalars", f"{sum(1 for e in sc.values() if e['scalars'])} of {len(sc)}"),
+        ("Script_Extensions memberships", number(sum(e["scalars"] for e in scx.values()))),
+    ]
+    out = ["| Population | Scalars |", "| --- | ---: |"]
+    out += [f"| {name} | {value} |" for name, value in rows]
+    return "\n".join(out)
+
+
+def render_coverage_classes(classes, aliases) -> str:
+    out = ["| Class | Name | Scalars | Same population as |", "| --- | --- | ---: | --- |"]
+    for cid, c in classes.items():
+        same = f"`{aliases[cid]}`" if cid in aliases else "none"
+        out.append(f"| `{cid}` | {c['name']} | {number(c['scalars'])} | {same} |")
+    return "\n".join(out)
+
+
+def render_coverage_dispositions(rows) -> str:
+    out = [
+        "| Predicate | Scalars | Kind | Rule | Relation | Note |",
+        "| --- | ---: | --- | --- | --- | --- |",
+    ]
+    for d, size, shown in rows:
+        if d["kind"] == "deferred":
+            continue
+        rule = f"`{d['definition']}`" if "definition" in d else ""
+        relation = shown if d["kind"] == "rule" else ""
+        if "mechanism" in d:
+            link = f"[{d['mechanism']}](#mechanisms)"
+            relation = f"{relation}: {link}" if relation else link
+        note = d.get("note") or d.get("reason") or ""
+        if d["kind"] == "unrestricted":
+            note = f"{note} Scope: {d['scope']}."
+        out.append(f"| `{d['predicate']}` | {size} | {d['kind']} | {rule} | {relation} | {note} |")
+    return "\n".join(out)
+
+
+def render_coverage_deferred(rows) -> str:
+    out = ["| Predicate | Needs | Why |", "| --- | --- | --- |"]
+    for d, _, _ in rows:
+        if d["kind"] == "deferred":
+            out.append(f"| `{d['predicate']}` | {d['missing']} | {d['reason']} |")
+    return "\n".join(out)
+
+
+def render_coverage_singletons(features) -> str:
+    """What each rule, pack and exemption matches when a scalar is the whole text."""
+    out = ["| Feature | Scalars alone | Ranges | Largest categories |", "| --- | ---: | ---: | --- |"]
+    for ident, entry in features.items():
+        if entry.get("population") != "singleton":
+            continue
+        top = sorted(entry["by_category"].items(), key=lambda kv: (-kv[1], kv[0]))[:4]
+        categories = ", ".join(f"{code} {number(n)}" for code, n in top)
+        out.append(
+            f"| `{ident}` | {number(entry['scalars'])} | {number(entry['ranges'])} | {categories} |"
+        )
+    return "\n".join(out)
+
+
+def render_coverage_mechanisms(mechanisms) -> str:
+    out = ["| Mechanism | Status | Facts | Evidence or need |", "| --- | --- | --- | --- |"]
+    for m in mechanisms.values():
+        facts = ", ".join(f"`{f}`" for f in m.get("facts", []))
+        evidence = m["missing"] if m["status"] == "deferred" else ", ".join(
+            f"`{t}`" for t in m["tests"]
+        )
+        if m.get("note"):
+            evidence = f"{evidence}. {m['note']}"
+        out.append(f"| {m['id']} | {m['status']} | {facts} | {evidence} |")
+    return "\n".join(out)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=f"Regenerate with {COMMAND} --write.")
     parser.add_argument("--write", action="store_true", help="regenerate Markdown tables and Rust module")
     args = parser.parse_args()
 
-    outputs = validate_and_render(ROOT)
+    outputs = (*validate_and_render(ROOT), *validate_coverage(ROOT))
     diffs = []
     for path, current, expected in outputs:
         if current == expected:
