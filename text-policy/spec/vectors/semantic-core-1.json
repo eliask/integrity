@@ -67,34 +67,6 @@
               2
             ]
           }
-        ],
-        "edit_map_projections": [
-          {
-            "original": [
-              4,
-              9
-            ],
-            "expected": {
-              "kind": "exact",
-              "span": [
-                3,
-                8
-              ]
-            }
-          },
-          {
-            "original": [
-              0,
-              1
-            ],
-            "expected": {
-              "kind": "ambiguous",
-              "covering": [
-                0,
-                2
-              ]
-            }
-          }
         ]
       }
     },
@@ -241,21 +213,6 @@
               0,
               2
             ]
-          }
-        ],
-        "edit_map_projections": [
-          {
-            "original": [
-              7,
-              12
-            ],
-            "expected": {
-              "kind": "exact",
-              "span": [
-                3,
-                8
-              ]
-            }
           }
         ]
       }
@@ -672,21 +629,6 @@
               0,
               2
             ]
-          }
-        ],
-        "edit_map_projections": [
-          {
-            "original": [
-              6,
-              16
-            ],
-            "expected": {
-              "kind": "exact",
-              "span": [
-                3,
-                8
-              ]
-            }
           }
         ]
       }
@@ -1861,34 +1803,6 @@
               7
             ]
           }
-        ],
-        "output_attributions": [
-          {
-            "output": [
-              1,
-              3
-            ],
-            "expected": {
-              "kind": "covering",
-              "span": [
-                1,
-                5
-              ]
-            }
-          },
-          {
-            "output": [
-              5,
-              7
-            ],
-            "expected": {
-              "kind": "exact",
-              "span": [
-                5,
-                7
-              ]
-            }
-          }
         ]
       }
     },
@@ -1941,34 +1855,6 @@
               0,
               4
             ]
-          }
-        ],
-        "output_attributions": [
-          {
-            "output": [
-              0,
-              2
-            ],
-            "expected": {
-              "kind": "exact",
-              "span": [
-                0,
-                3
-              ]
-            }
-          },
-          {
-            "output": [
-              2,
-              4
-            ],
-            "expected": {
-              "kind": "exact",
-              "span": [
-                3,
-                6
-              ]
-            }
           }
         ]
       }

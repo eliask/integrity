@@ -32,11 +32,11 @@ pub(super) fn run_rule(
     text: &str,
     closed: bool,
     rule: RuleId,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
     mut emit: impl FnMut(
         Option<Range<usize>>,
         FindingKind,
-        &mut WorkMeter<'_>,
+        &mut WorkMeter,
     ) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     match rule {
@@ -161,12 +161,12 @@ pub(super) fn paste_scalars(
     rule: RuleId,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
     mut emit: impl FnMut(
         Range<usize>,
         char,
         &'static str,
-        &mut WorkMeter<'_>,
+        &mut WorkMeter,
     ) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut prev = None;
@@ -230,8 +230,8 @@ pub(super) fn line_end_whitespace(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(Range<usize>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Range<usize>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut run = None;
     let mut chars = text.char_indices();
@@ -257,8 +257,8 @@ pub(super) fn outer_whitespace(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut run = None;
     let mut chars = text.char_indices();
@@ -289,8 +289,8 @@ fn repeated_spaces(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut run: Option<(usize, bool)> = None;
     let mut chars = text.char_indices();
@@ -334,12 +334,8 @@ fn tags(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(
-        Range<usize>,
-        FindingKind,
-        &mut WorkMeter<'_>,
-    ) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut previous = None;
     let mut chars = text.char_indices();
@@ -420,12 +416,8 @@ fn tags(
 pub(super) fn line_breaks(
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut visit: impl FnMut(
-        Range<usize>,
-        FindingKind,
-        &mut WorkMeter<'_>,
-    ) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut visit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut chars = text.char_indices();
     while let Some((at, c)) = work.next_char_index(&mut chars)? {

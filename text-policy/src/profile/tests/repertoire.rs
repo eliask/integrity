@@ -390,7 +390,7 @@ fn canonical_spellings_require_admitted_source_scalars() {
                 .unwrap(),
         )
         .unwrap()
-        .evaluate(input, FULL);
+        .evaluate_with_options(input, FULL, &ReportOptions::default());
         assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
         assert_eq!(eval.accepted().unwrap().as_str(), nfc, "{input:?}");
     }
@@ -476,7 +476,7 @@ fn canonical_spellings_require_admitted_source_scalars() {
                 .unwrap(),
         )
         .unwrap()
-        .evaluate(input, FULL);
+        .evaluate_with_options(input, FULL, &ReportOptions::default());
         let Outcome::Refuse(refused) = eval.outcome() else {
             panic!("expected refusal for {pack:?}: {input:?}, got {eval:?}");
         };
@@ -624,7 +624,7 @@ fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
             matches(&PackSet::MULTILINGUAL_LIMITED, input).is_empty(),
             "{input:?}"
         );
-        let eval = profile.evaluate(input, FULL);
+        let eval = profile.evaluate_with_options(input, FULL, &ReportOptions::default());
         assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
         assert_eq!(eval.accepted().unwrap().as_str(), input);
     }
@@ -744,7 +744,8 @@ fn generated_spellings_agree_with_pinned_inputs() {
                 .iter()
                 .filter(|_| pack == PackId::CJK_LIMITED_V1),
         ) {
-            let eval = profile.evaluate(spelling.as_str(), FULL);
+            let eval =
+                profile.evaluate_with_options(spelling.as_str(), FULL, &ReportOptions::default());
             assert!(
                 matches!(eval.outcome(), Outcome::Pass(_)),
                 "{pack:?}: {spelling:?}"
@@ -831,7 +832,8 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
                 additions.push((atomic_number, ch));
             }
             let name = ch.to_string();
-            let eval = profile.evaluate(name.as_str(), FULL);
+            let eval =
+                profile.evaluate_with_options(name.as_str(), FULL, &ReportOptions::default());
             assert!(
                 matches!(eval.outcome(), Outcome::Pass(_)),
                 "element {atomic_number} {name:?}"
@@ -853,7 +855,11 @@ fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
         .unwrap();
     for word in ["Hawai\u{02BB}i", "O\u{02BB}ahu", "a\u{02BC}b"] {
         assert_eq!(
-            latin.evaluate(word, FULL).accepted().unwrap().as_str(),
+            latin
+                .evaluate_with_options(word, FULL, &ReportOptions::default())
+                .accepted()
+                .unwrap()
+                .as_str(),
             word
         );
     }

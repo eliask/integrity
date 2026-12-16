@@ -1,6 +1,6 @@
 /**
  * Exact backing-store encoding helpers and bidirectional native<->display
- * coordinate mapping for the Integrity text-policy debugger.
+ * coordinate mapping for the text-policy debugger.
  *
  * Pure DOM-free ES module. Supports:
  * - "utf16-units" specimens (typed / pasted backing store, including CRLF & lone surrogates)

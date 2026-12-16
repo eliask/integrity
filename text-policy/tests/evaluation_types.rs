@@ -3,13 +3,13 @@
 
 use std::borrow::Cow;
 
-use bounded_unicode::{Edition, Meter};
+use bounded_unicode::Edition;
 use text_policy::{
     Attribution, Budget, BuildError, Class, DecidingTarget, EncodingErrorKind, Exhaustion, FieldId,
     FindingKind, FitBoundary, IngressConfig, Input, Limits, MeasureOutcome, Offset, OffsetUnit,
-    Outcome, PackId, PolicyBuilder, PolicyMatcher, Profile, ProjectedSpan, RefusalClass,
-    RefusalReason, RepairConflictCause, RepairImpact, Repertoire, ReportOptions, RuleId,
-    SectionState, SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input, measure_input,
+    Outcome, PackId, PolicyBuilder, PolicyMatcher, Profile, RefusalClass, RefusalReason,
+    RepairConflictCause, RepairImpact, Repertoire, ReportOptions, RuleId, SectionState,
+    SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input, measure_input,
 };
 
 const ORIG: SourceId = SourceId::new(1);
@@ -23,29 +23,6 @@ fn full_budget() -> Budget {
 
 fn span(source: SourceId, start: Offset, end: Offset) -> Span {
     Span::new(source, start, end).unwrap()
-}
-
-struct TestAccounting {
-    remaining: usize,
-}
-
-#[derive(Debug)]
-struct Exhausted;
-
-impl TestAccounting {
-    fn new(limit: usize) -> Self {
-        Self { remaining: limit }
-    }
-}
-
-impl Meter for TestAccounting {
-    type Error = Exhausted;
-
-    fn charge(&mut self, units: u64) -> Result<(), Self::Error> {
-        let steps = usize::try_from(units).map_err(|_| Exhausted)?;
-        self.remaining = self.remaining.checked_sub(steps).ok_or(Exhausted)?;
-        Ok(())
-    }
 }
 
 fn nfc_profile(strip_bom: bool) -> Profile {
@@ -75,7 +52,7 @@ fn prose_latin() -> Profile {
 }
 
 #[test]
-fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
+fn pass_across_all_five_ingress_forms() {
     let profile_strip = nfc_profile(true);
     let profile_text = nfc_profile(false);
     let opts = ReportOptions::new().edit_map(true).observations(16);
@@ -103,27 +80,7 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         RepairImpact::Spelling
     );
 
-    let edit_map = acc_str.edit_map().unwrap();
-    let out_id = edit_map.output_source().id();
-    let mut accounting = TestAccounting::new(100);
-    // Facet "@name" at [4, 9) in original UTF-8 projects to [3, 8) in output.
-    assert_eq!(
-        edit_map
-            .project_span(span(ORIG, 4, 9), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(out_id, 3, 8))
-    );
-    // Splitting NFC interior [0, 3) at [0, 1) projects to Ambiguous covering [0, 2).
-    assert_eq!(
-        edit_map
-            .project_span(span(ORIG, 0, 1), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Ambiguous {
-            covering: span(out_id, 0, 2)
-        }
-    );
     assert_eq!(ev_str.report().edit_map_state(), SectionState::Complete);
-    assert!(ev_str.report().edit_map().is_some());
     assert_eq!(ev_str.report().counts_state(), SectionState::Complete);
     assert_eq!(ev_str.report().input_counts().unwrap().bytes, 9);
     assert_eq!(ev_str.report().output_counts().unwrap().bytes, 8);
@@ -132,7 +89,8 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
 
     // Zero-copy borrowed check for unchanged &str and UTF-8 &[u8]
     let unchanged_str = "hello";
-    let ev_borrow_str = profile_text.evaluate(unchanged_str, full_budget());
+    let ev_borrow_str =
+        profile_text.evaluate_with_options(unchanged_str, full_budget(), &ReportOptions::default());
     let cow_str = match ev_borrow_str.into_outcome() {
         Outcome::Pass(acc) => acc.into_cow(),
         other => panic!("expected Pass, got {other:?}"),
@@ -141,7 +99,11 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
     assert_eq!(cow_str.as_ptr(), unchanged_str.as_ptr());
 
     let unchanged_bytes = b"hello";
-    let ev_borrow_bytes = profile_text.evaluate(unchanged_bytes.as_slice(), full_budget());
+    let ev_borrow_bytes = profile_text.evaluate_with_options(
+        unchanged_bytes.as_slice(),
+        full_budget(),
+        &ReportOptions::default(),
+    );
     let cow_bytes = match ev_borrow_bytes.into_outcome() {
         Outcome::Pass(acc) => acc.into_cow(),
         other => panic!("expected Pass, got {other:?}"),
@@ -161,13 +123,6 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         acc_utf8.ledger().records()[0].attribution(),
         &Attribution::Exact(span(ORIG, 3, 6))
     );
-    let map_utf8 = acc_utf8.edit_map().unwrap();
-    assert_eq!(
-        map_utf8
-            .project_span(span(ORIG, 7, 12), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(map_utf8.output_source().id(), 3, 8))
-    );
 
     // 3. UTF-16LE + BOM: FF FE + "e\u{0301} @name"
     let mut le_bytes = vec![0xFF, 0xFE];
@@ -183,13 +138,6 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         acc_le.ledger().records()[0].attribution(),
         &Attribution::Exact(span(ORIG, 2, 6))
     );
-    let map_le = acc_le.edit_map().unwrap();
-    assert_eq!(
-        map_le
-            .project_span(span(ORIG, 8, 18), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(map_le.output_source().id(), 3, 8))
-    );
 
     // 4. UTF-16BE (no BOM): "e\u{0301} @name"
     let mut be_bytes = Vec::new();
@@ -204,13 +152,6 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
     assert_eq!(
         acc_be.ledger().records()[0].attribution(),
         &Attribution::Exact(span(ORIG, 0, 4))
-    );
-    let map_be = acc_be.edit_map().unwrap();
-    assert_eq!(
-        map_be
-            .project_span(span(ORIG, 6, 16), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(map_be.output_source().id(), 3, 8))
     );
 
     // 5. Native UTF-16 units: "e\u{0301} @name"
@@ -228,18 +169,13 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         ev_units.report().sources()[0].offset_unit(),
         OffsetUnit::Utf16Units
     );
-    let map_units = acc_units.edit_map().unwrap();
-    assert_eq!(
-        map_units
-            .project_span(span(ORIG, 3, 8), &mut accounting)
-            .unwrap(),
-        ProjectedSpan::Exact(span(map_units.output_source().id(), 3, 8))
-    );
 
-    // Default ReportOptions omits EditMap.
-    let ev_default = profile_text.evaluate("e\u{0301} @name", full_budget());
-    assert!(ev_default.accepted().unwrap().edit_map().is_none());
-    assert!(ev_default.report().edit_map().is_none());
+    // Default ReportOptions omits the edit-map section.
+    let ev_default = profile_text.evaluate_with_options(
+        "e\u{0301} @name",
+        full_budget(),
+        &ReportOptions::default(),
+    );
     assert_eq!(ev_default.report().edit_map_state(), SectionState::Omitted);
 
     // Incomplete outcome on exhausted budget.
@@ -247,7 +183,7 @@ fn pass_across_all_five_ingress_forms_with_edit_map_projection() {
         .with_input_bytes(0)
         .with_work(0)
         .with_output_bytes(0);
-    let ev_inc = profile_text.evaluate("hello", zero);
+    let ev_inc = profile_text.evaluate_with_options("hello", zero, &ReportOptions::default());
     assert!(ev_inc.accepted().is_none());
     assert_eq!(
         ev_inc.outcome(),
@@ -269,7 +205,11 @@ fn invalid_encoding_refusals_across_utf8_and_utf16() {
     let profile_strip = nfc_profile(true);
 
     // 1. UTF-8 ill-formed sequence: "a\xFFb" -> [1, 2)
-    let ev_u8 = profile_strip.evaluate(b"a\xFFb".as_slice(), full_budget());
+    let ev_u8 = profile_strip.evaluate_with_options(
+        b"a\xFFb".as_slice(),
+        full_budget(),
+        &ReportOptions::default(),
+    );
     match ev_u8.outcome() {
         Outcome::Refuse(refused) => {
             assert_eq!(
@@ -294,7 +234,11 @@ fn invalid_encoding_refusals_across_utf8_and_utf16() {
 
     // 2. UTF-16LE odd trailing byte with BOM: FF FE 61 00 62 -> sig [0, 2), error [4, 5)
     let le_odd = [0xFF, 0xFE, 0x61, 0x00, 0x62];
-    let ev_le = profile_strip.evaluate(Input::utf16_le_bytes(&le_odd), full_budget());
+    let ev_le = profile_strip.evaluate_with_options(
+        Input::utf16_le_bytes(&le_odd),
+        full_budget(),
+        &ReportOptions::default(),
+    );
     match ev_le.outcome() {
         Outcome::Refuse(refused) => {
             assert_eq!(
@@ -317,7 +261,11 @@ fn invalid_encoding_refusals_across_utf8_and_utf16() {
 
     // 3. UTF-16BE high surrogate followed by single byte: FE FF D8 00 DC -> sig [0, 2), error [2, 4)
     let be_surrogate = [0xFE, 0xFF, 0xD8, 0x00, 0xDC];
-    let ev_be = profile_strip.evaluate(Input::utf16_be_bytes(&be_surrogate), full_budget());
+    let ev_be = profile_strip.evaluate_with_options(
+        Input::utf16_be_bytes(&be_surrogate),
+        full_budget(),
+        &ReportOptions::default(),
+    );
     match ev_be.outcome() {
         Outcome::Refuse(refused) => {
             assert_eq!(
@@ -339,7 +287,11 @@ fn invalid_encoding_refusals_across_utf8_and_utf16() {
 
     // 4. Native UTF-16 unpaired low surrogate: [0x0061, 0xDC00] -> [1, 2) in Utf16Units
     let native_bad = [0x0061u16, 0xDC00];
-    let ev_native = profile_strip.evaluate(Input::utf16_units(&native_bad), full_budget());
+    let ev_native = profile_strip.evaluate_with_options(
+        Input::utf16_units(&native_bad),
+        full_budget(),
+        &ReportOptions::default(),
+    );
     match ev_native.outcome() {
         Outcome::Refuse(refused) => {
             assert_eq!(
@@ -449,7 +401,8 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
     }
 
     // 3. RepairConflict(ChangesGraphemeSegmentation) with Disjoint attribution
-    let ev_conflict = p_latin.evaluate("a \u{0301}", full_budget());
+    let ev_conflict =
+        p_latin.evaluate_with_options("a \u{0301}", full_budget(), &ReportOptions::default());
     match ev_conflict.outcome() {
         Outcome::Refuse(refused) => {
             assert_eq!(
@@ -486,7 +439,7 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
             .unwrap(),
     )
     .unwrap();
-    let ev_fits = lim_fits.evaluate("a😀b", full_budget());
+    let ev_fits = lim_fits.evaluate_with_options("a😀b", full_budget(), &ReportOptions::default());
     match ev_fits.outcome() {
         Outcome::Refuse(refused) => {
             assert_eq!(
@@ -528,7 +481,7 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
             .unwrap(),
     )
     .unwrap();
-    let ev_nofit = lim_zero.evaluate("a", full_budget());
+    let ev_nofit = lim_zero.evaluate_with_options("a", full_budget(), &ReportOptions::default());
     match ev_nofit.outcome() {
         Outcome::Refuse(refused) => match refused.reason() {
             RefusalReason::MaxLimitExceeded(v) => {
@@ -549,7 +502,8 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
             .unwrap(),
     )
     .unwrap();
-    let ev_nofit_emoji = lim_two.evaluate("😀", full_budget());
+    let ev_nofit_emoji =
+        lim_two.evaluate_with_options("😀", full_budget(), &ReportOptions::default());
     match ev_nofit_emoji.outcome() {
         Outcome::Refuse(refused) => match refused.reason() {
             RefusalReason::MaxLimitExceeded(v) => {
@@ -582,7 +536,7 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
             .with_input_bytes(64)
             .with_work(w)
             .with_output_bytes(64);
-        let ev = lim_recount.evaluate(input, b);
+        let ev = lim_recount.evaluate_with_options(input, b, &ReportOptions::default());
         if let Outcome::Refuse(refused) = ev.outcome()
             && let RefusalReason::MaxLimitExceeded(v) = refused.reason()
             && v.fit_boundary() == FitBoundary::Unavailable
@@ -609,7 +563,7 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
             .unwrap(),
     )
     .unwrap();
-    let ev_min = lim_min.evaluate("a", full_budget());
+    let ev_min = lim_min.evaluate_with_options("a", full_budget(), &ReportOptions::default());
     match ev_min.outcome() {
         Outcome::Refuse(refused) => {
             assert_eq!(
@@ -1047,7 +1001,7 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
         other => panic!("expected Complete report, got {other:?}"),
     }
 
-    // 2. Profile::evaluate / evaluate_with_options never manufacture optional work outside Budget.
+    // 2. evaluate_with_options never manufactures optional work outside Budget.
     let profile = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .repertoire(Repertoire::unrestricted())
@@ -1066,22 +1020,20 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
     );
     assert_eq!(ev_one.outcome(), &Outcome::Incomplete(Exhaustion::Work));
 
-    // Probe exact mandatory work via shared Execution without optional reporting.
+    // Probe exact mandatory work without optional reporting.
     let probe_disabled = ReportOptions::new()
         .counts(false)
         .findings(0)
         .observations(0)
         .refused_candidate(false)
         .edit_map(false);
-    let mut probe_exec = text_policy::Execution::new(Budget::for_max_input(65_536));
-    let h = probe_exec
-        .register_source(Input::str(spaces.as_str()))
-        .unwrap();
-    let ev_probe = profile
-        .evaluate_in(h, &mut probe_exec, &probe_disabled)
-        .unwrap();
+    let ev_probe = profile.evaluate_with_options(
+        spaces.as_str(),
+        Budget::for_max_input(65_536),
+        &probe_disabled,
+    );
     assert!(matches!(ev_probe.outcome(), Outcome::Pass(_)));
-    let min_work = probe_exec.usage().work() - 1;
+    let min_work = ev_probe.report().usage().work();
 
     let ev_tight = profile.evaluate_with_options(
         spaces.as_str(),
@@ -1182,4 +1134,122 @@ fn exclude_plain_ascii_whitespace_skips_space_and_lf_while_keeping_special_scala
         default_scalars,
         vec![Some(' '), Some('\n'), Some('\u{200B}')]
     );
+}
+
+#[test]
+fn budget_zero_fails_closed() {
+    let zero = Budget::zero();
+    assert_eq!(zero.input_bytes(), 0);
+    assert_eq!(zero.output_bytes(), 0);
+    assert_eq!(zero.working_storage_bytes(), 0);
+    assert_eq!(zero.work(), 0);
+    assert_eq!(zero.optional_work(), Some(0));
+    assert_eq!(zero.optional_storage_bytes(), Some(0));
+
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .compile()
+        .unwrap();
+    let non_empty = profile.evaluate_with_options(Input::str("a"), zero, &ReportOptions::default());
+    assert!(matches!(
+        non_empty.outcome(),
+        Outcome::Incomplete(Exhaustion::InputBytes)
+    ));
+}
+
+#[test]
+fn utf16_output_bytes_count_decoded_and_repaired_utf8() {
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .repair(RuleId::CR_V1)
+        .compile()
+        .unwrap();
+    let opts = ReportOptions::new()
+        .counts(false)
+        .findings(0)
+        .observations(0)
+        .refused_candidate(false);
+
+    // Unchanged UTF-16LE ("a\u{00E9}b" -> 4 decoded UTF-8 bytes, 6 UTF-16LE input bytes).
+    let unchanged_le: Vec<u16> = "a\u{00E9}b".encode_utf16().collect();
+    let unchanged_bytes: Vec<u8> = unchanged_le.iter().flat_map(|u| u.to_le_bytes()).collect();
+    let exact_unchanged = Budget::for_max_input(64).with_output_bytes(4);
+    let ev = profile.evaluate_with_options(
+        Input::utf16_le_bytes(&unchanged_bytes),
+        exact_unchanged,
+        &opts,
+    );
+    assert_eq!(ev.accepted().unwrap().as_str(), "a\u{00E9}b");
+    assert_eq!(ev.report().usage().output_bytes(), 4);
+
+    // One byte short of the decoded UTF-8 length fails with OutputBytes.
+    let short_unchanged = Budget::for_max_input(64).with_output_bytes(3);
+    assert_eq!(
+        profile
+            .evaluate_with_options(
+                Input::utf16_le_bytes(&unchanged_bytes),
+                short_unchanged,
+                &opts
+            )
+            .outcome(),
+        &Outcome::Incomplete(Exhaustion::OutputBytes)
+    );
+
+    // Repaired UTF-16LE ("a\rb" -> 3 decoded UTF-8 bytes and 3 repaired UTF-8 bytes).
+    let repaired_le: Vec<u16> = "a\rb".encode_utf16().collect();
+    let repaired_bytes: Vec<u8> = repaired_le.iter().flat_map(|u| u.to_le_bytes()).collect();
+    let ev = profile.evaluate_with_options(
+        Input::utf16_le_bytes(&repaired_bytes),
+        Budget::for_max_input(64).with_output_bytes(6),
+        &opts,
+    );
+    assert_eq!(ev.accepted().unwrap().as_str(), "a\nb");
+    assert_eq!(ev.report().usage().output_bytes(), 6);
+}
+
+#[test]
+fn refused_candidate_is_charged_once_to_optional_storage() {
+    let profile = PolicyBuilder::new()
+        .repertoire(Repertoire::unrestricted())
+        .reject(RuleId::BIDI_CONTROLS_V1)
+        .compile()
+        .unwrap();
+    let utf16_units: Vec<u16> = "ok\u{202E}".encode_utf16().collect();
+    let utf16_bytes: Vec<u8> = utf16_units.iter().flat_map(|u| u.to_le_bytes()).collect();
+    // 5 decoded UTF-8 bytes ("ok\u{202E}"), single 64-byte tracked String capacity in optional pool.
+    let tight_budget = Budget::for_max_input(64)
+        .with_output_bytes(5)
+        .with_optional_storage_bytes(64);
+    let opts_cand = ReportOptions::new()
+        .counts(true)
+        .findings(0)
+        .observations(0)
+        .refused_candidate(true);
+    for input in [
+        Input::utf16_le_bytes(&utf16_bytes),
+        Input::str("ok\u{202E}"),
+    ] {
+        let ev = profile.evaluate_with_options(input, tight_budget, &opts_cand);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse, got {:?}", ev.outcome());
+        };
+        assert_eq!(refused.diagnostic_candidate(), Some("ok\u{202E}"));
+        assert_eq!(ev.report().counts_state(), SectionState::Complete);
+    }
+
+    // When refused_candidate=false, counts do not allocate from optional_storage_bytes.
+    let zero_opt_budget = Budget::for_max_input(64).with_optional_storage_bytes(0);
+    let opts_no_cand = ReportOptions::new()
+        .counts(true)
+        .findings(0)
+        .observations(0)
+        .refused_candidate(false);
+    let ev =
+        profile.evaluate_with_options(Input::str("ok\u{202E}"), zero_opt_budget, &opts_no_cand);
+    let Outcome::Refuse(refused) = ev.outcome() else {
+        panic!("expected Refuse, got {:?}", ev.outcome());
+    };
+    assert_eq!(refused.diagnostic_candidate(), None);
+    assert_eq!(ev.report().counts_state(), SectionState::Complete);
+    assert_eq!(ev.report().usage().peak_optional_storage_bytes(), 0);
 }

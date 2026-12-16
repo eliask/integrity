@@ -5,6 +5,7 @@
 
 use text_policy::{
     Budget, DecidingTarget, FieldId, IngressConfig, Limits, Outcome, PackId, Profile, Repertoire,
+    ReportOptions,
 };
 
 const BUDGET: Budget = Budget::for_max_input(4096);
@@ -102,7 +103,8 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
             } else {
                 case.expected_label
             };
-            let eval1 = profile.evaluate(case.input, BUDGET);
+            let eval1 =
+                profile.evaluate_with_options(case.input, BUDGET, &ReportOptions::default());
             let acc1 = match eval1.outcome() {
                 Outcome::Pass(acc) => acc,
                 other => panic!(
@@ -118,7 +120,8 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
                 field_id
             );
 
-            let eval2 = profile.evaluate(acc1.as_str(), BUDGET);
+            let eval2 =
+                profile.evaluate_with_options(acc1.as_str(), BUDGET, &ReportOptions::default());
             let acc2 = match eval2.outcome() {
                 Outcome::Pass(acc) => acc,
                 other => panic!(
@@ -166,7 +169,8 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
             ("yoruba_e_dot_acute", "ẹ́"),
             ("guarani_g_tilde", "g\u{0303}"),
         ] {
-            let restricted_eval = restricted.evaluate(sample, BUDGET);
+            let restricted_eval =
+                restricted.evaluate_with_options(sample, BUDGET, &ReportOptions::default());
             match restricted_eval.outcome() {
                 Outcome::Refuse(refused) => {
                     assert_eq!(
@@ -180,7 +184,8 @@ fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
                 ),
             }
 
-            let unrestricted_eval = unrestricted.evaluate(sample, BUDGET);
+            let unrestricted_eval =
+                unrestricted.evaluate_with_options(sample, BUDGET, &ReportOptions::default());
             match unrestricted_eval.outcome() {
                 Outcome::Pass(acc) => assert_eq!(acc.as_str(), sample),
                 other => panic!(

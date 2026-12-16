@@ -53,10 +53,6 @@ name = "resource_profile"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 
 [[test]]
-name = "adapter_seam"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
-
-[[test]]
 name = "allocation_accounting"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
@@ -78,10 +74,6 @@ required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
 [[test]]
 name = "evaluation_types"
-required-features = ["edition-u18", "emoji-data", "pack-latin"]
-
-[[test]]
-name = "execution"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
 [[test]]

@@ -100,7 +100,7 @@ int main() {
     require(tp_policy_digest_hex(label.get(), &digest_ptr, &digest_len) == TP_STATUS_OK, "digest");
     require(digest_len == 64 && digest_ptr != nullptr, "digest hex len");
 
-    // UTF-8 repair, ledger, and span projection under label@1
+    // UTF-8 repair and ledger under label@1
     const std::string repair_input = "  hi e\xCC\x81  ";
     TpEvaluation* ev_raw = nullptr;
     require(
@@ -122,11 +122,6 @@ int main() {
     });
     require(ledger.find("outer-whitespace@1") != std::string::npos, "ledger outer whitespace");
     require(ledger.find("non-nfc@1") != std::string::npos, "ledger non-nfc");
-
-    tp_projected_span_t projected{};
-    require(tp_evaluation_project_span(ev.get(), 2, 4, 1024, &projected) == TP_STATUS_OK, "project span");
-    require(projected.kind == TP_PROJECTION_EXACT, "exact span projection");
-    require(projected.start == 0 && projected.end == 2, "projected bounds");
 
     // Native UTF-16 lone surrogate refusal
     const std::u16string bad_u16 = {u'a', static_cast<char16_t>(0xD800), u'b'};

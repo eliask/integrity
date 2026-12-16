@@ -27,31 +27,9 @@ const BLOCK: usize = 256;
 #[cfg(feature = "edition-u18")]
 const LATIN_FAMILY_MASK: u8 = 0b11_1001;
 
-#[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CleanFastPathKind {
-    Empty,
-    AsciiBlocked,
-    AsciiThenSingleton,
-    SingletonPaged,
-}
-
-impl CleanFastPathKind {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Empty => "empty-fast-path",
-            Self::AsciiBlocked => "ascii-blocked",
-            Self::AsciiThenSingleton => "ascii-then-singleton",
-            Self::SingletonPaged => "singleton-paged",
-        }
-    }
-}
-
 pub(crate) struct CleanCert {
     pub(crate) counts: Counts,
     pub(crate) output_bytes: u64,
-    #[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
-    pub(crate) kind: CleanFastPathKind,
 }
 
 #[cfg(feature = "edition-u18")]
@@ -68,7 +46,7 @@ pub(crate) fn try_clean_fast_path(
     decoded: &str,
     output_limit: u64,
     decoded_already_charged: bool,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<Option<CleanCert>, Exhaustion> {
     let Some(field) = plan.clean_field_kind else {
         return Ok(None);
@@ -89,7 +67,6 @@ pub(crate) fn try_clean_fast_path(
     }
 
     if decoded.is_empty() {
-        work.check_cancelled()?;
         if plan.min_limits.iter().flatten().any(|&min| min > 0) {
             return Ok(None);
         }
@@ -105,32 +82,28 @@ pub(crate) fn try_clean_fast_path(
                 unicode_version: plan.edition.unicode_version(),
             },
             output_bytes: 0,
-            kind: CleanFastPathKind::Empty,
         }));
     }
 
     let is_label = field == FieldId::LABEL_V1;
     let ascii_admits_latin = packs.is_none_or(|p| p.contains(PackId::LATIN_V1));
-    let ((scalars, utf16_units), kind) = if ascii_admits_latin {
+    let (scalars, utf16_units) = if ascii_admits_latin {
         match scan_ascii_blocked(decoded.as_bytes(), is_label, work)? {
-            AsciiScan::CleanAscii => (
-                (decoded.len(), decoded.len()),
-                CleanFastPathKind::AsciiBlocked,
-            ),
+            AsciiScan::CleanAscii => (decoded.len(), decoded.len()),
             AsciiScan::DirectRunCore => return Ok(None),
             AsciiScan::Fallback(clean_end) => {
                 let Some(pair) = scan_singleton_from(decoded, clean_end, is_label, packs, work)?
                 else {
                     return Ok(None);
                 };
-                (pair, CleanFastPathKind::AsciiThenSingleton)
+                pair
             }
         }
     } else {
         let Some(pair) = scan_singleton_from(decoded, 0, is_label, packs, work)? else {
             return Ok(None);
         };
-        (pair, CleanFastPathKind::SingletonPaged)
+        pair
     };
 
     let scalars_u64 = u64::try_from(scalars).unwrap_or(u64::MAX);
@@ -170,7 +143,6 @@ pub(crate) fn try_clean_fast_path(
             unicode_version: plan.edition.unicode_version(),
         },
         output_bytes: total_bytes,
-        kind,
     }))
 }
 
@@ -181,7 +153,7 @@ pub(crate) fn try_clean_fast_path(
     _decoded: &str,
     _output_limit: u64,
     _decoded_already_charged: bool,
-    _work: &mut WorkMeter<'_>,
+    _work: &mut WorkMeter,
 ) -> Result<Option<CleanCert>, Exhaustion> {
     Ok(None)
 }
@@ -252,7 +224,7 @@ fn reduce_pairs_bad(prev: &[u8], curr: &[u8], is_label: bool) -> bool {
 fn scan_ascii_blocked(
     bytes: &[u8],
     is_label: bool,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<AsciiScan, Exhaustion> {
     let n = bytes.len();
     let Some(&b0) = bytes.first() else {
@@ -350,7 +322,7 @@ fn scan_singleton_from(
     clean_end: usize,
     is_label: bool,
     packs: Option<&PackSet>,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<Option<(usize, usize)>, Exhaustion> {
     let Some(tail) = text.get(clean_end..) else {
         return Err(Exhaustion::Internal);

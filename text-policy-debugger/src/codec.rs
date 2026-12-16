@@ -4,7 +4,7 @@ use std::fmt::{self, Write as _};
 
 use text_policy::{JcsObject, JcsValue, ParseLimits, write_jcs_string};
 
-pub const PROTOCOL_FAMILY: &str = "integrity-debugger";
+pub const PROTOCOL_FAMILY: &str = "text-policy-debugger";
 pub const PROTOCOL_MAJOR: u64 = 0;
 pub const PROTOCOL_MINOR: u64 = 1;
 

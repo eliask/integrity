@@ -5,9 +5,8 @@ use std::fmt;
 
 use bounded_unicode::Edition;
 use text_policy::{
-    ACCOUNTING_EDITION, AdmissionRequirements, Budget, Execution, Exhaustion, FieldId,
-    IngressConfig, Input, Limits, Outcome, PackId, PackSet, Profile, ProjectedSpan, Repertoire,
-    ReportOptions, Span, Workspace,
+    ACCOUNTING_EDITION, Budget, Exhaustion, FieldId, IngressConfig, Input, Limits, Outcome, PackId,
+    PackSet, Profile, Repertoire, ReportOptions,
 };
 
 #[derive(Debug)]
@@ -32,12 +31,9 @@ struct Measurement {
     ledger_len: Option<usize>,
     work: u64,
     optional_work: u64,
-    live_working_storage_bytes: u64,
     peak_working_storage_bytes: u64,
-    live_optional_storage_bytes: u64,
     peak_optional_storage_bytes: u64,
     budget: Budget,
-    workspace_retained_bytes: u64,
 }
 
 fn measure_single(
@@ -45,7 +41,6 @@ fn measure_single(
     profile: &Profile,
     input: Input<'_>,
     budget: Budget,
-    requirements: &AdmissionRequirements,
     options: &ReportOptions,
 ) -> Result<(Measurement, Option<String>), Box<dyn Error>> {
     let input_bytes = match input {
@@ -56,16 +51,7 @@ fn measure_single(
         Input::Utf16Units(u) => u64::try_from(u.len())?.saturating_mul(2),
     };
 
-    let mut exec = Execution::new(budget);
-    let mut ws = Workspace::new();
-    let handle = exec.register_source(input)?;
-    let eval = profile.evaluate_into_with_requirements(
-        handle,
-        &mut exec,
-        &mut ws,
-        requirements,
-        options,
-    )?;
+    let eval = profile.evaluate_with_options(input, budget, options);
 
     let (outcome_label, ledger_len, accepted_preview) = match eval.outcome() {
         Outcome::Pass(accepted) => (
@@ -77,9 +63,7 @@ fn measure_single(
         Outcome::Incomplete(exhaustion) => (format!("Incomplete({exhaustion})"), None, None),
     };
 
-    drop(eval);
-    let workspace_retained_bytes = ws.retained_bytes();
-    let usage = exec.usage();
+    let usage = eval.report().usage();
 
     Ok((
         Measurement {
@@ -89,12 +73,9 @@ fn measure_single(
             ledger_len,
             work: usage.work(),
             optional_work: usage.optional_work(),
-            live_working_storage_bytes: usage.live_working_storage_bytes(),
             peak_working_storage_bytes: usage.peak_working_storage_bytes(),
-            live_optional_storage_bytes: usage.live_optional_storage_bytes(),
             peak_optional_storage_bytes: usage.peak_optional_storage_bytes(),
             budget,
-            workspace_retained_bytes,
         },
         accepted_preview,
     ))
@@ -147,13 +128,9 @@ fn print_measurement(m: &Measurement, default_budget: Budget, budget_len: u64) {
         m.optional_work,
         m.budget.optional_work(),
     );
+    println!("  working_storage_bytes: {storage_line}");
     println!(
-        "  working_storage_bytes: live={}, {storage_line}, ws_retained={}",
-        m.live_working_storage_bytes, m.workspace_retained_bytes,
-    );
-    println!(
-        "  optional_storage_bytes: live={}, peak={} (budget: {:?})",
-        m.live_optional_storage_bytes,
+        "  optional_storage_bytes: peak={} (budget: {:?})",
         m.peak_optional_storage_bytes,
         m.budget.optional_storage_bytes(),
     );
@@ -168,7 +145,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     println!();
 
-    let default_req = AdmissionRequirements::new();
     let default_opts = ReportOptions::new();
 
     // 1. Clean ASCII prose under prose@1 + latin@1
@@ -180,7 +156,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         &prose_latin,
         Input::str(ascii_input),
         Budget::for_max_input(ascii_len),
-        &default_req,
         &default_opts,
     )?;
     if m1.outcome_label != "Pass" || m1.ledger_len != Some(0) {
@@ -198,7 +173,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         &prose_multi,
         Input::str(multi_input),
         Budget::for_max_input(multi_len),
-        &default_req,
         &default_opts,
     )?;
     if m2.outcome_label != "Pass" {
@@ -245,7 +219,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             &prose_latin,
             Input::str(input.as_str()),
             run_b,
-            &default_req,
             &default_opts,
         )?;
         if m.outcome_label != "Pass" {
@@ -268,7 +241,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         &prose_latin,
         Input::str(dos_input.as_str()),
         dos_budget,
-        &default_req,
         &default_opts,
     )?;
     if accepted_dos.is_some() {
@@ -283,7 +255,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     print_measurement(&m4, dos_default, 12_289);
     println!();
 
-    // 5. UTF-16LE BOM + NFC under evaluate_in with mandatory EditMap
+    // 5. UTF-16LE BOM + NFC
     let utf16_profile = Profile::from_field(
         FieldId::PROSE_V1,
         Repertoire::packs(PackSet::new([PackId::LATIN_V1])?),
@@ -296,108 +268,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         utf16le_bytes.extend_from_slice(&unit.to_le_bytes());
     }
     let utf16_len = u64::try_from(utf16le_bytes.len())?;
-    let utf16_budget = Budget::for_max_input(utf16_len);
-    let req_edit_map = AdmissionRequirements::new().with_require_edit_map(true);
-
-    let mut exec5 = Execution::new(utf16_budget);
-    let mut ws5 = Workspace::new();
-    let h5 = exec5.register_source(Input::utf16_le_bytes(&utf16le_bytes))?;
-    let root5_id = h5.id();
-    let eval5 = utf16_profile.evaluate_into_with_requirements(
-        h5,
-        &mut exec5,
-        &mut ws5,
-        &req_edit_map,
+    let (m5, _) = measure_single(
+        "5. UTF-16LE BOM + NFC (prose@1 + strip_encoded_signature)",
+        &utf16_profile,
+        Input::utf16_le_bytes(&utf16le_bytes),
+        Budget::for_max_input(utf16_len),
         &default_opts,
     )?;
-    let (ledger5_len, projected_note) = match eval5.outcome() {
-        Outcome::Pass(accepted) => {
-            let map = accepted
-                .edit_map()
-                .ok_or_else(|| ProfileError(String::from("missing mandatory EditMap")))?;
-            let mention_orig = Span::new(root5_id, 8, 18)
-                .ok_or_else(|| ProfileError(String::from("invalid UTF-16LE mention span")))?;
-            let projected = map
-                .project_span(mention_orig, &mut exec5.meter())
-                .map_err(|ex| ProfileError(ex.to_string()))?;
-            let note = match projected {
-                ProjectedSpan::Exact(out_span) => {
-                    format!("Exact([{}..{}))", out_span.start(), out_span.end())
-                }
-                other => return fail(format!("expected Exact projection, got {other:?}")),
-            };
-            (accepted.ledger().len(), note)
-        }
-        other => return fail(format!("expected scenario 5 to Pass, got {other:?}")),
-    };
-    drop(eval5);
-    let u5 = exec5.usage();
-    let m5 = Measurement {
-        scenario: String::from(
-            "5. UTF-16LE BOM + NFC with mandatory EditMap (prose@1 + strip_encoded_signature)",
-        ),
-        input_bytes: utf16_len,
-        outcome_label: format!("Pass (projected @name -> {projected_note})"),
-        ledger_len: Some(ledger5_len),
-        work: u5.work(),
-        optional_work: u5.optional_work(),
-        live_working_storage_bytes: u5.live_working_storage_bytes(),
-        peak_working_storage_bytes: u5.peak_working_storage_bytes(),
-        live_optional_storage_bytes: u5.live_optional_storage_bytes(),
-        peak_optional_storage_bytes: u5.peak_optional_storage_bytes(),
-        budget: utf16_budget,
-        workspace_retained_bytes: ws5.retained_bytes(),
-    };
-    print_measurement(&m5, utf16_budget, utf16_len);
-    println!();
-
-    // 6. Two-field composite Execution with Workspace reuse
-    let label_latin = Profile::field("label@1", PackSet::new([PackId::LATIN_V1])?)?;
-    let field_a = "  e\u{0301} Title  ";
-    let field_b = "First line\r\nSecond line with café\u{200B}.";
-    let total_input_len = u64::try_from(field_a.len() + field_b.len())?;
-    let composite_budget = Budget::for_max_input(total_input_len);
-
-    let mut exec6 = Execution::new(composite_budget);
-    let mut ws6 = Workspace::new();
-
-    let h6a = exec6.register_source(Input::str(field_a))?;
-    let h6b = exec6.register_source(Input::str(field_b))?;
-
-    let eval6a = label_latin.evaluate_into(h6a, &mut exec6, &mut ws6, &default_opts)?;
-    let ledger6a = match eval6a.outcome() {
-        Outcome::Pass(acc) => acc.ledger().len(),
-        other => return fail(format!("expected composite field 1 to Pass, got {other:?}")),
-    };
-    drop(eval6a);
-    let retained_after_a = ws6.retained_bytes();
-    ws6.reset();
-
-    let eval6b = prose_latin.evaluate_into(h6b, &mut exec6, &mut ws6, &default_opts)?;
-    let ledger6b = match eval6b.outcome() {
-        Outcome::Pass(acc) => acc.ledger().len(),
-        other => return fail(format!("expected composite field 2 to Pass, got {other:?}")),
-    };
-    drop(eval6b);
-    let retained_after_b = ws6.retained_bytes();
-    let u6 = exec6.usage();
-    let m6 = Measurement {
-        scenario: format!(
-            "6. Two-field composite Execution with Workspace reuse (ledgers: {ledger6a} + {ledger6b}, ws_after_1={retained_after_a})"
-        ),
-        input_bytes: total_input_len,
-        outcome_label: String::from("Pass + Pass"),
-        ledger_len: Some(ledger6a + ledger6b),
-        work: u6.work(),
-        optional_work: u6.optional_work(),
-        live_working_storage_bytes: u6.live_working_storage_bytes(),
-        peak_working_storage_bytes: u6.peak_working_storage_bytes(),
-        live_optional_storage_bytes: u6.live_optional_storage_bytes(),
-        peak_optional_storage_bytes: u6.peak_optional_storage_bytes(),
-        budget: composite_budget,
-        workspace_retained_bytes: retained_after_b,
-    };
-    print_measurement(&m6, composite_budget, total_input_len);
+    if m5.outcome_label != "Pass" {
+        return fail(format!(
+            "expected scenario 5 to Pass, got {}",
+            m5.outcome_label
+        ));
+    }
+    print_measurement(&m5, Budget::for_max_input(utf16_len), utf16_len);
 
     Ok(())
 }

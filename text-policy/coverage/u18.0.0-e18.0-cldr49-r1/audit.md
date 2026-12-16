@@ -164,7 +164,7 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 <!-- BEGIN TABLE: coverage-mechanisms -->
 | Mechanism | Status | Facts | Evidence or need |
 | --- | --- | --- | --- |
-| crlf | matches only | `rule/cr@1`, `rule/line-breaks@1`, `rule/controls-except-tab-lf@1` | `worked_ledger_2_label_tab_nbsp_hyphen_nfd_space_crlf`, `controls_except_lf_refuses_tab_cr_and_all_cc_except_lf`. CRLF counts as one line break. |
+| crlf | matches only | `rule/cr@1`, `rule/line-breaks@1`, `rule/controls-except-tab-lf@1` | `worked_ledgers_all_eight_through_real_engine`, `controls_except_lf_refuses_tab_cr_and_all_cc_except_lf`. CRLF counts as one line break. |
 | whitespace-runs | exercised | `rule/line-end-whitespace@1`, `rule/outer-whitespace@1`, `rule/repeated-spaces@1` | `a_trailing_whitespace_run_counts_once_per_rule`, `line_end_whitespace_matches_every_hard_break_and_field_end` |
 | whole-field-blank | exercised | `rule/blank@1` | `blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_and_nonblank` |
 | invisible-contexts | exercised | `exempt/invisibles@1/virama-joiner`, `exempt/invisibles@1/joining-zwnj`, `exempt/invisibles@1/word-break-zwsp`, `exempt/invisibles@1/registered-variation`, `exempt/invisibles@1/emoji-sequence` | `joiners_in_their_contexts_are_counted_by_exemption`, `zero_width_space_in_thai_word_break_is_a_fact_without_a_rule_match`, `registered_variation_pair_passes_and_an_unregistered_selector_matches`, `invisibles_respect_complete_emoji_and_joining_context`, `joiner_contexts_match_unicode_data`, `a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris`, `paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbors` |

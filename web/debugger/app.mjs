@@ -1,5 +1,5 @@
 /**
- * Integrity text-policy debugger — Increment C host shell & re-exported parts.
+ * text-policy debugger — Increment C host shell & re-exported parts.
  *
  * Mounts container-scoped UI parts over a shared engine client. Also exports the
  * embeddable part constructors so other pages can mount independent instances.
@@ -7,9 +7,7 @@
 
 import {
   CURATED_EXAMPLES,
-  INCREMENT_B_EXAMPLES,
   createDebuggerSession,
-  disposeSharedEngineClient,
   getSharedEngineClient,
 } from "./parts/engine-session.mjs";
 import { createCharacterDetailView } from "./parts/character-detail-view.mjs";
@@ -19,13 +17,11 @@ import { createPolicyPanelView } from "./parts/policy-panel-view.mjs";
 
 export {
   CURATED_EXAMPLES,
-  INCREMENT_B_EXAMPLES,
   createCharacterDetailView,
   createDebuggerSession,
   createDecisionView,
   createMarkedTextView,
   createPolicyPanelView,
-  disposeSharedEngineClient,
   getSharedEngineClient,
 };
 

@@ -100,8 +100,6 @@ export const CURATED_EXAMPLES = Object.freeze([
   }),
 ]);
 
-export const INCREMENT_B_EXAMPLES = CURATED_EXAMPLES;
-
 const REPORT_OPTIONS_DEFAULT = Object.freeze({
   counts: true,
   findings: 64,
@@ -193,13 +191,6 @@ export function getSharedEngineClient(options = {}) {
     });
   }
   return sharedClientSingleton;
-}
-
-export function disposeSharedEngineClient() {
-  if (sharedClientSingleton) {
-    sharedClientSingleton.dispose();
-    sharedClientSingleton = null;
-  }
 }
 
 export function createDebuggerSession(options = {}) {

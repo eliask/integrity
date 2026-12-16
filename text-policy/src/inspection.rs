@@ -416,10 +416,7 @@ impl InspectionPlan {
     pub fn inspect<'a>(&self, input: impl Into<Input<'a>>, budget: Budget) -> InspectionOutcome {
         let input = input.into();
         let mut storage = StorageAccount::new(budget.working_storage_bytes());
-        let mut acct = Accounting::new(
-            WorkMeter::with_cancel(budget.work(), None),
-            Some(&mut storage),
-        );
+        let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut storage));
         let text = match decode_ingress_tracked(
             input,
             IngressConfig::default(),
@@ -517,7 +514,7 @@ impl InspectionPlan {
     fn scalar_features(
         &self,
         scalar: char,
-        work: &mut WorkMeter<'_>,
+        work: &mut WorkMeter,
     ) -> Result<impl Iterator<Item = usize> + use<>, Exhaustion> {
         let edition = self.edition;
         let gc = edition

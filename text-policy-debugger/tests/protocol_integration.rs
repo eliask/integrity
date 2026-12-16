@@ -19,7 +19,7 @@ fn parse_json(s: &str) -> JcsValue {
 
 fn envelope(req_id: &str, epoch: &str, op_json: &str) -> String {
     format!(
-        "{{\"schema\":{{\"family\":\"integrity-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[]}},\"request\":\"{req_id}\",\"worker_epoch\":\"{epoch}\",\"buffers\":[],\"operation\":{op_json}}}"
+        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[]}},\"request\":\"{req_id}\",\"worker_epoch\":\"{epoch}\",\"buffers\":[],\"operation\":{op_json}}}"
     )
 }
 
@@ -128,7 +128,7 @@ fn protocol_envelope_validation_and_fail_closed_errors() {
     let mut engine = DemoEngine::new();
 
     // 1. Bad minor version (!= 0.1)
-    let bad_ver = "{\"schema\":{\"family\":\"integrity-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[]},\"request\":\"r1\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{\"op\":\"capabilities\"}}";
+    let bad_ver = "{\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[]},\"request\":\"r1\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{\"op\":\"capabilities\"}}";
     let res = parse_json(&engine.handle_json_only(bad_ver));
     let obj = res.as_object().unwrap();
     assert_eq!(obj.get("status").unwrap().as_str(), Some("error"));
@@ -144,7 +144,7 @@ fn protocol_envelope_validation_and_fail_closed_errors() {
     );
 
     // 2. Unknown required_extensions
-    let bad_ext = "{\"schema\":{\"family\":\"integrity-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[\"future-shaper-v2\"]},\"request\":\"r2\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{\"op\":\"capabilities\"}}";
+    let bad_ext = "{\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[\"future-shaper-v2\"]},\"request\":\"r2\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{\"op\":\"capabilities\"}}";
     let res = parse_json(&engine.handle_json_only(bad_ext));
     let obj = res.as_object().unwrap();
     assert_eq!(obj.get("status").unwrap().as_str(), Some("error"));

@@ -2,16 +2,17 @@
 
 use text_policy::{
     Attribution, Budget, DecidingTarget, Edition, FieldId, IngressConfig, Limits, Outcome, PackId,
-    PolicyBuilder, Profile, RefusalClass, Repertoire, RuleId, Unit,
+    PolicyBuilder, Profile, RefusalClass, Repertoire, ReportOptions, RuleId, Unit,
 };
 use text_policy_debugger::generated_catalogue::{
     CATALOGUE_FIELD_DOCS, CATALOGUE_PACK_DOCS, CATALOGUE_RULE_DOCS, ExampleDoc,
 };
 
 fn verify_example(ctx: &str, profile: &Profile, ex: &ExampleDoc) {
-    let eval = profile.evaluate(
+    let eval = profile.evaluate_with_options(
         ex.text.as_bytes(),
         Budget::for_max_input(ex.text.len() as u64),
+        &ReportOptions::default(),
     );
     let outcome = eval.outcome();
 

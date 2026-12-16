@@ -2,14 +2,9 @@ use std::fmt;
 
 use bounded_unicode::Edition;
 
-use crate::evaluation::{
-    Evaluation, evaluate_in_execution_observed, evaluate_into_execution_observed,
-    evaluate_one_shot_observed,
-};
-use crate::execution::{AdmissionRequirements, Execution, ExecutionError, SourceHandle, Workspace};
+use crate::evaluation::{Evaluation, evaluate_one_shot};
 use crate::policy::check_rule_feature_for_edition;
 use crate::profile::repertoire::check_repertoire_features;
-use crate::trace::{EvaluationObserver, NoopObserver};
 use crate::{
     FieldId, IngressConfig, Input, Limits, ParseLimits, PolicyDocumentError, PolicyMatcher,
     ReportOptions, ResolvedPolicy, RuleAction, RuleId, UnknownId,
@@ -383,10 +378,6 @@ impl CompiledPlan {
         self.output_matchers_after_nfc_len > 0
     }
 
-    pub(crate) fn has_any_limits(&self) -> bool {
-        self.max_limits.iter().any(Option::is_some) || self.min_limits.iter().any(Option::is_some)
-    }
-
     pub(crate) fn supports_clean_fast_path(&self) -> bool {
         #[cfg(feature = "edition-u18")]
         {
@@ -527,15 +518,6 @@ impl Profile {
         self.resolved.field_id()
     }
 
-    /// Infallibly evaluate `input` under this profile with default [`ReportOptions`].
-    pub fn evaluate<'a>(
-        &self,
-        input: impl Into<Input<'a>>,
-        budget: crate::Budget,
-    ) -> Evaluation<'a> {
-        self.evaluate_with_options(input, budget, &ReportOptions::default())
-    }
-
     /// Infallibly evaluate `input` under this profile and explicit [`ReportOptions`].
     ///
     /// Reporting preferences in `options` never alter the admission [`crate::Outcome`], accepted text,
@@ -546,145 +528,7 @@ impl Profile {
         budget: crate::Budget,
         options: &ReportOptions,
     ) -> Evaluation<'a> {
-        let mut noop = NoopObserver;
-        evaluate_one_shot_observed(self, input.into(), budget, options, &mut noop)
-    }
-
-    /// Infallibly evaluate `input` under this profile while recording observations into `observer`.
-    ///
-    /// Observers never affect admission verdicts, outputs, ledgers, or resource accounting.
-    pub fn evaluate_with_observer<'a, O: EvaluationObserver>(
-        &self,
-        input: impl Into<Input<'a>>,
-        budget: crate::Budget,
-        observer: &mut O,
-    ) -> Evaluation<'a> {
-        self.evaluate_with_options_and_observer(input, budget, &ReportOptions::default(), observer)
-    }
-
-    /// Infallibly evaluate `input` under this profile, explicit [`ReportOptions`], and `observer`.
-    ///
-    /// Observers never affect admission verdicts, outputs, ledgers, or resource accounting.
-    pub fn evaluate_with_options_and_observer<'a, O: EvaluationObserver>(
-        &self,
-        input: impl Into<Input<'a>>,
-        budget: crate::Budget,
-        options: &ReportOptions,
-        observer: &mut O,
-    ) -> Evaluation<'a> {
-        evaluate_one_shot_observed(self, input.into(), budget, options, observer)
-    }
-
-    /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and default
-    /// [`AdmissionRequirements`].
-    pub fn evaluate_in<'a>(
-        &self,
-        source: SourceHandle<'a>,
-        execution: &mut Execution<'_>,
-        options: &ReportOptions,
-    ) -> Result<Evaluation<'a>, ExecutionError> {
-        self.evaluate_in_with_requirements(
-            source,
-            execution,
-            &AdmissionRequirements::new(),
-            options,
-        )
-    }
-
-    /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`], explicit
-    /// [`AdmissionRequirements`], and `observer`.
-    pub fn evaluate_in_with_observer<'a, O: EvaluationObserver>(
-        &self,
-        source: SourceHandle<'a>,
-        execution: &mut Execution<'_>,
-        requirements: &AdmissionRequirements,
-        options: &ReportOptions,
-        observer: &mut O,
-    ) -> Result<Evaluation<'a>, ExecutionError> {
-        execution.validate_handle(&source)?;
-        Ok(evaluate_in_execution_observed(
-            self,
-            source,
-            execution,
-            requirements,
-            options,
-            observer,
-        ))
-    }
-
-    /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and explicit
-    /// [`AdmissionRequirements`].
-    pub fn evaluate_in_with_requirements<'a>(
-        &self,
-        source: SourceHandle<'a>,
-        execution: &mut Execution<'_>,
-        requirements: &AdmissionRequirements,
-        options: &ReportOptions,
-    ) -> Result<Evaluation<'a>, ExecutionError> {
-        let mut noop = NoopObserver;
-        self.evaluate_in_with_observer(source, execution, requirements, options, &mut noop)
-    }
-
-    /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and caller-owned
-    /// reusable [`Workspace`] with default [`AdmissionRequirements`].
-    pub fn evaluate_into<'ws>(
-        &self,
-        source: SourceHandle<'_>,
-        execution: &mut Execution<'_>,
-        workspace: &'ws mut Workspace,
-        options: &ReportOptions,
-    ) -> Result<Evaluation<'ws>, ExecutionError> {
-        self.evaluate_into_with_requirements(
-            source,
-            execution,
-            workspace,
-            &AdmissionRequirements::new(),
-            options,
-        )
-    }
-
-    /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`], caller-owned
-    /// reusable [`Workspace`], explicit [`AdmissionRequirements`], and `observer`.
-    pub fn evaluate_into_with_observer<'ws, O: EvaluationObserver>(
-        &self,
-        source: SourceHandle<'_>,
-        execution: &mut Execution<'_>,
-        workspace: &'ws mut Workspace,
-        requirements: &AdmissionRequirements,
-        options: &ReportOptions,
-        observer: &mut O,
-    ) -> Result<Evaluation<'ws>, ExecutionError> {
-        execution.validate_handle(&source)?;
-        Ok(evaluate_into_execution_observed(
-            self,
-            source,
-            execution,
-            workspace,
-            requirements,
-            options,
-            observer,
-        ))
-    }
-
-    /// Evaluate a registered [`SourceHandle`] using a shared [`Execution`] and caller-owned
-    /// reusable [`Workspace`] with explicit [`AdmissionRequirements`].
-    pub fn evaluate_into_with_requirements<'ws>(
-        &self,
-        source: SourceHandle<'_>,
-        execution: &mut Execution<'_>,
-        workspace: &'ws mut Workspace,
-        requirements: &AdmissionRequirements,
-        options: &ReportOptions,
-    ) -> Result<Evaluation<'ws>, ExecutionError> {
-        let mut noop = NoopObserver;
-        self.evaluate_into_with_observer(
-            source,
-            execution,
-            workspace,
-            requirements,
-            options,
-            &mut noop,
-        )
+        evaluate_one_shot(self, input.into(), budget, options)
     }
 }
 
@@ -942,7 +786,8 @@ mod tests {
                 .unwrap();
             let mut edited = false;
             for input in &inputs {
-                let eval = profile.evaluate(input.as_str(), FULL);
+                let eval =
+                    profile.evaluate_with_options(input.as_str(), FULL, &ReportOptions::default());
                 match eval.outcome() {
                     Outcome::Refuse(refused)
                         if matches!(
@@ -967,14 +812,7 @@ mod tests {
                             })
                             .collect();
                         // Adjacent matches coalesce in the ledger; verify every non-adjacent
-                        // match is covered and replay reproduces the accepted text.
-                        assert_eq!(
-                            accepted
-                                .ledger()
-                                .replay(input.as_str(), profile.resolved_policy())
-                                .unwrap(),
-                            accepted.as_str()
-                        );
+                        // match is covered.
                         for exp in &expected {
                             assert!(
                                 actual
@@ -1119,21 +957,16 @@ mod tests {
                 _ => pre_nfc.is_some(),
             };
             if reaches_nfc {
-                let mut exec = crate::Execution::new(
-                    FULL.with_input_bytes(budget.input_bytes())
-                        .with_output_bytes(budget.output_bytes()),
-                );
-                let src = exec
-                    .register_source(crate::Input::str(input.as_str()))
-                    .unwrap();
-                let _ = without
-                    .evaluate_in(
-                        src,
-                        &mut exec,
+                let baseline_used = without
+                    .evaluate_with_options(
+                        input.as_str(),
+                        FULL.with_input_bytes(budget.input_bytes())
+                            .with_output_bytes(budget.output_bytes()),
                         &ReportOptions::new().counts(false).findings(0),
                     )
-                    .unwrap();
-                let baseline_used = exec.usage().work();
+                    .report()
+                    .usage()
+                    .work();
                 let mut work = WorkMeter::new(FULL.work());
                 Edition::U18_0_2026
                     .normalization_changes(pre_nfc.as_deref().unwrap(), true, &mut work, |_, _| {

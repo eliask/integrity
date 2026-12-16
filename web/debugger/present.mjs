@@ -1,5 +1,5 @@
 /**
- * Plain-language presentation helpers for the Integrity text-policy debugger.
+ * Plain-language presentation helpers for the text-policy debugger.
  *
  * Pure ES module (zero DOM or browser-storage dependencies). Maps engine IDs,
  * scalar code points, refusal reasons, and source spans into reader-facing

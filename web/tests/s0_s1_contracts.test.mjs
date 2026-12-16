@@ -1,74 +1,50 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  COORDINATE_AXES,
-  COORDINATE_UNITS,
   CoordinateError,
-  assertSpanCompatible,
   createAnchor,
-  createCoordinateSpace,
-  createRevisionSpan,
-  describeAttribution,
-  interpretFinalSurvival,
-  interpretForwardProjection,
-  isSpanEmpty,
-  sliceSpecimenBySpan,
-  spanLength,
   validateBackwardAttribution,
   validateRelation,
 } from "../shared/coordinates.mjs";
 import {
   MAX_BULK_RAW_TEXT_BYTES,
   MAX_SPECIMEN_BYTES,
-  MAX_SPECIMEN_UTF16_UNITS,
   SpecimenError,
-  applyRawRangeEdit,
   checkFileAdmission,
-  checkNativeTextareaEligibility,
-  computeRawPayloadSha256,
-  computeSpecimenContentDigest,
-  convertSpecimen,
   createSpecimen,
-  createViewState,
-  decodeBase64Url,
-  decodeUtf16UnitsLE,
-  encodeBase64Url,
   encodeUtf16UnitsLE,
-  formatLogicalEscapedPreview,
-  formatNativeU16,
-  formatRawHex,
-  parseNativeU16,
   parseRawHex,
-  preflightRenderRisk,
   readBoundedFile,
-  reviseSpecimenContent,
 } from "../shared/specimen.mjs";
 import {
   PROTOCOL_LIMITS,
   ProtocolError,
-  buildAnalysisIdentityKey,
   createSchema,
   decodeRequest,
   decodeResponse,
   encodeRequest,
   encodeResponse,
-  hasCapability,
   validateCapabilities,
   validateFrame,
   validatePage,
   validateSchema,
 } from "../shared/protocol.mjs";
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
-import { createStubProviderIdentity, createWorkerHandler } from "../debugger/worker.mjs";
+import { createStubProviderIdentity, createWorkerHandler } from "./stub-worker.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SPECIMENS_PATH = path.join(__dirname, "specimens.json");
 const specimensDoc = JSON.parse(fs.readFileSync(SPECIMENS_PATH, "utf8"));
 const FIXTURES = new Map(specimensDoc.fixtures.map((f) => [f.id, f]));
+
+function sha256Hex(bytes) {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
 
 function instantiateFixture(id, override = {}) {
   const f = FIXTURES.get(id);
@@ -204,72 +180,28 @@ function createMockPortFactory({ delayMs = 0, onPost = null } = {}) {
 }
 
 // ============================================================================
-// 1. Specimen fixtures, immutability, hashes, endianness, revisions (S1)
+// 1. Specimen fixtures, immutability, hashes and endianness (S1)
 // ============================================================================
 
-test("All 42 fixtures in specimens.json instantiate with exact lengths and SHA-256 digests", async () => {
+test("All 42 fixtures in specimens.json instantiate with exact lengths and SHA-256 digests", () => {
   assert.equal(FIXTURES.size, 42);
   for (const fixture of specimensDoc.fixtures) {
     const spec = instantiateFixture(fixture.id);
     assert.equal(spec.length, fixture.length_in_native_axis, `${fixture.id} length`);
     assert.equal(spec.storageBytes, fixture.storage_bytes, `${fixture.id} storageBytes`);
-    const sha = await computeRawPayloadSha256(spec);
+    const sha = sha256Hex(spec.serializePayloadBytes());
     assert.equal(sha, fixture.raw_payload_sha256, `${fixture.id} SHA-256 mismatch`);
-    const domainDigest = await computeSpecimenContentDigest(spec);
-    assert.match(domainDigest, /^[0-9a-f]{64}$/);
-    assert.notEqual(domainDigest, sha);
   }
 });
 
-test("T001: View & declared encoding switches never mutate specimen; paged range edits enforce revision", async () => {
+test("T001: Specimens hand out copies of their bytes, never their storage", () => {
   const spec = instantiateFixture("F08"); // fffe610062, utf-16le
-  const originalSha = await computeRawPayloadSha256(spec);
   const externalCopy = spec.getBytesCopy();
   externalCopy[0] = 0x00; // Mutating returned copy must not affect specimen.
   assert.equal(spec.getBytesCopy()[0], 0xff);
-
-  const vHex = createViewState(spec, { view: "hex" });
-  const vUtf8 = createViewState(spec, {
-    view: "logical-escaped",
-    interpretation: { kind: "raw-bytes", encoding: "utf-8" },
-  });
-  const vText = createViewState(spec, { view: "text" });
-  assert.equal(vHex.revision, "1");
-  assert.equal(vUtf8.interpretation.encoding, "utf-8");
-  assert.equal(vText.view, "text");
-  assert.equal(await computeRawPayloadSha256(spec), originalSha);
-
-  // Incompatible interpretation (native-utf16 on bytes specimen) is rejected.
-  assert.throws(
-    () => createViewState(spec, { interpretation: { kind: "native-utf16" } }),
-    (err) => err instanceof SpecimenError && err.code === "incompatible-interpretation",
-  );
-
-  // Paged raw edit replaces only [2, 4) and bumps monotonic revision "1" -> "2".
-  const rev2 = applyRawRangeEdit(spec, {
-    expectedRevision: "1",
-    start: 2,
-    end: 4,
-    replacement: new Uint8Array([0x63, 0x00]),
-  });
-  assert.equal(rev2.revision, "2");
-  assert.deepEqual([...rev2.getBytesCopy()], [0xff, 0xfe, 0x63, 0x00, 0x62]);
-  assert.deepEqual([...spec.getBytesCopy()], [0xff, 0xfe, 0x61, 0x00, 0x62]);
-
-  // Stale Apply at revision "1" against rev2 MUST fail.
-  assert.throws(
-    () =>
-      applyRawRangeEdit(rev2, {
-        expectedRevision: "1",
-        start: 0,
-        end: 1,
-        replacement: new Uint8Array([0x00]),
-      }),
-    (err) => err instanceof SpecimenError && err.code === "stale-revision",
-  );
 });
 
-test("T002 & F37: Native lone surrogates and leading FEFF remain exact units with fixed LE round-trip", () => {
+test("T002 & F37: Native lone surrogates and leading FEFF remain exact units in the LE payload", () => {
   for (const id of ["F04", "F36", "F37"]) {
     const spec = instantiateFixture(id);
     const units = spec.getUnitsCopy();
@@ -282,68 +214,18 @@ test("T002 & F37: Native lone surrogates and leading FEFF remain exact units wit
     if (id === "F37") {
       assert.deepEqual([...units], [0xfeff, 0x0041]);
     }
-    const roundTripped = decodeUtf16UnitsLE(leBytes);
-    assert.deepEqual([...roundTripped], [...units]);
-    // Base64url round-trip
-    const b64 = encodeBase64Url(leBytes);
-    assert.deepEqual([...decodeBase64Url(b64)], [...leBytes]);
   }
-  assert.throws(
-    () => decodeUtf16UnitsLE(new Uint8Array([0x41, 0x00, 0x42])),
-    (err) => err instanceof SpecimenError && err.code === "odd-utf16-byte-length",
-  );
 });
 
-test("T008: Explicit text conversion creates new specimen identity/revision while retaining original", () => {
-  // F06: truncated UTF-8 [0x61, 0xe2, 0x82]
-  const f06 = instantiateFixture("F06");
-  const refusedStrict = convertSpecimen(f06, { targetKind: "utf16-units", lossy: false });
-  assert.equal(refusedStrict.status, "refused");
-  assert.deepEqual(refusedStrict.errorSpan, { start: 1, end: 3 });
-
-  const lossyConv = convertSpecimen(f06, { targetKind: "utf16-units", lossy: true });
-  assert.equal(lossyConv.status, "lossy");
-  assert.notEqual(lossyConv.specimen.id, f06.id);
-  assert.equal(lossyConv.specimen.origin, "conversion");
-  assert.deepEqual([...lossyConv.specimen.getUnitsCopy()], [0x61, 0xfffd]);
-  assert.deepEqual([...f06.getBytesCopy()], [0x61, 0xe2, 0x82]); // Original untouched
-
-  // F08: UTF-16LE BOM and odd byte
-  const f08 = instantiateFixture("F08");
-  const f08Refused = convertSpecimen(f08, { targetKind: "utf16-units", stripBom: true, lossy: false });
-  assert.equal(f08Refused.status, "refused");
-  assert.equal(f08Refused.reason, "odd-trailing-byte");
-
-  // F09: UTF-16BE high surrogate followed by odd byte
-  const f09 = instantiateFixture("F09");
-  const f09Refused = convertSpecimen(f09, { targetKind: "utf16-units", stripBom: true, lossy: false });
-  assert.equal(f09Refused.status, "refused");
-  assert.deepEqual(f09Refused.errorSpan, { start: 2, end: 4 });
-
-  // F11: CRLF refused without explicit normalizeLineEndings
-  const f11 = instantiateFixture("F11");
-  const f11Refused = convertSpecimen(f11, { targetKind: "utf16-units", targetMode: "editor-text" });
-  assert.equal(f11Refused.status, "refused");
-  const f11Converted = convertSpecimen(f11, {
-    targetKind: "utf16-units",
-    targetMode: "editor-text",
-    normalizeLineEndings: true,
-  });
-  assert.equal(f11Converted.status, "lossy");
-  assert.deepEqual([...f11Converted.specimen.getUnitsCopy()], [65, 10, 66]);
-  assert.deepEqual([...f11.getUnitsCopy()], [65, 13, 10, 66]); // Original retained
-});
-
-test("T014 & F42: Empty source is representable and literal markup stays verbatim", async () => {
+test("T014 & F42: Empty source is representable and literal markup stays verbatim", () => {
   const empty = instantiateFixture("F35");
   assert.equal(empty.length, 0);
   assert.equal(empty.storageBytes, 0);
   assert.equal(empty.autoEvaluationEligible, true);
-  assert.equal(await computeRawPayloadSha256(empty), FIXTURES.get("F35").raw_payload_sha256);
+  assert.equal(sha256Hex(empty.serializePayloadBytes()), FIXTURES.get("F35").raw_payload_sha256);
 
   const emptyUnits = createSpecimen({ kind: "utf16-units", data: [], origin: "editor-observation" });
-  assert.equal(checkNativeTextareaEligibility(emptyUnits).eligible, true);
-  assert.equal(preflightRenderRisk(emptyUnits).safeForRawRender, true);
+  assert.equal(emptyUnits.length, 0);
 
   const markup = instantiateFixture("F42");
   const decoded = new TextDecoder().decode(markup.getBytesCopy());
@@ -384,13 +266,13 @@ test("T013: File admission check rejects oversize files before reading/copying",
 });
 
 // ============================================================================
-// 2. Small explicit hex and native-u16 grammars
+// 2. Small explicit hex grammar
 // ============================================================================
 
-test("Raw hex and native-u16 parsers enforce strict small grammars and bounds", () => {
+test("Raw hex parser enforces a strict small grammar and bounds", () => {
   const hexOk = parseRawHex("e2 80 ae\t74 78\r\n74 2e 65 78 65");
   assert.equal(hexOk.ok, true);
-  assert.equal(formatRawHex(hexOk.bytes), "e2 80 ae 74 78 74 2e 65 78 65");
+  assert.deepEqual([...hexOk.bytes], [0xe2, 0x80, 0xae, 0x74, 0x78, 0x74, 0x2e, 0x65, 0x78, 0x65]);
   assert.equal(parseRawHex("").bytes.length, 0);
 
   // Reject odd digits, 0x prefix, address column, Unicode NBSP
@@ -401,232 +283,19 @@ test("Raw hex and native-u16 parsers enforce strict small grammars and bounds", 
   assert.equal(parseRawHex("00".repeat(MAX_SPECIMEN_BYTES + 1), { maxTextBytes: MAX_BULK_RAW_TEXT_BYTES * 2 }).code, "size-limit-exceeded");
   assert.equal(parseRawHex("0".repeat(MAX_BULK_RAW_TEXT_BYTES + 2)).code, "bulk-text-limit-exceeded");
 
-  const u16Ok = parseNativeU16("0041\t d800\r\n0042 ");
-  assert.equal(u16Ok.ok, true);
-  assert.deepEqual([...u16Ok.units], [0x0041, 0xd800, 0x0042]);
-  assert.equal(formatNativeU16(u16Ok.units), "0041 d800 0042");
-  assert.equal(parseNativeU16("   \n\t ").units.length, 0);
-
-  assert.equal(parseNativeU16("0x0041").code, "invalid-u16-token");
-  assert.equal(parseNativeU16("041").code, "invalid-u16-token");
-  assert.equal(parseNativeU16("00041").code, "invalid-u16-token");
-  assert.equal(parseNativeU16("0041\u00a00042").code, "invalid-u16-token");
-  assert.equal(parseNativeU16("0".repeat(MAX_BULK_RAW_TEXT_BYTES + 1)).code, "bulk-text-limit-exceeded");
 });
 
 // ============================================================================
-// 3. Textarea round-trip eligibility vs render-risk preflight
+// 3. Attributions and relations
 // ============================================================================
 
-test("T007 & T002: Native textarea round-trip eligibility rejects CR, CRLF, bytes, and lone surrogates", () => {
-  assert.equal(checkNativeTextareaEligibility(instantiateFixture("F11")).eligible, false);
-  assert.equal(checkNativeTextareaEligibility(instantiateFixture("F12")).eligible, false);
-  assert.equal(checkNativeTextareaEligibility(instantiateFixture("F33")).eligible, false);
-  assert.equal(checkNativeTextareaEligibility(instantiateFixture("F04")).eligible, false);
-  assert.equal(checkNativeTextareaEligibility(instantiateFixture("F36")).eligible, false);
-  assert.equal(checkNativeTextareaEligibility(instantiateFixture("F34")).eligible, false); // bytes kind
-
-  const f05 = instantiateFixture("F05"); // valid astral surrogate pair
-  assert.equal(checkNativeTextareaEligibility(f05).eligible, true);
-
-  // Simulated browser textarea normalizing something unexpectedly is also caught.
-  const probeFail = checkNativeTextareaEligibility(f05, {
-    roundTripProbe: () => "corrupted",
-  });
-  assert.equal(probeFail.eligible, false);
-  assert.ok(probeFail.reasons.includes("textarea-roundtrip-mismatch"));
-});
-
-test("T012, T032, T033: Render-risk preflight blocks 10k combining marks, 4096 Hangul jamo, long runs, malformed & incomplete scans", () => {
-  // F30: 10,000 combining marks
-  const f30 = instantiateFixture("F30");
-  const r30 = preflightRenderRisk(f30);
-  assert.equal(r30.status, "complete");
-  assert.equal(r30.safeForRawRender, false);
-  assert.equal(r30.fallbackView, "logical-escaped");
-  assert.ok(r30.reasons.includes("cluster-scalar-limit-exceeded"));
-  assert.ok(r30.reasons.includes("unbroken-run-limit-exceeded"));
-  assert.equal(r30.metrics.maxClusterScalars, 10001);
-  assert.equal(f30.length, 10001); // Specimen completely preserved!
-  assert.ok(formatLogicalEscapedPreview(f30, { maxUnits: 8 }).truncated);
-
-  // F31: 4,096 Hangul leading jamo, ZERO combining marks
-  const f31 = instantiateFixture("F31");
-  const r31 = preflightRenderRisk(f31);
-  assert.equal(r31.status, "complete");
-  assert.equal(r31.safeForRawRender, false);
-  assert.equal(r31.fallbackView, "logical-escaped");
-  assert.ok(r31.reasons.includes("cluster-scalar-limit-exceeded"));
-  assert.ok(r31.reasons.includes("unbroken-run-limit-exceeded"));
-  assert.equal(r31.metrics.maxClusterScalars, 4096);
-
-  // F32: 32,768 ASCII 'a'
-  const f32 = instantiateFixture("F32");
-  const r32 = preflightRenderRisk(f32);
-  assert.equal(r32.safeForRawRender, false);
-  assert.equal(r32.fallbackView, "logical-escaped");
-  assert.ok(r32.reasons.includes("total-utf16-limit-exceeded"));
-  assert.ok(r32.reasons.includes("unbroken-run-limit-exceeded"));
-
-  // Malformed bytes & lone surrogates fall back to logical-escaped
-  for (const id of ["F04", "F06", "F07", "F08", "F09", "F36"]) {
-    const r = preflightRenderRisk(instantiateFixture(id));
-    assert.equal(r.safeForRawRender, false, `${id} must not raw-render`);
-    assert.equal(r.fallbackView, "logical-escaped", `${id} fallback`);
-  }
-
-  // F34 (~300-word multilingual prose): safe to render! Convert to utf16-units and check native textarea eligibility too.
-  const f34 = instantiateFixture("F34");
-  const r34 = preflightRenderRisk(f34);
-  assert.equal(r34.status, "complete");
-  assert.equal(r34.safeForRawRender, true);
-  assert.equal(r34.fallbackView, "none");
-
-  const f34Units = convertSpecimen(f34, { targetKind: "utf16-units", targetMode: "editor-text" });
-  assert.equal(f34Units.status, "lossless");
-  assert.equal(checkNativeTextareaEligibility(f34Units.specimen).eligible, true);
-  assert.equal(preflightRenderRisk(f34Units.specimen).safeForRawRender, true);
-
-  // F30 converted to UTF-8 bytes is still caught by render-risk preflight
-  const f30Bytes = convertSpecimen(f30, { targetKind: "bytes", targetMode: "utf-8" });
-  assert.equal(f30Bytes.status, "lossless");
-  const r30Bytes = preflightRenderRisk(f30Bytes.specimen);
-  assert.equal(r30Bytes.safeForRawRender, false);
-  assert.equal(r30Bytes.fallbackView, "logical-escaped");
-
-  // Incomplete preflight MUST fall back to logical-escaped (T012)
-  const rIncomplete = preflightRenderRisk(f34, { limits: { maxScanSteps: 10 } });
-  assert.equal(rIncomplete.status, "incomplete");
-  assert.equal(rIncomplete.safeForRawRender, false);
-  assert.equal(rIncomplete.fallbackView, "logical-escaped");
-});
-
-test("Explicit conversion utf16-units -> bytes refuses lone surrogates unless lossy, and reviseSpecimenContent advances revision", () => {
-  const f04 = instantiateFixture("F04"); // [65, 55296, 66]
-  const refusedUtf8 = convertSpecimen(f04, { targetKind: "bytes", targetMode: "utf-8", lossy: false });
-  assert.equal(refusedUtf8.status, "refused");
-
-  const losslessUtf16Le = convertSpecimen(f04, { targetKind: "bytes", targetMode: "utf-16le" });
-  assert.equal(losslessUtf16Le.status, "lossless");
-  assert.deepEqual([...losslessUtf16Le.specimen.getBytesCopy()], [0x41, 0x00, 0x00, 0xd8, 0x42, 0x00]);
-
-  const lossyUtf8 = convertSpecimen(f04, { targetKind: "bytes", targetMode: "utf-8", lossy: true });
-  assert.equal(lossyUtf8.status, "lossy");
-  assert.deepEqual([...lossyUtf8.specimen.getBytesCopy()], [0x41, 0xef, 0xbf, 0xbd, 0x42]);
-
-  const rev2 = reviseSpecimenContent(f04, { data: new Uint16Array([65, 66]) });
-  assert.equal(rev2.id, f04.id);
-  assert.equal(rev2.revision, "2");
-  assert.equal(f04.revision, "1");
-  assert.equal(f04.length, 3);
-});
-
-// ============================================================================
-// 4. Coordinates, spans, and provenance relations
-// ============================================================================
-
-test("Typed coordinate spans enforce bounds, revisions, and axis matching", () => {
-  const f01 = instantiateFixture("F01"); // 10 bytes
-  const span = createRevisionSpan({
-    valueId: f01.id,
-    revision: f01.revision,
-    axis: COORDINATE_AXES.UTF8_BYTES,
-    start: 0,
-    end: 3,
-    maxLength: f01.length,
-  });
-  assert.equal(spanLength(span), 3);
-  assert.deepEqual([...sliceSpecimenBySpan(f01, span)], [0xe2, 0x80, 0xae]);
-
-  // Empty span valid (T014)
-  const emptySpan = createRevisionSpan({
-    valueId: f01.id,
-    revision: f01.revision,
-    axis: COORDINATE_AXES.UTF8_BYTES,
-    start: 3,
-    end: 3,
-    maxLength: f01.length,
-  });
-  assert.equal(isSpanEmpty(emptySpan), true);
-
-  // Inverted span rejected
-  assert.throws(
-    () =>
-      createRevisionSpan({
-        valueId: f01.id,
-        revision: "1",
-        axis: "utf8-bytes",
-        start: 5,
-        end: 2,
-      }),
-    (err) => err instanceof CoordinateError && err.code === "inverted-span",
-  );
-
-  // Unknown axis/unit rejected
-  assert.throws(
-    () =>
-      createRevisionSpan({
-        valueId: f01.id,
-        revision: "1",
-        axis: "unknown-char-axis",
-        start: 0,
-        end: 1,
-      }),
-    (err) => err instanceof CoordinateError && err.code === "unknown-coordinate-axis",
-  );
-
-  // Cross-revision and mismatched-axis lookups rejected
-  assert.throws(
-    () => assertSpanCompatible(span, { valueId: f01.id, revision: "2", axis: "utf8-bytes" }),
-    (err) => err instanceof CoordinateError && err.code === "revision-mismatch",
-  );
-  assert.throws(
-    () => assertSpanCompatible(span, { valueId: f01.id, revision: "1", axis: "utf16-units" }),
-    (err) => err instanceof CoordinateError && err.code === "axis-mismatch",
-  );
-  assert.throws(
-    () => assertSpanCompatible(span, { valueId: f01.id, revision: "1", axis: "utf16le-bytes" }),
-    (err) => err instanceof CoordinateError && err.code === "axis-mismatch",
-  );
-  assert.throws(
-    () => assertSpanCompatible(span, { valueId: "other-val", revision: "1", axis: "utf8-bytes" }),
-    (err) => err instanceof CoordinateError && err.code === "value-mismatch",
-  );
-
-  // Space unit validation
-  const space = createCoordinateSpace({
-    id: "sp-1",
-    value: "val-1",
-    unit: COORDINATE_UNITS.BYTE,
-    encoding: "utf-8",
-    extent: { kind: "complete", length: 10 },
-  });
-  assert.equal(space.unit, "byte");
-  assert.throws(
-    () =>
-      createCoordinateSpace({
-        id: "sp-bad",
-        value: "val-1",
-        unit: "codepoint",
-        extent: { kind: "complete", length: 1 },
-      }),
-    (err) => err instanceof CoordinateError && err.code === "unknown-coordinate-unit",
-  );
-});
-
-test("D17, D18, T017-T020: Provenance relations preserve many-to-one exactness and never infer deletion from absent final_span or unavailable", () => {
-  // Many-to-one Exact (e.g. NFC F13 e+acute [0,3) -> [0,2) or CRLF [0,2) -> LF [0,1))
-  const exactManyToOne = {
+test("D17: Backward attributions, anchors and relations validate their kinds fail-closed", () => {
+  // Exact, disjoint, covering and inserted attributions
+  validateBackwardAttribution({
     kind: "exact",
     source: { value: "orig", space: "sp-orig", start: 0, end: 3 },
     evidence: "ev-1",
-  };
-  const desc = describeAttribution(exactManyToOne, { value: "acc", space: "sp-acc", start: 0, end: 1 });
-  assert.equal(desc.precision, "exact");
-  assert.equal(desc.cardinality, "many-to-one");
-  assert.equal(desc.allowsLinearInterpolation, false);
-
-  // Disjoint, covering, inserted, unavailable
+  });
   validateBackwardAttribution({
     kind: "disjoint",
     sources: [
@@ -649,27 +318,6 @@ test("D17, D18, T017-T020: Provenance relations preserve many-to-one exactness a
     () => createAnchor({ value: "orig", space: "sp-orig", offset: 4, affinity: "center" }),
     (err) => err instanceof CoordinateError && err.code === "invalid-anchor-affinity",
   );
-
-  // Absent final_span (`no-single-interval`) NEVER infers deletion (D18 / T019)
-  const noSingle = interpretFinalSurvival({ kind: "no-single-interval" });
-  assert.equal(noSingle.provenDeleted, false);
-  assert.equal(noSingle.span, null);
-
-  // Unavailable ForwardProjection NEVER infers deletion (T022)
-  const unavailProj = interpretForwardProjection({
-    kind: "unavailable",
-    reason: "projection-budget-exhausted",
-  });
-  assert.equal(unavailProj.provenDeleted, false);
-
-  // Deleted ForwardProjection preserves explicit affinity
-  const delProj = interpretForwardProjection({
-    kind: "deleted",
-    anchor: { value: "acc", space: "sp-acc", offset: 2, affinity: "right" },
-    evidence: "ev-5",
-  });
-  assert.equal(delProj.provenDeleted, true);
-  assert.equal(delProj.affinity, "right");
 
   // Relation precision enum validation
   validateRelation({
@@ -695,7 +343,7 @@ test("D17, D18, T017-T020: Provenance relations preserve many-to-one exactness a
 });
 
 // ============================================================================
-// 5. Protocol validation & fail-closed rejection (S0 / T072 / T011)
+// 4. Protocol validation & fail-closed rejection (S0 / T072 / T011)
 // ============================================================================
 
 test("T072: Protocol rejects unknown versions, required extensions, enums, units, and oversized pages fail-closed", () => {
@@ -703,10 +351,10 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
 
   for (const badSchema of [
     { family: "other", major: 0, minor: 1, required_extensions: [] },
-    { family: "integrity-debugger", major: 1, minor: 0, required_extensions: [] },
-    { family: "integrity-debugger", major: 0, minor: 2, required_extensions: [] },
-    { family: "integrity-debugger", major: 0, minor: 0, required_extensions: [] },
-    { family: "integrity-debugger", major: 0, minor: 1, required_extensions: ["future-semantic-v2"] },
+    { family: "text-policy-debugger", major: 1, minor: 0, required_extensions: [] },
+    { family: "text-policy-debugger", major: 0, minor: 2, required_extensions: [] },
+    { family: "text-policy-debugger", major: 0, minor: 0, required_extensions: [] },
+    { family: "text-policy-debugger", major: 0, minor: 1, required_extensions: ["future-semantic-v2"] },
   ]) {
     assert.throws(() => validateSchema(badSchema), (err) => err instanceof ProtocolError);
   }
@@ -848,20 +496,13 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
     ],
   };
   validateCapabilities(capInv);
-  assert.equal(hasCapability(capInv, "nfkc"), false);
 });
 
-test("T011: Interpretation (UTF-8 vs UTF-16LE) participates in RunKey identity", () => {
-  const keyUtf8 = makeTestRunKey({
-    specimenId: "spec-F08",
-    interpretation: { kind: "raw-bytes", encoding: "utf-8" },
-  });
+test("T011: Request encoding keeps the interpretation in the run key", () => {
   const keyUtf16Le = makeTestRunKey({
     specimenId: "spec-F08",
     interpretation: { kind: "raw-bytes", encoding: "utf-16le" },
   });
-  assert.notEqual(buildAnalysisIdentityKey(keyUtf8), buildAnalysisIdentityKey(keyUtf16Le));
-
   const encoded = encodeRequest({
     schema: createSchema(),
     request: "req-eval-1",
@@ -874,12 +515,12 @@ test("T011: Interpretation (UTF-8 vs UTF-16LE) participates in RunKey identity",
 });
 
 // ============================================================================
-// 6. Worker client: disposable copies, coalescing, Stop/watchdog, recovery, stale filter
+// 5. Worker client: disposable copies, coalescing, Stop/watchdog, recovery, stale filter
 // ============================================================================
 
 test("T009: Worker transfers disposable copy only; Stop increments epoch, invalidates handles, preserves F30, and recovers on small specimen", async () => {
   const f30 = instantiateFixture("F30"); // 10,000 combining marks
-  const f30ShaBefore = await computeRawPayloadSha256(f30);
+  const f30ShaBefore = sha256Hex(f30.serializePayloadBytes());
   const { factory, ports } = createMockPortFactory({
     onPost(msg, port, realHandler) {
       // Hang when processing F30 so user Stop terminates an active Worker.
@@ -902,7 +543,7 @@ test("T009: Worker transfers disposable copy only; Stop increments epoch, invali
   assert.equal(client.isBusy, true);
   // Disposable transferred buffer was detached by structuredClone transfer,
   // but host authoritative F30 specimen MUST remain 100% intact!
-  assert.equal(await computeRawPayloadSha256(f30), f30ShaBefore);
+  assert.equal(sha256Hex(f30.serializePayloadBytes()), f30ShaBefore);
 
   const stopRecord = client.stop("user");
   assert.equal(stopRecord.op, "terminate-worker");
@@ -919,7 +560,7 @@ test("T009: Worker transfers disposable copy only; Stop increments epoch, invali
 
   // Authoritative F30 specimen still exportable intact after Stop
   assert.equal(f30.length, 10001);
-  assert.equal(await computeRawPayloadSha256(f30), f30ShaBefore);
+  assert.equal(sha256Hex(f30.serializePayloadBytes()), f30ShaBefore);
 
   // Subsequent small specimen evaluation works cleanly on recreated Worker (epoch "2")
   const f01 = instantiateFixture("F01");
@@ -1242,52 +883,6 @@ test("Regression (P2.1): Worker handler sanitizes malformed request error respon
   assert.equal(res.response.error.code, "invalid-request");
   assert.equal(ports[0].terminated, false);
   client.dispose();
-});
-
-test("Regression (P2.2 & P3.1): convertSpecimen transcodes bytes->bytes across encodings and refuses post-conversion cap overflow", () => {
-  // Valid UTF-8 -> UTF-16LE transcodes (never verbatim copy!)
-  const f14 = instantiateFixture("F14"); // c3 a9 (U+00E9)
-  const utf16LeRes = convertSpecimen(f14, { targetKind: "bytes", targetMode: "utf-16le" });
-  assert.equal(utf16LeRes.status, "lossless");
-  assert.equal(utf16LeRes.specimen.defaultInterpretation.encoding, "utf-16le");
-  assert.deepEqual([...utf16LeRes.specimen.getBytesCopy()], [0xe9, 0x00]);
-  assert.ok(utf16LeRes.conversion.transformations.includes("transcoded-utf-8-to-utf-16le"));
-
-  // Malformed UTF-8 (F06) -> UTF-16LE refused strictly, lossy explicitly replaces with U+FFFD
-  const f06 = instantiateFixture("F06"); // 61 e2 82
-  const f06Refused = convertSpecimen(f06, { targetKind: "bytes", targetMode: "utf-16le", lossy: false });
-  assert.equal(f06Refused.status, "refused");
-  assert.deepEqual(f06Refused.errorSpan, { start: 1, end: 3 });
-
-  const f06Lossy = convertSpecimen(f06, { targetKind: "bytes", targetMode: "utf-16le", lossy: true });
-  assert.equal(f06Lossy.status, "lossy");
-  assert.deepEqual([...f06Lossy.specimen.getBytesCopy()], [0x61, 0x00, 0xfd, 0xff]);
-
-  // Malformed UTF-16LE (F08) -> UTF-8 refused strictly
-  const f08 = instantiateFixture("F08");
-  assert.equal(convertSpecimen(f08, { targetKind: "bytes", targetMode: "utf-8", lossy: false }).status, "refused");
-
-  // P3.1: 1 MiB ASCII bytes -> utf16-units exceeds 524,288 units -> returns refused (not throw!)
-  const maxBytesAscii = createSpecimen({
-    kind: "bytes",
-    data: new Uint8Array(MAX_SPECIMEN_BYTES).fill(0x61),
-    origin: "preset",
-  });
-  const overflowU16 = convertSpecimen(maxBytesAscii, { targetKind: "utf16-units" });
-  assert.equal(overflowU16.status, "refused");
-  assert.equal(overflowU16.reason, "size-limit-exceeded");
-  assert.equal(maxBytesAscii.length, MAX_SPECIMEN_BYTES);
-
-  // P3.1: 524,288 U+20AC units -> UTF-8 exceeds 1 MiB bytes -> returns refused (not throw!)
-  const maxU16Euro = createSpecimen({
-    kind: "utf16-units",
-    data: new Uint16Array(MAX_SPECIMEN_UTF16_UNITS).fill(0x20ac),
-    origin: "preset",
-  });
-  const overflowUtf8 = convertSpecimen(maxU16Euro, { targetKind: "bytes", targetMode: "utf-8" });
-  assert.equal(overflowUtf8.status, "refused");
-  assert.equal(overflowUtf8.reason, "size-limit-exceeded");
-  assert.equal(maxU16Euro.length, MAX_SPECIMEN_UTF16_UNITS);
 });
 
 test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigInt, inconsistent partial-prefix extent, non-string evidence/binding arrays, and invalid catalogue parameters", () => {

@@ -1,4 +1,4 @@
-//! Unified work metering, cancellation, and engine-requested storage accounting.
+//! Unified work metering and engine-requested storage accounting.
 
 use std::mem::size_of;
 use std::slice;
@@ -6,11 +6,11 @@ use std::str::CharIndices;
 
 use bounded_unicode::{Meter, grapheme, normalization};
 
+use crate::Exhaustion;
 use crate::execution::{
     StorageAccount, StorageFail, grow_tracked_string, grow_tracked_vec, grow_tracked_vec_sublinear,
     shrink_tracked_vec_exact,
 };
-use crate::{CancelSignal, Exhaustion};
 
 /// Control flow returned by matcher probes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -43,11 +43,10 @@ impl From<normalization::NormalizationError> for MatchBreak {
     }
 }
 
-/// Deterministic work counter + cooperative cancellation signal.
-pub(crate) struct WorkMeter<'a> {
+/// Deterministic work counter.
+pub(crate) struct WorkMeter {
     remaining: u64,
     spent: u64,
-    cancel: Option<&'a dyn CancelSignal>,
     #[cfg(debug_assertions)]
     initial: u64,
     #[cfg(debug_assertions)]
@@ -56,19 +55,11 @@ pub(crate) struct WorkMeter<'a> {
     peak_scratch_bytes: usize,
 }
 
-impl WorkMeter<'static> {
-    #[cfg(test)]
+impl WorkMeter {
     pub(crate) fn new(work: u64) -> Self {
-        Self::with_cancel(work, None)
-    }
-}
-
-impl<'a> WorkMeter<'a> {
-    pub(crate) fn with_cancel(work: u64, cancel: Option<&'a dyn CancelSignal>) -> Self {
         Self {
             remaining: work,
             spent: 0,
-            cancel,
             #[cfg(debug_assertions)]
             initial: work,
             #[cfg(debug_assertions)]
@@ -86,17 +77,7 @@ impl<'a> WorkMeter<'a> {
         self.spent
     }
 
-    pub(crate) fn check_cancelled(&self) -> Result<(), Exhaustion> {
-        if let Some(cancel) = self.cancel
-            && cancel.is_cancelled()
-        {
-            return Err(Exhaustion::Cancelled);
-        }
-        Ok(())
-    }
-
     pub(crate) fn charge_u64(&mut self, units: u64) -> Result<(), Exhaustion> {
-        self.check_cancelled()?;
         self.remaining = self.remaining.checked_sub(units).ok_or(Exhaustion::Work)?;
         self.spent = self.spent.saturating_add(units);
         Ok(())
@@ -160,7 +141,7 @@ impl<'a> WorkMeter<'a> {
     }
 }
 
-impl Meter for WorkMeter<'_> {
+impl Meter for WorkMeter {
     type Error = Exhaustion;
 
     fn charge(&mut self, units: u64) -> Result<(), Exhaustion> {
@@ -227,12 +208,12 @@ impl From<grapheme::InvalidCluster> for Exhaustion {
 /// and `EditMap` traversals to borrow `&mut acct.work` and `acct.storage.as_deref_mut()`
 /// simultaneously without wrapper adapters.
 pub(crate) struct Accounting<'a> {
-    pub(crate) work: WorkMeter<'a>,
+    pub(crate) work: WorkMeter,
     pub(crate) storage: Option<&'a mut StorageAccount>,
 }
 
 impl<'a> Accounting<'a> {
-    pub(crate) fn new(work: WorkMeter<'a>, storage: Option<&'a mut StorageAccount>) -> Self {
+    pub(crate) fn new(work: WorkMeter, storage: Option<&'a mut StorageAccount>) -> Self {
         Self { work, storage }
     }
 

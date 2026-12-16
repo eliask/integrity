@@ -1,10 +1,10 @@
-"""Deterministic static site & offline archive assembler for the Integrity Debugger.
+"""Deterministic static site & offline archive assembler for the text-policy debugger.
 
 Usage:
   uv run --offline --no-project python -I scripts/build-debugger.py \\
     [--out target/debugger-site] \\
     [--wasm target/wasm32-unknown-unknown/release/text_policy_debugger.wasm] \\
-    [--zip target/integrity-debugger-offline.zip] \\
+    [--zip target/text-policy-debugger-offline.zip] \\
     [--serve [--port 0]]
 """
 
@@ -40,7 +40,7 @@ MIME_MAP = {
 }
 
 SERVE_PY_TEMPLATE = '''#!/usr/bin/env python3
-"""Offline loopback server for the assembled Integrity Debugger site."""
+"""Offline loopback server for the assembled text-policy debugger site."""
 
 import argparse
 import functools
@@ -79,14 +79,14 @@ class ReusableLoopbackServer(socketserver.ThreadingMixIn, http.server.HTTPServer
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Serve Integrity Debugger locally over 127.0.0.1")
+    parser = argparse.ArgumentParser(description="Serve the text-policy debugger locally over 127.0.0.1")
     parser.add_argument("--port", type=int, default=8080, help="Port to bind (0 for ephemeral)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
     handler = functools.partial(DebuggerHandler, directory=str(root))
     with ReusableLoopbackServer(("127.0.0.1", args.port), handler) as httpd:
         port = httpd.server_address[1]
-        print(f"Serving Integrity Debugger at http://127.0.0.1:{port}/text-policy/", flush=True)
+        print(f"Serving the text-policy debugger at http://127.0.0.1:{port}/text-policy/", flush=True)
         print(f"Landing page: http://127.0.0.1:{port}/", flush=True)
         try:
             httpd.serve_forever()
@@ -248,7 +248,7 @@ def assemble_site(repo_root: Path, out_dir: Path, wasm_path: Path) -> dict[str, 
             "protocol_version": PROTOCOL_VERSION,
             "wasm_sha256": wasm_sha256,
         }
-        build_id = sha256_bytes(b"integrity-debugger:build:v1\0" + canonical_json_bytes(build_id_payload))
+        build_id = sha256_bytes(b"text-policy-debugger:build:v1\0" + canonical_json_bytes(build_id_payload))
 
         build_meta = {
             "build_id": build_id,
@@ -338,7 +338,7 @@ def serve_site(site_dir: Path, port: int) -> None:
     handler = functools.partial(DebuggerHttpHandler, directory=str(site_dir))
     with ReusableLoopbackServer(("127.0.0.1", port), handler) as httpd:
         bound_port = httpd.server_address[1]
-        print(f"Serving Integrity Debugger at http://127.0.0.1:{bound_port}/text-policy/", flush=True)
+        print(f"Serving the text-policy debugger at http://127.0.0.1:{bound_port}/text-policy/", flush=True)
         print(f"Landing page: http://127.0.0.1:{bound_port}/", flush=True)
         try:
             httpd.serve_forever()
@@ -348,7 +348,7 @@ def serve_site(site_dir: Path, port: int) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    parser = argparse.ArgumentParser(description="Assemble deterministic Integrity Debugger static site")
+    parser = argparse.ArgumentParser(description="Assemble the deterministic text-policy debugger static site")
     parser.add_argument(
         "--out",
         type=Path,

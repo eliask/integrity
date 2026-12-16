@@ -86,10 +86,7 @@ pub fn scripts_present<'a>(input: impl Into<Input<'a>>, budget: Budget) -> Scrip
         return ScriptsOutcome::Incomplete(Exhaustion::Internal);
     };
     let mut storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(
-        WorkMeter::with_cancel(budget.work(), None),
-        Some(&mut storage),
-    );
+    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut storage));
     let text = match decode_ingress_tracked(
         input,
         IngressConfig::default(),

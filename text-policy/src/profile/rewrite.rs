@@ -7,10 +7,8 @@ use bounded_unicode::{Edition, grapheme};
 
 use crate::accounting::{Accounting, WorkMeter, require_output_bytes};
 use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
-use crate::{
-    EditBlock, EditPass, Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId, checks,
-    scan,
-};
+use crate::location::{EditBlock, EditPass};
+use crate::{Exhaustion, Offset, RepairConflictCause, RepairRecord, RuleId, checks, scan};
 
 const INLINE_REPEAT_CAP: usize = 64;
 const NEWLINES_64: &str = "\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n";
@@ -258,7 +256,7 @@ fn common_edge(
     mut before: Chars<'_>,
     mut after: Chars<'_>,
     next: impl Fn(&mut Chars<'_>) -> Option<char>,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<usize, Exhaustion> {
     let mut bytes = 0;
     while !before.as_str().is_empty() && !after.as_str().is_empty() {
@@ -665,11 +663,7 @@ impl<'a> BoundaryCursor<'a> {
         }
     }
 
-    fn has_boundary(
-        &mut self,
-        offset: usize,
-        work: &mut WorkMeter<'_>,
-    ) -> Result<bool, Exhaustion> {
+    fn has_boundary(&mut self, offset: usize, work: &mut WorkMeter) -> Result<bool, Exhaustion> {
         while self.chars.offset() <= offset {
             let Some((at, scalar)) = work.next_char_index(&mut self.chars)? else {
                 return Ok(true);
@@ -681,7 +675,7 @@ impl<'a> BoundaryCursor<'a> {
         Ok(self.cluster_start == offset)
     }
 
-    fn cluster(&mut self, work: &mut WorkMeter<'_>) -> Result<Range<Offset>, Exhaustion> {
+    fn cluster(&mut self, work: &mut WorkMeter) -> Result<Range<Offset>, Exhaustion> {
         let start = self.cluster_start;
         while let Some((at, scalar)) = work.next_char_index(&mut self.chars)? {
             if self.boundaries.starts_cluster(scalar) {
@@ -768,7 +762,7 @@ fn source_edge(
     offset: Offset,
     start: bool,
     blocks: &[EditBlock],
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<(usize, Offset), Exhaustion> {
     let (index, previous, next) = adjacent_blocks(blocks, work, |block| {
         let after = block.after();
@@ -790,7 +784,7 @@ fn source_edge(
 // Keep the neighbours from the search so mapping needs no second lookup.
 fn adjacent_blocks<'a>(
     blocks: &'a [EditBlock],
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
     mut before: impl FnMut(&EditBlock) -> bool,
 ) -> Result<(usize, Option<&'a EditBlock>, Option<&'a EditBlock>), Exhaustion> {
     let (mut lo, mut hi) = (0, blocks.len());

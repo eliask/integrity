@@ -4,23 +4,23 @@ Use `prose@1` for multiline body text and `label@1` for single-line titles, tags
 
 ## Use it in Rust
 
-Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size a [processing budget](docs/design.md#set-processing-budgets) with `Budget::for_max_input` and evaluate drafts with `Profile::evaluate`.
+Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size a [processing budget](docs/design.md#set-processing-budgets) with `Budget::for_max_input` and evaluate drafts with `Profile::evaluate_with_options`.
 
 ```rust
-use text_policy::{Budget, Outcome, PackId, Profile};
+use text_policy::{Budget, Outcome, PackId, Profile, ReportOptions};
 
 let budget = Budget::for_max_input(4096);
 let prose = Profile::field("prose@1", PackId::LATIN_V1)?;
-let eval = prose.evaluate("Hyvää päivää!\nKuinka voit?", budget);
+let eval = prose.evaluate_with_options("Hyvää päivää!\nKuinka voit?", budget, &ReportOptions::default());
 assert!(matches!(eval.outcome(), Outcome::Pass(_)));
 ```
 
 ```rust
-use text_policy::{Budget, Outcome, PackId, Profile};
+use text_policy::{Budget, Outcome, PackId, Profile, ReportOptions};
 
 let budget = Budget::for_max_input(4096);
 let label = Profile::field("label@1", PackId::LATIN_V1)?;
-let eval = label.evaluate("  Café de Paris  ", budget);
+let eval = label.evaluate_with_options("  Café de Paris  ", budget, &ReportOptions::default());
 if let Outcome::Pass(accepted) = eval.outcome() {
     assert_eq!(accepted.as_str(), "Café de Paris");
 }

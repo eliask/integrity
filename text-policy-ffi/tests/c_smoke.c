@@ -93,7 +93,7 @@ int main(void) {
     check(tp_policy_digest_hex(policy, &dig_ptr, &dig_len) == TP_STATUS_OK, "digest ok");
     check(dig_ptr != NULL && dig_len == 64, "digest 64 hex bytes");
 
-    /* 4. Evaluate UTF-8 bytes with BOM + NFC and project spans. */
+    /* 4. Evaluate UTF-8 bytes with BOM + NFC. */
     tp_budget_t budget;
     memset(&budget, 0, sizeof(budget));
     check(tp_budget_for_max_input(1024, &budget) == TP_STATUS_OK, "budget init");
@@ -125,13 +125,6 @@ int main(void) {
     const uint8_t expected_out[] = {0xC3, 0xA9, ' ', 'a'};
     check(acc_len == sizeof(expected_out), "accepted len");
     check(memcmp(acc_ptr, expected_out, acc_len) == 0, "accepted bytes NFC");
-
-    tp_projected_span_t proj;
-    memset(&proj, 0, sizeof(proj));
-    check(tp_evaluation_project_span(eval_pass, 7, 8, 1024, &proj) == TP_STATUS_OK, "project exact");
-    check(proj.kind == TP_PROJECTION_EXACT && proj.start == 3 && proj.end == 4, "exact coords");
-    check(tp_evaluation_project_span(eval_pass, 0, 3, 1024, &proj) == TP_STATUS_OK, "project bom");
-    check(proj.kind == TP_PROJECTION_DELETED_LEFT && proj.offset == 0, "bom deleted left");
 
     char *ledger = read_json_alloc(tp_evaluation_ledger_json, eval_pass, NULL);
     check(strstr(ledger, "\"non-nfc@1\"") != NULL, "ledger has non-nfc@1");

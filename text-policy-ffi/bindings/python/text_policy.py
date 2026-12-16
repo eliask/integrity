@@ -6,7 +6,6 @@ import ctypes
 import json
 import os
 import sys
-from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
@@ -44,9 +43,8 @@ class Exhaustion(IntEnum):
     OUTPUT_BYTES = 2
     WORK = 3
     WORKING_STORAGE = 4
-    CANCELLED = 5
-    ALLOCATION_FAILED = 6
-    INTERNAL = 7
+    ALLOCATION_FAILED = 5
+    INTERNAL = 6
 
 
 class RefusalClass(IntEnum):
@@ -57,21 +55,6 @@ class RefusalClass(IntEnum):
     REPAIR_CONFLICT = 4
     MAX_LIMIT = 5
     MIN_LIMIT = 6
-
-
-class ProjectionKind(IntEnum):
-    INVALID = 0
-    EXACT = 1
-    AMBIGUOUS = 2
-    DELETED_LEFT = 3
-    DELETED_RIGHT = 4
-    UNAVAILABLE = 5
-
-
-class Affinity(IntEnum):
-    NONE = 0
-    LEFT = 1
-    RIGHT = 2
 
 
 STATUS_OK = int(Status.OK)
@@ -97,7 +80,6 @@ EXHAUSTION_INPUT_BYTES = int(Exhaustion.INPUT_BYTES)
 EXHAUSTION_OUTPUT_BYTES = int(Exhaustion.OUTPUT_BYTES)
 EXHAUSTION_WORK = int(Exhaustion.WORK)
 EXHAUSTION_WORKING_STORAGE = int(Exhaustion.WORKING_STORAGE)
-EXHAUSTION_CANCELLED = int(Exhaustion.CANCELLED)
 EXHAUSTION_ALLOCATION_FAILED = int(Exhaustion.ALLOCATION_FAILED)
 EXHAUSTION_INTERNAL = int(Exhaustion.INTERNAL)
 
@@ -109,33 +91,7 @@ REFUSAL_REPAIR_CONFLICT = int(RefusalClass.REPAIR_CONFLICT)
 REFUSAL_MAX_LIMIT = int(RefusalClass.MAX_LIMIT)
 REFUSAL_MIN_LIMIT = int(RefusalClass.MIN_LIMIT)
 
-PROJECTION_INVALID = int(ProjectionKind.INVALID)
-PROJECTION_EXACT = int(ProjectionKind.EXACT)
-PROJECTION_AMBIGUOUS = int(ProjectionKind.AMBIGUOUS)
-PROJECTION_DELETED_LEFT = int(ProjectionKind.DELETED_LEFT)
-PROJECTION_DELETED_RIGHT = int(ProjectionKind.DELETED_RIGHT)
-PROJECTION_UNAVAILABLE = int(ProjectionKind.UNAVAILABLE)
-
-AFFINITY_NONE = int(Affinity.NONE)
-AFFINITY_LEFT = int(Affinity.LEFT)
-AFFINITY_RIGHT = int(Affinity.RIGHT)
-
 _U64_MAX = (1 << 64) - 1
-
-_PROJECTION_KIND_NAMES = {
-    ProjectionKind.INVALID: "invalid",
-    ProjectionKind.EXACT: "exact",
-    ProjectionKind.AMBIGUOUS: "ambiguous",
-    ProjectionKind.DELETED_LEFT: "deleted_left",
-    ProjectionKind.DELETED_RIGHT: "deleted_right",
-    ProjectionKind.UNAVAILABLE: "unavailable",
-}
-
-_AFFINITY_NAMES = {
-    Affinity.NONE: "none",
-    Affinity.LEFT: "left",
-    Affinity.RIGHT: "right",
-}
 
 
 class TextPolicyError(Exception):
@@ -232,48 +188,8 @@ class tp_report_options_t(ctypes.Structure):
         return out
 
 
-class tp_projected_span_t(ctypes.Structure):
-    """C ABI `tp_projected_span_t` (40 bytes)."""
-
-    _fields_ = [
-        ("kind", ctypes.c_uint32),
-        ("source_id", ctypes.c_uint32),
-        ("start", ctypes.c_uint64),
-        ("end", ctypes.c_uint64),
-        ("offset", ctypes.c_uint64),
-        ("affinity", ctypes.c_uint32),
-        ("_reserved", ctypes.c_uint32),
-    ]
-
-
 Budget = tp_budget_t
 ReportOptions = tp_report_options_t
-
-
-@dataclass(frozen=True)
-class ProjectedSpan:
-    """Result of projecting a half-open original span forward to the accepted output."""
-
-    kind: ProjectionKind
-    source_id: int
-    start: int
-    end: int
-    offset: int
-    affinity: Affinity
-
-    @property
-    def kind_name(self) -> str:
-        return _PROJECTION_KIND_NAMES.get(self.kind, "invalid")
-
-    @property
-    def affinity_name(self) -> str:
-        return _AFFINITY_NAMES.get(self.affinity, "none")
-
-    @property
-    def span(self) -> tuple[int, int] | None:
-        if self.kind in (ProjectionKind.EXACT, ProjectionKind.AMBIGUOUS):
-            return (self.start, self.end)
-        return None
 
 
 def _check_u64(value: int, name: str) -> int:
@@ -346,7 +262,6 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     size_ptr = ctypes.POINTER(ctypes.c_size_t)
     budget_ptr = ctypes.POINTER(tp_budget_t)
     opts_ptr = ctypes.POINTER(tp_report_options_t)
-    proj_ptr = ctypes.POINTER(tp_projected_span_t)
 
     cdll.tp_abi_version.argtypes = []
     cdll.tp_abi_version.restype = ctypes.c_uint32
@@ -481,15 +396,6 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         size_ptr,
     ]
     cdll.tp_evaluation_report_json.restype = ctypes.c_uint32
-
-    cdll.tp_evaluation_project_span.argtypes = [
-        _TpEvaluationPtr,
-        ctypes.c_uint64,
-        ctypes.c_uint64,
-        ctypes.c_uint64,
-        proj_ptr,
-    ]
-    cdll.tp_evaluation_project_span.restype = ctypes.c_uint32
 
     version = cdll.tp_abi_version()
     if version != ABI_VERSION:
@@ -697,29 +603,6 @@ class Evaluation:
         )
         return json.loads(raw.decode("utf-8"))
 
-    def project_span(self, start: int, end: int, work_budget: int = 1024) -> ProjectedSpan:
-        ptr = self._require_ptr()
-        u_start = _check_u64(start, "start")
-        u_end = _check_u64(end, "end")
-        u_work = _check_u64(work_budget, "work_budget")
-        out = tp_projected_span_t()
-        status = self._lib.tp_evaluation_project_span(
-            ptr,
-            ctypes.c_uint64(u_start),
-            ctypes.c_uint64(u_end),
-            ctypes.c_uint64(u_work),
-            ctypes.byref(out),
-        )
-        _check_status(status, "tp_evaluation_project_span")
-        return ProjectedSpan(
-            kind=ProjectionKind(out.kind),
-            source_id=out.source_id,
-            start=out.start,
-            end=out.end,
-            offset=out.offset,
-            affinity=Affinity(out.affinity),
-        )
-
 
 class Policy:
     """Immutable compiled schema-1 policy handle."""
@@ -924,17 +807,12 @@ def iter_u16_units(units: list[int] | tuple[int, ...]) -> bytes:
 
 __all__ = [
     "ABI_VERSION",
-    "AFFINITY_LEFT",
-    "AFFINITY_NONE",
-    "AFFINITY_RIGHT",
-    "Affinity",
     "Budget",
     "ENCODING_UTF16_BE",
     "ENCODING_UTF16_LE",
     "ENCODING_UTF16_NATIVE",
     "ENCODING_UTF8",
     "EXHAUSTION_ALLOCATION_FAILED",
-    "EXHAUSTION_CANCELLED",
     "EXHAUSTION_INPUT_BYTES",
     "EXHAUSTION_INTERNAL",
     "EXHAUSTION_NONE",
@@ -949,15 +827,7 @@ __all__ = [
     "OUTCOME_PASS",
     "OUTCOME_REFUSE",
     "Outcome",
-    "PROJECTION_AMBIGUOUS",
-    "PROJECTION_DELETED_LEFT",
-    "PROJECTION_DELETED_RIGHT",
-    "PROJECTION_EXACT",
-    "PROJECTION_INVALID",
-    "PROJECTION_UNAVAILABLE",
     "Policy",
-    "ProjectedSpan",
-    "ProjectionKind",
     "REFUSAL_INVALID_ENCODING",
     "REFUSAL_MAX_LIMIT",
     "REFUSAL_MIN_LIMIT",
@@ -979,6 +849,5 @@ __all__ = [
     "editions",
     "scripts",
     "tp_budget_t",
-    "tp_projected_span_t",
     "tp_report_options_t",
 ]

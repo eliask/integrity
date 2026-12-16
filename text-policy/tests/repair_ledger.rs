@@ -1,13 +1,19 @@
 //! Integration tests for canonical coalesced repair ledgers and replay verification.
 #![allow(clippy::panic, clippy::unwrap_used)]
 
+mod support {
+    pub mod replay;
+}
+
+use support::replay::{RawReplayRecord, Replay, ReplayError, replay_raw};
+
 use std::ops::Range;
 
 use text_policy::{
-    Attribution, Budget, EditMap, Execution, Exhaustion, FieldId, IngressConfig, IngressDecode,
-    Input, Limits, Offset, OffsetUnit, Outcome, PackId, PackSet, PolicyBuilder, Profile,
-    RawReplayRecord, RepairImpact, RepairLedger, RepairRecord, Repertoire, ReplayError,
-    ReportOptions, RuleId, SourceEncoding, SourceId, Span, SpanSet, Workspace, decode_ingress,
+    Attribution, Budget, Exhaustion, FieldId, IngressConfig, IngressDecode, Input, Limits, Offset,
+    OffsetUnit, Outcome, PackId, PackSet, PolicyBuilder, Profile, RepairImpact, RepairLedger,
+    RepairRecord, Repertoire, ReportOptions, RuleId, SourceEncoding, SourceId, SourceInfo,
+    SourceStage, Span, SpanSet, decode_ingress,
 };
 
 const FULL: Budget = Budget::new()
@@ -28,11 +34,27 @@ type ExpectedLedgerRecord<'a> = (
     Option<Range<Offset>>,
 );
 
+/// The original and output coordinate spaces a passing evaluation reports.
+struct Sources {
+    original: SourceInfo,
+    output: SourceInfo,
+}
+
+impl Sources {
+    fn of(sources: &[SourceInfo]) -> Self {
+        let stage = |stage| *sources.iter().find(|s| s.stage() == stage).unwrap();
+        Self {
+            original: stage(SourceStage::Original),
+            output: stage(SourceStage::Output),
+        }
+    }
+}
+
 fn run_pass<'a>(
     profile: &Profile,
     input: impl Into<Input<'a>>,
     budget: Budget,
-) -> (String, String, RepairLedger, EditMap, Option<Span>) {
+) -> (String, String, RepairLedger, Sources, Option<Span>) {
     let input = input.into();
     let resolved = profile.resolved_policy();
     let decoded = match decode_ingress(
@@ -45,15 +67,14 @@ fn run_pass<'a>(
         IngressDecode::Decoded(d) => d.text().to_owned(),
         other => panic!("expected Decoded, got {other:?}"),
     };
-    let opts = ReportOptions::new().edit_map(true);
-    let ev = profile.evaluate_with_options(input, budget, &opts);
+    let ev = profile.evaluate_with_options(input, budget, &ReportOptions::new());
+    let sources = Sources::of(ev.report().sources());
     match ev.into_outcome() {
         Outcome::Pass(acc) => {
             let consumed_signature = acc.consumed_signature();
-            let edit_map = acc.edit_map().unwrap().clone();
             let ledger = acc.ledger().clone();
             let output = acc.into_cow().into_owned();
-            (decoded, output, ledger, edit_map, consumed_signature)
+            (decoded, output, ledger, sources, consumed_signature)
         }
         other => panic!("expected Pass, got {other:?}"),
     }
@@ -64,14 +85,13 @@ fn assert_ledger_table(
     input: &str,
     expected_y: &str,
     expected: &[ExpectedLedgerRecord<'_>],
-) -> (RepairLedger, EditMap) {
-    let (decoded_x, output_y, ledger, edit_map, consumed_signature) =
-        run_pass(profile, input, FULL);
+) -> RepairLedger {
+    let (decoded_x, output_y, ledger, sources, consumed_signature) = run_pass(profile, input, FULL);
     assert_eq!(decoded_x, input);
     assert_eq!(output_y, expected_y);
     assert_eq!(consumed_signature, None);
 
-    let out_id = edit_map.output_source().id();
+    let out_id = sources.output.id();
     assert_eq!(ledger.len(), expected.len());
     assert_eq!(ledger.is_empty(), expected.is_empty());
 
@@ -94,11 +114,11 @@ fn assert_ledger_table(
 
     let raw_records: Vec<RawReplayRecord> = ledger.records().iter().map(Into::into).collect();
     assert_eq!(
-        RepairLedger::replay_raw(&raw_records, &decoded_x, resolved),
+        replay_raw(&raw_records, &decoded_x, resolved),
         Ok(expected_y.to_owned())
     );
 
-    (ledger, edit_map)
+    ledger
 }
 
 fn prose_latin() -> Profile {
@@ -127,7 +147,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     let mut total_records = 0usize;
 
     // 1. P, "a\u{200B}\r \n" -> "a\n\n" (3 records)
-    let (l1, _) = assert_ledger_table(
+    let l1 = assert_ledger_table(
         &prose_latin(),
         "a\u{200B}\r \n",
         "a\n\n",
@@ -161,7 +181,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     total_records += l1.len();
 
     // 2. L, "\t\u{00A0}a\u{2010}e\u{0301} \r\n" -> "a-\u{00E9}" (6 records)
-    let (l2, _) = assert_ledger_table(
+    let l2 = assert_ledger_table(
         &label_latin(),
         "\t\u{00A0}a\u{2010}e\u{0301} \r\n",
         "a-\u{00E9}",
@@ -221,7 +241,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     // 3. P, "a\u{00A0}\u{200B}\u{2009}\r" -> "a\n" (4 records)
     let disjoint_3 =
         Attribution::Disjoint(SpanSet::new(vec![span(orig, 1, 3), span(orig, 6, 9)]).unwrap());
-    let (l3, _) = assert_ledger_table(
+    let l3 = assert_ledger_table(
         &prose_latin(),
         "a\u{00A0}\u{200B}\u{2009}\r",
         "a\n",
@@ -265,7 +285,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     // 4. L, "\r\u{200B} \ta\u{00A0}" -> "a" (5 records)
     let disjoint_4 =
         Attribution::Disjoint(SpanSet::new(vec![span(orig, 0, 1), span(orig, 4, 6)]).unwrap());
-    let (l4, _) = assert_ledger_table(
+    let l4 = assert_ledger_table(
         &label_latin(),
         "\r\u{200B} \ta\u{00A0}",
         "a",
@@ -315,7 +335,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
     total_records += l4.len();
 
     // 5. P, "a\u{00A0}\r \u{202F}\r\n" -> "a\n\n" (6 records)
-    let (l5, _) = assert_ledger_table(
+    let l5 = assert_ledger_table(
         &prose_latin(),
         "a\u{00A0}\r \u{202F}\r\n",
         "a\n\n",
@@ -381,7 +401,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
             .unwrap(),
     )
     .unwrap();
-    let (l6, _) = assert_ledger_table(
+    let l6 = assert_ledger_table(
         &p6,
         "\u{00A0}\u{2009}",
         "",
@@ -415,7 +435,7 @@ fn worked_ledgers_all_eight_through_real_engine() {
             .unwrap(),
     )
     .unwrap();
-    let (l7, map7) = assert_ledger_table(
+    let l7 = assert_ledger_table(
         &p7,
         "q\u{0315}\u{0300}\u{0345}",
         "q\u{0300}\u{0315}\u{0345}",
@@ -428,18 +448,10 @@ fn worked_ledgers_all_eight_through_real_engine() {
             Some(0..7),
         )],
     );
-    assert_eq!(
-        map7.attribute_output_range(1, 3),
-        Attribution::Covering(span(orig, 1, 5))
-    );
-    assert_eq!(
-        map7.attribute_output_range(5, 7),
-        Attribution::Exact(span(orig, 5, 7))
-    );
     total_records += l7.len();
 
     // 8. P, "e\u{0301}e\u{0301}" -> "\u{00E9}\u{00E9}" (1 record)
-    let (l8, map8) = assert_ledger_table(
+    let l8 = assert_ledger_table(
         &prose_latin(),
         "e\u{0301}e\u{0301}",
         "\u{00E9}\u{00E9}",
@@ -451,14 +463,6 @@ fn worked_ledgers_all_eight_through_real_engine() {
             Attribution::Exact(span(orig, 0, 6)),
             Some(0..4),
         )],
-    );
-    assert_eq!(
-        map8.attribute_output_range(0, 2),
-        Attribution::Exact(span(orig, 0, 3))
-    );
-    assert_eq!(
-        map8.attribute_output_range(2, 4),
-        Attribution::Exact(span(orig, 3, 6))
     );
     total_records += l8.len();
 
@@ -515,77 +519,62 @@ fn three_ingress_encodings_same_nfc_edit_distinct_attributions() {
     let resolved = profile.resolved_policy();
 
     // 1. UTF-8 bytes
-    let (dec_u8, out_u8, led_u8, map_u8, sig_u8) =
+    let (dec_u8, out_u8, led_u8, src_u8, sig_u8) =
         run_pass(&profile, Input::utf8_bytes(b"e\xCC\x81"), FULL);
     assert_eq!(dec_u8, "e\u{0301}");
     assert_eq!(out_u8, "\u{00E9}");
     assert_eq!(sig_u8, None);
-    assert_eq!(map_u8.original_source().encoding(), SourceEncoding::Utf8);
-    assert_eq!(map_u8.original_source().offset_unit(), OffsetUnit::Bytes);
+    assert_eq!(src_u8.original.encoding(), SourceEncoding::Utf8);
+    assert_eq!(src_u8.original.offset_unit(), OffsetUnit::Bytes);
     assert_eq!(led_u8.len(), 1);
     let rec_u8 = led_u8.records().first().unwrap();
     assert_eq!(rec_u8.pass_input_range(), 0..3);
     assert_eq!(rec_u8.replacement(), "\u{00E9}");
     assert_eq!(
         rec_u8.attribution(),
-        &Attribution::Exact(span(map_u8.original_source().id(), 0, 3))
+        &Attribution::Exact(span(src_u8.original.id(), 0, 3))
     );
-    assert_eq!(
-        rec_u8.final_span(),
-        Some(span(map_u8.output_source().id(), 0, 2))
-    );
+    assert_eq!(rec_u8.final_span(), Some(span(src_u8.output.id(), 0, 2)));
     assert_eq!(led_u8.replay(&dec_u8, resolved), Ok(out_u8));
 
     // 2. Native UTF-16 code units
     let utf16_units = [0x0065u16, 0x0301u16];
-    let (dec_u16, out_u16, led_u16, map_u16, sig_u16) =
+    let (dec_u16, out_u16, led_u16, src_u16, sig_u16) =
         run_pass(&profile, Input::utf16_units(&utf16_units), FULL);
     assert_eq!(dec_u16, "e\u{0301}");
     assert_eq!(out_u16, "\u{00E9}");
     assert_eq!(sig_u16, None);
-    assert_eq!(
-        map_u16.original_source().encoding(),
-        SourceEncoding::Utf16Native
-    );
-    assert_eq!(
-        map_u16.original_source().offset_unit(),
-        OffsetUnit::Utf16Units
-    );
+    assert_eq!(src_u16.original.encoding(), SourceEncoding::Utf16Native);
+    assert_eq!(src_u16.original.offset_unit(), OffsetUnit::Utf16Units);
     assert_eq!(led_u16.len(), 1);
     let rec_u16 = led_u16.records().first().unwrap();
     assert_eq!(rec_u16.pass_input_range(), 0..3);
     assert_eq!(rec_u16.replacement(), "\u{00E9}");
     assert_eq!(
         rec_u16.attribution(),
-        &Attribution::Exact(span(map_u16.original_source().id(), 0, 2))
+        &Attribution::Exact(span(src_u16.original.id(), 0, 2))
     );
-    assert_eq!(
-        rec_u16.final_span(),
-        Some(span(map_u16.output_source().id(), 0, 2))
-    );
+    assert_eq!(rec_u16.final_span(), Some(span(src_u16.output.id(), 0, 2)));
     assert_eq!(led_u16.replay(&dec_u16, resolved), Ok(out_u16));
 
     // 3. BOM-prefixed UTF-16LE bytes under BomMode::StripEncodedSignature
     let bom_utf16le = [0xFFu8, 0xFE, 0x65, 0x00, 0x01, 0x03];
-    let (dec_le, out_le, led_le, map_le, sig_le) =
+    let (dec_le, out_le, led_le, src_le, sig_le) =
         run_pass(&profile, Input::utf16_le_bytes(&bom_utf16le), FULL);
     assert_eq!(dec_le, "e\u{0301}");
     assert_eq!(out_le, "\u{00E9}");
-    assert_eq!(sig_le, Some(span(map_le.original_source().id(), 0, 2)));
-    assert_eq!(map_le.original_source().encoding(), SourceEncoding::Utf16Le);
-    assert_eq!(map_le.original_source().offset_unit(), OffsetUnit::Bytes);
+    assert_eq!(sig_le, Some(span(src_le.original.id(), 0, 2)));
+    assert_eq!(src_le.original.encoding(), SourceEncoding::Utf16Le);
+    assert_eq!(src_le.original.offset_unit(), OffsetUnit::Bytes);
     assert_eq!(led_le.len(), 1);
     let rec_le = led_le.records().first().unwrap();
     assert_eq!(rec_le.pass_input_range(), 0..3);
     assert_eq!(rec_le.replacement(), "\u{00E9}");
     assert_eq!(
         rec_le.attribution(),
-        &Attribution::Exact(span(map_le.original_source().id(), 2, 6))
+        &Attribution::Exact(span(src_le.original.id(), 2, 6))
     );
-    assert_eq!(
-        rec_le.final_span(),
-        Some(span(map_le.output_source().id(), 0, 2))
-    );
+    assert_eq!(rec_le.final_span(), Some(span(src_le.output.id(), 0, 2)));
     assert_eq!(led_le.replay(&dec_le, resolved), Ok(out_le));
 }
 
@@ -614,7 +603,7 @@ fn replay_rejects_all_invalid_ledgers() {
     );
 
     // UnknownRule via RawReplayRecord
-    let err = RepairLedger::replay_raw(
+    let err = replay_raw(
         &[RawReplayRecord::new("unknown-rule@1", 0..1, "")],
         "a",
         &policy,
@@ -639,8 +628,7 @@ fn replay_rejects_all_invalid_ledgers() {
     );
 
     // UnselectedRule: non-repairable rule via RawReplayRecord
-    let raw_non_repair =
-        RepairLedger::replay_raw(&[RawReplayRecord::new("emoji@1", 0..4, "")], "😀", &policy);
+    let raw_non_repair = replay_raw(&[RawReplayRecord::new("emoji@1", 0..4, "")], "😀", &policy);
     assert_eq!(
         raw_non_repair,
         Err(ReplayError::UnselectedRule(RuleId::EMOJI_V1))
@@ -751,7 +739,7 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
     // 10,000 adjacent \r -> 1 coalesced record
     let adjacent_in = "\r".repeat(10_000);
     let expected_adjacent_out = "\n".repeat(10_000);
-    let (dec1, out1, led1, map1, _) = run_pass(&profile, adjacent_in.as_str(), FULL);
+    let (dec1, out1, led1, src1, _) = run_pass(&profile, adjacent_in.as_str(), FULL);
     assert_eq!(out1, expected_adjacent_out);
     assert_eq!(led1.len(), 1);
     let r1 = led1.records().first().unwrap();
@@ -761,18 +749,15 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
     assert_eq!(r1.replacement(), expected_adjacent_out);
     assert_eq!(
         r1.attribution(),
-        &Attribution::Exact(span(map1.original_source().id(), 0, 10_000))
+        &Attribution::Exact(span(src1.original.id(), 0, 10_000))
     );
-    assert_eq!(
-        r1.final_span(),
-        Some(span(map1.output_source().id(), 0, 10_000))
-    );
+    assert_eq!(r1.final_span(), Some(span(src1.output.id(), 0, 10_000)));
     assert_eq!(led1.replay(&dec1, resolved), Ok(out1));
 
     // 100 separated "a\r" -> 100 coalesced records
     let separated_in = "a\r".repeat(100);
     let expected_separated_out = "a\n".repeat(100);
-    let (dec2, out2, led2, map2, _) = run_pass(&profile, separated_in.as_str(), FULL);
+    let (dec2, out2, led2, src2, _) = run_pass(&profile, separated_in.as_str(), FULL);
     assert_eq!(out2, expected_separated_out);
     assert_eq!(led2.len(), 100);
     for (idx, rec) in led2.records().iter().enumerate() {
@@ -782,19 +767,11 @@ fn coalescing_extremes_ten_thousand_cr_and_separated_a_cr() {
         assert_eq!(rec.replacement(), "\n");
         assert_eq!(
             rec.attribution(),
-            &Attribution::Exact(span(
-                map2.original_source().id(),
-                pos as Offset,
-                (pos + 1) as Offset
-            ))
+            &Attribution::Exact(span(src2.original.id(), pos as Offset, (pos + 1) as Offset))
         );
         assert_eq!(
             rec.final_span(),
-            Some(span(
-                map2.output_source().id(),
-                pos as Offset,
-                (pos + 1) as Offset
-            ))
+            Some(span(src2.output.id(), pos as Offset, (pos + 1) as Offset))
         );
     }
     assert_eq!(led2.replay(&dec2, resolved), Ok(out2));
@@ -842,35 +819,16 @@ fn ledger_exhaustion_never_returns_pass() {
     assert!(saw_incomplete && saw_pass);
 }
 
-fn assert_ledger_matches_edit_map(ledger: &RepairLedger, edit_map: &EditMap) {
-    let coalesced = edit_map.compute_surviving_spans();
-    assert_eq!(ledger.len(), coalesced.len());
-    for (rec, coal) in ledger.records().iter().zip(coalesced.iter()) {
-        assert_eq!(rec.rule(), coal.rule());
-        assert_eq!(
-            rec.pass_input_range(),
-            usize::try_from(coal.pass_input().start).unwrap()
-                ..usize::try_from(coal.pass_input().end).unwrap()
-        );
-        assert_eq!(rec.attribution(), coal.attribution());
-        assert_eq!(rec.final_span(), coal.surviving());
-    }
-}
-
 #[test]
-fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
+fn slice_c_heavy_repair_stress_replay() {
     let prose = Profile::field("prose@1", PackSet::new([PackId::LATIN_V1]).unwrap()).unwrap();
     let resolved = prose.resolved_policy();
-    let opts_with_map = ReportOptions::new().edit_map(true);
+    let opts = ReportOptions::new();
 
     // 1. 1,000 alternating "a\r" repairs (2 KB) pass under default Budget::for_max_input(2_000).
     let sep_1k = "a\r".repeat(1_000);
-    let mut exec_1k = Execution::new(Budget::for_max_input(2_000));
-    let mut ws_1k = Workspace::new();
-    let h_1k = exec_1k.register_source(Input::str(&sep_1k)).unwrap();
-    let ev_1k = prose
-        .evaluate_into(h_1k, &mut exec_1k, &mut ws_1k, &opts_with_map)
-        .unwrap();
+    let ev_1k =
+        prose.evaluate_with_options(Input::str(&sep_1k), Budget::for_max_input(2_000), &opts);
     let acc_1k = ev_1k.accepted().unwrap();
     assert_eq!(acc_1k.as_str(), "a\n".repeat(1_000));
     assert_eq!(acc_1k.ledger().len(), 1_000);
@@ -878,21 +836,16 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
         acc_1k.ledger().replay(&sep_1k, resolved),
         Ok(acc_1k.as_str().to_owned())
     );
-    assert_ledger_matches_edit_map(acc_1k.ledger(), acc_1k.edit_map().unwrap());
 
-    // 2. 20 KB separated ("a\r" * 10_000) via Execution::evaluate_into with Workspace & EditMap.
+    // 2. 20 KB separated ("a\r" * 10_000).
     let sep_20k = "a\r".repeat(10_000);
-    let mut exec_20k = Execution::new(
+    let ev_20k = prose.evaluate_with_options(
+        Input::str(&sep_20k),
         Budget::for_max_input(20_000)
             .with_working_storage_bytes(8 * 1024 * 1024)
             .with_optional_storage_bytes(8 * 1024 * 1024),
+        &opts,
     );
-    let mut ws_20k = Workspace::new();
-    let h_20k = exec_20k.register_source(Input::str(&sep_20k)).unwrap();
-    let h_20k_id = h_20k.id();
-    let ev_20k = prose
-        .evaluate_into(h_20k, &mut exec_20k, &mut ws_20k, &opts_with_map)
-        .unwrap();
     let acc_20k = ev_20k.accepted().unwrap();
     assert_eq!(acc_20k.as_str(), "a\n".repeat(10_000));
     assert_eq!(acc_20k.ledger().len(), 10_000);
@@ -900,35 +853,19 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
         acc_20k.ledger().replay(&sep_20k, resolved),
         Ok(acc_20k.as_str().to_owned())
     );
-    let map_20k = acc_20k.edit_map().unwrap();
-    assert_ledger_matches_edit_map(acc_20k.ledger(), map_20k);
-    let out_id_20k = acc_20k.source_id().unwrap();
-    drop(ev_20k);
-    // Verify multi-step Execution provenance back to original root.
-    let attr_sample = exec_20k
-        .attribute_to_original(out_id_20k, Span::new(out_id_20k, 19_998, 20_000).unwrap())
-        .unwrap();
-    assert_eq!(
-        attr_sample,
-        Attribution::Exact(Span::new(h_20k_id, 19_998, 20_000).unwrap())
-    );
 
     // 3. 10 KB adjacent ("\r" * 10_000) coalesces to 1 record with Box<str> replacement.
     let adj_10k = "\r".repeat(10_000);
-    let mut exec_adj = Execution::new(
+    let ev_adj = prose.evaluate_with_options(
+        Input::str(&adj_10k),
         Budget::for_max_input(10_000)
             .with_working_storage_bytes(8 * 1024 * 1024)
             .with_optional_storage_bytes(8 * 1024 * 1024),
+        &opts,
     );
-    let mut ws_adj = Workspace::new();
-    let h_adj = exec_adj.register_source(Input::str(&adj_10k)).unwrap();
-    let ev_adj = prose
-        .evaluate_into(h_adj, &mut exec_adj, &mut ws_adj, &opts_with_map)
-        .unwrap();
     let acc_adj = ev_adj.accepted().unwrap();
     assert_eq!(acc_adj.as_str(), "\n".repeat(10_000));
     assert_eq!(acc_adj.ledger().len(), 1);
-    assert_ledger_matches_edit_map(acc_adj.ledger(), acc_adj.edit_map().unwrap());
     assert_eq!(
         acc_adj.ledger().replay(&adj_10k, resolved),
         Ok(acc_adj.as_str().to_owned())
@@ -938,33 +875,21 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
     let multi_in = "cafe\u{0301}\u{00A0}\u{200B}\u{2009}B\r\n".repeat(300)
         + &"a\u{00A0}\u{200B}\u{2009}\re\u{0301}".repeat(200);
     let multi_len = u64::try_from(multi_in.len()).unwrap();
-    let mut exec_m = Execution::new(
+    let ev_m = prose.evaluate_with_options(
+        Input::str(&multi_in),
         Budget::for_max_input(multi_len)
             .with_working_storage_bytes(8 * 1024 * 1024)
             .with_optional_storage_bytes(8 * 1024 * 1024),
+        &opts,
     );
-    let mut ws_m = Workspace::new();
-    let h_m = exec_m.register_source(Input::str(&multi_in)).unwrap();
-    let h_m_id = h_m.id();
-    let ev_m = prose
-        .evaluate_into(h_m, &mut exec_m, &mut ws_m, &opts_with_map)
-        .unwrap();
     let acc_m = ev_m.accepted().unwrap();
     assert_eq!(
         acc_m.ledger().replay(&multi_in, resolved),
         Ok(acc_m.as_str().to_owned())
     );
-    let map_m = acc_m.edit_map().unwrap();
-    assert_ledger_matches_edit_map(acc_m.ledger(), map_m);
     assert!(acc_m.ledger().records().iter().any(|r| {
         matches!(r.attribution(), Attribution::Disjoint(_)) && r.final_span().is_none()
     }));
-    // Forward projection sanity across PassReplacements + EditMap.
-    let mut meter = text_policy::WorkBudget::new(100_000);
-    assert!(matches!(
-        map_m.project_span(Span::new(h_m_id, 0, 6).unwrap(), &mut meter),
-        Ok(text_policy::ProjectedSpan::Exact(_))
-    ));
 
     // 5. Refusal path with ProvenanceReplayEntries pre-NFC candidate reconstruction.
     let refuse_profile = PolicyBuilder::new()
@@ -997,55 +922,34 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
 }
 
 #[test]
-fn slice_c_storage_monotonicity_and_zero_leak_multipass_sweep() {
+fn slice_c_storage_monotonicity_multipass_sweep() {
     let prose = Profile::field("prose@1", PackSet::new([PackId::LATIN_V1]).unwrap()).unwrap();
     let payloads = ["a\r".repeat(200), "a\u{00A0}\u{200B}e\u{0301}\r".repeat(60)];
 
     for payload in &payloads {
         let len = u64::try_from(payload.len()).unwrap();
         let probe_budget = Budget::for_max_input(len).with_working_storage_bytes(4 * 1024 * 1024);
-        let mut probe_exec = Execution::new(probe_budget);
-        let mut probe_ws = Workspace::new();
-        let h_probe = probe_exec.register_source(Input::str(payload)).unwrap();
-        let ev_probe = prose
-            .evaluate_into(
-                h_probe,
-                &mut probe_exec,
-                &mut probe_ws,
-                &ReportOptions::new(),
-            )
-            .unwrap();
+        let ev_probe =
+            prose.evaluate_with_options(Input::str(payload), probe_budget, &ReportOptions::new());
         let expected_acc = ev_probe.accepted().unwrap().as_str().to_owned();
         let expected_ledger = ev_probe.ledger().clone();
-        drop(ev_probe);
-        let peak = probe_exec.usage().peak_working_storage_bytes();
+        let peak = ev_probe.report().usage().peak_working_storage_bytes();
 
         let mut saw_incomplete = false;
         let mut saw_pass = false;
         for cap in (0..=peak + 64).step_by(16) {
             let budget = probe_budget.with_working_storage_bytes(cap);
-            let mut exec = Execution::new(budget);
-            let Ok(h) = exec.register_source(Input::str(payload)) else {
-                continue;
-            };
-            let baseline = exec.usage().live_working_storage_bytes();
-            let mut ws = Workspace::new();
-            let ev = prose
-                .evaluate_into(h, &mut exec, &mut ws, &ReportOptions::new())
-                .unwrap();
+            let ev =
+                prose.evaluate_with_options(Input::str(payload), budget, &ReportOptions::new());
             match ev.outcome() {
                 Outcome::Incomplete(Exhaustion::WorkingStorage) => {
                     assert!(!saw_pass, "regressed from Pass to Incomplete at cap={cap}");
-                    drop(ev);
-                    ws.reset();
-                    ws.release_storage();
-                    assert_eq!(exec.usage().live_working_storage_bytes(), baseline);
                     saw_incomplete = true;
                 }
                 Outcome::Pass(acc) => {
                     assert_eq!(acc.as_str(), expected_acc);
                     assert_eq!(acc.ledger(), &expected_ledger);
-                    assert!(exec.usage().peak_working_storage_bytes() <= cap);
+                    assert!(ev.report().usage().peak_working_storage_bytes() <= cap);
                     saw_pass = true;
                 }
                 other => panic!("unexpected outcome at cap={cap}: {other:?}"),

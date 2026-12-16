@@ -6,7 +6,6 @@
  */
 
 import {
-  buildBeforeSegments,
   buildChangedLineDiffPreview,
   buildCompactContextLine,
   buildLogicalLineSegments,

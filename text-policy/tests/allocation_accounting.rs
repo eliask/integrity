@@ -5,12 +5,11 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Mutex;
 
-use bounded_unicode::Edition;
 use text_policy::{
-    AdmissionRequirements, Attribution, Budget, BuildError, DecidingTarget, Execution, Exhaustion,
-    FieldId, IngressConfig, IngressDecode, Input, Limits, MeasureOutcome, Outcome, PackId, PackSet,
-    PolicyBuilder, PolicyDocumentError, Profile, RepairRecord, Repertoire, ReportOptions, RuleId,
-    SectionState, SourceId, Span, Unit, Workspace, decode_ingress, inspect_in, measure_in,
+    Attribution, Budget, BuildError, DecidingTarget, Exhaustion, FieldId, IngressConfig,
+    IngressDecode, Input, Limits, Outcome, PackId, PackSet, PolicyBuilder, PolicyDocumentError,
+    Profile, RepairRecord, Repertoire, ReportOptions, RuleId, SectionState, SourceId, Span, Unit,
+    decode_ingress,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -308,40 +307,7 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
         }
     }
 
-    // 1b. CR-repair Pass in Execution::with_scope (evaluate_in + evaluate_into + require_edit_map).
-    let req_map = AdmissionRequirements::new().with_require_edit_map(true);
-    let ((), stats) = run_with_probe(None, || {
-        Execution::with_scope(generous, |scope| {
-            let src = scope.register_source(Input::str("a\rb")).unwrap();
-            let ev = scope
-                .evaluate_in_with_requirements(&cr_profile, src, &req_map, &min_opts)
-                .unwrap();
-            assert!(matches!(ev.outcome(), Outcome::Pass(_)));
-        });
-    });
-    for nth in 0..=stats.alloc_calls {
-        run_with_probe(Some(nth), || {
-            Execution::with_scope(generous, |scope| {
-                let src = match scope.register_source(Input::str("a\rb")) {
-                    Ok(s) => s,
-                    Err(err) => {
-                        assert_eq!(err, text_policy::RegisterError::AllocationFailed);
-                        return;
-                    }
-                };
-                let ev = scope
-                    .evaluate_in_with_requirements(&cr_profile, src, &req_map, &min_opts)
-                    .unwrap();
-                match ev.outcome() {
-                    Outcome::Pass(acc) => assert_eq!(acc.as_str(), "a\nb"),
-                    Outcome::Incomplete(ex) => assert_eq!(*ex, Exhaustion::AllocationFailed),
-                    Outcome::Refuse(_) => panic!("unexpected refuse at nth={nth}"),
-                }
-            });
-        });
-    }
-
-    // 1c. Refuse sweep (rule refusal with repairs + limit refusal with Disjoint attribution).
+    // 1b. Refuse sweep (rule refusal with repairs + limit refusal with Disjoint attribution).
     for (profile, input) in [
         (&refuse_profile, "a\u{200B}b\x01"),
         (&limit_refuse_profile, "a\u{200B}b\u{200B}c"),
@@ -364,7 +330,7 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
         }
     }
 
-    // 1d. Budget::zero() Incomplete must perform ZERO heap allocations and never abort.
+    // 1c. Budget::zero() Incomplete must perform ZERO heap allocations and never abort.
     for opts in [&min_opts, &full_opts] {
         let (ev, stats) = run_with_probe(Some(0), || {
             cr_profile.evaluate_with_options(Input::str("a\rb"), Budget::zero(), opts)
@@ -376,7 +342,7 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
 }
 
 #[test]
-fn probe_2_workspace_unchanged_copy_charges_work_and_output_bytes() {
+fn probe_2_unchanged_utf16_decode_charges_output_bytes_once() {
     let profile = PolicyBuilder::new()
         .repertoire(Repertoire::unrestricted())
         .compile()
@@ -387,167 +353,16 @@ fn probe_2_workspace_unchanged_copy_charges_work_and_output_bytes() {
         .observations(0)
         .edit_map(false);
 
-    // "abc" x 3 under output_bytes: 3 -> passes once, 2nd & 3rd fail with OutputBytes.
+    // Unchanged UTF-16 decoded into owned UTF-8 is charged output_bytes ONCE (not twice).
     let budget = Budget::new()
         .with_input_bytes(64)
         .with_output_bytes(3)
         .with_working_storage_bytes(4096)
         .with_work(1024);
-    let mut exec = Execution::new(budget);
-    let mut ws = Workspace::new();
-    let src = exec.register_source(Input::str("abc")).unwrap();
-
-    let ev1 = profile
-        .evaluate_into(src.clone(), &mut exec, &mut ws, &opts)
-        .unwrap();
-    assert_eq!(ev1.accepted().unwrap().as_str(), "abc");
-    assert_eq!(exec.usage().output_bytes(), 3);
-    drop(ev1);
-
-    let ev2 = profile
-        .evaluate_into(src.clone(), &mut exec, &mut ws, &opts)
-        .unwrap();
-    assert_eq!(ev2.outcome(), &Outcome::Incomplete(Exhaustion::OutputBytes));
-    assert_eq!(exec.usage().output_bytes(), 3);
-    drop(ev2);
-
-    let ev3 = profile
-        .evaluate_into(src, &mut exec, &mut ws, &opts)
-        .unwrap();
-    assert_eq!(ev3.outcome(), &Outcome::Incomplete(Exhaustion::OutputBytes));
-    assert_eq!(exec.usage().output_bytes(), 3);
-    drop(ev3);
-
-    // 1 MiB unchanged copy charges output_bytes == 1_048_576 and linear copy work.
-    let one_mib = "a".repeat(1_048_576);
-    let big_budget = Budget::for_max_input(1_048_576);
-    let mut exec_big = Execution::new(big_budget);
-    let mut ws_big = Workspace::new();
-    let src_big = exec_big
-        .register_source(Input::str(one_mib.as_str()))
-        .unwrap();
-    let ev_big = profile
-        .evaluate_into(src_big.clone(), &mut exec_big, &mut ws_big, &opts)
-        .unwrap();
-    assert_eq!(ev_big.accepted().unwrap().as_str().len(), 1_048_576);
-    assert_eq!(exec_big.usage().output_bytes(), 1_048_576);
-    assert!(exec_big.usage().work() >= 1_048_576);
-    let work_after_first = exec_big.usage().work();
-    drop(ev_big);
-
-    // Reused Workspace capacity does zero new output allocations on second 1 MiB pass.
-    ws_big.reset();
-    let retained_before = ws_big.retained_bytes();
-    let (ev_reuse, stats) = run_with_probe(None, || {
-        profile
-            .evaluate_into(src_big, &mut exec_big, &mut ws_big, &opts)
-            .unwrap()
-    });
-    assert_eq!(ev_reuse.accepted().unwrap().as_str().len(), 1_048_576);
-    drop(ev_reuse);
-    assert_eq!(ws_big.retained_bytes(), retained_before);
-    // Only small Execution provenance-link metadata grows; the 1 MiB Workspace buffer is reused.
-    assert!(stats.max_single_requested <= 512);
-    assert_eq!(exec_big.usage().output_bytes(), 2 * 1_048_576);
-    assert!(exec_big.usage().work() - work_after_first >= 1_048_576);
-
-    // Insufficient work fails closed before copying.
-    let tight_work = Budget::new()
-        .with_input_bytes(1_048_576)
-        .with_output_bytes(1_048_576)
-        .with_working_storage_bytes(4 * 1_048_576)
-        .with_work(100);
-    let mut exec_tight = Execution::new(tight_work);
-    let mut ws_tight = Workspace::new();
-    let src_tight = exec_tight
-        .register_source(Input::str(one_mib.as_str()))
-        .unwrap();
-    let ev_tight = profile
-        .evaluate_into(src_tight, &mut exec_tight, &mut ws_tight, &opts)
-        .unwrap();
-    assert_eq!(ev_tight.outcome(), &Outcome::Incomplete(Exhaustion::Work));
-    assert_eq!(exec_tight.usage().output_bytes(), 0);
-    drop(ev_tight);
-
-    // UTF-16 Cow::Owned unchanged into Workspace is charged output_bytes ONCE (not twice).
     let utf16 = [0x0061u16, 0x0062, 0x0063];
-    let mut exec_u16 = Execution::new(budget);
-    let mut ws_u16 = Workspace::new();
-    let src_u16 = exec_u16
-        .register_source(Input::utf16_units(&utf16))
-        .unwrap();
-    let ev_u16 = profile
-        .evaluate_into(src_u16, &mut exec_u16, &mut ws_u16, &opts)
-        .unwrap();
+    let ev_u16 = profile.evaluate_with_options(Input::utf16_units(&utf16), budget, &opts);
     assert_eq!(ev_u16.accepted().unwrap().as_str(), "abc");
-    assert_eq!(exec_u16.usage().output_bytes(), 3);
-}
-
-#[test]
-fn probe_3_inspect_in_optional_counts_never_steal_mandatory_budget() {
-    let profile = PolicyBuilder::new()
-        .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::BIDI_CONTROLS_V1)
-        .compile()
-        .unwrap();
-    let eval_opts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .edit_map(false);
-
-    let budget = Budget::new()
-        .with_input_bytes(128)
-        .with_output_bytes(128)
-        .with_working_storage_bytes(4096)
-        .with_work(24)
-        .with_optional_work(64)
-        .with_optional_storage_bytes(4096);
-
-    let mut mandatory_before_second = Vec::new();
-    for counts_enabled in [false, true] {
-        let mut exec = Execution::new(budget);
-        let h1 = exec.register_source(Input::str("abc")).unwrap();
-        let h2 = exec
-            .register_source(Input::str("abcdefghijklmnopqrst"))
-            .unwrap();
-        let inspect_opts = ReportOptions::new().counts(counts_enabled).observations(0);
-        let inspected = inspect_in(h1, Edition::LATEST, &mut exec, &inspect_opts).unwrap();
-        let MeasureOutcome::Complete(report) = inspected else {
-            panic!("expected Complete inspect_in for counts={counts_enabled}");
-        };
-        if counts_enabled {
-            assert_eq!(report.counts_state(), SectionState::Complete);
-            assert_eq!(report.counts().unwrap().bytes, 3);
-            assert_eq!(exec.usage().optional_work(), 3);
-        } else {
-            assert_eq!(report.counts_state(), SectionState::Omitted);
-            assert_eq!(exec.usage().optional_work(), 0);
-        }
-        mandatory_before_second.push(exec.usage().work());
-        let ev2 = profile.evaluate_in(h2, &mut exec, &eval_opts).unwrap();
-        assert_eq!(
-            ev2.accepted().unwrap().as_str(),
-            "abcdefghijklmnopqrst",
-            "second field must pass for counts={counts_enabled}"
-        );
-    }
-    assert_eq!(mandatory_before_second, [3, 3]);
-
-    // Contrast: measure_in DOES draw from mandatory work, exhausting the 24-unit boundary.
-    let mut exec_m = Execution::new(budget);
-    let h1 = exec_m.register_source(Input::str("abc")).unwrap();
-    let h2 = exec_m
-        .register_source(Input::str("abcdefghijklmnopqrst"))
-        .unwrap();
-    assert!(matches!(
-        measure_in(h1, Edition::LATEST, &mut exec_m).unwrap(),
-        text_policy::MeasureOutcome::Complete(_)
-    ));
-    assert_eq!(exec_m.usage().work(), 6);
-    assert_eq!(exec_m.usage().optional_work(), 0);
-    let ev2 = profile.evaluate_in(h2, &mut exec_m, &eval_opts).unwrap();
-    assert_eq!(ev2.outcome(), &Outcome::Incomplete(Exhaustion::Work));
+    assert_eq!(ev_u16.report().usage().output_bytes(), 3);
 }
 
 #[test]
@@ -680,24 +495,19 @@ fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
         .with_optional_storage_bytes(0);
 
     let (peak_tracked, stats_peak) = run_with_probe(None, || {
-        Execution::with_scope(budget, |scope| {
-            let src = scope.register_source(Input::str(&payload)).unwrap();
-            let ev = scope.evaluate_in(&profile, src, &opts).unwrap();
-            let Outcome::Refuse(refused) = ev.outcome() else {
-                panic!("expected Refuse, got {:?}", ev.outcome());
-            };
-            assert_eq!(
-                refused.deciding_refusal().target(),
-                &DecidingTarget::MaxLimit {
-                    unit: Unit::Bytes,
-                    bound: 0,
-                }
-            );
-            assert!(
-                matches!(refused.attribution(), Attribution::Disjoint(s) if s.spans().len() == 11)
-            );
-            scope.usage().peak_working_storage_bytes()
-        })
+        let ev = profile.evaluate_with_options(Input::str(&payload), budget, &opts);
+        let Outcome::Refuse(refused) = ev.outcome() else {
+            panic!("expected Refuse, got {:?}", ev.outcome());
+        };
+        assert_eq!(
+            refused.deciding_refusal().target(),
+            &DecidingTarget::MaxLimit {
+                unit: Unit::Bytes,
+                bound: 0,
+            }
+        );
+        assert!(matches!(refused.attribution(), Attribution::Disjoint(s) if s.spans().len() == 11));
+        ev.report().usage().peak_working_storage_bytes()
     });
 
     assert!(
@@ -710,11 +520,9 @@ fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
     // rather than spilling outside the storage cap.
     let tight_budget = budget.with_working_storage_bytes(peak_tracked.saturating_sub(1));
     let (outcome_tight, stats_tight) = run_with_probe(None, || {
-        Execution::with_scope(tight_budget, |scope| {
-            let src = scope.register_source(Input::str(&payload)).unwrap();
-            let ev = scope.evaluate_in(&profile, src, &opts).unwrap();
-            ev.into_inner().into_outcome()
-        })
+        profile
+            .evaluate_with_options(Input::str(&payload), tight_budget, &opts)
+            .into_outcome()
     });
     assert_eq!(
         outcome_tight,
@@ -729,20 +537,7 @@ fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
 }
 
 #[test]
-fn probe_7_policy_compilation_and_execution_new_oom_sweep() {
-    let (_, exec_stats) = run_with_probe(None, || {
-        let mut exec = Execution::new(Budget::for_max_input(1024));
-        let _ = exec.register_source(Input::str("abc")).unwrap();
-    });
-    assert!(
-        exec_stats.total_requested <= 256,
-        "Execution::new + 1 source should only allocate tiny source metadata, saw {}",
-        exec_stats.total_requested
-    );
-    let (_, empty_exec_stats) =
-        run_with_probe(None, || Execution::new(Budget::for_max_input(1024)));
-    assert_eq!(empty_exec_stats.alloc_calls, 0);
-
+fn probe_7_policy_compilation_oom_sweep() {
     let (field_ok, field_stats) = run_with_probe(None, || {
         Profile::from_field(
             FieldId::PROSE_V1,
@@ -830,12 +625,9 @@ fn probe_8_large_span_sort_oom_and_working_storage_bound() {
         .with_optional_storage_bytes(0);
 
     let (peak_tracked, stats_peak) = run_with_probe(None, || {
-        Execution::with_scope(budget, |scope| {
-            let src = scope.register_source(Input::str(&payload_cr)).unwrap();
-            let ev = scope.evaluate_in(&profile, src, &opts).unwrap();
-            assert!(matches!(ev.outcome(), Outcome::Refuse(_)));
-            scope.usage().peak_working_storage_bytes()
-        })
+        let ev = profile.evaluate_with_options(Input::str(&payload_cr), budget, &opts);
+        assert!(matches!(ev.outcome(), Outcome::Refuse(_)));
+        ev.report().usage().peak_working_storage_bytes()
     });
     assert!(
         u64::try_from(stats_peak.peak_requested).unwrap() <= peak_tracked,
@@ -962,24 +754,16 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
     ] {
         let budget = Budget::for_max_input(1024);
         let (peak_tracked, stats) = run_with_probe(None, || {
-            Execution::with_scope(budget, |scope| {
-                let src = scope.register_source(Input::str(input_str)).unwrap();
-                let ev = scope.evaluate_in(profile, src, &opts).unwrap();
-                let acc = ev.accepted().unwrap();
-                assert_eq!(acc.as_str(), expected_out, "{label}");
-                assert_eq!(acc.inner().ledger().len(), 1, "{label}");
-                assert_eq!(
-                    acc.inner()
-                        .ledger()
-                        .records()
-                        .first()
-                        .unwrap()
-                        .replacement(),
-                    expected_out,
-                    "{label}"
-                );
-                scope.usage().peak_working_storage_bytes()
-            })
+            let ev = profile.evaluate_with_options(Input::str(input_str), budget, &opts);
+            let acc = ev.accepted().unwrap();
+            assert_eq!(acc.as_str(), expected_out, "{label}");
+            assert_eq!(acc.ledger().len(), 1, "{label}");
+            assert_eq!(
+                acc.ledger().records().first().unwrap().replacement(),
+                expected_out,
+                "{label}"
+            );
+            ev.report().usage().peak_working_storage_bytes()
         });
         assert!(
             u64::try_from(stats.peak_requested).unwrap() <= peak_tracked,
@@ -990,11 +774,9 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
         // Tight working_storage_bytes (peak - 1) must fail closed without spilling.
         let tight = budget.with_working_storage_bytes(peak_tracked.saturating_sub(1));
         let (tight_out, tight_stats) = run_with_probe(None, || {
-            Execution::with_scope(tight, |scope| {
-                let src = scope.register_source(Input::str(input_str)).unwrap();
-                let ev = scope.evaluate_in(profile, src, &opts).unwrap();
-                ev.into_inner().into_outcome()
-            })
+            profile
+                .evaluate_with_options(Input::str(input_str), tight, &opts)
+                .into_outcome()
         });
         assert_eq!(
             tight_out,
@@ -1010,25 +792,16 @@ fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
 
         // Exhaustive OOM injection sweep.
         for nth in 0..=stats.alloc_calls {
-            run_with_probe(Some(nth), || {
-                Execution::with_scope(budget, |scope| {
-                    let src = match scope.register_source(Input::str(input_str)) {
-                        Ok(s) => s,
-                        Err(err) => {
-                            assert_eq!(err, text_policy::RegisterError::AllocationFailed);
-                            return;
-                        }
-                    };
-                    let ev = scope.evaluate_in(profile, src, &opts).unwrap();
-                    match ev.outcome() {
-                        Outcome::Pass(acc) => assert_eq!(acc.as_str(), expected_out),
-                        Outcome::Incomplete(ex) => {
-                            assert_eq!(*ex, Exhaustion::AllocationFailed, "{label} fail#{nth}");
-                        }
-                        Outcome::Refuse(_) => panic!("{label} unexpected refuse at fail#{nth}"),
-                    }
-                });
+            let (ev, _) = run_with_probe(Some(nth), || {
+                profile.evaluate_with_options(Input::str(input_str), budget, &opts)
             });
+            match ev.outcome() {
+                Outcome::Pass(acc) => assert_eq!(acc.as_str(), expected_out),
+                Outcome::Incomplete(ex) => {
+                    assert_eq!(*ex, Exhaustion::AllocationFailed, "{label} fail#{nth}");
+                }
+                Outcome::Refuse(_) => panic!("{label} unexpected refuse at fail#{nth}"),
+            }
         }
     }
 

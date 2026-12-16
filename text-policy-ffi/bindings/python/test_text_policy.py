@@ -73,10 +73,6 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(tp.ABI_VERSION, 1)
         self.assertEqual(ctypes.sizeof(tp.tp_budget_t), 56)
         self.assertEqual(ctypes.sizeof(tp.tp_report_options_t), 12)
-        self.assertEqual(ctypes.sizeof(tp.tp_projected_span_t), 40)
-
-        zero_proj = tp.tp_projected_span_t()
-        self.assertEqual(zero_proj.kind, tp.PROJECTION_INVALID)
 
         zero_budget = tp.Budget()
         self.assertEqual(zero_budget.input_bytes, 0)
@@ -316,9 +312,6 @@ class TestTextPolicyBindings(unittest.TestCase):
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "a\x00b")
                 self.assertEqual(ev.accepted_bytes, b"a\x00b")
-                proj = ev.project_span(2, 3, 1024)
-                self.assertEqual(proj.kind, tp.PROJECTION_EXACT)
-                self.assertEqual(proj.span, (2, 3))
 
             ev.close()
             with self.assertRaises(tp.TextPolicyError):
@@ -332,31 +325,18 @@ class TestTextPolicyBindings(unittest.TestCase):
                 assert ref is not None
                 self.assertEqual(ref["spans"], [[1, 2]])
 
-    def test_encodings_bom_nfc_span_projection_and_exhaustion(self) -> None:
+    def test_encodings_bom_nfc_and_exhaustion(self) -> None:
         budget = tp.Budget.for_max_input(1024)
         opts = tp.ReportOptions.default()
         opts.edit_map = 1
 
         with tp.Policy.compile(PROSE_UNRESTRICTED) as policy:
-            # UTF-8 BOM + "e\u0301 @name" -> "\u00e9 @name", "@name" at [7, 12) -> Exact([3, 8)).
+            # UTF-8 BOM + "e\u0301 @name" -> "\u00e9 @name".
             utf8_bom_input = b"\xef\xbb\xbfe\xcc\x81 @name"
             with policy.evaluate(utf8_bom_input, budget, opts, encoding="utf-8") as ev:
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "\u00e9 @name")
                 self.assertEqual(ev.report["consumed_signature"], [0, 3])
-                proj_name = ev.project_span(7, 12, 1024)
-                self.assertEqual(proj_name.kind, tp.PROJECTION_EXACT)
-                self.assertEqual(proj_name.span, (3, 8))
-                proj_bom = ev.project_span(0, 3, 1024)
-                self.assertEqual(proj_bom.kind, tp.PROJECTION_DELETED_LEFT)
-                self.assertEqual(proj_bom.offset, 0)
-                proj_ambig = ev.project_span(3, 4, 1024)
-                self.assertEqual(proj_ambig.kind, tp.PROJECTION_AMBIGUOUS)
-                self.assertEqual(proj_ambig.span, (0, 2))
-                proj_zero_work = ev.project_span(7, 12, 0)
-                self.assertEqual(proj_zero_work.kind, tp.PROJECTION_UNAVAILABLE)
-                with self.assertRaises(tp.TextPolicyError):
-                    ev.project_span(5, 3, 1024)
 
             # UTF-16LE BOM + "e\u0301 @name"
             utf16le = "e\u0301 @name".encode("utf-16-le")
@@ -364,9 +344,6 @@ class TestTextPolicyBindings(unittest.TestCase):
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "\u00e9 @name")
                 self.assertEqual(ev.report["consumed_signature"], [0, 2])
-                proj = ev.project_span(8, 18, 1024)
-                self.assertEqual(proj.kind, tp.PROJECTION_EXACT)
-                self.assertEqual(proj.span, (3, 8))
 
             # UTF-16BE BOM + "e\u0301 @name"
             utf16be = "e\u0301 @name".encode("utf-16-be")
@@ -374,9 +351,6 @@ class TestTextPolicyBindings(unittest.TestCase):
                 self.assertEqual(ev.outcome, tp.OUTCOME_PASS)
                 self.assertEqual(ev.accepted, "\u00e9 @name")
                 self.assertEqual(ev.report["consumed_signature"], [0, 2])
-                proj = ev.project_span(8, 18, 1024)
-                self.assertEqual(proj.kind, tp.PROJECTION_EXACT)
-                self.assertEqual(proj.span, (3, 8))
 
             # Exhaustion -> Incomplete, .accepted rejected.
             zero_budget = tp.Budget()
@@ -402,14 +376,6 @@ class TestTextPolicyBindings(unittest.TestCase):
         opts.observations = 64
         opts.refused_candidate = 1
         opts.edit_map = 1
-
-        proj_kind_map = {
-            "exact": tp.PROJECTION_EXACT,
-            "ambiguous": tp.PROJECTION_AMBIGUOUS,
-            "deleted_left": tp.PROJECTION_DELETED_LEFT,
-            "deleted_right": tp.PROJECTION_DELETED_RIGHT,
-            "unavailable": tp.PROJECTION_UNAVAILABLE,
-        }
 
         for vec in vectors:
             vid = vec["id"]
@@ -475,20 +441,6 @@ class TestTextPolicyBindings(unittest.TestCase):
                                     exp_rec["attribution"],
                                     f"{rctx}.attribution",
                                 )
-
-                            for idx, p in enumerate(exp.get("edit_map_projections", [])):
-                                start, end = p["original"]
-                                proj = ev.project_span(start, end, 1024)
-                                exp_p = p["expected"]
-                                self.assertEqual(
-                                    proj.kind,
-                                    proj_kind_map[exp_p["kind"]],
-                                    f"{vid}.proj[{idx}]",
-                                )
-                                if exp_p["kind"] == "exact":
-                                    self.assertEqual(list(proj.span or ()), exp_p["span"])
-                                elif exp_p["kind"] == "ambiguous":
-                                    self.assertEqual(list(proj.span or ()), exp_p["covering"])
 
                         elif exp["outcome"] == "refuse":
                             self.assertEqual(ev.outcome, tp.OUTCOME_REFUSE)

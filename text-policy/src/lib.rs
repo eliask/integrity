@@ -22,7 +22,6 @@ mod profile;
 mod scan;
 #[cfg(feature = "anatomy")]
 mod scripts;
-pub mod trace;
 
 pub use canonical::{
     CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, JcsInt, JcsObject, JcsValue,
@@ -31,17 +30,16 @@ pub use canonical::{
     hex_digest, sha256, sha256_hex, write_jcs_string,
 };
 pub use evaluation::*;
-pub use execution::*;
+pub use execution::{ACCOUNTING_EDITION, Budget, ExecutionUsage};
 pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
     decode_ingress_with_accounting,
 };
-pub use ledger::{RawReplayRecord, RepairLedger, RepairRecord, ReplayError};
+pub use ledger::{RepairLedger, RepairRecord};
 pub use location::{
-    Affinity, Anchor, Attribution, CoalescedRecord, EditBlock, EditMap, EditPass, IngressMap,
-    IngressMapBuildError, IngressMapBuilder, Offset, OffsetUnit, ProjectedSpan, SourceEncoding,
-    SourceId, SourceInfo, SourceStage, Span, SpanSet,
+    Affinity, Anchor, Attribution, Offset, OffsetUnit, SourceEncoding, SourceId, SourceInfo,
+    SourceStage, Span, SpanSet,
 };
 pub use policy::{
     BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,

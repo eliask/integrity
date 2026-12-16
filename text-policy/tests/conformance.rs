@@ -660,7 +660,7 @@ fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks()
             );
             assert_eq!(
                 prose_unrestricted
-                    .evaluate(s.as_str(), FULL)
+                    .evaluate_with_options(s.as_str(), FULL, &ReportOptions::default())
                     .accepted()
                     .unwrap()
                     .as_str(),
@@ -931,14 +931,16 @@ fn a_single_cluster_can_exhaust_a_byte_or_work_budget() {
         .limit(Unit::Graphemes, 1);
     let graphemes = limit.clone().compile().unwrap();
     assert!(matches!(
-        graphemes.evaluate(Input::str(&input), FULL).outcome(),
+        graphemes
+            .evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default())
+            .outcome(),
         Outcome::Pass(_)
     ));
     let bytes = limit
         .limit(Unit::Bytes, (input.len() - 1) as u64)
         .compile()
         .unwrap();
-    let eval = bytes.evaluate(Input::str(&input), FULL);
+    let eval = bytes.evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default());
     let Outcome::Refuse(refused) = eval.outcome() else {
         panic!("expected limit refusal");
     };

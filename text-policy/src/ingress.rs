@@ -175,7 +175,7 @@ impl fmt::Display for EncodingFailure {
 
 impl std::error::Error for EncodingFailure {}
 
-/// Validated, signature-normalized UTF-8 text and its ingress provenance map.
+/// Validated, signature-normalized UTF-8 text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecodedIngress<'a> {
     text: Cow<'a, str>,
@@ -189,18 +189,13 @@ impl<'a> DecodedIngress<'a> {
         &self.text
     }
 
-    /// Correspondence map between original input coordinates and decoded UTF-8 bytes.
-    pub const fn map(&self) -> &IngressMap {
-        &self.map
-    }
-
     /// Original-coordinate span of a consumed leading byte-order mark, if any.
     pub const fn consumed_signature(&self) -> Option<Span> {
         self.consumed_signature
     }
 
     /// Consume into `(text, map, consumed_signature)`.
-    pub fn into_parts(self) -> (Cow<'a, str>, IngressMap, Option<Span>) {
+    pub(crate) fn into_parts(self) -> (Cow<'a, str>, IngressMap, Option<Span>) {
         (self.text, self.map, self.consumed_signature)
     }
 }
@@ -230,10 +225,7 @@ pub fn decode_ingress<'a>(
     budget: Budget,
 ) -> IngressDecode<'a> {
     let mut storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(
-        WorkMeter::with_cancel(budget.work(), None),
-        Some(&mut storage),
-    );
+    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut storage));
     map_public_decode(decode_ingress_tracked(
         input,
         config,
@@ -839,9 +831,6 @@ fn push_decoded_char<S: IngressSink + ?Sized>(
     builder
         .try_push_scalar_tracked(dec_step, orig_step, accounting.storage())
         .map_err(|err| match err {
-            IngressTrackFail::Build(IngressMapBuildError::AllocationFailed) => {
-                Exhaustion::AllocationFailed
-            }
             IngressTrackFail::Build(
                 IngressMapBuildError::InvalidStep | IngressMapBuildError::Overflow,
             ) => Exhaustion::InputBytes,

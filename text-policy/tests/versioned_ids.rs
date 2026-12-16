@@ -5,8 +5,8 @@ use std::collections::{BTreeSet, HashSet};
 
 use text_policy::{
     Budget, BuildError, DecidingTarget, FieldId, Outcome, PackId, PackSet, PolicyBuilder,
-    PolicyMatcher, Profile, RefusalClass, RefusalReason, RepairImpact, Repertoire, RuleAction,
-    RuleEntry, RuleId, UnknownId,
+    PolicyMatcher, Profile, RefusalClass, RefusalReason, RepairImpact, Repertoire, ReportOptions,
+    RuleAction, RuleEntry, RuleId, UnknownId,
 };
 
 const BUDGET: Budget = Budget::new()
@@ -259,13 +259,13 @@ fn repertoire_and_builder_reject_conflicts_and_accept_all_rules() {
     let profile = Profile::from_resolved_policy(resolved).unwrap();
     assert_eq!(
         profile
-            .evaluate("こんにちは", BUDGET)
+            .evaluate_with_options("こんにちは", BUDGET, &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
         "こんにちは"
     );
-    let ev_bidi = profile.evaluate("a\u{202E}b", BUDGET);
+    let ev_bidi = profile.evaluate_with_options("a\u{202E}b", BUDGET, &ReportOptions::default());
     assert!(matches!(
         ev_bidi.outcome(),
         Outcome::Refuse(refused) if refused.deciding_refusal().class() == RefusalClass::Rule
@@ -289,13 +289,13 @@ fn repertoire_and_builder_reject_conflicts_and_accept_all_rules() {
     let latin_profile = Profile::from_resolved_policy(latin_resolved).unwrap();
     assert_eq!(
         latin_profile
-            .evaluate("hello", BUDGET)
+            .evaluate_with_options("hello", BUDGET, &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
         "hello"
     );
-    let ev_rep = latin_profile.evaluate("pаypal", BUDGET);
+    let ev_rep = latin_profile.evaluate_with_options("pаypal", BUDGET, &ReportOptions::default());
     assert!(matches!(
         ev_rep.outcome(),
         Outcome::Refuse(refused) if refused.deciding_refusal().class() == RefusalClass::Rule
