@@ -9,18 +9,13 @@ use bounded_unicode::{Edition, grapheme};
 
 use crate::accounting::{Accounting, MatchControl, WorkMeter, require_output_bytes};
 use crate::execution::{
-    AdmissionRequirements, Execution, ExecutionError, ExecutionUsage, SourceHandle, StorageAccount,
-    TrackedString, TrackedVec, WeakIdentity, Workspace, input_byte_len, merge_spans_to_attribution,
+    ExecutionUsage, StorageAccount, TrackedString, TrackedVec, input_byte_len,
+    merge_spans_to_attribution,
 };
 use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
 use crate::ledger::replay_entries_tracked;
 use crate::location::{SourceList, SpanComputeError};
 use crate::profile::{RepairConflictCause, rewrite};
-use crate::trace::{
-    EvaluationObserver, RuleEventKind, RuleTraceEvent, SemanticStage, SnapshotKind,
-    StageCompletion, StageDecidingRole, StageDisposition, StageEstablishment,
-    StageObservationRecord, StageResult,
-};
 use crate::{
     Attribution, BomMode, Budget, Classes, Counts, EditMap, EditPass, EncodingFailure, FieldId,
     FindingKind, IngressConfig, Input, Offset, OffsetUnit, PolicyMatcher, Profile, RepairLedger,
@@ -33,7 +28,7 @@ const DECODED_SOURCE: SourceId = SourceId::new(2);
 const OUTPUT_SOURCE: SourceId = SourceId::new(3);
 const REFUSED_CANDIDATE_SOURCE: SourceId = SourceId::new(4);
 
-/// Complete result of an infallible single-field [`Profile::evaluate`] call.
+/// Complete result of an infallible single-field [`Profile::evaluate_with_options`] call.
 #[must_use]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evaluation<'a> {
@@ -113,8 +108,6 @@ pub struct Accepted<'a> {
     ledger: RepairLedger,
     edit_map: Option<EditMap>,
     consumed_signature: Option<Span>,
-    source_id: Option<SourceId>,
-    execution_identity: Option<WeakIdentity>,
 }
 
 impl<'a> Accepted<'a> {
@@ -148,23 +141,6 @@ impl<'a> Accepted<'a> {
         self.consumed_signature
     }
 
-    /// Assigned [`SourceId`] for this accepted output within its [`Execution`], if evaluated
-    /// via [`Profile::evaluate_in`] or [`Profile::evaluate_into`].
-    pub const fn source_id(&self) -> Option<SourceId> {
-        self.source_id
-    }
-
-    /// Re-enter this accepted output as a [`SourceHandle`] on the same [`Execution`],
-    /// preserving provenance back to the root registered source.
-    ///
-    /// Returns `None` for one-shot [`Profile::evaluate`] results or inside a branded
-    /// [`Execution::with_scope`] block (use `BrandedAccepted::as_source_handle` there).
-    pub fn as_source_handle(&self) -> Option<SourceHandle<'_>> {
-        let id = self.source_id?;
-        let identity = self.execution_identity.as_ref()?.to_handle_identity();
-        Some(SourceHandle::new(id, Input::Str(self.as_str()), identity))
-    }
-
     fn try_into_owned(self) -> Result<Accepted<'static>, Exhaustion> {
         Ok(Accepted {
             text: try_cow_into_owned(self.text)?,
@@ -172,8 +148,6 @@ impl<'a> Accepted<'a> {
             ledger: self.ledger,
             edit_map: self.edit_map,
             consumed_signature: self.consumed_signature,
-            source_id: self.source_id,
-            execution_identity: self.execution_identity,
         })
     }
 }
@@ -949,10 +923,7 @@ pub fn inspect_input<'a>(
         return MeasureOutcome::Incomplete(Exhaustion::Internal);
     };
     let mut mandatory_storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(
-        WorkMeter::with_cancel(budget.work(), None),
-        Some(&mut mandatory_storage),
-    );
+    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut mandatory_storage));
     let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
     let dec_info = SourceInfo::new(
         DECODED_SOURCE,
@@ -1000,10 +971,7 @@ pub fn inspect_input<'a>(
         .optional_storage_bytes()
         .unwrap_or(remaining_mandatory_storage);
     let mut opt_storage = StorageAccount::new(opt_storage_limit);
-    let mut opt_acct = Accounting::new(
-        WorkMeter::with_cancel(opt_work_limit, None),
-        Some(&mut opt_storage),
-    );
+    let mut opt_acct = Accounting::new(WorkMeter::new(opt_work_limit), Some(&mut opt_storage));
 
     let output_info = SourceInfo::new(
         OUTPUT_SOURCE,
@@ -1054,157 +1022,6 @@ pub fn inspect_input<'a>(
         consumed_signature,
         usage,
     })
-}
-
-pub(crate) fn inspect_in_execution(
-    source: SourceHandle<'_>,
-    edition: Edition,
-    execution: &mut Execution<'_>,
-    options: &ReportOptions,
-    mandatory_counts: bool,
-) -> Result<MeasureOutcome, ExecutionError> {
-    execution.validate_handle(&source)?;
-    if execution.is_cancelled() {
-        return Ok(MeasureOutcome::Incomplete(Exhaustion::Cancelled));
-    }
-
-    let usage_before = execution.usage();
-    let baseline_live = execution.persistent_live_bytes();
-    let orig_id = source.id();
-    let Some(dec_id) = execution.alloc_source_id() else {
-        return Ok(MeasureOutcome::Incomplete(Exhaustion::WorkingStorage));
-    };
-    let Some(out_id) = execution.alloc_source_id() else {
-        return Ok(MeasureOutcome::Incomplete(Exhaustion::WorkingStorage));
-    };
-
-    let input = source.input();
-    let orig_info = input.source_info(orig_id, SourceStage::Original);
-    let dec_info = SourceInfo::new(
-        dec_id,
-        SourceEncoding::Utf8,
-        OffsetUnit::Bytes,
-        SourceStage::Decoded,
-    );
-    let output_info = SourceInfo::new(
-        out_id,
-        SourceEncoding::Utf8,
-        OffsetUnit::Bytes,
-        SourceStage::Output,
-    );
-
-    let output_limit = execution.remaining_output_bytes();
-    let decoded = {
-        let mut acct = execution.mandatory_accounting();
-        let res = decode_ingress_tracked(
-            input,
-            IngressConfig::default(),
-            orig_id,
-            dec_id,
-            u64::MAX,
-            output_limit,
-            &mut acct,
-        );
-        let rem = acct.work.remaining();
-        execution.set_remaining_work(rem);
-        match res {
-            TrackedIngressDecode::Decoded(d) => d,
-            TrackedIngressDecode::InvalidEncoding(failure) => {
-                execution
-                    .mandatory_storage_mut()
-                    .restore_live(baseline_live);
-                return Ok(MeasureOutcome::InvalidEncoding(failure));
-            }
-            TrackedIngressDecode::Incomplete(ex) => {
-                execution
-                    .mandatory_storage_mut()
-                    .restore_live(baseline_live);
-                return Ok(MeasureOutcome::Incomplete(ex));
-            }
-        }
-    };
-
-    let (text, ingress_map, consumed_signature) = decoded.into_parts();
-    if let Cow::Owned(ref owned) = text
-        && let Err(ex) =
-            execution.charge_output_bytes(u64::try_from(owned.len()).unwrap_or(u64::MAX))
-    {
-        execution
-            .mandatory_storage_mut()
-            .restore_live(baseline_live);
-        return Ok(MeasureOutcome::Incomplete(ex));
-    }
-
-    let (counts, counts_state) = if mandatory_counts {
-        let mut acct = execution.mandatory_accounting();
-        let res = measure_str(edition, &text, &mut acct.work);
-        let rem = acct.work.remaining();
-        execution.set_remaining_work(rem);
-        match res {
-            Ok(counts) => (Some(counts), SectionState::Complete),
-            Err(ex) => {
-                execution
-                    .mandatory_storage_mut()
-                    .restore_live(baseline_live);
-                return Ok(MeasureOutcome::Incomplete(ex));
-            }
-        }
-    } else if options.counts {
-        let mut opt_acct = execution.optional_accounting();
-        let res = measure_str(edition, &text, &mut opt_acct.work);
-        let opt_rem = opt_acct.work.remaining();
-        execution.set_remaining_optional_work(opt_rem);
-        match res {
-            Ok(counts) => (Some(counts), SectionState::Complete),
-            Err(ex) => (None, SectionState::Incomplete(ex)),
-        }
-    } else {
-        (None, SectionState::Omitted)
-    };
-
-    execution
-        .mandatory_storage_mut()
-        .restore_live(baseline_live);
-
-    let (observations, observations_state, omitted_observations) = if options.observations > 0 {
-        if let Some(edit_map) = EditMap::with_ingress(ingress_map, output_info) {
-            let mut opt_acct = execution.optional_accounting();
-            let res = collect_observations(
-                edition,
-                &text,
-                &edit_map,
-                options.observations,
-                options.exclude_plain_ascii_whitespace,
-                &mut opt_acct,
-            );
-            let opt_rem = opt_acct.work.remaining();
-            execution.set_remaining_optional_work(opt_rem);
-            execution.optional_storage_mut().restore_live(0);
-            res
-        } else {
-            (
-                Vec::new(),
-                SectionState::Incomplete(Exhaustion::Internal),
-                0,
-            )
-        }
-    } else {
-        (Vec::new(), SectionState::Omitted, 0)
-    };
-
-    let usage = usage_delta(usage_before, execution.usage());
-
-    Ok(MeasureOutcome::Complete(MeasureReport {
-        edition,
-        counts,
-        counts_state,
-        observations,
-        observations_state,
-        omitted_observations,
-        sources: SourceList::from_2(orig_info, dec_info),
-        consumed_signature,
-        usage,
-    }))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1695,175 +1512,15 @@ enum CoreOutcome {
     Incomplete(Exhaustion),
 }
 
-const fn exhaustion_reason(ex: Exhaustion) -> &'static str {
-    match ex {
-        Exhaustion::InputBytes => "input-bytes",
-        Exhaustion::OutputBytes => "output-bytes",
-        Exhaustion::WorkingStorage => "working-storage",
-        Exhaustion::Work => "work",
-        Exhaustion::Cancelled => "cancelled",
-        Exhaustion::AllocationFailed => "allocation-failed",
-        Exhaustion::Internal => "internal",
-    }
-}
-
-fn emit_unreached_range<O: EvaluationObserver>(
-    observer: &mut O,
-    from_idx: usize,
-    to_inclusive: usize,
-    stop_reason: &'static str,
-) {
-    let Some(stages) = SemanticStage::ALL.get(from_idx..=to_inclusive) else {
-        return;
-    };
-    for &stage in stages {
-        observer.on_stage(StageObservationRecord {
-            stage,
-            implementation_pass: None,
-            disposition: StageDisposition::UnreachedProven,
-            completion: StageCompletion::Unknown,
-            establishment: StageEstablishment::NotEstablished,
-            result: StageResult::Unknown,
-            deciding_role: StageDecidingRole::DoesNotDecide,
-            findings: None,
-            stop_reason: Some(stop_reason),
-            exclusive_mandatory_work: Some(0),
-        });
-    }
-}
-
-fn emit_optional_unreached<O: EvaluationObserver>(observer: &mut O, stop_reason: &'static str) {
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::OptionalReports,
-        implementation_pass: None,
-        disposition: StageDisposition::UnreachedProven,
-        completion: StageCompletion::Unknown,
-        establishment: StageEstablishment::NotEstablished,
-        result: StageResult::Unknown,
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: None,
-        stop_reason: Some(stop_reason),
-        exclusive_mandatory_work: Some(0),
-    });
-}
-
-fn emit_fast_path_certified_stages<O: EvaluationObserver>(
-    plan: &crate::profile::CompiledPlan,
-    observer: &mut O,
-) {
-    let reason = "certified by clean-fast-path";
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::PrelimRepairs,
-        implementation_pass: None,
-        disposition: if plan.has_prelim_repairs() {
-            StageDisposition::UnreachedProven
-        } else {
-            StageDisposition::OmittedByPolicy
-        },
-        completion: StageCompletion::ShortCircuited,
-        establishment: StageEstablishment::ByConstruction,
-        result: StageResult::Unchanged,
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(0),
-        stop_reason: Some(reason),
-        exclusive_mandatory_work: Some(0),
-    });
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::CandidateChecks,
-        implementation_pass: None,
-        disposition: if plan.has_candidate_matchers() {
-            StageDisposition::UnreachedProven
-        } else {
-            StageDisposition::OmittedByPolicy
-        },
-        completion: StageCompletion::ShortCircuited,
-        establishment: StageEstablishment::ByConstruction,
-        result: StageResult::Satisfied,
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(0),
-        stop_reason: Some(reason),
-        exclusive_mandatory_work: Some(0),
-    });
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::NfcRepair,
-        implementation_pass: None,
-        disposition: if plan.repair_nfc {
-            StageDisposition::UnreachedProven
-        } else {
-            StageDisposition::OmittedByPolicy
-        },
-        completion: StageCompletion::ShortCircuited,
-        establishment: StageEstablishment::ByConstruction,
-        result: StageResult::Unchanged,
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(0),
-        stop_reason: Some(reason),
-        exclusive_mandatory_work: Some(0),
-    });
-    let has_post = plan.has_postcondition_matchers() || plan.has_output_matchers_after_nfc();
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::Postconditions,
-        implementation_pass: None,
-        disposition: if has_post {
-            StageDisposition::UnreachedProven
-        } else {
-            StageDisposition::OmittedByPolicy
-        },
-        completion: StageCompletion::ShortCircuited,
-        establishment: StageEstablishment::ByConstruction,
-        result: StageResult::Satisfied,
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(0),
-        stop_reason: Some(reason),
-        exclusive_mandatory_work: Some(0),
-    });
-    let has_limits = plan.has_any_limits();
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::OutputLimits,
-        implementation_pass: None,
-        disposition: if has_limits {
-            StageDisposition::Executed
-        } else {
-            StageDisposition::OmittedByPolicy
-        },
-        completion: StageCompletion::ShortCircuited,
-        establishment: StageEstablishment::Reused,
-        result: StageResult::Satisfied,
-        deciding_role: if has_limits {
-            StageDecidingRole::Contributes
-        } else {
-            StageDecidingRole::DoesNotDecide
-        },
-        findings: Some(0),
-        stop_reason: Some("limits checked by clean-fast-path"),
-        exclusive_mandatory_work: Some(0),
-    });
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::AttributionLedger,
-        implementation_pass: None,
-        disposition: StageDisposition::Executed,
-        completion: StageCompletion::ShortCircuited,
-        establishment: StageEstablishment::ByConstruction,
-        result: StageResult::Unchanged,
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(0),
-        stop_reason: Some("zero edits certified by clean-fast-path"),
-        exclusive_mandatory_work: Some(0),
-    });
-}
-
-pub(crate) fn evaluate_one_shot_observed<'a, O: EvaluationObserver>(
+pub(crate) fn evaluate_one_shot<'a>(
     profile: &Profile,
     input: Input<'a>,
     budget: Budget,
     options: &ReportOptions,
-    observer: &mut O,
 ) -> Evaluation<'a> {
-    evaluate_one_shot_with_modes_observed(profile, input, budget, options, true, true, observer)
+    evaluate_one_shot_with_modes(profile, input, budget, options, true, true)
 }
 
-#[cfg(test)]
-#[allow(dead_code)]
 fn evaluate_one_shot_with_modes<'a>(
     profile: &Profile,
     input: Input<'a>,
@@ -1872,37 +1529,12 @@ fn evaluate_one_shot_with_modes<'a>(
     allow_fast_path: bool,
     allow_nfc_closure_skip: bool,
 ) -> Evaluation<'a> {
-    let mut noop = crate::trace::NoopObserver;
-    evaluate_one_shot_with_modes_observed(
-        profile,
-        input,
-        budget,
-        options,
-        allow_fast_path,
-        allow_nfc_closure_skip,
-        &mut noop,
-    )
-}
-
-fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
-    profile: &Profile,
-    input: Input<'a>,
-    budget: Budget,
-    options: &ReportOptions,
-    allow_fast_path: bool,
-    allow_nfc_closure_skip: bool,
-    observer: &mut O,
-) -> Evaluation<'a> {
     let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
     let policy = policy_identity(profile);
 
     let mut mandatory_storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(
-        WorkMeter::with_cancel(budget.work(), None),
-        Some(&mut mandatory_storage),
-    );
+    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut mandatory_storage));
 
-    let decode_work_before = acct.work.spent();
     let decoded_ingress = match decode_ingress_tracked(
         input,
         profile.plan().ingress,
@@ -1914,7 +1546,6 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
     ) {
         TrackedIngressDecode::Decoded(d) => d,
         TrackedIngressDecode::InvalidEncoding(failure) => {
-            let decode_work_delta = acct.work.spent().saturating_sub(decode_work_before);
             let consumed_signature = consumed_signature_on_invalid_encoding(
                 input,
                 profile.plan().ingress,
@@ -1935,20 +1566,6 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
                 live_optional_storage_bytes: 0,
                 peak_optional_storage_bytes: 0,
             };
-            observer.on_stage(StageObservationRecord {
-                stage: SemanticStage::IntakeDecode,
-                implementation_pass: Some("strict-ingress-decode"),
-                disposition: StageDisposition::Executed,
-                completion: StageCompletion::Interrupted,
-                establishment: StageEstablishment::Scanned,
-                result: StageResult::Matched,
-                deciding_role: StageDecidingRole::Decides,
-                findings: Some(1),
-                stop_reason: Some("invalid-encoding"),
-                exclusive_mandatory_work: Some(decode_work_delta),
-            });
-            emit_unreached_range(observer, 1, 8, "stopped at intake-decode");
-            observer.on_finish(usage.work, usage.optional_work);
             return invalid_encoding_evaluation(
                 failure,
                 consumed_signature,
@@ -1958,7 +1575,6 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
             );
         }
         TrackedIngressDecode::Incomplete(ex) => {
-            let decode_work_delta = acct.work.spent().saturating_sub(decode_work_before);
             let usage = ExecutionUsage {
                 input_bytes: 0,
                 output_bytes: 0,
@@ -1969,20 +1585,6 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
                 live_optional_storage_bytes: 0,
                 peak_optional_storage_bytes: 0,
             };
-            observer.on_stage(StageObservationRecord {
-                stage: SemanticStage::IntakeDecode,
-                implementation_pass: Some("strict-ingress-decode"),
-                disposition: StageDisposition::Executed,
-                completion: StageCompletion::Interrupted,
-                establishment: StageEstablishment::NotEstablished,
-                result: StageResult::Unknown,
-                deciding_role: StageDecidingRole::Decides,
-                findings: None,
-                stop_reason: Some(exhaustion_reason(ex)),
-                exclusive_mandatory_work: Some(decode_work_delta),
-            });
-            emit_unreached_range(observer, 1, 8, "stopped at intake-decode");
-            observer.on_finish(usage.work, usage.optional_work);
             return incomplete_evaluation(
                 ex,
                 policy,
@@ -1992,27 +1594,7 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
             );
         }
     };
-    let decode_work_delta = acct.work.spent().saturating_sub(decode_work_before);
     let (decoded, ingress_map, consumed_signature) = decoded_ingress.into_parts();
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::IntakeDecode,
-        implementation_pass: Some("strict-ingress-decode"),
-        disposition: StageDisposition::Executed,
-        completion: StageCompletion::Completed,
-        establishment: StageEstablishment::Scanned,
-        result: if consumed_signature.is_some() {
-            StageResult::Changed
-        } else {
-            StageResult::Unchanged
-        },
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(0),
-        stop_reason: None,
-        exclusive_mandatory_work: Some(decode_work_delta),
-    });
-    if observer.wants_snapshots() {
-        observer.on_snapshot(SnapshotKind::Decoded, decoded.as_ref());
-    }
 
     let input_bytes = input_byte_len(input).unwrap_or(0);
     let decoded_output_bytes = match decoded {
@@ -2033,8 +1615,6 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
             live_optional_storage_bytes: 0,
             peak_optional_storage_bytes: 0,
         };
-        emit_unreached_range(observer, 1, 8, "internal edit-map error");
-        observer.on_finish(usage.work, usage.optional_work);
         return incomplete_evaluation(
             Exhaustion::Internal,
             policy,
@@ -2048,7 +1628,7 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
     let mut temporary_buf = TrackedString::new();
     let output_limit = budget.output_bytes();
 
-    let core_out = run_core_with_modes_observed(
+    let core_out = run_core_with_modes(
         profile,
         decoded.as_ref(),
         output_limit,
@@ -2059,7 +1639,6 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
         &mut acct,
         allow_fast_path,
         allow_nfc_closure_skip,
-        observer,
     );
 
     match core_out {
@@ -2081,10 +1660,8 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
             let opt_work_limit = budget.optional_work().unwrap_or(rem_work);
             let opt_storage_limit = budget.optional_storage_bytes().unwrap_or(rem_storage);
             let mut opt_storage = StorageAccount::new(opt_storage_limit);
-            let mut opt_acct = Accounting::new(
-                WorkMeter::with_cancel(opt_work_limit, None),
-                Some(&mut opt_storage),
-            );
+            let mut opt_acct =
+                Accounting::new(WorkMeter::new(opt_work_limit), Some(&mut opt_storage));
             let mut usage = ExecutionUsage {
                 input_bytes,
                 output_bytes: decoded_output_bytes.saturating_add(if changed {
@@ -2099,7 +1676,7 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
                 live_optional_storage_bytes: 0,
                 peak_optional_storage_bytes: 0,
             };
-            finish_pass_evaluation_observed(
+            finish_pass_evaluation(
                 profile,
                 policy,
                 decoded_backup.as_deref(),
@@ -2114,11 +1691,8 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
                 dec_info,
                 out_info,
                 options,
-                None,
-                None,
                 &mut opt_acct,
                 &mut usage,
-                observer,
             )
         }
         CoreOutcome::Refuse { changed, detail } => {
@@ -2128,10 +1702,8 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
                 .optional_storage_bytes()
                 .unwrap_or(mandatory_storage.remaining());
             let mut opt_storage = StorageAccount::new(opt_storage_limit);
-            let mut opt_acct = Accounting::new(
-                WorkMeter::with_cancel(opt_work_limit, None),
-                Some(&mut opt_storage),
-            );
+            let mut opt_acct =
+                Accounting::new(WorkMeter::new(opt_work_limit), Some(&mut opt_storage));
             let (decoded_backup, owned_cand): (Option<Cow<'a, str>>, Option<Cow<'a, str>>) =
                 if changed {
                     let cand = if u64::try_from(output_buf.inner.len()).unwrap_or(u64::MAX)
@@ -2155,7 +1727,7 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
                 live_optional_storage_bytes: 0,
                 peak_optional_storage_bytes: 0,
             };
-            finish_refusal_evaluation_observed(
+            finish_refusal_evaluation(
                 profile,
                 detail,
                 policy,
@@ -2170,7 +1742,6 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
                 output_limit,
                 &mut opt_acct,
                 &mut usage,
-                observer,
             )
         }
         CoreOutcome::Incomplete(ex) => {
@@ -2184,8 +1755,6 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
                 live_optional_storage_bytes: 0,
                 peak_optional_storage_bytes: 0,
             };
-            emit_optional_unreached(observer, exhaustion_reason(ex));
-            observer.on_finish(usage.work, usage.optional_work);
             incomplete_evaluation(
                 ex,
                 policy,
@@ -2195,687 +1764,10 @@ fn evaluate_one_shot_with_modes_observed<'a, O: EvaluationObserver>(
             )
         }
     }
-}
-
-trait SharedBuffers<'src, 'out> {
-    fn reserve_on_entry(&mut self, execution: &mut Execution<'_>) -> Result<(), Exhaustion>;
-    fn buffers(&mut self) -> (&mut TrackedString, &mut TrackedString);
-    fn into_pass_text(
-        self,
-        changed: bool,
-        decoded_already_charged: bool,
-        decoded: Cow<'src, str>,
-        execution: &mut Execution<'_>,
-    ) -> Result<(Option<Cow<'src, str>>, Cow<'out, str>), Exhaustion>;
-    fn into_refused_candidate(
-        self,
-        changed: bool,
-        decoded: Cow<'src, str>,
-        output_limit: u64,
-    ) -> (Option<Cow<'src, str>>, Option<Cow<'out, str>>);
-}
-
-struct DirectBuffers {
-    output: TrackedString,
-    temporary: TrackedString,
-}
-
-impl<'a> SharedBuffers<'a, 'a> for DirectBuffers {
-    fn reserve_on_entry(&mut self, _execution: &mut Execution<'_>) -> Result<(), Exhaustion> {
-        Ok(())
-    }
-
-    fn buffers(&mut self) -> (&mut TrackedString, &mut TrackedString) {
-        (&mut self.output, &mut self.temporary)
-    }
-
-    fn into_pass_text(
-        self,
-        changed: bool,
-        _decoded_already_charged: bool,
-        decoded: Cow<'a, str>,
-        _execution: &mut Execution<'_>,
-    ) -> Result<(Option<Cow<'a, str>>, Cow<'a, str>), Exhaustion> {
-        if changed {
-            Ok((Some(decoded), Cow::Owned(self.output.inner)))
-        } else {
-            Ok((None, decoded))
-        }
-    }
-
-    fn into_refused_candidate(
-        self,
-        changed: bool,
-        decoded: Cow<'a, str>,
-        output_limit: u64,
-    ) -> (Option<Cow<'a, str>>, Option<Cow<'a, str>>) {
-        if changed {
-            let cand = if u64::try_from(self.output.inner.len()).unwrap_or(u64::MAX) <= output_limit
-            {
-                Some(Cow::Owned(self.output.inner))
-            } else {
-                None
-            };
-            (Some(decoded), cand)
-        } else {
-            (None, Some(decoded))
-        }
-    }
-}
-
-struct WorkspaceBuffers<'ws> {
-    workspace: &'ws mut Workspace,
-}
-
-impl<'src, 'ws> SharedBuffers<'src, 'ws> for WorkspaceBuffers<'ws> {
-    fn reserve_on_entry(&mut self, execution: &mut Execution<'_>) -> Result<(), Exhaustion> {
-        self.workspace.reset();
-        let ws_retained = self.workspace.retained_bytes();
-        execution
-            .mandatory_storage_mut()
-            .reserve(ws_retained)
-            .map_err(|()| Exhaustion::WorkingStorage)
-    }
-
-    fn buffers(&mut self) -> (&mut TrackedString, &mut TrackedString) {
-        (&mut self.workspace.output, &mut self.workspace.temporary)
-    }
-
-    fn into_pass_text(
-        self,
-        changed: bool,
-        decoded_already_charged: bool,
-        decoded: Cow<'src, str>,
-        execution: &mut Execution<'_>,
-    ) -> Result<(Option<Cow<'src, str>>, Cow<'ws, str>), Exhaustion> {
-        if !changed {
-            let bytes = u64::try_from(decoded.len()).unwrap_or(u64::MAX);
-            if !decoded_already_charged {
-                require_output_bytes(bytes, execution.remaining_output_bytes())?;
-            }
-            self.workspace.output.inner.clear();
-            let mut acct = execution.mandatory_accounting();
-            let res = acct.work.read(decoded.len()).and_then(|()| {
-                acct.push_str_tracked(
-                    &mut self.workspace.output.inner,
-                    &mut self.workspace.output.requested_cap,
-                    decoded.as_ref(),
-                )
-            });
-            let rem = acct.work.remaining();
-            execution.set_remaining_work(rem);
-            res?;
-            if !decoded_already_charged {
-                execution.charge_output_bytes(bytes)?;
-            }
-        }
-        Ok((Some(decoded), Cow::Borrowed(self.workspace.output.as_str())))
-    }
-
-    fn into_refused_candidate(
-        self,
-        changed: bool,
-        decoded: Cow<'src, str>,
-        output_limit: u64,
-    ) -> (Option<Cow<'src, str>>, Option<Cow<'ws, str>>) {
-        let cand = if changed
-            && u64::try_from(self.workspace.output.inner.len()).unwrap_or(u64::MAX) <= output_limit
-        {
-            Some(Cow::Borrowed(self.workspace.output.as_str()))
-        } else {
-            None
-        };
-        (Some(decoded), cand)
-    }
-}
-
-pub(crate) fn evaluate_in_execution_observed<'a, O: EvaluationObserver>(
-    profile: &Profile,
-    source: SourceHandle<'a>,
-    execution: &mut Execution<'_>,
-    requirements: &AdmissionRequirements,
-    options: &ReportOptions,
-    observer: &mut O,
-) -> Evaluation<'a> {
-    evaluate_shared_observed(
-        profile,
-        source,
-        execution,
-        DirectBuffers {
-            output: TrackedString::new(),
-            temporary: TrackedString::new(),
-        },
-        requirements,
-        options,
-        observer,
-    )
-}
-
-pub(crate) fn evaluate_into_execution_observed<'ws, O: EvaluationObserver>(
-    profile: &Profile,
-    source: SourceHandle<'_>,
-    execution: &mut Execution<'_>,
-    workspace: &'ws mut Workspace,
-    requirements: &AdmissionRequirements,
-    options: &ReportOptions,
-    observer: &mut O,
-) -> Evaluation<'ws> {
-    evaluate_shared_observed(
-        profile,
-        source,
-        execution,
-        WorkspaceBuffers { workspace },
-        requirements,
-        options,
-        observer,
-    )
-}
-
-const fn usage_delta(before: ExecutionUsage, after: ExecutionUsage) -> ExecutionUsage {
-    ExecutionUsage {
-        input_bytes: after.input_bytes.saturating_sub(before.input_bytes),
-        output_bytes: after.output_bytes.saturating_sub(before.output_bytes),
-        work: after.work.saturating_sub(before.work),
-        optional_work: after.optional_work.saturating_sub(before.optional_work),
-        live_working_storage_bytes: after.live_working_storage_bytes,
-        peak_working_storage_bytes: after.peak_working_storage_bytes,
-        live_optional_storage_bytes: after.live_optional_storage_bytes,
-        peak_optional_storage_bytes: after.peak_optional_storage_bytes,
-    }
-}
-
-fn evaluate_shared_observed<'src, 'out, B: SharedBuffers<'src, 'out>, O: EvaluationObserver>(
-    profile: &Profile,
-    source: SourceHandle<'src>,
-    execution: &mut Execution<'_>,
-    mut buffers: B,
-    requirements: &AdmissionRequirements,
-    options: &ReportOptions,
-    observer: &mut O,
-) -> Evaluation<'out> {
-    let usage_before = execution.usage();
-    let orig_id = source.id();
-    let input = source.input();
-    let orig_info = input.source_info(orig_id, SourceStage::Original);
-    let policy = policy_identity(profile);
-
-    if execution.is_cancelled() {
-        let usage = usage_delta(usage_before, execution.usage());
-        emit_unreached_range(observer, 0, 8, "cancelled before intake-decode");
-        observer.on_finish(usage.work, usage.optional_work);
-        return incomplete_evaluation(
-            Exhaustion::Cancelled,
-            policy,
-            SourceList::from_1(orig_info),
-            options,
-            usage,
-        );
-    }
-    let Some(dec_id) = execution.alloc_source_id() else {
-        let usage = usage_delta(usage_before, execution.usage());
-        emit_unreached_range(
-            observer,
-            0,
-            8,
-            "working storage exhausted before intake-decode",
-        );
-        observer.on_finish(usage.work, usage.optional_work);
-        return incomplete_evaluation(
-            Exhaustion::WorkingStorage,
-            policy,
-            SourceList::from_1(orig_info),
-            options,
-            usage,
-        );
-    };
-    let Some(out_id) = execution.alloc_source_id() else {
-        let usage = usage_delta(usage_before, execution.usage());
-        emit_unreached_range(
-            observer,
-            0,
-            8,
-            "working storage exhausted before intake-decode",
-        );
-        observer.on_finish(usage.work, usage.optional_work);
-        return incomplete_evaluation(
-            Exhaustion::WorkingStorage,
-            policy,
-            SourceList::from_1(orig_info),
-            options,
-            usage,
-        );
-    };
-    let Some(refused_cand_id) = execution.alloc_source_id() else {
-        let usage = usage_delta(usage_before, execution.usage());
-        emit_unreached_range(
-            observer,
-            0,
-            8,
-            "working storage exhausted before intake-decode",
-        );
-        observer.on_finish(usage.work, usage.optional_work);
-        return incomplete_evaluation(
-            Exhaustion::WorkingStorage,
-            policy,
-            SourceList::from_1(orig_info),
-            options,
-            usage,
-        );
-    };
-
-    let baseline_live = execution.persistent_live_bytes();
-    if let Err(ex) = buffers.reserve_on_entry(execution) {
-        execution
-            .mandatory_storage_mut()
-            .restore_live(baseline_live);
-        let usage = usage_delta(usage_before, execution.usage());
-        emit_unreached_range(observer, 0, 8, exhaustion_reason(ex));
-        observer.on_finish(usage.work, usage.optional_work);
-        return incomplete_evaluation(ex, policy, SourceList::from_1(orig_info), options, usage);
-    }
-
-    let output_limit = execution.remaining_output_bytes();
-    let (decoded_ingress, decode_work_delta) = {
-        let mut acct = execution.mandatory_accounting();
-        let decode_before = acct.work.spent();
-        let res = decode_ingress_tracked(
-            input,
-            profile.plan().ingress,
-            orig_id,
-            dec_id,
-            u64::MAX,
-            output_limit,
-            &mut acct,
-        );
-        let decode_delta = acct.work.spent().saturating_sub(decode_before);
-        let rem = acct.work.remaining();
-        execution.set_remaining_work(rem);
-        match res {
-            TrackedIngressDecode::Decoded(d) => (d, decode_delta),
-            TrackedIngressDecode::InvalidEncoding(failure) => {
-                execution
-                    .mandatory_storage_mut()
-                    .restore_live(baseline_live);
-                let consumed_signature = consumed_signature_on_invalid_encoding(
-                    input,
-                    profile.plan().ingress,
-                    failure,
-                    orig_id,
-                );
-                let usage = usage_delta(usage_before, execution.usage());
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::IntakeDecode,
-                    implementation_pass: Some("strict-ingress-decode"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Interrupted,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Matched,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: Some(1),
-                    stop_reason: Some("invalid-encoding"),
-                    exclusive_mandatory_work: Some(decode_delta),
-                });
-                emit_unreached_range(observer, 1, 8, "stopped at intake-decode");
-                observer.on_finish(usage.work, usage.optional_work);
-                return invalid_encoding_evaluation(
-                    failure,
-                    consumed_signature,
-                    orig_info,
-                    policy,
-                    usage,
-                );
-            }
-            TrackedIngressDecode::Incomplete(ex) => {
-                execution
-                    .mandatory_storage_mut()
-                    .restore_live(baseline_live);
-                let usage = usage_delta(usage_before, execution.usage());
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::IntakeDecode,
-                    implementation_pass: Some("strict-ingress-decode"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Interrupted,
-                    establishment: StageEstablishment::NotEstablished,
-                    result: StageResult::Unknown,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: None,
-                    stop_reason: Some(exhaustion_reason(ex)),
-                    exclusive_mandatory_work: Some(decode_delta),
-                });
-                emit_unreached_range(observer, 1, 8, "stopped at intake-decode");
-                observer.on_finish(usage.work, usage.optional_work);
-                return incomplete_evaluation(
-                    ex,
-                    policy,
-                    SourceList::from_1(orig_info),
-                    options,
-                    usage,
-                );
-            }
-        }
-    };
-
-    let (decoded, ingress_map, consumed_signature) = decoded_ingress.into_parts();
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::IntakeDecode,
-        implementation_pass: Some("strict-ingress-decode"),
-        disposition: StageDisposition::Executed,
-        completion: StageCompletion::Completed,
-        establishment: StageEstablishment::Scanned,
-        result: if consumed_signature.is_some() {
-            StageResult::Changed
-        } else {
-            StageResult::Unchanged
-        },
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(0),
-        stop_reason: None,
-        exclusive_mandatory_work: Some(decode_work_delta),
-    });
-    if observer.wants_snapshots() {
-        observer.on_snapshot(SnapshotKind::Decoded, decoded.as_ref());
-    }
-    if let Cow::Owned(ref owned) = decoded
-        && let Err(ex) =
-            execution.charge_output_bytes(u64::try_from(owned.len()).unwrap_or(u64::MAX))
-    {
-        execution
-            .mandatory_storage_mut()
-            .restore_live(baseline_live);
-        let usage = usage_delta(usage_before, execution.usage());
-        emit_unreached_range(observer, 1, 8, exhaustion_reason(ex));
-        observer.on_finish(usage.work, usage.optional_work);
-        return incomplete_evaluation(ex, policy, SourceList::from_1(orig_info), options, usage);
-    }
-
-    let dec_info = decoded_info(dec_id);
-    let out_info = output_info(out_id);
-    let Some(edit_map) = EditMap::with_ingress(ingress_map, out_info) else {
-        execution
-            .mandatory_storage_mut()
-            .restore_live(baseline_live);
-        let usage = usage_delta(usage_before, execution.usage());
-        emit_unreached_range(observer, 1, 8, "internal edit-map error");
-        observer.on_finish(usage.work, usage.optional_work);
-        return incomplete_evaluation(
-            Exhaustion::Internal,
-            policy,
-            SourceList::from_2(orig_info, dec_info),
-            options,
-            usage,
-        );
-    };
-
-    let decoded_already_charged = matches!(decoded, Cow::Owned(_));
-    let mut provenance = Provenance::new(edit_map);
-    let run_output_limit = execution.remaining_output_bytes();
-
-    let core_out = {
-        let (output_buf, temporary_buf) = buffers.buffers();
-        let mut acct = execution.mandatory_accounting();
-        let out = run_core_with_modes_observed(
-            profile,
-            decoded.as_ref(),
-            run_output_limit,
-            decoded_already_charged,
-            &mut provenance,
-            output_buf,
-            temporary_buf,
-            &mut acct,
-            true,
-            true,
-            observer,
-        );
-        let rem = acct.work.remaining();
-        execution.set_remaining_work(rem);
-        out
-    };
-
-    match core_out {
-        CoreOutcome::Pass {
-            changed,
-            ledger,
-            output_counts,
-            fast_counts,
-            output_bytes,
-        } => {
-            if changed && output_bytes > run_output_limit {
-                execution
-                    .mandatory_storage_mut()
-                    .restore_live(baseline_live);
-                let usage = usage_delta(usage_before, execution.usage());
-                emit_optional_unreached(observer, "output-bytes");
-                observer.on_finish(usage.work, usage.optional_work);
-                return incomplete_evaluation(
-                    Exhaustion::OutputBytes,
-                    policy,
-                    SourceList::from_2(orig_info, dec_info),
-                    options,
-                    usage,
-                );
-            }
-            let decoded_len = Offset::try_from(decoded.len()).unwrap_or(Offset::MAX);
-            let (decoded_backup, output_text) = match buffers.into_pass_text(
-                changed,
-                decoded_already_charged,
-                decoded,
-                execution,
-            ) {
-                Ok(pair) => pair,
-                Err(ex) => {
-                    execution
-                        .mandatory_storage_mut()
-                        .restore_live(baseline_live);
-                    let usage = usage_delta(usage_before, execution.usage());
-                    emit_optional_unreached(observer, exhaustion_reason(ex));
-                    observer.on_finish(usage.work, usage.optional_work);
-                    return incomplete_evaluation(
-                        ex,
-                        policy,
-                        SourceList::from_2(orig_info, dec_info),
-                        options,
-                        usage,
-                    );
-                }
-            };
-
-            if !ledger.is_empty()
-                && let Err(ex) = execution.charge_output_bytes(output_bytes)
-            {
-                execution
-                    .mandatory_storage_mut()
-                    .restore_live(baseline_live);
-                let usage = usage_delta(usage_before, execution.usage());
-                emit_optional_unreached(observer, exhaustion_reason(ex));
-                observer.on_finish(usage.work, usage.optional_work);
-                return incomplete_evaluation(
-                    ex,
-                    policy,
-                    SourceList::from_2(orig_info, dec_info),
-                    options,
-                    usage,
-                );
-            }
-
-            let mandatory_edit_map = match prepare_mandatory_edit_map(
-                execution,
-                &provenance.edit_map,
-                requirements,
-                baseline_live,
-            ) {
-                Ok(maps) => maps,
-                Err(ex) => {
-                    let usage = usage_delta(usage_before, execution.usage());
-                    emit_optional_unreached(observer, exhaustion_reason(ex));
-                    observer.on_finish(usage.work, usage.optional_work);
-                    return incomplete_evaluation(
-                        ex,
-                        policy,
-                        SourceList::from_2(orig_info, dec_info),
-                        options,
-                        usage,
-                    );
-                }
-            };
-
-            let output_len = Offset::try_from(output_bytes).unwrap_or(Offset::MAX);
-            if let Err(sf) = execution.commit_pass_provenance(
-                dec_info,
-                decoded_len,
-                out_info,
-                output_len,
-                provenance.edit_map,
-            ) {
-                let post_err_live = execution.persistent_live_bytes();
-                execution
-                    .mandatory_storage_mut()
-                    .restore_live(post_err_live);
-                let ex = Accounting::map_storage_fail(sf);
-                let usage = usage_delta(usage_before, execution.usage());
-                emit_optional_unreached(observer, exhaustion_reason(ex));
-                observer.on_finish(usage.work, usage.optional_work);
-                return incomplete_evaluation(
-                    ex,
-                    policy,
-                    SourceList::from_2(orig_info, dec_info),
-                    options,
-                    usage,
-                );
-            }
-            let post_commit_live = execution.persistent_live_bytes();
-            execution
-                .mandatory_storage_mut()
-                .restore_live(post_commit_live);
-
-            let weak_id = execution.weak_identity();
-            let mut usage = usage_delta(usage_before, execution.usage());
-            let (mut opt_acct, last_edit_map) = execution.optional_accounting_and_last_edit_map();
-            let Some(committed_edit_map) = last_edit_map else {
-                execution.optional_storage_mut().restore_live(0);
-                emit_optional_unreached(observer, "internal");
-                observer.on_finish(usage.work, usage.optional_work);
-                return incomplete_evaluation(
-                    Exhaustion::Internal,
-                    policy,
-                    SourceList::from_2(orig_info, dec_info),
-                    options,
-                    usage,
-                );
-            };
-            let eval = finish_pass_evaluation_observed(
-                profile,
-                policy,
-                decoded_backup.as_deref(),
-                output_text,
-                ledger,
-                consumed_signature,
-                committed_edit_map,
-                output_counts,
-                fast_counts,
-                output_bytes,
-                orig_info,
-                dec_info,
-                out_info,
-                options,
-                mandatory_edit_map,
-                Some((out_id, weak_id)),
-                &mut opt_acct,
-                &mut usage,
-                observer,
-            );
-            let opt_rem = opt_acct.work.remaining();
-            execution.set_remaining_optional_work(opt_rem);
-            execution.optional_storage_mut().restore_live(0);
-            eval
-        }
-        CoreOutcome::Refuse { changed, detail } => {
-            let refusal_output_limit = if changed {
-                run_output_limit
-            } else {
-                output_limit
-            };
-            let (decoded_backup, owned_cand) =
-                buffers.into_refused_candidate(changed, decoded, refusal_output_limit);
-            let mut usage = usage_delta(usage_before, execution.usage());
-            let mut opt_acct = execution.optional_accounting();
-            let eval = finish_refusal_evaluation_observed(
-                profile,
-                detail,
-                policy,
-                decoded_backup.as_deref(),
-                owned_cand,
-                consumed_signature,
-                &provenance,
-                orig_info,
-                dec_info,
-                refused_cand_id,
-                options,
-                refusal_output_limit,
-                &mut opt_acct,
-                &mut usage,
-                observer,
-            );
-            let opt_rem = opt_acct.work.remaining();
-            execution.set_remaining_optional_work(opt_rem);
-            execution.optional_storage_mut().restore_live(0);
-            execution
-                .mandatory_storage_mut()
-                .restore_live(baseline_live);
-            eval
-        }
-        CoreOutcome::Incomplete(ex) => {
-            execution
-                .mandatory_storage_mut()
-                .restore_live(baseline_live);
-            let usage = usage_delta(usage_before, execution.usage());
-            emit_optional_unreached(observer, exhaustion_reason(ex));
-            observer.on_finish(usage.work, usage.optional_work);
-            incomplete_evaluation(
-                ex,
-                policy,
-                SourceList::from_2(orig_info, dec_info),
-                options,
-                usage,
-            )
-        }
-    }
-}
-
-fn prepare_mandatory_edit_map(
-    execution: &mut Execution<'_>,
-    edit_map: &EditMap,
-    requirements: &AdmissionRequirements,
-    baseline_live: u64,
-) -> Result<Option<(EditMap, EditMap)>, Exhaustion> {
-    if !requirements.require_edit_map() {
-        return Ok(None);
-    }
-    if let Err(ex) = execution.charge_work(1) {
-        execution
-            .mandatory_storage_mut()
-            .restore_live(baseline_live);
-        return Err(ex);
-    }
-    let storage = execution.mandatory_storage_mut();
-    let acc_map = match edit_map.try_clone_tracked(Some(storage)) {
-        Ok(m) => m,
-        Err(sf) => {
-            storage.restore_live(baseline_live);
-            return Err(Accounting::map_storage_fail(sf));
-        }
-    };
-    let rep_map = match edit_map.try_clone_tracked(Some(storage)) {
-        Ok(m) => m,
-        Err(sf) => {
-            storage.restore_live(baseline_live);
-            return Err(Accounting::map_storage_fail(sf));
-        }
-    };
-    Ok(Some((acc_map, rep_map)))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_core_with_modes_observed<O: EvaluationObserver>(
+fn run_core_with_modes(
     profile: &Profile,
     decoded: &str,
     output_limit: u64,
@@ -2886,13 +1778,11 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
     acct: &mut Accounting<'_>,
     allow_fast_path: bool,
     allow_nfc_closure_skip: bool,
-    observer: &mut O,
 ) -> CoreOutcome {
     let plan = profile.plan();
     let edition = plan.edition;
     let packs = profile.resolved_policy().repertoire().pack_set();
     if allow_fast_path && plan.supports_clean_fast_path() {
-        let fp_before = acct.work.spent();
         match crate::fast_path::try_clean_fast_path(
             plan,
             packs,
@@ -2902,20 +1792,6 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
             &mut acct.work,
         ) {
             Ok(Some(cert)) => {
-                let fp_delta = acct.work.spent().saturating_sub(fp_before);
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::CleanFastPath,
-                    implementation_pass: Some(cert.kind.as_str()),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Completed,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Satisfied,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: Some(0),
-                    stop_reason: None,
-                    exclusive_mandatory_work: Some(fp_delta),
-                });
-                emit_fast_path_certified_stages(plan, observer);
                 return CoreOutcome::Pass {
                     changed: false,
                     ledger: RepairLedger::default(),
@@ -2924,86 +1800,20 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
                     output_bytes: cert.output_bytes,
                 };
             }
-            Ok(None) => {
-                let fp_delta = acct.work.spent().saturating_sub(fp_before);
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::CleanFastPath,
-                    implementation_pass: Some("clean-fast-path"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::ShortCircuited,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Unknown,
-                    deciding_role: StageDecidingRole::DoesNotDecide,
-                    findings: None,
-                    stop_reason: Some("fell back to full pipeline"),
-                    exclusive_mandatory_work: Some(fp_delta),
-                });
-            }
+            Ok(None) => {}
             Err(ex) => {
-                let fp_delta = acct.work.spent().saturating_sub(fp_before);
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::CleanFastPath,
-                    implementation_pass: Some("clean-fast-path"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Interrupted,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Unknown,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: None,
-                    stop_reason: Some(exhaustion_reason(ex)),
-                    exclusive_mandatory_work: Some(fp_delta),
-                });
-                emit_unreached_range(observer, 2, 7, "stopped at clean-fast-path");
                 return CoreOutcome::Incomplete(ex);
             }
         }
-    } else {
-        observer.on_stage(StageObservationRecord {
-            stage: SemanticStage::CleanFastPath,
-            implementation_pass: None,
-            disposition: if allow_fast_path {
-                StageDisposition::OmittedByPolicy
-            } else {
-                StageDisposition::Unobserved
-            },
-            completion: StageCompletion::Completed,
-            establishment: StageEstablishment::ByConstruction,
-            result: StageResult::Unknown,
-            deciding_role: StageDecidingRole::DoesNotDecide,
-            findings: None,
-            stop_reason: Some(if allow_fast_path {
-                "clean-fast-path applies to prose@1 and label@1 only"
-            } else {
-                "fast-path disabled by caller mode"
-            }),
-            exclusive_mandatory_work: Some(0),
-        });
     }
 
     temporary_buf.inner.clear();
     let mut candidate = decoded;
     let mut changed = false;
 
-    if !plan.has_prelim_repairs() {
-        observer.on_stage(StageObservationRecord {
-            stage: SemanticStage::PrelimRepairs,
-            implementation_pass: None,
-            disposition: StageDisposition::OmittedByPolicy,
-            completion: StageCompletion::Completed,
-            establishment: StageEstablishment::ByConstruction,
-            result: StageResult::Unchanged,
-            deciding_role: StageDecidingRole::DoesNotDecide,
-            findings: Some(0),
-            stop_reason: None,
-            exclusive_mandatory_work: Some(0),
-        });
-    } else {
-        let prelim_before = acct.work.spent();
-        let mut prelim_changed = false;
-        let mut prelim_passes = 0usize;
+    if plan.has_prelim_repairs() {
         for rule in plan.prelim_repairs() {
             let pass_idx = provenance.edit_map.passes().len();
-            let rule_before = acct.work.spent();
             match rewrite::apply_repair(
                 edition,
                 rule,
@@ -3013,74 +1823,16 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
                 output_limit,
                 acct,
             ) {
-                Ok(rewrite::PassOutcome::Unchanged) => {
-                    if observer.wants_rule_events() {
-                        let rule_delta = acct.work.spent().saturating_sub(rule_before);
-                        observer.on_rule(RuleTraceEvent {
-                            stage: SemanticStage::PrelimRepairs,
-                            kind: RuleEventKind::PrelimRepair,
-                            matcher: PolicyMatcher::Rule(rule),
-                            matched: false,
-                            changed: false,
-                            span: None,
-                            work_delta: rule_delta,
-                        });
-                    }
-                }
+                Ok(rewrite::PassOutcome::Unchanged) => {}
                 Ok(rewrite::PassOutcome::Changed { pass, replacements }) => {
                     if let Err(ex) = provenance.push_pass(pass, replacements, acct) {
-                        if observer.wants_rule_events() {
-                            let rule_delta = acct.work.spent().saturating_sub(rule_before);
-                            observer.on_rule(RuleTraceEvent {
-                                stage: SemanticStage::PrelimRepairs,
-                                kind: RuleEventKind::PrelimRepair,
-                                matcher: PolicyMatcher::Rule(rule),
-                                matched: true,
-                                changed: true,
-                                span: None,
-                                work_delta: rule_delta,
-                            });
-                        }
-                        let prelim_delta = acct.work.spent().saturating_sub(prelim_before);
-                        observer.on_stage(StageObservationRecord {
-                            stage: SemanticStage::PrelimRepairs,
-                            implementation_pass: Some("prelim-repair-sequence"),
-                            disposition: StageDisposition::Executed,
-                            completion: StageCompletion::Interrupted,
-                            establishment: StageEstablishment::Scanned,
-                            result: StageResult::Unknown,
-                            deciding_role: StageDecidingRole::Decides,
-                            findings: None,
-                            stop_reason: Some(exhaustion_reason(ex)),
-                            exclusive_mandatory_work: Some(prelim_delta),
-                        });
-                        emit_unreached_range(observer, 3, 7, "stopped at prelim-repairs");
                         return CoreOutcome::Incomplete(ex);
-                    }
-                    if observer.wants_rule_events() {
-                        let rule_delta = acct.work.spent().saturating_sub(rule_before);
-                        observer.on_rule(RuleTraceEvent {
-                            stage: SemanticStage::PrelimRepairs,
-                            kind: RuleEventKind::PrelimRepair,
-                            matcher: PolicyMatcher::Rule(rule),
-                            matched: true,
-                            changed: true,
-                            span: None,
-                            work_delta: rule_delta,
-                        });
                     }
                     std::mem::swap(output_buf, temporary_buf);
                     candidate = temporary_buf.inner.as_str();
                     changed = true;
-                    prelim_changed = true;
-                    prelim_passes = prelim_passes.saturating_add(1);
                 }
                 Ok(rewrite::PassOutcome::Conflict { cause, mut sources }) => {
-                    let conflict_span = sources.vec.first().and_then(|r| {
-                        usize::try_from(r.start)
-                            .ok()
-                            .zip(usize::try_from(r.end).ok())
-                    });
                     let attr = match attribute_pass_ranges(
                         &provenance.edit_map,
                         pass_idx,
@@ -3090,53 +1842,13 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
                         Ok(attr) => attr,
                         Err(ex) => {
                             sources.release(acct);
-                            let prelim_delta = acct.work.spent().saturating_sub(prelim_before);
-                            observer.on_stage(StageObservationRecord {
-                                stage: SemanticStage::PrelimRepairs,
-                                implementation_pass: Some("prelim-repair-sequence"),
-                                disposition: StageDisposition::Executed,
-                                completion: StageCompletion::Interrupted,
-                                establishment: StageEstablishment::Scanned,
-                                result: StageResult::Unknown,
-                                deciding_role: StageDecidingRole::Decides,
-                                findings: None,
-                                stop_reason: Some(exhaustion_reason(ex)),
-                                exclusive_mandatory_work: Some(prelim_delta),
-                            });
-                            emit_unreached_range(observer, 3, 7, "stopped at prelim-repairs");
                             return CoreOutcome::Incomplete(ex);
                         }
                     };
                     sources.release(acct);
-                    if observer.wants_rule_events() {
-                        let rule_delta = acct.work.spent().saturating_sub(rule_before);
-                        observer.on_rule(RuleTraceEvent {
-                            stage: SemanticStage::PrelimRepairs,
-                            kind: RuleEventKind::PrelimRepair,
-                            matcher: PolicyMatcher::Rule(rule),
-                            matched: true,
-                            changed: false,
-                            span: conflict_span,
-                            work_delta: rule_delta,
-                        });
-                    }
                     if changed {
                         std::mem::swap(output_buf, temporary_buf);
                     }
-                    let prelim_delta = acct.work.spent().saturating_sub(prelim_before);
-                    observer.on_stage(StageObservationRecord {
-                        stage: SemanticStage::PrelimRepairs,
-                        implementation_pass: Some("prelim-repair-sequence"),
-                        disposition: StageDisposition::Executed,
-                        completion: StageCompletion::Interrupted,
-                        establishment: StageEstablishment::Scanned,
-                        result: StageResult::Matched,
-                        deciding_role: StageDecidingRole::Decides,
-                        findings: Some(1),
-                        stop_reason: Some("repair-conflict"),
-                        exclusive_mandatory_work: Some(prelim_delta),
-                    });
-                    emit_unreached_range(observer, 3, 7, "stopped at prelim-repairs");
                     return CoreOutcome::Refuse {
                         changed,
                         detail: RefusalDetail::RepairConflict {
@@ -3148,127 +1860,32 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
                     };
                 }
                 Err(ex) => {
-                    if observer.wants_rule_events() {
-                        let rule_delta = acct.work.spent().saturating_sub(rule_before);
-                        observer.on_rule(RuleTraceEvent {
-                            stage: SemanticStage::PrelimRepairs,
-                            kind: RuleEventKind::PrelimRepair,
-                            matcher: PolicyMatcher::Rule(rule),
-                            matched: false,
-                            changed: false,
-                            span: None,
-                            work_delta: rule_delta,
-                        });
-                    }
-                    let prelim_delta = acct.work.spent().saturating_sub(prelim_before);
-                    observer.on_stage(StageObservationRecord {
-                        stage: SemanticStage::PrelimRepairs,
-                        implementation_pass: Some("prelim-repair-sequence"),
-                        disposition: StageDisposition::Executed,
-                        completion: StageCompletion::Interrupted,
-                        establishment: StageEstablishment::Scanned,
-                        result: StageResult::Unknown,
-                        deciding_role: StageDecidingRole::Decides,
-                        findings: None,
-                        stop_reason: Some(exhaustion_reason(ex)),
-                        exclusive_mandatory_work: Some(prelim_delta),
-                    });
-                    emit_unreached_range(observer, 3, 7, "stopped at prelim-repairs");
                     return CoreOutcome::Incomplete(ex);
                 }
             }
-        }
-        let prelim_delta = acct.work.spent().saturating_sub(prelim_before);
-        observer.on_stage(StageObservationRecord {
-            stage: SemanticStage::PrelimRepairs,
-            implementation_pass: Some("prelim-repair-sequence"),
-            disposition: StageDisposition::Executed,
-            completion: StageCompletion::Completed,
-            establishment: StageEstablishment::Scanned,
-            result: if prelim_changed {
-                StageResult::Changed
-            } else {
-                StageResult::Unchanged
-            },
-            deciding_role: if prelim_changed {
-                StageDecidingRole::Contributes
-            } else {
-                StageDecidingRole::DoesNotDecide
-            },
-            findings: Some(prelim_passes),
-            stop_reason: None,
-            exclusive_mandatory_work: Some(prelim_delta),
-        });
-        if prelim_changed && observer.wants_snapshots() {
-            observer.on_snapshot(SnapshotKind::PostPrelim, candidate);
         }
     }
 
     // Candidate guard runs before authorized NFC.
     let cand_pass_idx = provenance.edit_map.passes().len();
     let mut saw_contextual_trigger = false;
-    if !plan.has_candidate_matchers() {
-        observer.on_stage(StageObservationRecord {
-            stage: SemanticStage::CandidateChecks,
-            implementation_pass: None,
-            disposition: StageDisposition::OmittedByPolicy,
-            completion: StageCompletion::Completed,
-            establishment: StageEstablishment::ByConstruction,
-            result: StageResult::Satisfied,
-            deciding_role: StageDecidingRole::DoesNotDecide,
-            findings: Some(0),
-            stop_reason: None,
-            exclusive_mandatory_work: Some(0),
-        });
-    } else {
-        let cand_before = acct.work.spent();
-        match check_matchers_with_triggers_observed(
+    if plan.has_candidate_matchers() {
+        match check_matchers_with_triggers(
             edition,
             plan.candidate_matchers(),
             packs,
             candidate,
             acct,
             &mut saw_contextual_trigger,
-            SemanticStage::CandidateChecks,
-            RuleEventKind::CandidateMatcher,
-            observer,
         ) {
             Ok(Some(m)) => {
                 let attr =
                     match attribute_pass_span(&provenance.edit_map, cand_pass_idx, &m.span, acct) {
                         Ok(attr) => attr,
                         Err(ex) => {
-                            let cand_delta = acct.work.spent().saturating_sub(cand_before);
-                            observer.on_stage(StageObservationRecord {
-                                stage: SemanticStage::CandidateChecks,
-                                implementation_pass: Some("candidate-guard-scan"),
-                                disposition: StageDisposition::Executed,
-                                completion: StageCompletion::Interrupted,
-                                establishment: StageEstablishment::Scanned,
-                                result: StageResult::Unknown,
-                                deciding_role: StageDecidingRole::Decides,
-                                findings: None,
-                                stop_reason: Some(exhaustion_reason(ex)),
-                                exclusive_mandatory_work: Some(cand_delta),
-                            });
-                            emit_unreached_range(observer, 4, 7, "stopped at candidate-checks");
                             return CoreOutcome::Incomplete(ex);
                         }
                     };
-                let cand_delta = acct.work.spent().saturating_sub(cand_before);
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::CandidateChecks,
-                    implementation_pass: Some("candidate-guard-scan"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::ShortCircuited,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Matched,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: Some(1),
-                    stop_reason: Some("refused by candidate rule"),
-                    exclusive_mandatory_work: Some(cand_delta),
-                });
-                emit_unreached_range(observer, 4, 7, "stopped at candidate-checks");
                 if changed {
                     std::mem::swap(output_buf, temporary_buf);
                 }
@@ -3282,36 +1899,8 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
                     },
                 };
             }
-            Ok(None) => {
-                let cand_delta = acct.work.spent().saturating_sub(cand_before);
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::CandidateChecks,
-                    implementation_pass: Some("candidate-guard-scan"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Completed,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Satisfied,
-                    deciding_role: StageDecidingRole::DoesNotDecide,
-                    findings: Some(0),
-                    stop_reason: None,
-                    exclusive_mandatory_work: Some(cand_delta),
-                });
-            }
+            Ok(None) => {}
             Err(ex) => {
-                let cand_delta = acct.work.spent().saturating_sub(cand_before);
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::CandidateChecks,
-                    implementation_pass: Some("candidate-guard-scan"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Interrupted,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Unknown,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: None,
-                    stop_reason: Some(exhaustion_reason(ex)),
-                    exclusive_mandatory_work: Some(cand_delta),
-                });
-                emit_unreached_range(observer, 4, 7, "stopped at candidate-checks");
                 return CoreOutcome::Incomplete(ex);
             }
         }
@@ -3319,21 +1908,7 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
 
     // Authorized NFC.
     let mut nfc_changed = false;
-    if !plan.repair_nfc {
-        observer.on_stage(StageObservationRecord {
-            stage: SemanticStage::NfcRepair,
-            implementation_pass: None,
-            disposition: StageDisposition::OmittedByPolicy,
-            completion: StageCompletion::Completed,
-            establishment: StageEstablishment::ByConstruction,
-            result: StageResult::Unchanged,
-            deciding_role: StageDecidingRole::DoesNotDecide,
-            findings: Some(0),
-            stop_reason: None,
-            exclusive_mandatory_work: Some(0),
-        });
-    } else {
-        let nfc_before = acct.work.spent();
+    if plan.repair_nfc {
         match rewrite::apply_repair(
             edition,
             RuleId::NON_NFC_V1,
@@ -3343,137 +1918,21 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
             output_limit,
             acct,
         ) {
-            Ok(rewrite::PassOutcome::Unchanged) => {
-                let nfc_delta = acct.work.spent().saturating_sub(nfc_before);
-                if observer.wants_rule_events() {
-                    observer.on_rule(RuleTraceEvent {
-                        stage: SemanticStage::NfcRepair,
-                        kind: RuleEventKind::NfcRepair,
-                        matcher: PolicyMatcher::Rule(RuleId::NON_NFC_V1),
-                        matched: false,
-                        changed: false,
-                        span: None,
-                        work_delta: nfc_delta,
-                    });
-                }
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::NfcRepair,
-                    implementation_pass: Some("uax15-nfc-segment-repair"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Completed,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Unchanged,
-                    deciding_role: StageDecidingRole::DoesNotDecide,
-                    findings: Some(0),
-                    stop_reason: None,
-                    exclusive_mandatory_work: Some(nfc_delta),
-                });
-            }
+            Ok(rewrite::PassOutcome::Unchanged) => {}
             Ok(rewrite::PassOutcome::Changed { pass, replacements }) => {
                 if let Err(ex) = provenance.push_pass(pass, replacements, acct) {
-                    let nfc_delta = acct.work.spent().saturating_sub(nfc_before);
-                    if observer.wants_rule_events() {
-                        observer.on_rule(RuleTraceEvent {
-                            stage: SemanticStage::NfcRepair,
-                            kind: RuleEventKind::NfcRepair,
-                            matcher: PolicyMatcher::Rule(RuleId::NON_NFC_V1),
-                            matched: true,
-                            changed: true,
-                            span: None,
-                            work_delta: nfc_delta,
-                        });
-                    }
-                    observer.on_stage(StageObservationRecord {
-                        stage: SemanticStage::NfcRepair,
-                        implementation_pass: Some("uax15-nfc-segment-repair"),
-                        disposition: StageDisposition::Executed,
-                        completion: StageCompletion::Interrupted,
-                        establishment: StageEstablishment::Scanned,
-                        result: StageResult::Unknown,
-                        deciding_role: StageDecidingRole::Decides,
-                        findings: None,
-                        stop_reason: Some(exhaustion_reason(ex)),
-                        exclusive_mandatory_work: Some(nfc_delta),
-                    });
-                    emit_unreached_range(observer, 5, 7, "stopped at nfc-repair");
                     return CoreOutcome::Incomplete(ex);
                 }
-                let nfc_delta = acct.work.spent().saturating_sub(nfc_before);
-                if observer.wants_rule_events() {
-                    observer.on_rule(RuleTraceEvent {
-                        stage: SemanticStage::NfcRepair,
-                        kind: RuleEventKind::NfcRepair,
-                        matcher: PolicyMatcher::Rule(RuleId::NON_NFC_V1),
-                        matched: true,
-                        changed: true,
-                        span: None,
-                        work_delta: nfc_delta,
-                    });
-                }
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::NfcRepair,
-                    implementation_pass: Some("uax15-nfc-segment-repair"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Completed,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Changed,
-                    deciding_role: StageDecidingRole::Contributes,
-                    findings: Some(1),
-                    stop_reason: None,
-                    exclusive_mandatory_work: Some(nfc_delta),
-                });
                 std::mem::swap(output_buf, temporary_buf);
                 candidate = temporary_buf.inner.as_str();
                 changed = true;
                 nfc_changed = true;
-                if observer.wants_snapshots() {
-                    observer.on_snapshot(SnapshotKind::PostNfc, candidate);
-                }
             }
             Ok(rewrite::PassOutcome::Conflict { mut sources, .. }) => {
                 sources.release(acct);
-                let nfc_delta = acct.work.spent().saturating_sub(nfc_before);
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::NfcRepair,
-                    implementation_pass: Some("uax15-nfc-segment-repair"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Interrupted,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Unknown,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: None,
-                    stop_reason: Some("internal"),
-                    exclusive_mandatory_work: Some(nfc_delta),
-                });
-                emit_unreached_range(observer, 5, 7, "stopped at nfc-repair");
                 return CoreOutcome::Incomplete(Exhaustion::Internal);
             }
             Err(ex) => {
-                let nfc_delta = acct.work.spent().saturating_sub(nfc_before);
-                if observer.wants_rule_events() {
-                    observer.on_rule(RuleTraceEvent {
-                        stage: SemanticStage::NfcRepair,
-                        kind: RuleEventKind::NfcRepair,
-                        matcher: PolicyMatcher::Rule(RuleId::NON_NFC_V1),
-                        matched: false,
-                        changed: false,
-                        span: None,
-                        work_delta: nfc_delta,
-                    });
-                }
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::NfcRepair,
-                    implementation_pass: Some("uax15-nfc-segment-repair"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Interrupted,
-                    establishment: StageEstablishment::Scanned,
-                    result: StageResult::Unknown,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: None,
-                    stop_reason: Some(exhaustion_reason(ex)),
-                    exclusive_mandatory_work: Some(nfc_delta),
-                });
-                emit_unreached_range(observer, 5, 7, "stopped at nfc-repair");
                 return CoreOutcome::Incomplete(ex);
             }
         }
@@ -3485,64 +1944,31 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
         && nfc_changed
         && plan.can_skip_output_after_nfc
         && !saw_contextual_trigger;
-    if skip_output_after_nfc {
-        observer.on_stage(StageObservationRecord {
-            stage: SemanticStage::Postconditions,
-            implementation_pass: Some("nfc-closure-skip-proof"),
-            disposition: StageDisposition::Executed,
-            completion: StageCompletion::ShortCircuited,
-            establishment: StageEstablishment::ByConstruction,
-            result: StageResult::Satisfied,
-            deciding_role: StageDecidingRole::DoesNotDecide,
-            findings: Some(0),
-            stop_reason: Some("output guards proved preserved under NFC closure"),
-            exclusive_mandatory_work: Some(0),
-        });
-    } else {
+    if !skip_output_after_nfc {
         let has_active_post = if nfc_changed {
             plan.has_output_matchers_after_nfc()
         } else {
             plan.has_postcondition_matchers()
         };
-        if !has_active_post {
-            observer.on_stage(StageObservationRecord {
-                stage: SemanticStage::Postconditions,
-                implementation_pass: None,
-                disposition: StageDisposition::OmittedByPolicy,
-                completion: StageCompletion::Completed,
-                establishment: StageEstablishment::ByConstruction,
-                result: StageResult::Satisfied,
-                deciding_role: StageDecidingRole::DoesNotDecide,
-                findings: Some(0),
-                stop_reason: None,
-                exclusive_mandatory_work: Some(0),
-            });
-        } else {
-            let post_before = acct.work.spent();
+        if has_active_post {
             let mut dummy_trigger = false;
             let out_match_res = if nfc_changed {
-                check_matchers_with_triggers_observed(
+                check_matchers_with_triggers(
                     edition,
                     plan.output_matchers_after_nfc(),
                     packs,
                     candidate,
                     acct,
                     &mut dummy_trigger,
-                    SemanticStage::Postconditions,
-                    RuleEventKind::PostconditionMatcher,
-                    observer,
                 )
             } else {
-                check_matchers_with_triggers_observed(
+                check_matchers_with_triggers(
                     edition,
                     plan.postcondition_matchers(),
                     packs,
                     candidate,
                     acct,
                     &mut dummy_trigger,
-                    SemanticStage::Postconditions,
-                    RuleEventKind::PostconditionMatcher,
-                    observer,
                 )
             };
             match out_match_res {
@@ -3555,41 +1981,9 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
                     ) {
                         Ok(attr) => attr,
                         Err(ex) => {
-                            let post_delta = acct.work.spent().saturating_sub(post_before);
-                            observer.on_stage(StageObservationRecord {
-                                stage: SemanticStage::Postconditions,
-                                implementation_pass: Some("output-guard-scan"),
-                                disposition: StageDisposition::Executed,
-                                completion: StageCompletion::Interrupted,
-                                establishment: StageEstablishment::Scanned,
-                                result: StageResult::Unknown,
-                                deciding_role: StageDecidingRole::Decides,
-                                findings: None,
-                                stop_reason: Some(exhaustion_reason(ex)),
-                                exclusive_mandatory_work: Some(post_delta),
-                            });
-                            emit_unreached_range(observer, 6, 7, "stopped at postconditions");
                             return CoreOutcome::Incomplete(ex);
                         }
                     };
-                    let post_delta = acct.work.spent().saturating_sub(post_before);
-                    observer.on_stage(StageObservationRecord {
-                        stage: SemanticStage::Postconditions,
-                        implementation_pass: Some("output-guard-scan"),
-                        disposition: StageDisposition::Executed,
-                        completion: StageCompletion::ShortCircuited,
-                        establishment: StageEstablishment::Scanned,
-                        result: StageResult::Matched,
-                        deciding_role: StageDecidingRole::Decides,
-                        findings: Some(1),
-                        stop_reason: Some(if m.is_repair_postcondition {
-                            "repair postcondition still matched"
-                        } else {
-                            "refused by output guard"
-                        }),
-                        exclusive_mandatory_work: Some(post_delta),
-                    });
-                    emit_unreached_range(observer, 6, 7, "stopped at postconditions");
                     if changed {
                         std::mem::swap(output_buf, temporary_buf);
                     }
@@ -3613,36 +2007,8 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
                     };
                     return CoreOutcome::Refuse { changed, detail };
                 }
-                Ok(None) => {
-                    let post_delta = acct.work.spent().saturating_sub(post_before);
-                    observer.on_stage(StageObservationRecord {
-                        stage: SemanticStage::Postconditions,
-                        implementation_pass: Some("output-guard-scan"),
-                        disposition: StageDisposition::Executed,
-                        completion: StageCompletion::Completed,
-                        establishment: StageEstablishment::Scanned,
-                        result: StageResult::Satisfied,
-                        deciding_role: StageDecidingRole::DoesNotDecide,
-                        findings: Some(0),
-                        stop_reason: None,
-                        exclusive_mandatory_work: Some(post_delta),
-                    });
-                }
+                Ok(None) => {}
                 Err(ex) => {
-                    let post_delta = acct.work.spent().saturating_sub(post_before);
-                    observer.on_stage(StageObservationRecord {
-                        stage: SemanticStage::Postconditions,
-                        implementation_pass: Some("output-guard-scan"),
-                        disposition: StageDisposition::Executed,
-                        completion: StageCompletion::Interrupted,
-                        establishment: StageEstablishment::Scanned,
-                        result: StageResult::Unknown,
-                        deciding_role: StageDecidingRole::Decides,
-                        findings: None,
-                        stop_reason: Some(exhaustion_reason(ex)),
-                        exclusive_mandatory_work: Some(post_delta),
-                    });
-                    emit_unreached_range(observer, 6, 7, "stopped at postconditions");
                     return CoreOutcome::Incomplete(ex);
                 }
             }
@@ -3659,8 +2025,6 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
     };
     let cand_bytes = u64::try_from(cand_text.len()).unwrap_or(u64::MAX);
 
-    let limits_before = acct.work.spent();
-    let has_limits = plan.has_any_limits();
     let mut meter = OutputMeter::new(edition, plan.max_limits);
     match meter.evaluate_limits(
         cand_text,
@@ -3671,98 +2035,17 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
         acct,
     ) {
         Ok(LimitOutcome::Pass { counts }) => {
-            let limits_delta = acct.work.spent().saturating_sub(limits_before);
-            observer.on_stage(StageObservationRecord {
-                stage: SemanticStage::OutputLimits,
-                implementation_pass: if has_limits {
-                    Some("output-meter")
-                } else {
-                    None
-                },
-                disposition: if has_limits {
-                    StageDisposition::Executed
-                } else {
-                    StageDisposition::OmittedByPolicy
-                },
-                completion: StageCompletion::Completed,
-                establishment: if !has_limits {
-                    StageEstablishment::ByConstruction
-                } else if plan.needs_output_counts {
-                    StageEstablishment::Scanned
-                } else {
-                    StageEstablishment::Reused
-                },
-                result: StageResult::Satisfied,
-                deciding_role: StageDecidingRole::DoesNotDecide,
-                findings: Some(0),
-                stop_reason: None,
-                exclusive_mandatory_work: Some(limits_delta),
-            });
-
-            let ledger_before = acct.work.spent();
             if (changed || !decoded_already_charged)
                 && let Err(ex) = require_output_bytes(cand_bytes, output_limit)
             {
-                let ledger_delta = acct.work.spent().saturating_sub(ledger_before);
-                observer.on_stage(StageObservationRecord {
-                    stage: SemanticStage::AttributionLedger,
-                    implementation_pass: Some("coalesced-repair-ledger"),
-                    disposition: StageDisposition::Executed,
-                    completion: StageCompletion::Interrupted,
-                    establishment: StageEstablishment::NotEstablished,
-                    result: StageResult::Unknown,
-                    deciding_role: StageDecidingRole::Decides,
-                    findings: None,
-                    stop_reason: Some(exhaustion_reason(ex)),
-                    exclusive_mandatory_work: Some(ledger_delta),
-                });
                 return CoreOutcome::Incomplete(ex);
             }
             let ledger = match provenance.build_ledger(acct) {
                 Ok(ledger) => ledger,
                 Err(ex) => {
-                    let ledger_delta = acct.work.spent().saturating_sub(ledger_before);
-                    observer.on_stage(StageObservationRecord {
-                        stage: SemanticStage::AttributionLedger,
-                        implementation_pass: Some("coalesced-repair-ledger"),
-                        disposition: StageDisposition::Executed,
-                        completion: StageCompletion::Interrupted,
-                        establishment: StageEstablishment::NotEstablished,
-                        result: StageResult::Unknown,
-                        deciding_role: StageDecidingRole::Decides,
-                        findings: None,
-                        stop_reason: Some(exhaustion_reason(ex)),
-                        exclusive_mandatory_work: Some(ledger_delta),
-                    });
                     return CoreOutcome::Incomplete(ex);
                 }
             };
-            let ledger_delta = acct.work.spent().saturating_sub(ledger_before);
-            let ledger_count = ledger.records().len();
-            observer.on_stage(StageObservationRecord {
-                stage: SemanticStage::AttributionLedger,
-                implementation_pass: Some("coalesced-repair-ledger"),
-                disposition: StageDisposition::Executed,
-                completion: StageCompletion::Completed,
-                establishment: if ledger_count == 0 {
-                    StageEstablishment::ByConstruction
-                } else {
-                    StageEstablishment::Scanned
-                },
-                result: if ledger_count == 0 {
-                    StageResult::Unchanged
-                } else {
-                    StageResult::Changed
-                },
-                deciding_role: if ledger_count == 0 {
-                    StageDecidingRole::DoesNotDecide
-                } else {
-                    StageDecidingRole::Contributes
-                },
-                findings: Some(ledger_count),
-                stop_reason: None,
-                exclusive_mandatory_work: Some(ledger_delta),
-            });
             CoreOutcome::Pass {
                 changed,
                 ledger,
@@ -3776,90 +2059,34 @@ fn run_core_with_modes_observed<O: EvaluationObserver>(
             exceeded,
             attribution,
             counts,
-        }) => {
-            let limits_delta = acct.work.spent().saturating_sub(limits_before);
-            observer.on_stage(StageObservationRecord {
-                stage: SemanticStage::OutputLimits,
-                implementation_pass: Some("output-meter"),
-                disposition: StageDisposition::Executed,
-                completion: StageCompletion::ShortCircuited,
-                establishment: if plan.needs_output_counts {
-                    StageEstablishment::Scanned
-                } else {
-                    StageEstablishment::Reused
-                },
-                result: StageResult::Matched,
-                deciding_role: StageDecidingRole::Decides,
-                findings: Some(1),
-                stop_reason: Some("max-limit-exceeded"),
-                exclusive_mandatory_work: Some(limits_delta),
-            });
-            emit_unreached_range(observer, 7, 7, "stopped at output-limits");
-            CoreOutcome::Refuse {
-                changed,
-                detail: RefusalDetail::MaxLimit {
-                    deciding,
-                    exceeded,
-                    attribution,
-                    counts,
-                    cand_bytes,
-                },
-            }
-        }
+        }) => CoreOutcome::Refuse {
+            changed,
+            detail: RefusalDetail::MaxLimit {
+                deciding,
+                exceeded,
+                attribution,
+                counts,
+                cand_bytes,
+            },
+        },
         Ok(LimitOutcome::RefuseMin {
             unit,
             min,
             actual,
             attribution,
             counts,
-        }) => {
-            let limits_delta = acct.work.spent().saturating_sub(limits_before);
-            observer.on_stage(StageObservationRecord {
-                stage: SemanticStage::OutputLimits,
-                implementation_pass: Some("output-meter"),
-                disposition: StageDisposition::Executed,
-                completion: StageCompletion::ShortCircuited,
-                establishment: if plan.needs_output_counts {
-                    StageEstablishment::Scanned
-                } else {
-                    StageEstablishment::Reused
-                },
-                result: StageResult::Matched,
-                deciding_role: StageDecidingRole::Decides,
-                findings: Some(1),
-                stop_reason: Some("min-limit-not-met"),
-                exclusive_mandatory_work: Some(limits_delta),
-            });
-            emit_unreached_range(observer, 7, 7, "stopped at output-limits");
-            CoreOutcome::Refuse {
-                changed,
-                detail: RefusalDetail::MinLimit {
-                    unit,
-                    min,
-                    actual,
-                    attribution,
-                    counts,
-                    cand_bytes,
-                },
-            }
-        }
-        Err(ex) => {
-            let limits_delta = acct.work.spent().saturating_sub(limits_before);
-            observer.on_stage(StageObservationRecord {
-                stage: SemanticStage::OutputLimits,
-                implementation_pass: Some("output-meter"),
-                disposition: StageDisposition::Executed,
-                completion: StageCompletion::Interrupted,
-                establishment: StageEstablishment::Scanned,
-                result: StageResult::Unknown,
-                deciding_role: StageDecidingRole::Decides,
-                findings: None,
-                stop_reason: Some(exhaustion_reason(ex)),
-                exclusive_mandatory_work: Some(limits_delta),
-            });
-            emit_unreached_range(observer, 7, 7, "stopped at output-limits");
-            CoreOutcome::Incomplete(ex)
-        }
+        }) => CoreOutcome::Refuse {
+            changed,
+            detail: RefusalDetail::MinLimit {
+                unit,
+                min,
+                actual,
+                attribution,
+                counts,
+                cand_bytes,
+            },
+        },
+        Err(ex) => CoreOutcome::Incomplete(ex),
     }
 }
 
@@ -3869,9 +2096,9 @@ pub(crate) fn check_matchers_for_test(
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
     packs: Option<&crate::PackSet>,
     candidate: &str,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<Option<DecidingMatch>, Exhaustion> {
-    let mut acct = Accounting::new(WorkMeter::with_cancel(work.remaining(), None), None);
+    let mut acct = Accounting::new(WorkMeter::new(work.remaining()), None);
     let res = check_matchers(edition, matchers, packs, candidate, &mut acct);
     let spent = acct.work.spent();
     if spent > 0 {
@@ -3889,38 +2116,19 @@ fn check_matchers(
     acct: &mut Accounting<'_>,
 ) -> Result<Option<DecidingMatch>, Exhaustion> {
     let mut saw_trigger = false;
-    let mut noop = crate::trace::NoopObserver;
-    check_matchers_with_triggers_observed(
-        edition,
-        matchers,
-        packs,
-        candidate,
-        acct,
-        &mut saw_trigger,
-        SemanticStage::CandidateChecks,
-        RuleEventKind::CandidateMatcher,
-        &mut noop,
-    )
+    check_matchers_with_triggers(edition, matchers, packs, candidate, acct, &mut saw_trigger)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn check_matchers_with_triggers_observed<O: EvaluationObserver>(
+fn check_matchers_with_triggers(
     edition: Edition,
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
     packs: Option<&crate::PackSet>,
     candidate: &str,
     acct: &mut Accounting<'_>,
     saw_trigger: &mut bool,
-    stage: SemanticStage,
-    rule_kind: RuleEventKind,
-    observer: &mut O,
 ) -> Result<Option<DecidingMatch>, Exhaustion> {
     for entry in matchers {
-        let rule_before = if observer.wants_rule_events() {
-            acct.work.spent()
-        } else {
-            0
-        };
         let mut pending_kind: Option<FindingKind> = None;
         let mut decided: Option<DecidingMatch> = None;
         let res = match entry.matcher {
@@ -3983,35 +2191,11 @@ fn check_matchers_with_triggers_observed<O: EvaluationObserver>(
         };
         match res {
             Ok(control) => {
-                if observer.wants_rule_events() {
-                    let rule_delta = acct.work.spent().saturating_sub(rule_before);
-                    observer.on_rule(RuleTraceEvent {
-                        stage,
-                        kind: rule_kind,
-                        matcher: entry.matcher,
-                        matched: matches!(control, MatchControl::Decided(())),
-                        changed: false,
-                        span: decided.as_ref().map(|d| (d.span.start, d.span.end)),
-                        work_delta: rule_delta,
-                    });
-                }
                 if matches!(control, MatchControl::Decided(())) {
                     return Ok(Some(decided.ok_or(Exhaustion::Internal)?));
                 }
             }
             Err(ex) => {
-                if observer.wants_rule_events() {
-                    let rule_delta = acct.work.spent().saturating_sub(rule_before);
-                    observer.on_rule(RuleTraceEvent {
-                        stage,
-                        kind: rule_kind,
-                        matcher: entry.matcher,
-                        matched: false,
-                        changed: false,
-                        span: None,
-                        work_delta: rule_delta,
-                    });
-                }
                 return Err(ex);
             }
         }
@@ -4020,7 +2204,7 @@ fn check_matchers_with_triggers_observed<O: EvaluationObserver>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish_pass_evaluation_observed<'a, O: EvaluationObserver>(
+fn finish_pass_evaluation<'a>(
     profile: &Profile,
     policy: PolicyIdentity,
     decoded_override: Option<&str>,
@@ -4035,11 +2219,8 @@ fn finish_pass_evaluation_observed<'a, O: EvaluationObserver>(
     dec_info: SourceInfo,
     output_info: SourceInfo,
     options: &ReportOptions,
-    mandatory_edit_map: Option<(EditMap, EditMap)>,
-    exec_source: Option<(SourceId, Option<WeakIdentity>)>,
     opt_acct: &mut Accounting<'_>,
     usage: &mut ExecutionUsage,
-    observer: &mut O,
 ) -> Evaluation<'a> {
     let edition = profile.edition();
     let resolved = profile.resolved_policy();
@@ -4078,11 +2259,7 @@ fn finish_pass_evaluation_observed<'a, O: EvaluationObserver>(
         Some(output_bytes),
     );
 
-    let (accepted_edit_map, report_edit_map, edit_map_state) = if let Some((acc_map, rep_map)) =
-        mandatory_edit_map
-    {
-        (Some(acc_map), Some(rep_map), SectionState::Complete)
-    } else if options.edit_map {
+    let (accepted_edit_map, report_edit_map, edit_map_state) = if options.edit_map {
         if let Err(ex) = opt_acct.work.charge_u64(1) {
             (None, None, SectionState::Incomplete(ex))
         } else {
@@ -4118,62 +2295,12 @@ fn finish_pass_evaluation_observed<'a, O: EvaluationObserver>(
             usage.peak_optional_storage_bytes.max(storage.peak_bytes());
     }
 
-    let any_opt_requested =
-        options.counts || options.findings > 0 || options.observations > 0 || options.edit_map;
-    let any_opt_incomplete = matches!(counts_state, SectionState::Incomplete(_))
-        || matches!(findings_state, SectionState::Incomplete(_))
-        || matches!(observations_state, SectionState::Incomplete(_))
-        || matches!(edit_map_state, SectionState::Incomplete(_));
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::OptionalReports,
-        implementation_pass: if any_opt_requested {
-            Some("optional-report-builders")
-        } else {
-            None
-        },
-        disposition: if any_opt_requested {
-            StageDisposition::Executed
-        } else {
-            StageDisposition::OmittedByPolicy
-        },
-        completion: if any_opt_incomplete {
-            StageCompletion::Interrupted
-        } else {
-            StageCompletion::Completed
-        },
-        establishment: if any_opt_requested {
-            StageEstablishment::Scanned
-        } else {
-            StageEstablishment::ByConstruction
-        },
-        result: if any_opt_requested {
-            StageResult::Satisfied
-        } else {
-            StageResult::Unchanged
-        },
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(0),
-        stop_reason: if any_opt_incomplete {
-            Some("optional report budget exhausted")
-        } else {
-            None
-        },
-        exclusive_mandatory_work: Some(0),
-    });
-    observer.on_finish(usage.work, usage.optional_work);
-
-    let (source_id, execution_identity) = match exec_source {
-        Some((id, weak)) => (Some(id), weak),
-        None => (None, None),
-    };
     let accepted = Accepted {
         text: output_text,
         policy,
         ledger,
         edit_map: accepted_edit_map,
         consumed_signature,
-        source_id,
-        execution_identity,
     };
     let report = Report {
         counts_state,
@@ -4201,7 +2328,7 @@ fn finish_pass_evaluation_observed<'a, O: EvaluationObserver>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish_refusal_evaluation_observed<'a, O: EvaluationObserver>(
+fn finish_refusal_evaluation<'a>(
     profile: &Profile,
     detail: RefusalDetail,
     policy: PolicyIdentity,
@@ -4216,7 +2343,6 @@ fn finish_refusal_evaluation_observed<'a, O: EvaluationObserver>(
     output_limit: u64,
     opt_acct: &mut Accounting<'_>,
     usage: &mut ExecutionUsage,
-    observer: &mut O,
 ) -> Evaluation<'a> {
     let orig_id = orig_info.id();
     let edition = profile.edition();
@@ -4526,52 +2652,6 @@ fn finish_refusal_evaluation_observed<'a, O: EvaluationObserver>(
             usage.peak_optional_storage_bytes.max(storage.peak_bytes());
     }
 
-    let any_opt_requested = options.counts
-        || options.findings > 0
-        || options.observations > 0
-        || options.refused_candidate;
-    let any_opt_incomplete = matches!(counts_state, SectionState::Incomplete(_))
-        || matches!(findings_state, SectionState::Incomplete(_))
-        || matches!(observations_state, SectionState::Incomplete(_))
-        || (options.refused_candidate && !is_prelim_conflict && diagnostic_candidate.is_none());
-    observer.on_stage(StageObservationRecord {
-        stage: SemanticStage::OptionalReports,
-        implementation_pass: if any_opt_requested {
-            Some("optional-report-builders")
-        } else {
-            None
-        },
-        disposition: if any_opt_requested {
-            StageDisposition::Executed
-        } else {
-            StageDisposition::OmittedByPolicy
-        },
-        completion: if any_opt_incomplete {
-            StageCompletion::Interrupted
-        } else {
-            StageCompletion::Completed
-        },
-        establishment: if any_opt_requested {
-            StageEstablishment::Scanned
-        } else {
-            StageEstablishment::ByConstruction
-        },
-        result: if any_opt_requested {
-            StageResult::Satisfied
-        } else {
-            StageResult::Unchanged
-        },
-        deciding_role: StageDecidingRole::DoesNotDecide,
-        findings: Some(findings.len()),
-        stop_reason: if any_opt_incomplete {
-            Some("optional report budget exhausted")
-        } else {
-            None
-        },
-        exclusive_mandatory_work: Some(0),
-    });
-    observer.on_finish(usage.work, usage.optional_work);
-
     let refused = Refused {
         reason,
         deciding_refusal,
@@ -4842,7 +2922,6 @@ fn whole_output_attribution_tracked(
     output_bytes: u64,
     acct: &mut Accounting<'_>,
 ) -> Result<Attribution, Exhaustion> {
-    acct.work.check_cancelled()?;
     if output_bytes > edit_map.output_len() {
         return Ok(Span::new(
             edit_map.original_source().id(),
@@ -4871,11 +2950,7 @@ fn whole_output_attribution_tracked(
     }
 }
 
-fn measure_str(
-    edition: Edition,
-    text: &str,
-    work: &mut WorkMeter<'_>,
-) -> Result<Counts, Exhaustion> {
+fn measure_str(edition: Edition, text: &str, work: &mut WorkMeter) -> Result<Counts, Exhaustion> {
     let mut meter = OutputMeter::new(edition, [None; 4]);
     let mut chars = text.char_indices();
     while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
@@ -5212,7 +3287,7 @@ fn record_collected_finding(
     findings_cap: &mut usize,
     omitted: &mut usize,
     state: &mut SectionState,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
     mut storage: Option<&mut StorageAccount>,
 ) -> Result<MatchControl, Exhaustion> {
     let Some(span) = span else {
@@ -5474,10 +3549,8 @@ fn build_limit_reports(
 mod slice_b_tests {
     #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use super::*;
-    use crate::{CancelSignal, Limits, PackId, PackSet, PolicyBuilder, Repertoire};
+    use crate::{Limits, PackId, PackSet, PolicyBuilder, Repertoire};
 
     fn assert_eval_parity(actual: &Evaluation<'_>, oracle: &Evaluation<'_>, ctx: &str) {
         assert_eq!(actual.policy(), oracle.policy(), "{ctx}: policy");
@@ -5686,7 +3759,7 @@ mod slice_b_tests {
     }
 
     #[test]
-    fn differential_fast_path_limits_output_cap_and_cancel() {
+    fn differential_fast_path_limits_and_output_cap() {
         let mut limits = Limits::empty();
         limits.bytes.min = Some(2);
         limits.bytes.max = Some(20);
@@ -5747,38 +3820,6 @@ mod slice_b_tests {
                             &oracle,
                             &format!("{field}/out_cap={out_cap}/text={text:?}"),
                         );
-                    }
-                }
-            }
-        }
-
-        // Verify CancelSignal halts cleanly on clean fast-path inputs via Execution.
-        struct TripAfter {
-            limit: usize,
-            polls: AtomicUsize,
-        }
-        impl CancelSignal for TripAfter {
-            fn is_cancelled(&self) -> bool {
-                self.polls.fetch_add(1, Ordering::Relaxed) >= self.limit
-            }
-        }
-
-        let prose = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
-        let long_ascii = "Plain ASCII line.\n".repeat(64);
-        let long_latin = "Hyvää päivää! – Åbo. ".repeat(32);
-        for text in [&long_ascii, &long_latin] {
-            for limit in [0, 1, 2, 4, 8] {
-                let signal = TripAfter {
-                    limit,
-                    polls: AtomicUsize::new(0),
-                };
-                let mut exec = Execution::with_cancel_signal(Budget::for_max_input(8192), &signal);
-                if let Ok(src) = exec.register_source(Input::str(text)) {
-                    let ev = prose
-                        .evaluate_in(src, &mut exec, &ReportOptions::new())
-                        .unwrap();
-                    if limit <= 6 {
-                        assert_eq!(ev.outcome(), &Outcome::Incomplete(Exhaustion::Cancelled));
                     }
                 }
             }
@@ -6040,68 +4081,5 @@ mod slice_b_tests {
         }
         assert_eq!(latin_count, 1384);
         assert_eq!(union_count, 36347);
-    }
-
-    #[test]
-    fn differential_fast_path_matches_across_execution_and_workspace_paths() {
-        let prose_lat = Profile::field("prose@1", PackId::LATIN_V1).unwrap();
-        let label_multi = Profile::field("label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
-        let prose_open = Profile::from_field(
-            FieldId::PROSE_V1,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
-        let budget = Budget::for_max_input(65_536);
-        let opts = ReportOptions::new()
-            .counts(true)
-            .findings(16)
-            .observations(16)
-            .refused_candidate(true)
-            .edit_map(true);
-
-        let mut ws = Workspace::new();
-        for profile in [&prose_lat, &label_multi, &prose_open] {
-            for text in [
-                "",
-                "Plain ASCII field with no repairs.",
-                "Hyvää päivää! – Åbo.",
-                "Καλημέρα Helsinki",
-                "東京カナ",
-                "cafe\u{0301}",
-                "a\u{00A0}b\r\n",
-                "\u{202E}bad",
-            ] {
-                let one = profile.evaluate_with_options(Input::str(text), budget, &opts);
-                let mut ex_in = Execution::new(budget);
-                let h_in = ex_in.register_source(Input::str(text)).unwrap();
-                let shared = profile.evaluate_in(h_in, &mut ex_in, &opts).unwrap();
-                assert_eq!(
-                    shared.accepted().map(|a| a.as_str()),
-                    one.accepted().map(|a| a.as_str())
-                );
-                assert_eq!(shared.ledger(), one.ledger());
-                assert_eq!(shared.report().input_counts(), one.report().input_counts());
-                assert_eq!(
-                    shared.report().output_counts(),
-                    one.report().output_counts()
-                );
-
-                let mut ex_into = Execution::new(budget);
-                let h_into = ex_into.register_source(Input::str(text)).unwrap();
-                ws.reset();
-                let into = profile
-                    .evaluate_into(h_into, &mut ex_into, &mut ws, &opts)
-                    .unwrap();
-                assert_eq!(
-                    into.accepted().map(|a| a.as_str()),
-                    one.accepted().map(|a| a.as_str())
-                );
-                assert_eq!(into.ledger(), one.ledger());
-                assert_eq!(into.report().input_counts(), one.report().input_counts());
-                assert_eq!(into.report().output_counts(), one.report().output_counts());
-            }
-        }
     }
 }

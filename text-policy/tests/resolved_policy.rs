@@ -646,9 +646,21 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
         b"p\xD0\xB0ypal".as_slice(),
         b"\xFF".as_slice(),
     ] {
-        let r1 = prose_from_spec.evaluate(Input::utf8_bytes(input), budget);
-        let r2 = prose_from_doc.evaluate(Input::utf8_bytes(input), budget);
-        let r3 = prose_from_field.evaluate(Input::utf8_bytes(input), budget);
+        let r1 = prose_from_spec.evaluate_with_options(
+            Input::utf8_bytes(input),
+            budget,
+            &ReportOptions::default(),
+        );
+        let r2 = prose_from_doc.evaluate_with_options(
+            Input::utf8_bytes(input),
+            budget,
+            &ReportOptions::default(),
+        );
+        let r3 = prose_from_field.evaluate_with_options(
+            Input::utf8_bytes(input),
+            budget,
+            &ReportOptions::default(),
+        );
         assert_eq!(r1.outcome(), r2.outcome());
         assert_eq!(r2.outcome(), r3.outcome());
         assert_eq!(r1.policy(), r2.policy());
@@ -698,8 +710,9 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     assert_eq!(label_from_field.field_id(), Some(FieldId::LABEL_V1));
 
     for input in ["\tΑθήνα e\u{0301} ", "a  b", &"x".repeat(81)] {
-        let r_doc = label_from_doc.evaluate(input, budget);
-        let r_field = label_from_field.evaluate(input, budget);
+        let r_doc = label_from_doc.evaluate_with_options(input, budget, &ReportOptions::default());
+        let r_field =
+            label_from_field.evaluate_with_options(input, budget, &ReportOptions::default());
         assert_eq!(r_doc.outcome(), r_field.outcome());
         assert_eq!(r_doc.policy().field(), Some(FieldId::LABEL_V1));
         assert_eq!(
@@ -754,8 +767,9 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     assert_eq!(custom_from_doc.field_id(), None);
 
     for input in ["", "e\u{0301}", "a\u{202E}", &"a".repeat(97)] {
-        let r_doc = custom_from_doc.evaluate(input, budget);
-        let r_builder = custom_from_builder.evaluate(input, budget);
+        let r_doc = custom_from_doc.evaluate_with_options(input, budget, &ReportOptions::default());
+        let r_builder =
+            custom_from_builder.evaluate_with_options(input, budget, &ReportOptions::default());
         assert_eq!(r_doc.outcome(), r_builder.outcome());
         assert_eq!(r_doc.policy().field(), None);
         assert_eq!(
@@ -824,7 +838,8 @@ fn policy_doc_and_builder_profiles_agree_and_expose_effective_identity() {
     assert_eq!(derived_resolved.ingress(), strip_ingress);
     assert_eq!(derived_resolved.limits().graphemes.min, Some(2));
     assert_eq!(derived_resolved.repertoire(), &Repertoire::unrestricted());
-    let derived_eval = derived_profile.evaluate("a", budget);
+    let derived_eval =
+        derived_profile.evaluate_with_options("a", budget, &ReportOptions::default());
     let Outcome::Refuse(refusal) = derived_eval.outcome() else {
         panic!("expected refusal, got {derived_eval:?}");
     };
@@ -862,7 +877,11 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     .unwrap();
 
     // 1. Raw bytes with leading UTF-8 BOM: consumed_signature is 0..3, not a repair.
-    let single_bom = strip_prose.evaluate(Input::utf8_bytes(b"\xEF\xBB\xBFa\r"), budget);
+    let single_bom = strip_prose.evaluate_with_options(
+        Input::utf8_bytes(b"\xEF\xBB\xBFa\r"),
+        budget,
+        &ReportOptions::default(),
+    );
     let Outcome::Pass(single_acc) = single_bom.outcome() else {
         panic!("expected pass, got {single_bom:?}");
     };
@@ -887,7 +906,11 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     );
 
     // 2. Double BOM on raw bytes: first 0..3 is signature, second 3..6 is decoded text (paste-debris@1).
-    let double_bom = strip_prose.evaluate(Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"), budget);
+    let double_bom = strip_prose.evaluate_with_options(
+        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
+        budget,
+        &ReportOptions::default(),
+    );
     let Outcome::Pass(double_acc) = double_bom.outcome() else {
         panic!("expected pass, got {double_bom:?}");
     };
@@ -912,7 +935,8 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     );
 
     // 3. &str input never strips U+FEFF even with StripEncodedSignature.
-    let decoded_str = strip_prose.evaluate("\u{FEFF}a", budget);
+    let decoded_str =
+        strip_prose.evaluate_with_options("\u{FEFF}a", budget, &ReportOptions::default());
     let Outcome::Pass(decoded_acc) = decoded_str.outcome() else {
         panic!("expected pass, got {decoded_str:?}");
     };
@@ -943,8 +967,11 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
             .unwrap(),
     )
     .unwrap();
-    let refused_double =
-        reject_paste.evaluate(Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"), budget);
+    let refused_double = reject_paste.evaluate_with_options(
+        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
+        budget,
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(refusal) = refused_double.outcome() else {
         panic!("expected refusal, got {refused_double:?}");
     };
@@ -962,7 +989,8 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         Attribution::Exact(s) if s.start() == 3 && s.end() == 6
     ));
 
-    let refused_str = reject_paste.evaluate("\u{FEFF}a", budget);
+    let refused_str =
+        reject_paste.evaluate_with_options("\u{FEFF}a", budget, &ReportOptions::default());
     let Outcome::Refuse(ref_str) = refused_str.outcome() else {
         panic!("expected refusal, got {refused_str:?}");
     };
@@ -972,7 +1000,11 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         Attribution::Exact(s) if s.start() == 0 && s.end() == 3
     ));
 
-    let invalid_after_bom = strip_prose.evaluate(Input::utf8_bytes(b"\xEF\xBB\xBF\xFFa"), budget);
+    let invalid_after_bom = strip_prose.evaluate_with_options(
+        Input::utf8_bytes(b"\xEF\xBB\xBF\xFFa"),
+        budget,
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(invalid_refusal) = invalid_after_bom.outcome() else {
         panic!("expected invalid encoding, got {invalid_after_bom:?}");
     };
@@ -996,7 +1028,11 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     ));
 
     // 5. Truncated BOM bytes are invalid UTF-8, not stripped.
-    let truncated = strip_prose.evaluate(Input::utf8_bytes(b"\xEF\xBB"), budget);
+    let truncated = strip_prose.evaluate_with_options(
+        Input::utf8_bytes(b"\xEF\xBB"),
+        budget,
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(trunc_refusal) = truncated.outcome() else {
         panic!("expected invalid encoding, got {truncated:?}");
     };
@@ -1012,9 +1048,10 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
 
     // 6. Tight input_bytes budget (< 3) does not consume a partial signature.
     for cap in [0, 1, 2] {
-        let short = strip_prose.evaluate(
+        let short = strip_prose.evaluate_with_options(
             Input::utf8_bytes(b"\xEF\xBB\xBFa"),
             budget.with_input_bytes(cap),
+            &ReportOptions::default(),
         );
         assert_eq!(
             short.outcome(),
@@ -1024,9 +1061,10 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
     }
 
     // 7. Exact 3-byte BOM-only input passes with empty output and consumed_signature 0..3.
-    let bom_only = strip_prose.evaluate(
+    let bom_only = strip_prose.evaluate_with_options(
         Input::utf8_bytes(b"\xEF\xBB\xBF"),
         budget.with_input_bytes(3),
+        &ReportOptions::default(),
     );
     let Outcome::Pass(bom_acc) = bom_only.outcome() else {
         panic!("expected pass, got {bom_only:?}");
@@ -1056,7 +1094,8 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
             .unwrap(),
     )
     .unwrap();
-    let res = scalars_before_graphemes.evaluate("a", budget);
+    let res =
+        scalars_before_graphemes.evaluate_with_options("a", budget, &ReportOptions::default());
     let Outcome::Refuse(refusal) = res.outcome() else {
         panic!("expected refusal, got {res:?}");
     };
@@ -1091,7 +1130,7 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
             .unwrap(),
     )
     .unwrap();
-    let res = max_before_min.evaluate("a", budget);
+    let res = max_before_min.evaluate_with_options("a", budget, &ReportOptions::default());
     let Outcome::Refuse(refusal) = res.outcome() else {
         panic!("expected refusal, got {res:?}");
     };
@@ -1135,7 +1174,8 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
             .unwrap(),
     )
     .unwrap();
-    let bytes_eval = repaired_min_bytes.evaluate("e\u{0301}", budget);
+    let bytes_eval =
+        repaired_min_bytes.evaluate_with_options("e\u{0301}", budget, &ReportOptions::default());
     let Outcome::Refuse(bytes_refusal) = bytes_eval.outcome() else {
         panic!("expected refusal, got {bytes_eval:?}");
     };
@@ -1162,7 +1202,8 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
             .unwrap(),
     )
     .unwrap();
-    let utf16_eval = repaired_min_utf16.evaluate("e\u{0301}", budget);
+    let utf16_eval =
+        repaired_min_utf16.evaluate_with_options("e\u{0301}", budget, &ReportOptions::default());
     let Outcome::Refuse(utf16_refusal) = utf16_eval.outcome() else {
         panic!("expected refusal, got {utf16_eval:?}");
     };
@@ -1188,7 +1229,11 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
             .unwrap(),
     )
     .unwrap();
-    let pass = repaired_min_graphemes.evaluate("e\u{0301}a", budget);
+    let pass = repaired_min_graphemes.evaluate_with_options(
+        "e\u{0301}a",
+        budget,
+        &ReportOptions::default(),
+    );
     assert!(matches!(pass.outcome(), Outcome::Pass(_)));
     assert_eq!(pass.accepted().unwrap().as_str(), "éa");
 
@@ -1207,7 +1252,11 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
     let mut saw_incomplete = false;
     let mut saw_limits = false;
     for work in 0..=64 {
-        let step = repaired_max_and_min.evaluate("e\u{0301}", budget.with_work(work));
+        let step = repaired_max_and_min.evaluate_with_options(
+            "e\u{0301}",
+            budget.with_work(work),
+            &ReportOptions::default(),
+        );
         if step.outcome() == &Outcome::Incomplete(Exhaustion::Work) {
             assert!(!saw_limits, "outcome regressed at work={work}");
             saw_incomplete = true;

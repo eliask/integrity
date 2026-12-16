@@ -25,10 +25,6 @@ pub use anatomy::{
 };
 pub use emoji::EmojiCursor;
 pub use names::ScalarName;
-pub use normalization::explain::{
-    CanonicalForm, CanonicalNormalizationExplanation, CanonicalStep, CanonicalStepKind,
-    ExplainedScalar,
-};
 pub use normalization::{NormalizationChange, NormalizationError, NormalizationScratch};
 
 /// Opaque general category and binary property flags for a Unicode scalar value.
@@ -716,27 +712,6 @@ impl Edition {
         second: char,
     ) -> Result<Option<char>, normalization::NormalizationError> {
         (self.backend.compose_hangul)(first, second)
-    }
-
-    /// Explain canonical normalization (`decomposition -> canonical-ordering -> composition`)
-    /// for a bounded scalar prefix of `text` under this edition.
-    pub fn explain_canonical_normalization<M: Meter + ?Sized>(
-        &self,
-        text: &str,
-        max_scalars: usize,
-        max_steps: usize,
-        meter: &mut M,
-    ) -> Result<CanonicalNormalizationExplanation, M::Error>
-    where
-        M::Error: From<normalization::NormalizationError>,
-    {
-        normalization::explain::explain_canonical_normalization_for_edition(
-            *self,
-            text,
-            max_scalars,
-            max_steps,
-            meter,
-        )
     }
 
     /// Whether emoji sequence and text-presentation tables are compiled in for this edition.
@@ -1957,160 +1932,6 @@ mod tests {
             .unwrap();
         assert_eq!(out, vec!['é']);
         assert_eq!(larger.reserved_bytes(), reserved_before);
-    }
-
-    #[cfg(feature = "edition-u18")]
-    #[test]
-    fn explain_canonical_normalization_covers_nfd_ordering_composition_hangul_and_blocking() {
-        let mut meter = TestMeter::unlimited();
-
-        // 1. "e\u{0301}" -> composition to "é"
-        let expl = Edition::U18_0_2026
-            .explain_canonical_normalization("e\u{0301}", 256, 256, &mut meter)
-            .unwrap();
-        assert!(expl.complete && !expl.truncated);
-        assert_eq!(
-            expl.original_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['e', '\u{0301}']
-        );
-        assert_eq!(
-            expl.nfc_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['é']
-        );
-        assert_eq!(expl.steps.len(), 1);
-        assert_eq!(
-            expl.steps.first().map(|s| s.kind),
-            Some(CanonicalStepKind::Composition)
-        );
-
-        // 2. "é" -> decomposition to e + \u{0301}, then composition back to "é"
-        let expl_pre = Edition::U18_0_2026
-            .explain_canonical_normalization("é", 256, 256, &mut meter)
-            .unwrap();
-        assert_eq!(
-            expl_pre
-                .decomposed_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['e', '\u{0301}']
-        );
-        assert_eq!(
-            expl_pre
-                .nfc_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['é']
-        );
-        assert!(
-            expl_pre
-                .steps
-                .iter()
-                .any(|s| s.kind == CanonicalStepKind::Decomposition)
-        );
-        assert!(
-            expl_pre
-                .steps
-                .iter()
-                .any(|s| s.kind == CanonicalStepKind::Composition)
-        );
-
-        // 3. "\u{0344}" -> recursive decomposition to \u{0308}\u{0301}, composition exclusion stays decomposed
-        let expl_excl = Edition::U18_0_2026
-            .explain_canonical_normalization("\u{0344}", 256, 256, &mut meter)
-            .unwrap();
-        assert_eq!(
-            expl_excl
-                .nfd_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['\u{0308}', '\u{0301}']
-        );
-        assert_eq!(
-            expl_excl
-                .nfc_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['\u{0308}', '\u{0301}']
-        );
-
-        // 4. "e\u{0301}\u{0323}" -> CCC reordering then composition to "\u{1EB9}\u{0301}", matching nfc_scalars
-        let expl_ccc = Edition::U18_0_2026
-            .explain_canonical_normalization("e\u{0301}\u{0323}", 256, 256, &mut meter)
-            .unwrap();
-        assert!(
-            expl_ccc
-                .steps
-                .iter()
-                .any(|s| s.kind == CanonicalStepKind::CanonicalOrdering)
-        );
-        assert_eq!(
-            expl_ccc
-                .nfd_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['e', '\u{0323}', '\u{0301}']
-        );
-        assert_eq!(
-            expl_ccc
-                .nfc_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            Edition::U18_0_2026
-                .nfc_scalars("e\u{0301}\u{0323}", &mut meter)
-                .unwrap()
-        );
-
-        // 5. Hangul decomposition and composition
-        let expl_hangul = Edition::U18_0_2026
-            .explain_canonical_normalization("\u{AC00}\u{1100}\u{1161}", 256, 256, &mut meter)
-            .unwrap();
-        assert_eq!(
-            expl_hangul
-                .nfd_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['\u{1100}', '\u{1161}', '\u{1100}', '\u{1161}']
-        );
-        assert_eq!(
-            expl_hangul
-                .nfc_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['\u{AC00}', '\u{AC00}']
-        );
-
-        // 6. Blocked composition ("e\u{030A}\u{0301}" -> \u{030A} blocks \u{0301} from e)
-        let expl_blocked = Edition::U18_0_2026
-            .explain_canonical_normalization("e\u{030A}\u{0301}", 256, 256, &mut meter)
-            .unwrap();
-        assert!(
-            expl_blocked
-                .steps
-                .iter()
-                .any(|s| s.kind == CanonicalStepKind::BlockedComposition)
-        );
-        assert_eq!(
-            expl_blocked
-                .nfc_scalars
-                .iter()
-                .map(|s| s.scalar)
-                .collect::<Vec<_>>(),
-            vec!['e', '\u{030A}', '\u{0301}']
-        );
     }
 }
 

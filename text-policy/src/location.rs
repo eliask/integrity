@@ -1,7 +1,6 @@
 //! Locations, source metadata, backward attribution, surviving marks, and forward projection.
 
 use std::fmt;
-use std::mem::size_of;
 use std::ops::Range;
 
 use bounded_unicode::Meter;
@@ -467,7 +466,6 @@ impl IngressMapBuilder {
             decoded_len: self.decoded_len,
             signature_len: self.signature_len,
             runs: self.runs,
-            requested_runs_cap: self.requested_runs_cap,
         }
     }
 }
@@ -486,7 +484,6 @@ pub struct IngressMap {
     decoded_len: Offset,
     signature_len: Offset,
     runs: Vec<IngressRun>,
-    requested_runs_cap: usize,
 }
 
 impl PartialEq for IngressMap {
@@ -503,12 +500,6 @@ impl PartialEq for IngressMap {
 impl Eq for IngressMap {}
 
 impl IngressMap {
-    pub(crate) fn retained_storage_bytes(&self) -> u64 {
-        u64::try_from(self.requested_runs_cap)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(u64::try_from(size_of::<IngressRun>()).unwrap_or(u64::MAX))
-    }
-
     pub(crate) fn try_clone_tracked(
         &self,
         storage: Option<&mut StorageAccount>,
@@ -532,7 +523,6 @@ impl IngressMap {
             decoded_len: self.decoded_len,
             signature_len: self.signature_len,
             runs,
-            requested_runs_cap,
         })
     }
     /// Construct a UTF-8 identity ingress map with zero consumed signature.
@@ -563,7 +553,6 @@ impl IngressMap {
             decoded_len,
             signature_len,
             runs: Vec::new(),
-            requested_runs_cap: 0,
         })
     }
 
@@ -1027,12 +1016,6 @@ impl EditPass {
         })
     }
 
-    pub(crate) fn retained_storage_bytes(&self) -> u64 {
-        u64::try_from(self.requested_edits_cap)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(u64::try_from(size_of::<EditBlock>()).unwrap_or(u64::MAX))
-    }
-
     pub(crate) fn into_parts(self) -> (Vec<EditBlock>, usize) {
         (self.edits, self.requested_edits_cap)
     }
@@ -1257,20 +1240,6 @@ impl EditMap {
         }
         self.passes.push(pass);
         Ok(true)
-    }
-
-    pub(crate) fn retained_storage_bytes(&self) -> u64 {
-        let passes_vec = u64::try_from(self.requested_passes_cap)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(u64::try_from(size_of::<EditPass>()).unwrap_or(u64::MAX));
-        let mut total = self
-            .ingress
-            .retained_storage_bytes()
-            .saturating_add(passes_vec);
-        for pass in &self.passes {
-            total = total.saturating_add(pass.retained_storage_bytes());
-        }
-        total
     }
 
     pub(crate) fn try_clone_tracked(

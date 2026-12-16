@@ -22,7 +22,6 @@ mod profile;
 mod scan;
 #[cfg(feature = "anatomy")]
 mod scripts;
-pub mod trace;
 
 pub use canonical::{
     CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, JcsInt, JcsObject, JcsValue,
@@ -31,7 +30,7 @@ pub use canonical::{
     hex_digest, sha256, sha256_hex, write_jcs_string,
 };
 pub use evaluation::*;
-pub use execution::*;
+pub use execution::{ACCOUNTING_EDITION, Budget, ExecutionUsage};
 pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,

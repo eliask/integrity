@@ -108,7 +108,7 @@ fn letter_after_unspaced_run(
     rest: &str,
     closed: bool,
     unspaced: ScriptSet,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<Option<Option<(usize, ScriptSet)>>, Exhaustion> {
     let mut chars = rest.char_indices();
     while let Some((offset, scalar)) = work.next_char_index(&mut chars)? {
@@ -126,8 +126,8 @@ pub(super) fn mixed_script_words(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     #[cfg(feature = "edition-u18")]
     let custom_groups;
@@ -261,12 +261,8 @@ pub(super) fn scalar_rule(
     text: &str,
     closed: bool,
     rule: RuleId,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(
-        Range<usize>,
-        FindingKind,
-        &mut WorkMeter<'_>,
-    ) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = work.next_char_index(&mut chars)? {
@@ -391,7 +387,7 @@ impl NonJoinerScan {
         text: &str,
         end: usize,
         closed: bool,
-        work: &mut WorkMeter<'_>,
+        work: &mut WorkMeter,
     ) -> Result<Option<NonJoinerContext>, Exhaustion> {
         if self
             .debris_side
@@ -466,7 +462,7 @@ pub(crate) fn se_asian_zwsp_context(
     prev: Option<char>,
     rest: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<Option<bool>, Exhaustion> {
     let se_asian = resolve_script_set(edition, &["Thai", "Khmr", "Laoo", "Mymr"]);
     let prev_ok = prev.is_some_and(|ch| {
@@ -515,12 +511,8 @@ pub(crate) fn invisible(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(
-        Range<usize>,
-        FindingKind,
-        &mut WorkMeter<'_>,
-    ) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
     mut exempt: impl FnMut(Range<usize>, InvisibleExemption) -> Result<(), Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut previous = None;
@@ -658,12 +650,8 @@ pub(super) fn nonstandard_separators(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(
-        Range<usize>,
-        FindingKind,
-        &mut WorkMeter<'_>,
-    ) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Range<usize>, FindingKind, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let ogam = edition.script_from_name("Ogam");
     let cjk_scripts = resolve_script_set(edition, &["Hani", "Hira", "Kana", "Hang", "Bopo"]);
@@ -765,8 +753,8 @@ fn visit_nfd_leaves(
     edition: Edition,
     scalar: char,
     depth: u8,
-    work: &mut WorkMeter<'_>,
-    visit: &mut impl FnMut(char, &mut WorkMeter<'_>) -> Result<(), MatchBreak>,
+    work: &mut WorkMeter,
+    visit: &mut impl FnMut(char, &mut WorkMeter) -> Result<(), MatchBreak>,
 ) -> Result<(), MatchBreak> {
     if depth > 32 {
         return Err(MatchBreak::Exhausted(Exhaustion::Internal));
@@ -790,8 +778,8 @@ pub(super) fn excessive_marks(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut mark_count = 0usize;
     let mut run_start: Option<usize> = None;
@@ -855,7 +843,7 @@ fn is_non_mark_variation_pair(
     edition: Edition,
     prev_scalar: Option<char>,
     scalar: char,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<bool, Exhaustion> {
     let Some(base) = prev_scalar else {
         return Ok(false);
@@ -874,8 +862,8 @@ pub(super) fn detached_marks(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Option<Range<usize>>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut state = MarkAttachState::Detached;
     let mut prev_scalar: Option<char> = None;
@@ -1028,8 +1016,8 @@ pub(super) fn blank(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut emit: impl FnMut(Range<usize>, &mut WorkMeter<'_>) -> Result<MatchControl, Exhaustion>,
+    work: &mut WorkMeter,
+    mut emit: impl FnMut(Range<usize>, &mut WorkMeter) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     if text.is_empty() {
         return Ok(MatchControl::Continue);

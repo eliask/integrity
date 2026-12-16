@@ -22,7 +22,7 @@ fn advance(cursor: EmojiCursor, is_root: bool, scalar: char) -> Option<(EmojiCur
     (accepted || next.continuation_facts().intersects(MULTI)).then_some((next, accepted))
 }
 
-fn element(edition: Edition, text: &str, work: &mut WorkMeter<'_>) -> Result<bool, Exhaustion> {
+fn element(edition: Edition, text: &str, work: &mut WorkMeter) -> Result<bool, Exhaustion> {
     let mut cursor = edition.emoji_cursor();
     let mut is_root = true;
     let mut accepted = false;
@@ -37,7 +37,7 @@ fn element(edition: Edition, text: &str, work: &mut WorkMeter<'_>) -> Result<boo
     Ok(accepted)
 }
 
-fn joined(edition: Edition, cluster: &str, work: &mut WorkMeter<'_>) -> Result<bool, Exhaustion> {
+fn joined(edition: Edition, cluster: &str, work: &mut WorkMeter) -> Result<bool, Exhaustion> {
     let mut rest = cluster;
     let mut linked = false;
     loop {
@@ -67,7 +67,7 @@ fn joined(edition: Edition, cluster: &str, work: &mut WorkMeter<'_>) -> Result<b
 pub(super) fn listed_cluster(
     edition: Edition,
     cluster: &str,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<bool, Exhaustion> {
     work.charge_u64(1)?;
     let mut chars = cluster.chars();
@@ -80,7 +80,7 @@ pub(super) fn listed_cluster(
     element(edition, cluster, work)
 }
 
-fn longest(edition: Edition, text: &str, work: &mut WorkMeter<'_>) -> Result<usize, Exhaustion> {
+fn longest(edition: Edition, text: &str, work: &mut WorkMeter) -> Result<usize, Exhaustion> {
     let mut chars = text.char_indices();
     let mut cursor = edition.emoji_cursor();
     let mut is_root = true;
@@ -105,8 +105,8 @@ pub(super) fn matches<E: From<Exhaustion>>(
     edition: Edition,
     text: &str,
     closed: bool,
-    work: &mut WorkMeter<'_>,
-    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut WorkMeter<'_>) -> Result<(), E>,
+    work: &mut WorkMeter,
+    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut WorkMeter) -> Result<(), E>,
 ) -> Result<(), E> {
     edition.grapheme_clusters(text, closed, work, |base, cluster, work| {
         cluster_matches(edition, base, cluster, work, &mut visit)
@@ -117,8 +117,8 @@ pub(super) fn cluster_matches<E: From<Exhaustion>>(
     edition: Edition,
     base: usize,
     cluster: &str,
-    work: &mut WorkMeter<'_>,
-    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut WorkMeter<'_>) -> Result<(), E>,
+    work: &mut WorkMeter,
+    mut visit: impl FnMut(Range<usize>, Range<usize>, &mut WorkMeter) -> Result<(), E>,
 ) -> Result<(), E> {
     let span = base..base + cluster.len();
     if joined(edition, cluster, work)? {

@@ -11,8 +11,6 @@ use crate::{Edition, EditionBackend, Meter};
 #[cfg_attr(not(feature = "edition-u18"), allow(dead_code))]
 pub(crate) mod tables;
 
-pub mod explain;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum NormalizationError {

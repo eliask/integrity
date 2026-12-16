@@ -230,10 +230,7 @@ pub fn decode_ingress<'a>(
     budget: Budget,
 ) -> IngressDecode<'a> {
     let mut storage = StorageAccount::new(budget.working_storage_bytes());
-    let mut acct = Accounting::new(
-        WorkMeter::with_cancel(budget.work(), None),
-        Some(&mut storage),
-    );
+    let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut storage));
     map_public_decode(decode_ingress_tracked(
         input,
         config,

@@ -4,10 +4,10 @@
 use std::ops::Range;
 
 use text_policy::{
-    Attribution, Budget, EditMap, Execution, Exhaustion, FieldId, IngressConfig, IngressDecode,
-    Input, Limits, Offset, OffsetUnit, Outcome, PackId, PackSet, PolicyBuilder, Profile,
-    RawReplayRecord, RepairImpact, RepairLedger, RepairRecord, Repertoire, ReplayError,
-    ReportOptions, RuleId, SourceEncoding, SourceId, Span, SpanSet, Workspace, decode_ingress,
+    Attribution, Budget, EditMap, Exhaustion, FieldId, IngressConfig, IngressDecode, Input, Limits,
+    Offset, OffsetUnit, Outcome, PackId, PackSet, PolicyBuilder, Profile, RawReplayRecord,
+    RepairImpact, RepairLedger, RepairRecord, Repertoire, ReplayError, ReportOptions, RuleId,
+    SourceEncoding, SourceId, Span, SpanSet, decode_ingress,
 };
 
 const FULL: Budget = Budget::new()
@@ -865,12 +865,11 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
 
     // 1. 1,000 alternating "a\r" repairs (2 KB) pass under default Budget::for_max_input(2_000).
     let sep_1k = "a\r".repeat(1_000);
-    let mut exec_1k = Execution::new(Budget::for_max_input(2_000));
-    let mut ws_1k = Workspace::new();
-    let h_1k = exec_1k.register_source(Input::str(&sep_1k)).unwrap();
-    let ev_1k = prose
-        .evaluate_into(h_1k, &mut exec_1k, &mut ws_1k, &opts_with_map)
-        .unwrap();
+    let ev_1k = prose.evaluate_with_options(
+        Input::str(&sep_1k),
+        Budget::for_max_input(2_000),
+        &opts_with_map,
+    );
     let acc_1k = ev_1k.accepted().unwrap();
     assert_eq!(acc_1k.as_str(), "a\n".repeat(1_000));
     assert_eq!(acc_1k.ledger().len(), 1_000);
@@ -880,19 +879,15 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
     );
     assert_ledger_matches_edit_map(acc_1k.ledger(), acc_1k.edit_map().unwrap());
 
-    // 2. 20 KB separated ("a\r" * 10_000) via Execution::evaluate_into with Workspace & EditMap.
+    // 2. 20 KB separated ("a\r" * 10_000) with EditMap.
     let sep_20k = "a\r".repeat(10_000);
-    let mut exec_20k = Execution::new(
+    let ev_20k = prose.evaluate_with_options(
+        Input::str(&sep_20k),
         Budget::for_max_input(20_000)
             .with_working_storage_bytes(8 * 1024 * 1024)
             .with_optional_storage_bytes(8 * 1024 * 1024),
+        &opts_with_map,
     );
-    let mut ws_20k = Workspace::new();
-    let h_20k = exec_20k.register_source(Input::str(&sep_20k)).unwrap();
-    let h_20k_id = h_20k.id();
-    let ev_20k = prose
-        .evaluate_into(h_20k, &mut exec_20k, &mut ws_20k, &opts_with_map)
-        .unwrap();
     let acc_20k = ev_20k.accepted().unwrap();
     assert_eq!(acc_20k.as_str(), "a\n".repeat(10_000));
     assert_eq!(acc_20k.ledger().len(), 10_000);
@@ -902,29 +897,16 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
     );
     let map_20k = acc_20k.edit_map().unwrap();
     assert_ledger_matches_edit_map(acc_20k.ledger(), map_20k);
-    let out_id_20k = acc_20k.source_id().unwrap();
-    drop(ev_20k);
-    // Verify multi-step Execution provenance back to original root.
-    let attr_sample = exec_20k
-        .attribute_to_original(out_id_20k, Span::new(out_id_20k, 19_998, 20_000).unwrap())
-        .unwrap();
-    assert_eq!(
-        attr_sample,
-        Attribution::Exact(Span::new(h_20k_id, 19_998, 20_000).unwrap())
-    );
 
     // 3. 10 KB adjacent ("\r" * 10_000) coalesces to 1 record with Box<str> replacement.
     let adj_10k = "\r".repeat(10_000);
-    let mut exec_adj = Execution::new(
+    let ev_adj = prose.evaluate_with_options(
+        Input::str(&adj_10k),
         Budget::for_max_input(10_000)
             .with_working_storage_bytes(8 * 1024 * 1024)
             .with_optional_storage_bytes(8 * 1024 * 1024),
+        &opts_with_map,
     );
-    let mut ws_adj = Workspace::new();
-    let h_adj = exec_adj.register_source(Input::str(&adj_10k)).unwrap();
-    let ev_adj = prose
-        .evaluate_into(h_adj, &mut exec_adj, &mut ws_adj, &opts_with_map)
-        .unwrap();
     let acc_adj = ev_adj.accepted().unwrap();
     assert_eq!(acc_adj.as_str(), "\n".repeat(10_000));
     assert_eq!(acc_adj.ledger().len(), 1);
@@ -938,17 +920,13 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
     let multi_in = "cafe\u{0301}\u{00A0}\u{200B}\u{2009}B\r\n".repeat(300)
         + &"a\u{00A0}\u{200B}\u{2009}\re\u{0301}".repeat(200);
     let multi_len = u64::try_from(multi_in.len()).unwrap();
-    let mut exec_m = Execution::new(
+    let ev_m = prose.evaluate_with_options(
+        Input::str(&multi_in),
         Budget::for_max_input(multi_len)
             .with_working_storage_bytes(8 * 1024 * 1024)
             .with_optional_storage_bytes(8 * 1024 * 1024),
+        &opts_with_map,
     );
-    let mut ws_m = Workspace::new();
-    let h_m = exec_m.register_source(Input::str(&multi_in)).unwrap();
-    let h_m_id = h_m.id();
-    let ev_m = prose
-        .evaluate_into(h_m, &mut exec_m, &mut ws_m, &opts_with_map)
-        .unwrap();
     let acc_m = ev_m.accepted().unwrap();
     assert_eq!(
         acc_m.ledger().replay(&multi_in, resolved),
@@ -962,7 +940,7 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
     // Forward projection sanity across PassReplacements + EditMap.
     let mut meter = text_policy::WorkBudget::new(100_000);
     assert!(matches!(
-        map_m.project_span(Span::new(h_m_id, 0, 6).unwrap(), &mut meter),
+        map_m.project_span(Span::new(SourceId::new(1), 0, 6).unwrap(), &mut meter),
         Ok(text_policy::ProjectedSpan::Exact(_))
     ));
 
@@ -997,55 +975,34 @@ fn slice_c_heavy_repair_stress_replay_and_edit_map_parity() {
 }
 
 #[test]
-fn slice_c_storage_monotonicity_and_zero_leak_multipass_sweep() {
+fn slice_c_storage_monotonicity_multipass_sweep() {
     let prose = Profile::field("prose@1", PackSet::new([PackId::LATIN_V1]).unwrap()).unwrap();
     let payloads = ["a\r".repeat(200), "a\u{00A0}\u{200B}e\u{0301}\r".repeat(60)];
 
     for payload in &payloads {
         let len = u64::try_from(payload.len()).unwrap();
         let probe_budget = Budget::for_max_input(len).with_working_storage_bytes(4 * 1024 * 1024);
-        let mut probe_exec = Execution::new(probe_budget);
-        let mut probe_ws = Workspace::new();
-        let h_probe = probe_exec.register_source(Input::str(payload)).unwrap();
-        let ev_probe = prose
-            .evaluate_into(
-                h_probe,
-                &mut probe_exec,
-                &mut probe_ws,
-                &ReportOptions::new(),
-            )
-            .unwrap();
+        let ev_probe =
+            prose.evaluate_with_options(Input::str(payload), probe_budget, &ReportOptions::new());
         let expected_acc = ev_probe.accepted().unwrap().as_str().to_owned();
         let expected_ledger = ev_probe.ledger().clone();
-        drop(ev_probe);
-        let peak = probe_exec.usage().peak_working_storage_bytes();
+        let peak = ev_probe.report().usage().peak_working_storage_bytes();
 
         let mut saw_incomplete = false;
         let mut saw_pass = false;
         for cap in (0..=peak + 64).step_by(16) {
             let budget = probe_budget.with_working_storage_bytes(cap);
-            let mut exec = Execution::new(budget);
-            let Ok(h) = exec.register_source(Input::str(payload)) else {
-                continue;
-            };
-            let baseline = exec.usage().live_working_storage_bytes();
-            let mut ws = Workspace::new();
-            let ev = prose
-                .evaluate_into(h, &mut exec, &mut ws, &ReportOptions::new())
-                .unwrap();
+            let ev =
+                prose.evaluate_with_options(Input::str(payload), budget, &ReportOptions::new());
             match ev.outcome() {
                 Outcome::Incomplete(Exhaustion::WorkingStorage) => {
                     assert!(!saw_pass, "regressed from Pass to Incomplete at cap={cap}");
-                    drop(ev);
-                    ws.reset();
-                    ws.release_storage();
-                    assert_eq!(exec.usage().live_working_storage_bytes(), baseline);
                     saw_incomplete = true;
                 }
                 Outcome::Pass(acc) => {
                     assert_eq!(acc.as_str(), expected_acc);
                     assert_eq!(acc.ledger(), &expected_ledger);
-                    assert!(exec.usage().peak_working_storage_bytes() <= cap);
+                    assert!(ev.report().usage().peak_working_storage_bytes() <= cap);
                     saw_pass = true;
                 }
                 other => panic!("unexpected outcome at cap={cap}: {other:?}"),

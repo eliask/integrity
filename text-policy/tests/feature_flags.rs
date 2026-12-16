@@ -8,8 +8,8 @@ mod support {
 use bounded_unicode::Edition;
 #[cfg(feature = "edition-u18")]
 use text_policy::{
-    Budget, Execution, Input, Outcome, PackSet, ParseLimits, PolicyMatcher, RefusalReason,
-    ReportOptions, ResolvedPolicy,
+    Budget, Input, Outcome, PackSet, ParseLimits, PolicyMatcher, RefusalReason, ReportOptions,
+    ResolvedPolicy,
 };
 use text_policy::{
     BuildError, FieldId, IngressConfig, Limits, PackId, PolicyBuilder, PolicyDocumentError,
@@ -417,23 +417,22 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     let reloaded = Profile::from_policy_doc(canonical.as_bytes()).unwrap();
     assert_eq!(reloaded.effective_policy().unwrap(), canonical);
 
-    // Passing evaluation with repair (NFD -> NFC) via Profile::evaluate.
-    let pass_eval = profile.evaluate("hie\u{0301}", Budget::for_max_input(64));
+    // Passing evaluation with repair (NFD -> NFC).
+    let pass_eval = profile.evaluate_with_options(
+        "hie\u{0301}",
+        Budget::for_max_input(64),
+        &ReportOptions::default(),
+    );
     let accepted = pass_eval.accepted().unwrap();
     assert_eq!(accepted.as_str(), "hié");
     assert_eq!(accepted.ledger().records().len(), 1);
 
-    // Shared Execution evaluation.
-    let mut exec = Execution::new(Budget::for_max_input(64));
-    let src = exec.register_source(Input::Str("oke\u{0301}")).unwrap();
-    let exec_eval = profile
-        .evaluate_in(src, &mut exec, &ReportOptions::new())
-        .unwrap();
-    let exec_accepted = exec_eval.accepted().unwrap();
-    assert_eq!(exec_accepted.as_str(), "oké");
-
     // CR repair runs before controls@1 rejects the resulting LF.
-    let cr_eval = profile.evaluate("hi\re\u{0301}", Budget::for_max_input(64));
+    let cr_eval = profile.evaluate_with_options(
+        "hi\re\u{0301}",
+        Budget::for_max_input(64),
+        &ReportOptions::default(),
+    );
     assert!(matches!(
         cr_eval.outcome(),
         Outcome::Refuse(refused) if matches!(
@@ -445,8 +444,12 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
         )
     ));
 
-    // Scalar refusal formatting through RefusalReason::Display across Profile::evaluate and Execution.
-    let bidi_eval = profile.evaluate("a\u{202E}b", Budget::for_max_input(64));
+    // Scalar refusal formatting through RefusalReason::Display.
+    let bidi_eval = profile.evaluate_with_options(
+        "a\u{202E}b",
+        Budget::for_max_input(64),
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(refused) = bidi_eval.outcome() else {
         panic!("expected Refuse for bidi control");
     };
@@ -464,10 +467,11 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
         assert_eq!(desc, "bidi-controls@1 matched U+202E");
     }
 
-    let ctrl_src = exec.register_source(Input::Str("a\x07b")).unwrap();
-    let ctrl_eval = profile
-        .evaluate_in(ctrl_src, &mut exec, &ReportOptions::new())
-        .unwrap();
+    let ctrl_eval = profile.evaluate_with_options(
+        Input::Str("a\x07b"),
+        Budget::for_max_input(64),
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(ctrl_refused) = ctrl_eval.outcome() else {
         panic!("expected Refuse for BEL control");
     };
@@ -506,7 +510,7 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
     ] {
         assert_eq!(
             profile
-                .evaluate(ok, Budget::for_max_input(64))
+                .evaluate_with_options(ok, Budget::for_max_input(64), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -528,7 +532,11 @@ fn common_rules_without_emoji_data_work_under_minimal_edition() {
         ),
         ("\u{2800}", RuleId::BLANK_V1),
     ] {
-        let ev = profile.evaluate(bad, Budget::for_max_input(64));
+        let ev = profile.evaluate_with_options(
+            bad,
+            Budget::for_max_input(64),
+            &ReportOptions::default(),
+        );
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected Refuse on {bad:?}");
         };

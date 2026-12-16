@@ -2,9 +2,9 @@
 use bounded_unicode::Edition;
 
 use crate::accounting::WorkMeter;
-use crate::{Budget, Exhaustion, PolicyBuilder, Profile, Repertoire, RuleId};
+use crate::{Budget, Exhaustion, PolicyBuilder, Profile, Repertoire, ReportOptions, RuleId};
 #[cfg(feature = "emoji-data")]
-use crate::{DecidingTarget, Outcome, ReportOptions};
+use crate::{DecidingTarget, Outcome};
 
 #[cfg(feature = "emoji-data")]
 #[path = "../../../../bounded-unicode/src/normalization/composition.rs"]
@@ -14,7 +14,7 @@ mod composition;
 #[allow(dead_code)]
 mod decomposition;
 
-fn nfc(input: &str, work: &mut WorkMeter<'_>) -> Result<String, Exhaustion> {
+fn nfc(input: &str, work: &mut WorkMeter) -> Result<String, Exhaustion> {
     Ok(Edition::U18_0_2026
         .nfc_scalars(input, work)?
         .into_iter()
@@ -167,7 +167,7 @@ fn whole_and_segmented_nfc_follow_all_five_corpus_columns() {
             );
             assert_eq!(
                 profile
-                    .evaluate(input.as_str(), budget)
+                    .evaluate_with_options(input.as_str(), budget, &ReportOptions::default())
                     .accepted()
                     .unwrap()
                     .as_str(),

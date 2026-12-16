@@ -569,7 +569,7 @@ fn cjk_on_right(
     edition: Edition,
     next: Option<(usize, char)>,
     chars: &std::str::CharIndices<'_>,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
 ) -> Result<bool, Exhaustion> {
     let Some((_, scalar)) = next else {
         return Ok(false);
@@ -598,11 +598,11 @@ pub(crate) fn matches(
     edition: Edition,
     packs: &PackSet,
     text: &str,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
     emit: impl FnMut(
         Option<Range<usize>>,
         FindingKind,
-        &mut WorkMeter<'_>,
+        &mut WorkMeter,
     ) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let mut saw_trigger = false;
@@ -613,12 +613,12 @@ pub(crate) fn matches_with_triggers(
     edition: Edition,
     packs: &PackSet,
     text: &str,
-    work: &mut WorkMeter<'_>,
+    work: &mut WorkMeter,
     saw_trigger: &mut bool,
     mut emit: impl FnMut(
         Option<Range<usize>>,
         FindingKind,
-        &mut WorkMeter<'_>,
+        &mut WorkMeter,
     ) -> Result<MatchControl, Exhaustion>,
 ) -> Result<MatchControl, Exhaustion> {
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);

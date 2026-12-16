@@ -7,11 +7,11 @@ use std::ops::Range;
 
 use bounded_unicode::{Edition, Meter};
 use text_policy::{
-    Attribution, Budget, BuildError, Class, Classes, DecidingTarget, DecompositionTag, Execution,
-    Exhaustion, FieldId, FindingKind, FitBoundary, IngressConfig, Input, Limits, Offset, Outcome,
-    PackId, PackSet, PolicyBuilder, PolicyMatcher, PolicySpec, Profile, RefusalClass,
-    RefusalReason, RepairConflictCause, RepairLedger, Repertoire, ReportOptions, ResolvedPolicy,
-    RuleAction, RuleId, SourceId, Span, SpanSet, Unit, Workspace,
+    Attribution, Budget, BuildError, Class, Classes, DecidingTarget, DecompositionTag, Exhaustion,
+    FieldId, FindingKind, FitBoundary, IngressConfig, Input, Limits, Offset, Outcome, PackId,
+    PackSet, PolicyBuilder, PolicyMatcher, PolicySpec, Profile, RefusalClass, RefusalReason,
+    RepairConflictCause, RepairLedger, Repertoire, ReportOptions, ResolvedPolicy, RuleAction,
+    RuleId, SourceId, Span, SpanSet, Unit,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -978,28 +978,25 @@ fn provisional_run_match_stops_after_required_evidence() {
 
         // At generous work, both policies refuse on `target` with identical mandatory work
         // (proving lower-priority matchers did not execute).
-        let mut ex_only = Execution::new(full_budget());
-        let h_only = ex_only.register_source(Input::str(&input)).unwrap();
-        let ev_only = p_only
-            .evaluate_in(h_only, &mut ex_only, &minimal_options())
-            .unwrap();
+        let ev_only =
+            p_only.evaluate_with_options(Input::str(&input), full_budget(), &minimal_options());
         let Outcome::Refuse(r_only) = ev_only.outcome() else {
             panic!("expected Refuse on p_only");
         };
         assert_eq!(r_only.deciding_refusal().target(), &target);
         assert!(matches!(r_only.attribution(), Attribution::Exact(_)));
 
-        let mut ex_both = Execution::new(full_budget());
-        let h_both = ex_both.register_source(Input::str(&input)).unwrap();
-        let ev_both = p_both
-            .evaluate_in(h_both, &mut ex_both, &minimal_options())
-            .unwrap();
+        let ev_both =
+            p_both.evaluate_with_options(Input::str(&input), full_budget(), &minimal_options());
         let Outcome::Refuse(r_both) = ev_both.outcome() else {
             panic!("expected Refuse on p_both");
         };
         assert_eq!(r_both.deciding_refusal(), r_only.deciding_refusal());
         assert_eq!(r_both.attribution(), r_only.attribution());
-        assert_eq!(ex_both.usage().work(), ex_only.usage().work());
+        assert_eq!(
+            ev_both.report().usage().work(),
+            ev_only.report().usage().work()
+        );
     }
 }
 
@@ -1030,11 +1027,7 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
                 .with_output_bytes(input.len() as u64)
                 .with_working_storage_bytes(4 * 1024 * 1024)
                 .with_work(work);
-            let mut exec = Execution::new(budget);
-            let handle = exec.register_source(Input::str(&input)).unwrap();
-            let ev = profile
-                .evaluate_in(handle, &mut exec, &minimal_options())
-                .unwrap();
+            let ev = profile.evaluate_with_options(Input::str(&input), budget, &minimal_options());
             assert_eq!(ev.outcome(), &Outcome::Incomplete(Exhaustion::Work));
         }
 
@@ -1043,11 +1036,7 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
             .with_output_bytes(input.len() as u64)
             .with_working_storage_bytes(4 * 1024 * 1024)
             .with_work(16_777_216);
-        let mut exec = Execution::new(generous);
-        let handle = exec.register_source(Input::str(&input)).unwrap();
-        let ev = profile
-            .evaluate_in(handle, &mut exec, &minimal_options())
-            .unwrap();
+        let ev = profile.evaluate_with_options(Input::str(&input), generous, &minimal_options());
         let acc = ev.accepted().unwrap_or_else(|| {
             panic!(
                 "expected Pass on already-NFC combining run, got {:?}",
@@ -1056,21 +1045,18 @@ fn nfc_reject_and_repair_meter_long_combining_run_comparison() {
         });
         assert_eq!(acc.as_str(), input);
         assert!(acc.ledger().is_empty());
-        assert_eq!(exec.usage().output_bytes(), 0);
-        let exact_work = exec.usage().work();
+        assert_eq!(ev.report().usage().output_bytes(), 0);
+        let exact_work = ev.report().usage().work();
         assert!(exact_work >= total_norm_work);
-        assert!(exec.usage().peak_working_storage_bytes() > 0);
+        assert!(ev.report().usage().peak_working_storage_bytes() > 0);
 
         let just_below = Budget::new()
             .with_input_bytes(input.len() as u64)
             .with_output_bytes(input.len() as u64)
             .with_working_storage_bytes(4 * 1024 * 1024)
             .with_work(exact_work - 1);
-        let mut exec_below = Execution::new(just_below);
-        let h_below = exec_below.register_source(Input::str(&input)).unwrap();
-        let ev_below = profile
-            .evaluate_in(h_below, &mut exec_below, &minimal_options())
-            .unwrap();
+        let ev_below =
+            profile.evaluate_with_options(Input::str(&input), just_below, &minimal_options());
         assert_eq!(ev_below.outcome(), &Outcome::Incomplete(Exhaustion::Work));
     }
 }
@@ -1114,17 +1100,13 @@ fn repairs_preflight_output_capacity_before_materialization() {
         let budget = Budget::for_max_input(input.len() as u64)
             .with_output_bytes(cap)
             .with_work(16_000_000);
-        let mut exec = Execution::new(budget);
-        let handle = exec.register_source(Input::str(input)).unwrap();
-        let ev = profile
-            .evaluate_in(handle, &mut exec, &minimal_options())
-            .unwrap();
+        let ev = profile.evaluate_with_options(Input::str(input), budget, &minimal_options());
         assert_eq!(
             ev.outcome(),
             &Outcome::Incomplete(Exhaustion::OutputBytes),
             "{rule}"
         );
-        assert_eq!(exec.usage().output_bytes(), 0, "{rule}");
+        assert_eq!(ev.report().usage().output_bytes(), 0, "{rule}");
     }
 }
 
@@ -1393,7 +1375,7 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     .unwrap();
     assert_eq!(
         passthrough
-            .evaluate(thai, full_budget())
+            .evaluate_with_options(thai, full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
@@ -1401,7 +1383,7 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     );
     assert_eq!(
         repair
-            .evaluate(thai, full_budget())
+            .evaluate_with_options(thai, full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
@@ -1418,7 +1400,7 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
     .unwrap();
     assert_eq!(
         invisibles
-            .evaluate(thai, full_budget())
+            .evaluate_with_options(thai, full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
@@ -1427,7 +1409,8 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
 
     let thai_punct = "สวัสดี\u{200B}!";
     let end = "สวัสดี".len() as u64;
-    let ev_thai = repair.evaluate(thai_punct, full_budget());
+    let ev_thai =
+        repair.evaluate_with_options(thai_punct, full_budget(), &ReportOptions::default());
     let acc_thai = ev_thai.accepted().unwrap();
     assert_eq!(acc_thai.as_str(), "สวัสดี!");
     assert_eq!(acc_thai.ledger().len(), 1);
@@ -1436,7 +1419,8 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         &Attribution::Exact(span(end, end + 3))
     );
 
-    let ev_inv = invisibles.evaluate(thai_punct, full_budget());
+    let ev_inv =
+        invisibles.evaluate_with_options(thai_punct, full_budget(), &ReportOptions::default());
     let Outcome::Refuse(inv_ref) = ev_inv.outcome() else {
         panic!("expected Refuse");
     };
@@ -1451,7 +1435,7 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
 
     assert_eq!(
         repair
-            .evaluate("東\u{3000}京", full_budget())
+            .evaluate_with_options("東\u{3000}京", full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
@@ -1483,7 +1467,8 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         "\n", "\x0B", "\x0C", "\r", "\r\n", "\u{0085}", "\u{2028}", "\u{2029}",
     ] {
         let input = format!("a \t\u{3000}{line_break}\u{3000}b ");
-        let ev_rej = reject.evaluate(input.as_str(), full_budget());
+        let ev_rej =
+            reject.evaluate_with_options(input.as_str(), full_budget(), &ReportOptions::default());
         let Outcome::Refuse(refused) = ev_rej.outcome() else {
             panic!("expected Refuse");
         };
@@ -1493,7 +1478,8 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         );
         assert_eq!(refused.attribution(), &Attribution::Exact(span(1, 6)));
 
-        let ev = repair.evaluate(input.as_str(), full_budget());
+        let ev =
+            repair.evaluate_with_options(input.as_str(), full_budget(), &ReportOptions::default());
         let acc = ev.accepted().unwrap();
         assert_eq!(acc.as_str(), format!("a{line_break}\u{3000}b"));
         let ranges: Vec<_> = acc
@@ -1515,7 +1501,7 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
     let input = "    code\n \n\u{3000}paragraph";
     assert_eq!(
         repair
-            .evaluate(input, full_budget())
+            .evaluate_with_options(input, full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
@@ -1523,7 +1509,7 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
     );
     assert!(
         reject
-            .evaluate("a \u{0301}\n", full_budget())
+            .evaluate_with_options("a \u{0301}\n", full_budget(), &ReportOptions::default())
             .accepted()
             .is_some()
     );
@@ -1563,9 +1549,10 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
     )
     .unwrap();
 
-    let ev = profile.evaluate(
+    let ev = profile.evaluate_with_options(
         "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}Start\u{3000}",
         full_budget(),
+        &ReportOptions::default(),
     );
     let acc = ev.accepted().unwrap();
     assert_eq!(acc.as_str(), "55-12\n\u{3000}Start");
@@ -1821,7 +1808,7 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
     .unwrap();
     assert!(
         profile
-            .evaluate("ª º ™ ℹ Ĳ ﬁ Ａ", full_budget())
+            .evaluate_with_options("ª º ™ ℹ Ĳ ﬁ Ａ", full_budget(), &ReportOptions::default())
             .accepted()
             .is_some()
     );
@@ -1888,7 +1875,10 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         "\u{094D}\u{200D}",
     ] {
         assert!(
-            profile.evaluate(draft, full_budget()).accepted().is_some(),
+            profile
+                .evaluate_with_options(draft, full_budget(), &ReportOptions::default())
+                .accepted()
+                .is_some(),
             "{draft:?}"
         );
     }
@@ -2003,19 +1993,22 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
     ] {
         assert_eq!(
             nfc_only
-                .evaluate(draft, full_budget())
+                .evaluate_with_options(draft, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
             normalized
         );
         assert_eq!(
-            check.evaluate(draft, full_budget()).accepted().is_some(),
+            check
+                .evaluate_with_options(draft, full_budget(), &ReportOptions::default())
+                .accepted()
+                .is_some(),
             created
         );
         assert_eq!(
             check
-                .evaluate(normalized, full_budget())
+                .evaluate_with_options(normalized, full_budget(), &ReportOptions::default())
                 .accepted()
                 .is_some(),
             !created
@@ -2077,7 +2070,7 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
     .unwrap();
     assert_eq!(
         check_only
-            .evaluate(input, full_budget())
+            .evaluate_with_options(input, full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
@@ -2221,43 +2214,6 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
 }
 
 #[test]
-fn workspace_reuse_preserves_accepted_output() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(&[RuleId::CR_V1, RuleId::NON_NFC_V1])
-            .reject(RuleId::BIDI_CONTROLS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    let mut exec = Execution::new(full_budget());
-    let mut ws = Workspace::new();
-
-    let h1 = exec.register_source(Input::str("a\r\ne\u{0301}")).unwrap();
-    let ev1 = profile
-        .evaluate_into(h1, &mut exec, &mut ws, &minimal_options())
-        .unwrap();
-    assert_eq!(ev1.accepted().unwrap().as_str(), "a\né");
-    drop(ev1);
-    ws.reset();
-
-    let h2 = exec.register_source(Input::str("plain")).unwrap();
-    let ev2 = profile
-        .evaluate_into(h2, &mut exec, &mut ws, &minimal_options())
-        .unwrap();
-    assert_eq!(ev2.accepted().unwrap().as_str(), "plain");
-    drop(ev2);
-    ws.reset();
-
-    let h3 = exec.register_source(Input::str("bad\u{202E}")).unwrap();
-    let ev3 = profile
-        .evaluate_into(h3, &mut exec, &mut ws, &minimal_options())
-        .unwrap();
-    assert!(matches!(ev3.outcome(), Outcome::Refuse(_)));
-}
-
-#[test]
 fn candidate_guard_precedes_nfc() {
     let profile = Profile::from_resolved_policy(
         PolicyBuilder::new()
@@ -2366,7 +2322,7 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
     );
     assert!(
         cluster_boundary
-            .evaluate("e\u{0301}", full_budget())
+            .evaluate_with_options("e\u{0301}", full_budget(), &ReportOptions::default())
             .accepted()
             .is_some()
     );
@@ -2456,12 +2412,20 @@ fn inclusive_minima_and_maxima_use_configured_units() {
 
         assert!(
             profile
-                .evaluate(exact_text.as_str(), full_budget())
+                .evaluate_with_options(
+                    exact_text.as_str(),
+                    full_budget(),
+                    &ReportOptions::default()
+                )
                 .accepted()
                 .is_some(),
             "{unit:?}"
         );
-        let ev_over = profile.evaluate(over_text.as_str(), full_budget());
+        let ev_over = profile.evaluate_with_options(
+            over_text.as_str(),
+            full_budget(),
+            &ReportOptions::default(),
+        );
         let Outcome::Refuse(over_ref) = ev_over.outcome() else {
             panic!("expected MaxLimitExceeded for {unit:?}");
         };
@@ -2469,7 +2433,11 @@ fn inclusive_minima_and_maxima_use_configured_units() {
             over_ref.deciding_refusal().target(),
             &DecidingTarget::MaxLimit { unit, bound: exact }
         );
-        let ev_under = profile.evaluate(under_text.as_str(), full_budget());
+        let ev_under = profile.evaluate_with_options(
+            under_text.as_str(),
+            full_budget(),
+            &ReportOptions::default(),
+        );
         let Outcome::Refuse(under_ref) = ev_under.outcome() else {
             panic!("expected MinLimitNotMet for {unit:?}");
         };
@@ -2655,7 +2623,7 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
     for ok in ["", "hello\nworld\n", "a b c"] {
         assert_eq!(
             profile
-                .evaluate(ok, full_budget())
+                .evaluate_with_options(ok, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -2707,13 +2675,18 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
     .unwrap();
     assert_eq!(
         with_cr
-            .evaluate("a\r\nb\rc", full_budget())
+            .evaluate_with_options("a\r\nb\rc", full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
         "a\nb\nc"
     );
-    assert!(with_cr.evaluate("a\tb", full_budget()).accepted().is_none());
+    assert!(
+        with_cr
+            .evaluate_with_options("a\tb", full_budget(), &ReportOptions::default())
+            .accepted()
+            .is_none()
+    );
 }
 
 #[test]
@@ -2751,7 +2724,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
     ] {
         assert_eq!(
             profile
-                .evaluate(ok, full_budget())
+                .evaluate_with_options(ok, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -2876,7 +2849,7 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
     ] {
         assert_eq!(
             profile
-                .evaluate(ok, full_budget())
+                .evaluate_with_options(ok, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3006,7 +2979,7 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
     ] {
         assert_eq!(
             profile
-                .evaluate(ok, full_budget())
+                .evaluate_with_options(ok, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3066,7 +3039,8 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
             .unwrap(),
     )
     .unwrap();
-    let ev = prose_like.evaluate("a \u{0301} \n", full_budget());
+    let ev =
+        prose_like.evaluate_with_options("a \u{0301} \n", full_budget(), &ReportOptions::default());
     let Outcome::Refuse(refused) = ev.outcome() else {
         panic!("expected Refuse");
     };
@@ -3093,7 +3067,7 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         "\u{1F3FB}",
         " \u{FF9F} \n",
     ] {
-        let ev = prose_unr.evaluate(witness, full_budget());
+        let ev = prose_unr.evaluate_with_options(witness, full_budget(), &ReportOptions::default());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected detached-marks@1 Refuse on {witness:?}");
         };
@@ -3103,7 +3077,8 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
             "{witness:?}"
         );
     }
-    let ev_detached_ff9f = profile.evaluate(" \u{FF9F}", full_budget());
+    let ev_detached_ff9f =
+        profile.evaluate_with_options(" \u{FF9F}", full_budget(), &ReportOptions::default());
     let Outcome::Refuse(ref_ff9f) = ev_detached_ff9f.outcome() else {
         panic!("expected detached-marks@1 Refuse on leading space + FF9F");
     };
@@ -3112,9 +3087,13 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
     );
     for ok in ["กำ", "ກຳ", "ｶﾞ", "👍🏻", "กำ ", "👍🏻\n"] {
-        let ev1 = prose_unr.evaluate(ok, full_budget());
+        let ev1 = prose_unr.evaluate_with_options(ok, full_budget(), &ReportOptions::default());
         let acc1 = ev1.accepted().unwrap();
-        let ev2 = prose_unr.evaluate(acc1.as_str(), full_budget());
+        let ev2 = prose_unr.evaluate_with_options(
+            acc1.as_str(),
+            full_budget(),
+            &ReportOptions::default(),
+        );
         let acc2 = ev2.accepted().unwrap();
         assert_eq!(acc2.as_str(), acc1.as_str());
         assert!(acc2.ledger().is_empty());
@@ -3149,7 +3128,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         "မင်္ဂလာ\u{200B}ပါ",
     ] {
         let acc = combined
-            .evaluate(ok, full_budget())
+            .evaluate_with_options(ok, full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .clone();
@@ -3157,7 +3136,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         assert!(acc.ledger().is_empty());
         assert_eq!(
             invis
-                .evaluate(ok, full_budget())
+                .evaluate_with_options(ok, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3175,14 +3154,14 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     ] {
         assert_eq!(
             combined
-                .evaluate(input, full_budget())
+                .evaluate_with_options(input, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
             repaired,
             "{input:?}"
         );
-        let ev_invis = invis.evaluate(input, full_budget());
+        let ev_invis = invis.evaluate_with_options(input, full_budget(), &ReportOptions::default());
         let Outcome::Refuse(refused) = ev_invis.outcome() else {
             panic!("expected invisibles@1 Refuse on {input:?}");
         };
@@ -3200,7 +3179,11 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     // while skipping them when testing U+200B neighbor context.
     assert_eq!(
         combined
-            .evaluate("ส\u{00AD}ค\u{2060}ก\u{FEFF}ข", full_budget())
+            .evaluate_with_options(
+                "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข",
+                full_budget(),
+                &ReportOptions::default()
+            )
             .accepted()
             .unwrap()
             .as_str(),
@@ -3214,7 +3197,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     ] {
         assert_eq!(
             combined
-                .evaluate(input, full_budget())
+                .evaluate_with_options(input, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3234,7 +3217,11 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     assert_eq!(ev_shy_zwsp.report().findings().len(), 1);
 
     // Deleting U+200B before a Thai combining mark changes grapheme segmentation.
-    let ev_conflict = debris.evaluate("ส\u{200B}\u{0E35}", full_budget());
+    let ev_conflict = debris.evaluate_with_options(
+        "ส\u{200B}\u{0E35}",
+        full_budget(),
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(conflict) = ev_conflict.outcome() else {
         panic!("expected RepairConflict");
     };
@@ -3255,7 +3242,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
     .unwrap();
     assert_eq!(
         label_repairs
-            .evaluate("\u{200B} a", full_budget())
+            .evaluate_with_options("\u{200B} a", full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
@@ -3334,11 +3321,14 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
             .collect();
         assert_eq!(found, matches, "{input:?}");
         assert_eq!(
-            detached.evaluate(input, full_budget()).accepted().is_none(),
+            detached
+                .evaluate_with_options(input, full_budget(), &ReportOptions::default())
+                .accepted()
+                .is_none(),
             detached_before,
             "{input:?}"
         );
-        let ev = prose.evaluate(input, full_budget());
+        let ev = prose.evaluate_with_options(input, full_budget(), &ReportOptions::default());
         let accepted = ev
             .accepted()
             .unwrap_or_else(|| panic!("{input:?}: {:?}", ev.outcome()));
@@ -3354,13 +3344,20 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
         "\u{0628}\u{200C}\u{200C}\u{0628}",
     ] {
         assert!(
-            debris.evaluate(input, full_budget()).accepted().is_some(),
+            debris
+                .evaluate_with_options(input, full_budget(), &ReportOptions::default())
+                .accepted()
+                .is_some(),
             "{input:?}"
         );
     }
 
     // Deleting the non-joiner would leave the prepended number sign attached to the space.
-    let ev = prose.evaluate("\u{0600}\u{200C} ", full_budget());
+    let ev = prose.evaluate_with_options(
+        "\u{0600}\u{200C} ",
+        full_budget(),
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(conflict) = ev.outcome() else {
         panic!("expected RepairConflict");
     };
@@ -3377,7 +3374,7 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
     for ok in ["", "\u{2800}x", " x ", "a\u{200B}b"] {
         assert_eq!(
             profile
-                .evaluate(ok, full_budget())
+                .evaluate_with_options(ok, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3443,7 +3440,7 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
     .unwrap();
     assert_eq!(
         trimmed
-            .evaluate("   ", full_budget())
+            .evaluate_with_options("   ", full_budget(), &ReportOptions::default())
             .accepted()
             .unwrap()
             .as_str(),
@@ -3451,7 +3448,7 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
     );
     assert!(
         trimmed
-            .evaluate("\u{2800}", full_budget())
+            .evaluate_with_options("\u{2800}", full_budget(), &ReportOptions::default())
             .accepted()
             .is_none()
     );
@@ -3480,7 +3477,7 @@ fn assumption_removal_and_cross_rule_interactions() {
         (RuleId::BLANK_V1, "\u{2800}"),
     ] {
         let isolated = eval_unrestricted_reject(rule);
-        let ev = isolated.evaluate(witness, full_budget());
+        let ev = isolated.evaluate_with_options(witness, full_budget(), &ReportOptions::default());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("isolated {rule} should refuse {witness:?}");
         };
@@ -3490,7 +3487,7 @@ fn assumption_removal_and_cross_rule_interactions() {
         );
         assert_eq!(
             unrestricted_empty
-                .evaluate(witness, full_budget())
+                .evaluate_with_options(witness, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3510,7 +3507,11 @@ fn assumption_removal_and_cross_rule_interactions() {
             .unwrap(),
     )
     .unwrap();
-    let ev_after_nfc = nfc_invis.evaluate("\u{0915}\u{0301}\u{094D}\u{200D}", full_budget());
+    let ev_after_nfc = nfc_invis.evaluate_with_options(
+        "\u{0915}\u{0301}\u{094D}\u{200D}",
+        full_budget(),
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(after_nfc) = ev_after_nfc.outcome() else {
         panic!("expected post-NFC invisibles@1 refusal");
     };
@@ -3518,7 +3519,11 @@ fn assumption_removal_and_cross_rule_interactions() {
         after_nfc.deciding_refusal().target(),
         &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
     );
-    let ev_before_nfc = nfc_invis.evaluate("\u{0915}\u{094D}\u{0334}\u{200D}", full_budget());
+    let ev_before_nfc = nfc_invis.evaluate_with_options(
+        "\u{0915}\u{094D}\u{0334}\u{200D}",
+        full_budget(),
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(before_nfc) = ev_before_nfc.outcome() else {
         panic!("expected pre-NFC invisibles@1 refusal");
     };
@@ -3529,7 +3534,7 @@ fn assumption_removal_and_cross_rule_interactions() {
     for valid in ["\u{0915}\u{094D}\u{200D}\u{0937}", "می\u{200C}خواهم"] {
         assert_eq!(
             nfc_invis
-                .evaluate(valid, full_budget())
+                .evaluate_with_options(valid, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3548,13 +3553,13 @@ fn assumption_removal_and_cross_rule_interactions() {
     )
     .unwrap();
     let eq_acc = nfc_detached
-        .evaluate("=\u{0338}", full_budget())
+        .evaluate_with_options("=\u{0338}", full_budget(), &ReportOptions::default())
         .accepted()
         .unwrap()
         .clone();
     assert_eq!(eq_acc.as_str(), "≠");
     let eq_re = nfc_detached
-        .evaluate(eq_acc.as_str(), full_budget())
+        .evaluate_with_options(eq_acc.as_str(), full_budget(), &ReportOptions::default())
         .accepted()
         .unwrap()
         .clone();
@@ -3580,7 +3585,7 @@ fn assumption_removal_and_cross_rule_interactions() {
     ] {
         assert_eq!(
             variants_detached
-                .evaluate(ok, full_budget())
+                .evaluate_with_options(ok, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3589,7 +3594,8 @@ fn assumption_removal_and_cross_rule_interactions() {
         );
     }
     for bad in ["\u{00A0}\u{0301}", "\u{2010}\u{0301}"] {
-        let ev = variants_detached.evaluate(bad, full_budget());
+        let ev =
+            variants_detached.evaluate_with_options(bad, full_budget(), &ReportOptions::default());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected detached-marks@1 Refuse on {bad:?}");
         };
@@ -3612,7 +3618,7 @@ fn assumption_removal_and_cross_rule_interactions() {
     ] {
         assert_eq!(
             detached_only
-                .evaluate(seq, full_budget())
+                .evaluate_with_options(seq, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3620,7 +3626,7 @@ fn assumption_removal_and_cross_rule_interactions() {
         );
         assert_eq!(
             invis_only
-                .evaluate(seq, full_budget())
+                .evaluate_with_options(seq, full_budget(), &ReportOptions::default())
                 .accepted()
                 .unwrap()
                 .as_str(),
@@ -3628,7 +3634,7 @@ fn assumption_removal_and_cross_rule_interactions() {
         );
     }
     for bad in ["A\u{FE00}", "\u{3402}\u{E0100}\u{E0100}"] {
-        let ev = invis_only.evaluate(bad, full_budget());
+        let ev = invis_only.evaluate_with_options(bad, full_budget(), &ReportOptions::default());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected invisibles@1 Refuse on {bad:?}");
         };
@@ -3637,7 +3643,11 @@ fn assumption_removal_and_cross_rule_interactions() {
             &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
         );
     }
-    let ev_trailing_mark = detached_only.evaluate("\u{2018}\u{FE00}\u{0301}", full_budget());
+    let ev_trailing_mark = detached_only.evaluate_with_options(
+        "\u{2018}\u{FE00}\u{0301}",
+        full_budget(),
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(ref_trailing) = ev_trailing_mark.outcome() else {
         panic!("expected detached-marks@1 Refuse on trailing mark after variation sequence");
     };
@@ -3658,7 +3668,11 @@ fn assumption_removal_and_cross_rule_interactions() {
     )
     .unwrap();
     for emptied in ["   ", "\u{200B}"] {
-        let ev = label_trim_blank_min.evaluate(emptied, full_budget());
+        let ev = label_trim_blank_min.evaluate_with_options(
+            emptied,
+            full_budget(),
+            &ReportOptions::default(),
+        );
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!("expected MinLimitNotMet on {emptied:?}");
         };
@@ -3667,7 +3681,11 @@ fn assumption_removal_and_cross_rule_interactions() {
             RefusalClass::MinLimitNotMet
         );
     }
-    let ev_braille = label_trim_blank_min.evaluate(" \u{2800} ", full_budget());
+    let ev_braille = label_trim_blank_min.evaluate_with_options(
+        " \u{2800} ",
+        full_budget(),
+        &ReportOptions::default(),
+    );
     let Outcome::Refuse(refused_braille) = ev_braille.outcome() else {
         panic!("expected blank@1 Refuse on trimmed braille blank");
     };
@@ -3772,13 +3790,13 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
     for (with_nfc, without_nfc, input, (class, rule)) in cases {
         assert_eq!(
             without_nfc
-                .evaluate(input, full_budget())
+                .evaluate_with_options(input, full_budget(), &ReportOptions::default())
                 .accepted()
                 .map(|accepted| accepted.as_str()),
             Some(input),
             "{input:?} should pass the candidate check unchanged"
         );
-        let ev = with_nfc.evaluate(input, full_budget());
+        let ev = with_nfc.evaluate_with_options(input, full_budget(), &ReportOptions::default());
         let Outcome::Refuse(refused) = ev.outcome() else {
             panic!(
                 "{input:?} should be refused after NFC, got {:?}",

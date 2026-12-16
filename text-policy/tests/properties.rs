@@ -5,12 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use bounded_unicode::{Edition, ScalarClasses};
 use text_policy::{
     Attribution, BomMode, Budget, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
-    Execution, Exhaustion, FieldId, IngressConfig, IngressMode, Input, JcsValue, Limits,
-    MeasureOutcome, Offset, Outcome, PackId, PackSet, ParseLimits, PolicyBuilder,
-    PolicyDocumentError, PolicySpec, Profile, RawReplayRecord, RefusalClass, RefusalReason,
-    RepairConflictCause, RepairImpact, RepairLedger, Repertoire, ReportOptions, ResolvedPolicy,
-    RuleId, SourceEncoding, SourceId, Span, Unit, Workspace, canonical_policy_digest_hex,
-    edition_manifest_digest_hex, measure_input,
+    Exhaustion, FieldId, IngressConfig, IngressMode, Input, JcsValue, Limits, MeasureOutcome,
+    Offset, Outcome, PackId, PackSet, ParseLimits, PolicyBuilder, PolicyDocumentError, PolicySpec,
+    Profile, RawReplayRecord, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact,
+    RepairLedger, Repertoire, ReportOptions, ResolvedPolicy, RuleId, SourceEncoding, SourceId,
+    Span, Unit, canonical_policy_digest_hex, edition_manifest_digest_hex, measure_input,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -27,10 +26,6 @@ const PACK_COMBINATIONS: usize = 1 << PACKS.len();
 
 fn generous_budget() -> Budget {
     Budget::for_max_input(16_384)
-}
-
-fn default_report_options() -> ReportOptions {
-    ReportOptions::new()
 }
 
 fn pack_set_for_mask(mask: usize) -> Result<PackSet, String> {
@@ -145,41 +140,6 @@ fn refusal_signature(deciding: &DecidingRefusal) -> RefusalSignature {
     }
 }
 
-fn eval_via_evaluate_in<'a>(
-    profile: &Profile,
-    input: Input<'a>,
-    budget: Budget,
-    options: &ReportOptions,
-) -> Result<(SourceId, DecidingSnapshot), String> {
-    let mut exec = Execution::new(budget);
-    let handle = exec
-        .register_source(input)
-        .map_err(|err| format!("register_source failed: {err:?}"))?;
-    let source_id = handle.id();
-    let eval = profile
-        .evaluate_in(handle, &mut exec, options)
-        .map_err(|err| format!("evaluate_in failed: {err:?}"))?;
-    Ok((source_id, snapshot_evaluation(&eval)))
-}
-
-fn eval_via_evaluate_into<'a>(
-    profile: &Profile,
-    input: Input<'a>,
-    budget: Budget,
-    options: &ReportOptions,
-) -> Result<(SourceId, DecidingSnapshot), String> {
-    let mut exec = Execution::new(budget);
-    let mut ws = Workspace::new();
-    let handle = exec
-        .register_source(input)
-        .map_err(|err| format!("register_source failed: {err:?}"))?;
-    let source_id = handle.id();
-    let eval = profile
-        .evaluate_into(handle, &mut exec, &mut ws, options)
-        .map_err(|err| format!("evaluate_into failed: {err:?}"))?;
-    Ok((source_id, snapshot_evaluation(&eval)))
-}
-
 fn encode_utf16_le(text: &str, with_bom: bool) -> Vec<u8> {
     let mut out = Vec::new();
     if with_bom {
@@ -262,7 +222,6 @@ fn pack_union_corpus() -> Vec<&'static str> {
 #[test]
 fn pack_union_never_turns_pass_into_refuse() -> TestResult {
     let budget = generous_budget();
-    let opts = default_report_options();
     let corpus = pack_union_corpus();
 
     for &field in FieldId::ALL {
@@ -272,23 +231,12 @@ fn pack_union_never_turns_pass_into_refuse() -> TestResult {
 
         for &input in &corpus {
             let mut snapshots = Vec::with_capacity(profiles.len());
-            for (idx, profile) in profiles.iter().enumerate() {
-                let eval_snap = snapshot_evaluation(&profile.evaluate(input, budget));
-                let (_, in_snap) = eval_via_evaluate_in(profile, Input::str(input), budget, &opts)?;
-                let (_, into_snap) =
-                    eval_via_evaluate_into(profile, Input::str(input), budget, &opts)?;
-                assert_eq!(
-                    eval_snap,
-                    in_snap,
-                    "field={field} mask={} input={input:?}",
-                    idx + 1
-                );
-                assert_eq!(
-                    eval_snap,
-                    into_snap,
-                    "field={field} mask={} input={input:?}",
-                    idx + 1
-                );
+            for profile in &profiles {
+                let eval_snap = snapshot_evaluation(&profile.evaluate_with_options(
+                    input,
+                    budget,
+                    &ReportOptions::default(),
+                ));
                 snapshots.push(eval_snap);
             }
 
@@ -335,21 +283,21 @@ fn pack_union_never_turns_pass_into_refuse() -> TestResult {
 #[test]
 fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     let budget = generous_budget();
-    let opts = default_report_options();
     let corpus = pack_union_corpus();
 
     for &field in FieldId::ALL {
         for mask in 1..PACK_COMBINATIONS {
             let profile = field_profile_for_mask(field, mask)?;
             for &input in &corpus {
-                let eval = profile.evaluate(input, budget);
+                let eval = profile.evaluate_with_options(input, budget, &ReportOptions::default());
                 let Some(acc) = eval.accepted() else {
                     continue;
                 };
                 let accepted_str = acc.as_str();
 
-                // Re-enter via evaluate, evaluate_in, and evaluate_into under a fresh budget.
-                let re_eval = profile.evaluate(accepted_str, budget);
+                // Re-enter under a fresh budget.
+                let re_eval =
+                    profile.evaluate_with_options(accepted_str, budget, &ReportOptions::default());
                 let Some(re_acc) = re_eval.accepted() else {
                     return Err(format!(
                         "{field} mask={mask} re-entry via evaluate failed: {:?}",
@@ -358,28 +306,6 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                 };
                 assert_eq!(re_acc.as_str().as_bytes(), accepted_str.as_bytes());
                 assert!(re_acc.ledger().is_empty());
-
-                let (_, re_in) =
-                    eval_via_evaluate_in(&profile, Input::str(accepted_str), budget, &opts)?;
-                assert_eq!(
-                    re_in,
-                    DecidingSnapshot::Pass {
-                        output: accepted_str.as_bytes().to_vec(),
-                        ledger: Vec::new(),
-                    },
-                    "{field} mask={mask} evaluate_in re-entry for {input:?}"
-                );
-
-                let (_, re_into) =
-                    eval_via_evaluate_into(&profile, Input::str(accepted_str), budget, &opts)?;
-                assert_eq!(
-                    re_into,
-                    DecidingSnapshot::Pass {
-                        output: accepted_str.as_bytes().to_vec(),
-                        ledger: Vec::new(),
-                    },
-                    "{field} mask={mask} evaluate_into re-entry for {input:?}"
-                );
             }
         }
     }
@@ -396,7 +322,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
         .map_err(|err| format!("Profile::from_field({field}, unrestricted) failed: {err:?}"))?;
 
         for &input in &corpus {
-            let eval = profile.evaluate(input, budget);
+            let eval = profile.evaluate_with_options(input, budget, &ReportOptions::default());
             if field == FieldId::PROSE_V1 && input == "a \u{0301} \n" {
                 match eval.outcome() {
                     Outcome::Refuse(refused) => {
@@ -419,7 +345,8 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
             };
             let accepted_str = acc.as_str();
 
-            let re_eval = profile.evaluate(accepted_str, budget);
+            let re_eval =
+                profile.evaluate_with_options(accepted_str, budget, &ReportOptions::default());
             let Some(re_acc) = re_eval.accepted() else {
                 return Err(format!(
                     "{field} unrestricted re-entry via evaluate failed on {input:?}: {:?}",
@@ -428,28 +355,6 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
             };
             assert_eq!(re_acc.as_str().as_bytes(), accepted_str.as_bytes());
             assert!(re_acc.ledger().is_empty());
-
-            let (_, re_in) =
-                eval_via_evaluate_in(&profile, Input::str(accepted_str), budget, &opts)?;
-            assert_eq!(
-                re_in,
-                DecidingSnapshot::Pass {
-                    output: accepted_str.as_bytes().to_vec(),
-                    ledger: Vec::new(),
-                },
-                "{field} unrestricted evaluate_in re-entry for {input:?}"
-            );
-
-            let (_, re_into) =
-                eval_via_evaluate_into(&profile, Input::str(accepted_str), budget, &opts)?;
-            assert_eq!(
-                re_into,
-                DecidingSnapshot::Pass {
-                    output: accepted_str.as_bytes().to_vec(),
-                    ledger: Vec::new(),
-                },
-                "{field} unrestricted evaluate_into re-entry for {input:?}"
-            );
         }
     }
 
@@ -464,7 +369,7 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
         .map_err(|err| format!("from_resolved_policy failed: {err:?}"))?;
 
     let sample = "a \u{0301} \n";
-    let first = custom.evaluate(sample, budget);
+    let first = custom.evaluate_with_options(sample, budget, &ReportOptions::default());
     let Some(first_acc) = first.accepted() else {
         return Err(format!(
             "expected first custom pass, got {:?}",
@@ -474,53 +379,23 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     assert_eq!(first_acc.as_str(), "a \u{0301}\n");
     assert_eq!(first_acc.ledger().len(), 1);
 
-    let (_, first_in) = eval_via_evaluate_in(&custom, Input::str(sample), budget, &opts)?;
-    let (_, first_into) = eval_via_evaluate_into(&custom, Input::str(sample), budget, &opts)?;
-    assert_eq!(snapshot_evaluation(&first), first_in);
-    assert_eq!(snapshot_evaluation(&first), first_into);
-
-    let mut exec_in = Execution::new(budget);
-    let mut exec_into = Execution::new(budget);
-    let mut ws_into = Workspace::new();
-    let h_in = exec_in
-        .register_source(Input::str(first_acc.as_str()))
-        .map_err(|e| format!("{e:?}"))?;
-    let h_into = exec_into
-        .register_source(Input::str(first_acc.as_str()))
-        .map_err(|e| format!("{e:?}"))?;
-    for (entry_name, re_eval) in [
-        ("evaluate", custom.evaluate(first_acc.as_str(), budget)),
-        (
-            "evaluate_in",
-            custom
-                .evaluate_in(h_in, &mut exec_in, &opts)
-                .map_err(|e| format!("{e:?}"))?,
-        ),
-        (
-            "evaluate_into",
-            custom
-                .evaluate_into(h_into, &mut exec_into, &mut ws_into, &opts)
-                .map_err(|e| format!("{e:?}"))?,
-        ),
-    ] {
-        match re_eval.outcome() {
-            Outcome::Refuse(refused) => {
-                assert_eq!(
-                    refused.deciding_refusal().class(),
-                    RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation),
-                    "{entry_name}"
-                );
-                assert_eq!(
-                    refused.deciding_refusal().target(),
-                    &DecidingTarget::Rule(RuleId::LINE_END_WHITESPACE_V1),
-                    "{entry_name}"
-                );
-            }
-            other => {
-                return Err(format!(
-                    "{entry_name}: expected RepairConflict on re-entry, got {other:?}"
-                ));
-            }
+    let re_eval =
+        custom.evaluate_with_options(first_acc.as_str(), budget, &ReportOptions::default());
+    match re_eval.outcome() {
+        Outcome::Refuse(refused) => {
+            assert_eq!(
+                refused.deciding_refusal().class(),
+                RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+            );
+            assert_eq!(
+                refused.deciding_refusal().target(),
+                &DecidingTarget::Rule(RuleId::LINE_END_WHITESPACE_V1)
+            );
+        }
+        other => {
+            return Err(format!(
+                "expected RepairConflict on re-entry, got {other:?}"
+            ));
         }
     }
 
@@ -538,15 +413,6 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let profile_a = Profile::from_resolved_policy(resolved_a).map_err(|e| format!("{e:?}"))?;
-
-    let resolved_b = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .field(FieldId::LABEL_V1)
-        .allow(PackId::LATIN_V1)
-        .max_limit(Unit::Graphemes, 8)
-        .build()
-        .map_err(|e| format!("{e:?}"))?;
-    let profile_b = Profile::from_resolved_policy(resolved_b).map_err(|e| format!("{e:?}"))?;
 
     // Full 32-combination toggle matrix over ReportOptions.
     let mut all_options = Vec::with_capacity(32);
@@ -613,101 +479,12 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
         }
     }
 
-    // Two-field shared Execution (both evaluate_in and evaluate_into, with and without tight budget).
-    for &(field_a_in, field_b_in) in &[
-        ("e\u{0301}\u{200B}", "ok"),
-        ("a\u{00A0}b", "\t\u{2010}e\u{0301} "),
-        ("a \u{0301}", "ok"),
-        ("a\u{00A0}b", "123456789"),
-    ] {
-        for budget in [
-            Budget::new()
-                .with_input_bytes(1024)
-                .with_output_bytes(1024)
-                .with_working_storage_bytes(65_536)
-                .with_work(20_000),
-            Budget::new()
-                .with_input_bytes(1024)
-                .with_output_bytes(1024)
-                .with_working_storage_bytes(65_536)
-                .with_work(20_000)
-                .with_optional_work(128)
-                .with_optional_storage_bytes(4096),
-        ] {
-            let mut baseline_in: Option<(DecidingSnapshot, DecidingSnapshot)> = None;
-            let mut baseline_into: Option<(DecidingSnapshot, DecidingSnapshot)> = None;
-
-            for opts in &all_options {
-                // evaluate_in two-field shared Execution (including re-entry when A passes)
-                let mut exec_in = Execution::new(budget);
-                let ha = exec_in
-                    .register_source(Input::str(field_a_in))
-                    .map_err(|e| format!("{e:?}"))?;
-                let hb = exec_in
-                    .register_source(Input::str(field_b_in))
-                    .map_err(|e| format!("{e:?}"))?;
-                let eva_in = profile_a
-                    .evaluate_in(ha, &mut exec_in, opts)
-                    .map_err(|e| format!("{e:?}"))?;
-                let snap_a_in = snapshot_evaluation(&eva_in);
-                let evb_in = if let Some(acc_a) = eva_in.accepted() {
-                    if let Some(reentry_handle) = acc_a.as_source_handle() {
-                        let _re = profile_b
-                            .evaluate_in(reentry_handle, &mut exec_in, opts)
-                            .map_err(|e| format!("{e:?}"))?;
-                    }
-                    profile_b
-                        .evaluate_in(hb, &mut exec_in, opts)
-                        .map_err(|e| format!("{e:?}"))?
-                } else {
-                    profile_b
-                        .evaluate_in(hb, &mut exec_in, opts)
-                        .map_err(|e| format!("{e:?}"))?
-                };
-                let snap_b_in = snapshot_evaluation(&evb_in);
-
-                if let Some((exp_a, exp_b)) = &baseline_in {
-                    assert_eq!(&snap_a_in, exp_a);
-                    assert_eq!(&snap_b_in, exp_b);
-                } else {
-                    baseline_in = Some((snap_a_in, snap_b_in));
-                }
-
-                // evaluate_into two-field shared Execution
-                let mut exec_into = Execution::new(budget);
-                let mut ws_a = Workspace::new();
-                let mut ws_b = Workspace::new();
-                let ha2 = exec_into
-                    .register_source(Input::str(field_a_in))
-                    .map_err(|e| format!("{e:?}"))?;
-                let hb2 = exec_into
-                    .register_source(Input::str(field_b_in))
-                    .map_err(|e| format!("{e:?}"))?;
-                let eva_into = profile_a
-                    .evaluate_into(ha2, &mut exec_into, &mut ws_a, opts)
-                    .map_err(|e| format!("{e:?}"))?;
-                let snap_a_into = snapshot_evaluation(&eva_into);
-                let evb_into = profile_b
-                    .evaluate_into(hb2, &mut exec_into, &mut ws_b, opts)
-                    .map_err(|e| format!("{e:?}"))?;
-                let snap_b_into = snapshot_evaluation(&evb_into);
-
-                if let Some((exp_a, exp_b)) = &baseline_into {
-                    assert_eq!(&snap_a_into, exp_a);
-                    assert_eq!(&snap_b_into, exp_b);
-                } else {
-                    baseline_into = Some((snap_a_into, snap_b_into));
-                }
-            }
-        }
-    }
-
     Ok(())
 }
 
-// 4 & 5. Decision monotonicity and output stability across entrypoints, budgets, and ingress forms.
+// 4 & 5. Decision monotonicity and output stability across budgets and ingress forms.
 #[test]
-fn decision_monotonicity_and_output_stability_across_entrypoints() -> TestResult {
+fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
     let valid_profile = Profile::from_resolved_policy(
         PolicyBuilder::new()
             .edition(Edition::U18_0_2026)
@@ -780,220 +557,108 @@ fn decision_monotonicity_and_output_stability_across_entrypoints() -> TestResult
         );
 
         for (form_name, input) in forms {
-            // Sweep Budget::work across evaluate, evaluate_in, and evaluate_into.
+            // Sweep Budget::work.
             let mut work_steps: Vec<u64> = (0..=40).collect();
             work_steps.extend([48, 64, 96, 128, 256, 1024, 16_384]);
 
-            for entrypoint in ["evaluate", "evaluate_in", "evaluate_into"] {
-                let mut decided: Option<MonotonicDecision> = None;
+            let mut decided: Option<MonotonicDecision> = None;
 
-                for &work in &work_steps {
-                    let budget = Budget::new()
-                        .with_input_bytes(512)
-                        .with_output_bytes(512)
-                        .with_working_storage_bytes(65_536)
-                        .with_work(work);
+            for &work in &work_steps {
+                let budget = Budget::new()
+                    .with_input_bytes(512)
+                    .with_output_bytes(512)
+                    .with_working_storage_bytes(65_536)
+                    .with_work(work);
 
-                    let mut ws = Workspace::new();
-                    let eval_opt = match entrypoint {
-                        "evaluate" => Some(profile.evaluate_with_options(input, budget, &opts)),
-                        "evaluate_in" => {
-                            let mut exec = Execution::new(budget);
-                            match exec.register_source(input) {
-                                Ok(h) => Some(
-                                    profile
-                                        .evaluate_in(h, &mut exec, &opts)
-                                        .map_err(|e| format!("{e:?}"))?,
-                                ),
-                                Err(text_policy::RegisterError::WorkExhausted) => {
-                                    assert!(
-                                        decided.is_none(),
-                                        "{case_name}/{form_name}/{entrypoint}: register_source exhausted after decision at work={work}"
-                                    );
-                                    None
-                                }
-                                Err(e) => {
-                                    return Err(format!("unexpected register error: {e:?}"));
-                                }
-                            }
-                        }
-                        "evaluate_into" => {
-                            let mut exec = Execution::new(budget);
-                            match exec.register_source(input) {
-                                Ok(h) => Some(
-                                    profile
-                                        .evaluate_into(h, &mut exec, &mut ws, &opts)
-                                        .map_err(|e| format!("{e:?}"))?,
-                                ),
-                                Err(text_policy::RegisterError::WorkExhausted) => {
-                                    assert!(
-                                        decided.is_none(),
-                                        "{case_name}/{form_name}/{entrypoint}: register_source exhausted after decision at work={work}"
-                                    );
-                                    None
-                                }
-                                Err(e) => {
-                                    return Err(format!("unexpected register error: {e:?}"));
-                                }
-                            }
-                        }
-                        _ => return Err("unknown entrypoint".to_owned()),
-                    };
+                let ev = profile.evaluate_with_options(input, budget, &opts);
 
-                    let Some(ev) = eval_opt else {
-                        continue;
-                    };
-
-                    match ev.outcome() {
-                        Outcome::Incomplete(_) => {
-                            assert!(
-                                ev.accepted().is_none(),
-                                "{case_name}/{form_name}/{entrypoint}: Incomplete must have accepted() == None"
-                            );
-                            assert!(
-                                decided.is_none(),
-                                "{case_name}/{form_name}/{entrypoint}: regressed to Incomplete at work={work}"
-                            );
+                match ev.outcome() {
+                    Outcome::Incomplete(_) => {
+                        assert!(
+                            ev.accepted().is_none(),
+                            "{case_name}/{form_name}: Incomplete must have accepted() == None"
+                        );
+                        assert!(
+                            decided.is_none(),
+                            "{case_name}/{form_name}: regressed to Incomplete at work={work}"
+                        );
+                    }
+                    Outcome::Pass(acc) => {
+                        let bytes = acc.as_str().as_bytes().to_vec();
+                        let next = MonotonicDecision::Pass(bytes);
+                        if let Some(prev) = &decided {
+                            assert_eq!(prev, &next, "{case_name}/{form_name} at work={work}");
+                        } else {
+                            decided = Some(next);
                         }
-                        Outcome::Pass(acc) => {
-                            let bytes = acc.as_str().as_bytes().to_vec();
-                            let next = MonotonicDecision::Pass(bytes);
-                            if let Some(prev) = &decided {
-                                assert_eq!(
-                                    prev, &next,
-                                    "{case_name}/{form_name}/{entrypoint} at work={work}"
-                                );
-                            } else {
-                                decided = Some(next);
-                            }
-                        }
-                        Outcome::Refuse(refused) => {
-                            let next = MonotonicDecision::Refuse(
-                                refused.deciding_refusal().class(),
-                                *refused.deciding_refusal().target(),
-                            );
-                            if let Some(prev) = &decided {
-                                assert_eq!(
-                                    prev, &next,
-                                    "{case_name}/{form_name}/{entrypoint} at work={work}"
-                                );
-                            } else {
-                                decided = Some(next);
-                            }
+                    }
+                    Outcome::Refuse(refused) => {
+                        let next = MonotonicDecision::Refuse(
+                            refused.deciding_refusal().class(),
+                            *refused.deciding_refusal().target(),
+                        );
+                        if let Some(prev) = &decided {
+                            assert_eq!(prev, &next, "{case_name}/{form_name} at work={work}");
+                        } else {
+                            decided = Some(next);
                         }
                     }
                 }
-                assert!(
-                    decided.is_some(),
-                    "{case_name}/{form_name}/{entrypoint}: work sweep never reached a decision"
-                );
             }
+            assert!(
+                decided.is_some(),
+                "{case_name}/{form_name}: work sweep never reached a decision"
+            );
 
-            // Sweep Budget::working_storage_bytes across evaluate, evaluate_in, and evaluate_into.
+            // Sweep Budget::working_storage_bytes.
             let mut storage_steps: Vec<u64> = (0..=16).map(|i| i * 16).collect();
             storage_steps.extend([320, 512, 1024, 4096, 65_536]);
 
-            for entrypoint in ["evaluate", "evaluate_in", "evaluate_into"] {
-                let mut decided: Option<MonotonicDecision> = None;
+            let mut decided: Option<MonotonicDecision> = None;
 
-                for &ws_bytes in &storage_steps {
-                    let budget = Budget::new()
-                        .with_input_bytes(512)
-                        .with_output_bytes(512)
-                        .with_working_storage_bytes(ws_bytes)
-                        .with_work(10_000);
+            for &ws_bytes in &storage_steps {
+                let budget = Budget::new()
+                    .with_input_bytes(512)
+                    .with_output_bytes(512)
+                    .with_working_storage_bytes(ws_bytes)
+                    .with_work(10_000);
 
-                    let mut ws = Workspace::new();
-                    let eval_opt = match entrypoint {
-                        "evaluate" => Some(profile.evaluate_with_options(input, budget, &opts)),
-                        "evaluate_in" => {
-                            let mut exec = Execution::new(budget);
-                            match exec.register_source(input) {
-                                Ok(h) => Some(
-                                    profile
-                                        .evaluate_in(h, &mut exec, &opts)
-                                        .map_err(|e| format!("{e:?}"))?,
-                                ),
-                                Err(text_policy::RegisterError::WorkingStorageExhausted) => {
-                                    assert!(
-                                        decided.is_none(),
-                                        "{case_name}/{form_name}/{entrypoint}: register_source storage exhausted after decision at ws={ws_bytes}"
-                                    );
-                                    None
-                                }
-                                Err(e) => {
-                                    return Err(format!("unexpected register error: {e:?}"));
-                                }
-                            }
-                        }
-                        "evaluate_into" => {
-                            let mut exec = Execution::new(budget);
-                            match exec.register_source(input) {
-                                Ok(h) => Some(
-                                    profile
-                                        .evaluate_into(h, &mut exec, &mut ws, &opts)
-                                        .map_err(|e| format!("{e:?}"))?,
-                                ),
-                                Err(text_policy::RegisterError::WorkingStorageExhausted) => {
-                                    assert!(
-                                        decided.is_none(),
-                                        "{case_name}/{form_name}/{entrypoint}: register_source storage exhausted after decision at ws={ws_bytes}"
-                                    );
-                                    None
-                                }
-                                Err(e) => {
-                                    return Err(format!("unexpected register error: {e:?}"));
-                                }
-                            }
-                        }
-                        _ => return Err("unknown entrypoint".to_owned()),
-                    };
+                let ev = profile.evaluate_with_options(input, budget, &opts);
 
-                    let Some(ev) = eval_opt else {
-                        continue;
-                    };
-
-                    match ev.outcome() {
-                        Outcome::Incomplete(_) => {
-                            assert!(ev.accepted().is_none());
-                            assert!(
-                                decided.is_none(),
-                                "{case_name}/{form_name}/{entrypoint}: regressed to Incomplete at ws={ws_bytes}"
-                            );
+                match ev.outcome() {
+                    Outcome::Incomplete(_) => {
+                        assert!(ev.accepted().is_none());
+                        assert!(
+                            decided.is_none(),
+                            "{case_name}/{form_name}: regressed to Incomplete at ws={ws_bytes}"
+                        );
+                    }
+                    Outcome::Pass(acc) => {
+                        let bytes = acc.as_str().as_bytes().to_vec();
+                        let next = MonotonicDecision::Pass(bytes);
+                        if let Some(prev) = &decided {
+                            assert_eq!(prev, &next, "{case_name}/{form_name} at ws={ws_bytes}");
+                        } else {
+                            decided = Some(next);
                         }
-                        Outcome::Pass(acc) => {
-                            let bytes = acc.as_str().as_bytes().to_vec();
-                            let next = MonotonicDecision::Pass(bytes);
-                            if let Some(prev) = &decided {
-                                assert_eq!(
-                                    prev, &next,
-                                    "{case_name}/{form_name}/{entrypoint} at ws={ws_bytes}"
-                                );
-                            } else {
-                                decided = Some(next);
-                            }
-                        }
-                        Outcome::Refuse(refused) => {
-                            let next = MonotonicDecision::Refuse(
-                                refused.deciding_refusal().class(),
-                                *refused.deciding_refusal().target(),
-                            );
-                            if let Some(prev) = &decided {
-                                assert_eq!(
-                                    prev, &next,
-                                    "{case_name}/{form_name}/{entrypoint} at ws={ws_bytes}"
-                                );
-                            } else {
-                                decided = Some(next);
-                            }
+                    }
+                    Outcome::Refuse(refused) => {
+                        let next = MonotonicDecision::Refuse(
+                            refused.deciding_refusal().class(),
+                            *refused.deciding_refusal().target(),
+                        );
+                        if let Some(prev) = &decided {
+                            assert_eq!(prev, &next, "{case_name}/{form_name} at ws={ws_bytes}");
+                        } else {
+                            decided = Some(next);
                         }
                     }
                 }
-                assert!(
-                    decided.is_some(),
-                    "{case_name}/{form_name}/{entrypoint}: working_storage sweep never reached a decision"
-                );
             }
+            assert!(
+                decided.is_some(),
+                "{case_name}/{form_name}: working_storage sweep never reached a decision"
+            );
         }
     }
 
@@ -1153,7 +818,6 @@ fn verify_ledger_splice_invariants(
 #[test]
 fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
     let budget = generous_budget();
-    let opts = default_report_options();
 
     let prose = field_profile_for_mask(FieldId::PROSE_V1, 1)?;
     let label = field_profile_for_mask(FieldId::LABEL_V1, 1)?;
@@ -1207,38 +871,8 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
             ];
 
             for input in forms {
-                let eval = profile.evaluate(input, budget);
+                let eval = profile.evaluate_with_options(input, budget, &ReportOptions::default());
                 if let Some(acc) = eval.accepted() {
-                    verify_ledger_splice_invariants(
-                        decoded_x,
-                        acc.as_str(),
-                        acc.ledger(),
-                        resolved,
-                    )?;
-                }
-
-                // Also verify via evaluate_in and evaluate_into.
-                let mut exec = Execution::new(budget);
-                let h = exec.register_source(input).map_err(|e| format!("{e:?}"))?;
-                let ev_in = profile
-                    .evaluate_in(h, &mut exec, &opts)
-                    .map_err(|e| format!("{e:?}"))?;
-                if let Some(acc) = ev_in.accepted() {
-                    verify_ledger_splice_invariants(
-                        decoded_x,
-                        acc.as_str(),
-                        acc.ledger(),
-                        resolved,
-                    )?;
-                }
-
-                let mut exec2 = Execution::new(budget);
-                let mut ws = Workspace::new();
-                let h2 = exec2.register_source(input).map_err(|e| format!("{e:?}"))?;
-                let ev_into = profile
-                    .evaluate_into(h2, &mut exec2, &mut ws, &opts)
-                    .map_err(|e| format!("{e:?}"))?;
-                if let Some(acc) = ev_into.accepted() {
                     verify_ledger_splice_invariants(
                         decoded_x,
                         acc.as_str(),
@@ -1391,7 +1025,7 @@ fn mandatory_attribution_contracts() -> TestResult {
         ];
 
         for (label, input, enc, expected_sig) in cases {
-            let ev = prose.evaluate(input, budget);
+            let ev = prose.evaluate_with_options(input, budget, &ReportOptions::default());
             let orig = SourceId::new(1);
             let expected_sig_span = expected_sig
                 .map(|(s, e)| Span::new(orig, s, e).ok_or_else(|| "bad sig span".to_owned()))
@@ -1500,7 +1134,7 @@ fn mandatory_attribution_contracts() -> TestResult {
     ];
 
     for (name, input, expected_kind, (es, ee), expected_sig) in malformed_cases {
-        let ev = prose.evaluate(input, budget);
+        let ev = prose.evaluate_with_options(input, budget, &ReportOptions::default());
         let expected_span = make_span(es, ee)?;
         let expected_sig_span = expected_sig.map(|(s, e)| make_span(s, e)).transpose()?;
 
@@ -1564,7 +1198,7 @@ fn mandatory_attribution_contracts() -> TestResult {
             },
         ),
     ] {
-        let ev = limit_profile.evaluate(input, budget);
+        let ev = limit_profile.evaluate_with_options(input, budget, &ReportOptions::default());
         let expected_whole = make_span(0, u64::try_from(input.len()).map_err(|e| format!("{e}"))?)?;
         match ev.outcome() {
             Outcome::Refuse(refused) => {
@@ -1588,7 +1222,6 @@ fn mandatory_attribution_contracts() -> TestResult {
 #[test]
 fn no_laundering_through_nfc_alone() -> TestResult {
     let budget = generous_budget();
-    let opts = default_report_options();
 
     let rule_cases: [(RuleId, &[&str]); 9] = [
         (
@@ -1632,22 +1265,21 @@ fn no_laundering_through_nfc_alone() -> TestResult {
         let profile = Profile::from_resolved_policy(resolved).map_err(|e| format!("{e:?}"))?;
 
         for &input in inputs {
-            for snap in [
-                snapshot_evaluation(&profile.evaluate(input, budget)),
-                eval_via_evaluate_in(&profile, Input::str(input), budget, &opts)?.1,
-                eval_via_evaluate_into(&profile, Input::str(input), budget, &opts)?.1,
-            ] {
-                match snap {
-                    DecidingSnapshot::Refuse {
-                        class: RefusalClass::Rule,
-                        target: DecidingTarget::Rule(got),
-                        ..
-                    } => {
-                        assert_eq!(got, rule, "input {input:?} under {rule}");
-                    }
-                    other => {
-                        return Err(format!("rule {rule} laundered {input:?} into {other:?}"));
-                    }
+            let snap = snapshot_evaluation(&profile.evaluate_with_options(
+                input,
+                budget,
+                &ReportOptions::default(),
+            ));
+            match snap {
+                DecidingSnapshot::Refuse {
+                    class: RefusalClass::Rule,
+                    target: DecidingTarget::Rule(got),
+                    ..
+                } => {
+                    assert_eq!(got, rule, "input {input:?} under {rule}");
+                }
+                other => {
+                    return Err(format!("rule {rule} laundered {input:?} into {other:?}"));
                 }
             }
         }
@@ -1694,22 +1326,21 @@ fn no_laundering_through_nfc_alone() -> TestResult {
         let profile = Profile::from_resolved_policy(resolved).map_err(|e| format!("{e:?}"))?;
 
         for &input in inputs {
-            for snap in [
-                snapshot_evaluation(&profile.evaluate(input, budget)),
-                eval_via_evaluate_in(&profile, Input::str(input), budget, &opts)?.1,
-                eval_via_evaluate_into(&profile, Input::str(input), budget, &opts)?.1,
-            ] {
-                match snap {
-                    DecidingSnapshot::Refuse {
-                        class: RefusalClass::Rule,
-                        target: DecidingTarget::Repertoire,
-                        ..
-                    } => {}
-                    other => {
-                        return Err(format!(
-                            "repertoire {pack} laundered {input:?} into {other:?}"
-                        ));
-                    }
+            let snap = snapshot_evaluation(&profile.evaluate_with_options(
+                input,
+                budget,
+                &ReportOptions::default(),
+            ));
+            match snap {
+                DecidingSnapshot::Refuse {
+                    class: RefusalClass::Rule,
+                    target: DecidingTarget::Repertoire,
+                    ..
+                } => {}
+                other => {
+                    return Err(format!(
+                        "repertoire {pack} laundered {input:?} into {other:?}"
+                    ));
                 }
             }
         }
@@ -2055,7 +1686,7 @@ fn check_completeness_and_soundness<'a>(
 
     for input in inputs {
         total_count += 1;
-        let eval = profile.evaluate(input, budget);
+        let eval = profile.evaluate_with_options(input, budget, &ReportOptions::default());
         let Some(acc) = eval.accepted() else {
             continue;
         };
@@ -2200,8 +1831,15 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
         )
         .map_err(|e| format!("{e:?}"))?;
         for input in &ext_strings {
-            if let Some(acc) = profile.evaluate(input.as_str(), ext_budget).accepted() {
-                let re_ev = profile.evaluate(acc.as_str(), ext_budget);
+            if let Some(acc) = profile
+                .evaluate_with_options(input.as_str(), ext_budget, &ReportOptions::default())
+                .accepted()
+            {
+                let re_ev = profile.evaluate_with_options(
+                    acc.as_str(),
+                    ext_budget,
+                    &ReportOptions::default(),
+                );
                 let re_acc = re_ev
                     .accepted()
                     .ok_or_else(|| format!("{field} extender idempotence failed on {input:?}"))?;
@@ -2341,13 +1979,13 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
             ("မင်္ဂလာ\u{200B}ပါ", "မင်္ဂလာပါ"),
         ] {
             let out_with = unrestricted
-                .evaluate(with_zwsp, budget)
+                .evaluate_with_options(with_zwsp, budget, &ReportOptions::default())
                 .accepted()
                 .ok_or_else(|| format!("{field} rejected {with_zwsp:?}"))?
                 .as_str()
                 .to_owned();
             let out_without = unrestricted
-                .evaluate(without_zwsp, budget)
+                .evaluate_with_options(without_zwsp, budget, &ReportOptions::default())
                 .accepted()
                 .ok_or_else(|| format!("{field} rejected {without_zwsp:?}"))?
                 .as_str()
@@ -2361,13 +1999,13 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         for (with_zwsp, without_zwsp) in [("สวัสดี\u{200B}!", "สวัสดี!"), ("!\u{200B}ครับ", "!ครับ")]
         {
             let out_with = unrestricted
-                .evaluate(with_zwsp, budget)
+                .evaluate_with_options(with_zwsp, budget, &ReportOptions::default())
                 .accepted()
                 .ok_or_else(|| format!("{field} rejected {with_zwsp:?}"))?
                 .as_str()
                 .to_owned();
             let out_without = unrestricted
-                .evaluate(without_zwsp, budget)
+                .evaluate_with_options(without_zwsp, budget, &ReportOptions::default())
                 .accepted()
                 .ok_or_else(|| format!("{field} rejected {without_zwsp:?}"))?
                 .as_str()
@@ -2569,7 +2207,6 @@ fn policy_spec_round_trip_and_canonicalization() -> TestResult {
 #[test]
 fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     let budget = generous_budget();
-    let opts = default_report_options();
 
     for bom_mode in [BomMode::Text, BomMode::StripEncodedSignature] {
         let ingress = IngressConfig::new(IngressMode::Strict, bom_mode);
@@ -2660,17 +2297,17 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                 ));
             }
 
-            let baseline = snapshot_evaluation(&profile.evaluate(Input::str(text), budget));
+            let baseline = snapshot_evaluation(&profile.evaluate_with_options(
+                Input::str(text),
+                budget,
+                &ReportOptions::default(),
+            ));
 
             for (name, input, enc, expected_sig) in inputs {
-                let ev = profile.evaluate(input, budget);
-                let (_, snap_in) = eval_via_evaluate_in(profile, input, budget, &opts)?;
-                let (_, snap_into) = eval_via_evaluate_into(profile, input, budget, &opts)?;
+                let ev = profile.evaluate_with_options(input, budget, &ReportOptions::default());
                 let snap = snapshot_evaluation(&ev);
 
                 assert_eq!(snap, baseline, "{bom_mode}/{name}/{text:?}");
-                assert_eq!(snap_in, baseline, "{bom_mode}/{name}/{text:?}");
-                assert_eq!(snap_into, baseline, "{bom_mode}/{name}/{text:?}");
 
                 let orig = SourceId::new(1);
                 let expected_sig_span = expected_sig
@@ -2718,7 +2355,11 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
     )
     .map_err(|e| format!("{e:?}"))?;
     let le_with_bom_bytes = encode_utf16_le("abc", true);
-    let ev_text_bom = text_label.evaluate(Input::utf16_le_bytes(&le_with_bom_bytes), budget);
+    let ev_text_bom = text_label.evaluate_with_options(
+        Input::utf16_le_bytes(&le_with_bom_bytes),
+        budget,
+        &ReportOptions::default(),
+    );
     let Some(acc) = ev_text_bom.accepted() else {
         return Err(format!(
             "expected Pass for Text mode U+FEFF + abc, got {:?}",
@@ -2830,7 +2471,7 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     assert_eq!(latest_policy.edition_digest(), Edition::U18_0_2026.digest());
 
     let profile = Profile::from_resolved_policy(pinned_policy).map_err(|e| format!("{e:?}"))?;
-    let ev = profile.evaluate("hello", generous_budget());
+    let ev = profile.evaluate_with_options("hello", generous_budget(), &ReportOptions::default());
     assert_eq!(ev.policy().edition(), Edition::U18_0_2026);
     assert_eq!(ev.policy().edition_digest(), Edition::U18_0_2026.digest());
     if let MeasureOutcome::Complete(measured) = measure_input("hello", generous_budget()) {
@@ -2891,7 +2532,11 @@ fn edition_stability_and_manifest_identity() -> TestResult {
                     let ch = char::from_u32(cp).ok_or_else(|| format!("bad scalar {cp:#x}"))?;
                     buf.push(ch);
                 }
-                let ev = pack_profile.evaluate(buf.as_str(), budget);
+                let ev = pack_profile.evaluate_with_options(
+                    buf.as_str(),
+                    budget,
+                    &ReportOptions::default(),
+                );
                 assert!(
                     ev.accepted().is_some(),
                     "{pack}: marked spelling {line} rejected: {:?}",
@@ -2924,7 +2569,11 @@ fn edition_stability_and_manifest_identity() -> TestResult {
                     let ch = char::from_u32(cp).ok_or_else(|| format!("bad scalar {cp:#x}"))?;
                     buf.clear();
                     buf.push(ch);
-                    let ev = pack_profile.evaluate(buf.as_str(), budget);
+                    let ev = pack_profile.evaluate_with_options(
+                        buf.as_str(),
+                        budget,
+                        &ReportOptions::default(),
+                    );
                     assert!(
                         ev.accepted().is_some(),
                         "{pack}: snapshot scalar U+{cp:04X} rejected: {:?}",
@@ -2948,7 +2597,11 @@ fn edition_stability_and_manifest_identity() -> TestResult {
                 {
                     buf.clear();
                     buf.push(ch);
-                    let ev = pack_profile.evaluate(buf.as_str(), budget);
+                    let ev = pack_profile.evaluate_with_options(
+                        buf.as_str(),
+                        budget,
+                        &ReportOptions::default(),
+                    );
                     match ev.outcome() {
                         Outcome::Refuse(refused) => {
                             assert_eq!(
@@ -2979,17 +2632,17 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     .map_err(|e| format!("{e:?}"))?;
     assert!(
         cjk_profile
-            .evaluate("漢\u{3000}!", budget)
+            .evaluate_with_options("漢\u{3000}!", budget, &ReportOptions::default())
             .accepted()
             .is_some()
     );
     assert!(matches!(
-        cjk_profile.evaluate("!\u{3000}!", budget).outcome(),
+        cjk_profile.evaluate_with_options("!\u{3000}!", budget, &ReportOptions::default()).outcome(),
         Outcome::Refuse(r) if r.deciding_refusal().target() == &DecidingTarget::Repertoire
     ));
     assert!(
         cjk_profile
-            .evaluate("\u{1100}\u{1161}", budget)
+            .evaluate_with_options("\u{1100}\u{1161}", budget, &ReportOptions::default())
             .accepted()
             .is_some()
     );
@@ -3001,7 +2654,6 @@ fn edition_stability_and_manifest_identity() -> TestResult {
 #[test]
 fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
     let budget = generous_budget();
-    let opts = default_report_options();
 
     let mut inputs: Vec<&'static str> = pack_union_corpus();
     inputs.extend([
@@ -3043,13 +2695,11 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
 
         let mut unrestricted_snaps = Vec::with_capacity(inputs.len());
         for &input in &inputs {
-            let eval_snap = snapshot_evaluation(&unrestricted.evaluate(input, budget));
-            let (_, in_snap) =
-                eval_via_evaluate_in(&unrestricted, Input::str(input), budget, &opts)?;
-            let (_, into_snap) =
-                eval_via_evaluate_into(&unrestricted, Input::str(input), budget, &opts)?;
-            assert_eq!(eval_snap, in_snap, "{field} unrestricted on {input:?}");
-            assert_eq!(eval_snap, into_snap, "{field} unrestricted on {input:?}");
+            let eval_snap = snapshot_evaluation(&unrestricted.evaluate_with_options(
+                input,
+                budget,
+                &ReportOptions::default(),
+            ));
             unrestricted_snaps.push(eval_snap);
         }
 
@@ -3063,7 +2713,11 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
             .map_err(|e| format!("{e:?}"))?;
 
             for (idx, &input) in inputs.iter().enumerate() {
-                let pack_snap = snapshot_evaluation(&pack_profile.evaluate(input, budget));
+                let pack_snap = snapshot_evaluation(&pack_profile.evaluate_with_options(
+                    input,
+                    budget,
+                    &ReportOptions::default(),
+                ));
                 let DecidingSnapshot::Pass {
                     output: pack_out, ..
                 } = pack_snap
@@ -3166,7 +2820,8 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
     .map_err(|e| format!("{e:?}"))?;
 
     for input in &all_strings {
-        let ev = paste_only.evaluate(input.as_str(), budget);
+        let ev =
+            paste_only.evaluate_with_options(input.as_str(), budget, &ReportOptions::default());
         let acc = ev
             .accepted()
             .ok_or_else(|| format!("paste-debris@1 failed on {input:?}: {:?}", ev.outcome()))?;
@@ -3182,7 +2837,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
             "simultaneous vs declared equivalence disagreement on {input:?}"
         );
 
-        let re_ev = paste_only.evaluate(actual, budget);
+        let re_ev = paste_only.evaluate_with_options(actual, budget, &ReportOptions::default());
         let re_acc = re_ev
             .accepted()
             .ok_or_else(|| format!("idempotence failed on {input:?} -> {actual:?}"))?;
@@ -3202,7 +2857,7 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         ("ก\u{200B}\u{2060}\u{200B}ข", "กข"),
     ] {
         let out = paste_only
-            .evaluate(input, budget)
+            .evaluate_with_options(input, budget, &ReportOptions::default())
             .accepted()
             .ok_or_else(|| format!("unexpected refusal on {input:?}"))?
             .as_str()
@@ -3228,8 +2883,12 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         assert_eq!(total, 19_608);
         assert!(accepted > 10_000);
         for input in &all_strings {
-            if let Some(acc) = profile.evaluate(input.as_str(), budget).accepted() {
-                let re_ev = profile.evaluate(acc.as_str(), budget);
+            if let Some(acc) = profile
+                .evaluate_with_options(input.as_str(), budget, &ReportOptions::default())
+                .accepted()
+            {
+                let re_ev =
+                    profile.evaluate_with_options(acc.as_str(), budget, &ReportOptions::default());
                 let re_acc = re_ev
                     .accepted()
                     .ok_or_else(|| format!("{field} idempotence failed on {input:?}"))?;
