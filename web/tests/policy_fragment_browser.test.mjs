@@ -1,5 +1,6 @@
-// The debugger keeps its policy in the URL fragment as a tp1: string. Opening a link restores
-// the policy or shows why it cannot, and the panel shows the pinned string for text-inspect.
+// The debugger keeps its policy in the URL fragment as a pinned tp1: string. Opening a link
+// restores the policy or shows why it cannot, a short form is rewritten to its pinned string,
+// and the panel shows the policy's label, its parts and the pinned string for text-inspect.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,23 +17,30 @@ import {
 const VECTORS = JSON.parse(
   fs.readFileSync(path.join(REPO_ROOT, "text-policy/spec/vectors/vectors.json"), "utf8"),
 ).policy_strings;
-const PINNED = /^tp1:[a-z0-9.-]+:[^:]+:[^:]+(:[^:]+)?:[0-9a-f]{16}$/;
+const PINNED = /^tp1:[a-z0-9.-]+:[^:]+(:[^:]+)?:[0-9a-f]{16}$/;
+const PROSE_ANY = VECTORS.short["prose@1:any"].pinned;
+const PROSE_LATIN = VECTORS.valid["prose-latin"].string;
 
 // What a reader of the page sees of the policy, and what the address bar holds.
 const READ_PAGE = `(() => {
   const q = (sel) => document.querySelector(sel);
+  const applied = (role) => q('[data-part="policy-string"]:not([hidden]) [data-role="' + role + '"]')?.textContent ?? null;
   return {
+    href: location.href,
     hash: location.hash,
-    policyString: q('[data-part="policy-string"]:not([hidden]) [data-role="policy-string"]')?.textContent ?? null,
+    policyString: applied('policy-string'),
+    label: applied('policy-label'),
+    repertoire: applied('policy-repertoire'),
+    limits: applied('policy-limits'),
+    bom: applied('policy-bom'),
+    edition: applied('policy-edition'),
     linkError: q('[data-role="policy-link-error"]')?.textContent ?? null,
     linkErrorReason: q('[data-role="policy-link-error-reason"]')?.textContent ?? null,
     verdict: q('[data-role="verdict-heading"]')?.textContent ?? null,
     markers: document.querySelectorAll('.itd-marked-item-btn').length,
     field: q('[data-role="field-btn"][aria-pressed="true"]')?.dataset.fieldId ?? null,
-    packMode: q('[data-role="repertoire-mode-btn"][data-mode="pack-union"]')?.getAttribute('aria-pressed') === 'true',
     packs: Array.from(document.querySelectorAll('[data-role="pack-checkbox"]'))
       .filter((cb) => cb.checked).map((cb) => cb.dataset.packId).sort(),
-    head: q('[data-part="policy-head"]')?.innerText ?? '',
     stringPart: q('[data-part="policy-string"]:not([hidden])')?.innerText ?? null,
   };
 })()`;
@@ -40,11 +48,11 @@ const READ_PAGE = `(() => {
 // Settled: the engine has answered, and the result or the refusal is on screen.
 const SETTLED = `() => {
   const verdict = document.querySelector('[data-role="verdict-heading"]')?.textContent ?? '';
-  const answered = document.querySelector('[data-role="policy-string"]') || document.querySelector('[data-role="policy-link-error"]');
+  const answered = document.querySelector('[data-part="policy-string"]:not([hidden])') || document.querySelector('[data-role="policy-link-error"]');
   return answered && verdict && !verdict.startsWith('Checking');
 }`;
 
-test("the URL fragment keeps the policy as a tp1: string", async () => {
+test("the URL fragment keeps the policy as a pinned tp1: string", async (t) => {
   const chromeBin = requireChromiumBinary();
   const site = buildSite("integrity-fragment-site-");
   const { server, port } = await startStaticServer(site);
@@ -53,6 +61,10 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
     ? path.resolve(REPO_ROOT, process.env.FRAGMENT_SHOTS_DIR)
     : null;
   if (shotsDir) fs.mkdirSync(shotsDir, { recursive: true });
+  // Each link a reader would share: the whole URL here, and the fragment with its `#`, which is
+  // what the policy adds to the page's own address.
+  const lengths = [];
+  const measure = (what, href) => lengths.push({ what, url: href.length, fragment: href.length - pageUrl.length });
 
   let cdp;
   try {
@@ -78,6 +90,13 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
       await cdp.send("Page.navigate", { url: fragment === null ? pageUrl : `${pageUrl}#${fragment}` });
       await settle(desc);
       return read();
+    };
+    const setRule = async (ruleId, action) => {
+      await cdp.evaluate(`(() => {
+        const sel = document.querySelector('select[data-rule-id="${ruleId}"]');
+        sel.value = '${action}';
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
     };
     // Checks that nothing, the long policy string included, is wider than a phone or a laptop
     // window, and saves screenshots when FRAGMENT_SHOTS_DIR names a folder.
@@ -106,7 +125,7 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
     const expectRefused = async (input, reason, desc) => {
       const page = await open(input, desc);
       assert.equal(page.hash, `#${input}`, `${desc}: the link stays as it was`);
-      assert.equal(page.stringPart, null, `${desc}: no policy string is offered`);
+      assert.equal(page.stringPart, null, `${desc}: no policy is shown as applied`);
       assert.match(page.linkError ?? "", /The policy in this page's link was not applied\./, desc);
       assert.match(page.linkErrorReason ?? "", reason, desc);
       assert.equal(page.verdict, "Not checked", `${desc}: no result is shown as if a policy applied`);
@@ -115,11 +134,11 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
     };
     await setViewport(1280, 800);
 
-    // Absent fragment: the default field, then the link names it.
+    // Absent fragment: the default preset, then the link names it.
     const defaults = await open(null, "no fragment");
-    assert.match(defaults.policyString, PINNED);
-    assert.match(defaults.policyString, /:prose@1:any:/);
-    assert.equal(defaults.hash, `#${defaults.policyString}`);
+    assert.equal(defaults.policyString, PROSE_ANY);
+    assert.equal(defaults.hash, `#${PROSE_ANY}`);
+    assert.equal(defaults.label, "Multiline prose");
     assert.equal(defaults.verdict, "Accepted with 1 repair");
     assert.equal(defaults.linkError, null);
     assert.match(
@@ -127,19 +146,34 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
       /Pass it to text-inspect --policy-string to check files with this exact policy\./,
     );
 
-    // A valid pinned link: restored as it is, URL untouched.
-    const label = VECTORS.valid.label;
+    // A preset link: restored as it is, with the preset's name and each part of the policy.
+    const preset = await open(PROSE_ANY, "preset link");
+    assert.equal(preset.hash, `#${PROSE_ANY}`);
+    assert.equal(preset.policyString, PROSE_ANY);
+    assert.equal(preset.field, "prose@1");
+    assert.deepEqual(
+      [preset.label, preset.repertoire, preset.limits, preset.bom, preset.edition],
+      ["Multiline prose", "Any writing system", "No limit", "Checked as text", "u18.0.0-e18.0-cldr49-r1"],
+    );
+    measure("preset link (prose@1, any writing system)", preset.href);
+
+    // A pinned link with packs and a limit: restored as it is, URL untouched.
+    const label = VECTORS.valid["label-latin-greek-max-80"];
     const restored = await open(label.string, "pinned label link");
     assert.equal(restored.hash, `#${label.string}`);
     assert.equal(restored.policyString, label.string);
     assert.equal(restored.field, "label@1");
+    assert.equal(restored.label, "Single-line label");
     assert.deepEqual(restored.packs, ["greek-limited@1", "latin@1"]);
-    assert.match(restored.head, /Length: at most 80 grapheme clusters\./);
+    assert.equal(restored.repertoire, "Greek (limited) and Latin");
+    assert.equal(restored.limits, "At most 80 grapheme clusters");
     assert.equal(restored.linkError, null);
     assert.notEqual(restored.verdict, "Not checked");
     // One click selects the whole string, and the selection is exactly the pinned string.
     const box = await cdp.evaluate(`(() => {
-      const r = document.querySelector('[data-role="policy-string"]').getBoundingClientRect();
+      const code = document.querySelector('[data-role="policy-string"]');
+      code.scrollIntoView({ block: "center" });
+      const r = code.getBoundingClientRect();
       return { x: r.left + 12, y: r.top + r.height / 2 };
     })()`);
     for (const type of ["mousePressed", "mouseReleased"]) {
@@ -149,21 +183,22 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
     await cdp.evaluate("getSelection().removeAllRanges()");
     await checkSizes("restored");
 
-    // A short link: resolved and rewritten to the pinned form. The `+` between packs survives.
-    const prose = VECTORS.valid["base-prose"];
-    assert.match(prose.short, /\+/);
-    const short = await open(prose.short, "short link");
-    assert.equal(short.hash, `#${prose.string}`);
-    assert.equal(short.policyString, prose.string);
-    assert.deepEqual(short.packs, ["greek-limited@1", "latin@1"]);
-    assert.equal(short.verdict, "Refused");
+    // A short-form link: resolved and rewritten to the pinned form. The `+` between packs survives.
+    const short = VECTORS.short["label@1:greek-limited@1+latin@1:graphemes=..80"];
+    assert.match(short.short, /\+/);
+    const opened = await open(short.short, "short link");
+    assert.equal(opened.hash, `#${short.pinned}`);
+    assert.equal(opened.policyString, short.pinned);
+    assert.deepEqual(opened.packs, ["greek-limited@1", "latin@1"]);
+    measure(`short-form link as opened (${short.short})`, `${pageUrl}#${short.short}`);
+    measure("the same link rewritten to its pinned string", opened.href);
 
     // Reload restores the same policy from the rewritten link.
     await cdp.send("Page.reload");
     await settle("reload");
     const reloaded = await read();
-    assert.equal(reloaded.hash, `#${prose.string}`);
-    assert.equal(reloaded.policyString, prose.string);
+    assert.equal(reloaded.hash, `#${short.pinned}`);
+    assert.equal(reloaded.policyString, short.pinned);
     assert.deepEqual(reloaded.packs, ["greek-limited@1", "latin@1"]);
 
     // Refused links keep the URL, explain why, and check nothing.
@@ -197,42 +232,56 @@ test("the URL fragment keeps the policy as a tp1: string", async () => {
     await cdp.waitFor("() => !document.querySelector('[data-role=\"policy-link-error\"]')", "reset clears the refusal");
     await settle("after reset");
     const reset = await read();
-    assert.equal(reset.policyString, defaults.policyString);
-    assert.equal(reset.hash, `#${defaults.policyString}`);
+    assert.equal(reset.policyString, PROSE_ANY);
+    assert.equal(reset.hash, `#${PROSE_ANY}`);
     assert.equal(reset.verdict, "Accepted with 1 repair");
 
-    // A repertoire edit keeps the named field.
+    // A repertoire edit is not a rule edit: the label stays the preset's.
     await cdp.evaluate("document.querySelector('[data-role=\"repertoire-mode-btn\"][data-mode=\"pack-union\"]').click()");
-    await cdp.waitFor("() => location.hash.includes(':prose@1:latin@1:')", "packs keep prose@1");
+    await cdp.waitFor(`() => location.hash === ${JSON.stringify(`#${PROSE_LATIN}`)}`, "packs");
     await settle("packs");
     const packs = await read();
-    assert.match(packs.policyString, /^tp1:[^:]+:prose@1:latin@1:[0-9a-f]{16}$/);
-    assert.equal(packs.hash, `#${packs.policyString}`);
+    assert.equal(packs.policyString, PROSE_LATIN);
+    assert.equal(packs.label, "Multiline prose");
+    assert.equal(packs.repertoire, "Latin");
 
-    // A rule edit makes the policy unnamed, and the link follows.
-    await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="emoji@1"]');
-      sel.value = 'reject';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    await cdp.waitFor("() => location.hash.includes(':custom+prose@1:latin@1:emoji@1=reject:')", "rule edit");
+    // An edited preset: a rule edit makes the policy Custom, and the link follows.
+    await setRule("emoji@1", "reject");
+    await cdp.waitFor("() => location.hash.includes(',emoji@1=reject,')", "rule edit");
     await settle("rule edit");
     const edited = await read();
     assert.equal(edited.hash, `#${edited.policyString}`);
     assert.match(edited.policyString, PINNED);
+    assert.equal(edited.label, "Custom");
+    assert.equal(edited.field, "prose@1", "the preset stays the starting point");
+    measure("edited preset (prose@1 with Latin, emoji refused)", edited.href);
+    await checkSizes("edited");
+
+    // Editing back to the preset's exact expansion names the preset again.
+    await setRule("emoji@1", "permit");
+    await cdp.waitFor(`() => location.hash === ${JSON.stringify(`#${PROSE_LATIN}`)}`, "edit back");
+    await settle("edit back");
+    const back = await read();
+    assert.equal(back.policyString, PROSE_LATIN);
+    assert.equal(back.label, "Multiline prose");
+    measure("edited back to the exact expansion (prose@1 with Latin)", back.href);
 
     // Editing the fragment applies the policy it names, or refuses it in place.
-    await cdp.evaluate(`location.hash = ${JSON.stringify(label.short)}`);
-    await cdp.waitFor(`() => location.hash === ${JSON.stringify(`#${label.string}`)}`, "edited fragment");
+    await cdp.evaluate(`location.hash = ${JSON.stringify(short.short)}`);
+    await cdp.waitFor(`() => location.hash === ${JSON.stringify(`#${short.pinned}`)}`, "edited fragment");
     await settle("edited fragment");
     const followed = await read();
-    assert.equal(followed.policyString, label.string);
+    assert.equal(followed.policyString, short.pinned);
     assert.equal(followed.field, "label@1");
     await cdp.evaluate(`location.hash = ${JSON.stringify(checksum)}`);
     await cdp.waitFor("() => document.querySelector('[data-role=\"policy-link-error\"]')", "edited to a bad link");
     const badEdit = await read();
     assert.equal(badEdit.hash, `#${checksum}`);
     assert.equal(badEdit.verdict, "Not checked");
+
+    for (const { what, url, fragment } of lengths) {
+      t.diagnostic(`${what}: fragment ${fragment} characters, URL ${url} characters`);
+    }
   } finally {
     await cdp?.close();
     server.closeAllConnections?.();

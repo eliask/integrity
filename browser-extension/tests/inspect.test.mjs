@@ -31,7 +31,7 @@ function scripts(result) {
 /** The reported policy must accept the original text unchanged, and enable no rule that matched. */
 function assertVerified(result, text) {
   assert.equal(result.status, "complete");
-  const handle = tp.Policy.compile(inspector.policyDocument(result.policy.rules));
+  const handle = tp.Policy.build(inspector.policyOptions(result.policy.rules));
   try {
     const ev = handle.evaluate(text, tp.Budget.forMaxInput(MAX_UNITS * 2));
     try {

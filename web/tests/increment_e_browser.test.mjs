@@ -16,7 +16,7 @@ import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { CURATED_EXAMPLES } from "../debugger/parts/engine-session.mjs";
 import { deriveBudgetPolicyForSpecimen } from "../debugger/budget.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
-import { PolicyComposerController } from "../debugger/policy.mjs";
+import { compilePolicyDraft } from "../debugger/policy.mjs";
 import { buildCompactContextLine } from "../debugger/present.mjs";
 import { buildSourceMap } from "../debugger/source-map.mjs";
 import {
@@ -1070,7 +1070,6 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
 
     const capRes = await client.runPrimary({ op: "capabilities" });
     const capabilities = capRes.response.operation.capabilities;
-    const composer = new PolicyComposerController(capabilities.catalogue);
     const repertoireSettings = [
       { label: "unrestricted", rep: { mode: "unrestricted" } },
       { label: "latin@1", rep: { mode: "pack-union", packs: ["latin@1"] } },
@@ -1123,12 +1122,13 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
         .filter(Boolean);
 
       for (const setting of repertoireSettings) {
-        composer.selectNamedFieldPreset("prose@1", {
-          repertoire: setting.rep,
-          rules: {},
-          limits: {},
+        const compiled = await compilePolicyDraft(client, {
+          preset: "prose@1",
+          repertoire:
+            setting.rep.mode === "pack-union"
+              ? { mode: "packs", packs: setting.rep.packs }
+              : { mode: "unrestricted" },
         });
-        const compiled = await composer.compile({ client });
         const polBudget = deriveBudgetPolicyForSpecimen(spec).recommendedBudget;
         const evalRes = await client.runPrimary({
           op: "evaluate",
@@ -1139,7 +1139,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
             interpretation: spec.defaultInterpretation,
             provider: capabilities.provider,
             analysis_options: {},
-            policy: compiled.policy,
+            policy: compiled.policy.pinned,
             core_budget: polBudget,
             report_options: {
               counts: true,
@@ -1157,7 +1157,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
             specimenId: spec.id,
             specimenRevision: spec.revision,
             interpretation: spec.defaultInterpretation,
-            policyDigest: compiled.policy.digest,
+            policy: compiled.policy.pinned,
             providerBuild: capabilities.provider.adapter.build_id,
           },
           policyIsStale: false,

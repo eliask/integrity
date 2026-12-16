@@ -1,33 +1,23 @@
-//! `tp1:` policy strings: the compact, permanent spelling of a schema-1 policy document.
+//! The pinned `tp1:` string, which spells a whole policy, and the short form that people type,
+//! which a reader expands at once into a pinned policy.
 //! [Specification](../spec/policy-string-1.md)
 
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 
-use crate::Edition;
-
-use crate::canonical::{
-    is_abnf_definition_id, is_abnf_edition_id, is_abnf_positive, is_abnf_uint, try_vec_from_slice,
-};
-use crate::policy::check_rule_feature;
+use crate::policy::{Limits, RULE_COUNT, RULES_BY_ID, RuleTable, check_rule_feature};
 use crate::profile::repertoire::check_pack_feature;
+use crate::sha256::sha256;
 use crate::{
-    BomMode, BuildError, FieldId, IngressConfig, IngressMode, LimitBounds, Limits, MAX_POLICY_INT,
-    PackId, PackSet, PolicyDocumentError, Repertoire, ResolvedPolicy, RuleAction, RuleEntry,
-    RuleId, Unit, editions,
+    Action, BomMode, BuildError, Edition, LimitBounds, MAX_POLICY_INT, PackId, PackSet, Policy,
+    PresetId, Repertoire, RuleId, Unit, editions,
 };
 
 const MARKER: &str = "tp1";
 const CHECK_LEN: usize = 16;
-const RULE_COUNT: usize = RuleId::ALL.len();
 const MAX_SETTINGS: usize = RULE_COUNT + Unit::ALL.len() + 1;
-
-/// The two frozen compression bases of `tp1`, in the ASCII order of their profile tokens.
-/// Never add a base: a new candidate could change the canonical spelling of an existing policy.
-const BASES: [(&str, FieldId); 2] = [
-    ("custom+label@1", FieldId::LABEL_V1),
-    ("custom+prose@1", FieldId::PROSE_V1),
-];
+const PINNED: &str = "tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK";
+const SHORT: &str = "[PRESET:]REPERTOIRE[:SETTINGS]";
 
 /// Why a policy string was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,19 +31,18 @@ pub enum PolicyStringErrorKind {
     UnsupportedVersion,
     /// A well-formed edition ID that this build does not include.
     UnsupportedEdition,
-    /// A well-formed field, pack or rule ID that the catalogue does not define.
+    /// A well-formed preset, pack or rule ID that the catalogue does not define.
     UnknownId,
     /// A pack or setting key appears twice.
     Duplicate,
-    /// A setting restates the profile or the default, so the string has a shorter spelling.
+    /// A setting that changes nothing: `bom=text`, or in a short form the action a rule
+    /// already has, including `permit` for a rule the start does not set.
     RedundantSetting,
-    /// A rule setting follows a named field, whose rules are fixed.
-    FieldRuleMismatch,
-    /// A valid policy spelled differently from its canonical string.
+    /// A valid policy spelled differently from its pinned string.
     Noncanonical,
-    /// The checksum does not match the policy the string resolves to.
+    /// The checksum does not match the body.
     ChecksumMismatch,
-    /// A short policy carries a checksum, which belongs only to the pinned `tp1:` form.
+    /// A short form carries a checksum, which belongs only to the pinned string.
     UnexpectedChecksum,
     /// A rule set to `repair` has no repair.
     NoRepair,
@@ -61,8 +50,6 @@ pub enum PolicyStringErrorKind {
     ConflictingLimits,
     /// An integer exceeds 9007199254740991.
     IntegerOutOfRange,
-    /// The field does not accept these parameters.
-    IncompatiblePolicy,
     /// The definition needs a crate feature that this build leaves out.
     FeatureDisabled {
         feature: &'static str,
@@ -79,27 +66,19 @@ impl fmt::Display for PolicyStringErrorKind {
                 out.write_str("unsupported policy string version; this build reads tp1")
             }
             Self::UnsupportedEdition => out.write_str("edition is not supported by this build"),
-            Self::UnknownId => out.write_str("unknown rule, pack or field ID"),
+            Self::UnknownId => out.write_str("unknown preset, rule or pack ID"),
             Self::Duplicate => out.write_str("repeated pack or setting"),
-            Self::RedundantSetting => {
-                out.write_str("setting repeats the profile or the default; leave it out")
+            Self::RedundantSetting => out.write_str("setting changes nothing; leave it out"),
+            Self::Noncanonical => {
+                out.write_str("not the pinned spelling; sort packs and settings by ID")
             }
-            Self::FieldRuleMismatch => out.write_str(
-                "a named field takes no rule settings; use custom+prose@1 or custom+label@1",
-            ),
-            Self::Noncanonical => out.write_str(
-                "not the canonical spelling; sort packs and settings and use the shortest profile",
-            ),
             Self::ChecksumMismatch => out.write_str("checksum does not match the policy"),
             Self::UnexpectedChecksum => {
-                out.write_str("only a tp1: string carries a checksum; a short policy has none")
+                out.write_str("only a tp1: string carries a checksum; a short form has none")
             }
             Self::NoRepair => out.write_str("rule has no repair"),
             Self::ConflictingLimits => out.write_str("minimum limit exceeds maximum limit"),
             Self::IntegerOutOfRange => out.write_str("integer exceeds 9007199254740991"),
-            Self::IncompatiblePolicy => {
-                out.write_str("policy parameters are incompatible with the field")
-            }
             Self::FeatureDisabled { feature, id } => write!(
                 out,
                 "{id} requires the `{feature}` crate feature, which is disabled in this build"
@@ -130,8 +109,7 @@ impl PolicyStringError {
         self.kind
     }
 
-    /// Byte range of the input that shows the defect. It is empty when no part of the input is
-    /// to blame, as when the build has no default edition for a short policy.
+    /// Byte range of the input that shows the defect.
     pub const fn span(&self) -> Range<usize> {
         self.start..self.end
     }
@@ -195,51 +173,11 @@ impl<'a> Token<'a> {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum ProfileSpec {
-    Field(FieldId),
-    Custom(Option<FieldId>),
-}
-
-impl ProfileSpec {
-    fn token(self) -> &'static str {
-        match self {
-            Self::Field(field) => field.as_str(),
-            Self::Custom(None) => "custom",
-            Self::Custom(Some(base)) => BASES
-                .iter()
-                .find(|(_, field)| *field == base)
-                .map_or("custom", |(token, _)| token),
-        }
-    }
-
-    fn base_rules(self) -> &'static [RuleEntry] {
-        match self {
-            Self::Custom(Some(base)) => ResolvedPolicy::field_definition_rules(base),
-            Self::Field(_) | Self::Custom(None) => &[],
-        }
-    }
-}
-
-type ActionTable = [Option<RuleAction>; RULE_COUNT];
-
-fn action_table(rules: &[RuleEntry]) -> ActionTable {
-    let mut table = [None; RULE_COUNT];
-    for entry in rules {
-        if let Some(slot) = table.get_mut(entry.id.index()) {
-            *slot = Some(entry.action);
-        }
-    }
-    table
-}
-
-fn action_word(action: Option<RuleAction>) -> &'static str {
-    action.map_or("off", |action| action.as_str())
-}
+// ---------------------------------------------------------------------------- writing
 
 #[derive(Clone, Copy)]
 enum Setting {
-    Rule(RuleId, Option<RuleAction>),
+    Rule(RuleId, Action),
     Limit(Unit, LimitBounds),
     Bom,
 }
@@ -257,7 +195,7 @@ impl Setting {
         out.write_str(self.key())?;
         out.write_char('=')?;
         match self {
-            Self::Rule(_, action) => out.write_str(action_word(action)),
+            Self::Rule(_, action) => out.write_str(action.as_str()),
             Self::Limit(_, bounds) => {
                 if let Some(min) = bounds.min {
                     write!(out, "{min}")?;
@@ -271,146 +209,54 @@ impl Setting {
             Self::Bom => out.write_str("strip"),
         }
     }
-
-    fn len(self) -> usize {
-        let value = match self {
-            Self::Rule(_, action) => action_word(action).len(),
-            Self::Limit(_, bounds) => {
-                2 + bounds.min.map_or(0, decimal_len) + bounds.max.map_or(0, decimal_len)
-            }
-            Self::Bom => "strip".len(),
-        };
-        self.key().len() + 1 + value
-    }
 }
 
-fn decimal_len(mut value: u64) -> usize {
-    let mut len = 1;
-    while value >= 10 {
-        value /= 10;
-        len += 1;
-    }
-    len
-}
-
-/// Settings of one encoding, sorted by key in ASCII order.
-struct Settings {
-    items: [Setting; MAX_SETTINGS],
-    len: usize,
-}
-
-impl Settings {
-    fn new(policy: &ResolvedPolicy, profile: ProfileSpec) -> Self {
-        let mut settings = Self {
-            items: [Setting::Bom; MAX_SETTINGS],
-            len: 0,
-        };
-        if let ProfileSpec::Custom(_) = profile {
-            let wanted = action_table(policy.rules());
-            let base = action_table(profile.base_rules());
-            for &rule in RuleId::ALL {
-                let index = rule.index();
-                let action = wanted.get(index).copied().flatten();
-                if action != base.get(index).copied().flatten() {
-                    settings.push(Setting::Rule(rule, action));
-                }
-            }
-        }
-        for unit in Unit::ALL {
-            let bounds = policy.limits().get(unit);
-            if !bounds.is_empty() {
-                settings.push(Setting::Limit(unit, bounds));
-            }
-        }
-        match policy.ingress().bom {
-            BomMode::Text => {}
-            BomMode::StripEncodedSignature => settings.push(Setting::Bom),
-        }
-        settings
-            .as_mut_slice()
-            .sort_unstable_by(|a, b| a.key().cmp(b.key()));
-        settings
-    }
-
-    fn push(&mut self, setting: Setting) {
-        if let Some(slot) = self.items.get_mut(self.len) {
+/// The settings of a policy, sorted by key in ASCII order.
+fn settings(rules: &RuleTable, limits: &Limits, bom: BomMode) -> ([Setting; MAX_SETTINGS], usize) {
+    let mut items = [Setting::Bom; MAX_SETTINGS];
+    let mut len = 0;
+    let mut push = |setting| {
+        if let Some(slot) = items.get_mut(len) {
             *slot = setting;
-            self.len += 1;
+            len += 1;
+        }
+    };
+    for rule in RULES_BY_ID {
+        let action = rules.get(rule.index()).copied().unwrap_or_default();
+        if action != Action::Permit {
+            push(Setting::Rule(rule, action));
         }
     }
-
-    fn as_slice(&self) -> &[Setting] {
-        self.items.get(..self.len).unwrap_or_default()
-    }
-
-    fn as_mut_slice(&mut self) -> &mut [Setting] {
-        self.items.get_mut(..self.len).unwrap_or_default()
-    }
-
-    /// Bytes of the settings section including its leading `:`, or zero when it is omitted.
-    fn section_len(&self) -> usize {
-        let items = self.as_slice();
-        if items.is_empty() {
-            return 0;
+    for unit in Unit::ALL {
+        let bounds = limits.get(unit);
+        if !bounds.is_empty() {
+            push(Setting::Limit(unit, bounds));
         }
-        items.iter().map(|setting| setting.len()).sum::<usize>() + items.len()
     }
-
-    fn write(&self, out: &mut impl fmt::Write) -> fmt::Result {
-        for (i, setting) in self.as_slice().iter().enumerate() {
-            out.write_char(if i == 0 { ':' } else { ',' })?;
-            setting.write(out)?;
-        }
-        Ok(())
+    match bom {
+        BomMode::Text => {}
+        BomMode::StripEncodedSignature => push(Setting::Bom),
     }
+    if let Some(sorted) = items.get_mut(..len) {
+        sorted.sort_unstable_by(|a, b| a.key().cmp(b.key()));
+    }
+    (items, len)
 }
 
-/// Pick the profile token: the named field, or the shortest complete encoding among the three
-/// unnamed candidates. Equal lengths resolve to the ASCII-first string, which is the order of
-/// the candidates below.
-fn canonical_profile(policy: &ResolvedPolicy) -> Result<ProfileSpec, PolicyDocumentError> {
-    if let Some(field) = policy.field_id() {
-        if policy.rules() != ResolvedPolicy::field_definition_rules(field) {
-            return Err(PolicyDocumentError::FieldRuleMismatch);
-        }
-        return Ok(ProfileSpec::Field(field));
-    }
-    let candidates = [
-        ProfileSpec::Custom(Some(BASES[0].1)),
-        ProfileSpec::Custom(Some(BASES[1].1)),
-        ProfileSpec::Custom(None),
-    ];
-    let mut best = ProfileSpec::Custom(None);
-    let mut best_len = usize::MAX;
-    for candidate in candidates {
-        let len = candidate.token().len() + Settings::new(policy, candidate).section_len();
-        if len < best_len {
-            best = candidate;
-            best_len = len;
-        }
-    }
-    Ok(best)
-}
-
-/// Write everything before the checksum. A short policy omits `tp1:EDITION:`.
+/// Write everything before the checksum.
 fn write_body(
-    policy: &ResolvedPolicy,
-    profile: ProfileSpec,
-    pinned: bool,
+    edition: Edition,
+    repertoire: &Repertoire,
+    rules: &RuleTable,
+    limits: &Limits,
+    bom: BomMode,
     out: &mut impl fmt::Write,
 ) -> fmt::Result {
-    match policy.ingress().mode {
-        IngressMode::Strict => {}
-    }
-    if pinned {
-        out.write_str(MARKER)?;
-        out.write_char(':')?;
-        out.write_str(policy.edition().id())?;
-        out.write_char(':')?;
-    }
-    out.write_str(profile.token())?;
+    out.write_str(MARKER)?;
     out.write_char(':')?;
-    match policy.repertoire().pack_set() {
+    out.write_str(edition.id())?;
+    out.write_char(':')?;
+    match repertoire.pack_set() {
         None => out.write_str("any")?,
         Some(packs) => {
             for (i, pack) in packs.iter().enumerate() {
@@ -421,12 +267,17 @@ fn write_body(
             }
         }
     }
-    Settings::new(policy, profile).write(out)
+    let (items, len) = settings(rules, limits, bom);
+    for (i, setting) in items.iter().take(len).enumerate() {
+        out.write_char(if i == 0 { ':' } else { ',' })?;
+        setting.write(out)?;
+    }
+    Ok(())
 }
 
-fn write_check(policy: &ResolvedPolicy, out: &mut impl fmt::Write) -> fmt::Result {
-    let digest = policy.policy_digest();
-    for byte in digest.iter().take(CHECK_LEN / 2) {
+/// The first 16 lowercase hex digits of SHA-256 over the body's bytes.
+fn write_check(body: &str, out: &mut impl fmt::Write) -> fmt::Result {
+    for byte in sha256(body.as_bytes()).iter().take(CHECK_LEN / 2) {
         write!(out, "{byte:02x}")?;
     }
     Ok(())
@@ -440,6 +291,24 @@ impl fmt::Write for FallibleString {
         self.0.push_str(s);
         Ok(())
     }
+}
+
+/// The pinned string of a policy with these settings.
+pub(crate) fn format_pinned(
+    edition: Edition,
+    repertoire: &Repertoire,
+    rules: &RuleTable,
+    limits: &Limits,
+    bom: BomMode,
+) -> Result<String, fmt::Error> {
+    let mut body = FallibleString(String::new());
+    write_body(edition, repertoire, rules, limits, bom, &mut body)?;
+    let mut check = FallibleString(String::new());
+    write_check(&body.0, &mut check)?;
+    let mut out = body;
+    out.write_char(':')?;
+    out.write_str(&check.0)?;
+    Ok(out.0)
 }
 
 /// Compares written bytes against an expected spelling without allocating.
@@ -477,6 +346,68 @@ impl fmt::Write for Expect<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------- reading
+
+fn is_uint(s: &str) -> bool {
+    s == "0" || is_positive(s)
+}
+
+fn is_positive(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    bytes.next().is_some_and(|b| matches!(b, b'1'..=b'9')) && bytes.all(|b| b.is_ascii_digit())
+}
+
+fn is_name(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    if !bytes.next().is_some_and(|b| b.is_ascii_lowercase()) {
+        return false;
+    }
+    let mut prev_hyphen = false;
+    for b in bytes {
+        match b {
+            b'a'..=b'z' | b'0'..=b'9' => prev_hyphen = false,
+            b'-' if !prev_hyphen => prev_hyphen = true,
+            _ => return false,
+        }
+    }
+    !prev_hyphen
+}
+
+fn is_definition_id(s: &str) -> bool {
+    s.split_once('@')
+        .is_some_and(|(name, rev)| is_name(name) && is_positive(rev))
+}
+
+fn is_version_tuple(s: &str, min_parts: usize, max_parts: usize) -> bool {
+    let mut count = 0usize;
+    for part in s.split('.') {
+        count += 1;
+        if count > max_parts || !is_uint(part) {
+            return false;
+        }
+    }
+    count >= min_parts
+}
+
+fn is_edition_id(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix('u') else {
+        return false;
+    };
+    let Some((unicode, rest)) = rest.split_once("-e") else {
+        return false;
+    };
+    let Some((emoji, rest)) = rest.split_once("-cldr") else {
+        return false;
+    };
+    let Some((cldr, rev)) = rest.split_once("-r") else {
+        return false;
+    };
+    is_version_tuple(unicode, 3, 3)
+        && is_version_tuple(emoji, 2, 2)
+        && is_version_tuple(cldr, 1, 3)
+        && is_positive(rev)
+}
+
 const fn is_alphabet(byte: u8) -> bool {
     matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'@' | b'+' | b',' | b'=' | b':')
 }
@@ -486,23 +417,61 @@ fn is_check(text: &str) -> bool {
 }
 
 fn is_version_marker(text: &str) -> bool {
-    text.strip_prefix("tp").is_some_and(is_abnf_positive)
+    text.strip_prefix("tp").is_some_and(is_positive)
 }
 
 fn build_error(error: BuildError) -> PolicyStringErrorKind {
     match error {
         BuildError::ConflictingLimits(_) => PolicyStringErrorKind::ConflictingLimits,
         BuildError::LimitOutOfRange(_) => PolicyStringErrorKind::IntegerOutOfRange,
+        BuildError::NoRepair(_) => PolicyStringErrorKind::NoRepair,
         BuildError::FeatureDisabled { feature, id } => {
             PolicyStringErrorKind::FeatureDisabled { feature, id }
         }
-        BuildError::AllocationFailed => PolicyStringErrorKind::AllocationFailed,
-        _ => PolicyStringErrorKind::IncompatiblePolicy,
+        _ => PolicyStringErrorKind::AllocationFailed,
     }
 }
 
+type Sections<'a> = (Token<'a>, [Option<Token<'a>>; 6], usize);
+
+/// Check the alphabet and split the input into its `:`-separated sections.
+fn sections(input: &[u8]) -> Result<Sections<'_>, PolicyStringError> {
+    if let Some(pos) = input.iter().position(|&b| !is_alphabet(b)) {
+        let len = input
+            .get(pos..)
+            .and_then(|rest| rest.utf8_chunks().next())
+            .and_then(|chunk| chunk.valid().chars().next())
+            .map_or(1, char::len_utf8);
+        return Err(PolicyStringError::new(
+            PolicyStringErrorKind::InvalidSyntax {
+                expected: "only lowercase ASCII letters, digits and - . @ + , = :",
+            },
+            pos..pos + len,
+        ));
+    }
+    // Every byte is ASCII after the alphabet check.
+    let text = std::str::from_utf8(input).unwrap_or_default();
+    let whole = Token { text, start: 0 };
+    let mut found: [Option<Token<'_>>; 6] = [None; 6];
+    let mut count = 0;
+    for section in whole.split(':') {
+        if let Some(slot) = found.get_mut(count) {
+            *slot = Some(section);
+        }
+        count += 1;
+    }
+    Ok((whole, found, count))
+}
+
+/// The version marker that starts `input`, if its first section is one.
+fn version_marker(input: &[u8]) -> Option<&[u8]> {
+    let marker = input.split(|&b| b == b':').next()?;
+    (marker.len() < input.len() && std::str::from_utf8(marker).is_ok_and(is_version_marker))
+        .then_some(marker)
+}
+
 fn parse_edition(token: Token<'_>) -> Result<Edition, PolicyStringError> {
-    if !is_abnf_edition_id(token.text) {
+    if !is_edition_id(token.text) {
         return Err(token.syntax("an edition ID such as u18.0.0-e18.0-cldr49-r1"));
     }
     if let Some(edition) = Edition::from_id(token.text) {
@@ -514,44 +483,27 @@ fn parse_edition(token: Token<'_>) -> Result<Edition, PolicyStringError> {
     Err(token.error(PolicyStringErrorKind::UnsupportedEdition))
 }
 
-/// The newest installed edition, for a short policy, which names none.
-fn default_edition() -> Result<Edition, PolicyStringError> {
-    Edition::newest().ok_or_else(|| {
-        let (id, feature) = editions::newest_known();
-        PolicyStringError::new(PolicyStringErrorKind::FeatureDisabled { feature, id }, 0..0)
-    })
-}
-
-fn parse_profile(token: Token<'_>) -> Result<ProfileSpec, PolicyStringError> {
-    if token.text == "custom" {
-        return Ok(ProfileSpec::Custom(None));
+fn parse_preset(token: Token<'_>) -> Result<PresetId, PolicyStringError> {
+    if !is_definition_id(token.text) {
+        return Err(token.syntax("a preset ID such as prose@1 or label@1"));
     }
-    if let Some((_, base)) = token.split_once("+")
-        && token.text.starts_with("custom+")
-    {
-        return BASES
-            .iter()
-            .find(|(spelling, _)| *spelling == token.text)
-            .map(|&(_, field)| ProfileSpec::Custom(Some(field)))
-            .ok_or_else(|| base.syntax("the compression base prose@1 or label@1"));
-    }
-    if !is_abnf_definition_id(token.text) {
-        return Err(token.syntax("a field ID, custom, custom+prose@1 or custom+label@1"));
-    }
-    FieldId::from_id(token.text)
-        .map(ProfileSpec::Field)
-        .ok_or_else(|| token.error(PolicyStringErrorKind::UnknownId))
+    PresetId::from_id(token.text).ok_or_else(|| token.error(PolicyStringErrorKind::UnknownId))
 }
 
 fn parse_repertoire(token: Token<'_>) -> Result<Repertoire, PolicyStringError> {
+    const EXPECTED: &str = "a repertoire: any, or pack IDs joined by +";
     if token.text == "any" {
         return Ok(Repertoire::unrestricted());
+    }
+    // A preset or an old profile section where the repertoire belongs.
+    if PresetId::from_id(token.text).is_some() || token.text.starts_with("custom") {
+        return Err(token.syntax(EXPECTED));
     }
     let mut set: Option<PackSet> = None;
     let mut previous: Option<&str> = None;
     for pack in token.split('+') {
-        if !is_abnf_definition_id(pack.text) {
-            return Err(pack.syntax("any, or pack IDs joined by +"));
+        if !is_definition_id(pack.text) {
+            return Err(pack.syntax(EXPECTED));
         }
         if let Some(previous) = previous {
             if pack.text == previous {
@@ -573,11 +525,11 @@ fn parse_repertoire(token: Token<'_>) -> Result<Repertoire, PolicyStringError> {
         }
     }
     set.map(Repertoire::packs)
-        .ok_or_else(|| token.syntax("any, or pack IDs joined by +"))
+        .ok_or_else(|| token.syntax(EXPECTED))
 }
 
 fn parse_uint(token: Token<'_>) -> Result<u64, PolicyStringError> {
-    if !is_abnf_uint(token.text) {
+    if !is_uint(token.text) {
         return Err(token.syntax("a decimal integer without leading zeros"));
     }
     let mut value: u64 = 0;
@@ -613,20 +565,29 @@ fn parse_bounds(token: Token<'_>) -> Result<LimitBounds, PolicyStringError> {
     Ok(bounds)
 }
 
+/// Which spelling the settings belong to.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Form {
+    /// The pinned string: `reject` or `repair` only.
+    Pinned,
+    /// The short form: `permit` too, and no setting may repeat what the start already has.
+    Short,
+}
+
 struct Parsed {
-    actions: ActionTable,
+    rules: RuleTable,
     limits: Limits,
     bom: BomMode,
 }
 
 fn parse_settings(
     token: Option<Token<'_>>,
-    profile: ProfileSpec,
+    start: RuleTable,
+    form: Form,
 ) -> Result<Parsed, PolicyStringError> {
-    let base = action_table(profile.base_rules());
     let mut parsed = Parsed {
-        actions: base,
-        limits: Limits::empty(),
+        rules: start,
+        limits: Limits::default(),
         bom: BomMode::Text,
     };
     let Some(token) = token else {
@@ -654,29 +615,27 @@ fn parse_settings(
             }
         } else if let Ok(unit) = key.text.parse::<Unit>() {
             *parsed.limits.get_mut(unit) = parse_bounds(value)?;
-        } else if is_abnf_definition_id(key.text) {
-            let action = match value.text {
-                "reject" => Some(RuleAction::Reject),
-                "repair" => Some(RuleAction::Repair),
-                "off" => None,
-                _ => return Err(value.syntax("reject, repair or off")),
+        } else if is_definition_id(key.text) {
+            let action = match (value.text, form) {
+                ("reject", _) => Action::Reject,
+                ("repair", _) => Action::Repair,
+                ("permit", Form::Short) => Action::Permit,
+                (_, Form::Pinned) => return Err(value.syntax("reject or repair")),
+                (_, Form::Short) => return Err(value.syntax("reject, repair or permit")),
             };
-            if let ProfileSpec::Field(_) = profile {
-                return Err(setting.error(PolicyStringErrorKind::FieldRuleMismatch));
-            }
             let rule = RuleId::from_id(key.text)
                 .ok_or_else(|| key.error(PolicyStringErrorKind::UnknownId))?;
             let slot = parsed
-                .actions
+                .rules
                 .get_mut(rule.index())
                 .ok_or_else(|| key.error(PolicyStringErrorKind::UnknownId))?;
-            if *slot == action {
+            if form == Form::Short && *slot == action {
                 return Err(setting.error(PolicyStringErrorKind::RedundantSetting));
             }
-            if action == Some(RuleAction::Repair) && !rule.descriptor().is_repairable() {
+            if action == Action::Repair && !rule.descriptor().is_repairable() {
                 return Err(setting.error(PolicyStringErrorKind::NoRepair));
             }
-            if action.is_some()
+            if action != Action::Permit
                 && let Err(error) = check_rule_feature(rule)
             {
                 return Err(key.error(build_error(error)));
@@ -689,45 +648,17 @@ fn parse_settings(
     Ok(parsed)
 }
 
-fn build_policy(
-    whole: Token<'_>,
-    edition: Edition,
-    profile: ProfileSpec,
-    repertoire: Repertoire,
-    parsed: Parsed,
-) -> Result<ResolvedPolicy, PolicyStringError> {
-    let ingress = IngressConfig::new(IngressMode::Strict, parsed.bom);
-    let fail = |error: BuildError| whole.error(build_error(error));
-    match profile {
-        ProfileSpec::Field(field) => {
-            ResolvedPolicy::field(edition, field, repertoire, parsed.limits, ingress).map_err(fail)
-        }
-        ProfileSpec::Custom(_) => {
-            let mut entries =
-                [RuleEntry::new(RuleId::TAG_PAYLOADS_V1, RuleAction::Reject); RULE_COUNT];
-            let mut len = 0;
-            for &rule in RuleId::ALL {
-                if let Some(action) = parsed.actions.get(rule.index()).copied().flatten() {
-                    check_rule_feature(rule).map_err(fail)?;
-                    if let Some(slot) = entries.get_mut(len) {
-                        *slot = RuleEntry::new(rule, action);
-                        len += 1;
-                    }
-                }
-            }
-            let entries = entries.get_mut(..len).unwrap_or_default();
-            entries.sort_unstable_by_key(|entry| entry.id);
-            let rules = try_vec_from_slice(entries).map_err(fail)?;
-            Ok(ResolvedPolicy::from_parts(
-                edition,
-                None,
-                ingress,
-                repertoire,
-                rules,
-                parsed.limits,
-            ))
+/// Every rule a preset sets is available in this build.
+fn check_start(token: Token<'_>, start: &RuleTable) -> Result<(), PolicyStringError> {
+    for (index, &action) in start.iter().enumerate() {
+        if action != Action::Permit
+            && let Some(&rule) = RuleId::ALL.get(index)
+            && let Err(error) = check_rule_feature(rule)
+        {
+            return Err(token.error(build_error(error)));
         }
     }
+    Ok(())
 }
 
 /// The `:`-separated section of `body` that contains byte `at`.
@@ -742,142 +673,121 @@ fn section_at(body: Token<'_>, at: usize) -> Range<usize> {
     found
 }
 
-fn parse(input: &[u8]) -> Result<ResolvedPolicy, PolicyStringError> {
+fn parse_pinned(input: &[u8]) -> Result<Policy, PolicyStringError> {
     // Another version marker means another grammar, which may use other bytes, so it is
     // recognized before anything else.
-    if let Some(marker) = input.split(|&b| b == b':').next()
-        && marker.len() < input.len()
+    if let Some(marker) = version_marker(input)
         && marker != MARKER.as_bytes()
-        && std::str::from_utf8(marker).is_ok_and(is_version_marker)
     {
         return Err(PolicyStringError::new(
             PolicyStringErrorKind::UnsupportedVersion,
             0..marker.len(),
         ));
     }
-    if let Some(pos) = input.iter().position(|&b| !is_alphabet(b)) {
-        let len = input
-            .get(pos..)
-            .and_then(|rest| rest.utf8_chunks().next())
-            .and_then(|chunk| chunk.valid().chars().next())
-            .map_or(1, char::len_utf8);
+    let (whole, found, count) = sections(input)?;
+    let first = found[0].unwrap_or(whole);
+    if first.text != MARKER {
+        return Err(
+            first.syntax("tp1: and a pinned policy, tp1:EDITION:REPERTOIRE[:SETTINGS]:CHECK")
+        );
+    }
+    let edition = parse_edition(found[1].ok_or_else(|| whole.syntax(PINNED))?)?;
+    let (repertoire, settings, check) = match (count, found) {
+        (4, [_, _, Some(r), Some(c), _, _]) => (r, None, c),
+        (5, [_, _, Some(r), Some(s), Some(c), _]) => (r, Some(s), c),
+        _ => return Err(whole.syntax(PINNED)),
+    };
+    if !is_check(check.text) {
+        return Err(check.syntax("a checksum of 16 lowercase hex digits"));
+    }
+    let repertoire = parse_repertoire(repertoire)?;
+    let parsed = parse_settings(settings, [Action::Permit; RULE_COUNT], Form::Pinned)?;
+
+    let body = Token {
+        text: whole
+            .text
+            .get(..check.start.saturating_sub(1))
+            .unwrap_or_default(),
+        start: 0,
+    };
+    let mut expected = Expect::new(body.text.as_bytes());
+    write_body(
+        edition,
+        &repertoire,
+        &parsed.rules,
+        &parsed.limits,
+        parsed.bom,
+        &mut expected,
+    )
+    .map_err(|_| body.error(PolicyStringErrorKind::Noncanonical))?;
+    if let Some(at) = expected.finish() {
         return Err(PolicyStringError::new(
-            PolicyStringErrorKind::InvalidSyntax {
-                expected: "only lowercase ASCII letters, digits and - . @ + , = :",
-            },
-            pos..pos + len,
+            PolicyStringErrorKind::Noncanonical,
+            section_at(body, at),
         ));
     }
-    // Every byte is ASCII after the alphabet check.
-    let text = std::str::from_utf8(input).unwrap_or_default();
-    let whole = Token { text, start: 0 };
-    let mut sections: [Option<Token<'_>>; 6] = [None; 6];
-    let mut count = 0;
-    for section in whole.split(':') {
-        if let Some(slot) = sections.get_mut(count) {
-            *slot = Some(section);
-        }
-        count += 1;
+    let mut written = Expect::new(check.text.as_bytes());
+    write_check(body.text, &mut written)
+        .map_err(|_| check.error(PolicyStringErrorKind::ChecksumMismatch))?;
+    if written.finish().is_some() {
+        return Err(check.error(PolicyStringErrorKind::ChecksumMismatch));
     }
-    let first = sections[0].unwrap_or(whole);
+    Policy::from_parts(edition, repertoire, parsed.rules, parsed.limits, parsed.bom)
+        .map_err(|error| whole.error(build_error(error)))
+}
 
-    if first.text == MARKER {
-        const EXPECTED: &str = "tp1:EDITION:PROFILE:REPERTOIRE[:SETTINGS]:CHECK";
-        let edition = parse_edition(sections[1].ok_or_else(|| whole.syntax(EXPECTED))?)?;
-        let (profile, repertoire, settings, check) = match (count, sections) {
-            (5, [_, _, Some(p), Some(r), Some(c), _]) => (p, r, None, c),
-            (6, [_, _, Some(p), Some(r), Some(s), Some(c)]) => (p, r, Some(s), c),
-            _ => return Err(whole.syntax(EXPECTED)),
-        };
-        if !is_check(check.text) {
-            return Err(check.syntax("a checksum of 16 lowercase hex digits"));
-        }
-        let policy = resolve(whole, edition, profile, repertoire, settings)?;
-        let body = Token {
-            text: text
-                .get(..check.start.saturating_sub(1))
-                .unwrap_or_default(),
-            start: 0,
-        };
-        compare(&policy, body, true)?;
-        let mut expected = Expect::new(check.text.as_bytes());
-        write_check(&policy, &mut expected)
-            .map_err(|_| check.error(PolicyStringErrorKind::ChecksumMismatch))?;
-        if expected.finish().is_some() {
-            return Err(check.error(PolicyStringErrorKind::ChecksumMismatch));
-        }
-        return Ok(policy);
-    }
+fn parse_short(input: &[u8], edition: Edition) -> Result<Policy, PolicyStringError> {
+    let (whole, found, count) = sections(input)?;
     let last = count
         .checked_sub(1)
-        .and_then(|i| sections.get(i).copied().flatten());
-    if (3..=4).contains(&count)
+        .and_then(|i| found.get(i).copied().flatten());
+    if count >= 2
         && let Some(last) = last.filter(|last| is_check(last.text))
     {
         return Err(last.error(PolicyStringErrorKind::UnexpectedChecksum));
     }
-    let (profile, repertoire, settings) = match (count, sections) {
-        (2, [Some(p), Some(r), ..]) => (p, r, None),
-        (3, [Some(p), Some(r), Some(s), ..]) => (p, r, Some(s)),
-        _ => {
-            return Err(whole.syntax(
-                "tp1:EDITION:PROFILE:REPERTOIRE[:SETTINGS]:CHECK or PROFILE:REPERTOIRE[:SETTINGS]",
-            ));
-        }
+    // A section containing `=` is settings, never a repertoire.
+    let (preset, repertoire, settings) = match (count, found) {
+        (1, [Some(r), ..]) => (None, r, None),
+        (2, [Some(r), Some(s), ..]) if s.text.contains('=') => (None, r, Some(s)),
+        (2, [Some(p), Some(r), ..]) => (Some(p), r, None),
+        (3, [Some(p), Some(r), Some(s), ..]) => (Some(p), r, Some(s)),
+        _ => return Err(whole.syntax(SHORT)),
     };
-    let policy = resolve(whole, default_edition()?, profile, repertoire, settings)?;
-    compare(&policy, whole, false)?;
-    Ok(policy)
-}
-
-fn resolve(
-    whole: Token<'_>,
-    edition: Edition,
-    profile: Token<'_>,
-    repertoire: Token<'_>,
-    settings: Option<Token<'_>>,
-) -> Result<ResolvedPolicy, PolicyStringError> {
-    let profile = parse_profile(profile)?;
+    let start = match preset {
+        Some(token) => {
+            let table = parse_preset(token)?.table();
+            check_start(token, &table)?;
+            table
+        }
+        None => [Action::Permit; RULE_COUNT],
+    };
     let repertoire = parse_repertoire(repertoire)?;
-    let parsed = parse_settings(settings, profile)?;
-    build_policy(whole, edition, profile, repertoire, parsed)
+    let parsed = parse_settings(settings, start, Form::Short)?;
+    Policy::from_parts(edition, repertoire, parsed.rules, parsed.limits, parsed.bom)
+        .map_err(|error| whole.error(build_error(error)))
 }
 
-/// Require the input body to be the canonical spelling of the policy it resolved to.
-fn compare(
-    policy: &ResolvedPolicy,
-    body: Token<'_>,
-    pinned: bool,
-) -> Result<(), PolicyStringError> {
-    let noncanonical = || body.error(PolicyStringErrorKind::Noncanonical);
-    let profile = canonical_profile(policy).map_err(|_| noncanonical())?;
-    let mut expected = Expect::new(body.text.as_bytes());
-    write_body(policy, profile, pinned, &mut expected).map_err(|_| noncanonical())?;
-    match expected.finish() {
-        None => Ok(()),
-        Some(at) => Err(PolicyStringError::new(
-            PolicyStringErrorKind::Noncanonical,
-            section_at(body, at),
-        )),
-    }
-}
-
-impl ResolvedPolicy {
-    /// Resolve a policy string: a pinned `tp1:` string, or a short `PROFILE:REPERTOIRE[:SETTINGS]`
-    /// policy, which uses the newest edition of this build. Either must be the canonical spelling.
-    pub fn from_policy_string(input: impl AsRef<[u8]>) -> Result<Self, PolicyStringError> {
-        parse(input.as_ref())
+impl Policy {
+    /// Read a pinned `tp1:` string. Only the exact pinned spelling is accepted, with a matching
+    /// checksum: no short form, preset, `permit` or other spelling of the same policy.
+    pub fn parse(pinned: impl AsRef<[u8]>) -> Result<Self, PolicyStringError> {
+        parse_pinned(pinned.as_ref())
     }
 
-    /// The canonical pinned `tp1:` string, including the edition and the checksum.
-    pub fn to_policy_string(&self) -> Result<String, PolicyDocumentError> {
-        let profile = canonical_profile(self)?;
-        let mut out = FallibleString(String::new());
-        write_body(self, profile, true, &mut out)
-            .and_then(|()| out.write_char(':'))
-            .and_then(|()| write_check(self, &mut out))
-            .map_err(|_| PolicyDocumentError::AllocationFailed)?;
-        Ok(out.0)
+    /// Read a policy that a person typed: a pinned string, read as [`Policy::parse`] reads it, or
+    /// a short form `[PRESET:]REPERTOIRE[:SETTINGS]`, expanded under `edition`. Input that starts
+    /// with a version marker such as `tp1:` is read only as a pinned string.
+    pub fn parse_or_expand(
+        input: impl AsRef<[u8]>,
+        edition: Edition,
+    ) -> Result<Self, PolicyStringError> {
+        let input = input.as_ref();
+        if version_marker(input).is_some() {
+            parse_pinned(input)
+        } else {
+            parse_short(input, edition)
+        }
     }
 }
 
@@ -900,6 +810,8 @@ mod tests {
 
     use super::*;
     use crate::json::{JcsObject, JcsValue, ParseLimits};
+
+    const ED: Edition = Edition::U18_0_2026;
 
     fn group(name: &str) -> JcsObject {
         let vectors = JcsValue::parse_with_limits(
@@ -937,44 +849,72 @@ mod tests {
             PolicyStringErrorKind::UnknownId => "UnknownId",
             PolicyStringErrorKind::Duplicate => "Duplicate",
             PolicyStringErrorKind::RedundantSetting => "RedundantSetting",
-            PolicyStringErrorKind::FieldRuleMismatch => "FieldRuleMismatch",
             PolicyStringErrorKind::Noncanonical => "Noncanonical",
             PolicyStringErrorKind::ChecksumMismatch => "ChecksumMismatch",
             PolicyStringErrorKind::UnexpectedChecksum => "UnexpectedChecksum",
             PolicyStringErrorKind::NoRepair => "NoRepair",
             PolicyStringErrorKind::ConflictingLimits => "ConflictingLimits",
             PolicyStringErrorKind::IntegerOutOfRange => "IntegerOutOfRange",
-            PolicyStringErrorKind::IncompatiblePolicy => "IncompatiblePolicy",
             PolicyStringErrorKind::FeatureDisabled { .. } => "FeatureDisabled",
             PolicyStringErrorKind::AllocationFailed => "AllocationFailed",
         }
     }
 
+    /// Build the policy that a valid vector's components describe.
+    fn from_components(entry: &JcsValue) -> Policy {
+        let o = entry.as_object().unwrap();
+        let mut builder =
+            crate::PolicyBuilder::new(Edition::from_id(text(entry, "edition")).unwrap());
+        let repertoire = o.get("repertoire").unwrap();
+        builder = builder.repertoire(match repertoire.as_str() {
+            Some("any") => Repertoire::unrestricted(),
+            _ => Repertoire::packs(
+                PackSet::new(
+                    repertoire
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|pack| PackId::from_id(pack.as_str().unwrap()).unwrap()),
+                )
+                .unwrap(),
+            ),
+        });
+        for (rule, action) in o.get("rules").unwrap().as_object().unwrap().iter() {
+            builder = builder.action(
+                RuleId::from_id(rule).unwrap(),
+                action.as_str().unwrap().parse().unwrap(),
+            );
+        }
+        for (unit, bounds) in o.get("limits").unwrap().as_object().unwrap().iter() {
+            let bounds = bounds.as_object().unwrap();
+            builder = builder.limit(
+                unit.parse().unwrap(),
+                LimitBounds {
+                    min: bounds.get("min").unwrap().as_u64(),
+                    max: bounds.get("max").unwrap().as_u64(),
+                },
+            );
+        }
+        if text(entry, "bom") == "strip" {
+            builder = builder.bom(BomMode::StripEncodedSignature);
+        }
+        builder.build().unwrap()
+    }
+
     #[test]
-    fn valid_vectors_resolve_to_their_documents_and_format_back() {
+    fn valid_vectors_read_back_to_their_components_and_write_back_to_their_bytes() {
         let valid = group("valid");
-        assert!(valid.len() >= 16);
+        assert!(valid.len() >= 18);
         for (name, entry) in valid.iter() {
             let string = text(entry, "string");
-            let short = text(entry, "short");
-            let canonical = text(entry, "canonical");
-            let sha256 = text(entry, "sha256");
-
-            let parsed = ResolvedPolicy::from_policy_string(string)
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
-            assert_eq!(parsed.to_canonical_json(), canonical, "{name}");
-            assert_eq!(parsed.policy_digest_hex(), sha256, "{name}");
-            assert_eq!(string.rsplit(':').next(), sha256.get(..CHECK_LEN), "{name}");
-
-            let from_short = ResolvedPolicy::from_policy_string(short)
-                .unwrap_or_else(|error| panic!("{name} short: {error}"));
-            assert_eq!(from_short, parsed, "{name}");
-
-            let document = ResolvedPolicy::from_json_str(canonical).unwrap();
-            assert_eq!(document.to_policy_string().unwrap(), string, "{name}");
+            let parsed = Policy::parse(string).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(parsed.as_str(), string, "{name}");
+            let built = from_components(entry);
+            assert_eq!(built.as_str(), string, "{name}");
+            assert_eq!(built, parsed, "{name}");
             assert_eq!(
-                string.strip_prefix("tp1:u18.0.0-e18.0-cldr49-r1:"),
-                Some(format!("{short}:{}", &sha256[..CHECK_LEN]).as_str()),
+                Policy::parse_or_expand(string, ED).unwrap(),
+                parsed,
                 "{name}"
             );
         }
@@ -986,81 +926,61 @@ mod tests {
         assert!(invalid.len() >= 40);
         for (name, entry) in invalid.iter() {
             let string = text(entry, "string");
-            let error = ResolvedPolicy::from_policy_string(string)
-                .map(|policy| policy.to_policy_string().unwrap())
-                .expect_err(name);
+            let mut errors = vec![Policy::parse(string).expect_err(name)];
+            // A short form is invalid only for the strict reader; the short group covers its
+            // expansion.
+            if !name.starts_with("short-form") {
+                errors.push(Policy::parse_or_expand(string, ED).expect_err(name));
+            }
+            for error in errors {
+                assert_eq!(
+                    spec_name(error.kind()),
+                    text(entry, "error"),
+                    "{name}: {error}"
+                );
+                let span = error.span();
+                assert!(
+                    span.start < span.end && span.end <= string.len(),
+                    "{name}: {span:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn short_forms_expand_to_their_pinned_strings_and_strict_readers_refuse_them() {
+        for (name, entry) in group("short").iter() {
+            let short = text(entry, "short");
+            let expanded = Policy::parse_or_expand(short, ED)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(expanded.as_str(), text(entry, "pinned"), "{name}");
+            assert!(Policy::parse(short).is_err(), "{name}");
+        }
+        for (name, entry) in group("short_invalid").iter() {
+            let short = text(entry, "short");
+            let error = Policy::parse_or_expand(short, ED).expect_err(name);
             assert_eq!(
                 spec_name(error.kind()),
                 text(entry, "error"),
                 "{name}: {error}"
             );
-            let span = error.span();
-            assert!(
-                span.start < span.end && span.end <= string.len(),
-                "{name}: {span:?}"
-            );
+            assert!(Policy::parse(short).is_err(), "{name}");
         }
     }
 
     #[test]
-    fn documents_with_reserved_members_have_no_policy_string() {
-        for (name, entry) in group("unformattable").iter() {
-            assert_eq!(text(entry, "error"), "UnsupportedExtension");
-            let error = ResolvedPolicy::from_json_str(text(entry, "document")).unwrap_err();
-            assert_eq!(error, PolicyDocumentError::UnsupportedExtension, "{name}");
-        }
+    fn the_label_follows_the_rule_map() {
+        let prose = Policy::parse_or_expand("prose@1:any", ED).unwrap();
+        assert_eq!(prose.preset(), Some(PresetId::PROSE_V1));
+        let edited =
+            Policy::parse_or_expand("prose@1:any:line-end-whitespace@1=reject", ED).unwrap();
+        assert_eq!(edited.preset(), None);
+        let back = edited
+            .into_builder()
+            .action(RuleId::LINE_END_WHITESPACE_V1, Action::Repair)
+            .build()
+            .unwrap();
+        assert_eq!(back, prose);
+        assert_eq!(back.preset(), Some(PresetId::PROSE_V1));
     }
-
-    #[test]
-    fn every_unnamed_policy_formats_to_its_shortest_string() {
-        // Toggle each rule against each base and check that the string round-trips and that no
-        // other base would give a shorter string.
-        let edition = Edition::U18_0_2026;
-        for base in [&[][..], PROSE, LABEL] {
-            for &rule in RuleId::ALL {
-                for action in [None, Some(RuleAction::Reject), Some(RuleAction::Repair)] {
-                    if action == Some(RuleAction::Repair) && !rule.descriptor().is_repairable() {
-                        continue;
-                    }
-                    let mut table = action_table(base);
-                    table[rule.index()] = action;
-                    let mut rules: Vec<RuleEntry> = RuleId::ALL
-                        .iter()
-                        .filter_map(|&id| table[id.index()].map(|a| RuleEntry::new(id, a)))
-                        .collect();
-                    rules.sort_unstable_by_key(|entry| entry.id);
-                    let policy = ResolvedPolicy::from_parts(
-                        edition,
-                        None,
-                        IngressConfig::strict_text(),
-                        Repertoire::unrestricted(),
-                        rules,
-                        Limits::empty(),
-                    );
-                    let string = policy.to_policy_string().unwrap();
-                    let parsed = ResolvedPolicy::from_policy_string(&string).unwrap();
-                    assert_eq!(parsed, policy, "{string}");
-                    let chosen = canonical_profile(&policy).unwrap();
-                    let chosen_len =
-                        chosen.token().len() + Settings::new(&policy, chosen).section_len();
-                    for other in [
-                        ProfileSpec::Custom(None),
-                        ProfileSpec::Custom(Some(FieldId::PROSE_V1)),
-                        ProfileSpec::Custom(Some(FieldId::LABEL_V1)),
-                    ] {
-                        let mut body = String::new();
-                        write_body(&policy, other, true, &mut body).unwrap();
-                        let len = other.token().len() + Settings::new(&policy, other).section_len();
-                        assert!(chosen_len <= len, "{string} vs {body}");
-                        if other != chosen && len == chosen_len {
-                            assert!(string.as_str() < body.as_str(), "{string} vs {body}");
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    const PROSE: &[RuleEntry] = ResolvedPolicy::field_definition_rules(FieldId::PROSE_V1);
-    const LABEL: &[RuleEntry] = ResolvedPolicy::field_definition_rules(FieldId::LABEL_V1);
 }

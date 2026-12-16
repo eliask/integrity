@@ -45,6 +45,10 @@ name = "generated_reproducibility"
 path = "tests/generated_reproducibility.rs"
 
 [[example]]
+name = "check_text"
+required-features = ["edition-u18"]
+
+[[example]]
 name = "ingress_guard_demo"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
@@ -109,8 +113,8 @@ name = "multilingual_orthography"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 
 [[test]]
-name = "policy_document"
-required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
+name = "edition_manifest"
+required-features = ["edition-u18"]
 
 [[test]]
 name = "profile_invariants"
@@ -125,7 +129,7 @@ name = "repair_ledger"
 required-features = ["edition-u18", "emoji-data", "pack-latin"]
 
 [[test]]
-name = "resolved_policy"
+name = "policy_builder"
 required-features = ["edition-u18", "emoji-data", "pack-latin", "pack-greek", "pack-cyrillic", "pack-cjk"]
 
 [[test]]

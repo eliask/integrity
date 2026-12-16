@@ -113,9 +113,8 @@
       <pre id="accepted-out">(none)</pre>
     </div>
     <div class="card">
-      <h3>Policy Identity</h3>
-      <div>Digest: <code id="policy-digest">-</code></div>
-      <pre id="policy-canonical">-</pre>
+      <h3>Policy String</h3>
+      <pre id="policy-string">-</pre>
     </div>
   </div>
 
@@ -161,28 +160,19 @@
     const outcomeBadgeEl = document.getElementById("outcome-badge");
     const outcomeSummaryEl = document.getElementById("outcome-summary");
     const acceptedOutEl = document.getElementById("accepted-out");
-    const policyDigestEl = document.getElementById("policy-digest");
-    const policyCanonicalEl = document.getElementById("policy-canonical");
+    const policyStringEl = document.getElementById("policy-string");
     const decisionJsonEl = document.getElementById("decision-json");
     const reportJsonEl = document.getElementById("report-json");
 
     let tp = null;
-    let compiledPolicies = new Map();
+    let builtPolicies = new Map();
 
-    function buildPolicyDoc(key, edition) {
-      switch (key) {
-        case "prose-unrestricted":
-          return { schema: 1, edition, field: "prose@1", repertoire: { mode: "unrestricted" } };
-        case "label-unrestricted":
-          return { schema: 1, edition, field: "label@1", repertoire: { mode: "unrestricted" } };
-        case "prose-latin":
-          return { schema: 1, edition, field: "prose@1", repertoire: { mode: "packs", packs: ["latin@1"] } };
-        case "label-latin":
-          return { schema: 1, edition, field: "label@1", repertoire: { mode: "packs", packs: ["latin@1"] } };
-        default:
-          return { schema: 1, edition, field: "prose@1", repertoire: { mode: "unrestricted" } };
-      }
-    }
+    const POLICY_OPTIONS = {
+      "prose-unrestricted": { preset: "prose@1", repertoire: "any" },
+      "label-unrestricted": { preset: "label@1", repertoire: "any" },
+      "prose-latin": { preset: "prose@1", repertoire: ["latin@1"] },
+      "label-latin": { preset: "label@1", repertoire: ["latin@1"] },
+    };
 
     function escapeVisible(str) {
       return Array.from(str, (ch) => {
@@ -195,25 +185,24 @@
     }
 
     function disposePolicies() {
-      for (const policy of compiledPolicies.values()) {
+      for (const policy of builtPolicies.values()) {
         policy.dispose();
       }
-      compiledPolicies.clear();
+      builtPolicies.clear();
     }
 
     function getPolicy(key) {
-      if (!compiledPolicies.has(key)) {
+      if (!builtPolicies.has(key)) {
         const edition = tp.editions()[0].id;
-        compiledPolicies.set(key, tp.Policy.compile(buildPolicyDoc(key, edition)));
+        builtPolicies.set(key, tp.Policy.build({ edition, ...POLICY_OPTIONS[key] }));
       }
-      return compiledPolicies.get(key);
+      return builtPolicies.get(key);
     }
 
     function evaluateNow() {
       if (!tp) return;
       const policy = getPolicy(policySelectEl.value);
-      policyDigestEl.textContent = policy.digestHex();
-      policyCanonicalEl.textContent = JSON.stringify(JSON.parse(policy.canonicalJson()), null, 2);
+      policyStringEl.textContent = policy.policyString();
 
       const input = draftInputEl.value;
       const workCap = Math.max(0, Math.floor(Number(workBudgetEl.value) || 0));

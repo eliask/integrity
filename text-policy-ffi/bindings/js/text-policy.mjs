@@ -42,6 +42,11 @@ export const REFUSAL_MIN_LIMIT = 6;
 const BUDGET_STRUCT_SIZE = 56;
 const REPORT_OPTIONS_STRUCT_SIZE = 12;
 
+// Builder constants of the C ABI, by the names the policy string uses.
+const ACTIONS = { permit: 1, reject: 2, repair: 3 };
+const UNITS = { bytes: 1, scalars: 2, utf16: 3, graphemes: 4 };
+const BOMS = { text: 1, strip: 2 };
+
 const MAX_U64 = 0xffff_ffff_ffff_ffffn;
 const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 const IS_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([0x0001]).buffer)[0] === 1;
@@ -114,6 +119,26 @@ function checkStatus(status, context, detail) {
   const name = STATUS_NAMES[status] ?? `UNKNOWN(${status})`;
   const msg = detail ? `${context} failed with ${name}: ${detail}` : `${context} failed with ${name}`;
   throw new TextPolicyError(status, msg);
+}
+
+function choice(table, value, kind) {
+  if (typeof value !== "string" || !Object.hasOwn(table, value)) {
+    const names = Object.keys(table)
+      .map((name) => JSON.stringify(name))
+      .join(", ");
+    throw new TextPolicyError(
+      STATUS_INVALID_ARGUMENT,
+      `${kind} must be one of ${names}, got ${JSON.stringify(value)}`,
+    );
+  }
+  return table[value];
+}
+
+function checkBuilder(status, context, what) {
+  if (status === STATUS_UNSUPPORTED) {
+    throw new TextPolicyError(status, `this library does not know ${what}`);
+  }
+  checkStatus(status, context, what);
 }
 
 function normalizeEncoding(encoding) {
@@ -524,64 +549,134 @@ class WasmRuntime {
     });
   }
 
-  compilePolicy(doc) {
-    let docBytes;
-    if (typeof doc === "string") {
-      docBytes = utf8Encoder.encode(doc);
-    } else if (doc instanceof Uint8Array) {
-      docBytes = doc;
-    } else if (doc && typeof doc === "object" && !ArrayBuffer.isView(doc)) {
-      docBytes = utf8Encoder.encode(JSON.stringify(doc));
-    } else {
-      throw new TextPolicyError(
-        STATUS_INVALID_ARGUMENT,
-        "policy doc must be a JSON string, Uint8Array, or plain object",
-      );
+  /** Run `fn(ptr, len)` with the UTF-8 bytes of the ID `id` in WASM memory. */
+  withId(id, kind, fn) {
+    if (typeof id !== "string") {
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, `${kind} must be a string`);
     }
-    return this.#compile(this.exports.tp_policy_compile, docBytes, "tp_policy_compile");
+    const { ptr, len } = this.copyBytesToWasm(utf8Encoder.encode(id));
+    try {
+      return fn(ptr, len);
+    } finally {
+      this.dealloc(ptr, len);
+    }
   }
 
-  compilePolicyString(text) {
-    if (typeof text !== "string") {
+  parsePolicy(pinned) {
+    if (typeof pinned !== "string") {
       throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "policy string must be a string");
     }
-    return this.#compile(
-      this.exports.tp_policy_compile_string,
-      utf8Encoder.encode(text),
-      "tp_policy_compile_string",
+    return this.withId(pinned, "policy string", (ptr, len) =>
+      this.#makePolicy(
+        (outPolicy, errBuf, errCap, errLen) =>
+          this.exports.tp_policy_parse(ptr, len, outPolicy, errBuf, errCap, errLen),
+        "tp_policy_parse",
+      ),
     );
   }
 
-  #compile(compileFn, bytes, context) {
-    const { ptr: dataPtr, len: dataLen } = this.copyBytesToWasm(bytes);
-    try {
-      return this.withAlloc(8, (slotsPtr) => {
-        const outPolicyPtr = slotsPtr;
-        const errLenPtr = slotsPtr + 4;
-        const errCap = 4096;
-        return this.withAlloc(errCap, (errBufPtr) => {
-          const status =
-            compileFn(dataPtr, dataLen, outPolicyPtr, errBufPtr, errCap, errLenPtr) >>> 0;
-          const dv = new DataView(this.memory.buffer);
-          const policyHandle = dv.getUint32(outPolicyPtr, true);
-          const errLen = dv.getUint32(errLenPtr, true);
-          if (status === STATUS_POLICY_ERROR) {
-            const shown = Math.min(errLen, errCap);
-            const msg = lossyUtf8Decoder.decode(
-              new Uint8Array(this.memory.buffer, errBufPtr, shown),
-            );
-            throw new TextPolicyError(STATUS_POLICY_ERROR, msg);
-          }
-          checkStatus(status, context);
-          if (policyHandle === 0) {
-            throw new TextPolicyError(STATUS_INTERNAL_ERROR, `${context} returned NULL`);
-          }
-          return new WasmPolicy(this, policyHandle);
-        });
-      });
-    } finally {
-      this.dealloc(dataPtr, dataLen);
+  buildPolicy(options) {
+    if (!options || typeof options !== "object") {
+      throw new TextPolicyError(STATUS_INVALID_ARGUMENT, "Policy.build takes an options object");
     }
+    const { edition, preset, actions = {}, repertoire, limits = {}, bom = "text" } = options;
+    const builder = this.withAlloc(4, (slot) => {
+      const status = this.withId(edition, "edition", (ptr, len) =>
+        this.exports.tp_policy_builder_new(ptr, len, slot),
+      );
+      checkBuilder(status >>> 0, "tp_policy_builder_new", `edition ${JSON.stringify(edition)}`);
+      return new DataView(this.memory.buffer).getUint32(slot, true);
+    });
+    try {
+      if (preset !== undefined) {
+        const status = this.withId(preset, "preset", (ptr, len) =>
+          this.exports.tp_policy_builder_preset(builder, ptr, len),
+        );
+        checkBuilder(status >>> 0, "tp_policy_builder_preset", `preset ${JSON.stringify(preset)}`);
+      }
+      for (const [rule, action] of Object.entries(actions)) {
+        const code = choice(ACTIONS, action, "action");
+        const status = this.withId(rule, "rule", (ptr, len) =>
+          this.exports.tp_policy_builder_action(builder, ptr, len, code),
+        );
+        checkBuilder(status >>> 0, "tp_policy_builder_action", `rule ${JSON.stringify(rule)}`);
+      }
+      if (repertoire === "any") {
+        checkStatus(
+          this.exports.tp_policy_builder_repertoire_any(builder) >>> 0,
+          "tp_policy_builder_repertoire_any",
+        );
+      } else if (Array.isArray(repertoire)) {
+        for (const pack of repertoire) {
+          const status = this.withId(pack, "pack", (ptr, len) =>
+            this.exports.tp_policy_builder_repertoire_pack(builder, ptr, len),
+          );
+          checkBuilder(status >>> 0, "tp_policy_builder_repertoire_pack", `pack ${JSON.stringify(pack)}`);
+        }
+      } else if (repertoire !== undefined) {
+        throw new TextPolicyError(
+          STATUS_INVALID_ARGUMENT,
+          `repertoire must be "any" or an array of pack IDs, got ${JSON.stringify(repertoire)}`,
+        );
+      }
+      for (const [unit, bounds] of Object.entries(limits)) {
+        const code = choice(UNITS, unit, "unit");
+        const unknown = Object.keys(bounds).filter((key) => key !== "min" && key !== "max");
+        if (unknown.length > 0) {
+          throw new TextPolicyError(
+            STATUS_INVALID_ARGUMENT,
+            `${unit} bounds take min and max, got ${JSON.stringify(unknown)}`,
+          );
+        }
+        const min = bounds.min ?? null;
+        const max = bounds.max ?? null;
+        const status = this.exports.tp_policy_builder_limit(
+          builder,
+          code,
+          min === null ? 0 : 1,
+          min === null ? 0n : toU64BigInt(min, `${unit} min`),
+          max === null ? 0 : 1,
+          max === null ? 0n : toU64BigInt(max, `${unit} max`),
+        );
+        checkStatus(status >>> 0, "tp_policy_builder_limit");
+      }
+      checkStatus(
+        this.exports.tp_policy_builder_bom(builder, choice(BOMS, bom, "bom")) >>> 0,
+        "tp_policy_builder_bom",
+      );
+      return this.#makePolicy(
+        (outPolicy, errBuf, errCap, errLen) =>
+          this.exports.tp_policy_builder_build(builder, outPolicy, errBuf, errCap, errLen),
+        "tp_policy_builder_build",
+      );
+    } finally {
+      this.exports.tp_policy_builder_free(builder);
+    }
+  }
+
+  /** Run a call that makes a policy, throwing its diagnostic on a policy error. */
+  #makePolicy(callFn, context) {
+    return this.withAlloc(8, (slotsPtr) => {
+      const outPolicyPtr = slotsPtr;
+      const errLenPtr = slotsPtr + 4;
+      const errCap = 4096;
+      return this.withAlloc(errCap, (errBufPtr) => {
+        const status = callFn(outPolicyPtr, errBufPtr, errCap, errLenPtr) >>> 0;
+        const dv = new DataView(this.memory.buffer);
+        const policyHandle = dv.getUint32(outPolicyPtr, true);
+        const errLen = dv.getUint32(errLenPtr, true);
+        if (status === STATUS_POLICY_ERROR) {
+          const shown = Math.min(errLen, errCap);
+          const msg = lossyUtf8Decoder.decode(new Uint8Array(this.memory.buffer, errBufPtr, shown));
+          throw new TextPolicyError(STATUS_POLICY_ERROR, msg);
+        }
+        checkStatus(status, context);
+        if (policyHandle === 0) {
+          throw new TextPolicyError(STATUS_INTERNAL_ERROR, `${context} returned NULL`);
+        }
+        return new WasmPolicy(this, policyHandle);
+      });
+    });
   }
 }
 
@@ -696,29 +791,12 @@ class WasmPolicy {
     }
   }
 
-  canonicalJson() {
-    const ptr = this.#requirePtr();
-    const bytes = this.#rt.readBorrowedBytes(
-      (outPtr, outLen) => this.#rt.exports.tp_policy_canonical_json(ptr, outPtr, outLen),
-      "tp_policy_canonical_json",
-    );
-    return utf8Decoder.decode(bytes);
-  }
-
+  /** The pinned `tp1:` string, with edition and checksum. Equal strings mean equal policies. */
   policyString() {
     const ptr = this.#requirePtr();
     const bytes = this.#rt.readBorrowedBytes(
       (outPtr, outLen) => this.#rt.exports.tp_policy_string(ptr, outPtr, outLen),
       "tp_policy_string",
-    );
-    return utf8Decoder.decode(bytes);
-  }
-
-  digestHex() {
-    const ptr = this.#requirePtr();
-    const bytes = this.#rt.readBorrowedBytes(
-      (outPtr, outLen) => this.#rt.exports.tp_policy_digest_hex(ptr, outPtr, outLen),
-      "tp_policy_digest_hex",
     );
     return utf8Decoder.decode(bytes);
   }
@@ -956,11 +1034,23 @@ export async function loadTextPolicy(wasmSource) {
     Budget: BoundBudget,
     ReportOptions: BoundReportOptions,
     Policy: {
-      compile(doc) {
-        return rt.compilePolicy(doc);
+      /**
+       * Parse a pinned `tp1:` string, as `policyString()` gives it. Every other spelling is
+       * refused, including a short form such as `prose@1:any`; make a new policy with `build`.
+       */
+      parse(pinned) {
+        return rt.parsePolicy(pinned);
       },
-      compileString(text) {
-        return rt.compilePolicyString(text);
+      /**
+       * Build a policy: `{ edition, repertoire, preset, actions, limits, bom }`.
+       * `repertoire` is "any" or pack IDs such as ["latin@1"]. `preset`, such as "prose@1",
+       * gives the starting rules; `actions` then sets each named rule to "reject", "repair" or
+       * "permit", which removes it. `limits` maps a unit ("bytes", "scalars", "utf16" or
+       * "graphemes") to inclusive bounds such as `{ max: 80 }`. `bom` is "text" (the default)
+       * or "strip", which removes an exact initial signature of the declared encoding.
+       */
+      build(options) {
+        return rt.buildPolicy(options);
       },
     },
     editions() {

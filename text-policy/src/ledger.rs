@@ -5,9 +5,7 @@ use std::ops::Range;
 
 use crate::accounting::Accounting;
 use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
-use crate::{
-    Attribution, Exhaustion, RepairImpact, ResolvedPolicy, RuleAction, RuleId, SourceId, Span,
-};
+use crate::{Action, Attribution, Exhaustion, Policy, RepairImpact, RuleId, SourceId, Span};
 
 const INLINE_REPL_CAP: usize = 20;
 
@@ -433,7 +431,7 @@ impl RepairLedger {
     pub(crate) fn replay_records_tracked<'a>(
         records: impl IntoIterator<Item = &'a RepairRecord>,
         decoded_x: &str,
-        policy: &ResolvedPolicy,
+        policy: &Policy,
         acct: &mut Accounting<'_>,
     ) -> Result<TrackedString, Exhaustion> {
         replay_entries_tracked(
@@ -451,18 +449,14 @@ impl RepairLedger {
     }
 }
 
-fn is_selected_for_repair(policy: &ResolvedPolicy, rule: RuleId) -> bool {
-    rule.repair_priority().is_some()
-        && policy
-            .rules()
-            .iter()
-            .any(|entry| entry.id == rule && entry.action == RuleAction::Repair)
+fn is_selected_for_repair(policy: &Policy, rule: RuleId) -> bool {
+    rule.repair_priority().is_some() && policy.action(rule) == Action::Repair
 }
 
 pub(crate) fn replay_entries_tracked<'a>(
     entries: impl IntoIterator<Item = Result<(RuleId, Range<usize>, &'a str), Exhaustion>>,
     decoded_x: &str,
-    policy: &ResolvedPolicy,
+    policy: &Policy,
     acct: &mut Accounting<'_>,
 ) -> Result<TrackedString, Exhaustion> {
     let mut cur = TrackedString::new();

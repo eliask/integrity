@@ -8,7 +8,7 @@
 use crate::accounting::{WorkMeter, require_output_bytes};
 use crate::editions::PolicyTables;
 use crate::profile::CompiledPlan;
-use crate::{Counts, Exhaustion, FieldId, PackId, PackSet, Unit};
+use crate::{Counts, Exhaustion, PackId, PackSet, PresetId, Unit};
 
 const BLOCK: usize = 256;
 const LATIN_FAMILY_MASK: u8 = 0b11_1001;
@@ -67,7 +67,7 @@ pub(crate) fn try_clean_fast_path(
         }));
     }
 
-    let is_label = field == FieldId::LABEL_V1;
+    let is_label = field == PresetId::LABEL_V1;
     let ascii_admits_latin = packs.is_none_or(|p| p.contains(PackId::LATIN_V1));
     let (scalars, utf16_units) = if ascii_admits_latin {
         match scan_ascii_blocked(decoded.as_bytes(), is_label, work)? {

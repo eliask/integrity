@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Write as _};
 
-use text_policy::{ACCOUNTING_EDITION, Edition, FieldId, PackId, ResolvedPolicy, RuleId};
+use text_policy::{ACCOUNTING_EDITION, Edition, PackId, PresetId, RuleId};
 
 use crate::codec::{
     FallibleString, MAX_FRAME_BYTES, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES,
@@ -62,7 +62,6 @@ pub(crate) fn write_provider_identity(
     out.write_str("},\"algorithms\":[")?;
     let mut algs: Vec<(&str, Option<&str>)> = vec![
         ("core@1", Some("1")),
-        ("policy-document@1", Some("1")),
         (ACCOUNTING_EDITION, Some("1")),
         ("strict-decode", Some("1")),
     ];
@@ -134,31 +133,6 @@ pub(crate) fn write_provider_identity(
     out.write_str("},\"kind\":\"pinned-engine\"}")
 }
 
-fn write_recipe_rules_from_field(
-    field: FieldId,
-    force_reject: bool,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    out.write_char('{')?;
-    let mut entries: Vec<_> = ResolvedPolicy::field_definition_rules(field).to_vec();
-    entries.sort_by_key(|e| e.id.matcher_priority());
-    for (idx, entry) in entries.iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        let action = if force_reject {
-            "reject"
-        } else {
-            entry.action.as_str()
-        };
-        write_str(out, entry.id.as_str())?;
-        out.write_str(":{\"action\":")?;
-        write_str(out, action)?;
-        out.write_str(",\"parameters\":{}}")?;
-    }
-    out.write_char('}')
-}
-
 fn write_examples_json(examples: &[ExampleDoc], out: &mut FallibleString) -> fmt::Result {
     out.write_char('[')?;
     for (idx, ex) in examples.iter().enumerate() {
@@ -182,31 +156,9 @@ fn write_examples_json(examples: &[ExampleDoc], out: &mut FallibleString) -> fmt
     out.write_char(']')
 }
 
+/// The packs, the presets with the rules each sets, and every rule in execution order.
 pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
-    out.write_str("{\"fields\":[")?;
-    for (idx, &field) in FieldId::ALL.iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        let Some(doc) = field_doc(field.as_str()) else {
-            return Err(fmt::Error);
-        };
-        out.write_str("{\"description\":")?;
-        write_str(out, doc.description)?;
-        out.write_str(",\"doc_target\":")?;
-        write_str(out, doc.doc_target)?;
-        out.write_str(",\"examples\":")?;
-        write_examples_json(doc.examples, out)?;
-        out.write_str(",\"id\":")?;
-        write_str(out, field.as_str())?;
-        out.write_str(",\"summary\":")?;
-        write_str(out, doc.summary)?;
-        out.write_str(",\"title\":")?;
-        write_str(out, doc.title)?;
-        out.write_char('}')?;
-    }
-
-    out.write_str("],\"packs\":[")?;
+    out.write_str("{\"packs\":[")?;
     for (idx, &pack) in PackId::ALL.iter().enumerate() {
         if idx > 0 {
             out.write_char(',')?;
@@ -231,19 +183,37 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         out.write_char('}')?;
     }
 
-    out.write_str("],\"recipes\":[")?;
-    // Recipe 1: no-rules (custom unrestricted inspection policy)
-    out.write_str("{\"id\":\"no-rules\",\"label\":\"No rules (unrestricted)\",\"source_policy\":{\"field\":null,\"limits\":{},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":{},\"schema\":\"policy-document@1\"}}")?;
-    // Recipe 2: minimal-nfc (custom unrestricted NFC repair only)
-    out.write_str(",{\"id\":\"minimal-nfc\",\"label\":\"Minimal NFC repair\",\"source_policy\":{\"field\":null,\"limits\":{},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":{\"non-nfc@1\":{\"action\":\"repair\",\"parameters\":{}}},\"schema\":\"policy-document@1\"}}")?;
-    // Recipe 3: reject-only-prose (custom field: null with prose@1 rules set to reject)
-    out.write_str(",{\"id\":\"reject-only-prose\",\"label\":\"Reject-only prose (no repairs)\",\"source_policy\":{\"field\":null,\"limits\":{},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":")?;
-    write_recipe_rules_from_field(FieldId::PROSE_V1, true, out)?;
-    out.write_str(",\"schema\":\"policy-document@1\"}}")?;
-    // Recipe 4: prose-with-emoji-refusal (custom field: null with prose@1 rules & unrestricted)
-    out.write_str(",{\"id\":\"prose-with-emoji-refusal\",\"label\":\"Prose rules with emoji refusal (custom)\",\"source_policy\":{\"field\":null,\"limits\":{},\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":")?;
-    write_recipe_rules_from_field(FieldId::PROSE_V1, false, out)?;
-    out.write_str(",\"schema\":\"policy-document@1\"}}")?;
+    out.write_str("],\"presets\":[")?;
+    for (idx, &preset) in PresetId::ALL.iter().enumerate() {
+        if idx > 0 {
+            out.write_char(',')?;
+        }
+        let Some(doc) = field_doc(preset.as_str()) else {
+            return Err(fmt::Error);
+        };
+        out.write_str("{\"description\":")?;
+        write_str(out, doc.description)?;
+        out.write_str(",\"doc_target\":")?;
+        write_str(out, doc.doc_target)?;
+        out.write_str(",\"examples\":")?;
+        write_examples_json(doc.examples, out)?;
+        out.write_str(",\"expansion\":{")?;
+        for (rule_idx, (rule, action)) in preset.expansion().iter().enumerate() {
+            if rule_idx > 0 {
+                out.write_char(',')?;
+            }
+            write_str(out, rule.as_str())?;
+            out.write_char(':')?;
+            write_str(out, action.as_str())?;
+        }
+        out.write_str("},\"id\":")?;
+        write_str(out, preset.as_str())?;
+        out.write_str(",\"summary\":")?;
+        write_str(out, doc.summary)?;
+        out.write_str(",\"title\":")?;
+        write_str(out, doc.title)?;
+        out.write_char('}')?;
+    }
 
     out.write_str("],\"rules\":[")?;
     for (idx, &rule) in RuleId::ALL.iter().enumerate() {
@@ -262,28 +232,22 @@ pub(crate) fn write_catalogue_json(out: &mut FallibleString) -> fmt::Result {
         write_examples_json(doc.examples, out)?;
         out.write_str(",\"id\":")?;
         write_str(out, desc.id())?;
-        write!(out, ",\"matcher_priority\":{}", desc.matcher_priority())?;
         out.write_str(",\"parameters\":[]")?;
         if let Some(effect) = doc.repair_effect {
             out.write_str(",\"repair_effect\":")?;
             write_str(out, effect)?;
         }
-        if let Some(rp) = desc.repair_priority() {
-            write!(out, ",\"repair_priority\":{rp}")?;
-        }
         out.write_str(",\"summary\":")?;
         write_str(out, doc.summary)?;
+        out.write_str(",\"supports_repair\":")?;
+        out.write_str(if desc.is_repairable() {
+            "true"
+        } else {
+            "false"
+        })?;
         out.write_str(",\"title\":")?;
         write_str(out, doc.title)?;
-        write!(
-            out,
-            ",\"supports_repair\":{}}}",
-            if desc.is_repairable() {
-                "true"
-            } else {
-                "false"
-            }
-        )?;
+        out.write_char('}')?;
     }
     out.write_str("]}")
 }
@@ -438,8 +402,8 @@ pub(crate) fn write_capabilities_json(
             available: has_edition,
             reason: None,
             input_kinds: &["bytes", "utf16-units", "decoded-text"],
-            algorithm_ids: &["policy-document@1", "core@1"],
-            limits: &[("max_policy_bytes", 65_536)],
+            algorithm_ids: &["core@1"],
+            limits: &[],
         },
         CapSpec {
             id: "evaluate",

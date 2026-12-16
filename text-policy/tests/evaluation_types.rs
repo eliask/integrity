@@ -5,9 +5,9 @@ use std::borrow::Cow;
 
 use text_policy::Edition;
 use text_policy::{
-    Attribution, Budget, BuildError, Class, DecidingTarget, EncodingErrorKind, Exhaustion, FieldId,
-    FindingKind, FitBoundary, IngressConfig, Input, Limits, MeasureOutcome, Offset, OffsetUnit,
-    Outcome, PackId, PolicyBuilder, PolicyMatcher, Profile, RefusalClass, RefusalReason,
+    Action, Attribution, BomMode, Budget, BuildError, Class, DecidingTarget, EncodingErrorKind,
+    Exhaustion, FindingKind, FitBoundary, Input, LimitBounds, MeasureOutcome, Offset, OffsetUnit,
+    Outcome, PackId, Policy, PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason,
     RepairConflictCause, RepairImpact, Repertoire, ReportOptions, RuleId, SectionState,
     SourceEncoding, SourceId, Span, SpanSet, Unit, inspect_input, measure_input,
 };
@@ -25,31 +25,26 @@ fn span(source: SourceId, start: Offset, end: Offset) -> Span {
     Span::new(source, start, end).unwrap()
 }
 
-fn nfc_profile(strip_bom: bool) -> Profile {
-    let ingress = if strip_bom {
-        IngressConfig::strip_encoded_signature()
+fn nfc_profile(strip_bom: bool) -> Policy {
+    let bom = if strip_bom {
+        BomMode::StripEncodedSignature
     } else {
-        IngressConfig::strict_text()
+        BomMode::Text
     };
-    let resolved = PolicyBuilder::new()
-        .edition(Edition::U18_0_2026)
-        .allow(PackId::LATIN_V1)
-        .ingress(ingress)
-        .repair(RuleId::NON_NFC_V1)
+    PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .bom(bom)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
-        .unwrap();
-    Profile::from_resolved_policy(resolved).unwrap()
+        .unwrap()
 }
 
-fn prose_latin() -> Profile {
-    Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::packs(PackId::LATIN_V1.into()),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap()
+fn prose_latin() -> Policy {
+    PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .build()
+        .unwrap()
 }
 
 #[test]
@@ -60,20 +55,11 @@ fn pass_across_all_five_ingress_forms() {
 
     // 1. &str: "e\u{0301} @name" -> "é @name"
     let ev_str = profile_text.evaluate_with_options("e\u{0301} @name", full_budget(), &opts);
-    assert_eq!(ev_str.policy().edition(), Edition::U18_0_2026);
-    assert_eq!(
-        ev_str.policy().edition_digest(),
-        Edition::U18_0_2026.digest()
-    );
-    assert!(ev_str.policy().policy_digest().is_some());
-    assert_eq!(
-        ev_str.policy().policy_digest_hex().as_deref(),
-        Some(profile_text.policy_digest_hex().unwrap().as_str())
-    );
+    assert_eq!(ev_str.edition(), Edition::U18_0_2026);
     let acc_str = ev_str.accepted().unwrap();
     assert_eq!(acc_str.as_str(), "é @name");
     assert_eq!(acc_str.consumed_signature(), None);
-    assert_eq!(acc_str.policy(), ev_str.policy());
+    assert_eq!(acc_str.edition(), ev_str.edition());
     assert_eq!(acc_str.ledger().len(), 1);
     assert_eq!(acc_str.ledger().records()[0].rule(), RuleId::NON_NFC_V1);
     assert_eq!(
@@ -193,9 +179,9 @@ fn pass_across_all_five_ingress_forms() {
 
     // Unsupported repair(emoji@1) is rejected by PolicyBuilder with NoRepair.
     assert!(matches!(
-        PolicyBuilder::new()
+        PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::EMOJI_V1)
+            .action(RuleId::EMOJI_V1, Action::Repair)
             .build(),
         Err(BuildError::NoRepair(_))
     ));
@@ -324,15 +310,12 @@ fn invalid_encoding_refusals_across_utf8_and_utf16() {
 #[test]
 fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
     // 1. Rule refusal + PolicyFindings (separated from TextObservations)
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .allow(PackId::LATIN_V1)
-            .reject(RuleId::BIDI_CONTROLS_V1)
-            .reject(RuleId::CONTROLS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .build()
+        .unwrap();
     let opts = ReportOptions::new()
         .findings(10)
         .observations(10)
@@ -432,14 +415,17 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
     }
 
     // 4a. MaxLimitExceeded with FitBoundary::FitsThrough
-    let lim_fits = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .max_limit(Unit::Bytes, 5)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let lim_fits = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(5),
+            },
+        )
+        .build()
+        .unwrap();
     let ev_fits = lim_fits.evaluate_with_options("a😀b", full_budget(), &ReportOptions::default());
     match ev_fits.outcome() {
         Outcome::Refuse(refused) => {
@@ -474,14 +460,17 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
     );
 
     // 4b. MaxLimitExceeded with FitBoundary::NoFit (both max=0 and scalar larger than max)
-    let lim_zero = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .max_limit(Unit::Bytes, 0)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let lim_zero = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(0),
+            },
+        )
+        .build()
+        .unwrap();
     let ev_nofit = lim_zero.evaluate_with_options("a", full_budget(), &ReportOptions::default());
     match ev_nofit.outcome() {
         Outcome::Refuse(refused) => match refused.reason() {
@@ -495,14 +484,17 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
         other => panic!("expected Refuse, got {other:?}"),
     }
 
-    let lim_two = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .max_limit(Unit::Bytes, 2)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let lim_two = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(2),
+            },
+        )
+        .build()
+        .unwrap();
     let ev_nofit_emoji =
         lim_two.evaluate_with_options("😀", full_budget(), &ReportOptions::default());
     match ev_nofit_emoji.outcome() {
@@ -518,16 +510,25 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
     }
 
     // 4c. MaxLimitExceeded with FitBoundary::Unavailable when work runs out during recount
-    let lim_recount = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .allow(PackId::LATIN_V1)
-            .repair(RuleId::CR_V1)
-            .max_limit(Unit::Scalars, 4)
-            .max_limit(Unit::Utf16Units, 1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let lim_recount = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .action(RuleId::CR_V1, Action::Repair)
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(4),
+            },
+        )
+        .limit(
+            Unit::Utf16Units,
+            LimitBounds {
+                min: None,
+                max: Some(1),
+            },
+        )
+        .build()
+        .unwrap();
     // Find the exact tight budget where Utf16Units max=1 decides early at the second scalar,
     // before the 4th scalar exhausts work during recount.
     let input = "ab\rc";
@@ -555,15 +556,24 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
     );
 
     // 5. MinLimitNotMet
-    let lim_min = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .allow(PackId::LATIN_V1)
-            .min_limit(Unit::Scalars, 2)
-            .min_limit(Unit::Graphemes, 2)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let lim_min = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: Some(2),
+                max: None,
+            },
+        )
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: Some(2),
+                max: None,
+            },
+        )
+        .build()
+        .unwrap();
     let ev_min = lim_min.evaluate_with_options("a", full_budget(), &ReportOptions::default());
     match ev_min.outcome() {
         Outcome::Refuse(refused) => {
@@ -594,15 +604,18 @@ fn rule_conflict_and_limit_refusals_with_fit_boundaries() {
 
 #[test]
 fn report_options_never_alter_verdict_or_deciding_refusal() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .field(FieldId::PROSE_V1)
-            .allow(PackId::LATIN_V1)
-            .max_limit(Unit::Bytes, 5)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(5),
+            },
+        )
+        .build()
+        .unwrap();
 
     let option_sets = [
         ReportOptions::new()
@@ -767,15 +780,13 @@ fn infallible_measure_and_inspect_across_all_ingress_forms() {
 
 #[test]
 fn evaluate_short_circuits_after_deciding_refusal_without_monotonicity_regression() {
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .reject(&[RuleId::CONTROLS_V1, RuleId::NON_NFC_V1])
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::NON_NFC_V1, Action::Reject)
+        .build()
+        .unwrap();
     let disabled = ReportOptions::new()
         .counts(false)
         .findings(0)
@@ -832,25 +843,33 @@ fn evaluate_short_circuits_after_deciding_refusal_without_monotonicity_regressio
 
 #[test]
 fn evaluate_work_monotonicity_across_all_ingress_encodings() {
-    let profile_refuse = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::CR_V1)
-            .reject(&[RuleId::CONTROLS_V1, RuleId::NON_NFC_V1])
-            .max_limit(Unit::Graphemes, 2)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    let profile_pass = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .repair(&[RuleId::CR_V1, RuleId::NON_NFC_V1])
-            .max_limit(Unit::Scalars, 16)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile_refuse = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .action(RuleId::NON_NFC_V1, Action::Reject)
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(2),
+            },
+        )
+        .build()
+        .unwrap();
+    let profile_pass = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .limit(
+            Unit::Scalars,
+            LimitBounds {
+                min: None,
+                max: Some(16),
+            },
+        )
+        .build()
+        .unwrap();
 
     for (name, text, profile) in [
         ("refuse_cr_controls", "a\r\u{0344}", &profile_refuse),
@@ -1012,14 +1031,11 @@ fn optional_reporting_draws_only_authorized_budget_without_implicit_fuel() {
     }
 
     // 2. evaluate_with_options never manufactures optional work outside Budget.
-    let profile = Profile::from_resolved_policy(
-        PolicyBuilder::new()
-            .repertoire(Repertoire::unrestricted())
-            .reject(RuleId::CONTROLS_V1)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::unrestricted())
+        .action(RuleId::CONTROLS_V1, Action::Reject)
+        .build()
+        .unwrap();
     let ev_one = profile.evaluate_with_options(
         spaces.as_str(),
         Budget::new()
@@ -1160,9 +1176,9 @@ fn budget_zero_fails_closed() {
     assert_eq!(zero.optional_work(), Some(0));
     assert_eq!(zero.optional_storage_bytes(), Some(0));
 
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .compile()
+        .build()
         .unwrap();
     let non_empty = profile.evaluate_with_options(Input::str("a"), zero, &ReportOptions::default());
     assert!(matches!(
@@ -1173,10 +1189,10 @@ fn budget_zero_fails_closed() {
 
 #[test]
 fn utf16_output_bytes_count_decoded_and_repaired_utf8() {
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::CR_V1)
-        .compile()
+        .action(RuleId::CR_V1, Action::Repair)
+        .build()
         .unwrap();
     let opts = ReportOptions::new()
         .counts(false)
@@ -1223,10 +1239,10 @@ fn utf16_output_bytes_count_decoded_and_repaired_utf8() {
 
 #[test]
 fn refused_candidate_is_charged_once_to_optional_storage() {
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::BIDI_CONTROLS_V1)
-        .compile()
+        .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
+        .build()
         .unwrap();
     let utf16_units: Vec<u16> = "ok\u{202E}".encode_utf16().collect();
     let utf16_bytes: Vec<u8> = utf16_units.iter().flat_map(|u| u.to_le_bytes()).collect();

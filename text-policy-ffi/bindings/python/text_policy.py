@@ -6,6 +6,7 @@ import ctypes
 import json
 import os
 import sys
+from collections.abc import Callable, Iterable, Mapping
 from enum import IntEnum
 from pathlib import Path
 from typing import Any
@@ -93,6 +94,11 @@ REFUSAL_MIN_LIMIT = int(RefusalClass.MIN_LIMIT)
 
 _U64_MAX = (1 << 64) - 1
 
+# Builder constants of the C ABI, by the names the policy string uses.
+_ACTIONS = {"permit": 1, "reject": 2, "repair": 3}
+_UNITS = {"bytes": 1, "scalars": 2, "utf16": 3, "graphemes": 4}
+_BOMS = {"text": 1, "strip": 2}
+
 
 class TextPolicyError(Exception):
     """Error raised when a text-policy ABI call fails or a handle is misused."""
@@ -106,11 +112,16 @@ class _TpPolicy(ctypes.Structure):
     pass
 
 
+class _TpPolicyBuilder(ctypes.Structure):
+    pass
+
+
 class _TpEvaluation(ctypes.Structure):
     pass
 
 
 _TpPolicyPtr = ctypes.POINTER(_TpPolicy)
+_TpPolicyBuilderPtr = ctypes.POINTER(_TpPolicyBuilder)
 _TpEvaluationPtr = ctypes.POINTER(_TpEvaluation)
 
 
@@ -275,7 +286,7 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
     cdll.tp_report_options_default.argtypes = [opts_ptr]
     cdll.tp_report_options_default.restype = ctypes.c_uint32
 
-    cdll.tp_policy_compile.argtypes = [
+    cdll.tp_policy_parse.argtypes = [
         u8_ptr,
         ctypes.c_size_t,
         ctypes.POINTER(_TpPolicyPtr),
@@ -283,27 +294,41 @@ def _configure_library(cdll: ctypes.CDLL) -> ctypes.CDLL:
         ctypes.c_size_t,
         size_ptr,
     ]
-    cdll.tp_policy_compile.restype = ctypes.c_uint32
-
-    cdll.tp_policy_compile_string.argtypes = cdll.tp_policy_compile.argtypes
-    cdll.tp_policy_compile_string.restype = ctypes.c_uint32
+    cdll.tp_policy_parse.restype = ctypes.c_uint32
 
     cdll.tp_policy_free.argtypes = [_TpPolicyPtr]
     cdll.tp_policy_free.restype = None
 
-    cdll.tp_policy_canonical_json.argtypes = [
-        _TpPolicyPtr,
-        ctypes.POINTER(u8_ptr),
+    cdll.tp_policy_builder_new.argtypes = [u8_ptr, ctypes.c_size_t, ctypes.POINTER(_TpPolicyBuilderPtr)]
+    cdll.tp_policy_builder_new.restype = ctypes.c_uint32
+    for name in ("tp_policy_builder_preset", "tp_policy_builder_repertoire_pack"):
+        getattr(cdll, name).argtypes = [_TpPolicyBuilderPtr, u8_ptr, ctypes.c_size_t]
+        getattr(cdll, name).restype = ctypes.c_uint32
+    cdll.tp_policy_builder_action.argtypes = [_TpPolicyBuilderPtr, u8_ptr, ctypes.c_size_t, ctypes.c_uint32]
+    cdll.tp_policy_builder_action.restype = ctypes.c_uint32
+    cdll.tp_policy_builder_repertoire_any.argtypes = [_TpPolicyBuilderPtr]
+    cdll.tp_policy_builder_repertoire_any.restype = ctypes.c_uint32
+    cdll.tp_policy_builder_limit.argtypes = [
+        _TpPolicyBuilderPtr,
+        ctypes.c_uint32,
+        ctypes.c_uint8,
+        ctypes.c_uint64,
+        ctypes.c_uint8,
+        ctypes.c_uint64,
+    ]
+    cdll.tp_policy_builder_limit.restype = ctypes.c_uint32
+    cdll.tp_policy_builder_bom.argtypes = [_TpPolicyBuilderPtr, ctypes.c_uint32]
+    cdll.tp_policy_builder_bom.restype = ctypes.c_uint32
+    cdll.tp_policy_builder_build.argtypes = [
+        _TpPolicyBuilderPtr,
+        ctypes.POINTER(_TpPolicyPtr),
+        u8_ptr,
+        ctypes.c_size_t,
         size_ptr,
     ]
-    cdll.tp_policy_canonical_json.restype = ctypes.c_uint32
-
-    cdll.tp_policy_digest_hex.argtypes = [
-        _TpPolicyPtr,
-        ctypes.POINTER(u8_ptr),
-        size_ptr,
-    ]
-    cdll.tp_policy_digest_hex.restype = ctypes.c_uint32
+    cdll.tp_policy_builder_build.restype = ctypes.c_uint32
+    cdll.tp_policy_builder_free.argtypes = [_TpPolicyBuilderPtr]
+    cdll.tp_policy_builder_free.restype = None
 
     cdll.tp_policy_string.argtypes = [
         _TpPolicyPtr,
@@ -485,30 +510,41 @@ def editions(lib_path: str | os.PathLike[str] | None = None) -> list[dict[str, s
     return json.loads(raw.decode("utf-8"))
 
 
-def _compile(compile_fn: Any, data: bytes, context: str) -> _TpPolicyPtr:
-    """Call a `tp_policy_compile*` function, raising the full diagnostic on a policy error."""
-    data_len = len(data)
-    data_buf = (ctypes.c_uint8 * data_len).from_buffer_copy(data) if data_len > 0 else None
+def _bytes_arg(data: bytes) -> tuple[Any, int]:
+    """A ctypes buffer and length for `data`; `NULL` for no bytes."""
+    return ((ctypes.c_uint8 * len(data)).from_buffer_copy(data) if data else None), len(data)
+
+
+def _id_arg(value: object, kind: str) -> tuple[Any, int]:
+    if not isinstance(value, str):
+        raise TypeError(f"{kind} must be str, got {type(value).__name__}")
+    return _bytes_arg(value.encode("utf-8", "surrogatepass"))
+
+
+def _choice(table: dict[str, int], value: object, kind: str) -> int:
+    if not isinstance(value, str) or value not in table:
+        names = ", ".join(repr(name) for name in table)
+        raise TextPolicyError(STATUS_INVALID_ARGUMENT, f"{kind} must be one of {names}, got {value!r}")
+    return table[value]
+
+
+def _check_builder(status: int, context: str, what: str) -> None:
+    if status == STATUS_UNSUPPORTED:
+        raise TextPolicyError(status, f"this library does not know {what}")
+    _check_status(status, context, what)
+
+
+def _make_policy(call: Callable[[Any, Any, int, Any], int], context: str) -> _TpPolicyPtr:
+    """Run a call that makes a policy, raising its full diagnostic on a policy error."""
     err_cap = 4096
     err_buf = (ctypes.c_uint8 * err_cap)()
     err_len = ctypes.c_size_t(0)
     out_policy = _TpPolicyPtr()
-
-    def call() -> int:
-        return compile_fn(
-            data_buf,
-            data_len,
-            ctypes.byref(out_policy),
-            err_buf,
-            err_cap,
-            ctypes.byref(err_len),
-        )
-
-    status = call()
+    status = call(ctypes.byref(out_policy), err_buf, err_cap, ctypes.byref(err_len))
     if status == STATUS_POLICY_ERROR and err_len.value > err_cap:
         err_cap = err_len.value
         err_buf = (ctypes.c_uint8 * err_cap)()
-        status = call()
+        status = call(ctypes.byref(out_policy), err_buf, err_cap, ctypes.byref(err_len))
     if status == STATUS_POLICY_ERROR:
         shown = min(err_len.value, err_cap)
         detail = ctypes.string_at(err_buf, shown).decode("utf-8", errors="replace") if shown > 0 else ""
@@ -609,7 +645,7 @@ class Evaluation:
 
 
 class Policy:
-    """Immutable compiled schema-1 policy handle."""
+    """Immutable policy handle. Its pinned `tp1:` string, `policy_string`, is the whole policy."""
 
     def __init__(self, lib: ctypes.CDLL, ptr: _TpPolicyPtr) -> None:
         self._lib = lib
@@ -617,35 +653,118 @@ class Policy:
         self._ptr: _TpPolicyPtr | None = ptr
 
     @classmethod
-    def compile(
+    def parse(
         cls,
-        doc: str | bytes | bytearray | memoryview | dict[str, Any],
+        pinned: str,
         lib_path: str | os.PathLike[str] | None = None,
     ) -> Policy:
-        """Parse and compile a compact or expanded schema-1 JSON policy document."""
-        if isinstance(doc, dict):
-            doc_bytes = json.dumps(doc, ensure_ascii=False).encode("utf-8")
-        elif isinstance(doc, str):
-            doc_bytes = doc.encode("utf-8")
-        elif isinstance(doc, (bytes, bytearray, memoryview)):
-            doc_bytes = bytes(doc)
-        else:
-            raise TypeError(f"policy doc must be str, bytes, or dict, got {type(doc).__name__}")
+        """Parse a pinned `tp1:` string, as `policy_string` gives it.
+
+        Every other spelling is refused, including a short form such as `prose@1:any`;
+        make a new policy with `Policy.build`.
+        """
+        if not isinstance(pinned, str):
+            raise TypeError(f"policy string must be str, got {type(pinned).__name__}")
         lib = _get_library(lib_path)
-        return cls(lib, _compile(lib.tp_policy_compile, doc_bytes, "tp_policy_compile"))
+        buf, length = _bytes_arg(pinned.encode("utf-8", "surrogatepass"))
+        return cls(
+            lib,
+            _make_policy(
+                lambda out, err_buf, err_cap, err_len: lib.tp_policy_parse(
+                    buf, length, out, err_buf, err_cap, err_len
+                ),
+                "tp_policy_parse",
+            ),
+        )
 
     @classmethod
-    def compile_string(
+    def build(
         cls,
-        policy_string: str,
+        *,
+        edition: str,
+        repertoire: str | Iterable[str],
+        preset: str | None = None,
+        actions: Mapping[str, str] | None = None,
+        limits: Mapping[str, Mapping[str, int | None]] | None = None,
+        bom: str = "text",
         lib_path: str | os.PathLike[str] | None = None,
     ) -> Policy:
-        """Resolve and compile a `tp1:` policy string or a short policy."""
-        if not isinstance(policy_string, str):
-            raise TypeError(f"policy string must be str, got {type(policy_string).__name__}")
+        """Build a policy under the installed `edition`.
+
+        `repertoire` is `"any"` or pack IDs such as `["latin@1"]`. `preset`, such as `"prose@1"`,
+        gives the starting rules; `actions` then sets each named rule to `"reject"`, `"repair"`
+        or `"permit"`, which removes it. `limits` maps a unit (`"bytes"`, `"scalars"`, `"utf16"`
+        or `"graphemes"`) to inclusive bounds such as `{"max": 80}`. `bom` is `"text"` or
+        `"strip"`, which removes an exact initial signature of the declared encoding.
+        """
         lib = _get_library(lib_path)
-        raw = policy_string.encode("utf-8", "surrogatepass")
-        return cls(lib, _compile(lib.tp_policy_compile_string, raw, "tp_policy_compile_string"))
+        builder = _TpPolicyBuilderPtr()
+        _check_builder(
+            lib.tp_policy_builder_new(*_id_arg(edition, "edition"), ctypes.byref(builder)),
+            "tp_policy_builder_new",
+            f"edition {edition!r}",
+        )
+        try:
+            if preset is not None:
+                _check_builder(
+                    lib.tp_policy_builder_preset(builder, *_id_arg(preset, "preset")),
+                    "tp_policy_builder_preset",
+                    f"preset {preset!r}",
+                )
+            for rule, action in (actions or {}).items():
+                _check_builder(
+                    lib.tp_policy_builder_action(
+                        builder, *_id_arg(rule, "rule"), _choice(_ACTIONS, action, "action")
+                    ),
+                    "tp_policy_builder_action",
+                    f"rule {rule!r}",
+                )
+            if repertoire == "any":
+                _check_status(lib.tp_policy_builder_repertoire_any(builder), "tp_policy_builder_repertoire_any")
+            elif isinstance(repertoire, str):
+                raise TextPolicyError(
+                    STATUS_INVALID_ARGUMENT,
+                    f'repertoire must be "any" or a list of pack IDs, got {repertoire!r}',
+                )
+            else:
+                for pack in repertoire:
+                    _check_builder(
+                        lib.tp_policy_builder_repertoire_pack(builder, *_id_arg(pack, "pack")),
+                        "tp_policy_builder_repertoire_pack",
+                        f"pack {pack!r}",
+                    )
+            for unit, bounds in (limits or {}).items():
+                unknown = set(bounds) - {"min", "max"}
+                if unknown:
+                    raise TextPolicyError(
+                        STATUS_INVALID_ARGUMENT, f"{unit} bounds take min and max, got {sorted(unknown)}"
+                    )
+                low, high = bounds.get("min"), bounds.get("max")
+                _check_status(
+                    lib.tp_policy_builder_limit(
+                        builder,
+                        _choice(_UNITS, unit, "unit"),
+                        int(low is not None),
+                        0 if low is None else _check_u64(low, f"{unit} min"),
+                        int(high is not None),
+                        0 if high is None else _check_u64(high, f"{unit} max"),
+                    ),
+                    "tp_policy_builder_limit",
+                )
+            _check_status(
+                lib.tp_policy_builder_bom(builder, _choice(_BOMS, bom, "bom")), "tp_policy_builder_bom"
+            )
+            return cls(
+                lib,
+                _make_policy(
+                    lambda out, err_buf, err_cap, err_len: lib.tp_policy_builder_build(
+                        builder, out, err_buf, err_cap, err_len
+                    ),
+                    "tp_policy_builder_build",
+                ),
+            )
+        finally:
+            lib.tp_policy_builder_free(builder)
 
     def _require_ptr(self) -> _TpPolicyPtr:
         if not self._ptr:
@@ -671,28 +790,12 @@ class Policy:
         self.close()
 
     @property
-    def canonical_json(self) -> str:
-        ptr = self._require_ptr()
-        return _read_borrowed_bytes(
-            lambda out_p, out_l: self._lib.tp_policy_canonical_json(ptr, out_p, out_l),
-            "tp_policy_canonical_json",
-        ).decode("utf-8")
-
-    @property
     def policy_string(self) -> str:
-        """The canonical pinned `tp1:` string, with edition and checksum."""
+        """The pinned `tp1:` string, with edition and checksum. Equal strings mean equal policies."""
         ptr = self._require_ptr()
         return _read_borrowed_bytes(
             lambda out_p, out_l: self._lib.tp_policy_string(ptr, out_p, out_l),
             "tp_policy_string",
-        ).decode("ascii")
-
-    @property
-    def digest_hex(self) -> str:
-        ptr = self._require_ptr()
-        return _read_borrowed_bytes(
-            lambda out_p, out_l: self._lib.tp_policy_digest_hex(ptr, out_p, out_l),
-            "tp_policy_digest_hex",
         ).decode("ascii")
 
     def evaluate(

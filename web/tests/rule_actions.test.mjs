@@ -94,8 +94,8 @@ test("every rule offers Refuse, Repair and Permit in that order, Repair only wit
     assert.deepEqual(
       row.allowedActions.map((a) => `${a.value}:${a.label}`),
       canRepair
-        ? ["reject:Refuse", "repair:Repair", "off:Permit"]
-        : ["reject:Refuse", "off:Permit"],
+        ? ["reject:Refuse", "repair:Repair", "permit:Permit"]
+        : ["reject:Refuse", "permit:Permit"],
       row.id,
     );
   }

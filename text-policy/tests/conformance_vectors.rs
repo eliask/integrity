@@ -16,10 +16,10 @@ use support::replay::{RawReplayRecord, Replay, replay_raw};
 use text_policy::Edition;
 use text_policy::{
     ACCOUNTING_EDITION, Attribution, Budget, DecidingTarget, EncodingErrorKind, Exhaustion,
-    FindingKind, FitBoundary, IngressDecode, Input, OffsetUnit, Outcome, PolicyMatcher, PolicySpec,
-    Profile, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, ReportOptions, RuleId,
-    SectionState, SourceEncoding, SourceId, SourceStage, Span, SpanSet, Unit, decode_ingress,
-    inspect_input,
+    FindingKind, FitBoundary, IngressConfig, IngressDecode, IngressMode, Input, OffsetUnit,
+    Outcome, Policy, PolicyMatcher, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact,
+    ReportOptions, RuleId, SectionState, SourceEncoding, SourceId, SourceStage, Span, SpanSet,
+    Unit, decode_ingress, inspect_input,
 };
 
 const ORIG: SourceId = SourceId::new(1);
@@ -342,29 +342,19 @@ fn parse_u16_vec(val: &json::JcsValue, ctx: &str) -> Result<Vec<u16>, String> {
     Ok(out)
 }
 
-fn load_profile_from_jcs(policy_val: &json::JcsValue, ctx: &str) -> Result<Profile, String> {
-    let canonical = policy_val.to_canonical_string();
-    let spec = PolicySpec::parse(canonical.as_bytes())
-        .map_err(|err| format!("{ctx}: PolicySpec::parse failed: {err}"))?;
-    let profile = Profile::from_policy_doc(canonical.as_bytes())
-        .map_err(|err| format!("{ctx}: Profile::from_policy_doc failed: {err}"))?;
-    let effective = profile
-        .effective_policy()
-        .map_err(|err| format!("{ctx}: effective_policy failed: {err}"))?;
-    let reparsed_spec = PolicySpec::parse(effective.as_bytes())
-        .map_err(|err| format!("{ctx}: re-parse effective_policy failed: {err}"))?;
-    let reparsed_profile = Profile::from_policy_doc(effective.as_bytes())
-        .map_err(|err| format!("{ctx}: reload effective_policy failed: {err}"))?;
-    ensure_eq(&reparsed_spec.is_compact(), &false, ctx)?;
+/// A vector's policy: its pinned `tp1:` string, which must read back to the same spelling.
+fn load_policy(policy_val: &json::JcsValue, ctx: &str) -> Result<Policy, String> {
+    let pinned = policy_val
+        .as_str()
+        .ok_or_else(|| format!("{ctx}: policy must be a pinned tp1: string"))?;
+    let policy =
+        Policy::parse(pinned).map_err(|err| format!("{ctx}: Policy::parse failed: {err}"))?;
     ensure_eq(
-        &profile.policy_digest(),
-        &reparsed_profile.policy_digest(),
-        &format!("{ctx}.effective_policy_digest"),
+        &policy.as_str(),
+        &pinned,
+        &format!("{ctx}.pinned_roundtrip"),
     )?;
-    if !spec.is_compact() {
-        ensure_eq(&effective, &canonical, &format!("{ctx}.expanded_roundtrip"))?;
-    }
-    Ok(profile)
+    Ok(policy)
 }
 
 fn parse_budget(val: &json::JcsValue, ctx: &str) -> Result<Budget, String> {
@@ -400,7 +390,7 @@ fn parse_report_options(val: &json::JcsValue, ctx: &str) -> Result<ReportOptions
 }
 
 fn verify_pass_expectations(
-    profile: &Profile,
+    policy: &Policy,
     input: Input<'_>,
     ev: &text_policy::Evaluation<'_>,
     expected: &json::JcsObject,
@@ -505,10 +495,9 @@ fn verify_pass_expectations(
     }
 
     // Verify canonical ledger replay against decoded x.
-    let resolved = profile.resolved_policy();
     let decoded = match decode_ingress(
         input,
-        resolved.ingress(),
+        IngressConfig::new(IngressMode::Strict, policy.bom()),
         ORIG,
         SourceId::new(2),
         large_semantic_budget(),
@@ -522,7 +511,7 @@ fn verify_pass_expectations(
     };
     let replayed = acc
         .ledger()
-        .replay(decoded.text(), resolved)
+        .replay(decoded.text(), policy)
         .map_err(|err| format!("{ctx}: ledger replay failed: {err}"))?;
     ensure_eq(
         &replayed.as_str(),
@@ -531,7 +520,7 @@ fn verify_pass_expectations(
     )?;
 
     let raw_records: Vec<RawReplayRecord> = acc.ledger().records().iter().map(Into::into).collect();
-    let replayed_raw = replay_raw(&raw_records, decoded.text(), resolved)
+    let replayed_raw = replay_raw(&raw_records, decoded.text(), policy)
         .map_err(|err| format!("{ctx}: raw ledger replay failed: {err}"))?;
     ensure_eq(
         &replayed_raw.as_str(),
@@ -768,13 +757,13 @@ fn verify_refuse_expectations(
 }
 
 fn verify_report_options_invariance(
-    profile: &Profile,
+    policy: &Policy,
     input: Input<'_>,
     budget: Budget,
     ctx: &str,
 ) -> Result<(), String> {
-    let min_ev = profile.evaluate_with_options(input, budget, &minimal_report_options());
-    let full_ev = profile.evaluate_with_options(input, budget, &full_report_options());
+    let min_ev = policy.evaluate_with_options(input, budget, &minimal_report_options());
+    let full_ev = policy.evaluate_with_options(input, budget, &full_report_options());
     match (min_ev.outcome(), full_ev.outcome()) {
         (Outcome::Pass(a), Outcome::Pass(b)) => {
             ensure_eq(&a.as_str(), &b.as_str(), &format!("{ctx}.opts_pass_text"))?;
@@ -852,17 +841,17 @@ fn semantic_conformance_suite() -> Result<(), String> {
     for (idx, vec_val) in vectors.iter().enumerate() {
         let vobj = jcs_obj(vec_val, &format!("vectors[{idx}]"))?;
         let id = jcs_str(vobj, "id", &format!("vectors[{idx}]"))?;
-        let profile = load_profile_from_jcs(jcs_field(vobj, "policy", id)?, id)?;
+        let policy = load_policy(jcs_field(vobj, "policy", id)?, id)?;
         let owned_input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
         let input = owned_input.as_input();
-        let ev = profile.evaluate_with_options(input, budget, &full_opts);
+        let ev = policy.evaluate_with_options(input, budget, &full_opts);
         let expected = jcs_obj(jcs_field(vobj, "expected", id)?, id)?;
         match jcs_str(expected, "outcome", id)? {
-            "pass" => verify_pass_expectations(&profile, input, &ev, expected, id)?,
+            "pass" => verify_pass_expectations(&policy, input, &ev, expected, id)?,
             "refuse" => verify_refuse_expectations(&ev, expected, id)?,
             other => return Err(format!("{id}: unsupported semantic outcome {other:?}")),
         }
-        verify_report_options_invariance(&profile, input, budget, id)?;
+        verify_report_options_invariance(&policy, input, budget, id)?;
     }
 
     // 2. Declared equivalence pairs & counterexamples
@@ -876,11 +865,11 @@ fn semantic_conformance_suite() -> Result<(), String> {
     for (idx, pair_val) in pairs.iter().enumerate() {
         let pobj = jcs_obj(pair_val, &format!("equivalence_pairs[{idx}]"))?;
         let id = jcs_str(pobj, "id", &format!("equivalence_pairs[{idx}]"))?;
-        let profile = load_profile_from_jcs(jcs_field(pobj, "policy", id)?, id)?;
+        let policy = load_policy(jcs_field(pobj, "policy", id)?, id)?;
         let first_in = OwnedInput::from_jcs(jcs_field(pobj, "first", id)?, id)?;
         let second_in = OwnedInput::from_jcs(jcs_field(pobj, "second", id)?, id)?;
-        let ev1 = profile.evaluate_with_options(first_in.as_input(), budget, &full_opts);
-        let ev2 = profile.evaluate_with_options(second_in.as_input(), budget, &full_opts);
+        let ev1 = policy.evaluate_with_options(first_in.as_input(), budget, &full_opts);
+        let ev2 = policy.evaluate_with_options(second_in.as_input(), budget, &full_opts);
         let acc1 = ev1
             .accepted()
             .ok_or_else(|| format!("{id}: expected first input to pass"))?;
@@ -905,12 +894,12 @@ fn semantic_conformance_suite() -> Result<(), String> {
     for (idx, case_val) in reentries.iter().enumerate() {
         let cobj = jcs_obj(case_val, &format!("reentry_cases[{idx}]"))?;
         let id = jcs_str(cobj, "id", &format!("reentry_cases[{idx}]"))?;
-        let profile = load_profile_from_jcs(jcs_field(cobj, "policy", id)?, id)?;
+        let policy = load_policy(jcs_field(cobj, "policy", id)?, id)?;
         let owned_input = OwnedInput::from_jcs(jcs_field(cobj, "input", id)?, id)?;
-        let ev1 = profile.evaluate_with_options(owned_input.as_input(), budget, &full_opts);
+        let ev1 = policy.evaluate_with_options(owned_input.as_input(), budget, &full_opts);
         let first_exp = jcs_obj(jcs_field(cobj, "first_pass", id)?, id)?;
         verify_pass_expectations(
-            &profile,
+            &policy,
             owned_input.as_input(),
             &ev1,
             first_exp,
@@ -920,16 +909,12 @@ fn semantic_conformance_suite() -> Result<(), String> {
             .accepted()
             .ok_or_else(|| format!("{id}: expected first pass"))?;
         let re_input = Input::str(acc1.as_str());
-        let ev2 = profile.evaluate_with_options(re_input, budget, &full_opts);
+        let ev2 = policy.evaluate_with_options(re_input, budget, &full_opts);
         let re_exp = jcs_obj(jcs_field(cobj, "reentry", id)?, id)?;
         match jcs_str(re_exp, "outcome", id)? {
-            "pass" => verify_pass_expectations(
-                &profile,
-                re_input,
-                &ev2,
-                re_exp,
-                &format!("{id}.reentry"),
-            )?,
+            "pass" => {
+                verify_pass_expectations(&policy, re_input, &ev2, re_exp, &format!("{id}.reentry"))?
+            }
             "refuse" => verify_refuse_expectations(&ev2, re_exp, &format!("{id}.reentry"))?,
             other => return Err(format!("{id}.reentry: unexpected outcome {other:?}")),
         }
@@ -939,7 +924,7 @@ fn semantic_conformance_suite() -> Result<(), String> {
 }
 
 fn verify_work_boundary(vobj: &json::JcsObject, id: &str) -> Result<(), String> {
-    let profile = load_profile_from_jcs(jcs_field(vobj, "policy", id)?, id)?;
+    let policy = load_policy(jcs_field(vobj, "policy", id)?, id)?;
     let owned_input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
     let input = owned_input.as_input();
     let opts = minimal_report_options();
@@ -950,7 +935,7 @@ fn verify_work_boundary(vobj: &json::JcsObject, id: &str) -> Result<(), String> 
         let sobj = jcs_obj(step_val, &sctx)?;
         let budget = parse_budget(jcs_field(sobj, "budget", &sctx)?, &sctx)?;
         let expected = jcs_obj(jcs_field(sobj, "expected", &sctx)?, &sctx)?;
-        let ev = profile.evaluate_with_options(input, budget, &opts);
+        let ev = policy.evaluate_with_options(input, budget, &opts);
         match jcs_str(expected, "outcome", &sctx)? {
             "incomplete" => {
                 ensure(ev.accepted().is_none(), || {
@@ -971,10 +956,9 @@ fn verify_work_boundary(vobj: &json::JcsObject, id: &str) -> Result<(), String> 
                 let exp_len = usize::try_from(jcs_u64(expected, "ledger_len", &sctx)?)
                     .map_err(|_| format!("{sctx}: ledger_len overflow"))?;
                 ensure_eq(&acc.ledger().len(), &exp_len, &format!("{sctx}.ledger_len"))?;
-                let resolved = profile.resolved_policy();
                 let decoded = match decode_ingress(
                     input,
-                    resolved.ingress(),
+                    IngressConfig::new(IngressMode::Strict, policy.bom()),
                     ORIG,
                     SourceId::new(2),
                     large_semantic_budget(),
@@ -986,7 +970,7 @@ fn verify_work_boundary(vobj: &json::JcsObject, id: &str) -> Result<(), String> 
                 };
                 let replayed = acc
                     .ledger()
-                    .replay(decoded.text(), resolved)
+                    .replay(decoded.text(), &policy)
                     .map_err(|err| format!("{sctx}: replay failed: {err}"))?;
                 ensure_eq(
                     &replayed.as_str(),
@@ -997,13 +981,13 @@ fn verify_work_boundary(vobj: &json::JcsObject, id: &str) -> Result<(), String> 
             "refuse" => verify_refuse_expectations(&ev, expected, &sctx)?,
             other => return Err(format!("{sctx}: unsupported step outcome {other:?}")),
         }
-        verify_report_options_invariance(&profile, input, budget, &sctx)?;
+        verify_report_options_invariance(&policy, input, budget, &sctx)?;
     }
     Ok(())
 }
 
 fn verify_work_monotonicity_sweep(vobj: &json::JcsObject, id: &str) -> Result<(), String> {
-    let profile = load_profile_from_jcs(jcs_field(vobj, "policy", id)?, id)?;
+    let policy = load_policy(jcs_field(vobj, "policy", id)?, id)?;
     let owned_input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
     let input = owned_input.as_input();
     let base_budget = parse_budget(jcs_field(vobj, "budget", id)?, id)?;
@@ -1031,7 +1015,7 @@ fn verify_work_monotonicity_sweep(vobj: &json::JcsObject, id: &str) -> Result<()
         let mut saw_refuse = false;
         for w in work_start..=work_end {
             let b = base_budget.with_work(w);
-            let ev = profile.evaluate_with_options(input, b, opts);
+            let ev = policy.evaluate_with_options(input, b, opts);
             if w < first_decided {
                 ensure(ev.accepted().is_none(), || {
                     format!("{id}/{label} work={w}: Incomplete must not return Accepted")

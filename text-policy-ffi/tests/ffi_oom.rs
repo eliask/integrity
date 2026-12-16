@@ -7,8 +7,11 @@ use std::ptr;
 use std::sync::Mutex;
 
 use text_policy_ffi::{
-    TP_STATUS_ALLOCATION_FAILED, TP_STATUS_OK, TpPolicy, TpStatus, tp_policy_compile,
-    tp_policy_compile_string, tp_policy_free,
+    TP_ACTION_REJECT, TP_STATUS_ALLOCATION_FAILED, TP_STATUS_OK, TP_UNIT_GRAPHEMES, TpPolicy,
+    TpPolicyBuilder, TpStatus, tp_policy_builder_action, tp_policy_builder_build,
+    tp_policy_builder_free, tp_policy_builder_limit, tp_policy_builder_new,
+    tp_policy_builder_preset, tp_policy_builder_repertoire_pack, tp_policy_free, tp_policy_parse,
+    tp_policy_string,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -119,32 +122,66 @@ fn with_oom_probe<T>(fail_on_call: Option<usize>, f: impl FnOnce() -> T) -> (T, 
     (value, allocs)
 }
 
-type Compile = unsafe extern "C" fn(
-    *const u8,
-    usize,
-    *mut *mut TpPolicy,
-    *mut u8,
-    usize,
-    *mut usize,
-) -> TpStatus;
-
-fn assert_oom_fails_cleanly(compile: Compile, input: &[u8]) {
-    let run = || {
-        let mut policy: *mut TpPolicy = ptr::null_mut();
-        // SAFETY: Valid input bytes and stack output slot.
-        let status = unsafe {
-            compile(
-                input.as_ptr(),
-                input.len(),
-                &raw mut policy,
-                ptr::null_mut(),
-                0,
-                ptr::null_mut(),
-            )
-        };
+/// Build `prose@1` over Greek and Latin with emoji rejected and at most 80 graphemes.
+fn build_policy() -> (TpStatus, *mut TpPolicy) {
+    let edition = "u18.0.0-e18.0-cldr49-r1";
+    let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
+    let mut policy: *mut TpPolicy = ptr::null_mut();
+    // SAFETY: Every ID outlives its call; the builder is live from `new` until it is freed.
+    unsafe {
+        let status = tp_policy_builder_new(edition.as_ptr(), edition.len(), &raw mut builder);
+        if status != TP_STATUS_OK {
+            assert!(builder.is_null());
+            return (status, policy);
+        }
+        assert_eq!(
+            tp_policy_builder_preset(builder, b"prose@1".as_ptr(), 7),
+            TP_STATUS_OK
+        );
+        for pack in ["latin@1", "greek-limited@1"] {
+            assert_eq!(
+                tp_policy_builder_repertoire_pack(builder, pack.as_ptr(), pack.len()),
+                TP_STATUS_OK
+            );
+        }
+        assert_eq!(
+            tp_policy_builder_action(builder, b"emoji@1".as_ptr(), 7, TP_ACTION_REJECT),
+            TP_STATUS_OK
+        );
+        assert_eq!(
+            tp_policy_builder_limit(builder, TP_UNIT_GRAPHEMES, 0, 0, 1, 80),
+            TP_STATUS_OK
+        );
+        let status = tp_policy_builder_build(
+            builder,
+            &raw mut policy,
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+        );
+        tp_policy_builder_free(builder);
         (status, policy)
+    }
+}
+
+fn parse_policy(text: &[u8]) -> (TpStatus, *mut TpPolicy) {
+    let mut policy: *mut TpPolicy = ptr::null_mut();
+    // SAFETY: Valid input bytes and stack output slot.
+    let status = unsafe {
+        tp_policy_parse(
+            text.as_ptr(),
+            text.len(),
+            &raw mut policy,
+            ptr::null_mut(),
+            0,
+            ptr::null_mut(),
+        )
     };
-    let ((status, policy_ptr), total_allocs) = with_oom_probe(None, run);
+    (status, policy)
+}
+
+fn assert_oom_fails_cleanly(run: impl Fn() -> (TpStatus, *mut TpPolicy)) {
+    let ((status, policy_ptr), total_allocs) = with_oom_probe(None, &run);
     assert_eq!(status, TP_STATUS_OK);
     assert!(!policy_ptr.is_null());
     // SAFETY: Valid handle allocated above.
@@ -153,7 +190,7 @@ fn assert_oom_fails_cleanly(compile: Compile, input: &[u8]) {
     assert!(total_allocs > 0);
     let mut oom_count = 0usize;
     for nth in 0..total_allocs {
-        let ((oom_status, oom_ptr), _) = with_oom_probe(Some(nth), run);
+        let ((oom_status, oom_ptr), _) = with_oom_probe(Some(nth), &run);
         match oom_status {
             TP_STATUS_OK => {
                 assert!(!oom_ptr.is_null());
@@ -164,24 +201,32 @@ fn assert_oom_fails_cleanly(compile: Compile, input: &[u8]) {
                 assert!(oom_ptr.is_null());
                 oom_count += 1;
             }
-            other => panic!("compile fail#{nth} returned unexpected status {other}"),
+            other => panic!("allocation #{nth} failing returned unexpected status {other}"),
         }
     }
     assert!(oom_count > 0);
 }
 
 #[test]
-fn ffi_policy_compile_oom_returns_allocation_failed_without_aborting() {
-    assert_oom_fails_cleanly(
-        tp_policy_compile,
-        br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#,
-    );
+fn ffi_policy_builder_oom_returns_allocation_failed_without_aborting() {
+    assert_oom_fails_cleanly(build_policy);
 }
 
 #[test]
-fn ffi_policy_compile_string_oom_returns_allocation_failed_without_aborting() {
-    assert_oom_fails_cleanly(
-        tp_policy_compile_string,
-        b"custom+prose@1:greek-limited@1+latin@1:emoji@1=reject,graphemes=..80,paste-debris@1=off",
-    );
+fn ffi_policy_parse_oom_returns_allocation_failed_without_aborting() {
+    let (status, policy) = build_policy();
+    assert_eq!(status, TP_STATUS_OK);
+    let mut text_ptr: *const u8 = ptr::null();
+    let mut text_len = 0usize;
+    // SAFETY: `policy` is live until freed below; the borrowed bytes are copied first.
+    let text = unsafe {
+        assert_eq!(
+            tp_policy_string(policy, &raw mut text_ptr, &raw mut text_len),
+            TP_STATUS_OK
+        );
+        let text = std::slice::from_raw_parts(text_ptr, text_len).to_vec();
+        tp_policy_free(policy);
+        text
+    };
+    assert_oom_fails_cleanly(|| parse_policy(&text));
 }

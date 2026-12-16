@@ -50,48 +50,52 @@ int main(void) {
     check(strstr(ed_json, "u18.0.0-e18.0-cldr49-r1") != NULL, "edition id present");
     free(ed_json);
 
-    /* 2. Compile invalid policy and inspect diagnostic without leaks. */
-    const char *bad_doc = "{\"schema\":99}";
+    /* 2. The strict reader refuses a short form, with a diagnostic and without leaks. */
+    const char *short_policy = "prose@1:any";
     TpPolicy *bad_policy = NULL;
     uint8_t err_buf[128];
     size_t err_len = 0;
-    tp_status_t bad_st = tp_policy_compile(
-        (const uint8_t *)bad_doc,
-        strlen(bad_doc),
+    tp_status_t bad_st = tp_policy_parse(
+        (const uint8_t *)short_policy,
+        strlen(short_policy),
         &bad_policy,
         err_buf,
         sizeof(err_buf),
         &err_len
     );
-    check(bad_st == TP_STATUS_POLICY_ERROR, "bad policy status");
-    check(bad_policy == NULL, "bad policy stays null");
-    check(err_len > 0, "bad policy error message non-empty");
+    check(bad_st == TP_STATUS_POLICY_ERROR, "short form refused");
+    check(bad_policy == NULL, "refused policy stays null");
+    check(err_len > 0, "short form diagnostic non-empty");
 
-    /* 3. Compile unified prose@1 unrestricted policy. */
-    const char *policy_doc =
-        "{\"schema\":1,\"edition\":\"u18.0.0-e18.0-cldr49-r1\","
-        "\"field\":\"prose@1\","
-        "\"ingress\":{\"mode\":\"strict\",\"bom\":\"strip-encoded-signature\"},"
-        "\"repertoire\":{\"mode\":\"unrestricted\"}}";
+    /* 3. Build prose@1 with any character, stripping an encoded signature. */
+    const char *edition = "u18.0.0-e18.0-cldr49-r1";
+    TpPolicyBuilder *builder = NULL;
+    check(
+        tp_policy_builder_new((const uint8_t *)edition, strlen(edition), &builder) == TP_STATUS_OK,
+        "builder new"
+    );
+    check(tp_policy_builder_preset(builder, (const uint8_t *)"prose@1", 7) == TP_STATUS_OK, "preset");
+    check(
+        tp_policy_builder_action(builder, (const uint8_t *)"emoji@9", 7, TP_ACTION_REJECT)
+            == TP_STATUS_UNSUPPORTED,
+        "unknown rule unsupported"
+    );
     TpPolicy *policy = NULL;
     check(
-        tp_policy_compile(
-            (const uint8_t *)policy_doc,
-            strlen(policy_doc),
-            &policy,
-            err_buf,
-            sizeof(err_buf),
-            &err_len
-        ) == TP_STATUS_OK,
-        "compile prose@1 unrestricted"
+        tp_policy_builder_build(builder, &policy, err_buf, sizeof(err_buf), &err_len)
+            == TP_STATUS_POLICY_ERROR,
+        "build without a repertoire refused"
+    );
+    check(policy == NULL && err_len > 0, "missing repertoire diagnostic");
+    check(tp_policy_builder_repertoire_any(builder) == TP_STATUS_OK, "repertoire any");
+    check(tp_policy_builder_bom(builder, TP_BOM_STRIP) == TP_STATUS_OK, "bom strip");
+    check(
+        tp_policy_builder_build(builder, &policy, err_buf, sizeof(err_buf), &err_len) == TP_STATUS_OK,
+        "build prose@1 any"
     );
     check(policy != NULL, "policy non-null");
     check(err_len == 0, "err_len zero on success");
-
-    const uint8_t *dig_ptr = NULL;
-    size_t dig_len = 0;
-    check(tp_policy_digest_hex(policy, &dig_ptr, &dig_len) == TP_STATUS_OK, "digest ok");
-    check(dig_ptr != NULL && dig_len == 64, "digest 64 hex bytes");
+    tp_policy_builder_free(builder);
 
     /* 4. Evaluate UTF-8 bytes with BOM + NFC. */
     tp_budget_t budget;
@@ -166,41 +170,33 @@ int main(void) {
     check(tp_evaluation_exhaustion(eval_inc) == TP_EXHAUSTION_INPUT_BYTES, "exhaustion input_bytes");
     tp_evaluation_free(eval_inc);
 
-    /* 7. Policy strings: the compiled document's tp1 string, and short and pinned input. */
+    /* 7. The pinned string of the built policy parses back to the same policy. */
     const uint8_t *ps_ptr = NULL;
     size_t ps_len = 0;
     check(tp_policy_string(policy, &ps_ptr, &ps_len) == TP_STATUS_OK, "policy string ok");
-    const char *ps_prefix = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:any:bom=strip:";
-    check(ps_len == strlen(ps_prefix) + 16, "policy string length");
+    const char *ps_prefix = "tp1:u18.0.0-e18.0-cldr49-r1:any:bidi-controls@1=reject,bom=strip,";
+    check(ps_len > strlen(ps_prefix) + 17, "policy string length");
     check(memcmp(ps_ptr, ps_prefix, strlen(ps_prefix)) == 0, "policy string prefix");
-    check(memcmp(ps_ptr + strlen(ps_prefix), dig_ptr, 16) == 0, "checksum is the digest prefix");
+    check(ps_ptr[ps_len - 17] == ':', "checksum section");
 
-    const char *short_policy = "prose@1:any:bom=strip";
-    TpPolicy *from_short = NULL;
+    TpPolicy *parsed = NULL;
     check(
-        tp_policy_compile_string(
-            (const uint8_t *)short_policy,
-            strlen(short_policy),
-            &from_short,
-            err_buf,
-            sizeof(err_buf),
-            &err_len
-        ) == TP_STATUS_OK,
-        "compile short policy"
+        tp_policy_parse(ps_ptr, ps_len, &parsed, err_buf, sizeof(err_buf), &err_len) == TP_STATUS_OK,
+        "parse pinned string"
     );
-    const uint8_t *short_ptr = NULL;
-    size_t short_len = 0;
-    check(tp_policy_string(from_short, &short_ptr, &short_len) == TP_STATUS_OK, "short policy string");
-    check(short_len == ps_len && memcmp(short_ptr, ps_ptr, ps_len) == 0, "short resolves to pinned");
-    tp_policy_free(from_short);
+    const uint8_t *parsed_ptr = NULL;
+    size_t parsed_len = 0;
+    check(tp_policy_string(parsed, &parsed_ptr, &parsed_len) == TP_STATUS_OK, "parsed policy string");
+    check(parsed_len == ps_len && memcmp(parsed_ptr, ps_ptr, ps_len) == 0, "pinned string round trip");
+    tp_policy_free(parsed);
 
-    char edited[128];
+    char edited[512];
     check(ps_len < sizeof(edited), "policy string fits");
     memcpy(edited, ps_ptr, ps_len);
     edited[ps_len - 1] = edited[ps_len - 1] == '0' ? '1' : '0';
     TpPolicy *bad_string = NULL;
     check(
-        tp_policy_compile_string(
+        tp_policy_parse(
             (const uint8_t *)edited, ps_len, &bad_string, err_buf, sizeof(err_buf), &err_len
         ) == TP_STATUS_POLICY_ERROR,
         "edited checksum refused"
@@ -210,7 +206,6 @@ int main(void) {
     check(memcmp(err_buf, "checksum", 8) == 0, "diagnostic names the checksum");
 
     /* 8. Scripts in UTF-8 text: "Caf\u00e9 \u0430" has four Latin scalars and one Cyrillic. */
-    const char *edition = "u18.0.0-e18.0-cldr49-r1";
     const char *mixed = "Caf\xc3\xa9 \xd0\xb0";
     size_t scripts_len = 0;
     check(

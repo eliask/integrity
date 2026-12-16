@@ -4,8 +4,8 @@ use std::sync::LazyLock;
 
 use super::*;
 use crate::{
-    Attribution, DecidingTarget, FieldId, FindingKind, IngressConfig, Limits, Outcome, PackId,
-    PolicyBuilder, PolicyMatcher, RefusalClass, RefusalReason, RuleId,
+    Action, Attribution, DecidingTarget, FindingKind, Outcome, PackId, PolicyBuilder,
+    PolicyMatcher, PresetId, RefusalClass, RefusalReason, RuleId,
 };
 
 macro_rules! ucd {
@@ -382,15 +382,12 @@ fn canonical_spellings_require_admitted_source_scalars() {
         (PackId::LATIN_V1, "Å\u{0301}", "Ǻ"),
     ] {
         assert!(matches(&pack.into(), input).is_empty(), "{input:?}");
-        let eval = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::packs(pack.into()))
-                .repair(&[RuleId::NON_NFC_V1])
-                .build()
-                .unwrap(),
-        )
-        .unwrap()
-        .evaluate_with_options(input, FULL, &ReportOptions::default());
+        let eval = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(pack.into()))
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .build()
+            .unwrap()
+            .evaluate_with_options(input, FULL, &ReportOptions::default());
         assert!(matches!(eval.outcome(), Outcome::Pass(_)), "{input:?}");
         assert_eq!(eval.accepted().unwrap().as_str(), nfc, "{input:?}");
     }
@@ -468,15 +465,12 @@ fn canonical_spellings_require_admitted_source_scalars() {
         let nfd = REFERENCE.nfd(input.chars());
         assert!(matches(&pack.into(), &nfd).is_empty(), "{pack:?}: {nfd:?}");
         assert_eq!(matches(&pack.into(), input), [(0..input.len(), kind)]);
-        let eval = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::packs(pack.into()))
-                .repair(&[RuleId::NON_NFC_V1])
-                .build()
-                .unwrap(),
-        )
-        .unwrap()
-        .evaluate_with_options(input, FULL, &ReportOptions::default());
+        let eval = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(pack.into()))
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .build()
+            .unwrap()
+            .evaluate_with_options(input, FULL, &ReportOptions::default());
         let Outcome::Refuse(refused) = eval.outcome() else {
             panic!("expected refusal for {pack:?}: {input:?}, got {eval:?}");
         };
@@ -612,14 +606,11 @@ fn snapshot_entries(snapshot: &str) -> BTreeSet<String> {
 #[cfg(feature = "emoji-data")]
 #[test]
 fn prose_ideographic_space_beside_ideographic_zero_agrees_with_reference() {
-    let profile = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+        .build()
+        .unwrap();
     for input in ["〇\u{3000}x", "x\u{3000}〇"] {
         assert!(
             matches(&PackSet::MULTILINGUAL_LIMITED, input).is_empty(),
@@ -731,14 +722,11 @@ fn generated_spellings_agree_with_pinned_inputs() {
             expected.iter().map(String::as_str).collect::<BTreeSet<_>>(),
             "{pack:?}"
         );
-        let profile = Profile::from_resolved_policy(
-            PolicyBuilder::new()
-                .repertoire(Repertoire::packs(pack.into()))
-                .repair(&[RuleId::NON_NFC_V1])
-                .build()
-                .unwrap(),
-        )
-        .unwrap();
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(pack.into()))
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .build()
+            .unwrap();
         for spelling in expected.iter().chain(
             REFERENCE
                 .hangul
@@ -807,14 +795,11 @@ fn cjk_prose_accepts_all_standard_chinese_element_names() {
         "銫鋇鑭鈰鐠釹鉕釤銪釓鋱鏑鈥鉺銩鐿鎦鉿鉭鎢錸鋨銥鉑金汞鉈鉛鉍釙砈氡",
         "鍅鐳錒釷鏷鈾錼鈽鋂鋦鉳鉲鑀鐨鍆鍩鐒鑪𨧀𨭎𨨏𨭆䥑鐽錀鎶鉨鈇鏌鉝鿬鿫",
     );
-    let profile = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::packs(PackId::CJK_LIMITED_V1.into()),
-        Limits::empty(),
-        IngressConfig::default(),
-    )
-    .unwrap();
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
+        .build()
+        .unwrap();
     for (names, expected_additions) in [
         (
             simplified,
@@ -854,9 +839,9 @@ fn latin_v1_admits_okina_and_modifier_letter_apostrophe() {
     assert!(PackId::LATIN_V1.contains(Edition::U18_0_2026, '\u{02BB}'));
     assert!(PackId::LATIN_V1.contains(Edition::U18_0_2026, '\u{02BC}'));
 
-    let latin = PolicyBuilder::new()
-        .allow(PackId::LATIN_V1)
-        .compile()
+    let latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+        .build()
         .unwrap();
     for word in ["Hawai\u{02BB}i", "O\u{02BB}ahu", "a\u{02BC}b"] {
         assert_eq!(

@@ -314,17 +314,6 @@ pub(crate) struct ParsedDebugBudget {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct ParsedPolicyIdentity {
-    pub(crate) canonical_document: String,
-    pub(crate) digest: String,
-    pub(crate) field: Option<String>,
-    pub(crate) core: String,
-    pub(crate) schema: String,
-    pub(crate) edition_id: String,
-    pub(crate) edition_digest: String,
-}
-
-#[derive(Clone, Debug)]
 pub(crate) struct ParsedAnalysisKey {
     pub(crate) run: String,
     pub(crate) worker_epoch: String,
@@ -336,7 +325,8 @@ pub(crate) struct ParsedAnalysisKey {
 #[derive(Clone, Debug)]
 pub(crate) struct ParsedRunKey {
     pub(crate) analysis: ParsedAnalysisKey,
-    pub(crate) policy: ParsedPolicyIdentity,
+    /// The pinned `tp1:` string of the policy.
+    pub(crate) policy: String,
     pub(crate) core_budget: ParsedCoreBudget,
     pub(crate) report_options: JcsValue,
 }
@@ -393,13 +383,11 @@ pub(crate) struct ParsedPageRef {
     pub(crate) worker_epoch: String,
 }
 
-/// What `compile-policy` compiles: a policy document, or a `tp1:` or short policy string.
+/// What `compile-policy` compiles: the debugger's policy controls as a draft object, or a
+/// `tp1:` or short policy string.
 #[derive(Clone, Debug)]
 pub(crate) enum PolicySource {
-    Document {
-        document: String,
-        parse_limits: JcsValue,
-    },
+    Draft(JcsValue),
     String(String),
 }
 
@@ -1142,54 +1130,6 @@ fn validate_provider_identity(
     Ok(())
 }
 
-fn parse_policy_identity(
-    val: &JcsValue,
-    label: &str,
-    ctx: &ErrorCtx,
-) -> Result<ParsedPolicyIdentity, RequestError> {
-    let obj = req_object(val, label, ctx)?;
-    let canonical_document = req_str(
-        obj,
-        "canonical_document",
-        &format!("{label}.canonical_document"),
-        ctx,
-    )?
-    .to_owned();
-    let digest = req_sha256_str(obj, "digest", &format!("{label}.digest"), ctx)?;
-    let field = match obj.get("field") {
-        Some(JcsValue::Null) => None,
-        Some(JcsValue::String(s)) if !s.is_empty() => Some(s.clone()),
-        _ => {
-            return Err(ctx.err(
-                RpcErrorCode::InvalidRequest,
-                format!("{label}.field must be null or a non-empty string"),
-            ));
-        }
-    };
-    let core = req_non_empty_str(obj, "core", &format!("{label}.core"), ctx)?.to_owned();
-    let schema = req_non_empty_str(obj, "schema", &format!("{label}.schema"), ctx)?.to_owned();
-    let ed_val = obj.get("edition").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.edition is required"),
-        )
-    })?;
-    let ed_obj = req_object(ed_val, &format!("{label}.edition"), ctx)?;
-    let edition_id =
-        req_non_empty_str(ed_obj, "id", &format!("{label}.edition.id"), ctx)?.to_owned();
-    let edition_digest = req_sha256_str(ed_obj, "digest", &format!("{label}.edition.digest"), ctx)?;
-
-    Ok(ParsedPolicyIdentity {
-        canonical_document,
-        digest,
-        field,
-        core,
-        schema,
-        edition_id,
-        edition_digest,
-    })
-}
-
 fn parse_analysis_key(
     val: &JcsValue,
     label: &str,
@@ -1246,13 +1186,7 @@ fn parse_run_key(
 ) -> Result<ParsedRunKey, RequestError> {
     let analysis = parse_analysis_key(val, label, ctx)?;
     let obj = req_object(val, label, ctx)?;
-    let policy_val = obj.get("policy").ok_or_else(|| {
-        ctx.err(
-            RpcErrorCode::InvalidRequest,
-            format!("{label}.policy is required"),
-        )
-    })?;
-    let policy = parse_policy_identity(policy_val, &format!("{label}.policy"), ctx)?;
+    let policy = req_non_empty_str(obj, "policy", &format!("{label}.policy"), ctx)?.to_owned();
     let budget_val = obj.get("core_budget").ok_or_else(|| {
         ctx.err(
             RpcErrorCode::InvalidRequest,
@@ -1498,30 +1432,15 @@ pub(crate) fn parse_request_envelope(raw_json: &str) -> Result<ParsedRequest, Re
             })?;
             RequestOp::ReleaseSpecimen(parse_specimen_ref(spec_val, "operation.specimen", &ctx)?)
         }
-        "compile-policy" => match (op_obj.get("document"), op_obj.get("policy_string")) {
-            (Some(_), None) => {
-                let document = req_str(op_obj, "document", "operation.document", &ctx)?.to_owned();
-                let parse_limits = op_obj
-                    .get("parse_limits")
-                    .ok_or_else(|| {
-                        ctx.err(
-                            RpcErrorCode::InvalidRequest,
-                            "operation.parse_limits is required",
-                        )
-                    })?
-                    .clone();
-                RequestOp::CompilePolicy(PolicySource::Document {
-                    document,
-                    parse_limits,
-                })
-            }
+        "compile-policy" => match (op_obj.get("draft"), op_obj.get("policy_string")) {
+            (Some(draft), None) => RequestOp::CompilePolicy(PolicySource::Draft(draft.clone())),
             (None, Some(_)) => RequestOp::CompilePolicy(PolicySource::String(
                 req_str(op_obj, "policy_string", "operation.policy_string", &ctx)?.to_owned(),
             )),
             _ => {
                 return Err(ctx.err(
                     RpcErrorCode::InvalidRequest,
-                    "operation needs exactly one of document and policy_string",
+                    "operation needs exactly one of draft and policy_string",
                 ));
             }
         },

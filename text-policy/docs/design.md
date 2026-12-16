@@ -1,17 +1,20 @@
 # Apply a text profile and read its result
 
-Keep the original bytes if you need to show what the author typed or explain a refusal. Build or resolve a `Profile`, size a `Budget::for_max_input` cap from your maximum accepted input length, and call `evaluate_with_options`. [Rust quick start](../README.md#use-it-in-rust) · [Field profiles and rules](policies.md) · [Guarantees and sizing](guarantees.md) · [Ingress guard demo](../examples/ingress_guard_demo.rs) · [Resource profiler](../examples/resource_profile.rs)
+Keep the original bytes if you need to show what the author typed or explain a refusal. Build a `Policy` or parse its pinned string, size a `Budget::for_max_input` cap from your maximum accepted input length, and call `evaluate_with_options`. [Rust quick start](../README.md#use-it-in-rust) · [Field profiles and rules](policies.md) · [Guarantees and sizing](guarantees.md) · [Ingress guard demo](../examples/ingress_guard_demo.rs) · [Resource profiler](../examples/resource_profile.rs)
 
 ```rust
-use text_policy::{Budget, FieldId, Outcome, PackId, PolicyBuilder, ReportOptions, Unit};
+use text_policy::{
+    Budget, Edition, LimitBounds, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions,
+    Repertoire, Unit,
+};
 
-let profile = PolicyBuilder::new()
-    .field(FieldId::PROSE_V1)
-    .allow(PackId::LATIN_V1)
-    .max_limit(Unit::Bytes, 4096)
-    .compile()?;
+let policy = PolicyBuilder::new(Edition::U18_0_2026)
+    .preset(PresetId::PROSE_V1)
+    .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+    .limit(Unit::Bytes, LimitBounds { min: None, max: Some(4096) })
+    .build()?;
 let budget = Budget::for_max_input(4096);
-let eval = profile.evaluate_with_options(draft, budget, &ReportOptions::default());
+let eval = policy.evaluate_with_options(draft, budget, &ReportOptions::default());
 match eval.outcome() {
     Outcome::Pass(accepted) => use_text(accepted.as_str()),
     Outcome::Refuse(refused) => show_refusal(refused.deciding_refusal(), refused.attribution()),
@@ -19,13 +22,13 @@ match eval.outcome() {
 }
 ```
 
-The first decided refusal in `core@1` rule priority order wins. `evaluate_with_options` decodes ingress bytes (optionally stripping a leading byte-order mark when configured), runs selected pre-normalization repairs, and checks rejected rules before applying canonical normalization (NFC) if selected. It then re-checks the normalized candidate and applies length limits. Exhaustion of mandatory resources before a verdict yields `Outcome::Incomplete`, whereas exhaustion while collecting optional report sections leaves the admission verdict intact and marks those sections `SectionState::Incomplete`. A section that finds more entries than `ReportOptions` lets it keep is `SectionState::Truncated` and counts the rest in `omitted_findings` or `omitted_observations`; only `SectionState::Complete` lists everything. [`Profile::evaluate_with_options` in profile.rs](../src/profile.rs) · [`run_core_with_modes` in evaluation.rs](../src/evaluation.rs) · [Rule order and match boundaries](policies.md#first-principles-rules)
+The first decided refusal in `core@1` rule priority order wins. `evaluate_with_options` decodes ingress bytes (optionally stripping a leading byte-order mark when configured), runs selected pre-normalization repairs, and checks rejected rules before applying canonical normalization (NFC) if selected. It then re-checks the normalized candidate and applies length limits. Exhaustion of mandatory resources before a verdict yields `Outcome::Incomplete`, whereas exhaustion while collecting optional report sections leaves the admission verdict intact and marks those sections `SectionState::Incomplete`. A section that finds more entries than `ReportOptions` lets it keep is `SectionState::Truncated` and counts the rest in `omitted_findings` or `omitted_observations`; only `SectionState::Complete` lists everything. [`Policy::evaluate_with_options` in policy.rs](../src/policy.rs) · [`run_core_with_modes` in evaluation.rs](../src/evaluation.rs) · [Rule order and match boundaries](policies.md#first-principles-rules)
 
-Use `Profile::field(Edition::U18_0_2026, "prose@1", PackId::LATIN_V1)` or `PolicyBuilder::new().field(FieldId::PROSE_V1).allow(PackId::LATIN_V1).compile()` to resolve a frozen field with a writing-system pack. Use `profile.resolved_policy().clone().into_builder()` (or `ResolvedPolicy::into_builder()`) to derive a customized policy: it retains the edition, rules, repertoire, ingress configuration, and limits as defaults, keeping the frozen field ID when the resolved rules and parameters still match the base field definition and clearing it only when changed away. [Field profiles](policies.md#field-profiles)
+A preset fills the rule map, and each later `action` replaces one rule's action; `Action::Permit` removes the rule. `build` requires a repertoire. `policy.into_builder()` gives a builder holding the policy's edition, rules, repertoire, limits and BOM mode, from which to derive a changed policy. `policy.as_str()` is the policy's pinned `tp1:` string: store or send it, and read it back with `Policy::parse`, which accepts only that exact spelling. Two policies are equal when their strings are. `policy.preset()` names the preset whose rule map the policy has exactly, if any, which is how the inspector and debugger label it. [Field profiles](policies.md#field-profiles) · [Policy string](../spec/policy-string-1.md)
 
 ## Use the output
 
-`Outcome::Pass(accepted)` provides an `Accepted` value bound to the resolved `PolicyIdentity`. `accepted.as_str()` and `accepted.into_cow()` borrow the input when the UTF-8 spelling stayed unchanged and own repaired or transcoded text otherwise. `accepted.ledger()` holds a coalesced `RepairLedger`. Each `RepairRecord` names its rule, the range it replaced in that pass's input, the replacement, its attribution to the original input and, when one survives, its span in the accepted output. Replaying the records over the decoded input reproduces the accepted output. NFC can expand a spelling, for example U+0958 grows from three UTF-8 bytes to six. [`RepairRecord` in ledger.rs](../src/ledger.rs) · [Repair replay](../spec/core-1.md#repair-replay) · [Canonical normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
+`Outcome::Pass(accepted)` provides an `Accepted` value that records the edition it was checked under. `accepted.as_str()` and `accepted.into_cow()` borrow the input when the UTF-8 spelling stayed unchanged and own repaired or transcoded text otherwise. `accepted.ledger()` holds a coalesced `RepairLedger`. Each `RepairRecord` names its rule, the range it replaced in that pass's input, the replacement, its attribution to the original input and, when one survives, its span in the accepted output. Replaying the records over the decoded input reproduces the accepted output. NFC can expand a spelling, for example U+0958 grows from three UTF-8 bytes to six. [`RepairRecord` in ledger.rs](../src/ledger.rs) · [Repair replay](../spec/core-1.md#repair-replay) · [Canonical normalization](https://www.unicode.org/reports/tr15/tr15-58.html#Stable_Code_Points)
 
 `Outcome::Refuse(refused)` carries `refused.deciding_refusal()` (the `(class, target, source)` tuple), `refused.reason()`, and `refused.attribution()` pointing back to the original input coordinates. Enable `ReportOptions::new().refused_candidate(true)` when you need `refused.diagnostic_candidate()` for diagnostics. [`Refused` in evaluation.rs](../src/evaluation.rs)
 
@@ -62,7 +65,7 @@ A limit refusal returns `RefusalReason::MaxLimitExceeded(MaxLimitViolation)` or 
 
 Default to `Budget::for_max_input(max_input_bytes)` sized from the largest input byte length your caller accepts; never pass an untrusted input's own length to `for_max_input`. Use `Budget::new()` when you need explicit custom or tight bounds. Treat `Outcome::Incomplete` as a decision to withhold publication. [Resource sizing guidance and benchmarks](guarantees.md#resource-sizing-guidance) · [Resource profiler](../examples/resource_profile.rs)
 
-Mandatory admission (`input_bytes`, `output_bytes`, `working_storage_bytes`, `work`) is strictly isolated from optional reporting (`optional_work`, `optional_storage_bytes`, and `ReportOptions`). In `Profile::evaluate_with_options` and `inspect_input`, unset optional pools draw from whatever mandatory `work` and `working_storage_bytes` remain after admission is decided.
+Mandatory admission (`input_bytes`, `output_bytes`, `working_storage_bytes`, `work`) is strictly isolated from optional reporting (`optional_work`, `optional_storage_bytes`, and `ReportOptions`). In `Policy::evaluate_with_options` and `inspect_input`, unset optional pools draw from whatever mandatory `work` and `working_storage_bytes` remain after admission is decided.
 
 | `Budget` field | What it bounds |
 | --- | --- |

@@ -98,14 +98,14 @@ class PolicyCatalogueTests(unittest.TestCase):
                 MOD.validate_and_render(tmp_root)
             toml_file.write_text(orig_toml, encoding="utf-8")
 
-            # 5. The field table lists exactly the rules the fields in policy.rs select
+            # 5. The field table lists exactly the rules the presets in policy.rs select
             policy_file = tmp_root / "text-policy/src/policy.rs"
-            tag_payloads = "    RuleEntry::new(RuleId::TAG_PAYLOADS_V1, RuleAction::Reject),\n"
+            tag_payloads = "    (RuleId::TAG_PAYLOADS_V1, Action::Reject),\n"
             self.assertIn(tag_payloads, policy_file.read_text(encoding="utf-8"))
             policy_file.write_text(
                 policy_file.read_text(encoding="utf-8").replace(
                     tag_payloads,
-                    "    RuleEntry::new(RuleId::EMOJI_V1, RuleAction::Reject),\n" + tag_payloads,
+                    "    (RuleId::EMOJI_V1, Action::Reject),\n" + tag_payloads,
                     1,
                 ),
                 encoding="utf-8",

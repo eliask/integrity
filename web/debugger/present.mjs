@@ -22,13 +22,13 @@ const FIELD_TITLES_FALLBACK = Object.freeze({
 });
 
 /**
- * Reader labels for the policy schema's rule actions (reject, repair, absent), in the
- * order every action select lists them. Rule-specific text comes from the catalogue.
+ * Reader labels for the rule actions, in the order every action select lists them.
+ * Rule-specific text comes from the catalogue.
  */
 export const RULE_ACTIONS = Object.freeze([
   Object.freeze({ value: "reject", label: "Refuse" }),
   Object.freeze({ value: "repair", label: "Repair" }),
-  Object.freeze({ value: "off", label: "Permit" }),
+  Object.freeze({ value: "permit", label: "Permit" }),
 ]);
 
 const SCRIPT_NAMES = Object.freeze({
@@ -324,20 +324,12 @@ export function formatDocReference(docTarget) {
   });
 }
 
-export function formatPolicyDifference(
-  baseFieldId,
-  ruleOverrides,
-  repertoire = null,
-  catalogue = null,
-  { unnamed = false } = {},
-) {
+export function formatPolicyDifference(baseFieldId, ruleOverrides, repertoire = null, catalogue = null) {
   const keys = Object.keys(ruleOverrides ?? {});
   const isRestrictedPacks = repertoire?.mode === "pack-union";
-  if (keys.length === 0 && !isRestrictedPacks && !unnamed) return null;
+  if (keys.length === 0 && !isRestrictedPacks) return null;
 
-  const fieldName = presentFieldProfile(baseFieldId, catalogue?.fields).name;
-  // An unnamed policy with the field's own rules is still not that field.
-  const lead = unnamed && keys.length === 0 ? `Custom policy with the ${fieldName} rules` : fieldName;
+  const lead = presentFieldProfile(baseFieldId, catalogue?.fields).name;
   const parts = [];
   if (isRestrictedPacks) {
     const packIds = Array.isArray(repertoire.packs) ? repertoire.packs : [];

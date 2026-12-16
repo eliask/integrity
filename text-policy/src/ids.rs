@@ -102,7 +102,7 @@ pub(crate) const fn priority_order<const N: usize>(priorities: [u16; N]) -> [usi
     order
 }
 
-/// Classification of what a schema-1 repair changes.
+/// Classification of what a repair changes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 #[non_exhaustive]
 pub enum RepairImpact {
@@ -123,14 +123,6 @@ pub struct RuleDescriptor {
 impl RuleDescriptor {
     pub const fn id(&self) -> &'static str {
         self.id
-    }
-
-    pub const fn matcher_priority(&self) -> u16 {
-        self.matcher_priority
-    }
-
-    pub const fn repair_priority(&self) -> Option<u16> {
-        self.repair_priority
     }
 
     pub const fn impact(&self) -> Option<RepairImpact> {
@@ -200,7 +192,7 @@ impl RuleId {
     pub const BLANK_V1: Self = Self(RuleIdInner::BlankV1);
     pub const MIXED_SCRIPT_WORDS_V1: Self = Self(RuleIdInner::MixedScriptWordsV1);
 
-    /// All catalogue rules in `core@1` matcher priority order.
+    /// Every catalogue rule.
     pub const ALL: &'static [Self] = &[
         Self::TAG_PAYLOADS_V1,
         Self::EMOJI_V1,
@@ -396,11 +388,11 @@ impl RuleId {
         }
     }
 
-    pub const fn matcher_priority(&self) -> u16 {
+    pub(crate) const fn matcher_priority(&self) -> u16 {
         self.descriptor().matcher_priority
     }
 
-    pub const fn repair_priority(&self) -> Option<u16> {
+    pub(crate) const fn repair_priority(&self) -> Option<u16> {
         self.descriptor().repair_priority
     }
 
@@ -452,88 +444,13 @@ pub enum PolicyMatcher {
 impl PolicyMatcher {
     /// `core@1` matcher priority of the repertoire guard: immediately before
     /// `mixed-script-words@1`.
-    pub const REPERTOIRE_MATCHER_PRIORITY: u16 =
+    pub(crate) const REPERTOIRE_MATCHER_PRIORITY: u16 =
         RuleId::MIXED_SCRIPT_WORDS_V1.matcher_priority() - 1;
-
-    pub const fn matcher_priority(&self) -> u16 {
-        match self {
-            Self::Rule(rule) => rule.matcher_priority(),
-            Self::Repertoire => Self::REPERTOIRE_MATCHER_PRIORITY,
-        }
-    }
 }
 
 impl From<RuleId> for PolicyMatcher {
     fn from(rule: RuleId) -> Self {
         Self::Rule(rule)
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq, Hash)]
-enum FieldIdInner {
-    LabelV1,
-    ProseV1,
-}
-
-/// Opaque versioned handle identifying a catalogue field profile.
-#[derive(Clone, Copy, Eq, PartialEq, Hash)]
-pub struct FieldId(FieldIdInner);
-
-impl FieldId {
-    pub const LABEL_V1: Self = Self(FieldIdInner::LabelV1);
-    pub const PROSE_V1: Self = Self(FieldIdInner::ProseV1);
-
-    /// All catalogue field profiles in canonical ASCII ID order.
-    pub const ALL: &'static [Self] = &[Self::LABEL_V1, Self::PROSE_V1];
-
-    pub const fn as_str(&self) -> &'static str {
-        match self.0 {
-            FieldIdInner::LabelV1 => "label@1",
-            FieldIdInner::ProseV1 => "prose@1",
-        }
-    }
-
-    pub const fn from_id(id: &str) -> Option<Self> {
-        let mut cursor = Self::ALL;
-        while let [candidate, rest @ ..] = cursor {
-            if crate::str_eq(candidate.as_str(), id) {
-                return Some(*candidate);
-            }
-            cursor = rest;
-        }
-        None
-    }
-}
-
-impl Ord for FieldId {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.as_str().cmp(other.as_str())
-    }
-}
-
-impl PartialOrd for FieldId {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl fmt::Debug for FieldId {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.debug_tuple("FieldId").field(&self.as_str()).finish()
-    }
-}
-
-impl fmt::Display for FieldId {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(self.as_str())
-    }
-}
-
-impl std::str::FromStr for FieldId {
-    type Err = UnknownId;
-
-    fn from_str(id: &str) -> Result<Self, Self::Err> {
-        Self::from_id(id).ok_or(UnknownId)
     }
 }
 

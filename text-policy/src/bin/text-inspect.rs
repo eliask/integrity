@@ -10,9 +10,9 @@ use std::process::ExitCode;
 
 use bounded_unicode::anatomy::RawSource;
 use text_policy::{
-    Budget, BuildError, Edition, Exhaustion, FieldId, FindingKind, Input, MeasureOutcome, Outcome,
-    PackId, PackSet, ParseLimits, PolicyBuilder, PolicySpec, Profile, Repertoire, ReportOptions,
-    ResolvedPolicy, RuleId, SectionState, Unit, inspect_input, measure_input,
+    Action, Budget, BuildError, Edition, Exhaustion, FindingKind, Input, LimitBounds,
+    MeasureOutcome, Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError, PresetId,
+    Repertoire, ReportOptions, RuleId, SectionState, Unit, inspect_input, measure_input,
 };
 
 #[path = "inspector/anatomy.rs"]
@@ -39,6 +39,9 @@ type ByteSpan = Range<usize>;
 
 const DEFAULT_FINDINGS: usize = 100;
 
+/// The longest policy file read. A pinned string with every rule and limit set is under 1 KiB.
+const POLICY_FILE_BYTES: usize = 65_536;
+
 const DEFAULTS: Budget = Budget::new()
     .with_input_bytes(131_072)
     .with_work(8_388_608)
@@ -52,10 +55,10 @@ Usage:
   text-inspect measure [--edition ID] [FILE|-]
   text-inspect anatomy [--edition ID] [--range START..END] [--encoding utf8|utf16le|utf16be] [FILE|-]
   text-inspect explain [--range START..END] [--encoding utf8|utf16le|utf16be]
-                       (--policy POLICY_FILE | --policy-string STRING | --field ID (--allow PACK... | --unrestricted) | --reject ID... --repair ID...) [--limit UNIT=MAX] [FILE|-]
+                       (--policy POLICY_FILE | --policy-string STRING | --field ID ... | --reject ID ...) [FILE|-]
   text-inspect --policy POLICY_FILE [FILE|-]
   text-inspect --policy-string STRING [FILE|-]
-  text-inspect --field ID (--allow PACK... | --unrestricted) [--limit UNIT=MAX] [--edition ID] [FILE|-]
+  text-inspect --field ID (--allow PACK... | --unrestricted) [--reject ID]... [--repair ID]... [--limit UNIT=MAX] [--edition ID] [FILE|-]
   text-inspect [--reject ID]... [--repair ID]... [--allow PACK]... [--limit UNIT=MAX] [--edition ID] [FILE|-]
   text-inspect --print-policy-string (--policy POLICY_FILE | --policy-string STRING | --field ID ... | --reject ID ...)
   text-inspect compare BEFORE AFTER
@@ -77,16 +80,17 @@ Detail uses remaining optional/work allowance and marks unavailable text.
 Incomplete JSON reports give the exhaustion reason and omit detailed source strings.
 Budgets: --input-bytes 131072 (intake to EOF or cap), --work 8388608 (processing),
          --findings 100, --output-bytes 2097152.
-Profile limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
---policy FILE loads a canonical or compact schema-1 JSON policy document.
---policy-string STRING loads a tp1: policy string, or a short policy such as label@1:any, which
-           uses this build's newest edition and prints the tp1: string it resolved to on stderr.
+Length limits: bytes, scalars, utf16, graphemes. Repeat --limit for different units.
+--policy FILE loads a pinned tp1: policy string from a file, optionally followed by one newline.
+--policy-string STRING loads a pinned tp1: string, or a short form such as label@1:any or
+           prose@1:any:line-end-whitespace@1=reject, which uses this build's newest edition and
+           prints the tp1: string it expands to on stderr.
 --edition ID selects the Unicode edition for a policy built from --field, --allow, --reject,
            --repair or --limit, and for inspect, measure, anatomy and target. It defaults to the
-           newest edition this build installs. A policy file or string names its own edition.
+           newest edition this build installs. A pinned policy names its own edition.
 --print-policy-string prints the selected policy's tp1: string instead of checking input.
---field ID selects a catalogue field profile (prose@1 or label@1,
-           accepting --allow PACK or --unrestricted).
+--field ID starts from the rules of a preset (prose@1 or label@1) and takes --allow PACK or
+           --unrestricted; --reject and --repair then change single rules.
 --unrestricted selects an unrestricted repertoire for --field prose@1 or --field label@1.
 Packs: latin@1, greek-limited@1, cyrillic-limited@1, cjk-limited@1.
 Repeat --allow to select a union of writing-system packs (defaults to unrestricted when no --field is given).
@@ -146,7 +150,7 @@ struct Args {
     json: bool,
     detail: bool,
     write: bool,
-    /// The pinned `tp1:` string that a short `--policy-string` resolved to.
+    /// The pinned `tp1:` string that a short `--policy-string` expanded to.
     announce: Option<String>,
 }
 
@@ -160,15 +164,13 @@ enum Operation {
         encoding: InputEncoding,
     },
     Explain {
-        profile: Box<Profile>,
-        resolved: ResolvedPolicy,
+        policy: Box<Policy>,
         path: OsString,
         range: Option<ByteSpan>,
         encoding: InputEncoding,
     },
-    Profile {
-        profile: Box<Profile>,
-        resolved: ResolvedPolicy,
+    Policy {
+        policy: Box<Policy>,
         path: OsString,
     },
     Compare(OsString, OsString),
@@ -240,12 +242,11 @@ fn select_edition(id: Option<&OsStr>) -> Result<Edition, String> {
     })
 }
 
-/// The policy selected on the command line, before resolution.
+/// The policy selected on the command line, before it is built or read.
 struct PolicySelectors {
     policy_file: Option<OsString>,
     policy_string: Option<OsString>,
-    custom_rules: bool,
-    policy_builder: PolicyBuilder,
+    actions: Vec<(RuleId, Action)>,
     field: Option<OsString>,
     packs: Option<PackSet>,
     unrestricted: bool,
@@ -253,11 +254,25 @@ struct PolicySelectors {
     edition: Option<OsString>,
 }
 
-/// A resolved policy and, for a short policy string, the pinned string to report.
+/// A policy and, for a short policy string, the pinned string to report.
 struct Selected {
-    profile: Box<Profile>,
-    resolved: ResolvedPolicy,
+    policy: Box<Policy>,
     announce: Option<String>,
+}
+
+/// A refused policy string, naming the bytes at fault.
+fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> String {
+    let span = error.span();
+    match text.get(span.clone()).filter(|token| !token.is_empty()) {
+        Some(token) => format!(
+            "invalid {what}: {} at \"{}\" (bytes {}..{})",
+            error.kind(),
+            text_policy::escape(token),
+            span.start,
+            span.end
+        ),
+        None => format!("invalid {what}: {}", error.kind()),
+    }
 }
 
 impl PolicySelectors {
@@ -266,24 +281,15 @@ impl PolicySelectors {
     }
 
     fn builder_flags(&self) -> bool {
-        self.custom_rules
+        !self.actions.is_empty()
             || self.field.is_some()
             || self.packs.is_some()
             || self.unrestricted
             || !self.limits.is_empty()
     }
 
-    /// Resolve the selected policy. `input` is the path the policy will check, if any.
+    /// Build or read the selected policy. `input` is the path the policy will check, if any.
     fn build(self, input: Option<&OsStr>) -> Result<Selected, String> {
-        let selected = |resolved: ResolvedPolicy, announce| {
-            let profile =
-                Profile::from_resolved_policy(resolved.clone()).map_err(|e| e.to_string())?;
-            Ok(Selected {
-                profile: Box::new(profile),
-                resolved,
-                announce,
-            })
-        };
         let builder_flags = self.builder_flags();
         if self.edition.is_some() && (self.policy_string.is_some() || self.policy_file.is_some()) {
             return Err(
@@ -298,24 +304,17 @@ impl PolicySelectors {
                         .into(),
                 );
             }
-            let invalid = || format!("invalid policy string {}", quote(&text));
-            let text = text.to_str().ok_or_else(invalid)?;
-            let resolved = ResolvedPolicy::from_policy_string(text).map_err(|error| {
-                let span = error.span();
-                match text.get(span.clone()).filter(|token| !token.is_empty()) {
-                    Some(token) => format!(
-                        "invalid policy string: {} at {} (bytes {}..{})",
-                        error.kind(),
-                        quote(OsStr::new(token)),
-                        span.start,
-                        span.end
-                    ),
-                    None => format!("invalid policy string: {}", error.kind()),
-                }
-            })?;
-            let pinned = resolved.to_policy_string().map_err(|e| e.to_string())?;
-            let announce = (pinned != text).then_some(pinned);
-            return selected(resolved, announce);
+            let newest = select_edition(None)?;
+            let policy =
+                Policy::parse_or_expand(text.as_encoded_bytes(), newest).map_err(|error| {
+                    policy_string_error("policy string", text.as_encoded_bytes(), &error)
+                })?;
+            let announce = (policy.as_str().as_bytes() != text.as_encoded_bytes())
+                .then(|| policy.as_str().to_owned());
+            return Ok(Selected {
+                policy: Box::new(policy),
+                announce,
+            });
         }
         if let Some(policy_path) = self.policy_file {
             if builder_flags {
@@ -327,56 +326,63 @@ impl PolicySelectors {
             if policy_path == "-" && input.is_some_and(|path| path == "-") {
                 return Err("only one input can be stdin".into());
             }
-            let parse_limits = ParseLimits::default();
-            let bytes = read_input(&policy_path, parse_limits.max_input_bytes)
+            let bytes = read_input(&policy_path, POLICY_FILE_BYTES)
                 .map_err(|error| format!("cannot read {} ({error})", quote(&policy_path)))?;
-            let spec =
-                PolicySpec::parse_with_limits(&bytes, parse_limits).map_err(|e| e.to_string())?;
-            return selected(spec.resolve().map_err(|e| e.to_string())?, None);
+            if bytes.len() > POLICY_FILE_BYTES {
+                return Err(format!(
+                    "policy file {} exceeds {POLICY_FILE_BYTES} bytes",
+                    quote(&policy_path)
+                ));
+            }
+            // A policy file is the pinned string, optionally followed by one newline.
+            let pinned = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+            let policy = Policy::parse(pinned)
+                .map_err(|error| policy_string_error("policy file", pinned, &error))?;
+            return Ok(Selected {
+                policy: Box::new(policy),
+                announce: None,
+            });
         }
         if self.unrestricted && self.packs.is_some() {
             return Err("--unrestricted cannot be combined with --allow".into());
         }
         let edition = select_edition(self.edition.as_deref())?;
-        let resolved = if let Some(field) = self.field {
-            if self.custom_rules {
-                return Err(
-                    "--field accepts only --allow, --unrestricted, and --limit profile options"
-                        .into(),
-                );
-            }
+        let mut builder = PolicyBuilder::new(edition);
+        let repertoire = if let Some(field) = self.field {
             let invalid = || format!("invalid value {} for \"--field\"", quote(&field));
             let id = field.to_str().ok_or_else(invalid)?;
-            let field_id = id.parse::<FieldId>().map_err(|_| invalid())?;
-            let repertoire = if self.unrestricted {
+            builder = builder.preset(id.parse::<PresetId>().map_err(|_| invalid())?);
+            if self.unrestricted {
                 Repertoire::unrestricted()
             } else {
                 let missing = || BuildError::MissingRepertoire.to_string();
                 Repertoire::packs(self.packs.ok_or_else(missing)?)
-            };
-            let mut builder = PolicyBuilder::new()
-                .edition(edition)
-                .field(field_id)
-                .repertoire(repertoire);
-            for (unit, max) in self.limits {
-                builder = builder.max_limit(unit, max);
             }
-            builder.build().map_err(|error| error.to_string())?
         } else {
             if self.unrestricted {
                 return Err("--unrestricted requires --field prose@1 or --field label@1".into());
             }
-            let repertoire = match self.packs {
-                Some(packs) => Repertoire::packs(packs),
-                None => Repertoire::unrestricted(),
-            };
-            let mut builder = self.policy_builder.edition(edition).repertoire(repertoire);
-            for (unit, max) in self.limits {
-                builder = builder.max_limit(unit, max);
-            }
-            builder.build().map_err(|error| error.to_string())?
+            self.packs
+                .map_or_else(Repertoire::unrestricted, Repertoire::packs)
         };
-        selected(resolved, None)
+        builder = builder.repertoire(repertoire);
+        for (rule, action) in self.actions {
+            builder = builder.action(rule, action);
+        }
+        for (unit, max) in self.limits {
+            builder = builder.limit(
+                unit,
+                LimitBounds {
+                    min: None,
+                    max: Some(max),
+                },
+            );
+        }
+        let policy = builder.build().map_err(|error| error.to_string())?;
+        Ok(Selected {
+            policy: Box::new(policy),
+            announce: None,
+        })
     }
 }
 
@@ -390,8 +396,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         write: false,
         announce: None,
     };
-    let mut custom_rules = false;
-    let mut policy_builder = PolicyBuilder::new();
+    let mut actions: Vec<(RuleId, Action)> = Vec::new();
     let mut policy_file: Option<OsString> = None;
     let mut policy_string: Option<OsString> = None;
     let mut print_policy_string = false;
@@ -477,7 +482,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                 match arg.to_str() {
                     Some("--field") => {
                         if field.replace(value).is_some() {
-                            return Err("select one field profile".into());
+                            return Err("select one --field preset".into());
                         }
                     }
                     Some("--allow") => {
@@ -492,18 +497,24 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                         let unit = unit.parse::<Unit>().map_err(|_| invalid())?;
                         let max = max.parse::<u64>().map_err(|_| invalid())?;
                         if limits.iter().any(|&(used, _)| used == unit) {
-                            return Err(BuildError::DuplicateLimit(unit).to_string());
+                            return Err(format!("repeated {} limit", unit.id()));
                         }
                         limits.push((unit, max));
                     }
                     _ => {
-                        custom_rules = true;
                         let rule = id.parse::<RuleId>().map_err(|_| invalid())?;
-                        policy_builder = if arg == "--reject" {
-                            policy_builder.reject(rule)
+                        let action = if arg == "--reject" {
+                            Action::Reject
                         } else {
-                            policy_builder.repair(rule)
+                            Action::Repair
                         };
+                        match actions.iter().find(|&&(used, _)| used == rule) {
+                            Some(&(_, used)) if used == action => {}
+                            Some(_) => {
+                                return Err(format!("{rule} takes either --reject or --repair"));
+                            }
+                            None => actions.push((rule, action)),
+                        }
                     }
                 }
             }
@@ -544,8 +555,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
     let selectors = PolicySelectors {
         policy_file,
         policy_string,
-        custom_rules,
-        policy_builder,
+        actions,
         field,
         packs,
         unrestricted,
@@ -569,11 +579,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                     .into(),
             );
         }
-        let policy_string = selectors
-            .build(None)?
-            .resolved
-            .to_policy_string()
-            .map_err(|e| e.to_string())?;
+        let policy_string = selectors.build(None)?.policy.as_str().to_owned();
         options.operation = Operation::PrintPolicyString(policy_string);
         return Ok(options);
     }
@@ -618,15 +624,10 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
                 [(path, _)] => path.clone(),
                 _ => return Err("explain takes at most one input path".into()),
             };
-            let Selected {
-                profile,
-                resolved,
-                announce,
-            } = selectors.build(Some(&path))?;
+            let Selected { policy, announce } = selectors.build(Some(&path))?;
             options.announce = announce;
             options.operation = Operation::Explain {
-                profile,
-                resolved,
+                policy,
                 path,
                 range,
                 encoding: encoding.unwrap_or(InputEncoding::Utf8),
@@ -646,19 +647,11 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, String> {
         let path = match words.as_slice() {
             [] => "-".into(),
             [(path, _)] => path.clone(),
-            _ => return Err("a profile takes one input path".into()),
+            _ => return Err("a policy takes one input path".into()),
         };
-        let Selected {
-            profile,
-            resolved,
-            announce,
-        } = selectors.build(Some(&path))?;
+        let Selected { policy, announce } = selectors.build(Some(&path))?;
         options.announce = announce;
-        options.operation = Operation::Profile {
-            profile,
-            resolved,
-            path,
-        };
+        options.operation = Operation::Policy { policy, path };
         return Ok(options);
     }
     if options.write {
@@ -959,8 +952,7 @@ fn run_policy_evaluation(
     out: &mut render::Output,
     args: &Args,
     op_name: &str,
-    profile: &Profile,
-    resolved: &ResolvedPolicy,
+    policy: &Policy,
     file: &OsStr,
 ) -> Result<u8, (u8, String)> {
     let budget = args.budget;
@@ -969,7 +961,7 @@ fn run_policy_evaluation(
     let input = read(file, input_cap)?;
     let report_options = eval_report_options(args);
     let evaluation =
-        profile.evaluate_with_options(Input::utf8_bytes(&input), budget, &report_options);
+        policy.evaluate_with_options(Input::utf8_bytes(&input), budget, &report_options);
 
     let mut status = match evaluation.outcome() {
         Outcome::Pass(_) => Status::Clear,
@@ -1000,7 +992,7 @@ fn run_policy_evaluation(
                 "{op_name}: pass | {} output byte{} | edition {}",
                 bytes.len(),
                 render::plural(bytes.len()),
-                accepted.policy().edition().id()
+                accepted.edition().id()
             );
             return Ok(status.exit());
         }
@@ -1012,7 +1004,7 @@ fn run_policy_evaluation(
         op_name,
         file,
         &input,
-        resolved,
+        policy,
         &evaluation,
         status,
         remaining_detail_budget(budget, evaluation.report().usage()),
@@ -1047,9 +1039,9 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 };
                 writeln!(stdout, "  {}{mark}", rule.as_str()).map_err(output_error)?;
             }
-            writeln!(stdout, "Field profiles").map_err(output_error)?;
-            for field in FieldId::ALL {
-                writeln!(stdout, "  {}", field.as_str()).map_err(output_error)?;
+            writeln!(stdout, "Presets").map_err(output_error)?;
+            for preset in PresetId::ALL {
+                writeln!(stdout, "  {}", preset.as_str()).map_err(output_error)?;
             }
             writeln!(stdout, "Writing-system packs").map_err(output_error)?;
             for pack in PackId::ALL {
@@ -1166,17 +1158,10 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 }
             }
         }
-        Operation::Profile {
-            profile,
-            resolved,
-            path,
-        } => {
-            let op_name = resolved
-                .field_id()
-                .as_ref()
-                .map_or("profile", FieldId::as_str);
-            return run_policy_evaluation(&mut out, &args, op_name, profile, resolved, path)
-                .and_then(|code| {
+        Operation::Policy { policy, path } => {
+            let op_name = render::policy_label(policy);
+            return run_policy_evaluation(&mut out, &args, op_name, policy, path).and_then(
+                |code| {
                     if !args.write {
                         let mut stdout = io::stdout().lock();
                         stdout
@@ -1190,7 +1175,8 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                             .map_err(output_error)?;
                     }
                     Ok(code)
-                });
+                },
+            );
         }
         Operation::Compare(before, after) => {
             let a = read(before, input_cap)?;
@@ -1218,16 +1204,12 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             status.exit()
         }
         Operation::Target(Target::CodeBidi, file, edition) => {
-            let resolved = PolicyBuilder::new()
-                .edition(*edition)
+            let policy = PolicyBuilder::new(*edition)
                 .repertoire(Repertoire::unrestricted())
-                .reject(RuleId::BIDI_CONTROLS_V1)
+                .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
                 .build()
                 .map_err(|e| (2, e.to_string()))?;
-            let profile =
-                Profile::from_resolved_policy(resolved.clone()).map_err(|e| (2, e.to_string()))?;
-            let code =
-                run_policy_evaluation(&mut out, &args, "code-bidi", &profile, &resolved, file)?;
+            let code = run_policy_evaluation(&mut out, &args, "code-bidi", &policy, file)?;
             let mut stdout = io::stdout().lock();
             stdout
                 .write_all(out.bytes())
@@ -1242,20 +1224,11 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             encoding,
         } => anatomy::run_anatomy(&mut out, &args, *edition, path, range.clone(), *encoding)?,
         Operation::Explain {
-            profile,
-            resolved,
+            policy,
             path,
             range,
             encoding,
-        } => explain::run_explain(
-            &mut out,
-            &args,
-            profile,
-            resolved,
-            path,
-            range.clone(),
-            *encoding,
-        )?,
+        } => explain::run_explain(&mut out, &args, policy, path, range.clone(), *encoding)?,
         Operation::Target(Target::Terminal, file, edition) => {
             let bytes = read(file, input_cap)?;
             let cost = 2usize;

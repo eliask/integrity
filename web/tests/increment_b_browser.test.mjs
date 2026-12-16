@@ -85,7 +85,7 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
     rules: { "bidi-controls@1": { title: "Direction controls", supportsRepair: false } },
   };
   assert.equal(
-    formatPolicyDifference("prose@1", { "bidi-controls@1": "off" }, null, bidiCatalogue),
+    formatPolicyDifference("prose@1", { "bidi-controls@1": "permit" }, null, bidiCatalogue),
     "Multiline prose, plus Direction controls set to Permit",
   );
 
@@ -102,9 +102,9 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
     example: { id: "bidi-override-filename", title: "F01" },
     specimen: createSpecimen({ kind: "bytes", data: f01Bytes, origin: "preset" }),
   });
-  st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "bidi-controls@1", nextAction: "off" });
+  st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "bidi-controls@1", nextAction: "permit" });
   assert.equal(st.phase, "checking");
-  assert.equal(st.ruleOverrides["bidi-controls@1"], "off");
+  assert.equal(st.ruleOverrides["bidi-controls@1"], "permit");
 
   // Delayed old evalSeq and altProbe must be dropped
   st = reduce(st, { type: "EVAL_SETTLED", evalSeq: 2, evaluationVm: { verdictKind: "pass" } });
@@ -276,11 +276,11 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await checkInvariantsAtViewport("F01 390x844");
     await capture("increment-b-f01-390x844");
 
-    // Live toggle Direction controls -> off on F01 at 1280x800
+    // Live toggle Direction controls to Permit on F01 at 1280x800
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
       const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
-      sel.value = 'off';
+      sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
@@ -296,7 +296,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction controls set to Permit/);
     assert.deepEqual(
       f01BidiOff.policyRules.map((r) => `${r.title}:${r.action}`),
-      ["Invisible characters:reject", "Direction controls:off"],
+      ["Invisible characters:reject", "Direction controls:permit"],
     );
     await checkInvariantsAtViewport("F01 bidi-off 1280x800");
     await capture("increment-b-f01-bidi-off-1280x800");
@@ -327,7 +327,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
 
     await cdp.evaluate(`(() => {
       const sel = document.querySelector('select[data-rule-id="controls-except-lf@1"]');
-      sel.value = 'off';
+      sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
@@ -473,7 +473,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
       const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
-      sel.value = 'off';
+      sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
@@ -482,7 +482,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     );
     await cdp.evaluate(`(() => {
       const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
-      sel.value = 'off';
+      sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(

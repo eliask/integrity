@@ -81,16 +81,8 @@ function instantiateFixture(id, override = {}) {
   });
 }
 
-function makeTestPolicy(digestChar = "a") {
-  return {
-    canonical_document: "{\"version\":1}",
-    digest: digestChar.repeat(64),
-    field: "prose@1",
-    core: "core@1",
-    schema: "policy-document@1",
-    edition: { id: "unicode-16.0", digest: "b".repeat(64) },
-  };
-}
+// A run key names its policy by the pinned tp1: string.
+const TEST_POLICY = "tp1:u18.0.0-e18.0-cldr49-r1:any:3babb8a0dbc84057";
 
 function makeTestRunKey({
   run = "run-1",
@@ -98,7 +90,6 @@ function makeTestRunKey({
   specimenId = "spec-F01",
   specimenRevision = "1",
   interpretation = { kind: "raw-bytes", encoding: "utf-8" },
-  policyDigestChar = "a",
   buildIdChar = "c",
 } = {}) {
   return {
@@ -108,7 +99,7 @@ function makeTestRunKey({
     interpretation,
     provider: createStubProviderIdentity(buildIdChar.repeat(64), "d".repeat(64)),
     analysis_options: {},
-    policy: makeTestPolicy(policyDigestChar),
+    policy: TEST_POLICY,
     core_budget: {
       input_bytes: "65536",
       output_bytes: "262144",
@@ -696,7 +687,7 @@ test("T010: Stale-response filtering drops mismatched epoch, requestId, specimen
   // Case B: Coincidentally identical text at a newer specimen revision (rev "1" response arrives after host moved to rev "2")
   client.setCurrentContext({
     specimenRevision: "1",
-    policyOrRunId: "a".repeat(64),
+    policyOrRunId: TEST_POLICY,
     providerBuild: "c".repeat(64),
   });
   const evalReqOp = { op: "evaluate", key: makeTestRunKey({ specimenRevision: "1" }) };
@@ -706,7 +697,7 @@ test("T010: Stale-response filtering drops mismatched epoch, requestId, specimen
   // Host advances specimen revision to "2" (even if text is identical!) while rev "1" is in-flight
   client.setCurrentContext({
     specimenRevision: "2",
-    policyOrRunId: "a".repeat(64),
+    policyOrRunId: TEST_POLICY,
     providerBuild: "c".repeat(64),
   });
 
@@ -761,7 +752,7 @@ test("T010: Stale-response filtering drops mismatched epoch, requestId, specimen
   // Case C: Mismatched providerBuild in response rejected even when request expected build "c..."
   client.setCurrentContext({
     specimenRevision: "2",
-    policyOrRunId: "a".repeat(64),
+    policyOrRunId: TEST_POLICY,
     providerBuild: "c".repeat(64),
   });
   const pEval2 = client.runPrimary({ op: "evaluate", key: makeTestRunKey({ specimenRevision: "2" }) });
@@ -833,7 +824,7 @@ test("Protocol rejects non-canonical u64, excessive JSON depth (>32), and worker
         request: "req-2",
         worker_epoch: "1",
         buffers: [],
-        operation: { op: "compile-policy", document: "{}", parse_limits: deep },
+        operation: { op: "compile-policy", draft: { limits: deep } },
       }),
     (err) => err instanceof ProtocolError && err.code === "json-depth-exceeded",
   );
@@ -895,7 +886,7 @@ test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigIn
           request: "req-np",
           worker_epoch: "1",
           buffers: [],
-          operation: { op: "compile-policy", document: "{}", parse_limits: nonPlain },
+          operation: { op: "compile-policy", draft: { limits: nonPlain } },
         }),
       (err) => err instanceof ProtocolError && err.code === "invalid-json",
     );
@@ -915,7 +906,7 @@ test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigIn
         request: "req-bi",
         worker_epoch: "1",
         buffers: [],
-        operation: { op: "compile-policy", document: "{}", parse_limits: { big: 1n } },
+        operation: { op: "compile-policy", draft: { limits: { big: 1n } } },
       }),
     (err) => err instanceof ProtocolError && err.code === "invalid-json",
   );
@@ -1036,18 +1027,16 @@ test("Regression (P3.2): Protocol rejects non-plain JSON objects, circular/BigIn
         provider: createStubProviderIdentity(),
         capabilities: [],
         catalogue: {
-          fields: [],
+          presets: [],
           packs: [],
           rules: [
             {
               id: "r1",
               description: "rule",
               supports_repair: false,
-              matcher_priority: 1,
               parameters: [{ name: "", type: "u64", constraints: {} }],
             },
           ],
-          recipes: [],
         },
       }),
     (err) => err instanceof ProtocolError && err.code === "invalid-shape",

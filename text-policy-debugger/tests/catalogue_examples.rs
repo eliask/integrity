@@ -1,15 +1,15 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::cast_possible_truncation)]
 
 use text_policy::{
-    Attribution, Budget, DecidingTarget, Edition, FieldId, IngressConfig, Limits, Outcome, PackId,
-    PolicyBuilder, Profile, RefusalClass, Repertoire, ReportOptions, RuleId, Unit,
+    Action, Attribution, Budget, DecidingTarget, Edition, LimitBounds, Outcome, PackId, PackSet,
+    Policy, PolicyBuilder, PresetId, RefusalClass, Repertoire, ReportOptions, RuleId, Unit,
 };
 use text_policy_debugger::generated_catalogue::{
     CATALOGUE_FIELD_DOCS, CATALOGUE_PACK_DOCS, CATALOGUE_RULE_DOCS, ExampleDoc,
 };
 
-fn verify_example(ctx: &str, profile: &Profile, ex: &ExampleDoc) {
-    let eval = profile.evaluate_with_options(
+fn verify_example(ctx: &str, policy: &Policy, ex: &ExampleDoc) {
+    let eval = policy.evaluate_with_options(
         ex.text.as_bytes(),
         Budget::for_max_input(ex.text.len() as u64),
         &ReportOptions::default(),
@@ -98,19 +98,16 @@ fn verify_example(ctx: &str, profile: &Profile, ex: &ExampleDoc) {
 }
 
 #[test]
-fn catalogue_field_examples_match_engine() {
-    for field_doc in CATALOGUE_FIELD_DOCS {
-        let field_id: FieldId = field_doc.id.parse().unwrap();
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field_id,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
-        for ex in field_doc.examples {
-            verify_example(&format!("field:{}", field_doc.id), &profile, ex);
+fn catalogue_preset_examples_match_engine() {
+    for preset_doc in CATALOGUE_FIELD_DOCS {
+        let preset = PresetId::from_id(preset_doc.id).unwrap();
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
+        for ex in preset_doc.examples {
+            verify_example(&format!("preset:{}", preset_doc.id), &policy, ex);
         }
     }
 }
@@ -119,13 +116,12 @@ fn catalogue_field_examples_match_engine() {
 fn catalogue_pack_examples_match_engine() {
     for pack_doc in CATALOGUE_PACK_DOCS {
         let pack_id: PackId = pack_doc.id.parse().unwrap();
-        let profile = PolicyBuilder::new()
-            .edition(Edition::U18_0_2026)
-            .allow(pack_id)
-            .compile()
+        let policy = PolicyBuilder::new(Edition::U18_0_2026)
+            .repertoire(Repertoire::packs(PackSet::single(pack_id)))
+            .build()
             .unwrap();
         for ex in pack_doc.examples {
-            verify_example(&format!("pack:{}", pack_doc.id), &profile, ex);
+            verify_example(&format!("pack:{}", pack_doc.id), &policy, ex);
         }
     }
 }
@@ -135,9 +131,6 @@ fn catalogue_rule_examples_match_engine() {
     for rule_doc in CATALOGUE_RULE_DOCS {
         let rule_id: RuleId = rule_doc.id.parse().unwrap();
         for ex in rule_doc.examples {
-            let mut builder = PolicyBuilder::new()
-                .edition(Edition::U18_0_2026)
-                .repertoire(Repertoire::unrestricted());
             let action = ex.action.unwrap_or(
                 if ex.expect_verdict == "refuse" && ex.expect_refusal == Some("rule") {
                     "reject"
@@ -147,19 +140,28 @@ fn catalogue_rule_examples_match_engine() {
                     "reject"
                 },
             );
-            builder = match action {
-                "repair" => builder.repair(rule_id),
-                _ => builder.reject(rule_id),
+            let action = match action {
+                "repair" => Action::Repair,
+                _ => Action::Reject,
             };
+            let mut builder = PolicyBuilder::new(Edition::U18_0_2026)
+                .repertoire(Repertoire::unrestricted())
+                .action(rule_id, action);
             for extra in ex.extra_repairs {
                 let extra_id: RuleId = extra.parse().unwrap();
-                builder = builder.repair(extra_id);
+                builder = builder.action(extra_id, Action::Repair);
             }
             if let Some(min_b) = ex.min_bytes {
-                builder = builder.min_limit(Unit::Bytes, min_b);
+                builder = builder.limit(
+                    Unit::Bytes,
+                    LimitBounds {
+                        min: Some(min_b),
+                        max: None,
+                    },
+                );
             }
-            let profile = builder.compile().unwrap();
-            verify_example(&format!("rule:{}", rule_doc.id), &profile, ex);
+            let policy = builder.build().unwrap();
+            verify_example(&format!("rule:{}", rule_doc.id), &policy, ex);
         }
     }
 }

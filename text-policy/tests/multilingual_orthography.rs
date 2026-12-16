@@ -4,8 +4,8 @@
 #![allow(clippy::panic, clippy::unwrap_used)]
 
 use text_policy::{
-    Budget, DecidingTarget, Edition, FieldId, IngressConfig, Limits, Outcome, PackId, Profile,
-    Repertoire, ReportOptions,
+    Budget, DecidingTarget, Edition, Outcome, PackId, PolicyBuilder, PresetId, Repertoire,
+    ReportOptions,
 };
 
 const BUDGET: Budget = Budget::for_max_input(4096);
@@ -88,18 +88,15 @@ const CASES: &[OrthographyCase] = &[
 
 #[test]
 fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
-    for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-        let profile = Profile::from_field(
-            Edition::U18_0_2026,
-            field_id,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .unwrap();
+    for field_id in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+        let profile = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(field_id)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
 
         for case in CASES {
-            let expected = if field_id == FieldId::PROSE_V1 {
+            let expected = if field_id == PresetId::PROSE_V1 {
                 case.expected_prose
             } else {
                 case.expected_label
@@ -150,23 +147,17 @@ fn unrestricted_prose_and_label_admit_and_reenter_idempotently() {
 
 #[test]
 fn latin_v1_pack_refuses_multi_scalar_orthographies_admitted_by_unrestricted() {
-    for field_id in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-        let restricted = Profile::from_field(
-            Edition::U18_0_2026,
-            field_id,
-            Repertoire::packs(PackId::LATIN_V1.into()),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .unwrap();
-        let unrestricted = Profile::from_field(
-            Edition::U18_0_2026,
-            field_id,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-        .unwrap();
+    for field_id in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+        let restricted = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(field_id)
+            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+            .build()
+            .unwrap();
+        let unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(field_id)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
 
         for (label, sample) in [
             ("yoruba_e_dot_acute", "ẹ́"),

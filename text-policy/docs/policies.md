@@ -7,7 +7,7 @@ Choose a configuration for the field you’re adding.
 | Multiline body text such as comments, posts and descriptions | `prose@1` with `Repertoire::unrestricted()` or writing-system packs. |
 | One-line titles, tags and labels | `label@1` with `Repertoire::unrestricted()` or writing-system packs. |
 | A display name | `label@1` with `Repertoire::unrestricted()`. |
-| Anything else | `PolicyBuilder::new()`. |
+| Anything else | `PolicyBuilder::new(edition)` with the rules the field needs. |
 
 Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling.
 
@@ -15,7 +15,7 @@ On refusal, show the user which character or span of text was refused and where 
 
 ## Field profiles
 
-Resolve a field with `Profile::field(edition, "prose@1", PackId::LATIN_V1)` or `Profile::field(edition, "label@1", PackId::LATIN_V1)` for pack-restricted fields, or use `Profile::from_field(edition, FieldId::PROSE_V1, Repertoire::unrestricted(), Limits::empty(), IngressConfig::default())` or `PolicyBuilder::new().field(FieldId::LABEL_V1).repertoire(Repertoire::unrestricted()).compile()` (or pass packs). To cap or require length, use `PolicyBuilder::min_limit` or `PolicyBuilder::max_limit`. Calling `ResolvedPolicy::into_builder()` gives a builder seeded with the resolved rules, repertoire, ingress configuration, and limits.
+Build a field's policy with `PolicyBuilder::new(edition).preset(PresetId::PROSE_V1).repertoire(Repertoire::unrestricted()).build()`, or pass `Repertoire::packs(PackId::LATIN_V1.into())` or another pack union as the repertoire. A preset fills the rule map with its rules and actions, which the table below lists. `action(rule, Action::Reject)` or `Action::Repair` then changes one rule, and `Action::Permit` removes it. To cap or require length, use `limit(Unit::Graphemes, LimitBounds { min: None, max: Some(80) })`. `Policy::into_builder()` gives a builder holding the policy's settings. The policy keeps no record of its preset: the inspector and debugger label a policy `prose@1` or `label@1` when its rule map is exactly that preset's, whatever its repertoire and limits, and `Custom` otherwise. [Presets](../spec/policy-string-1.md#presets)
 
 `prose@1` assumes each line feed (LF) produces a line break and spacing within lines and at the start is visible. `label@1` assumes compact single-line rendering that trims edges and displays one space between words. Choose a profile for the renderer that displays the field. [Hidden channels in whitespace](#hidden-channels-in-whitespace)
 
@@ -46,11 +46,11 @@ Resolve a field with `Profile::field(edition, "prose@1", PackId::LATIN_V1)` or `
 | `mixed-script-words@1` | Refuses, labels only | Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a. |
 <!-- END TABLE: field-rules -->
 
-`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, and words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `reject` on the builder from `into_builder()` or in a policy string such as `custom+prose@1:any:mixed-script-words@1=reject`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
+`prose@1` permits styled letters and digits, which are ordinary in maths and units such as m² and ℝ, and words that mix writing systems, which matched 1 of 7,976 edited sentences in eight languages. `label@1` refuses both, because display names are a spoofing target. Add either rule to a prose field that needs it, with `action(RuleId::MIXED_SCRIPT_WORDS_V1, Action::Reject)` on the builder or in a short form such as `prose@1:any:mixed-script-words@1=reject`. The result is labelled `Custom`. [What fields decide in multilingual text](evidence/corpus/incidence.md#what-fields-decide)
 
 ## Writing-system packs
 
-`repertoire@1` rejects text outside the union of the selected packs. Each pack is a selector: it picks letters and spellings from the edition's Unicode data and applies its own exclusions and additions. Its membership follows the edition, so a Unicode upgrade arrives as a new edition under the same pack ID, while a change to the selector or its lists gets a new pack ID. [What an ID promises](#what-an-id-promises) Use `PolicyBuilder::new().allow(PackId::LATIN_V1)` for a custom profile or pass a `PackSet` union. Repeating a pack has no effect. `profile.repertoire()` reports the selected repertoire (`PackSet` or unrestricted). The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
+`repertoire@1` rejects text outside the union of the selected packs. Each pack is a selector: it picks letters and spellings from the edition's Unicode data and applies its own exclusions and additions. Its membership follows the edition, so a Unicode upgrade arrives as a new edition under the same pack ID, while a change to the selector or its lists gets a new pack ID. [What an ID promises](#what-an-id-promises) Pass `Repertoire::packs(PackSet::new([PackId::LATIN_V1, PackId::GREEK_LIMITED_V1])?)` to the builder's `repertoire`. Repeating a pack has no effect. `policy.repertoire()` reports the selected repertoire (`PackSet` or unrestricted). The guard checks after enumerated repairs and before NFC, then the candidate must pass the same rule.
 
 `latin@1` uses the precomposed-canonical spelling model; callers needing multi-scalar Latin orthographies (such as Yoruba, Navajo, Guarani, or Lithuanian) should select `Repertoire::unrestricted()`.
 
@@ -152,7 +152,7 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 
 ## What an ID promises
 
-A rule, pack or field ID names a definition: an algorithm with its parameters and fixed lists, applied to the edition's Unicode data. The same ID can therefore admit different characters under a later edition, and a result's behaviour is fixed only by its IDs, its edition and the evaluation semantics (`core@1`) together. Pin the edition with the IDs to keep a behaviour; a `tp1:` policy string does both. [Edition manifest](../spec/policy-document-1.md#edition-manifest) · [Repertoire members](../spec/policy-document-1.md#repertoire-members) · [Unicode input digests](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
+A rule or pack ID names a definition: an algorithm with its parameters and fixed lists, applied to the edition's Unicode data. The same ID can therefore admit different characters under a later edition, and a result's behaviour is fixed only by its IDs, its edition and the evaluation semantics (`core@1`) together. Pin the edition with the IDs to keep a behaviour; a `tp1:` policy string does both. [Edition manifest](../spec/edition-manifest-1.md) · [Permanence](../spec/policy-string-1.md#permanence) · [Unicode input digests](../../bounded-unicode/tools/ucd-18.0.0/SHA256SUMS)
 
 | Change | New identity |
 | --- | --- |
@@ -162,7 +162,7 @@ A rule, pack or field ID names a definition: an algorithm with its parameters an
 | A rule changes when it matches, accepts or repairs a character, such as a joiner | Rule ID |
 | A selector pack changes its selector, exclusions or additions | Pack ID |
 | A list pack gains or loses a character | Pack ID |
-| A field changes its selected rules or actions | Field ID |
+| A preset changes its rules or actions | Preset ID. A policy already built keeps its own rule map. |
 | Evaluation changes repair-stage semantics | Semantics version |
 | The implementation is corrected to meet an existing contract | A defect notice naming the affected builds |
 

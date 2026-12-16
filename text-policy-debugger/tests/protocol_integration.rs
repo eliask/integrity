@@ -9,7 +9,7 @@ use json::JcsValue;
 mod sha256;
 use sha256::sha256_hex;
 
-use text_policy::{Budget, PackId, PolicyBuilder, Profile, Repertoire};
+use text_policy::{Budget, Edition, Policy, PresetId, RuleId};
 use text_policy_debugger::{
     DemoEngine, MAX_PAGE_BYTES, MAX_PAGE_ITEMS, MAX_SPECIMEN_BYTES, MAX_SPECIMEN_UTF16_UNITS,
     demo_catalogue_json, wasm_abi,
@@ -97,20 +97,43 @@ fn register_u16(
     v
 }
 
-fn compile_policy(engine: &mut DemoEngine, doc: &str) -> JcsValue {
-    let doc_jcs = JcsValue::String(doc.to_owned()).to_canonical_string();
-    let req = envelope(
-        "compile-1",
-        "1",
-        &format!("{{\"op\":\"compile-policy\",\"document\":{doc_jcs},\"parse_limits\":{{}}}}"),
+/// The `result` object of a `compile-policy` reply.
+fn compile_result(engine: &mut DemoEngine, operation: &str) -> JcsValue {
+    let reply = parse_json(
+        &engine
+            .handle_json(&envelope("compile", "1", operation), None)
+            .json,
     );
-    let reply = engine.handle_json(&req, None);
-    let v = parse_json(&reply.json);
+    assert_eq!(at(&reply, &["status"]).as_str(), Some("ok"), "{operation}");
     assert_eq!(
-        v.as_object().unwrap().get("status").unwrap().as_str(),
-        Some("ok")
+        at(&reply, &["operation", "op"]).as_str(),
+        Some("compile-policy")
     );
-    v
+    at(&reply, &["operation", "result"]).clone()
+}
+
+/// The `result` object of a `compile-policy` reply for a policy string.
+fn compile_policy_string(engine: &mut DemoEngine, policy_string: &str) -> JcsValue {
+    let input = JcsValue::String(policy_string.to_owned()).to_canonical_string();
+    compile_result(
+        engine,
+        &format!("{{\"op\":\"compile-policy\",\"policy_string\":{input}}}"),
+    )
+}
+
+/// The `result` object of a `compile-policy` reply for a draft.
+fn compile_policy_draft(engine: &mut DemoEngine, draft: &str) -> JcsValue {
+    compile_result(
+        engine,
+        &format!("{{\"op\":\"compile-policy\",\"draft\":{draft}}}"),
+    )
+}
+
+/// The pinned string of a policy string, as the JSON string a run key names it by.
+fn run_key_policy(engine: &mut DemoEngine, policy_string: &str) -> String {
+    let res = compile_policy_string(engine, policy_string);
+    let pinned = at(&res, &["policy", "pinned"]).as_str().unwrap();
+    JcsValue::String(pinned.to_owned()).to_canonical_string()
 }
 
 fn provider_stub_json(edition_id: &str, edition_digest: &str) -> String {
@@ -293,18 +316,57 @@ fn capabilities_and_dynamic_catalogue_match_text_policy() {
     assert_eq!(cat_from_cap, &cat_standalone);
 
     let cat_obj = cat_from_cap.as_object().unwrap();
-    assert_eq!(
-        cat_obj.get("fields").unwrap().as_array().unwrap().len(),
-        text_policy::FieldId::ALL.len()
-    );
+    let members: Vec<&str> = cat_obj.entries().iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(members, ["packs", "presets", "rules"]);
     assert_eq!(
         cat_obj.get("packs").unwrap().as_array().unwrap().len(),
         text_policy::PackId::ALL.len()
     );
-    assert_eq!(
-        cat_obj.get("rules").unwrap().as_array().unwrap().len(),
-        text_policy::RuleId::ALL.len()
-    );
+    // Each preset lists the rules it sets, as the library expands it.
+    let presets = cat_obj.get("presets").unwrap().as_array().unwrap();
+    assert_eq!(presets.len(), PresetId::ALL.len());
+    for (entry, preset) in presets.iter().zip(PresetId::ALL) {
+        assert_eq!(at(entry, &["id"]).as_str(), Some(preset.as_str()));
+        let expansion = at(entry, &["expansion"]).as_object().unwrap();
+        assert_eq!(expansion.len(), preset.expansion().len());
+        for (rule, action) in preset.expansion() {
+            assert_eq!(
+                expansion.get(rule.as_str()).unwrap().as_str(),
+                Some(action.as_str())
+            );
+        }
+    }
+    // Rules come in execution order, with no numeric priority.
+    let rules = cat_obj.get("rules").unwrap().as_array().unwrap();
+    let ids: Vec<&str> = rules
+        .iter()
+        .map(|r| at(r, &["id"]).as_str().unwrap())
+        .collect();
+    let execution_order: Vec<&str> = RuleId::ALL.iter().map(RuleId::as_str).collect();
+    assert_eq!(ids, execution_order);
+    for rule in rules {
+        let members: Vec<&str> = rule
+            .as_object()
+            .unwrap()
+            .entries()
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .filter(|k| *k != "repair_effect")
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "description",
+                "doc_target",
+                "examples",
+                "id",
+                "parameters",
+                "summary",
+                "supports_repair",
+                "title"
+            ]
+        );
+    }
 
     let cap_list = caps.get("capabilities").unwrap().as_array().unwrap();
     let find_cap = |id: &str| {
@@ -798,95 +860,78 @@ fn inspect_anatomy_covers_hostile_multilingual_malformed_surrogates_and_10k_mark
     );
 }
 
-/// The `result` object of a `compile-policy` reply for a policy string.
-fn compile_policy_string(engine: &mut DemoEngine, policy_string: &str) -> JcsValue {
-    let input = JcsValue::String(policy_string.to_owned()).to_canonical_string();
-    let req = envelope(
-        "compile-string",
-        "1",
-        &format!("{{\"op\":\"compile-policy\",\"policy_string\":{input}}}"),
-    );
-    let reply = parse_json(&engine.handle_json(&req, None).json);
-    let obj = reply.as_object().unwrap();
-    assert_eq!(
-        obj.get("status").unwrap().as_str(),
-        Some("ok"),
-        "{policy_string}"
-    );
-    let op = obj.get("operation").unwrap().as_object().unwrap();
-    assert_eq!(op.get("op").unwrap().as_str(), Some("compile-policy"));
-    op.get("result").unwrap().clone()
+fn pinned_of(result: &JcsValue) -> &str {
+    at(result, &["policy", "pinned"]).as_str().unwrap()
+}
+
+fn label_of(result: &JcsValue) -> &str {
+    at(result, &["policy", "label"]).as_str().unwrap()
 }
 
 #[test]
-fn compile_policy_reads_and_writes_policy_strings() {
+fn compile_policy_reads_policy_strings_and_reports_each_part() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
-    let pinned = format!(
-        "tp1:{}:label@1:greek-limited@1+latin@1:graphemes=..80:aa37a523e2713c1c",
-        ed.id()
-    );
+    let ed = Edition::U18_0_2026;
 
-    // A pinned string and its short form resolve to the same policy, written in the pinned form.
-    for input in [
-        pinned.as_str(),
-        "label@1:greek-limited@1+latin@1:graphemes=..80",
-    ] {
-        let res = compile_policy_string(&mut engine, input);
-        let res = res.as_object().unwrap();
-        assert_eq!(
-            res.get("kind").unwrap().as_str(),
-            Some("compiled"),
-            "{input}"
-        );
-        assert_eq!(
-            res.get("policy_string").unwrap().as_str(),
-            Some(pinned.as_str())
-        );
-        let policy = res.get("policy").unwrap().as_object().unwrap();
-        assert_eq!(policy.get("field").unwrap().as_str(), Some("label@1"));
-        assert!(
-            policy
-                .get("digest")
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .starts_with("aa37a523e2713c1c")
-        );
-    }
+    // A short form expands under the newest edition, and its pinned string reads back as itself.
+    let short = "label@1:greek-limited@1+latin@1:graphemes=..80";
+    let res = compile_policy_string(&mut engine, short);
+    assert_eq!(at(&res, &["kind"]).as_str(), Some("compiled"));
+    let pinned = pinned_of(&res).to_owned();
+    assert_eq!(pinned, Policy::parse_or_expand(short, ed).unwrap().as_str());
+    assert!(pinned.starts_with(&format!("tp1:{}:greek-limited@1+latin@1:", ed.id())));
+    assert_eq!(compile_policy_string(&mut engine, &pinned), res);
 
-    // Compiling a document reports the same string as reading it.
-    let doc = format!(
-        "{{\"schema\":1,\"edition\":\"{}\",\"field\":\"label@1\",\"repertoire\":{{\"mode\":\"packs\",\"packs\":[\"latin@1\",\"greek-limited@1\"]}},\"limits\":{{\"graphemes\":{{\"max\":80}}}}}}",
-        ed.id()
-    );
-    let from_doc = compile_policy(&mut engine, &doc);
-    let from_doc = from_doc
+    // The label, repertoire, limits, edition and BOM handling each have their own member.
+    let policy = at(&res, &["policy"]);
+    let members: Vec<&str> = policy
         .as_object()
         .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    let from_doc = from_doc.get("result").unwrap().as_object().unwrap();
+        .entries()
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .collect();
     assert_eq!(
-        from_doc.get("policy_string").unwrap().as_str(),
-        Some(pinned.as_str())
+        members,
+        [
+            "bom",
+            "edition",
+            "label",
+            "limits",
+            "pinned",
+            "repertoire",
+            "rules"
+        ]
     );
+    assert_eq!(label_of(&res), "label@1");
+    assert_eq!(
+        at(policy, &["repertoire"]).to_canonical_string(),
+        r#"{"mode":"packs","packs":["greek-limited@1","latin@1"]}"#
+    );
+    assert_eq!(
+        at(policy, &["limits"]).to_canonical_string(),
+        r#"{"graphemes":{"max":80}}"#
+    );
+    assert_eq!(at(policy, &["edition", "id"]).as_str(), Some(ed.id()));
+    assert_eq!(
+        at(policy, &["edition", "digest"]).as_str(),
+        Some(ed.digest())
+    );
+    assert_eq!(at(policy, &["bom"]).as_str(), Some("text"));
+    let rules = at(policy, &["rules"]).as_object().unwrap();
+    assert_eq!(rules.len(), PresetId::LABEL_V1.expansion().len());
 
     // A refusal names the reader's error and the bytes that show it.
-    let bad = format!("tp1:{}:prose@1:latin@1:1529e725d7362277", ed.id());
+    let mut bad = pinned.clone();
+    let last = if bad.ends_with('0') { "1" } else { "0" };
+    bad.replace_range(bad.len() - 1.., last);
     let check_start = bad.len() - 16;
+    let tp2 = pinned.replacen("tp1:", "tp2:", 1);
     let cases = [
         (bad.as_str(), "checksum-mismatch", check_start, bad.len()),
+        (tp2.as_str(), "unsupported-version", 0, 3),
         (
-            "tp2:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362276",
-            "unsupported-version",
-            0,
-            3,
-        ),
-        (
-            "tp1:u19.0.0-e19.0-cldr50-r1:prose@1:latin@1:1529e725d7362276",
+            "tp1:u19.0.0-e19.0-cldr50-r1:any:0123456789abcdef",
             "unsupported-edition",
             4,
             27,
@@ -897,142 +942,217 @@ fn compile_policy_reads_and_writes_policy_strings() {
             16,
             31,
         ),
+        (
+            "prose@1:any:line-end-whitespace@1=repair",
+            "redundant-setting",
+            12,
+            40,
+        ),
         ("prose@1:greek-limited@1 latin@1", "invalid-syntax", 23, 24),
     ];
     for (input, code, start, end) in cases {
         let res = compile_policy_string(&mut engine, input);
-        let res = res.as_object().unwrap();
+        assert_eq!(at(&res, &["kind"]).as_str(), Some("invalid"), "{input}");
+        assert_eq!(at(&res, &["code"]).as_str(), Some(code), "{input}");
+        assert!(!at(&res, &["message"]).as_str().unwrap().is_empty());
+        assert_eq!(at(&res, &["location", "unit"]).as_str(), Some("utf8-byte"));
         assert_eq!(
-            res.get("kind").unwrap().as_str(),
-            Some("invalid"),
-            "{input}"
-        );
-        assert_eq!(res.get("code").unwrap().as_str(), Some(code), "{input}");
-        assert!(!res.get("message").unwrap().as_str().unwrap().is_empty());
-        let loc = res.get("location").unwrap().as_object().unwrap();
-        assert_eq!(loc.get("unit").unwrap().as_str(), Some("utf8-byte"));
-        assert_eq!(
-            loc.get("start").unwrap().as_u64(),
+            at(&res, &["location", "start"]).as_u64(),
             Some(start as u64),
             "{input}"
         );
         assert_eq!(
-            loc.get("end").unwrap().as_u64(),
+            at(&res, &["location", "end"]).as_u64(),
             Some(end as u64),
             "{input}"
         );
     }
 
-    // The operation takes a document or a string, never both or neither.
+    // The operation takes a draft or a string, never both or neither.
     for op in [
         "{\"op\":\"compile-policy\"}".to_owned(),
-        format!(
-            "{{\"op\":\"compile-policy\",\"document\":\"{{}}\",\"parse_limits\":{{}},\"policy_string\":\"{pinned}\"}}"
-        ),
+        format!("{{\"op\":\"compile-policy\",\"draft\":{{}},\"policy_string\":\"{pinned}\"}}"),
     ] {
         let res = parse_json(&engine.handle_json_only(&envelope("both", "1", &op)));
-        let obj = res.as_object().unwrap();
-        assert_eq!(obj.get("status").unwrap().as_str(), Some("error"));
-        let err = obj.get("error").unwrap().as_object().unwrap();
-        assert_eq!(err.get("code").unwrap().as_str(), Some("invalid-request"));
+        assert_eq!(at(&res, &["status"]).as_str(), Some("error"));
+        assert_eq!(
+            at(&res, &["error", "code"]).as_str(),
+            Some("invalid-request")
+        );
     }
 }
 
 #[test]
-fn compile_policy_preserves_field_null_and_rejects_empty_pack_union() {
+fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
     let mut engine = DemoEngine::new();
-    let ed = text_policy::Edition::U18_0_2026;
+    let ed = Edition::U18_0_2026;
 
-    // 1. Named field prose@1 via schema-1 compact JSON
-    let compact = format!(
-        "{{\"schema\":1,\"edition\":\"{}\",\"field\":\"prose@1\",\"repertoire\":{{\"mode\":\"packs\",\"packs\":[\"latin@1\"]}}}}",
-        ed.id()
+    // A preset with packs is the policy its short form spells.
+    let prose = compile_policy_draft(
+        &mut engine,
+        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]}}"#,
     );
-    let r1 = compile_policy(&mut engine, &compact);
-    let res1 = r1
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(res1.get("kind").unwrap().as_str(), Some("compiled"));
-    let pol1 = res1.get("policy").unwrap().as_object().unwrap();
-    assert_eq!(pol1.get("field").unwrap().as_str(), Some("prose@1"));
+    assert_eq!(label_of(&prose), "prose@1");
+    let short = compile_policy_string(&mut engine, "prose@1:latin@1");
+    assert_eq!(pinned_of(&prose), pinned_of(&short));
 
-    // 2. Debugger draft with field: null whose rules match prose@1 MUST NOT promote!
-    let prose_rules =
-        text_policy::ResolvedPolicy::field_definition_rules(text_policy::FieldId::PROSE_V1);
-    let mut rules_obj = String::from("{");
-    for (idx, entry) in prose_rules.iter().enumerate() {
-        if idx > 0 {
-            rules_obj.push(',');
-        }
-        rules_obj.push_str(&format!(
-            "\"{}\":{{\"action\":\"{}\",\"parameters\":{{}}}}",
-            entry.id.as_str(),
-            entry.action.as_str()
-        ));
+    // An edit away from the preset is Custom; an edit back to its exact expansion is the preset.
+    let edited = compile_policy_draft(
+        &mut engine,
+        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"line-end-whitespace@1":"reject"}}"#,
+    );
+    assert_eq!(label_of(&edited), "Custom");
+    let short = compile_policy_string(&mut engine, "prose@1:latin@1:line-end-whitespace@1=reject");
+    assert_eq!(pinned_of(&edited), pinned_of(&short));
+    let back = compile_policy_draft(
+        &mut engine,
+        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"line-end-whitespace@1":"repair"}}"#,
+    );
+    assert_eq!(back, prose);
+    let removed = compile_policy_draft(
+        &mut engine,
+        r#"{"preset":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"rules":{"cr@1":"permit"}}"#,
+    );
+    assert_eq!(label_of(&removed), "Custom");
+    assert!(
+        at(&removed, &["policy", "rules"])
+            .as_object()
+            .unwrap()
+            .get("cr@1")
+            .is_none()
+    );
+
+    // The same rules without a preset are the same policy.
+    let rules: Vec<String> = PresetId::PROSE_V1
+        .expansion()
+        .iter()
+        .map(|(rule, action)| format!("\"{rule}\":\"{action}\""))
+        .collect();
+    let spelled = compile_policy_draft(
+        &mut engine,
+        &format!(
+            r#"{{"repertoire":{{"mode":"packs","packs":["latin@1"]}},"rules":{{{}}}}}"#,
+            rules.join(",")
+        ),
+    );
+    assert_eq!(spelled, prose);
+
+    // Limits, BOM handling and the edition; an explicit zero bound stays, empty bounds go.
+    let limited = compile_policy_draft(
+        &mut engine,
+        &format!(
+            r#"{{"bom":"strip-encoded-signature","edition":"{}","limits":{{"bytes":{{"min":0}},"graphemes":{{"max":80}},"scalars":{{}}}},"repertoire":{{"mode":"unrestricted"}}}}"#,
+            ed.id()
+        ),
+    );
+    assert_eq!(label_of(&limited), "Custom");
+    let policy = at(&limited, &["policy"]);
+    assert_eq!(
+        at(policy, &["limits"]).to_canonical_string(),
+        r#"{"bytes":{"min":0},"graphemes":{"max":80}}"#
+    );
+    assert_eq!(
+        at(policy, &["bom"]).as_str(),
+        Some("strip-encoded-signature")
+    );
+    assert_eq!(
+        at(policy, &["repertoire"]).to_canonical_string(),
+        r#"{"mode":"unrestricted"}"#
+    );
+    let short = compile_policy_string(&mut engine, "any:bom=strip,bytes=0..,graphemes=..80");
+    assert_eq!(pinned_of(&limited), pinned_of(&short));
+
+    for (draft, code) in [
+        (
+            r#"{"repertoire":{"mode":"packs","packs":[]}}"#,
+            "empty-packs",
+        ),
+        (
+            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"bidi-controls@1":"repair"}}"#,
+            "no-repair",
+        ),
+        (r#"{"preset":"prose@1"}"#, "missing-repertoire"),
+        (
+            r#"{"limits":{"bytes":{"max":4,"min":5}},"repertoire":{"mode":"unrestricted"}}"#,
+            "conflicting-limits",
+        ),
+        (
+            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"nothing@1":"reject"}}"#,
+            "unknown-id",
+        ),
+        (
+            r#"{"preset":"custom@1","repertoire":{"mode":"unrestricted"}}"#,
+            "unknown-id",
+        ),
+        (
+            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"emoji@1":"off"}}"#,
+            "invalid-value",
+        ),
+        (
+            r#"{"edition":"u19.0.0-e19.0-cldr50-r1","repertoire":{"mode":"unrestricted"}}"#,
+            "unsupported-edition",
+        ),
+        (
+            r#"{"field":null,"repertoire":{"mode":"unrestricted"}}"#,
+            "unknown-member",
+        ),
+        ("[]", "wrong-type"),
+    ] {
+        let res = compile_policy_draft(&mut engine, draft);
+        assert_eq!(at(&res, &["kind"]).as_str(), Some("invalid"), "{draft}");
+        assert_eq!(at(&res, &["code"]).as_str(), Some(code), "{draft}");
+        assert!(!at(&res, &["message"]).as_str().unwrap().is_empty());
     }
-    rules_obj.push('}');
-    let custom_draft = format!(
-        "{{\"schema\":\"policy-document@1\",\"field\":null,\"derived_from\":\"prose@1\",\"repertoire\":{{\"mode\":\"pack-union\",\"packs\":[\"latin@1\"]}},\"rules\":{rules_obj},\"limits\":{{}}}}"
+}
+
+#[test]
+fn a_run_names_its_policy_by_the_pinned_string() {
+    let mut engine = DemoEngine::new();
+    let ed = Edition::U18_0_2026;
+    let prov = provider_stub_json(ed.id(), ed.digest());
+    let cb = default_core_budget_json(4096);
+    register_bytes(
+        &mut engine,
+        "named",
+        "1",
+        "1",
+        "note\u{200b}book".as_bytes(),
     );
-    let r2 = compile_policy(&mut engine, &custom_draft);
-    let res2 = r2
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(res2.get("kind").unwrap().as_str(), Some("compiled"));
-    let pol2 = res2.get("policy").unwrap().as_object().unwrap();
-    assert_eq!(pol2.get("field").unwrap(), &JcsValue::Null);
-    // And digest differs from prose@1 because field is null vs "prose@1"!
-    assert_ne!(pol2.get("digest"), pol1.get("digest"));
+    let mut evaluate = |policy: &str| {
+        parse_json(&engine.handle_json_only(&envelope(
+            "eval-named",
+            "1",
+            &format!(
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-named\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"named\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy},\"core_budget\":{cb},\"report_options\":{{}}}}}}"
+            ),
+        )))
+    };
 
-    // 3. Empty pack-union MUST fail closed (never becomes unrestricted!)
-    let empty_packs = "{\"schema\":\"policy-document@1\",\"field\":null,\"repertoire\":{\"mode\":\"pack-union\",\"packs\":[]},\"rules\":{},\"limits\":{}}";
-    let r3 = compile_policy(&mut engine, empty_packs);
-    let res3 = r3
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(res3.get("kind").unwrap().as_str(), Some("invalid"));
-    assert_eq!(res3.get("code").unwrap().as_str(), Some("empty-pack-union"));
+    // An engine that never compiled the policy reads it from the pinned string, and the frame
+    // names the policy by the same string.
+    let pinned = Policy::parse_or_expand("prose@1:any", ed).unwrap();
+    let res = evaluate(&JcsValue::String(pinned.as_str().to_owned()).to_canonical_string());
+    assert_eq!(at(&res, &["status"]).as_str(), Some("ok"));
+    let evaluation = &at(&res, &["operation", "frame", "evaluations"])
+        .as_array()
+        .unwrap()[0];
+    assert_eq!(
+        at(evaluation, &["key", "policy"]).as_str(),
+        Some(pinned.as_str())
+    );
 
-    // 4. Non-repairable rule with action "repair" rejected
-    let bad_repair = "{\"schema\":\"policy-document@1\",\"field\":null,\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":{\"bidi-controls@1\":{\"action\":\"repair\",\"parameters\":{}}},\"limits\":{}}";
-    let r4 = compile_policy(&mut engine, bad_repair);
-    let res4 = r4
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(res4.get("kind").unwrap().as_str(), Some("invalid"));
-    assert_eq!(res4.get("code").unwrap().as_str(), Some("no-repair"));
+    // Only the pinned string names a policy: not a short form or a policy object.
+    for policy in [
+        "\"prose@1:any\"".to_owned(),
+        format!("{{\"pinned\":\"{}\"}}", pinned.as_str()),
+    ] {
+        let res = evaluate(&policy);
+        assert_eq!(at(&res, &["status"]).as_str(), Some("error"), "{policy}");
+        assert_eq!(
+            at(&res, &["error", "code"]).as_str(),
+            Some("invalid-request")
+        );
+    }
 }
 
 #[test]
@@ -1041,20 +1161,7 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
 
-    let profile = Profile::field(
-        text_policy::Edition::U18_0_2026,
-        "prose@1",
-        PackId::LATIN_V1,
-    )
-    .unwrap();
-    let canon_doc = profile.resolved_policy().try_to_canonical_json().unwrap();
-    let digest = profile.resolved_policy().policy_digest_hex();
-    let policy_ident = format!(
-        "{{\"canonical_document\":{},\"digest\":\"{digest}\",\"field\":\"prose@1\",\"core\":\"core@1\",\"schema\":\"policy-document@1\",\"edition\":{{\"id\":\"{}\",\"digest\":\"{}\"}}}}",
-        JcsValue::String(canon_doc).to_canonical_string(),
-        ed.id(),
-        ed.digest()
-    );
+    let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
 
     // 1. Pass with repairs: "a\r\ne\u{0301}" -> "a\n\u{00e9}" (CRLF -> LF, many-to-one e + U+0301 -> U+00E9)
     let pass_input = b"a\r\ne\xcc\x81"; // bytes: 0..1 'a', 1..3 "\r\n", 3..6 "e\u{0301}"
@@ -1402,7 +1509,7 @@ fn evaluate_pass_refuse_incomplete_and_report_options_isolation() {
 
 #[test]
 #[allow(unsafe_code)]
-fn native_c_abi_smoke_and_custom_policy_roundtrip() {
+fn native_c_abi_smoke() {
     // Verify C-ABI handle lifecycle & catalogue export without unsafe leaks
     unsafe {
         assert_eq!(wasm_abi::demo_abi_version(), 1);
@@ -1433,13 +1540,6 @@ fn native_c_abi_smoke_and_custom_policy_roundtrip() {
         );
         wasm_abi::demo_engine_free(handle);
     }
-
-    // Verify unused imports check: PolicyBuilder compiles custom policy
-    let custom = PolicyBuilder::new()
-        .repertoire(Repertoire::unrestricted())
-        .compile()
-        .unwrap();
-    assert_eq!(custom.field_id(), None);
 }
 
 #[test]
@@ -1448,25 +1548,7 @@ fn read_value_large_specimen_exact_serialized_bytes_and_tiny_budget_rejection() 
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
 
-    let compact = format!(
-        "{{\"schema\":1,\"edition\":\"{}\",\"field\":\"prose@1\",\"repertoire\":{{\"mode\":\"packs\",\"packs\":[\"latin@1\"]}}}}",
-        ed.id()
-    );
-    let comp_res = compile_policy(&mut engine, &compact);
-    let policy_ident = comp_res
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("policy")
-        .unwrap()
-        .to_canonical_string();
+    let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
 
     let big_len = 300_000usize;
     let big_bytes = vec![b'a'; big_len];
@@ -1848,25 +1930,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
     );
 
     // 5. Verify ("imm-1", "1") still contains original b"alpha" under an independent policy run
-    let compact = format!(
-        "{{\"schema\":1,\"edition\":\"{}\",\"field\":\"prose@1\",\"repertoire\":{{\"mode\":\"packs\",\"packs\":[\"latin@1\"]}}}}",
-        ed.id()
-    );
-    let comp_res = compile_policy(&mut engine, &compact);
-    let policy_ident = comp_res
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("policy")
-        .unwrap()
-        .to_canonical_string();
+    let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
     let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"100000\",\"optional_work\":\"100000\",\"optional_storage_bytes\":\"65536\"}";
 
     let eval_imm = envelope(
@@ -1898,24 +1962,7 @@ fn policy_cache_cap_and_optional_report_states() {
     let cb = "{\"input_bytes\":\"65536\",\"output_bytes\":\"65536\",\"working_storage_bytes\":\"65536\",\"work\":\"100000\",\"optional_work\":\"100000\",\"optional_storage_bytes\":\"65536\"}";
     for i in 0..70u64 {
         let max_bytes = 100 + i;
-        let custom_doc = format!(
-            "{{\"schema\":\"policy-document@1\",\"field\":null,\"repertoire\":{{\"mode\":\"unrestricted\"}},\"rules\":{{}},\"limits\":{{\"max_bytes\":{max_bytes}}}}}"
-        );
-        let comp = compile_policy(&mut compiler_engine, &custom_doc);
-        let pol_ident = comp
-            .as_object()
-            .unwrap()
-            .get("operation")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("result")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("policy")
-            .unwrap()
-            .to_canonical_string();
+        let pol_ident = run_key_policy(&mut compiler_engine, &format!("any:bytes=..{max_bytes}"));
         let eval_req = envelope(
             &format!("eval-pol-{i}"),
             "1",
@@ -1931,24 +1978,7 @@ fn policy_cache_cap_and_optional_report_states() {
     }
 
     // 2. Zero optional budget with refused_candidate=true reports incomplete candidate and non-established ev-eval-opt
-    let comp0 = compile_policy(
-        &mut engine,
-        "{\"schema\":\"policy-document@1\",\"field\":null,\"repertoire\":{\"mode\":\"unrestricted\"},\"rules\":{\"bidi-controls@1\":{\"action\":\"reject\",\"parameters\":{}}},\"limits\":{}}",
-    );
-    let pol0_ident = comp0
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("policy")
-        .unwrap()
-        .to_canonical_string();
+    let pol0_ident = run_key_policy(&mut engine, "any:bidi-controls@1=reject");
     let _ = register_bytes(
         &mut engine,
         "f01-opt",
@@ -2046,24 +2076,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
     );
 
     register_bytes(&mut engine, "spec-lru", "1", "1", b"Cafe\xcc\x81");
-    let comp = compile_policy(
-        &mut engine,
-        r#"{"schema":"policy-document@1","field":"prose@1","repertoire":{"mode":"unrestricted"}}"#,
-    );
-    let pol_ident = comp
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("policy")
-        .unwrap()
-        .to_canonical_string();
+    let pol_ident = run_key_policy(&mut engine, "prose@1:any");
     let cb = default_core_budget_json(4096);
 
     let eval_req = |run_id: &str| {
@@ -2298,24 +2311,7 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
     assert_eq!(lp_name, Some("LEFT PARENTHESIS"));
 
     // Admission evaluation STILL stops strictly at first invalid byte [1, 2)
-    let comp = compile_policy(
-        &mut engine,
-        r#"{"schema":"policy-document@1","field":"prose@1","repertoire":{"mode":"unrestricted"}}"#,
-    );
-    let pol_ident = comp
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("result")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("policy")
-        .unwrap()
-        .to_canonical_string();
+    let pol_ident = run_key_policy(&mut engine, "prose@1:any");
     let cb = default_core_budget_json(65536);
     let eval_req = envelope(
         "eval-mal-e1",
@@ -2554,20 +2550,7 @@ fn findings_and_observations_cut_at_their_caps_report_truncated() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
-    let profile = Profile::field(
-        text_policy::Edition::U18_0_2026,
-        "prose@1",
-        PackId::LATIN_V1,
-    )
-    .unwrap();
-    let canon_doc = profile.resolved_policy().try_to_canonical_json().unwrap();
-    let digest = profile.resolved_policy().policy_digest_hex();
-    let policy_ident = format!(
-        "{{\"canonical_document\":{},\"digest\":\"{digest}\",\"field\":\"prose@1\",\"core\":\"core@1\",\"schema\":\"policy-document@1\",\"edition\":{{\"id\":\"{}\",\"digest\":\"{}\"}}}}",
-        JcsValue::String(canon_doc).to_canonical_string(),
-        ed.id(),
-        ed.digest()
-    );
+    let policy_ident = run_key_policy(&mut engine, "prose@1:latin@1");
     let cb = default_core_budget_json(65_536);
 
     // 300 right-to-left overrides, each refused by the direction-control rule, the

@@ -5,7 +5,6 @@ use std::borrow::Cow;
 use std::fmt;
 
 mod accounting;
-mod canonical;
 mod checks;
 mod editions;
 mod emoji;
@@ -33,30 +32,24 @@ mod scripts;
 #[allow(dead_code)]
 mod sha256;
 
-pub use canonical::{
-    CANONICAL_POLICY_DIGEST_DOMAIN, EDITION_MANIFEST_DIGEST_DOMAIN, MAX_POLICY_INT,
-    PolicyDocumentError, PolicySpec, canonical_policy_digest, canonical_policy_digest_hex,
-    edition_manifest_digest, edition_manifest_digest_hex,
-};
 pub use evaluation::*;
 pub use execution::{ACCOUNTING_EDITION, Budget, ExecutionUsage};
-pub use ids::{FieldId, PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
+pub use ids::{PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
 pub use ingress::{
     DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
     decode_ingress_with_accounting,
 };
-pub use json::ParseLimits;
 pub use ledger::{RepairLedger, RepairRecord};
 pub use location::{
     Affinity, Anchor, Attribution, Offset, OffsetUnit, SourceEncoding, SourceId, SourceInfo,
     SourceStage, Span, SpanSet,
 };
 pub use policy::{
-    BomMode, IngressConfig, IngressMode, LimitBounds, Limits, PolicyBuilder, ResolvedPolicy,
-    RuleAction, RuleEntry, RuleIdSet, Stage,
+    Action, BomMode, IngressConfig, IngressMode, LimitBounds, MAX_POLICY_INT, Policy,
+    PolicyBuilder, PresetId,
 };
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
-pub use profile::{BuildError, PackId, PackSet, Profile, RepairConflictCause, Repertoire, Unit};
+pub use profile::{BuildError, PackId, PackSet, RepairConflictCause, Repertoire, Unit};
 #[cfg(feature = "anatomy")]
 pub use scripts::{ScriptCount, ScriptsOutcome, ScriptsReport, scripts_present};
 
@@ -119,7 +112,7 @@ pub struct UnknownId;
 
 impl fmt::Display for UnknownId {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("unknown rule, unit, pack or profile ID")
+        out.write_str("unknown rule, unit, pack or preset ID")
     }
 }
 

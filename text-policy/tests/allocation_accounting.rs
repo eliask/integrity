@@ -6,10 +6,10 @@ use std::cell::Cell;
 use std::sync::Mutex;
 
 use text_policy::{
-    Attribution, Budget, BuildError, DecidingTarget, Edition, Exhaustion, FieldId, IngressConfig,
-    IngressDecode, Input, Limits, Outcome, PackId, PackSet, PolicyBuilder, PolicyDocumentError,
-    Profile, RepairRecord, Repertoire, ReportOptions, RuleId, SectionState, SourceId, Span, Unit,
-    decode_ingress,
+    Action, Attribution, Budget, BuildError, DecidingTarget, Edition, Exhaustion, IngressConfig,
+    IngressDecode, Input, LimitBounds, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    PolicyStringError, PolicyStringErrorKind, PresetId, RepairRecord, Repertoire, ReportOptions,
+    RuleId, SectionState, SourceId, Span, Unit, decode_ingress,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -251,23 +251,35 @@ fn run_with_probe<R>(fail_on_call: Option<usize>, f: impl FnOnce() -> R) -> (R, 
 
 #[test]
 fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
-    let cr_profile = PolicyBuilder::new()
+    let cr_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::CR_V1)
-        .compile()
+        .action(RuleId::CR_V1, Action::Repair)
+        .build()
         .unwrap();
-    let refuse_profile = PolicyBuilder::new()
+    let refuse_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::PASTE_DEBRIS_V1)
-        .reject(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-        .max_limit(Unit::Bytes, 64)
-        .compile()
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(64),
+            },
+        )
+        .build()
         .unwrap();
-    let limit_refuse_profile = PolicyBuilder::new()
+    let limit_refuse_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::PASTE_DEBRIS_V1)
-        .max_limit(Unit::Bytes, 0)
-        .compile()
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(0),
+            },
+        )
+        .build()
         .unwrap();
 
     let generous = Budget::for_max_input(256);
@@ -343,9 +355,9 @@ fn probe_1_exhaustive_allocation_failure_sweep_never_aborts() {
 
 #[test]
 fn probe_2_unchanged_utf16_decode_charges_output_bytes_once() {
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .compile()
+        .build()
         .unwrap();
     let opts = ReportOptions::new()
         .counts(false)
@@ -408,11 +420,11 @@ fn probe_4_decode_ingress_enforces_working_storage_without_allocating() {
 
 #[test]
 fn probe_5_optional_count_reconstruction_checks_storage_before_allocating() {
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::CR_V1)
-        .repair(RuleId::NON_NFC_V1)
-        .compile()
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
         .unwrap();
 
     let mut payload = "\r".repeat(10_000);
@@ -470,11 +482,17 @@ fn probe_5_optional_count_reconstruction_checks_storage_before_allocating() {
 
 #[test]
 fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::PASTE_DEBRIS_V1)
-        .max_limit(Unit::Bytes, 0)
-        .compile()
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .limit(
+            Unit::Bytes,
+            LimitBounds {
+                min: None,
+                max: Some(0),
+            },
+        )
+        .build()
         .unwrap();
 
     let mut payload = "a\u{200B}".repeat(10);
@@ -538,79 +556,61 @@ fn probe_6_limit_refusal_attribution_stays_within_mandatory_storage() {
 
 #[test]
 fn probe_7_policy_compilation_oom_sweep() {
-    let (field_ok, field_stats) = run_with_probe(None, || {
-        Profile::from_field(
-            Edition::U18_0_2026,
-            FieldId::PROSE_V1,
-            Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
-            Limits::empty(),
-            IngressConfig::strict_text(),
-        )
-    });
-    assert!(field_ok.is_ok());
-    assert!(field_stats.alloc_calls > 0);
-    for nth in 0..field_stats.alloc_calls {
-        let (res, _) = run_with_probe(Some(nth), || {
-            Profile::from_field(
-                Edition::U18_0_2026,
-                FieldId::PROSE_V1,
-                Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
-                Limits::empty(),
-                IngressConfig::strict_text(),
-            )
-        });
+    let build = || {
+        PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_V1)))
+            .build()
+    };
+    let (built, build_stats) = run_with_probe(None, build);
+    let pinned = built.unwrap().as_str().to_owned();
+    assert!(build_stats.alloc_calls > 0);
+    for nth in 0..build_stats.alloc_calls {
+        let (res, _) = run_with_probe(Some(nth), build);
         assert!(
             matches!(res, Err(BuildError::AllocationFailed)),
-            "from_field fail#{nth} returned unexpected result: {res:?}"
+            "build fail#{nth} returned unexpected result: {res:?}"
         );
     }
 
-    let doc_bytes = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"packs","packs":["latin@1"]},"limits":{"bytes":{"max":128}}}"#;
-    let (doc_ok, doc_stats) = run_with_probe(None, || Profile::from_policy_doc(doc_bytes));
-    let expanded_json = doc_ok
-        .unwrap()
-        .resolved_policy()
-        .try_to_canonical_json()
-        .unwrap();
-    let mut doc_ooms = 0usize;
-    for nth in 0..doc_stats.alloc_calls {
-        let (res, _) = run_with_probe(Some(nth), || Profile::from_policy_doc(doc_bytes));
-        match res {
-            Ok(_) => {}
-            Err(PolicyDocumentError::AllocationFailed) => doc_ooms += 1,
-            Err(other) => {
-                panic!("compact from_policy_doc fail#{nth} returned unexpected error: {other:?}")
+    // Reading a policy string under an allocation failure fails with `AllocationFailed`.
+    fn sweep_reads(form: &str, read: impl Fn() -> Result<Policy, PolicyStringError>) {
+        let (ok, stats) = run_with_probe(None, &read);
+        assert!(ok.is_ok(), "{form}: {ok:?}");
+        let mut ooms = 0usize;
+        for nth in 0..stats.alloc_calls {
+            let (res, _) = run_with_probe(Some(nth), &read);
+            match res {
+                Ok(_) => {}
+                Err(error) if error.kind() == PolicyStringErrorKind::AllocationFailed => ooms += 1,
+                Err(other) => {
+                    panic!("{form} read fail#{nth} returned unexpected error: {other:?}")
+                }
             }
         }
+        assert!(ooms > 0, "{form}");
     }
-    assert!(doc_ooms > 0);
-
-    let (exp_ok, exp_stats) =
-        run_with_probe(None, || Profile::from_policy_doc(expanded_json.as_bytes()));
-    assert!(exp_ok.is_ok());
-    let mut exp_ooms = 0usize;
-    for nth in 0..exp_stats.alloc_calls {
-        let (res, _) = run_with_probe(Some(nth), || {
-            Profile::from_policy_doc(expanded_json.as_bytes())
-        });
-        match res {
-            Ok(_) => {}
-            Err(PolicyDocumentError::AllocationFailed) => exp_ooms += 1,
-            Err(other) => {
-                panic!("expanded from_policy_doc fail#{nth} returned unexpected error: {other:?}")
-            }
-        }
-    }
-    assert!(exp_ooms > 0);
+    sweep_reads("pinned", || Policy::parse(&pinned));
+    sweep_reads("short", || {
+        Policy::parse_or_expand("prose@1:latin@1:bytes=..128", Edition::U18_0_2026)
+    });
 }
 
 #[test]
 fn probe_8_large_span_sort_oom_and_working_storage_bound() {
-    let profile = PolicyBuilder::new()
+    let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(&[RuleId::CR_V1, RuleId::PASTE_DEBRIS_V1, RuleId::NON_NFC_V1])
-        .max_limit(Unit::Graphemes, 3)
-        .compile()
+        .action(RuleId::CR_V1, Action::Repair)
+        .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .limit(
+            Unit::Graphemes,
+            LimitBounds {
+                min: None,
+                max: Some(3),
+            },
+        )
+        .build()
         .unwrap();
     let payload_cr = "a\r".repeat(200);
     let opts = ReportOptions::new()
@@ -659,10 +659,10 @@ fn probe_8_large_span_sort_oom_and_working_storage_bound() {
 #[test]
 fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
     let marks = "\u{0301}".repeat(4_000);
-    let reject_nfc = PolicyBuilder::new()
+    let reject_nfc = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .reject(RuleId::NON_NFC_V1)
-        .compile()
+        .action(RuleId::NON_NFC_V1, Action::Reject)
+        .build()
         .unwrap();
     let opts = ReportOptions::new()
         .counts(false)
@@ -686,10 +686,10 @@ fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
     );
     assert_eq!(stats_zero.peak_requested, 0);
 
-    let repair_nfc = PolicyBuilder::new()
+    let repair_nfc = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::NON_NFC_V1)
-        .compile()
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
         .unwrap();
     let repair_marks = format!("a{}", "\u{0301}".repeat(4_000));
     let cap_budget = Budget::new()
@@ -716,15 +716,15 @@ fn probe_9_nfc_scratch_charges_and_bounds_working_storage() {
 
 #[test]
 fn probe_10_slice_c_compact_repair_storage_oom_and_tracking() {
-    let nfc_profile = PolicyBuilder::new()
+    let nfc_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::NON_NFC_V1)
-        .compile()
+        .action(RuleId::NON_NFC_V1, Action::Repair)
+        .build()
         .unwrap();
-    let cr_profile = PolicyBuilder::new()
+    let cr_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
-        .repair(RuleId::CR_V1)
-        .compile()
+        .action(RuleId::CR_V1, Action::Repair)
+        .build()
         .unwrap();
     let opts = ReportOptions::new()
         .counts(false)

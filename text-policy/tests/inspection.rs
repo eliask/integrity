@@ -9,7 +9,7 @@ use text_policy::inspection::{
     CountUnit, FeatureKind, Inspection, InspectionOutcome, InspectionPlan,
 };
 use text_policy::{
-    Attribution, Budget, Exhaustion, Outcome, PackId, PackSet, PolicyBuilder, Profile, Repertoire,
+    Action, Attribution, Budget, Exhaustion, Outcome, PackId, PackSet, PolicyBuilder, Repertoire,
     ReportOptions, RuleId,
 };
 
@@ -265,13 +265,14 @@ const SAMPLES: &[&str] = &[
 ];
 
 fn finding_spans(rule_or_pack: Result<RuleId, PackId>, text: &str) -> Option<BTreeSet<(u64, u64)>> {
+    let builder = PolicyBuilder::new(Edition::U18_0_2026);
     let builder = match rule_or_pack {
-        Ok(rule) => PolicyBuilder::new()
-            .reject(rule)
+        Ok(rule) => builder
+            .action(rule, Action::Reject)
             .repertoire(Repertoire::unrestricted()),
-        Err(pack) => PolicyBuilder::new().repertoire(Repertoire::packs(PackSet::single(pack))),
+        Err(pack) => builder.repertoire(Repertoire::packs(PackSet::single(pack))),
     };
-    let profile = Profile::from_resolved_policy(builder.build().unwrap()).unwrap();
+    let profile = builder.build().unwrap();
     let options = ReportOptions::new().findings(4096);
     let evaluation = profile.evaluate_with_options(text, budget(), &options);
     match evaluation.outcome() {

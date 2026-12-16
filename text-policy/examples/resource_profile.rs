@@ -5,8 +5,8 @@ use std::fmt;
 
 use text_policy::Edition;
 use text_policy::{
-    ACCOUNTING_EDITION, Budget, Exhaustion, FieldId, IngressConfig, Input, Limits, Outcome, PackId,
-    PackSet, Profile, Repertoire, ReportOptions,
+    ACCOUNTING_EDITION, BomMode, Budget, Exhaustion, Input, Outcome, PackId, PackSet, Policy,
+    PolicyBuilder, PresetId, Repertoire, ReportOptions,
 };
 
 #[derive(Debug)]
@@ -38,7 +38,7 @@ struct Measurement {
 
 fn measure_single(
     scenario: &str,
-    profile: &Profile,
+    profile: &Policy,
     input: Input<'_>,
     budget: Budget,
     options: &ReportOptions,
@@ -60,10 +60,7 @@ fn measure_single(
             Some(accepted.as_str().to_owned()),
         ),
         Outcome::Refuse(refused) => (
-            format!(
-                "Refuse({})",
-                refused.reason().describe(eval.policy().edition())
-            ),
+            format!("Refuse({})", refused.reason().describe(eval.edition())),
             None,
             None,
         ),
@@ -155,11 +152,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let default_opts = ReportOptions::new();
 
     // 1. Clean ASCII prose under prose@1 + latin@1
-    let prose_latin = Profile::field(
-        Edition::U18_0_2026,
-        "prose@1",
-        PackSet::new([PackId::LATIN_V1])?,
-    )?;
+    let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1])?))
+        .build()?;
     let ascii_input = "Plain ASCII field with no repairs.";
     let ascii_len = u64::try_from(ascii_input.len())?;
     let (m1, _) = measure_single(
@@ -176,11 +172,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!();
 
     // 2. Multilingual NFD + CJK input under prose@1 + MULTILINGUAL_LIMITED
-    let prose_multi = Profile::field(
-        Edition::U18_0_2026,
-        "prose@1",
-        PackSet::MULTILINGUAL_LIMITED,
-    )?;
+    let prose_multi = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+        .build()?;
     let multi_input = "Příliš žluťoučký café\r\nΚαλημε\u{301}ρα　東京";
     let multi_len = u64::try_from(multi_input.len())?;
     let (m2, _) = measure_single(
@@ -271,13 +266,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!();
 
     // 5. UTF-16LE BOM + NFC
-    let utf16_profile = Profile::from_field(
-        Edition::U18_0_2026,
-        FieldId::PROSE_V1,
-        Repertoire::packs(PackSet::new([PackId::LATIN_V1])?),
-        Limits::empty(),
-        IngressConfig::strip_encoded_signature(),
-    )?;
+    let utf16_profile = PolicyBuilder::new(Edition::U18_0_2026)
+        .preset(PresetId::PROSE_V1)
+        .repertoire(Repertoire::packs(PackSet::new([PackId::LATIN_V1])?))
+        .bom(BomMode::StripEncodedSignature)
+        .build()?;
     let mut utf16le_bytes = Vec::with_capacity(18);
     utf16le_bytes.extend_from_slice(&[0xFF, 0xFE]);
     for unit in "e\u{0301} @name".encode_utf16() {

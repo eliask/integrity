@@ -4,33 +4,39 @@ Use `prose@1` for multiline body text and `label@1` for single-line titles, tags
 
 ## Use it in Rust
 
-Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size a [processing budget](docs/design.md#set-processing-budgets) with `Budget::for_max_input` and evaluate drafts with `Profile::evaluate_with_options`.
+Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size a [processing budget](docs/design.md#set-processing-budgets) with `Budget::for_max_input` and evaluate drafts with `Policy::evaluate_with_options`.
 
 ```rust
-use text_policy::{Budget, Edition, Outcome, PackId, Profile, ReportOptions};
+use text_policy::{Budget, Edition, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions, Repertoire};
 
 let budget = Budget::for_max_input(4096);
-let prose = Profile::field(Edition::U18_0_2026, "prose@1", PackId::LATIN_V1)?;
+let prose = PolicyBuilder::new(Edition::U18_0_2026)
+    .preset(PresetId::PROSE_V1)
+    .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+    .build()?;
 let eval = prose.evaluate_with_options("Hyvää päivää!\nKuinka voit?", budget, &ReportOptions::default());
 assert!(matches!(eval.outcome(), Outcome::Pass(_)));
 ```
 
 ```rust
-use text_policy::{Budget, Edition, Outcome, PackId, Profile, ReportOptions};
+use text_policy::{Budget, Edition, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions, Repertoire};
 
 let budget = Budget::for_max_input(4096);
-let label = Profile::field(Edition::U18_0_2026, "label@1", PackId::LATIN_V1)?;
+let label = PolicyBuilder::new(Edition::U18_0_2026)
+    .preset(PresetId::LABEL_V1)
+    .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+    .build()?;
 let eval = label.evaluate_with_options("  Café de Paris  ", budget, &ReportOptions::default());
 if let Outcome::Pass(accepted) = eval.outcome() {
     assert_eq!(accepted.as_str(), "Café de Paris");
 }
 ```
 
-The label returns `Café de Paris`. A profile checks text with the Unicode data of the edition it names; `Edition::installed()` lists the editions a build offers and `Edition::newest()` gives the newest. Pass a `Repertoire` (`Repertoire::unrestricted()` or `Repertoire::packs(...)`) to `Profile::from_field` for `prose@1` or `label@1`, pass at least one pack to `Profile::field` for pack-restricted fields, or use `PolicyBuilder` to set length limits and custom rules. [Rust API guide](docs/design.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
+The label returns `Café de Paris`. A policy checks text with the Unicode data of the edition it names; `Edition::installed()` lists the editions a build offers and `Edition::newest()` gives the newest. Every policy needs a repertoire, `Repertoire::unrestricted()` or `Repertoire::packs(...)`, and the builder also sets single rules, length limits and BOM handling. `policy.as_str()` gives its pinned `tp1:` string, which `Policy::parse` reads back as the same policy, so store or send that string. [Rust API guide](docs/design.md) · [Policy string](spec/policy-string-1.md) · [Ingress guard demo](examples/ingress_guard_demo.rs) · [Resource profiler](examples/resource_profile.rs)
 
 ## Rules
 
-Use `FieldId::LABEL_V1` with `Repertoire::unrestricted()` for a display name, or use `PolicyBuilder::new()` to select rules and actions for other fields. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a custom field with a pack, `.allow(PackId::LATIN_V1).repair(RuleId::NON_NFC_V1).compile()` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect_input` (and `text_policy::escape` for raw byte formatting) to examine original bytes without applying publication rules. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
+Use `label@1` with `Repertoire::unrestricted()` for a display name, or set rules and actions with `PolicyBuilder::action` for other fields. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a field with a pack, `.repertoire(Repertoire::packs(PackId::LATIN_V1.into())).action(RuleId::NON_NFC_V1, Action::Repair).build()` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect_input` (and `text_policy::escape` for raw byte formatting) to examine original bytes without applying publication rules. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
 
 ## Inspect a file
 

@@ -1,8 +1,8 @@
 /**
- * Record what readers receive for each corpus sample: the decision of each field profile, and
- * what the browser extension shows after a copy.
+ * Record what readers receive for each corpus sample: the decision of each preset, and what the
+ * browser extension shows after a copy.
  *
- * Field decisions evaluate the original text under `prose@1` and `label@1` with an unrestricted
+ * Preset decisions evaluate the original text under `prose@1` and `label@1` with an unrestricted
  * repertoire and, for varieties written in Latin script (`*_Latn`), with `latin@1`. Each gives
  * "unchanged", "repaired" with the repairs it made, "refused" with the deciding rule, or
  * "incomplete". A passing decision also records the SHA-256 of the accepted UTF-8 bytes, so two
@@ -49,18 +49,12 @@ const tp = await loadTextPolicy(await readFile(new URL("engine/text_policy_ffi.w
 const catalogue = JSON.parse(await readFile(new URL("engine/catalogue.json", pkg), "utf8"));
 const inspector = createInspector(tp, catalogue);
 
-const FIELDS = ["prose@1", "label@1"];
-const REPERTOIRES = {
-  any: { mode: "unrestricted" },
-  "latin@1": { mode: "packs", packs: ["latin@1"] },
-};
+const PRESETS = ["prose@1", "label@1"];
+const REPERTOIRES = { any: "any", "latin@1": ["latin@1"] };
 const policies = new Map();
-for (const field of FIELDS) {
+for (const preset of PRESETS) {
   for (const [name, repertoire] of Object.entries(REPERTOIRES)) {
-    policies.set(
-      `${field} ${name}`,
-      tp.Policy.compile({ schema: 1, edition: EDITION, field, repertoire }),
-    );
+    policies.set(`${preset} ${name}`, tp.Policy.build({ edition: EDITION, preset, repertoire }));
   }
 }
 const NO_FINDINGS = new tp.ReportOptions({ counts: false, findings: 0 });

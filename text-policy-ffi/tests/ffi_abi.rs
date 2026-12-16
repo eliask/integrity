@@ -7,35 +7,127 @@ use json::JcsValue;
 
 use std::ptr;
 
-use text_policy::Profile;
 use text_policy_ffi::*;
 
-const PROSE_UNRESTRICTED_JSON: &[u8] = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","ingress":{"mode":"strict","bom":"strip-encoded-signature"},"repertoire":{"mode":"unrestricted"}}"#;
-const LABEL_UNRESTRICTED_JSON: &[u8] = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"label@1","repertoire":{"mode":"unrestricted"}}"#;
-const EMPTY_UNRESTRICTED_JSON: &[u8] = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[]}"#;
+const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
+const EDITION_DIGEST: &str = "6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded";
 
-fn compile_policy(doc: &[u8]) -> Result<*mut TpPolicy, String> {
+/// One builder call.
+#[derive(Clone, Copy)]
+enum Set<'a> {
+    Preset(&'a str),
+    Action(&'a str, TpAction),
+    Any,
+    Pack(&'a str),
+    Limit(TpUnit, Option<u64>, Option<u64>),
+    Bom(TpBom),
+}
+
+/// `prose@1` with any character, stripping an encoded signature.
+const PROSE_STRIP: &[Set<'static>] = &[Set::Preset("prose@1"), Set::Any, Set::Bom(TP_BOM_STRIP)];
+
+fn apply(builder: *mut TpPolicyBuilder, set: Set<'_>) -> TpStatus {
+    // SAFETY: `builder` is null or live, and every ID outlives the call.
+    unsafe {
+        match set {
+            Set::Preset(id) => tp_policy_builder_preset(builder, id.as_ptr(), id.len()),
+            Set::Action(id, action) => {
+                tp_policy_builder_action(builder, id.as_ptr(), id.len(), action)
+            }
+            Set::Any => tp_policy_builder_repertoire_any(builder),
+            Set::Pack(id) => tp_policy_builder_repertoire_pack(builder, id.as_ptr(), id.len()),
+            Set::Limit(unit, min, max) => tp_policy_builder_limit(
+                builder,
+                unit,
+                u8::from(min.is_some()),
+                min.unwrap_or(0),
+                u8::from(max.is_some()),
+                max.unwrap_or(0),
+            ),
+            Set::Bom(bom) => tp_policy_builder_bom(builder, bom),
+        }
+    }
+}
+
+fn new_builder(edition: &str) -> *mut TpPolicyBuilder {
+    let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
+    // SAFETY: `edition` outlives the call and `builder` is a valid stack slot.
+    let status =
+        unsafe { tp_policy_builder_new(edition.as_ptr(), edition.len(), &raw mut builder) };
+    assert_eq!(status, TP_STATUS_OK, "{edition}");
+    assert!(!builder.is_null());
+    builder
+}
+
+/// Build from `builder`: the status, the policy (null unless the status is OK) and the diagnostic.
+fn build_from(builder: *const TpPolicyBuilder) -> (TpStatus, *mut TpPolicy, String) {
     let mut policy: *mut TpPolicy = ptr::null_mut();
-    let mut err_buf = [0u8; 256];
+    let mut err_buf = [0u8; 512];
     let mut err_len = 999usize;
     // SAFETY: All pointers and capacities match local stack buffers.
     let status = unsafe {
-        tp_policy_compile(
-            doc.as_ptr(),
-            doc.len(),
+        tp_policy_builder_build(
+            builder,
             &raw mut policy,
             err_buf.as_mut_ptr(),
             err_buf.len(),
             &raw mut err_len,
         )
     };
-    if status != TP_STATUS_OK || policy.is_null() || err_len != 0 {
-        return Err(format!(
-            "compile failed: status={status} err_len={err_len} msg={:?}",
-            String::from_utf8_lossy(err_buf.get(..err_len.min(err_buf.len())).unwrap_or(&[]))
-        ));
+    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(err_buf.len())).unwrap_or(&[]));
+    (status, policy, message.into_owned())
+}
+
+/// Build a policy under `edition` from `settings`, each of which the builder must accept.
+fn build_in(edition: &str, settings: &[Set<'_>]) -> (TpStatus, *mut TpPolicy, String) {
+    let builder = new_builder(edition);
+    for &set in settings {
+        assert_eq!(apply(builder, set), TP_STATUS_OK);
     }
-    Ok(policy)
+    let built = build_from(builder);
+    // SAFETY: `builder` came from `new_builder` and is freed once.
+    unsafe { tp_policy_builder_free(builder) };
+    built
+}
+
+fn build(settings: &[Set<'_>]) -> *mut TpPolicy {
+    let (status, policy, message) = build_in(EDITION, settings);
+    assert_eq!(status, TP_STATUS_OK, "{message}");
+    assert!(!policy.is_null());
+    policy
+}
+
+fn parse(text: &str) -> (TpStatus, *mut TpPolicy, String) {
+    let mut policy: *mut TpPolicy = ptr::null_mut();
+    let mut err_buf = [0u8; 512];
+    let mut err_len = 999usize;
+    // SAFETY: All pointers and capacities match local stack buffers.
+    let status = unsafe {
+        tp_policy_parse(
+            text.as_ptr(),
+            text.len(),
+            &raw mut policy,
+            err_buf.as_mut_ptr(),
+            err_buf.len(),
+            &raw mut err_len,
+        )
+    };
+    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(err_buf.len())).unwrap_or(&[]));
+    (status, policy, message.into_owned())
+}
+
+/// The pinned string of `policy`.
+fn pinned(policy: *const TpPolicy) -> String {
+    let mut out_ptr: *const u8 = ptr::null();
+    let mut out_len = 0usize;
+    // SAFETY: `policy` is a live handle and the out slots are valid stack locations.
+    unsafe {
+        assert_eq!(
+            tp_policy_string(policy, &raw mut out_ptr, &raw mut out_len),
+            TP_STATUS_OK
+        );
+        String::from_utf8(std::slice::from_raw_parts(out_ptr, out_len).to_vec()).unwrap_or_default()
+    }
 }
 
 fn read_sized_json(
@@ -67,6 +159,7 @@ fn abi_version_and_null_fail_closed_defaults() {
         assert_eq!(tp_evaluation_exhaustion(ptr::null()), TP_EXHAUSTION_NONE);
         assert_eq!(tp_evaluation_refusal_class(ptr::null()), TP_REFUSAL_NONE);
         tp_policy_free(ptr::null_mut());
+        tp_policy_builder_free(ptr::null_mut());
         tp_evaluation_free(ptr::null_mut());
     }
 
@@ -93,20 +186,7 @@ fn abi_version_and_null_fail_closed_defaults() {
     assert_eq!(opts.refused_candidate, 0);
     assert_eq!(opts.edit_map, 0);
 
-    let doc = br#"{"schema":1,"edition":"u18.0.0-e18.0-cldr49-r1","field":"prose@1","repertoire":{"mode":"unrestricted"}}"#;
-    let mut policy: *mut TpPolicy = ptr::null_mut();
-    // SAFETY: Valid schema-1 policy JSON and stack pointer.
-    let status = unsafe {
-        tp_policy_compile(
-            doc.as_ptr(),
-            doc.len(),
-            &raw mut policy,
-            ptr::null_mut(),
-            0,
-            ptr::null_mut(),
-        )
-    };
-    assert_eq!(status, TP_STATUS_OK);
+    let policy = build(&[Set::Preset("prose@1"), Set::Any]);
     let zero_budget = tp_budget_t::default();
     let mut eval_empty: *mut TpEvaluation = ptr::null_mut();
     let mut eval_non_empty: *mut TpEvaluation = ptr::null_mut();
@@ -187,108 +267,200 @@ fn editions_json_and_buffer_too_small_sizing() {
 }
 
 #[test]
-fn policy_compile_errors_and_canonical_digest_parity() {
+fn the_builder_refuses_unknown_ids_and_constants_and_stays_unchanged() {
+    let absent = "u99.0.0-e99.0-cldr99-r1";
+    let mut none: *mut TpPolicyBuilder = ptr::null_mut();
+    // SAFETY: Null and unknown arguments are rejected before any read or write through them.
+    unsafe {
+        assert_eq!(
+            tp_policy_builder_new(absent.as_ptr(), absent.len(), &raw mut none),
+            TP_STATUS_UNSUPPORTED
+        );
+        assert!(none.is_null());
+        assert_eq!(
+            tp_policy_builder_new(EDITION.as_ptr(), EDITION.len(), ptr::null_mut()),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            tp_policy_builder_new(ptr::null(), 4, &raw mut none),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+    }
+    for set in [
+        Set::Preset("prose@1"),
+        Set::Action("emoji@1", TP_ACTION_REJECT),
+        Set::Any,
+        Set::Pack("latin@1"),
+        Set::Limit(TP_UNIT_BYTES, None, Some(1)),
+        Set::Bom(TP_BOM_TEXT),
+    ] {
+        assert_eq!(apply(ptr::null_mut(), set), TP_STATUS_INVALID_ARGUMENT);
+    }
+
+    let builder = new_builder(EDITION);
+    for set in PROSE_STRIP {
+        assert_eq!(apply(builder, *set), TP_STATUS_OK);
+    }
+    let (status, first, message) = build_from(builder);
+    assert_eq!(status, TP_STATUS_OK, "{message}");
+    for set in [
+        Set::Preset("prose@9"),
+        Set::Action("emoij@1", TP_ACTION_REJECT),
+        Set::Pack("klingon@1"),
+    ] {
+        assert_eq!(apply(builder, set), TP_STATUS_UNSUPPORTED);
+    }
+    for set in [
+        Set::Action("emoji@1", 0),
+        Set::Action("emoji@1", TP_ACTION_REPAIR + 1),
+        Set::Limit(0, None, Some(1)),
+        Set::Limit(TP_UNIT_GRAPHEMES + 1, None, Some(1)),
+        Set::Bom(0),
+        Set::Bom(TP_BOM_STRIP + 1),
+    ] {
+        assert_eq!(apply(builder, set), TP_STATUS_INVALID_ARGUMENT);
+    }
+    // The refused calls changed nothing, and the builder builds the same policy again.
+    let (status, second, message) = build_from(builder);
+    assert_eq!(status, TP_STATUS_OK, "{message}");
+    assert_eq!(pinned(second), pinned(first));
+    // SAFETY: Each handle came from this test and is freed once.
+    unsafe {
+        tp_policy_free(first);
+        tp_policy_free(second);
+        tp_policy_builder_free(builder);
+    }
+}
+
+#[test]
+fn building_refuses_a_policy_it_cannot_make_with_a_diagnostic() {
+    let refused: [(&[Set<'_>], &str); 4] = [
+        (
+            &[Set::Preset("prose@1")],
+            "select a repertoire: unrestricted, or one or more packs",
+        ),
+        (
+            &[Set::Any, Set::Action("emoji@1", TP_ACTION_REPAIR)],
+            "emoji@1 has no repair",
+        ),
+        (
+            &[Set::Any, Set::Limit(TP_UNIT_GRAPHEMES, Some(3), Some(2))],
+            "graphemes minimum limit exceeds maximum",
+        ),
+        (
+            &[Set::Any, Set::Limit(TP_UNIT_BYTES, None, Some(1 << 53))],
+            "bytes limit exceeds the maximum 9007199254740991",
+        ),
+    ];
+    for (settings, expected) in refused {
+        let (status, policy, message) = build_in(EDITION, settings);
+        assert_eq!(status, TP_STATUS_POLICY_ERROR, "{expected}");
+        assert!(policy.is_null());
+        assert_eq!(message, expected);
+    }
+
+    // A short diagnostic buffer gets the start of the message and the full length.
+    let builder = new_builder(EDITION);
     let mut policy: *mut TpPolicy = ptr::null_mut();
     let mut err_buf = [0u8; 8];
     let mut err_len = 0usize;
-    let bad_doc = br#"{"schema":99}"#;
-
-    // SAFETY: Stack pointers valid for call.
-    let status = unsafe {
-        tp_policy_compile(
-            bad_doc.as_ptr(),
-            bad_doc.len(),
-            &raw mut policy,
-            err_buf.as_mut_ptr(),
-            err_buf.len(),
-            &raw mut err_len,
-        )
-    };
-    assert_eq!(status, TP_STATUS_POLICY_ERROR);
-    assert!(policy.is_null());
-    assert!(err_len > err_buf.len());
-
-    // Null doc with len == 0 gives policy error (InvalidJson), not crash.
-    // SAFETY: `doc_ptr` is null with `doc_len == 0`.
-    let status_empty = unsafe {
-        tp_policy_compile(
-            ptr::null(),
-            0,
-            &raw mut policy,
-            ptr::null_mut(),
-            0,
-            &raw mut err_len,
-        )
-    };
-    assert_eq!(status_empty, TP_STATUS_POLICY_ERROR);
-    assert!(policy.is_null());
-    assert!(err_len > 0);
-
-    // Null doc with len > 0 is invalid argument.
-    // SAFETY: Testing invalid arg guard.
-    assert_eq!(
-        unsafe {
-            tp_policy_compile(
+    // SAFETY: `builder` is live; null arguments are rejected before any read or write.
+    unsafe {
+        assert_eq!(
+            tp_policy_builder_build(
+                builder,
+                &raw mut policy,
+                err_buf.as_mut_ptr(),
+                err_buf.len(),
+                &raw mut err_len
+            ),
+            TP_STATUS_POLICY_ERROR
+        );
+        assert!(policy.is_null());
+        assert_eq!(&err_buf, b"select a");
+        assert!(err_len > err_buf.len());
+        assert_eq!(
+            tp_policy_builder_build(
                 ptr::null(),
-                5,
                 &raw mut policy,
                 ptr::null_mut(),
                 0,
+                ptr::null_mut()
+            ),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            tp_policy_builder_build(
+                builder,
                 ptr::null_mut(),
-            )
-        },
-        TP_STATUS_INVALID_ARGUMENT
+                ptr::null_mut(),
+                0,
+                ptr::null_mut()
+            ),
+            TP_STATUS_INVALID_ARGUMENT
+        );
+        tp_policy_builder_free(builder);
+    }
+}
+
+#[test]
+fn a_built_policy_round_trips_through_its_pinned_string() {
+    let settings = [
+        Set::Preset("prose@1"),
+        Set::Action("emoji@1", TP_ACTION_REJECT),
+        Set::Action("line-end-whitespace@1", TP_ACTION_PERMIT),
+        Set::Pack("latin@1"),
+        Set::Pack("greek-limited@1"),
+        Set::Limit(TP_UNIT_GRAPHEMES, None, Some(80)),
+        Set::Limit(TP_UNIT_BYTES, Some(0), None),
+        Set::Bom(TP_BOM_STRIP),
+    ];
+    let policy = build(&settings);
+    let text = pinned(policy);
+    assert_eq!(
+        text.rsplit_once(':').map(|(body, _)| body),
+        Some(
+            "tp1:u18.0.0-e18.0-cldr49-r1:greek-limited@1+latin@1:bidi-controls@1=reject,bom=strip,\
+             bytes=0..,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
+             emoji@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,\
+             invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,\
+             paste-debris@1=repair,private-use@1=reject,space-variants@1=repair,\
+             tag-payloads@1=reject,unassigned@1=reject"
+        )
     );
+    let (status, parsed, message) = parse(&text);
+    assert_eq!(status, TP_STATUS_OK, "{message}");
+    assert_eq!(pinned(parsed), text);
 
-    // Valid unified @1 label@1 unrestricted & prose@1 unrestricted.
-    for doc in [PROSE_UNRESTRICTED_JSON, LABEL_UNRESTRICTED_JSON] {
-        let handle = match compile_policy(doc) {
-            Ok(p) => p,
-            Err(e) => {
-                assert!(e.is_empty(), "{e}");
-                return;
-            }
-        };
-        let rust_profile = match Profile::from_policy_doc(doc) {
-            Ok(p) => p,
-            Err(e) => {
-                assert!(format!("{e}").is_empty(), "{e}");
-                return;
-            }
-        };
-
-        let mut canon_ptr: *const u8 = ptr::null();
-        let mut canon_len = 0usize;
-        let mut dig_ptr: *const u8 = ptr::null();
-        let mut dig_len = 0usize;
-        // SAFETY: `handle` is live and out pointers are valid.
-        unsafe {
-            assert_eq!(
-                tp_policy_canonical_json(handle, &raw mut canon_ptr, &raw mut canon_len),
-                TP_STATUS_OK
-            );
-            assert_eq!(
-                tp_policy_digest_hex(handle, &raw mut dig_ptr, &raw mut dig_len),
-                TP_STATUS_OK
-            );
-            let canon = std::str::from_utf8(std::slice::from_raw_parts(canon_ptr, canon_len));
-            let dig = std::str::from_utf8(std::slice::from_raw_parts(dig_ptr, dig_len));
-            assert_eq!(canon.ok(), rust_profile.effective_policy().ok().as_deref());
-            assert_eq!(dig.ok(), rust_profile.policy_digest_hex().ok().as_deref());
-            tp_policy_free(handle);
-        }
+    // Each setter replaces what it sets: the repertoire becomes any again, empty bounds remove
+    // a limit, and the preset restores the rule map.
+    let undone = build(
+        &[
+            settings.as_slice(),
+            &[
+                Set::Any,
+                Set::Limit(TP_UNIT_GRAPHEMES, None, None),
+                Set::Limit(TP_UNIT_BYTES, None, None),
+                Set::Bom(TP_BOM_TEXT),
+                Set::Preset("prose@1"),
+            ],
+        ]
+        .concat(),
+    );
+    let plain = build(&[Set::Preset("prose@1"), Set::Any]);
+    assert_eq!(pinned(undone), pinned(plain));
+    // SAFETY: Each handle came from this test and is freed once.
+    unsafe {
+        tp_policy_free(policy);
+        tp_policy_free(parsed);
+        tp_policy_free(undone);
+        tp_policy_free(plain);
     }
 }
 
 #[test]
 fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
-    let policy = match compile_policy(PROSE_UNRESTRICTED_JSON) {
-        Ok(p) => p,
-        Err(e) => {
-            assert!(e.is_empty(), "{e}");
-            return;
-        }
-    };
+    let policy = build(PROSE_STRIP);
     let mut budget = tp_budget_t::default();
     let mut opts = tp_report_options_t::default();
     // SAFETY: Stack pointers valid.
@@ -381,6 +553,10 @@ fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
     assert!(report_json.contains("\"findings_state\":{\"kind\":\"complete\"}"));
     assert!(report_json.contains("\"observations_state\":{\"kind\":\"complete\"}"));
     assert!(report_json.contains("\"diagnostic_candidate\":null"));
+    // The report names the edition; the caller holds the policy itself.
+    assert!(report_json.contains(&format!(
+        "\"policy\":{{\"edition\":\"{EDITION}\",\"edition_digest\":\"{EDITION_DIGEST}\"}}"
+    )));
 
     // Invalid argument and small buffer checks on JSON accessors must not mutate outcome.
     let mut small = [0u8; 4];
@@ -462,20 +638,8 @@ fn utf8_and_utf16le_bom_nfc_and_ownership_independence() {
 
 #[test]
 fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
-    let prose = match compile_policy(PROSE_UNRESTRICTED_JSON) {
-        Ok(p) => p,
-        Err(e) => {
-            assert!(e.is_empty(), "{e}");
-            return;
-        }
-    };
-    let allow_nul = match compile_policy(EMPTY_UNRESTRICTED_JSON) {
-        Ok(p) => p,
-        Err(e) => {
-            assert!(e.is_empty(), "{e}");
-            return;
-        }
-    };
+    let prose = build(PROSE_STRIP);
+    let allow_nul = build(&[Set::Any]);
     let mut budget = tp_budget_t::default();
     let mut opts = tp_report_options_t::default();
     // SAFETY: Stack pointers valid.
@@ -674,14 +838,11 @@ fn utf16_native_lone_surrogates_embedded_nul_and_refusals() {
 #[test]
 fn refusal_classes_and_wasm_allocator() {
     // Test limit refusals and repair conflict refusals.
-    let limit_policy_doc = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"line-end-whitespace@1","action":"repair","stages":["repair-input","output-postcondition"]}],"limits":{"bytes":{"min":2,"max":4}}}"#;
-    let policy = match compile_policy(limit_policy_doc) {
-        Ok(p) => p,
-        Err(e) => {
-            assert!(e.is_empty(), "{e}");
-            return;
-        }
-    };
+    let policy = build(&[
+        Set::Any,
+        Set::Action("line-end-whitespace@1", TP_ACTION_REPAIR),
+        Set::Limit(TP_UNIT_BYTES, Some(2), Some(4)),
+    ]);
     let mut budget = tp_budget_t::default();
     // SAFETY: Stack pointer valid.
     unsafe {
@@ -797,43 +958,67 @@ fn refusal_classes_and_wasm_allocator() {
     assert!(tp_wasm_alloc(usize::MAX).is_null());
 }
 
-fn borrowed(
-    policy: *const TpPolicy,
-    call: unsafe extern "C" fn(*const TpPolicy, *mut *const u8, *mut usize) -> TpStatus,
-) -> String {
-    let mut out_ptr: *const u8 = ptr::null();
-    let mut out_len = 0usize;
-    // SAFETY: `policy` is a live handle and the out slots are valid stack locations.
-    unsafe {
-        assert_eq!(
-            call(policy, &raw mut out_ptr, &raw mut out_len),
-            TP_STATUS_OK
-        );
-        String::from_utf8(std::slice::from_raw_parts(out_ptr, out_len).to_vec()).unwrap_or_default()
+/// Apply one valid vector's settings to `builder`.
+fn apply_vector(builder: *mut TpPolicyBuilder, entry: &JcsValue) {
+    let field = |key: &str| entry.as_object().and_then(|entry| entry.get(key));
+    match field("repertoire") {
+        Some(JcsValue::String(any)) => {
+            assert_eq!(any, "any");
+            assert_eq!(apply(builder, Set::Any), TP_STATUS_OK);
+        }
+        Some(JcsValue::Array(packs)) => {
+            for pack in packs {
+                let pack = pack.as_str().unwrap_or_default();
+                assert_eq!(apply(builder, Set::Pack(pack)), TP_STATUS_OK, "{pack}");
+            }
+        }
+        other => assert!(other.is_none(), "repertoire {other:?}"),
     }
-}
-
-fn compile_string(text: &str) -> (TpStatus, *mut TpPolicy, String) {
-    let mut policy: *mut TpPolicy = ptr::null_mut();
-    let mut err_buf = [0u8; 512];
-    let mut err_len = 999usize;
-    // SAFETY: All pointers and capacities match local stack buffers.
-    let status = unsafe {
-        tp_policy_compile_string(
-            text.as_ptr(),
-            text.len(),
-            &raw mut policy,
-            err_buf.as_mut_ptr(),
-            err_buf.len(),
-            &raw mut err_len,
-        )
+    let entries = |key: &str| {
+        field(key)
+            .and_then(JcsValue::as_object)
+            .map(|object| object.entries().to_vec())
+            .unwrap_or_default()
     };
-    let message = String::from_utf8_lossy(err_buf.get(..err_len.min(err_buf.len())).unwrap_or(&[]));
-    (status, policy, message.into_owned())
+    for (rule, action) in entries("rules") {
+        let action = match action.as_str() {
+            Some("reject") => TP_ACTION_REJECT,
+            Some("repair") => TP_ACTION_REPAIR,
+            _ => 0,
+        };
+        assert_eq!(
+            apply(builder, Set::Action(&rule, action)),
+            TP_STATUS_OK,
+            "{rule}"
+        );
+    }
+    for (unit, bounds) in entries("limits") {
+        let unit_id = match unit.as_str() {
+            "bytes" => TP_UNIT_BYTES,
+            "scalars" => TP_UNIT_SCALARS,
+            "utf16" => TP_UNIT_UTF16,
+            "graphemes" => TP_UNIT_GRAPHEMES,
+            _ => 0,
+        };
+        let bound = |key: &str| {
+            bounds
+                .as_object()
+                .and_then(|bounds| bounds.get(key))
+                .and_then(JcsValue::as_u64)
+        };
+        let set = Set::Limit(unit_id, bound("min"), bound("max"));
+        assert_eq!(apply(builder, set), TP_STATUS_OK, "{unit}");
+    }
+    let bom = match field("bom").and_then(JcsValue::as_str) {
+        Some("strip") => TP_BOM_STRIP,
+        Some("text") => TP_BOM_TEXT,
+        _ => 0,
+    };
+    assert_eq!(apply(builder, Set::Bom(bom)), TP_STATUS_OK);
 }
 
 #[test]
-fn policy_strings_compile_format_and_refuse_like_the_vectors() {
+fn policy_strings_parse_build_and_refuse_like_the_vectors() {
     let vectors = JcsValue::parse_with_limits(
         include_bytes!("../../text-policy/spec/vectors/vectors.json"),
         json::ParseLimits::new(1024 * 1024, 32, 4096, 4096),
@@ -864,40 +1049,47 @@ fn policy_strings_compile_format_and_refuse_like_the_vectors() {
     assert!(valid.len() >= 16);
     for (name, entry) in &valid {
         let string = text(entry, "string");
-        for input in [string.clone(), text(entry, "short")] {
-            let (status, handle, message) = compile_string(&input);
-            assert_eq!(status, TP_STATUS_OK, "{name}: {message}");
-            assert_eq!(borrowed(handle, tp_policy_string), string, "{name}");
-            assert_eq!(
-                borrowed(handle, tp_policy_canonical_json),
-                text(entry, "canonical")
-            );
-            assert_eq!(
-                borrowed(handle, tp_policy_digest_hex),
-                text(entry, "sha256")
-            );
-            // SAFETY: `handle` was returned by `tp_policy_compile_string` above.
-            unsafe { tp_policy_free(handle) };
+        let (status, handle, message) = parse(&string);
+        assert_eq!(status, TP_STATUS_OK, "{name}: {message}");
+        assert_eq!(pinned(handle), string, "{name}");
+
+        let builder = new_builder(&text(entry, "edition"));
+        apply_vector(builder, entry);
+        let (status, built, message) = build_from(builder);
+        assert_eq!(status, TP_STATUS_OK, "{name}: {message}");
+        assert_eq!(pinned(built), string, "{name}");
+        // SAFETY: The handles came from this test and are freed once.
+        unsafe {
+            tp_policy_free(handle);
+            tp_policy_free(built);
+            tp_policy_builder_free(builder);
         }
-        let canonical = text(entry, "canonical");
-        let handle = compile_policy(canonical.as_bytes()).unwrap_or(ptr::null_mut());
-        assert_eq!(borrowed(handle, tp_policy_string), string, "{name}");
-        // SAFETY: `handle` was returned by `tp_policy_compile` above.
-        unsafe { tp_policy_free(handle) };
     }
 
     let invalid = group("invalid");
     assert!(invalid.len() >= 40);
     for (name, entry) in &invalid {
-        let (status, handle, message) = compile_string(&text(entry, "string"));
+        let (status, handle, message) = parse(&text(entry, "string"));
         assert_eq!(status, TP_STATUS_POLICY_ERROR, "{name}");
         assert!(handle.is_null(), "{name}");
         assert!(message.contains("(bytes "), "{name}: {message}");
     }
 
-    let prose = "tp1:u18.0.0-e18.0-cldr49-r1:prose@1:latin@1:1529e725d7362277";
-    let (_, _, message) = compile_string(prose);
-    assert!(message.contains("checksum"), "{message}");
+    // The strict reader refuses every short form, even one that expands to a valid policy.
+    let short = group("short");
+    assert!(short.len() >= 10);
+    for (name, entry) in &short {
+        let (status, handle, message) = parse(&text(entry, "short"));
+        assert_eq!(status, TP_STATUS_POLICY_ERROR, "{name}");
+        assert!(handle.is_null(), "{name}");
+        assert!(message.contains("(bytes "), "{name}: {message}");
+        let pinned_text = text(entry, "pinned");
+        let (status, handle, message) = parse(&pinned_text);
+        assert_eq!(status, TP_STATUS_OK, "{name}: {message}");
+        assert_eq!(pinned(handle), pinned_text, "{name}");
+        // SAFETY: `handle` came from `parse` and is freed once.
+        unsafe { tp_policy_free(handle) };
+    }
 
     let mut policy: *mut TpPolicy = ptr::null_mut();
     let mut out_ptr: *const u8 = ptr::null();
@@ -905,7 +1097,7 @@ fn policy_strings_compile_format_and_refuse_like_the_vectors() {
     // SAFETY: Null arguments are rejected before any read or write through them.
     unsafe {
         assert_eq!(
-            tp_policy_compile_string(
+            tp_policy_parse(
                 ptr::null(),
                 4,
                 &raw mut policy,
@@ -916,7 +1108,7 @@ fn policy_strings_compile_format_and_refuse_like_the_vectors() {
             TP_STATUS_INVALID_ARGUMENT
         );
         assert_eq!(
-            tp_policy_compile_string(
+            tp_policy_parse(
                 ptr::null(),
                 0,
                 &raw mut policy,
@@ -936,12 +1128,42 @@ fn policy_strings_compile_format_and_refuse_like_the_vectors() {
     }
 }
 
-const SPACES_AND_DIRECTION_JSON: &[u8] = br#"{"schema":1,"semantics":"core@1","edition":"u18.0.0-e18.0-cldr49-r1","edition_digest":"6e3bbdb93ab00f3514daef71ea439e0e4411688a1dc2f9a39a3e01a801dc8ded","field":null,"ingress":{"mode":"strict","bom":"text"},"repertoire":{"mode":"unrestricted"},"rules":[{"id":"bidi-controls@1","action":"reject","stages":["candidate-rejection","output-rejection"]},{"id":"space-variants@1","action":"reject","stages":["candidate-rejection","output-rejection"]}]}"#;
+/// A pinned string with one changed checksum digit is refused with a diagnostic naming the
+/// checksum and its bytes.
+#[test]
+fn a_changed_checksum_is_refused_at_its_bytes() {
+    let policy = build(&[Set::Preset("label@1"), Set::Any]);
+    let text = pinned(policy);
+    // SAFETY: `policy` came from `build` and is freed once.
+    unsafe { tp_policy_free(policy) };
+    let (body, check) = text.rsplit_once(':').unwrap_or_default();
+    let changed = format!(
+        "{body}:{}{}",
+        check.get(..15).unwrap_or_default(),
+        if check.ends_with('0') { '1' } else { '0' }
+    );
+    let (status, handle, message) = parse(&changed);
+    assert_eq!(status, TP_STATUS_POLICY_ERROR);
+    assert!(handle.is_null());
+    let start = body.len() + 1;
+    assert_eq!(
+        message,
+        format!(
+            "checksum does not match the policy (bytes {start}..{})",
+            start + 16
+        )
+    );
+}
 
-fn report_with_findings_cap(doc: &[u8], text: &str, findings: u32) -> (String, String) {
-    let compiled = compile_policy(doc);
-    assert!(compiled.is_ok(), "{compiled:?}");
-    let policy = compiled.unwrap_or(ptr::null_mut());
+const SPACES_AND_DIRECTION: [&str; 2] = ["bidi-controls@1", "space-variants@1"];
+
+fn report_with_findings_cap(rules: [&str; 2], text: &str, findings: u32) -> (String, String) {
+    let [first, second] = rules;
+    let policy = build(&[
+        Set::Any,
+        Set::Action(first, TP_ACTION_REJECT),
+        Set::Action(second, TP_ACTION_REJECT),
+    ]);
     let mut budget = tp_budget_t::default();
     let mut opts = tp_report_options_t::default();
     // SAFETY: Stack pointers valid.
@@ -979,7 +1201,7 @@ fn report_with_findings_cap(doc: &[u8], text: &str, findings: u32) -> (String, S
 #[test]
 fn a_capped_findings_list_reads_truncated_and_findings_name_their_characters() {
     let text = "a\u{00A0}b\u{00A0}c\u{202E}d";
-    let (whole, refusal) = report_with_findings_cap(SPACES_AND_DIRECTION_JSON, text, 8);
+    let (whole, refusal) = report_with_findings_cap(SPACES_AND_DIRECTION, text, 8);
     assert!(JcsValue::parse_str(&whole).is_ok(), "{whole}");
     assert!(
         whole.contains("\"findings_state\":{\"kind\":\"complete\"}"),
@@ -1002,30 +1224,27 @@ fn a_capped_findings_list_reads_truncated_and_findings_name_their_characters() {
         "{refusal}"
     );
 
-    let (capped, _) = report_with_findings_cap(SPACES_AND_DIRECTION_JSON, text, 1);
+    let (capped, _) = report_with_findings_cap(SPACES_AND_DIRECTION, text, 1);
     assert!(
         capped.contains("\"findings_state\":{\"kind\":\"truncated\"}"),
         "{capped}"
     );
     assert!(capped.contains("\"omitted_findings\":2"), "{capped}");
 
-    let (omitted, _) = report_with_findings_cap(SPACES_AND_DIRECTION_JSON, text, 0);
+    let (omitted, _) = report_with_findings_cap(SPACES_AND_DIRECTION, text, 0);
     assert!(
         omitted.contains("\"findings_state\":{\"kind\":\"omitted\"}"),
         "{omitted}"
     );
 
-    let styled = String::from_utf8_lossy(SPACES_AND_DIRECTION_JSON)
-        .replace("bidi-controls@1", "styled-alphanumerics@1");
-    let (squared, _) = report_with_findings_cap(styled.as_bytes(), "m\u{00B2}", 8);
+    let styled = ["styled-alphanumerics@1", "space-variants@1"];
+    let (squared, _) = report_with_findings_cap(styled, "m\u{00B2}", 8);
     assert!(
         squared.contains("{\"attribution\":{\"kind\":\"exact\",\"source\":1,\"span\":[1,3]},\"decomposition_tag\":\"<super>\",\"kind\":\"styled_compatibility\",\"matcher\":\"styled-alphanumerics@1\",\"name\":\"SUPERSCRIPT TWO\",\"scalar\":178}"),
         "{squared}"
     );
     assert!(whole.contains("\"decomposition_tag\":null"), "{whole}");
 }
-
-const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
 
 fn scripts_utf16(text: &str, budget: &tp_budget_t) -> String {
     let units: Vec<u16> = text.encode_utf16().collect();
@@ -1200,10 +1419,10 @@ fn scripts_json_counts_each_script_extensions_value_within_the_budget() {
     assert!(needed > 8);
 }
 
-/// `tp_editions_json` lists exactly the editions a policy can name: each listed edition compiles
-/// in a policy and counts scripts.
+/// `tp_editions_json` lists exactly the editions a policy can name: a builder starts under each
+/// listed edition, and each counts scripts.
 #[test]
-fn every_listed_edition_compiles() {
+fn every_listed_edition_builds_a_policy() {
     let mut budget = tp_budget_t::default();
     // SAFETY: Stack pointer valid.
     unsafe {
@@ -1225,16 +1444,13 @@ fn every_listed_edition_compiles() {
             .and_then(|object| object.get("id"))
             .and_then(JcsValue::as_str)
             .unwrap_or_default();
-        let doc = format!(
-            r#"{{"schema":1,"edition":"{id}","field":"prose@1","repertoire":{{"mode":"unrestricted"}}}}"#
+        let (status, policy, message) = build_in(id, &[Set::Preset("prose@1"), Set::Any]);
+        assert_eq!(
+            status, TP_STATUS_OK,
+            "{id} is listed but builds no policy: {message}"
         );
-        let policy = compile_policy(doc.as_bytes());
-        assert!(
-            policy.is_ok(),
-            "{id} is listed but does not compile: {policy:?}"
-        );
-        // SAFETY: The handle came from `compile_policy` and is freed once.
-        unsafe { tp_policy_free(policy.unwrap_or(ptr::null_mut())) };
+        // SAFETY: The handle came from `build_in` and is freed once.
+        unsafe { tp_policy_free(policy) };
         let mut needed = 0usize;
         // SAFETY: `id` and `budget` outlive the call; a zero-capacity probe writes only `needed`.
         let status = unsafe {

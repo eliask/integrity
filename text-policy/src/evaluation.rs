@@ -18,9 +18,9 @@ use crate::ledger::replay_entries_tracked;
 use crate::location::{EditMap, EditPass, SourceList, SpanComputeError};
 use crate::profile::{RepairConflictCause, rewrite};
 use crate::{
-    Attribution, BomMode, Budget, Classes, Counts, EncodingFailure, FieldId, FindingKind,
-    IngressConfig, Input, Offset, OffsetUnit, PolicyMatcher, Profile, RepairLedger, RepairRecord,
-    ResolvedPolicy, RuleId, SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit, scan,
+    Attribution, BomMode, Budget, Classes, Counts, EncodingFailure, FindingKind, IngressConfig,
+    Input, Offset, OffsetUnit, Policy, PolicyMatcher, RepairLedger, RepairRecord, RuleId,
+    SourceEncoding, SourceId, SourceInfo, SourceStage, Span, Unit, scan,
 };
 
 const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
@@ -28,13 +28,13 @@ const DECODED_SOURCE: SourceId = SourceId::new(2);
 const OUTPUT_SOURCE: SourceId = SourceId::new(3);
 const REFUSED_CANDIDATE_SOURCE: SourceId = SourceId::new(4);
 
-/// Complete result of an infallible single-field [`Profile::evaluate_with_options`] call.
+/// Complete result of an infallible [`Policy::evaluate_with_options`] call.
 #[must_use]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evaluation<'a> {
     outcome: Outcome<'a>,
     report: Report,
-    policy: PolicyIdentity,
+    edition: Edition,
     _borrow: PhantomData<&'a ()>,
 }
 
@@ -62,9 +62,9 @@ impl<'a> Evaluation<'a> {
         &self.report
     }
 
-    /// Borrow the resolved policy identity under which this evaluation ran.
-    pub const fn policy(&self) -> &PolicyIdentity {
-        &self.policy
+    /// The edition of the policy under which this evaluation ran.
+    pub const fn edition(&self) -> Edition {
+        self.edition
     }
 
     /// Coalesced repair ledger (empty unless repairs occurred on a passing evaluation).
@@ -86,7 +86,7 @@ impl<'a> Evaluation<'a> {
         Ok(Evaluation {
             outcome,
             report: self.report,
-            policy: self.policy,
+            edition: self.edition,
             _borrow: PhantomData,
         })
     }
@@ -100,11 +100,11 @@ pub enum Outcome<'a> {
     Incomplete(Exhaustion),
 }
 
-/// Text accepted by a single-field policy evaluation, bound to its [`PolicyIdentity`].
+/// Text accepted by a policy evaluation, bound to the edition of its policy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Accepted<'a> {
     text: Cow<'a, str>,
-    policy: PolicyIdentity,
+    edition: Edition,
     ledger: RepairLedger,
     edit_map: Option<EditMap>,
     consumed_signature: Option<Span>,
@@ -121,9 +121,9 @@ impl<'a> Accepted<'a> {
         self.text
     }
 
-    /// Policy identity under which this text was accepted.
-    pub const fn policy(&self) -> &PolicyIdentity {
-        &self.policy
+    /// The edition of the policy that accepted this text.
+    pub const fn edition(&self) -> Edition {
+        self.edition
     }
 
     /// Complete coalesced repair ledger proving all authorized edits from decoded input to output.
@@ -139,7 +139,7 @@ impl<'a> Accepted<'a> {
     fn try_into_owned(self) -> Result<Accepted<'static>, Exhaustion> {
         Ok(Accepted {
             text: try_cow_into_owned(self.text)?,
-            policy: self.policy,
+            edition: self.edition,
             ledger: self.ledger,
             edit_map: self.edit_map,
             consumed_signature: self.consumed_signature,
@@ -437,42 +437,6 @@ impl fmt::Display for Exhaustion {
             Self::AllocationFailed => "memory allocation failed",
             Self::Internal => "internal evaluation failure",
         })
-    }
-}
-
-/// Resolved contract identity `(edition, field, policy_digest)` for an evaluation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PolicyIdentity {
-    edition: Edition,
-    field: Option<FieldId>,
-    policy_digest: Option<[u8; 32]>,
-}
-
-impl PolicyIdentity {
-    /// Pinned Unicode, Emoji, and CLDR edition used for evaluation.
-    pub const fn edition(&self) -> Edition {
-        self.edition
-    }
-
-    /// Domain-separated SHA-256 hex digest of the edition manifest.
-    pub const fn edition_digest(&self) -> &'static str {
-        self.edition.digest()
-    }
-
-    /// Asserted catalogue field profile identifier, if any.
-    pub const fn field(&self) -> Option<FieldId> {
-        self.field
-    }
-
-    /// Domain-separated SHA-256 digest of the canonical schema-1 policy document, if available.
-    pub const fn policy_digest(&self) -> Option<[u8; 32]> {
-        self.policy_digest
-    }
-
-    /// Lowercase hex encoding of [`Self::policy_digest`], if available.
-    pub fn policy_digest_hex(&self) -> Option<String> {
-        self.policy_digest
-            .map(|digest| crate::sha256::hex_digest(&digest))
     }
 }
 
@@ -1519,7 +1483,7 @@ enum CoreOutcome {
 }
 
 pub(crate) fn evaluate_one_shot<'a>(
-    profile: &Profile,
+    profile: &Policy,
     input: Input<'a>,
     budget: Budget,
     options: &ReportOptions,
@@ -1528,7 +1492,7 @@ pub(crate) fn evaluate_one_shot<'a>(
 }
 
 fn evaluate_one_shot_with_modes<'a>(
-    profile: &Profile,
+    profile: &Policy,
     input: Input<'a>,
     budget: Budget,
     options: &ReportOptions,
@@ -1536,7 +1500,7 @@ fn evaluate_one_shot_with_modes<'a>(
     allow_nfc_closure_skip: bool,
 ) -> Evaluation<'a> {
     let orig_info = input.source_info(ORIGINAL_SOURCE, SourceStage::Original);
-    let policy = policy_identity(profile);
+    let policy_edition = profile.edition();
 
     let mut mandatory_storage = StorageAccount::new(budget.working_storage_bytes());
     let mut acct = Accounting::new(WorkMeter::new(budget.work()), Some(&mut mandatory_storage));
@@ -1576,7 +1540,7 @@ fn evaluate_one_shot_with_modes<'a>(
                 failure,
                 consumed_signature,
                 orig_info,
-                policy,
+                policy_edition,
                 usage,
             );
         }
@@ -1593,7 +1557,7 @@ fn evaluate_one_shot_with_modes<'a>(
             };
             return incomplete_evaluation(
                 ex,
-                policy,
+                policy_edition,
                 SourceList::from_1(orig_info),
                 options,
                 usage,
@@ -1623,7 +1587,7 @@ fn evaluate_one_shot_with_modes<'a>(
         };
         return incomplete_evaluation(
             Exhaustion::Internal,
-            policy,
+            policy_edition,
             SourceList::from_2(orig_info, dec_info),
             options,
             usage,
@@ -1684,7 +1648,7 @@ fn evaluate_one_shot_with_modes<'a>(
             };
             finish_pass_evaluation(
                 profile,
-                policy,
+                policy_edition,
                 decoded_backup.as_deref(),
                 output_text,
                 ledger,
@@ -1736,7 +1700,7 @@ fn evaluate_one_shot_with_modes<'a>(
             finish_refusal_evaluation(
                 profile,
                 detail,
-                policy,
+                policy_edition,
                 decoded_backup.as_deref(),
                 owned_cand,
                 consumed_signature,
@@ -1763,7 +1727,7 @@ fn evaluate_one_shot_with_modes<'a>(
             };
             incomplete_evaluation(
                 ex,
-                policy,
+                policy_edition,
                 SourceList::from_2(orig_info, dec_info),
                 options,
                 usage,
@@ -1774,7 +1738,7 @@ fn evaluate_one_shot_with_modes<'a>(
 
 #[allow(clippy::too_many_arguments)]
 fn run_core_with_modes(
-    profile: &Profile,
+    profile: &Policy,
     decoded: &str,
     output_limit: u64,
     decoded_already_charged: bool,
@@ -1787,7 +1751,7 @@ fn run_core_with_modes(
 ) -> CoreOutcome {
     let plan = profile.plan();
     let edition = plan.edition;
-    let packs = profile.resolved_policy().repertoire().pack_set();
+    let packs = profile.repertoire().pack_set();
     if allow_fast_path && plan.supports_clean_fast_path() {
         match crate::fast_path::try_clean_fast_path(
             plan,
@@ -2211,8 +2175,8 @@ fn check_matchers_with_triggers(
 
 #[allow(clippy::too_many_arguments)]
 fn finish_pass_evaluation<'a>(
-    profile: &Profile,
-    policy: PolicyIdentity,
+    profile: &Policy,
+    policy_edition: Edition,
     decoded_override: Option<&str>,
     output_text: Cow<'a, str>,
     ledger: RepairLedger,
@@ -2229,7 +2193,7 @@ fn finish_pass_evaluation<'a>(
     usage: &mut ExecutionUsage,
 ) -> Evaluation<'a> {
     let edition = profile.edition();
-    let resolved = profile.resolved_policy();
+    let resolved = profile;
     let decoded = decoded_override.unwrap_or(&output_text);
     let (input_counts, candidate_counts, output_counts, counts_state) = if options.counts {
         compute_pass_counts(
@@ -2303,7 +2267,7 @@ fn finish_pass_evaluation<'a>(
 
     let accepted = Accepted {
         text: output_text,
-        policy,
+        edition: policy_edition,
         ledger,
         edit_map: accepted_edit_map,
         consumed_signature,
@@ -2328,16 +2292,16 @@ fn finish_pass_evaluation<'a>(
     Evaluation {
         outcome: Outcome::Pass(accepted),
         report,
-        policy,
+        edition: policy_edition,
         _borrow: PhantomData,
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn finish_refusal_evaluation<'a>(
-    profile: &Profile,
+    profile: &Policy,
     detail: RefusalDetail,
-    policy: PolicyIdentity,
+    policy_edition: Edition,
     decoded_override: Option<&str>,
     owned_candidate: Option<Cow<'a, str>>,
     consumed_signature: Option<Span>,
@@ -2352,7 +2316,7 @@ fn finish_refusal_evaluation<'a>(
 ) -> Evaluation<'a> {
     let orig_id = orig_info.id();
     let edition = profile.edition();
-    let resolved = profile.resolved_policy();
+    let resolved = profile;
     let plan = profile.plan();
     let mut sources = SourceList::from_2(orig_info, dec_info);
 
@@ -2685,16 +2649,8 @@ fn finish_refusal_evaluation<'a>(
     Evaluation {
         outcome: Outcome::Refuse(refused),
         report,
-        policy,
+        edition: policy_edition,
         _borrow: PhantomData,
-    }
-}
-
-fn policy_identity(profile: &Profile) -> PolicyIdentity {
-    PolicyIdentity {
-        edition: profile.edition(),
-        field: profile.field_id(),
-        policy_digest: Some(profile.digest_bytes()),
     }
 }
 
@@ -2720,7 +2676,7 @@ fn invalid_encoding_evaluation<'a>(
     failure: EncodingFailure,
     consumed_signature: Option<Span>,
     orig_info: SourceInfo,
-    policy: PolicyIdentity,
+    policy_edition: Edition,
     usage: ExecutionUsage,
 ) -> Evaluation<'a> {
     let orig_id = orig_info.id();
@@ -2755,14 +2711,14 @@ fn invalid_encoding_evaluation<'a>(
     Evaluation {
         outcome: Outcome::Refuse(refused),
         report,
-        policy,
+        edition: policy_edition,
         _borrow: PhantomData,
     }
 }
 
 fn incomplete_evaluation<'a>(
     exhaustion: Exhaustion,
-    policy: PolicyIdentity,
+    policy_edition: Edition,
     sources: SourceList,
     options: &ReportOptions,
     usage: ExecutionUsage,
@@ -2803,7 +2759,7 @@ fn incomplete_evaluation<'a>(
     Evaluation {
         outcome: Outcome::Incomplete(exhaustion),
         report,
-        policy,
+        edition: policy_edition,
         _borrow: PhantomData,
     }
 }
@@ -3051,7 +3007,7 @@ impl<'a> Iterator for ProvenanceReplayEntries<'a> {
 fn reconstruct_stage_text(
     decoded: &str,
     provenance: &Provenance,
-    resolved: &ResolvedPolicy,
+    resolved: &Policy,
     exclude_non_nfc: bool,
     acct: &mut Accounting<'_>,
 ) -> Result<Option<TrackedString>, Exhaustion> {
@@ -3080,7 +3036,7 @@ fn compute_pass_counts(
     output: &str,
     ledger: &RepairLedger,
     fast_counts: Option<Counts>,
-    resolved: &ResolvedPolicy,
+    resolved: &Policy,
     acct: &mut Accounting<'_>,
 ) -> (Option<Counts>, Option<Counts>, Option<Counts>, SectionState) {
     if ledger.is_empty()
@@ -3176,7 +3132,7 @@ fn compute_refuse_counts(
     stage: Option<StageKind>,
     reason: &RefusalReason,
     provenance: &Provenance,
-    resolved: &ResolvedPolicy,
+    resolved: &Policy,
     mandatory_counts: Option<Counts>,
     acct: &mut Accounting<'_>,
 ) -> (Option<Counts>, Option<Counts>, Option<Counts>, SectionState) {
@@ -3501,7 +3457,7 @@ fn collect_observations(
 
 #[allow(clippy::indexing_slicing)] // Unit selects fixed 4-element array slots.
 fn build_limit_reports(
-    resolved: &ResolvedPolicy,
+    resolved: &Policy,
     exceeded: &[Option<MaxLimitViolation>; 4],
     counts: Option<Counts>,
     output_bytes: Option<u64>,
@@ -3556,10 +3512,10 @@ mod slice_b_tests {
     #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
     use super::*;
-    use crate::{Limits, PackId, PackSet, PolicyBuilder, Repertoire};
+    use crate::{Action, LimitBounds, PackId, PackSet, PolicyBuilder, PresetId, Repertoire};
 
     fn assert_eval_parity(actual: &Evaluation<'_>, oracle: &Evaluation<'_>, ctx: &str) {
-        assert_eq!(actual.policy(), oracle.policy(), "{ctx}: policy");
+        assert_eq!(actual.edition(), oracle.edition(), "{ctx}: edition");
         assert_eq!(actual.outcome(), oracle.outcome(), "{ctx}: outcome");
         let ar = actual.report();
         let or = oracle.report();
@@ -3727,16 +3683,13 @@ mod slice_b_tests {
         let budget = Budget::for_max_input(65_536);
 
         for &edition in Edition::installed() {
-            for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+            for field in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
                 for (rep_name, rep) in &repertoires {
-                    let profile = Profile::from_field(
-                        edition,
-                        field,
-                        rep.clone(),
-                        Limits::empty(),
-                        IngressConfig::default(),
-                    )
-                    .unwrap();
+                    let profile = PolicyBuilder::new(edition)
+                        .preset(field)
+                        .repertoire(rep.clone())
+                        .build()
+                        .unwrap();
                     for text in &samples {
                         for opts in &option_sets {
                             let actual = evaluate_one_shot_with_modes(
@@ -3769,14 +3722,36 @@ mod slice_b_tests {
 
     #[test]
     fn differential_fast_path_limits_and_output_cap() {
-        let mut limits = Limits::empty();
-        limits.bytes.min = Some(2);
-        limits.bytes.max = Some(20);
-        limits.scalars.min = Some(2);
-        limits.scalars.max = Some(10);
-        limits.utf16.max = Some(12);
-        limits.graphemes.min = Some(2);
-        limits.graphemes.max = Some(10);
+        let limits = [
+            (
+                Unit::Bytes,
+                LimitBounds {
+                    min: Some(2),
+                    max: Some(20),
+                },
+            ),
+            (
+                Unit::Scalars,
+                LimitBounds {
+                    min: Some(2),
+                    max: Some(10),
+                },
+            ),
+            (
+                Unit::Utf16Units,
+                LimitBounds {
+                    min: None,
+                    max: Some(12),
+                },
+            ),
+            (
+                Unit::Graphemes,
+                LimitBounds {
+                    min: Some(2),
+                    max: Some(10),
+                },
+            ),
+        ];
 
         let budget = Budget::for_max_input(1024);
         let opts = ReportOptions::new()
@@ -3786,20 +3761,22 @@ mod slice_b_tests {
             .refused_candidate(true)
             .edit_map(true);
 
-        for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
+        for field in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
             for rep in [
                 Repertoire::packs(PackId::LATIN_V1.into()),
                 Repertoire::packs(PackSet::MULTILINGUAL_LIMITED),
                 Repertoire::unrestricted(),
             ] {
-                let profile = Profile::from_field(
-                    Edition::U18_0_2026,
-                    field,
-                    rep,
-                    limits,
-                    IngressConfig::default(),
-                )
-                .unwrap();
+                let profile = limits
+                    .iter()
+                    .fold(
+                        PolicyBuilder::new(Edition::U18_0_2026)
+                            .preset(field)
+                            .repertoire(rep),
+                        |builder, &(unit, bounds)| builder.limit(unit, bounds),
+                    )
+                    .build()
+                    .unwrap();
                 for text in [
                     "",
                     "a",
@@ -3843,23 +3820,23 @@ mod slice_b_tests {
 
     #[test]
     fn fast_path_work_budgets_are_strictly_monotonic_from_zero() {
-        let prose_lat = Profile::field(Edition::U18_0_2026, "prose@1", PackId::LATIN_V1).unwrap();
-        let label_multi = Profile::field(
-            Edition::U18_0_2026,
-            "label@1",
-            PackSet::MULTILINGUAL_LIMITED,
-        )
-        .unwrap();
-        let prose_open = Profile::from_field(
-            Edition::U18_0_2026,
-            FieldId::PROSE_V1,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
+        let prose_lat = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
+            .build()
+            .unwrap();
+        let label_multi = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::LABEL_V1)
+            .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+            .build()
+            .unwrap();
+        let prose_open = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
 
-        let cases: &[(&Profile, &str)] = &[
+        let cases: &[(&Policy, &str)] = &[
             (&prose_lat, ""),
             (&prose_lat, "Plain ASCII field with no repairs."),
             (&prose_lat, &"a".repeat(300)),
@@ -3926,15 +3903,12 @@ mod slice_b_tests {
         for &edition in Edition::installed() {
             // 1. Every marked spelling of every pack, with Hangul and contextual triggers.
             for &pack in PackId::ALL {
-                for field in [FieldId::PROSE_V1, FieldId::LABEL_V1] {
-                    let profile = Profile::from_field(
-                        edition,
-                        field,
-                        Repertoire::packs(PackSet::single(pack)),
-                        Limits::empty(),
-                        IngressConfig::default(),
-                    )
-                    .unwrap();
+                for field in [PresetId::PROSE_V1, PresetId::LABEL_V1] {
+                    let profile = PolicyBuilder::new(edition)
+                        .preset(field)
+                        .repertoire(Repertoire::packs(PackSet::single(pack)))
+                        .build()
+                        .unwrap();
                     for spelling in pack.marked_spellings(edition) {
                         for text in [
                             spelling.clone(),
@@ -3968,9 +3942,16 @@ mod slice_b_tests {
             }
 
             // 2. Hangul L+V, L+V+T, LV+T and contextual triggers under CJK and MULTILINGUAL.
-            let multi = Profile::field(edition, "prose@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
-            let multi_label =
-                Profile::field(edition, "label@1", PackSet::MULTILINGUAL_LIMITED).unwrap();
+            let multi = PolicyBuilder::new(edition)
+                .preset(PresetId::PROSE_V1)
+                .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+                .build()
+                .unwrap();
+            let multi_label = PolicyBuilder::new(edition)
+                .preset(PresetId::LABEL_V1)
+                .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+                .build()
+                .unwrap();
             for profile in [&multi, &multi_label] {
                 for text in [
                     "\u{1100}\u{1161}",
@@ -4012,12 +3993,12 @@ mod slice_b_tests {
         //    Before NFC: U+0303 has Thai in Script_Extensions, so ZWSP is retained.
         //    After NFC: U+00E3 (ã) lacks Thai, so invisibles@1 MUST refuse ZWSP!
         let witness = "\u{0061}\u{0303}\u{200B}\u{0E01}";
-        let custom_unrestricted = PolicyBuilder::new()
+        let custom_unrestricted = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
-            .repair(RuleId::PASTE_DEBRIS_V1)
-            .repair(RuleId::NON_NFC_V1)
-            .reject(RuleId::INVISIBLES_V1)
-            .compile()
+            .action(RuleId::PASTE_DEBRIS_V1, Action::Repair)
+            .action(RuleId::NON_NFC_V1, Action::Repair)
+            .action(RuleId::INVISIBLES_V1, Action::Reject)
+            .build()
             .unwrap();
         let ev_witness = custom_unrestricted.evaluate_with_options(witness, budget, &opts);
         let Outcome::Refuse(refused) = ev_witness.outcome() else {
@@ -4032,34 +4013,27 @@ mod slice_b_tests {
             &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
         );
         // Restricted prose@1 MUST also refuse the witness cleanly.
-        let multi = Profile::field(
-            Edition::U18_0_2026,
-            "prose@1",
-            PackSet::MULTILINGUAL_LIMITED,
-        )
-        .unwrap();
+        let multi = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::packs(PackSet::MULTILINGUAL_LIMITED))
+            .build()
+            .unwrap();
         let ev_restricted = multi.evaluate_with_options(witness, budget, &opts);
         assert!(matches!(ev_restricted.outcome(), Outcome::Refuse(_)));
     }
 
     #[test]
     fn exhaustive_all_scalars_clean_tables_match_run_core() {
-        let prose_open = Profile::from_field(
-            Edition::U18_0_2026,
-            FieldId::PROSE_V1,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
-        let label_open = Profile::from_field(
-            Edition::U18_0_2026,
-            FieldId::LABEL_V1,
-            Repertoire::unrestricted(),
-            Limits::empty(),
-            IngressConfig::default(),
-        )
-        .unwrap();
+        let prose_open = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::PROSE_V1)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
+        let label_open = PolicyBuilder::new(Edition::U18_0_2026)
+            .preset(PresetId::LABEL_V1)
+            .repertoire(Repertoire::unrestricted())
+            .build()
+            .unwrap();
         let budget = Budget::for_max_input(1024);
         let opts = ReportOptions::new().counts(false).findings(0);
 

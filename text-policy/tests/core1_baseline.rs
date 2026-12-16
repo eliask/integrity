@@ -1,12 +1,12 @@
-//! Pre-1.0 examples from `spec/core-1.md`, projected onto `core@1` through `PolicySpec`
-//! and `Profile::evaluate_with_options` while keeping `spec/vectors/core-1-baseline.json` intact.
+//! Pre-1.0 examples from `spec/core-1.md`, projected onto `core@1` through `PolicyBuilder`
+//! and `Policy::evaluate_with_options` while keeping `spec/vectors/core-1-baseline.json` intact.
 #![forbid(unsafe_code)]
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
 mod json;
-use json::{JcsInt, JcsObject, JcsValue, ParseLimits};
+use json::{JcsObject, JcsValue, ParseLimits};
 
 mod support {
     pub mod replay;
@@ -19,10 +19,10 @@ use std::ops::Range;
 
 use text_policy::Edition;
 use text_policy::{
-    Attribution, Budget, BuildError, DecidingTarget, Exhaustion, FindingKind, FitBoundary, Input,
-    Offset, Outcome, PolicyBuilder, PolicyDocumentError, PolicyMatcher, PolicySpec, Profile,
-    RefusalClass, RefusalReason, RepairConflictCause, Repertoire, ReportOptions, ResolvedPolicy,
-    RuleId, SourceId, Span, SpanSet, Unit, decode_ingress,
+    Action, Attribution, Budget, BuildError, DecidingTarget, Exhaustion, FindingKind, FitBoundary,
+    IngressConfig, IngressMode, Input, LimitBounds, Offset, Outcome, PackId, PackSet, Policy,
+    PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, RepairConflictCause,
+    Repertoire, ReportOptions, RuleId, SourceId, Span, SpanSet, Unit, decode_ingress,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -105,105 +105,48 @@ fn parse_limit_entry(val: &JcsValue) -> (Unit, u64) {
     )
 }
 
-fn jcs_obj(entries: Vec<(&str, JcsValue)>) -> JcsValue {
-    let mut obj = JcsObject::new();
-    for (k, v) in entries {
-        obj.insert_unique(k.to_owned(), v).unwrap();
-    }
-    JcsValue::Object(obj)
-}
-
-fn build_policy_spec_json(policy: &JcsObject) -> String {
-    let edition = Edition::U18_0_2026;
+/// The fixture's `{field, packs, reject, repair, limits}` description as a policy under the
+/// fixture's edition.
+fn build_policy(policy: &JcsObject) -> Result<Policy, BuildError> {
     let packs = optional_list(policy, "packs");
     let rejects = optional_list(policy, "reject");
     let repairs = optional_list(policy, "repair");
-    let limits = optional_list(policy, "limits");
+    let rule = |id: &JcsValue| RuleId::from_id(id.as_str().unwrap()).unwrap();
 
     let repertoire = if packs.is_empty() {
-        jcs_obj(vec![("mode", JcsValue::String("unrestricted".to_owned()))])
+        Repertoire::unrestricted()
     } else {
-        jcs_obj(vec![
-            ("mode", JcsValue::String("packs".to_owned())),
-            ("packs", JcsValue::Array(packs.to_vec())),
-        ])
+        Repertoire::packs(
+            PackSet::new(
+                packs
+                    .iter()
+                    .map(|pack| PackId::from_id(pack.as_str().unwrap()).unwrap()),
+            )
+            .unwrap(),
+        )
     };
-
-    let mut root_entries = vec![
-        ("schema", JcsValue::Integer(JcsInt::new(1).unwrap())),
-        ("edition", JcsValue::String(edition.id().to_owned())),
-        ("repertoire", repertoire),
-    ];
-
-    if !limits.is_empty() {
-        let mut unit_entries = Vec::new();
-        for item in limits {
-            let (unit, max) = parse_limit_entry(item);
-            unit_entries.push((
-                unit.id(),
-                jcs_obj(vec![("max", JcsValue::Integer(JcsInt::new(max).unwrap()))]),
-            ));
-        }
-        root_entries.push(("limits", jcs_obj(unit_entries)));
-    }
-
-    if let Some(field_val) = policy.get("field") {
+    let mut builder = PolicyBuilder::new(Edition::U18_0_2026).repertoire(repertoire);
+    if let Some(field) = policy.get("field") {
         assert!(rejects.is_empty() && repairs.is_empty());
-        root_entries.push(("field", field_val.clone()));
-    } else {
-        root_entries.push(("semantics", JcsValue::String("core@1".to_owned())));
-        root_entries.push((
-            "edition_digest",
-            JcsValue::String(edition.digest().to_owned()),
-        ));
-        root_entries.push(("field", JcsValue::Null));
-        root_entries.push((
-            "ingress",
-            jcs_obj(vec![
-                ("mode", JcsValue::String("strict".to_owned())),
-                ("bom", JcsValue::String("text".to_owned())),
-            ]),
-        ));
-
-        let mut rules = Vec::new();
-        for id in rejects {
-            rules.push(jcs_obj(vec![
-                ("action", JcsValue::String("reject".to_owned())),
-                ("id", id.clone()),
-                (
-                    "stages",
-                    JcsValue::Array(vec![
-                        JcsValue::String("candidate-rejection".to_owned()),
-                        JcsValue::String("output-rejection".to_owned()),
-                    ]),
-                ),
-            ]));
-        }
-        for id in repairs {
-            rules.push(jcs_obj(vec![
-                ("action", JcsValue::String("repair".to_owned())),
-                ("id", id.clone()),
-                (
-                    "stages",
-                    JcsValue::Array(vec![
-                        JcsValue::String("repair-input".to_owned()),
-                        JcsValue::String("output-postcondition".to_owned()),
-                    ]),
-                ),
-            ]));
-        }
-        root_entries.push(("rules", JcsValue::Array(rules)));
+        builder = builder.preset(PresetId::from_id(field.as_str().unwrap()).unwrap());
     }
-
-    jcs_obj(root_entries).to_canonical_string()
-}
-
-fn resolve_profile(policy: &JcsObject) -> (ResolvedPolicy, Profile) {
-    let json = build_policy_spec_json(policy);
-    let spec = PolicySpec::parse_str(&json).unwrap();
-    let resolved = spec.resolve().unwrap();
-    let profile = Profile::from_resolved_policy(resolved.clone()).unwrap();
-    (resolved, profile)
+    for id in rejects {
+        builder = builder.action(rule(id), Action::Reject);
+    }
+    for id in repairs {
+        builder = builder.action(rule(id), Action::Repair);
+    }
+    for item in optional_list(policy, "limits") {
+        let (unit, max) = parse_limit_entry(item);
+        builder = builder.limit(
+            unit,
+            LimitBounds {
+                min: None,
+                max: Some(max),
+            },
+        );
+    }
+    builder.build()
 }
 
 fn span(start: Offset, end: Offset) -> Span {
@@ -227,7 +170,7 @@ fn expected_attribution(expected: &JcsObject, input_len: usize) -> Attribution {
 
 fn assert_refusal(
     ev: &text_policy::Evaluation<'_>,
-    resolved: &ResolvedPolicy,
+    policy: &Policy,
     input: &[u8],
     expected: &JcsObject,
     id: &str,
@@ -397,7 +340,7 @@ fn assert_refusal(
         // Decoded-candidate vs output NFC witness.
         let decoded = match decode_ingress(
             Input::utf8_bytes(input),
-            resolved.ingress(),
+            IngressConfig::new(IngressMode::Strict, policy.bom()),
             ORIG,
             SourceId::new(2),
             BUDGET,
@@ -457,9 +400,8 @@ fn refusal_examples() {
             // Pre-1.0 baseline expected Repertoire on "\u{0301}a" under prose@1 + latin@1;
             // unified core@1 prose@1 includes detached-marks@1 (priority 21 < Repertoire 24).
             let input = hex_bytes(jcs_str(case, "input_hex"));
-            let (_resolved, profile) = resolve_profile(policy);
-            let ev =
-                profile.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+            let built = build_policy(policy).unwrap();
+            let ev = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
             let Outcome::Refuse(refused) = ev.outcome() else {
                 panic!("refusal-11: expected Refuse");
             };
@@ -484,30 +426,19 @@ fn refusal_examples() {
             // Historical pre-core@1 fixture requests repair(emoji@1).
             // core@1 explicitly rejects emoji@1 as a repair rule.
             assert!(!RuleId::EMOJI_V1.descriptor().is_repairable());
-            assert_eq!(RuleId::EMOJI_V1.repair_priority(), None);
-            let spec_json = build_policy_spec_json(policy);
             assert_eq!(
-                PolicySpec::parse_str(&spec_json).unwrap().resolve(),
-                Err(PolicyDocumentError::NoRepair)
+                build_policy(policy),
+                Err(BuildError::NoRepair(RuleId::EMOJI_V1))
             );
-            assert!(matches!(
-                PolicyBuilder::new()
-                    .edition(Edition::U18_0_2026)
-                    .repertoire(Repertoire::unrestricted())
-                    .reject(RuleId::BIDI_CONTROLS_V1)
-                    .repair(RuleId::EMOJI_V1)
-                    .build(),
-                Err(BuildError::NoRepair(_))
-            ));
             continue;
         }
 
         let input = hex_bytes(jcs_str(case, "input_hex"));
-        let (resolved, profile) = resolve_profile(policy);
-        let ev = profile.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+        let built = build_policy(policy).unwrap();
+        let ev = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
         assert_refusal(
             &ev,
-            &resolved,
+            &built,
             &input,
             jcs_field(case, "expected").as_object().unwrap(),
             id,
@@ -573,9 +504,9 @@ fn worked_ledgers() {
 
         let input = hex_bytes(jcs_str(case, "input_hex"));
         let expected_output = hex_bytes(jcs_str(case, "expected_output_hex"));
-        let (resolved, profile) = resolve_profile(jcs_field(case, "policy").as_object().unwrap());
+        let built = build_policy(jcs_field(case, "policy").as_object().unwrap()).unwrap();
 
-        let ev = profile.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+        let ev = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
         let acc = ev
             .accepted()
             .unwrap_or_else(|| panic!("{id}: expected Pass, got {:?}", ev.outcome()));
@@ -583,7 +514,7 @@ fn worked_ledgers() {
 
         let decoded = std::str::from_utf8(&input).unwrap();
         assert_eq!(
-            acc.ledger().replay(decoded, &resolved),
+            acc.ledger().replay(decoded, &built),
             Ok(acc.as_str().to_owned()),
             "{id}"
         );
@@ -595,7 +526,7 @@ fn worked_ledgers() {
                     .map(Into::into)
                     .collect::<Vec<_>>(),
                 decoded,
-                &resolved,
+                &built,
             ),
             Ok(acc.as_str().to_owned()),
             "{id}"
@@ -723,11 +654,11 @@ fn equivalence_pairs() {
         for policy_val in jcs_list(case, "policies") {
             let policy = policy_val.as_object().unwrap();
             let ctx = format!("{id} under {}", jcs_str(policy, "field"));
-            let (resolved, profile) = resolve_profile(policy);
+            let built = build_policy(policy).unwrap();
             let ev_first =
-                profile.evaluate_with_options(Input::utf8_bytes(&first), BUDGET, &FULL_OPTIONS);
+                built.evaluate_with_options(Input::utf8_bytes(&first), BUDGET, &FULL_OPTIONS);
             let ev_second =
-                profile.evaluate_with_options(Input::utf8_bytes(&second), BUDGET, &FULL_OPTIONS);
+                built.evaluate_with_options(Input::utf8_bytes(&second), BUDGET, &FULL_OPTIONS);
 
             let second_acc = ev_second
                 .accepted()
@@ -736,7 +667,7 @@ fn equivalence_pairs() {
             if let Some(refusal) = expected.get("first_refusal") {
                 assert_refusal(
                     &ev_first,
-                    &resolved,
+                    &built,
                     &first,
                     refusal.as_object().unwrap(),
                     &ctx,
@@ -851,14 +782,13 @@ fn limit_cases() {
 
         let input = hex_bytes(jcs_str(case, "input_hex"));
         let policy = jcs_field(case, "policy").as_object().unwrap();
-        let (resolved, profile) = resolve_profile(policy);
+        let built = build_policy(policy).unwrap();
         let expected = jcs_field(case, "expected").as_object().unwrap();
 
         if direct_ids.contains(id) {
             assert!(case.get("budget").is_none(), "{id}");
-            let ev =
-                profile.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
-            assert_refusal(&ev, &resolved, &input, expected, id);
+            let ev = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+            assert_refusal(&ev, &built, &input, expected, id);
 
             let Outcome::Refuse(refused) = ev.outcome() else {
                 panic!("{id}: expected Refuse");
@@ -892,7 +822,7 @@ fn limit_cases() {
         let mut actual_first_refuse = None;
         for w in 0..=40u64 {
             let b = BUDGET.with_work(w);
-            let ev = profile.evaluate_with_options(Input::utf8_bytes(&input), b, &MINIMAL_OPTIONS);
+            let ev = built.evaluate_with_options(Input::utf8_bytes(&input), b, &MINIMAL_OPTIONS);
             if matches!(ev.outcome(), Outcome::Refuse(_)) {
                 actual_first_refuse = Some(w);
                 break;
@@ -905,8 +835,7 @@ fn limit_cases() {
             proj.core1_refuse_work
         );
         let low = BUDGET.with_work(proj.core1_incomplete_work);
-        let ev_low =
-            profile.evaluate_with_options(Input::utf8_bytes(&input), low, &MINIMAL_OPTIONS);
+        let ev_low = built.evaluate_with_options(Input::utf8_bytes(&input), low, &MINIMAL_OPTIONS);
         assert_eq!(
             ev_low.outcome(),
             &Outcome::Incomplete(Exhaustion::Work),
@@ -916,7 +845,7 @@ fn limit_cases() {
 
         let high = BUDGET.with_work(proj.core1_refuse_work);
         let ev_high =
-            profile.evaluate_with_options(Input::utf8_bytes(&input), high, &MINIMAL_OPTIONS);
+            built.evaluate_with_options(Input::utf8_bytes(&input), high, &MINIMAL_OPTIONS);
         let Outcome::Refuse(refused) = ev_high.outcome() else {
             panic!(
                 "{id}: expected Refuse at work={}, got {:?}",
@@ -947,13 +876,13 @@ fn limit_cases() {
         if id == "repaired-limit-priority-scalars" {
             // accounting-v1.json pins Input::str("ab\rc") at work 16 (Incomplete) -> 17 (Refuse).
             let text = std::str::from_utf8(&input).unwrap();
-            let ev_low = profile.evaluate_with_options(
+            let ev_low = built.evaluate_with_options(
                 Input::str(text),
                 BUDGET.with_work(16),
                 &MINIMAL_OPTIONS,
             );
             assert_eq!(ev_low.outcome(), &Outcome::Incomplete(Exhaustion::Work));
-            let ev_high = profile.evaluate_with_options(
+            let ev_high = built.evaluate_with_options(
                 Input::str(text),
                 BUDGET.with_work(17),
                 &MINIMAL_OPTIONS,
@@ -970,8 +899,7 @@ fn limit_cases() {
         }
 
         // With generous work, verify exact FitBoundary and full report semantics.
-        let ev_full =
-            profile.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
+        let ev_full = built.evaluate_with_options(Input::utf8_bytes(&input), BUDGET, &FULL_OPTIONS);
         let Outcome::Refuse(refused_full) = ev_full.outcome() else {
             panic!("{id}: expected Refuse under generous budget");
         };

@@ -336,7 +336,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       client,
       sessionId: "embed-b",
       initialText: "\\u202Etxt.exe",
-      initialRuleOverrides: { "bidi-controls@1": "off" },
+      initialRuleOverrides: { "bidi-controls@1": "permit" },
     });
     const textB = createMarkedTextView(document.getElementById("mount-b-text"), {
       showControls: false,
@@ -565,7 +565,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       const ta = document.querySelector('textarea[data-role="text-input"]');
       ta.setSelectionRange(2, 4);
       const sel = document.querySelector('select[data-rule-id="paste-debris@1"]');
-      sel.value = 'off';
+      sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(

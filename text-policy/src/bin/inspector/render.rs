@@ -4,11 +4,11 @@ use std::io::{self, Write};
 
 use bounded_unicode::anatomy::DecodeFailure;
 use text_policy::{
-    Affinity, Attribution, Counts, DecidingRefusal, DecidingTarget, Edition, EncodingFailure,
-    Evaluation, Exhaustion, FindingKind, FitBoundary, LimitReport, MeasureReport, Offset,
-    OffsetUnit, Outcome, PolicyFinding, PolicyIdentity, PolicyMatcher, RefusalClass, RefusalReason,
-    RepairConflictCause, RepairImpact, RepairRecord, ResolvedPolicy, SectionState, SourceEncoding,
-    SourceId, SourceInfo, SourceStage, Span, TextObservation, escape,
+    Affinity, Attribution, BomMode, Counts, DecidingRefusal, DecidingTarget, Edition,
+    EncodingFailure, Evaluation, Exhaustion, FindingKind, FitBoundary, LimitBounds, LimitReport,
+    MeasureReport, Offset, OffsetUnit, Outcome, Policy, PolicyFinding, PolicyMatcher, RefusalClass,
+    RefusalReason, RepairConflictCause, RepairImpact, RepairRecord, SectionState, SourceEncoding,
+    SourceId, SourceInfo, SourceStage, Span, TextObservation, Unit, escape,
 };
 
 use super::{Args, Check, RawDiagnostics, RawObservation, Status, Target, names};
@@ -821,41 +821,29 @@ pub(super) fn json_deciding_refusal(
     write!(out, ",\"source\":{}}}", deciding.source().raw())
 }
 
-pub(super) fn json_policy(
-    out: &mut impl Write,
-    identity: &PolicyIdentity,
-    resolved: &ResolvedPolicy,
-) -> io::Result<()> {
-    let ed = identity.edition();
+/// The label a reader sees for a policy: the preset whose rules it has exactly, or `Custom`.
+pub(super) fn policy_label(policy: &Policy) -> &'static str {
+    policy.preset().map_or("Custom", |preset| preset.as_str())
+}
+
+pub(super) fn json_policy(out: &mut impl Write, policy: &Policy) -> io::Result<()> {
+    let ed = policy.edition();
     write!(out, "{{\"semantics\":\"core@1\",\"edition\":")?;
     json_string(out, ed.id())?;
     write!(out, ",\"edition_digest\":")?;
     json_string(out, ed.digest())?;
     write!(
         out,
-        ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\",\"field\":",
+        ",\"unicode\":\"{}\",\"emoji\":\"{}\",\"cldr\":\"{}\",\"label\":",
         ed.unicode_version(),
         ed.emoji_version(),
         ed.cldr_version()
     )?;
-    if let Some(field) = identity.field() {
-        json_string(out, field.as_str())?;
-    } else {
-        write!(out, "null")?;
-    }
-    write!(out, ",\"policy_digest\":")?;
-    if let Some(hex) = identity.policy_digest_hex() {
-        json_string(out, &hex)?;
-    } else {
-        write!(out, "null")?;
-    }
+    json_string(out, policy_label(policy))?;
     write!(out, ",\"policy_string\":")?;
-    match resolved.to_policy_string() {
-        Ok(policy_string) => json_string(out, &policy_string)?,
-        Err(_) => write!(out, "null")?,
-    }
+    json_string(out, policy.as_str())?;
     write!(out, ",\"repertoire\":")?;
-    if let Some(packs) = resolved.repertoire().pack_set() {
+    if let Some(packs) = policy.repertoire().pack_set() {
         write!(out, "{{\"mode\":\"packs\",\"packs\":[")?;
         for (i, pack) in packs.iter().enumerate() {
             comma(out, i)?;
@@ -866,16 +854,74 @@ pub(super) fn json_policy(
         write!(out, "{{\"mode\":\"unrestricted\"}}")?;
     }
     write!(out, ",\"rules\":[")?;
-    for (i, entry) in resolved.rules().iter().enumerate() {
+    for (i, (rule, action)) in policy.rules().enumerate() {
         comma(out, i)?;
         write!(
             out,
             "{{\"id\":\"{}\",\"action\":\"{}\"}}",
-            entry.id.as_str(),
-            entry.action.as_str()
+            rule.as_str(),
+            action.as_str()
         )?;
     }
-    write!(out, "]}}")
+    write!(out, "],\"limits\":[")?;
+    for (i, (unit, bounds)) in policy_limits(policy).enumerate() {
+        comma(out, i)?;
+        write!(out, "{{\"unit\":\"{}\",\"min\":", unit.id())?;
+        match bounds.min {
+            Some(min) => write!(out, "{min}")?,
+            None => write!(out, "null")?,
+        }
+        write!(out, ",\"max\":")?;
+        match bounds.max {
+            Some(max) => write!(out, "{max}")?,
+            None => write!(out, "null")?,
+        }
+        write!(out, "}}")?;
+    }
+    write!(out, "],\"bom\":\"{}\"}}", policy.bom().as_str())
+}
+
+/// The units the policy bounds, in unit order.
+fn policy_limits(policy: &Policy) -> impl Iterator<Item = (Unit, LimitBounds)> + '_ {
+    [
+        Unit::Bytes,
+        Unit::Scalars,
+        Unit::Utf16Units,
+        Unit::Graphemes,
+    ]
+    .into_iter()
+    .map(|unit| (unit, policy.limit(unit)))
+    .filter(|(_, bounds)| !bounds.is_empty())
+}
+
+/// The policy line of a human report: label, repertoire, edition, limits and BOM handling.
+pub(super) fn write_policy_human(out: &mut impl Write, policy: &Policy) -> io::Result<()> {
+    write!(out, " | {} (", policy_label(policy))?;
+    if let Some(packs) = policy.repertoire().pack_set() {
+        for (i, pack) in packs.iter().enumerate() {
+            if i > 0 {
+                out.write_all(b",")?;
+            }
+            out.write_all(pack.as_str().as_bytes())?;
+        }
+    } else {
+        out.write_all(b"unrestricted")?;
+    }
+    write!(out, ") | {}", policy.edition().id())?;
+    for (unit, bounds) in policy_limits(policy) {
+        write!(out, " | {} ", unit.id())?;
+        if let Some(min) = bounds.min {
+            write!(out, "{min}")?;
+        }
+        out.write_all(b"..")?;
+        if let Some(max) = bounds.max {
+            write!(out, "{max}")?;
+        }
+    }
+    if policy.bom() == BomMode::StripEncodedSignature {
+        out.write_all(b" | strips a byte-order mark")?;
+    }
+    writeln!(out)
 }
 
 pub(super) fn json_finding(
@@ -1146,13 +1192,12 @@ pub(super) fn evaluation(
     op_name: &str,
     file: &OsStr,
     input: &[u8],
-    resolved: &ResolvedPolicy,
+    policy: &Policy,
     eval: &Evaluation<'_>,
     status: Status,
     detail_allowance: usize,
 ) -> Result<(), (u8, String)> {
     let report = eval.report();
-    let policy = eval.policy();
     let findings_incomplete =
         section_short(report.findings_state()) || section_short(report.observations_state());
 
@@ -1203,7 +1248,7 @@ pub(super) fn evaluation(
                     write!(out, ",\"path\":")?;
                     json_escaped(out, file.as_encoded_bytes())?;
                     write!(out, ",\"policy\":")?;
-                    json_policy(out, policy, resolved)?;
+                    json_policy(out, policy)?;
                     write!(out, ",\"sources\":")?;
                     json_sources(out, report.sources())?;
                     write!(out, ",\"sections\":{{\"counts\":")?;
@@ -1270,8 +1315,8 @@ pub(super) fn evaluation(
                 } else {
                     write!(out, " | {} byte{} input", input.len(), plural(input.len()))?;
                 }
-                if let Some(field) = policy.field() {
-                    write!(out, " | {}", field.as_str())?;
+                if let Some(preset) = policy.preset() {
+                    write!(out, " | {}", preset.as_str())?;
                 }
                 writeln!(out, " | edition {}", policy.edition().id())
             })?;

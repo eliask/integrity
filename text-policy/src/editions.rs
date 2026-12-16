@@ -211,15 +211,6 @@ pub(crate) fn disabled_feature(id: &str) -> Option<(&'static str, &'static str)>
     KNOWN.iter().find(|(known, _)| *known == id).copied()
 }
 
-/// The newest edition this crate knows and the Cargo feature that installs it, for a build that
-/// installs none.
-pub(crate) const fn newest_known() -> (&'static str, &'static str) {
-    match KNOWN.last() {
-        Some(&known) => known,
-        None => ("", ""),
-    }
-}
-
 /// A pinned Unicode, Emoji and CLDR edition installed in this build, with text-policy's tables
 /// for it.
 ///

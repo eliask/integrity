@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use text_policy::{
-    Attribution, Budget, DecidingRefusal, Edition, FieldId, IngressConfig, Limits, Outcome, PackId,
-    PackSet, Profile, Repertoire, ReportOptions, SectionState,
+    Attribution, Budget, DecidingRefusal, Edition, Outcome, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Repertoire, ReportOptions, SectionState,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -14,7 +14,7 @@ const BUDGET: Budget = Budget::new()
     .with_input_bytes(4096)
     .with_work(1_048_576)
     .with_output_bytes(4096);
-const FIELDS: [FieldId; 2] = [FieldId::PROSE_V1, FieldId::LABEL_V1];
+const FIELDS: [PresetId; 2] = [PresetId::PROSE_V1, PresetId::LABEL_V1];
 const PACKS: [PackId; 4] = [
     PackId::LATIN_V1,
     PackId::GREEK_LIMITED_V1,
@@ -216,7 +216,7 @@ fn inputs() -> BTreeSet<String> {
     inputs
 }
 
-fn configurations(field: FieldId) -> Vec<Profile> {
+fn configurations(field: PresetId) -> Vec<Policy> {
     (1..PACK_COMBINATIONS)
         .map(|mask| {
             let packs = PackSet::new(
@@ -227,14 +227,11 @@ fn configurations(field: FieldId) -> Vec<Profile> {
                     .map(|(_, pack)| pack),
             )
             .unwrap();
-            Profile::from_field(
-                Edition::U18_0_2026,
-                field,
-                Repertoire::packs(packs),
-                Limits::empty(),
-                IngressConfig::default(),
-            )
-            .unwrap()
+            PolicyBuilder::new(Edition::U18_0_2026)
+                .preset(field)
+                .repertoire(Repertoire::packs(packs))
+                .build()
+                .unwrap()
         })
         .collect()
 }
@@ -245,11 +242,7 @@ enum Decision {
     Refuse(DecidingRefusal),
 }
 
-fn evaluate_decision(
-    profile: &Profile,
-    input: &str,
-    findings: usize,
-) -> (Decision, Option<String>) {
+fn evaluate_decision(profile: &Policy, input: &str, findings: usize) -> (Decision, Option<String>) {
     let opts = ReportOptions::new().findings(findings);
     let ev = profile.evaluate_with_options(input, BUDGET, &opts);
     if findings > 0 {
@@ -296,7 +289,7 @@ fn adding_a_pack_preserves_a_pass() {
                         decisions.get(expanded - 1),
                         Some(&Decision::Pass),
                         "{field} {:?} on {input:?} after adding {}",
-                        profile.packs().collect::<Vec<_>>(),
+                        profile.repertoire().pack_set(),
                         pack.as_str(),
                     );
                     passing_additions += 1;
