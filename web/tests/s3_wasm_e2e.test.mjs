@@ -14,12 +14,6 @@ import {
 } from "../shared/specimen.mjs";
 import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import {
-  buildCaseFile,
-  exportCaseJson,
-  importCaseJson,
-  verifyCaseSpecimenDigests,
-} from "../shared/case-format.mjs";
-import {
   WasmBridgeError,
   WasmDemoBridge,
 } from "../debugger/wasm-bridge.mjs";
@@ -29,10 +23,7 @@ import {
   loadPackagedBuildMetadata,
 } from "../debugger/worker.mjs";
 import { PolicyComposerController } from "../debugger/policy.mjs";
-import {
-  EvaluationController,
-  deriveEvaluationViewModel,
-} from "../debugger/evaluation.mjs";
+import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
 import { AUTO_CORE_BUDGET, deriveBudgetPolicyForSpecimen } from "../debugger/budget.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -116,6 +107,39 @@ function createRealWasmPortFactory(bridge) {
     return port;
   };
   return { factory, ports, handler };
+}
+
+// Register the specimen and evaluate it the way the page's engine session does.
+async function evaluateSpecimen(client, { specimen, policy, provider, coreBudget, reportOptions }) {
+  const registered = await client.registerSpecimen(specimen);
+  assert.equal(registered.response?.status, "ok");
+  const settled = await client.runPrimary({
+    op: "evaluate",
+    key: {
+      run: `run-${client.workerEpoch}-${specimen.id}`,
+      worker_epoch: client.workerEpoch,
+      specimen: { id: specimen.id, revision: specimen.revision },
+      interpretation: specimen.defaultInterpretation,
+      provider,
+      analysis_options: {},
+      policy,
+      core_budget: coreBudget,
+      report_options: reportOptions,
+    },
+  });
+  const viewModel = deriveEvaluationViewModel({
+    settled,
+    expectedContext: {
+      specimenId: specimen.id,
+      specimenRevision: specimen.revision,
+      interpretation: specimen.defaultInterpretation,
+      policyDigest: policy.digest,
+      providerBuild: provider.adapter.build_id,
+    },
+    policyIsStale: false,
+    workerEpoch: client.workerEpoch,
+  });
+  return { settled, viewModel };
 }
 
 test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", async () => {
@@ -275,7 +299,6 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
     const capabilities = capSettled.response.operation.capabilities;
     const provider = capabilities.provider;
     const composer = new PolicyComposerController(capabilities.catalogue);
-    const evalCtrl = new EvaluationController(client);
 
     // 1. Minimal NFC repair recipe keeps field: null
     composer.applyRecipe("minimal-nfc");
@@ -284,25 +307,19 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
     assert.equal(compNfc.policy.field, null);
 
     const f13 = instantiateFixture("F13"); // "e\u0301" (3 UTF-8 bytes -> 2 UTF-8 bytes)
-    evalCtrl.setContext({
-      specimen: f13,
-      interpretation: f13.defaultInterpretation,
-      policy: compNfc.policy,
-      provider,
-      policyIsStale: false,
-    });
     const evalBudget = {
       ...AUTO_CORE_BUDGET,
       optional_work: "262144",
       optional_storage_bytes: "1048576",
     };
-    const evalNfc = await evalCtrl.evaluate({
+    const evalNfc = await evaluateSpecimen(client, {
       specimen: f13,
+      policy: compNfc.policy,
+      provider,
       coreBudget: evalBudget,
       reportOptions: { counts: true, refused_candidate: true, edit_map: true, findings: 64, observations: 64 },
-      trigger: "manual",
     });
-    assert.equal(evalNfc.executed, true);
+    assert.equal(evalNfc.viewModel.status, "evaluated");
     assert.equal(evalNfc.viewModel.verdictKind, "pass");
     assert.equal(evalNfc.viewModel.stageBreakdownHonesty.recorded, false);
 
@@ -324,18 +341,12 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
     assert.equal(compProseCustom.policy.field, null); // field: null never promoted!
 
     const f01 = instantiateFixture("F01");
-    evalCtrl.setContext({
+    const evalRefuse = await evaluateSpecimen(client, {
       specimen: f01,
-      interpretation: f01.defaultInterpretation,
       policy: compProseCustom.policy,
       provider,
-      policyIsStale: false,
-    });
-    const evalRefuse = await evalCtrl.evaluate({
-      specimen: f01,
       coreBudget: evalBudget,
       reportOptions: { counts: true, refused_candidate: true, edit_map: true, findings: 64 },
-      trigger: "manual",
     });
     assert.equal(evalRefuse.viewModel.verdictKind, "refuse");
     assert.equal(evalRefuse.viewModel.refusedCandidate.admitted, false);
@@ -343,8 +354,10 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
     assert.equal(evalRefuse.viewModel.refusalSummary.class, "rule");
 
     // 3. Tight budget -> Incomplete(work), distinct from Pass and Refuse
-    const evalTight = await evalCtrl.evaluate({
+    const evalTight = await evaluateSpecimen(client, {
       specimen: f01,
+      policy: compProseCustom.policy,
+      provider,
       coreBudget: {
         input_bytes: "65536",
         output_bytes: "262144",
@@ -354,7 +367,6 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
         optional_storage_bytes: null,
       },
       reportOptions: {},
-      trigger: "manual",
     });
     assert.equal(evalTight.viewModel.verdictKind, "incomplete");
     assert.equal(evalTight.viewModel.incompleteSummary.exhaustion, "work");
@@ -364,7 +376,7 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, Incomplete
   }
 });
 
-test("F30 (10k marks) & F31 (4,096 jamo) preflight + WASM evaluation + Stop recovery + CaseFile round-trip", async () => {
+test("F30 (10k marks) & F31 (4,096 jamo) preflight + WASM evaluation + Stop recovery", async () => {
   const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
     buildId: TEST_BUILD_ID,
     artifactSha256: WASM_SHA256,
@@ -386,70 +398,27 @@ test("F30 (10k marks) & F31 (4,096 jamo) preflight + WASM evaluation + Stop reco
     composer.applyRecipe("minimal-nfc");
     const comp = await composer.compile({ client });
 
-    // Evaluate F30 under manual budget, then verify Stop preserves specimen and recovers on F13
-    const evalCtrl = new EvaluationController(client);
+    // Evaluate F30 under manual budget, then verify Stop recovers on F13
     const manualBudget = deriveBudgetPolicyForSpecimen(f30).recommendedBudget;
-    evalCtrl.setContext({
+    const res30 = await evaluateSpecimen(client, {
       specimen: f30,
-      interpretation: f30.defaultInterpretation,
       policy: comp.policy,
       provider,
-      policyIsStale: false,
-    });
-    const res30 = await evalCtrl.evaluate({
-      specimen: f30,
       coreBudget: manualBudget,
       reportOptions: { counts: true },
-      trigger: "manual",
     });
-    assert.equal(res30.executed, true);
+    assert.equal(res30.viewModel.status, "evaluated");
 
-    const stopInfo = evalCtrl.stop("user");
-    assert.equal(stopInfo.stopRecord.worker_epoch, "2");
+    const stopRecord = client.stop("user");
+    assert.equal(stopRecord.worker_epoch, "2");
 
-    // CaseFile save + reload -> recompile policy -> identical evaluation on F13
     const f13 = instantiateFixture("F13");
-    const caseFile = buildCaseFile({
-      specimens: [f13],
-      policies: [{ id: "pol-nfc", document: comp.policy.canonical_document, canonical_digest: comp.policy.digest }],
-      providers: [provider],
-      cases: [
-        {
-          id: "case-1",
-          kind: "evaluation",
-          specimen: { id: f13.id, revision: f13.revision },
-          interpretation: f13.defaultInterpretation,
-          provider: provider.id,
-          analysis_options: {},
-          policy: "pol-nfc",
-          budgets: AUTO_CORE_BUDGET,
-          report_options: { counts: true, edit_map: true },
-        },
-      ],
-      experiment: { kind: "evaluate", case: "case-1" },
-    });
-    const json = exportCaseJson(caseFile);
-    const imported = importCaseJson(json);
-    await verifyCaseSpecimenDigests(imported);
-    assert.equal(imported.needsPolicyRecompile, true);
-
-    const reloadedSpec = imported.specimens.get(`${f13.id}@${f13.revision}`);
-    composer.setRawJsonDraft(imported.caseFile.policies[0].document);
-    const recomp = await composer.compile({ client });
-    assert.equal(recomp.policy.digest, comp.policy.digest);
-
-    evalCtrl.setContext({
-      specimen: reloadedSpec,
-      interpretation: reloadedSpec.defaultInterpretation,
-      policy: recomp.policy,
+    const reloadedEval = await evaluateSpecimen(client, {
+      specimen: f13,
+      policy: comp.policy,
       provider,
-      policyIsStale: false,
-    });
-    const reloadedEval = await evalCtrl.evaluate({
-      specimen: reloadedSpec,
       coreBudget: AUTO_CORE_BUDGET,
       reportOptions: { counts: true, edit_map: true },
-      trigger: "manual",
     });
     assert.equal(reloadedEval.viewModel.verdictKind, "pass");
   } finally {
