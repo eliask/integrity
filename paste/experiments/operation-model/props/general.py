@@ -4,6 +4,7 @@ from term import DEFAULT
 TRANSLATE = {
     "paste": lambda v: b"\x1b[?2004" + (b"h" if v else b"l"),
     "mouse": lambda v: b"\x1b[?1000" + (b"h" if v else b"l") + b"\x1b[?1006" + (b"h" if v else b"l"),
+    "focus": lambda v: b"\x1b[?1004" + (b"h" if v else b"l"),
     "kbd": lambda v: b"\x1b[<99u" + (b"\x1b[>%du" % v if v else b""),
 }
 

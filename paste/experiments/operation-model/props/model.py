@@ -16,7 +16,7 @@ from term import Term, DEFAULT
 import general, dedicated
 
 SHELL = {"paste": True}
-PREFS = {"editor": {"paste": True, "kbd": 1, "mouse": True}, "viewer": {"mouse": True}, "plain": {}}
+PREFS = {"editor": {"paste": True, "kbd": 1, "mouse": True, "focus": True}, "viewer": {"mouse": True}, "plain": {}}
 
 
 class Store:
