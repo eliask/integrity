@@ -2,7 +2,7 @@
 
 *For want of a nail… the kingdom was lost.*
 
-From a PDF to Ctrl+C to command execution: [everything this investigation found, in order](docs/from-a-pdf-to-the-kernel.md).
+From a PDF to Ctrl+C to command execution, and on to a NetBSD kernel defect that source history traces to 2011: [everything this investigation found, in order](docs/from-a-pdf-to-the-kernel.md).
 
 Text passes through many programs between where you copy it and where it lands: a PDF viewer extracts it, a terminal delivers it, a multiplexer forwards it, the kernel's terminal device and a shell read it. Each one can change it or act on it, and each one assumes another handles the rest. Small gaps, none of them anyone's job, add up to a wrong result. This repository takes one such chain end to end: it measures where it breaks, fixes what it can, reports the rest to each project, and provides tools to check text before you trust it.
 

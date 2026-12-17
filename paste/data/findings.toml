@@ -22,7 +22,7 @@
 #   through         the finding that led here, or "incident".
 #   reason          why a fix is blocked or declined, where the sources give one.
 
-layers = ["PDF extraction", "Terminal", "Multiplexer", "Shell and line editor"]
+layers = ["PDF extraction", "Terminal", "Multiplexer", "Shell and line editor", "Linux tty", "BSD kernel"]
 
 [[components]]
 layer = "PDF extraction"
@@ -39,6 +39,14 @@ names = ["tmux", "Zellij", "GNU Screen", "dvtm", "herdr", "TUIOS"]
 [[components]]
 layer = "Shell and line editor"
 names = ["Bash and Readline", "zsh and ZLE"]
+
+[[components]]
+layer = "Linux tty"
+names = ["Linux 6.18"]
+
+[[components]]
+layer = "BSD kernel"
+names = ["OpenBSD 7.7", "NetBSD 10.1", "FreeBSD 14.3", "XNU"]
 
 # ---------------------------------------------------------------- 2026-12-09: the incident
 
@@ -884,6 +892,245 @@ since_text = "Observed in a patched build of zsh 5.9."
 remeasured = "Yes."
 through = "F-045"
 reason = "The tty acts on the byte before any user-space program sees it."
+
+# ---------------------------------------------------------------- 2026-12-17: the kernel tty
+
+[[findings]]
+id = "F-048"
+discovered = 2026-12-17
+layer = "Linux tty"
+component = "Linux 6.18 (termios(3), VLNEXT)"
+finding = "termios(3) says IEXTEN enables VLNEXT, but Linux honours it only in canonical mode, where OpenBSD, FreeBSD and XNU honour it in both."
+classification = "defect"
+property = "implementation"
+basis = "source reading"
+status = "confirmed"
+ev = ["Linux VLNEXT handling, v6.18|https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1817-L1825", "termios(3)|https://man7.org/linux/man-pages/man3/termios.3.html"]
+since_basis = "not traced"
+since_text = "Read in the v6.18 source; earlier versions not read."
+remeasured = "Partly. A first check on Linux 6.18 agrees, and the full measurement is still running."
+through = "F-042"
+
+[[findings]]
+id = "F-049"
+discovered = 2026-12-17
+layer = "Linux tty"
+component = "Linux 6.18 (packet mode)"
+finding = "TIOCPKT_IOCTL is a bare change signal that fires only when EXTPROC is set and carries no settings, and TIOCPKT(2const) documents neither it nor EXTPROC."
+classification = "specification gap"
+property = "observability"
+basis = "source reading"
+status = "confirmed"
+ev = ["Linux pty_set_termios, v6.18|https://github.com/torvalds/linux/blob/v6.18/drivers/tty/pty.c#L242-L272", "TIOCPKT(2const)|https://man7.org/linux/man-pages/man2/TIOCPKT.2const.html"]
+since_basis = "not traced"
+since_text = "Read in the v6.18 source; earlier versions not read."
+remeasured = "No. The measurement on Linux is still running."
+through = "F-042"
+
+[[findings]]
+id = "F-050"
+discovered = 2026-12-17
+layer = "Linux tty"
+component = "Linux 6.18 (noncanonical mode)"
+finding = "termios(3) says noncanonical mode does no input processing, but Linux still applies ISIG, IXON, carriage-return and newline mapping and ISTRIP."
+classification = "defect"
+property = "implementation"
+basis = "source reading"
+status = "confirmed"
+ev = ["Linux receive path, v6.18|https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1806-L1845", "termios(3)|https://man7.org/linux/man-pages/man3/termios.3.html"]
+since_basis = "not traced"
+since_text = "Read in the v6.18 source; earlier versions not read."
+remeasured = "No. The measurement on Linux is still running."
+through = "F-042"
+
+[[findings]]
+id = "F-051"
+discovered = 2026-12-17
+layer = "Linux tty"
+component = "Linux 6.18 (canonical mode)"
+finding = "A canonical line longer than 4,095 bytes arrives as its first 4,095 bytes plus the terminator, and the excess is dropped while the master's write succeeds."
+classification = "limitation"
+property = "delivery"
+basis = "source reading"
+status = "confirmed"
+ev = ["Linux canonical overflow, v6.18|https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1704-L1714", "termios(3)|https://man7.org/linux/man-pages/man3/termios.3.html"]
+since_basis = "not traced"
+since_text = "Read in the v6.18 source; the manual describes the same limit."
+remeasured = "No. The measurement on Linux is still running."
+through = "F-042"
+
+[[findings]]
+id = "F-052"
+discovered = 2026-12-17
+layer = "Linux tty"
+component = "Linux 6.2 to 6.5 (TIOCSTI)"
+finding = "With the 6.2 restriction switch off, TIOCSTI returned EIO to every caller, including one with CAP_SYS_ADMIN, until 6.5; the manual's error list names only EPERM."
+classification = "defect"
+property = "implementation"
+basis = "source reading"
+status = "confirmed"
+ev = ["Linux 6.2 TIOCSTI|https://github.com/torvalds/linux/blob/v6.2/drivers/tty/tty_io.c#L2277-L2278", "Linux 6.5 TIOCSTI|https://github.com/torvalds/linux/blob/v6.5/drivers/tty/tty_io.c#L2288", "TIOCSTI(2const)|https://man7.org/linux/man-pages/man2/TIOCSTI.2const.html"]
+since_basis = "source history"
+since_text = "Read in the v6.2, v6.5 and v6.18 sources."
+remeasured = "No."
+through = "F-042"
+
+[[findings]]
+id = "F-053"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "NetBSD 10.1 (TIOCREMOTE)"
+finding = "A master write in remote mode goes back to the master and the slave reads nothing, so the records that pty(4) describes are never delivered."
+classification = "defect"
+property = "implementation"
+basis = "measured"
+status = "confirmed"
+ev = ["NetBSD ptcwrite, remote path|https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L748-L781", "NetBSD tty_pty.c revision 1.130|https://cvsweb.netbsd.org/bsdweb.cgi/src/sys/kern/tty_pty.c.diff?r1=1.129&r2=1.130"]
+since = 2011
+since_basis = "source history"
+since_text = "Revision 1.130 of tty_pty.c, from 2011, put the data on the wrong queue, and it is unchanged in 10.1. The failure itself was run on 10.1 only."
+remeasured = "No."
+through = "F-042"
+reason = "A one-word change in the remote path of ptcwrite, from t_outq to t_canq, is the candidate fix."
+unreported = true
+
+[[findings]]
+id = "F-054"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "OpenBSD 7.7 (TIOCREMOTE)"
+finding = "When the source buffer of a write faults partway, the record loses a byte or splits in two, and the write reports success or only EFAULT."
+classification = "defect"
+property = "delivery"
+basis = "measured"
+status = "confirmed"
+ev = ["OpenBSD ptcwrite, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L516-L543", "OpenBSD sentinel test, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L315-L316"]
+since_basis = "release"
+since_text = "Observed on OpenBSD 7.7; earlier releases not run."
+remeasured = "No."
+through = "F-042"
+unreported = true
+
+[[findings]]
+id = "F-055"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "OpenBSD 7.7 (TIOCREMOTE)"
+finding = "A read of exactly the record's length cannot be told from a partial read, FIONREAD counts the end marker and showed the next record in 23 of 40 trials, and an empty record reads as end-of-file."
+classification = "specification gap"
+property = "observability"
+basis = "measured"
+status = "confirmed"
+ev = ["OpenBSD ptsread, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319", "pty(4), 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/share/man/man4/pty.4#L220-L238"]
+since_basis = "release"
+since_text = "Observed on OpenBSD 7.7; earlier releases not run."
+remeasured = "No."
+through = "F-042"
+unreported = true
+
+[[findings]]
+id = "F-056"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "OpenBSD 7.7 (TIOCREMOTE)"
+finding = "poll and FIONREAD report nothing for a two-byte record when VMIN is 4, although read returns both bytes."
+classification = "defect"
+property = "implementation"
+basis = "measured"
+status = "confirmed"
+ev = ["OpenBSD ttnread, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty.c#L1208-L1221"]
+since_basis = "release"
+since_text = "Observed on OpenBSD 7.7; earlier releases not run."
+remeasured = "No."
+through = "F-055"
+unreported = true
+
+[[findings]]
+id = "F-057"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "OpenBSD 7.7 (TIOCREMOTE)"
+finding = "Toggling remote mode, the reader leaving canonical mode, tcsetattr with TCSAFLUSH or tcflush on the input, a master-side flush, the last close of the slave and closing the master without CLOCAL each discard a pending record after the write reported success."
+classification = "limitation"
+property = "delivery"
+basis = "measured"
+status = "confirmed"
+ev = ["OpenBSD remote-mode ioctls, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L847-L853"]
+since_basis = "release"
+since_text = "Observed on OpenBSD 7.7; earlier releases not run."
+remeasured = "No."
+through = "F-042"
+reason = "Packet mode reports none of these except a flush of both queues."
+unreported = true
+
+[[findings]]
+id = "F-058"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "OpenBSD 7.7 (TIOCREMOTE)"
+finding = "A write longer than 8,191 bytes returns 8,191 with no error, so a loop that writes until done produces separate records."
+classification = "specification gap"
+property = "delivery"
+basis = "measured"
+status = "confirmed"
+ev = ["OpenBSD ptcwrite size limit, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L519-L522"]
+since_basis = "release"
+since_text = "Observed on OpenBSD 7.7; earlier releases not run."
+remeasured = "No."
+through = "F-042"
+unreported = true
+
+[[findings]]
+id = "F-059"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "OpenBSD 7.7 (TIOCREMOTE)"
+finding = "A successor reader receives the unread rest of its predecessor's record, in every trial, so records give no recipient isolation."
+classification = "limitation"
+property = "recipient continuity"
+basis = "measured"
+status = "confirmed"
+ev = ["OpenBSD ptsread, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319"]
+since_basis = "release"
+since_text = "Observed on OpenBSD 7.7; earlier releases not run."
+remeasured = "No."
+through = "F-042"
+reason = "A record is a unit of framing and literal delivery, not of recipient."
+unreported = true
+
+[[findings]]
+id = "F-060"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "OpenBSD 7.7 and NetBSD 10.1 (packet mode)"
+finding = "TIOCPKT_IOCTL reports settings only under external processing and only as a snapshot: three changes before one read give one packet, a read buffer under 45 bytes truncates the copy, and stop then start after a change leaves only START."
+classification = "limitation"
+property = "observability"
+basis = "measured"
+status = "confirmed"
+ev = ["OpenBSD ptcread, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L451-L463", "NetBSD ptcread, 10.1|https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L665-L683"]
+since_basis = "release"
+since_text = "Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run."
+remeasured = "No."
+through = "F-049"
+unreported = true
+
+[[findings]]
+id = "F-061"
+discovered = 2026-12-17
+layer = "BSD kernel"
+component = "OpenBSD 7.7 and NetBSD 10.1 (external processing)"
+finding = "The slave can switch on external processing with TIOCEXT although pty(4) says the master only, and setting EXTPROC through tcsetattr is silently ignored."
+classification = "defect"
+property = "implementation"
+basis = "measured"
+status = "confirmed"
+ev = ["OpenBSD TIOCEXT, 7.7|https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L797-L817", "NetBSD TIOCEXT, 10.1|https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L1072-L1093"]
+since_basis = "release"
+since_text = "Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run."
+remeasured = "No."
+through = "F-060"
+unreported = true
 
 # ---------------------------------------------------------------- upstream events
 

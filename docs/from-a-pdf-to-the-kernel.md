@@ -1,12 +1,12 @@
 # From a PDF to the kernel
 
-How copying a mathematical formula led to an investigation across the computing stack.
+How copying a mathematical formula led to an investigation across the computing stack, including a NetBSD kernel defect that source history traces to 2011.
 
-A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+0003, the character a terminal reads as Ctrl+C. Pasted into `cat >> file`, it interrupted `cat`, and the shell ran the lines after it as commands. Finding out why took us through PDF text extractors, terminals, terminal multiplexers, shells and their line editors, and the kernel's terminal device. Each layer held part of the answer, and each answer raised the next question. Every finding is listed below with its evidence and where it stands upstream. [The incident](../paste/cases/pdf-to-terminal.md) · [What a paste must guarantee](../paste/docs/model.md)
+A printed `]` copied from an arXiv PDF in Firefox arrived on the clipboard as U+0003, the character a terminal reads as Ctrl+C. Pasted into `cat >> file`, it interrupted `cat`, and the shell ran the lines after it as commands. Finding out why took us through PDF text extractors, terminals, terminal multiplexers, shells and their line editors, the kernel's terminal device on Linux, and finally the BSD kernels, whose terminal devices offer a better primitive on paper. Each layer held part of the answer, and each answer raised the next question. Every finding is listed below with its evidence and where it stands upstream. [The incident](../paste/cases/pdf-to-terminal.md) · [What a paste must guarantee](../paste/docs/model.md)
 
 <!-- BEGIN TABLE: findings-summary -->
 
-This page lists 47 findings in 35 components: PDF extraction 8, Terminal 8, Multiplexer 24, Shell and line editor 7.
+This page lists 61 findings in 40 components: PDF extraction 8, Terminal 8, Multiplexer 24, Shell and line editor 7, Linux tty 5, BSD kernel 9.
 
 <!-- END TABLE: findings-summary -->
 
@@ -21,6 +21,8 @@ Four terms recur. The **tty** is the kernel's terminal device: it turns Ctrl+C i
 5. **Why does the shell run the rest?** The tty acts on the control before the shell reads it, and an interrupt also discards the input queued before it, including the opening paste marker. The shell then sees the rest of the paste as typing. [Which controls run the later line](../paste/evidence/2026-12-10-guards.md#which-control-characters-run-the-later-line) · F-010, F-011
 6. **Can the shell protect itself?** Partly. Setting NOFLSH keeps the marker, and a drain after an interrupt clears queued input, but a late write outlasts the drain and the rest of a paste still reaches the shell when its reader exits normally. [Guard results](../paste/evidence/2026-12-10-default-guard.md) · [Holding a paste for the foreground job](../paste/evidence/2026-12-11-recipient-bound.md) · F-014, F-015, F-045 to F-047
 7. **Is this a flaw of some layer, or of the interface?** Both. Each layer has defects it can fix, but paste, keystrokes and control actions share one byte stream with no origin and no recipient. Three separate properties suffer from that: where a paste starts and ends, which program it reaches, and whether its bytes stay data. No single layer restores all three on its own. Bracketed paste cannot stop a paste from containing its own end marker, and nothing tells a stalled paste from a finished one. [Limits of local guarantees](limits-of-local-integrity.md) · F-040 to F-042
+8. **Does another operating system already offer something better?** We read the terminal-device code of Linux 6.18, OpenBSD 7.7, NetBSD 10.1, FreeBSD 14.3 and XNU. Only OpenBSD and NetBSD have a mode, `TIOCREMOTE`, in which each write on the terminal side arrives as one uninterpreted record. Linux has packet mode, which reports some events, and no records. [Kernel tty](#the-kernel-tty) · F-048 to F-052
+9. **Do those primitives work as documented?** We ran both on guest machines. NetBSD 10.1's remote mode delivers nothing: the bytes go back to the master and the slave reads zero bytes, from a change made in 2011. OpenBSD 7.7 delivers each write as one byte-exact record, one at a time and never merged, but a faulting source buffer can lose a byte, the end of a record is ambiguous at an exact-size read, several ordinary operations discard a pending record, and the next reader gets the rest of an unread one. Records are a useful primitive for framing and literal delivery, with those qualifications, and they do not solve recipient continuity. [Kernel tty](#the-kernel-tty) · F-053 to F-061
 
 ## Everything found, in order
 
@@ -81,6 +83,20 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 | F-045 | 2026-12-16 | Shell and line editor | zsh 5.9 with NOFLSH set in ZLE's settings | While ZLE runs a widget, completion function or hook, a line typed ahead of Ctrl+C survives and runs, where stock zsh discards it. | trade-off | state lifetime | [disputed](../paste/reports/zsh.md#what-the-change-leaves-open) | [While ZLE runs code](../paste/evidence/2026-12-16-zle-noflsh.md#while-zle-runs-code) · [A typeahead scan on master](../paste/evidence/2026-12-17-zle-master.md#b-typed-ahead-input-after-an-interrupt) |
 | F-046 | 2026-12-16 | Shell and line editor | zsh 5.9 | A widget that calls zle -I after zle -M or a warning copies ZLE's terminal settings into the ones zsh restores for commands, so later commands lose Ctrl+Z and Ctrl+backslash. | defect | state lifetime | [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open) | [During a command](../paste/evidence/2026-12-16-zle-noflsh.md#during-a-command) · [Leak and fix on master](../paste/evidence/2026-12-17-zle-master.md#a-terminal-settings-leaked-by-a-widget) |
 | F-047 | 2026-12-16 | Shell and line editor | zsh 5.9 with NOFLSH set in ZLE's settings | NOFLSH stops the discard but not the signal: the tty still removes Ctrl+C before ZLE reads it, so ESC, a bracket, Ctrl+C and 201~ inside a paste still ends the paste early. | limitation | framing | [confirmed](../paste/reports/zsh.md#what-the-change-leaves-open) | [Bytes the terminal removes](../paste/evidence/2026-12-16-zle-noflsh.md#bytes-the-terminal-removes) |
+| F-048 | 2026-12-17 | Linux tty | Linux 6.18 (termios(3), VLNEXT) | termios(3) says IEXTEN enables VLNEXT, but Linux honours it only in canonical mode, where OpenBSD, FreeBSD and XNU honour it in both. | defect | implementation | confirmed | [Linux VLNEXT handling, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1817-L1825) · [termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html) |
+| F-049 | 2026-12-17 | Linux tty | Linux 6.18 (packet mode) | TIOCPKT_IOCTL is a bare change signal that fires only when EXTPROC is set and carries no settings, and TIOCPKT(2const) documents neither it nor EXTPROC. | specification gap | observability | confirmed | [Linux pty_set_termios, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/pty.c#L242-L272) · [TIOCPKT(2const)](https://man7.org/linux/man-pages/man2/TIOCPKT.2const.html) |
+| F-050 | 2026-12-17 | Linux tty | Linux 6.18 (noncanonical mode) | termios(3) says noncanonical mode does no input processing, but Linux still applies ISIG, IXON, carriage-return and newline mapping and ISTRIP. | defect | implementation | confirmed | [Linux receive path, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1806-L1845) · [termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html) |
+| F-051 | 2026-12-17 | Linux tty | Linux 6.18 (canonical mode) | A canonical line longer than 4,095 bytes arrives as its first 4,095 bytes plus the terminator, and the excess is dropped while the master's write succeeds. | limitation | delivery | confirmed | [Linux canonical overflow, v6.18](https://github.com/torvalds/linux/blob/v6.18/drivers/tty/n_tty.c#L1704-L1714) · [termios(3)](https://man7.org/linux/man-pages/man3/termios.3.html) |
+| F-052 | 2026-12-17 | Linux tty | Linux 6.2 to 6.5 (TIOCSTI) | With the 6.2 restriction switch off, TIOCSTI returned EIO to every caller, including one with CAP_SYS_ADMIN, until 6.5; the manual's error list names only EPERM. | defect | implementation | confirmed | [Linux 6.2 TIOCSTI](https://github.com/torvalds/linux/blob/v6.2/drivers/tty/tty_io.c#L2277-L2278) · [Linux 6.5 TIOCSTI](https://github.com/torvalds/linux/blob/v6.5/drivers/tty/tty_io.c#L2288) · [TIOCSTI(2const)](https://man7.org/linux/man-pages/man2/TIOCSTI.2const.html) |
+| F-053 | 2026-12-17 | BSD kernel | NetBSD 10.1 (TIOCREMOTE) | A master write in remote mode goes back to the master and the slave reads nothing, so the records that pty(4) describes are never delivered. | defect | implementation | confirmed | [NetBSD ptcwrite, remote path](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L748-L781) · [NetBSD tty_pty.c revision 1.130](https://cvsweb.netbsd.org/bsdweb.cgi/src/sys/kern/tty_pty.c.diff?r1=1.129&r2=1.130) |
+| F-054 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | When the source buffer of a write faults partway, the record loses a byte or splits in two, and the write reports success or only EFAULT. | defect | delivery | confirmed | [OpenBSD ptcwrite, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L516-L543) · [OpenBSD sentinel test, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L315-L316) |
+| F-055 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | A read of exactly the record's length cannot be told from a partial read, FIONREAD counts the end marker and showed the next record in 23 of 40 trials, and an empty record reads as end-of-file. | specification gap | observability | confirmed | [OpenBSD ptsread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319) · [pty(4), 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/share/man/man4/pty.4#L220-L238) |
+| F-056 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | poll and FIONREAD report nothing for a two-byte record when VMIN is 4, although read returns both bytes. | defect | implementation | confirmed | [OpenBSD ttnread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty.c#L1208-L1221) |
+| F-057 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | Toggling remote mode, the reader leaving canonical mode, tcsetattr with TCSAFLUSH or tcflush on the input, a master-side flush, the last close of the slave and closing the master without CLOCAL each discard a pending record after the write reported success. | limitation | delivery | confirmed | [OpenBSD remote-mode ioctls, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L847-L853) |
+| F-058 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | A write longer than 8,191 bytes returns 8,191 with no error, so a loop that writes until done produces separate records. | specification gap | delivery | confirmed | [OpenBSD ptcwrite size limit, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L519-L522) |
+| F-059 | 2026-12-17 | BSD kernel | OpenBSD 7.7 (TIOCREMOTE) | A successor reader receives the unread rest of its predecessor's record, in every trial, so records give no recipient isolation. | limitation | recipient continuity | confirmed | [OpenBSD ptsread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L289-L319) |
+| F-060 | 2026-12-17 | BSD kernel | OpenBSD 7.7 and NetBSD 10.1 (packet mode) | TIOCPKT_IOCTL reports settings only under external processing and only as a snapshot: three changes before one read give one packet, a read buffer under 45 bytes truncates the copy, and stop then start after a change leaves only START. | limitation | observability | confirmed | [OpenBSD ptcread, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L451-L463) · [NetBSD ptcread, 10.1](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L665-L683) |
+| F-061 | 2026-12-17 | BSD kernel | OpenBSD 7.7 and NetBSD 10.1 (external processing) | The slave can switch on external processing with TIOCEXT although pty(4) says the master only, and setting EXTPROC through tcsetattr is silently ignored. | defect | implementation | confirmed | [OpenBSD TIOCEXT, 7.7](https://github.com/openbsd/src/blob/db0194835ccc17f119e47a372658b213d3ad6a97/sys/kern/tty_pty.c#L797-L817) · [NetBSD TIOCEXT, 10.1](https://github.com/NetBSD/src/blob/8e7f3f97494542a36b7d6ab9d920051c591fb56e/sys/kern/tty_pty.c#L1072-L1093) |
 
 <!-- END TABLE: ledger -->
 
@@ -135,6 +151,20 @@ Each row is one observable discrepancy. **Found** is the date it was first recor
 | F-045 | Observed in a patched build of zsh 5.9. | Not traced | — | Yes. | F-011 |
 | F-046 | Observed on stock zsh 5.9 and on master of 2026-12-16; older versions not run. | Observed on a release | — | No. The fix works on zsh master but is not an upstream change. | F-045 |
 | F-047 | Observed in a patched build of zsh 5.9. | Not traced | — | Yes. | F-045 |
+| F-048 | Read in the v6.18 source; earlier versions not read. | Not traced | — | Partly. A first check on Linux 6.18 agrees, and the full measurement is still running. | F-042 |
+| F-049 | Read in the v6.18 source; earlier versions not read. | Not traced | — | No. The measurement on Linux is still running. | F-042 |
+| F-050 | Read in the v6.18 source; earlier versions not read. | Not traced | — | No. The measurement on Linux is still running. | F-042 |
+| F-051 | Read in the v6.18 source; the manual describes the same limit. | Not traced | — | No. The measurement on Linux is still running. | F-042 |
+| F-052 | Read in the v6.2, v6.5 and v6.18 sources. | Traced in source history | — | No. | F-042 |
+| F-053 | Revision 1.130 of tty_pty.c, from 2011, put the data on the wrong queue, and it is unchanged in 10.1. The failure itself was run on 10.1 only. | Traced in source history | — | No. | F-042 |
+| F-054 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
+| F-055 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
+| F-056 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-055 |
+| F-057 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
+| F-058 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
+| F-059 | Observed on OpenBSD 7.7; earlier releases not run. | Observed on a release | — | No. | F-042 |
+| F-060 | Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run. | Observed on a release | — | No. | F-049 |
+| F-061 | Observed on OpenBSD 7.7 and NetBSD 10.1; earlier releases not run. | Observed on a release | — | No. | F-060 |
 
 <!-- END TABLE: provenance -->
 
@@ -146,12 +176,12 @@ Every finding has one class, so the class rows below add up to the number of fin
 
 | Measure | Count | Findings |
 | --- | --- | --- |
-| Components investigated | 35 |  |
-| Independent findings | 47 |  |
-| Confirmed implementation defects (measured) | 37 |  |
-| Defects read from source only | 1 | F-017 |
-| Architectural limitations | 4 | F-014, F-015, F-021, F-047 |
-| Specification gaps | 4 | F-040, F-041, F-042, F-043 |
+| Components investigated | 40 |  |
+| Independent findings | 61 |  |
+| Confirmed implementation defects (measured) | 41 |  |
+| Defects read from source only | 4 | F-017, F-048, F-050, F-052 |
+| Architectural limitations | 8 | F-014, F-015, F-021, F-047, F-051, F-057, F-059, F-060 |
+| Specification gaps | 7 | F-040, F-041, F-042, F-043, F-049, F-055, F-058 |
 | Trade-offs | 1 | F-045 |
 | Public upstream reports we filed | 16 |  |
 | Private threads with maintainers | 3 |  |
@@ -160,7 +190,8 @@ Every finding has one class, so the class rows below add up to the number of fin
 | Released corrections | 0 |  |
 | Findings a maintainer disputes or declined | 7 | F-005, F-007, F-011, F-018, F-030, F-033, F-045 |
 | Oldest defect measured on a release | 2024-02-03 | F-009 |
-| Systemic problems still open | 8 | F-014, F-015, F-021, F-040, F-041, F-042, F-043, F-047 |
+| Oldest cause traced in source history | 2011 | F-053 |
+| Systemic problems still open | 15 |  |
 
 <!-- END TABLE: aggregates -->
 
@@ -172,6 +203,8 @@ Every finding has one class, so the class rows below add up to the number of fin
 | Terminal | 17 | 8 | 7 | 1 | 0 | 0 |
 | Multiplexer | 6 | 24 | 20 | 0 | 0 | 4 |
 | Shell and line editor | 2 | 7 | 3 | 3 | 1 | 0 |
+| Linux tty | 1 | 5 | 3 | 1 | 0 | 1 |
+| BSD kernel | 4 | 9 | 4 | 3 | 0 | 2 |
 
 <!-- END TABLE: layer-counts -->
 
@@ -246,6 +279,51 @@ A guard that keeps NOFLSH on and drains queued input after an interrupt brought 
 
 </details>
 
+### The kernel tty
+
+The tty is where a pasted U+0003 turns into an interrupt, so it is also where a better primitive would have to live. We read the code of five systems and ran the two that have records. None of the BSD defects below has been reported to its project yet. The Linux entries come from reading the 6.18 source; the measurements on Linux are still running.
+
+<details>
+<summary>Linux 6.18: what the source says</summary>
+
+- An interrupt flush discards only what the line discipline already holds, and the rest of the same write keeps arriving afterwards. That is how a later line can run after U+0003.
+- termios(3) says `VLNEXT` is recognized when `IEXTEN` is set. Linux also requires canonical mode, while OpenBSD, FreeBSD and XNU need only `IEXTEN`. A first check on 6.18 agrees. F-048
+- Packet mode reports flushes, output stop and start, and whether flow control is in effect. With `EXTPROC` set it also reports that the slave's settings were written, without the settings, and TIOCPKT(2const) documents neither. It reports nothing about window size, the foreground group or other settings changes. F-049
+- termios(3) says noncanonical mode does no input processing, but the code still applies `ISIG`, `IXON`, carriage-return and newline mapping, and `ISTRIP`. F-050
+- A canonical line longer than 4,095 bytes arrives cut, with no error to the writer. F-051
+- `TIOCSTI` injects a byte that goes through the same path as typed input with no mark of its origin. Between 6.2 and 6.5 its restriction switch gave `EIO` to every caller. F-052
+
+</details>
+
+<details>
+<summary>OpenBSD 7.7 and NetBSD 10.1: what the measurements showed</summary>
+
+**NetBSD 10.1.** Every remote-mode write came back on the master, and the slave read zero bytes, in every trial. A write over 1,024 bytes filled the master's read-back queue and the slave saw nothing at all. The cause is revision 1.130 of `tty_pty.c` from 2011, which puts the data on the slave's output queue, and it is still current. Everything outside remote mode matched OpenBSD. F-053
+
+**OpenBSD 7.7, what held.** One write gave one record, byte-exact, for every content tried, including embedded NULs and every control character. A second write waited or got `EAGAIN` while a record was unread, and no read ever returned parts of two writes. F-054 to F-059 are the ways it still breaks.
+
+**OpenBSD 7.7, what broke.**
+- A write whose source buffer faults after one or two 100-byte chunks delivers a record whose last copied byte was eaten. When the page has to be read from disk, the write returns success and the reader gets two records with one byte missing, in 37 of 40 trials. F-054
+- Only a short read marks the end of a record, `FIONREAD` counts the end marker and showed the next record in 23 of 40 trials, and an empty record reads as end-of-file. F-055
+- Readiness follows the reader's `VMIN`, which `read` ignores. F-056
+- Six ordinary operations discard a pending record after the writer was told it succeeded. F-057
+- A record holds at most 8,191 bytes. F-058
+- A successor reader received the remaining seven bytes of a ten-byte record in every trial. F-059
+- After the master closes, a blocking remote-mode read never returned end-of-file in three trials.
+
+**Packet mode, identical on both systems.** Without external processing the master learns about flushes and flow control only. With it, the settings arrive as a snapshot taken at read time, so changes coalesce, a small read buffer truncates them, and stop then start can hide a change. F-060, F-061
+
+</details>
+
+<details>
+<summary>How the search for a better primitive went</summary>
+
+Reading the code first corrected three assumptions. Only OpenBSD 7.7 had a working `TIOCREMOTE`, since Linux, FreeBSD and XNU have no remote mode. The NetBSD 10.1 source put remote data on the wrong queue, so the first BSD comparison had to be OpenBSD, with NetBSD run once as a check; that run confirmed the prediction. Linux packet mode proved to be a change signal and not a log of settings.
+
+The run then tested each way records could fail. Accepted records merging into one did not happen in any trial. Records becoming indistinguishable after partial reads did: an exact-length read is ambiguous and a successor continues its predecessor's record. Content lost with no detectable result also did, under a faulting buffer and under six ordinary operations. The finding is a result without a patch: records are worth using for framing and literal delivery, with a cap, a resident source buffer and a separate channel for discards, and they leave recipient continuity where it was.
+
+</details>
+
 ### Limits of the interface
 
 Filtering, restoring settings and draining queues each prevent some failures and none makes a paste reach only the program it was meant for. A terminal that removes every control character still sends the UTF-8 bytes for a letter that the tty, under `stty istrip`, turns into Ctrl+C. A shell and a multiplexer also count the width of an emoji sequence differently, so the screen can show a different command from the one the shell runs. [Limits of local integrity](limits-of-local-integrity.md) · [Edit-line results](../paste/evidence/2026-12-15-edit-line.md)
@@ -271,6 +349,9 @@ The states below come from the status column of the ledger. A reason is shown wh
 | Declined or disputed | F-045 | zsh 5.9 with NOFLSH set in ZLE's settings | The maintainers consider the trade-off known and are not pursuing the change. |
 | Reported, pending | F-008 | newtxmath 1.754 (2024-09-22) | The standard math-extension names shipped for pdfLaTeX in LaTeX 2026-06-01; the NewTX-specific names still need package mappings. |
 | Reported, pending | F-017 | ghostty-web 835eb274 | PR #193 is open. |
+| Not yet reported | F-053 | NetBSD 10.1 (TIOCREMOTE) | A one-word change in the remote path of ptcwrite, from t_outq to t_canq, is the candidate fix. |
+| Not yet reported | F-057 | OpenBSD 7.7 (TIOCREMOTE) | Packet mode reports none of these except a flush of both queues. |
+| Not yet reported | F-059 | OpenBSD 7.7 (TIOCREMOTE) | A record is a unit of framing and literal delivery, not of recipient. |
 | No upstream report linked | F-014 | Bash 5.3.9 and zsh 5.9, with cat and head | Nothing in the byte stream identifies the intended reader, and no macOS equivalent of the Linux checks was found. |
 | No upstream report linked | F-015 | Bash and zsh paste guards in this repository | A shell-side guard sees only the byte stream, so it cannot tell a late tail from new typing. |
 | No upstream report linked | F-021 | xterm 398-1 | A terminal that filters before the tty write cannot see the assignments of a remote session or a pane. |
@@ -281,7 +362,8 @@ The states below come from the status column of the ledger. A reason is shown wh
 | No upstream report linked | F-043 | tmux, Zellij, GNU Screen, dvtm, herdr and TUIOS with Bash 5.3.9 and zsh 5.9 | Mode 2027 and kitty's OSC 66 let an application agree widths with the terminal, but neither shell asks for either. |
 | No upstream report linked | F-047 | zsh 5.9 with NOFLSH set in ZLE's settings | The tty acts on the byte before any user-space program sees it. |
 | Reported, pending | F-002, F-003, F-004, F-009, F-010, F-016, F-029, F-037, F-044 |  |  |
-| No upstream report linked | F-006, F-019, F-020, F-022, F-023, F-024, F-025, F-026, F-027, F-028, F-032, F-034, F-035, F-036, F-039, F-046 |  |  |
+| Not yet reported | F-054, F-055, F-056, F-058, F-060, F-061 |  |  |
+| No upstream report linked | F-006, F-019, F-020, F-022, F-023, F-024, F-025, F-026, F-027, F-028, F-032, F-034, F-035, F-036, F-039, F-046, F-048, F-049, F-050, F-051, F-052 |  |  |
 
 <!-- END TABLE: adoption -->
 

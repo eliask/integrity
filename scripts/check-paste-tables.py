@@ -844,6 +844,12 @@ def record_label(url):
     raise ValueError(f"no label for the public record {url}")
 
 
+def since_key(record):
+    """Sort key of an earliest-occurrence date, or of a bare year where the source gives only that."""
+    since = record["since"]
+    return (since, 1, 1) if type(since) is int else (since.year, since.month, since.day)
+
+
 def ids(records, limit=12):
     names = [record["id"] for record in records]
     return ", ".join(names) if 0 < len(names) <= limit else ""
@@ -884,7 +890,7 @@ def findings_tables():
 
     filed = {ref.split("|")[1] for f in findings for ref in f.get("refs", []) if ref.endswith("|filed")}
     private = [e for e in data["events"] if e.get("private")]
-    dated = [f for f in findings if f["since_basis"] in ("release", "source history") and "since" in f
+    dated = [f for f in findings if f["since_basis"] == "release" and "since" in f
              and f["classification"] == "defect"]
     rows = [
         ["Components investigated", str(investigated), ""],
@@ -906,12 +912,12 @@ def findings_tables():
         matching = [f for f in findings if f["status"] == status]
         rows.append([label, str(len(matching)), ids(matching)])
     if dated:
-        oldest = min(dated, key=lambda f: f["since"])
-        rows.append(["Oldest defect measured on a release", oldest["since"].isoformat(), oldest["id"]])
-    traced = [f for f in findings if f["since_basis"] == "source history"]
+        oldest = min(dated, key=since_key)
+        rows.append(["Oldest defect measured on a release", str(oldest["since"]), oldest["id"]])
+    traced = [f for f in findings if f["since_basis"] == "source history" and "since" in f]
     if traced:
-        oldest = min(traced, key=lambda f: f["since"])
-        rows.append(["Oldest cause traced in source history", oldest["since"].isoformat(), oldest["id"]])
+        oldest = min(traced, key=since_key)
+        rows.append(["Oldest cause traced in source history", str(oldest["since"]), oldest["id"]])
     open_systemic = [f for f in findings if f["classification"] in SYSTEMIC
                      and f["status"] not in ("merged", "released")]
     rows.append(["Systemic problems still open", str(len(open_systemic)), ids(open_systemic)])
