@@ -167,7 +167,7 @@ Sixty-one short texts written for this project test what rules do with mathemati
 
 ## What fields decide
 
-Each sentence was evaluated as it stands under `prose@1` and `label@1` with any writing system allowed. A field passes a sentence unchanged, passes it after repairs or refuses it. A repaired sentence counts once under each repair it needed, and a refused one under the rule that decided the refusal.
+Each sentence was checked as it stands under `prose@1` and `label@1` with any writing system allowed. A field passes a sentence unchanged, passes it after repairs or refuses it. A repaired sentence counts once under each repair it needed, and a refused one under each rule it violates at the check that refused it, so a sentence can count under more than one rule.
 
 <!-- BEGIN TABLE: decisions -->
 | Decision | `eng_Latn` | `fra_Latn` | `tha_Thai` | `pes_Arab` | `arb_Arab` | `jpn_Jpan` | `hin_Deva` | `yor_Latn` |
@@ -181,7 +181,7 @@ Each sentence was evaluated as it stands under `prose@1` and `label@1` with any 
 | Repaired by `space-variants@1` | · | 146 | · | · | · | · | · | · |
 | Repaired by `line-end-whitespace@1` | · | 2 | 219 | · | 19 | · | 13 | · |
 | Refused | · | · | 1 | · | 2 | · | 1 | 8 |
-| Refused by `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
+| Violates `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
 | **`label@1`** | | | | | | | | |
 | Passed unchanged | 996 | 847 | 774 | 959 | 967 | 997 | 878 | 696 |
 | Passed with repairs | · | 146 | 221 | 37 | 28 | · | 111 | 293 |
@@ -190,9 +190,9 @@ Each sentence was evaluated as it stands under `prose@1` and `label@1` with any 
 | Repaired by `space-variants@1` | · | 146 | · | · | · | · | · | · |
 | Repaired by `outer-whitespace@1` | · | 2 | 219 | 3 | 19 | · | 16 | 2 |
 | Refused | 1 | 4 | 2 | 1 | 2 | · | 8 | 8 |
-| Refused by `repeated-spaces@1` | 1 | 4 | 1 | · | · | · | 7 | · |
-| Refused by `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
-| Refused by `mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
+| Violates `repeated-spaces@1` | 1 | 4 | 1 | · | · | · | 7 | · |
+| Violates `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
+| Violates `mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
 <!-- END TABLE: decisions -->
 
 The fields refuse ordinary edited text only for its own typing errors and the one lookalike: `prose@1` refuses 12 of the 7,976 sentences, each for an accent or vowel sign with no letter to attach to, and `label@1` also refuses the 13 with a double space and the Persian sentence with a Latin letter in a word.
@@ -210,8 +210,8 @@ With `latin@1` in place of any writing system, the English, French and Yoruba se
 | Repaired by `space-variants@1` | · | 146 | · |
 | Repaired by `line-end-whitespace@1` | · | 2 | · |
 | Refused | · | · | 791 |
-| Refused by `detached-marks@1` | · | · | 8 |
-| Refused by `repertoire@1` | · | · | 783 |
+| Violates `detached-marks@1` | · | · | 8 |
+| Violates `repertoire@1` | · | · | 791 |
 | **`label@1`** | | | |
 | Passed unchanged | 996 | 847 | 203 |
 | Passed with repairs | · | 146 | 3 |
@@ -219,12 +219,12 @@ With `latin@1` in place of any writing system, the English, French and Yoruba se
 | Repaired by `space-variants@1` | · | 146 | · |
 | Repaired by `outer-whitespace@1` | · | 2 | 1 |
 | Refused | 1 | 4 | 791 |
-| Refused by `repeated-spaces@1` | 1 | 4 | · |
-| Refused by `detached-marks@1` | · | · | 8 |
-| Refused by `repertoire@1` | · | · | 783 |
+| Violates `repeated-spaces@1` | 1 | 4 | · |
+| Violates `detached-marks@1` | · | · | 8 |
+| Violates `repertoire@1` | · | · | 791 |
 <!-- END TABLE: decisions-latin -->
 
-`latin@1` changes no decision for English and French, because `space-variants@1` repairs the French no-break and thin spaces before the repertoire check, but it refuses 783 Yoruba sentences (79%), so a field that may receive Yoruba should allow any writing system.
+`latin@1` changes no decision for English and French, because `space-variants@1` repairs the French no-break and thin spaces before the repertoire check, but it refuses 783 Yoruba sentences (79%) that pass with any writing system, so a field that may receive Yoruba should allow any writing system.
 
 ## What the extension shows
 
@@ -301,12 +301,12 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `words/japanese-latin` | passes | passes | names: `Katakana and Latin text` |
 | `altered/cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script words: p[<0430>]ypal · Cyrillic U+0430` |
 | `altered/zwsp-command` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |
-| `altered/rlo-filename` | refuses: `bidi-controls@1` | refuses: `bidi-controls@1` | warns: `Direction controls: right-to-left override · U+202E` |
+| `altered/rlo-filename` | refuses: `bidi-controls@1`, `invisibles@1` | refuses: `bidi-controls@1`, `invisibles@1` | warns: `Direction controls: right-to-left override · U+202E` |
 | `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | warns: `Control characters: bell · U+0007` |
 | `altered/mixed-digits` | passes | passes | names: `Latin and Arabic/Thaana/Yezidi text` |
 | `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | warns: `Excessive combining marks: U+0065 U+0301 U+0302 U+0303 U+0304 U+0306 U+0307 U+0308 U+030A` |
 | `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `Latin text` |
-| `altered/tag-payload` | refuses: `tag-payloads@1` | refuses: `tag-payloads@1` | warns: `Hidden tag text: U+E0041 U+E0042 U+E0043` |
+| `altered/tag-payload` | refuses: `tag-payloads@1`, `invisibles@1`, `detached-marks@1` | refuses: `tag-payloads@1`, `invisibles@1`, `detached-marks@1` | warns: `Hidden tag text: U+E0041 U+E0042 U+E0043` |
 | `altered/noncharacter` | refuses: `unassigned@1` | refuses: `unassigned@1` | warns: `Unassigned and noncharacter codes: noncharacter · U+FDD0` |
 | `altered/unregistered-vs` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Invisible characters: variation selector-16 · U+FE0F` |
 | `altered/latin-zwsp` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Invisible characters: zero width space · U+200B` |

@@ -1,8 +1,7 @@
 //! `tag-payloads@1`: runs of tag letters outside a valid flag tag sequence or a language tag.
 
 use super::{Emit, Event};
-use crate::accounting::MatchBreak;
-use crate::{Edition, Exhaustion, FindingKind};
+use crate::{Edition, Exhaustion, MatchKind};
 
 fn payload(c: char) -> Option<u8> {
     u32::from(c)
@@ -13,7 +12,7 @@ fn payload(c: char) -> Option<u8> {
 
 /// Each run of tag payload scalars, unless a black flag starts it as a valid flag ID ended by
 /// U+E007F CANCEL TAG, or U+E0001 LANGUAGE TAG starts it as a valid language tag.
-pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), MatchBreak> {
+pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
     let mut previous = None;
     let mut chars = text.char_indices();
     while let Some((at, c)) = chars.next() {
@@ -68,7 +67,7 @@ pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<
                 .and_then(|id| std::str::from_utf8(id).ok())
                 .is_some_and(|id| edition.is_flag_id(id));
         if !flag && !legacy {
-            emit(Event::complete(at..end, FindingKind::TagPayload))?;
+            emit(Event::complete(at..end, MatchKind::TagPayload))?;
         }
         previous = Some((at, c));
     }

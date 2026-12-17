@@ -74,7 +74,7 @@ fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
 
 fn envelope(req_id: &str, op_json: &str) -> String {
     format!(
-        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[]}},\"request\":\"{req_id}\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{op_json}}}"
+        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[]}},\"request\":\"{req_id}\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{op_json}}}"
     )
 }
 
@@ -135,7 +135,7 @@ fn evaluate(
     let req = envelope(
         &format!("eval-{run}"),
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{provider},\"analysis_options\":{{}},\"policy\":{policy},\"core_options\":{caps},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":256,\"exclude_plain_whitespace\":true,\"refused_candidate\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"{spec_id}\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{provider},\"analysis_options\":{{}},\"policy\":{policy},\"core_options\":{caps},\"report_options\":{{\"characters\":256,\"skip_plain_whitespace\":true}}}}}}"
         ),
     );
     let reply = parse_json(&engine.handle_json(&req, None).json);
@@ -148,7 +148,7 @@ fn specimen(unit: &str) -> Vec<u8> {
 }
 
 /// Specimens at the largest size whose runs keep the most: repairs fill the ledger, and
-/// characters the page marks fill the findings and observations.
+/// characters the page marks fill the violations and the characters.
 const CLASSES: [(&str, &str); 5] = [
     ("nbsp-repairs", "a\u{A0}"),
     ("crlf-lines", "a\r\n"),

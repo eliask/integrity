@@ -1,7 +1,6 @@
 /**
- * U64 and index checks, coordinate units, and validators for half-open spans,
- * anchors, backward attributions and relations in the text-policy debugger
- * (Protocol 0.1).
+ * U64 and index checks, coordinate units, and validators for half-open spans and
+ * relations in the text-policy debugger (Protocol 0.2).
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
@@ -28,16 +27,6 @@ export const VALID_BYTE_ENCODINGS = Object.freeze([
   "utf-8",
   "utf-16le",
   "utf-16be",
-]);
-
-const VALID_AFFINITIES = Object.freeze(["left", "right"]);
-
-const VALID_BACKWARD_ATTRIBUTION_KINDS = Object.freeze([
-  "exact",
-  "disjoint",
-  "covering",
-  "inserted",
-  "unavailable",
 ]);
 
 const VALID_RELATION_PRECISIONS = Object.freeze([
@@ -125,82 +114,6 @@ export function validateContractSpan(span, space = undefined) {
     }
   }
   return span;
-}
-
-export function createAnchor({ value, space, offset, affinity }) {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new CoordinateError("invalid-value-id", "Anchor.value must be a non-empty string");
-  }
-  if (typeof space !== "string" || space.length === 0) {
-    throw new CoordinateError("invalid-space-id", "Anchor.space must be a non-empty string");
-  }
-  if (!isValidIndex(offset)) {
-    throw new CoordinateError("invalid-anchor-offset", "Anchor.offset must be a nonnegative safe integer");
-  }
-  if (!VALID_AFFINITIES.includes(affinity)) {
-    throw new CoordinateError(
-      "invalid-anchor-affinity",
-      `Anchor.affinity must be "left" or "right" (got ${String(affinity)})`,
-    );
-  }
-  return Object.freeze({ value, space, offset, affinity });
-}
-
-export function validateSourceBackedAttribution(attribution) {
-  if (!attribution || typeof attribution !== "object" || Array.isArray(attribution)) {
-    throw new CoordinateError("invalid-attribution", "Attribution must be an object");
-  }
-  if (typeof attribution.evidence !== "string" || attribution.evidence.length === 0) {
-    throw new CoordinateError("invalid-evidence-ref", "Attribution requires an EvidenceRef");
-  }
-  switch (attribution.kind) {
-    case "exact":
-    case "covering":
-      validateContractSpan(attribution.source);
-      return attribution;
-    case "disjoint":
-      if (!Array.isArray(attribution.sources) || attribution.sources.length === 0) {
-        throw new CoordinateError(
-          "invalid-attribution",
-          "Disjoint attribution requires a non-empty sources array",
-        );
-      }
-      for (const s of attribution.sources) {
-        validateContractSpan(s);
-      }
-      return attribution;
-    default:
-      throw new CoordinateError(
-        "unknown-attribution-kind",
-        `Unsupported SourceBackedAttribution kind: ${String(attribution.kind)}`,
-      );
-  }
-}
-
-export function validateBackwardAttribution(attribution) {
-  if (!attribution || typeof attribution !== "object" || Array.isArray(attribution)) {
-    throw new CoordinateError("invalid-attribution", "BackwardAttribution must be an object");
-  }
-  if (!VALID_BACKWARD_ATTRIBUTION_KINDS.includes(attribution.kind)) {
-    throw new CoordinateError(
-      "unknown-attribution-kind",
-      `Unsupported BackwardAttribution kind: ${String(attribution.kind)}`,
-    );
-  }
-  if (attribution.kind === "unavailable") {
-    if (typeof attribution.reason !== "string" || attribution.reason.length === 0) {
-      throw new CoordinateError("invalid-attribution", "Unavailable attribution requires a non-empty reason");
-    }
-    return attribution;
-  }
-  if (attribution.kind === "inserted") {
-    if (typeof attribution.evidence !== "string" || attribution.evidence.length === 0) {
-      throw new CoordinateError("invalid-evidence-ref", "Inserted attribution requires an EvidenceRef");
-    }
-    createAnchor(attribution.anchor ?? {});
-    return attribution;
-  }
-  return validateSourceBackedAttribution(attribution);
 }
 
 export function validateRelation(relation) {

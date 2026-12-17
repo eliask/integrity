@@ -2,7 +2,7 @@
 //!
 //! These fast paths certify clean `Pass` outcomes only (zero repairs, zero refusals).
 //! On any miss, repair, contextual trigger, or limit risk, they fall back cleanly
-//! and deterministically to the full `run_core` evaluator. The tables come from the
+//! and deterministically to the full admission run. The tables come from the
 //! policy's edition.
 
 use crate::accounting::require_output_bytes;
@@ -15,7 +15,6 @@ const LATIN_FAMILY_MASK: u8 = 0b11_1001;
 
 pub(crate) struct CleanCert {
     pub(crate) counts: Counts,
-    pub(crate) output_bytes: u64,
 }
 
 enum AsciiScan {
@@ -59,7 +58,6 @@ pub(crate) fn try_clean_fast_path(
                 graphemes: 0,
                 unicode_version: plan.edition.unicode_version(),
             },
-            output_bytes: 0,
         }));
     }
 
@@ -118,7 +116,6 @@ pub(crate) fn try_clean_fast_path(
             graphemes: scalars,
             unicode_version: plan.edition.unicode_version(),
         },
-        output_bytes: total_bytes,
     }))
 }
 

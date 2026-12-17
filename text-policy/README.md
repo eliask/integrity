@@ -4,30 +4,29 @@ Use `prose@1` for multiline body text and `label@1` for single-line titles, tags
 
 ## Use it in Rust
 
-Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size its [resource caps](docs/design.md#set-resource-caps) with `Options::for_max_input` from the longest input you accept and evaluate drafts with `Policy::evaluate_with_options`.
+Add `text-policy = { path = "../integrity/text-policy" }` under `[dependencies]` and use Rust 1.95 or newer. Size its [resource caps](docs/design.md#set-resource-caps) with `Options::for_max_input` from the longest input you accept and check drafts with `Policy::admit`.
 
 ```rust
-use text_policy::{Edition, Options, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions, Repertoire};
+use text_policy::{Admission, Edition, Options, PackId, PolicyBuilder, PresetId, Repertoire};
 
 let caps = Options::for_max_input(4096);
 let prose = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::PROSE_V1)
     .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
     .build()?;
-let eval = prose.evaluate_with_options("Hyvää päivää!\nKuinka voit?", caps, &ReportOptions::default())?;
-assert!(matches!(eval.outcome(), Outcome::Pass(_)));
+let admission = prose.admit("Hyvää päivää!\nKuinka voit?", &caps)?;
+assert!(matches!(admission, Admission::Pass(_)));
 ```
 
 ```rust
-use text_policy::{Edition, Options, Outcome, PackId, PolicyBuilder, PresetId, ReportOptions, Repertoire};
+use text_policy::{Admission, Edition, Options, PackId, PolicyBuilder, PresetId, Repertoire};
 
 let caps = Options::for_max_input(4096);
 let label = PolicyBuilder::new(Edition::U18_0_2026)
     .preset(PresetId::LABEL_V1)
     .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
     .build()?;
-let eval = label.evaluate_with_options("  Café de Paris  ", caps, &ReportOptions::default())?;
-if let Outcome::Pass(accepted) = eval.outcome() {
+if let Admission::Pass(accepted) = label.admit("  Café de Paris  ", &caps)? {
     assert_eq!(accepted.as_str(), "Café de Paris");
 }
 ```
@@ -36,7 +35,7 @@ The label returns `Café de Paris`. A policy checks text with the Unicode data o
 
 ## Rules
 
-Use `label@1` with `Repertoire::unrestricted()` for a display name, or set rules and actions with `PolicyBuilder::action` for other fields. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a field with a pack, `.repertoire(Repertoire::packs(PackId::LATIN_V1.into())).action(RuleId::NON_NFC_V1, Action::Repair).build()` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspect_input` (and `text_policy::escape` for raw byte formatting) to examine original bytes without applying publication rules. Findings and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
+Use `label@1` with `Repertoire::unrestricted()` for a display name, or set rules and actions with `PolicyBuilder::action` for other fields. Use a separate identifier policy such as PRECIS or UTS #39 for account identifiers, and inspect legal name records without repairs to preserve their exact spelling. For a field with a pack, `.repertoire(Repertoire::packs(PackId::LATIN_V1.into())).action(RuleId::NON_NFC_V1, Action::Repair).build()` checks the repertoire before NFC and requires the normalized output to pass. Use `text_policy::inspection::inspect` (and `text_policy::escape` for raw byte formatting) to examine original bytes without applying publication rules. Violations and repairs point to the original input. [Rule vocabulary](docs/policies.md#first-principles-rules)
 
 ## Inspect a file
 

@@ -4,11 +4,11 @@ use std::borrow::Cow;
 use std::fmt;
 
 use crate::accounting::Accounting;
-use crate::execution::{StorageAccount, grow_tracked_string};
+use crate::execution::grow_tracked_string;
 use crate::location::{IngressMap, IngressMapBuildError, IngressMapBuilder, IngressTrackFail};
 use crate::{
-    BomMode, Exhaustion, IngressConfig, IngressMode, Offset, OffsetUnit, OperationError, Options,
-    SourceEncoding, SourceId, SourceInfo, SourceStage, Span,
+    BomMode, Exhaustion, IngressConfig, IngressMode, Offset, OffsetUnit, SourceEncoding, SourceId,
+    SourceInfo, SourceStage, Span,
 };
 
 /// Encoded text input supplied to strict policy ingress.
@@ -175,83 +175,40 @@ impl std::error::Error for EncodingFailure {}
 
 /// Validated, signature-normalized UTF-8 text.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DecodedIngress<'a> {
+pub(crate) struct DecodedIngress<'a> {
     text: Cow<'a, str>,
     map: IngressMap,
     consumed_signature: Option<Span>,
 }
 
 impl<'a> DecodedIngress<'a> {
-    /// Decoded UTF-8 text after any consumed encoded signature.
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
-    /// Original-coordinate span of a consumed leading byte-order mark, if any.
-    pub const fn consumed_signature(&self) -> Option<Span> {
-        self.consumed_signature
-    }
-
     /// Consume into `(text, map, consumed_signature)`.
     pub(crate) fn into_parts(self) -> (Cow<'a, str>, IngressMap, Option<Span>) {
         (self.text, self.map, self.consumed_signature)
     }
 }
 
-/// Outcome of strict ingress decoding.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum IngressDecode<'a> {
-    Decoded(DecodedIngress<'a>),
-    InvalidEncoding(EncodingFailure),
-}
-
-/// Outcome of internal tracked strict ingress decoding preserving exact [`Exhaustion`].
-pub(crate) enum TrackedIngressDecode<'a> {
+/// Outcome of strict ingress decoding, keeping the exact [`Exhaustion`] of a failure.
+pub(crate) enum IngressDecode<'a> {
     Decoded(DecodedIngress<'a>),
     InvalidEncoding(EncodingFailure),
     Failed(Exhaustion),
 }
 
-/// Decode `input` strictly under `config` within `options`, with distinct `original_id` and
-/// `decoded_id` source identifiers.
-pub fn decode_ingress<'a>(
-    input: Input<'a>,
-    config: IngressConfig,
-    original_id: SourceId,
-    decoded_id: SourceId,
-    options: Options,
-) -> Result<IngressDecode<'a>, OperationError> {
-    options.admit_input(input)?;
-    let mut storage = StorageAccount::new(options.storage_bytes());
-    let mut acct = Accounting::new(Some(&mut storage));
-    match decode_ingress_tracked(
-        input,
-        config,
-        original_id,
-        decoded_id,
-        options.output_bytes(),
-        &mut acct,
-    ) {
-        TrackedIngressDecode::Decoded(d) => Ok(IngressDecode::Decoded(d)),
-        TrackedIngressDecode::InvalidEncoding(f) => Ok(IngressDecode::InvalidEncoding(f)),
-        TrackedIngressDecode::Failed(ex) => Err(options.error(ex)),
-    }
-}
-
 /// Decode `input`, which the caller has checked against its input cap.
-pub(crate) fn decode_ingress_tracked<'a>(
+pub(crate) fn decode_ingress<'a>(
     input: Input<'a>,
     config: IngressConfig,
     original_id: SourceId,
     decoded_id: SourceId,
     output_limit: u64,
     accounting: &mut Accounting<'_>,
-) -> TrackedIngressDecode<'a> {
+) -> IngressDecode<'a> {
     match config.mode {
         IngressMode::Strict => {}
     }
     if original_id == decoded_id {
-        return TrackedIngressDecode::Failed(Exhaustion::Internal);
+        return IngressDecode::Failed(Exhaustion::Internal);
     }
 
     let orig_info = input.source_info(original_id, SourceStage::Original);
@@ -289,18 +246,14 @@ pub(crate) fn decode_ingress_tracked<'a>(
     }
 }
 
-fn decode_str<'a>(
-    text: &'a str,
-    orig_info: SourceInfo,
-    dec_info: SourceInfo,
-) -> TrackedIngressDecode<'a> {
+fn decode_str<'a>(text: &'a str, orig_info: SourceInfo, dec_info: SourceInfo) -> IngressDecode<'a> {
     let Ok(len) = Offset::try_from(text.len()) else {
-        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Some(map) = IngressMap::utf8_identity(orig_info, dec_info, len) else {
-        return TrackedIngressDecode::Failed(Exhaustion::Internal);
+        return IngressDecode::Failed(Exhaustion::Internal);
     };
-    TrackedIngressDecode::Decoded(DecodedIngress {
+    IngressDecode::Decoded(DecodedIngress {
         text: Cow::Borrowed(text),
         map,
         consumed_signature: None,
@@ -312,7 +265,7 @@ fn decode_utf8_bytes<'a>(
     bom: BomMode,
     orig_info: SourceInfo,
     dec_info: SourceInfo,
-) -> TrackedIngressDecode<'a> {
+) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
     let mut text_start = 0usize;
@@ -364,41 +317,38 @@ fn decode_utf8_bytes<'a>(
     }
 
     let Some(tail) = bytes.get(text_start..) else {
-        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Ok(text) = std::str::from_utf8(tail) else {
         return utf8_failure(original_id, text_start, bytes.len());
     };
     let Ok(decoded_len) = Offset::try_from(text.len()) else {
-        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Ok(signature_len) = Offset::try_from(text_start) else {
-        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Some(map) =
         IngressMap::utf8_with_signature(orig_info, dec_info, decoded_len, signature_len)
     else {
-        return TrackedIngressDecode::Failed(Exhaustion::Internal);
+        return IngressDecode::Failed(Exhaustion::Internal);
     };
 
-    TrackedIngressDecode::Decoded(DecodedIngress {
+    IngressDecode::Decoded(DecodedIngress {
         text: Cow::Borrowed(text),
         map,
         consumed_signature,
     })
 }
 
-fn utf8_failure<'a>(original_id: SourceId, start: usize, end: usize) -> TrackedIngressDecode<'a> {
+fn utf8_failure<'a>(original_id: SourceId, start: usize, end: usize) -> IngressDecode<'a> {
     let (Ok(start_off), Ok(end_off)) = (Offset::try_from(start), Offset::try_from(end)) else {
-        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Some(span) = Span::new(original_id, start_off, end_off) else {
-        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
-    TrackedIngressDecode::InvalidEncoding(EncodingFailure::new(
-        span,
-        EncodingErrorKind::InvalidUtf8,
-    ))
+    IngressDecode::InvalidEncoding(EncodingFailure::new(span, EncodingErrorKind::InvalidUtf8))
 }
 
 #[derive(Clone, Copy)]
@@ -425,7 +375,7 @@ fn decode_utf16_bytes<'a>(
     dec_info: SourceInfo,
     output_limit: u64,
     accounting: &mut Accounting<'_>,
-) -> TrackedIngressDecode<'a> {
+) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
     let mut signature_len: Offset = 0;
@@ -459,7 +409,7 @@ fn decode_utf16_bytes<'a>(
             Some(builder) => builder,
             None => {
                 let Some(created) = IngressMap::builder(orig_info, dec_info, signature_len) else {
-                    return TrackedIngressDecode::Failed(Exhaustion::Internal);
+                    return IngressDecode::Failed(Exhaustion::Internal);
                 };
                 map_builder.insert(created)
             }
@@ -526,7 +476,7 @@ fn decode_utf16_bytes<'a>(
             output_limit,
             accounting,
         ) {
-            return TrackedIngressDecode::Failed(ex);
+            return IngressDecode::Failed(ex);
         }
     }
 
@@ -546,13 +496,13 @@ fn decode_utf16_units<'a>(
     dec_info: SourceInfo,
     output_limit: u64,
     accounting: &mut Accounting<'_>,
-) -> TrackedIngressDecode<'a> {
+) -> IngressDecode<'a> {
     let original_id = orig_info.id();
     let mut pos = 0usize;
     let mut out = String::new();
     let mut out_cap = 0usize;
     let Some(mut builder) = IngressMap::builder(orig_info, dec_info, 0) else {
-        return TrackedIngressDecode::Failed(Exhaustion::Internal);
+        return IngressDecode::Failed(Exhaustion::Internal);
     };
 
     while let Some(&unit) = units.get(pos) {
@@ -608,7 +558,7 @@ fn decode_utf16_units<'a>(
             output_limit,
             accounting,
         ) {
-            return TrackedIngressDecode::Failed(ex);
+            return IngressDecode::Failed(ex);
         }
     }
 
@@ -671,12 +621,12 @@ fn finalize_utf16<'a>(
     dec_info: SourceInfo,
     signature_len: Offset,
     consumed_signature: Option<Span>,
-) -> TrackedIngressDecode<'a> {
+) -> IngressDecode<'a> {
     let map = match map_builder {
         Some(builder) => builder.finish(),
         None => {
             let Some(builder) = IngressMap::builder(orig_info, dec_info, signature_len) else {
-                return TrackedIngressDecode::Failed(Exhaustion::Internal);
+                return IngressDecode::Failed(Exhaustion::Internal);
             };
             builder.finish()
         }
@@ -686,7 +636,7 @@ fn finalize_utf16<'a>(
     } else {
         Cow::Owned(out)
     };
-    TrackedIngressDecode::Decoded(DecodedIngress {
+    IngressDecode::Decoded(DecodedIngress {
         text,
         map,
         consumed_signature,
@@ -698,12 +648,12 @@ fn utf16_failure<'a>(
     start: usize,
     end: usize,
     kind: EncodingErrorKind,
-) -> TrackedIngressDecode<'a> {
+) -> IngressDecode<'a> {
     let (Ok(start_off), Ok(end_off)) = (Offset::try_from(start), Offset::try_from(end)) else {
-        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
     let Some(span) = Span::new(original_id, start_off, end_off) else {
-        return TrackedIngressDecode::Failed(Exhaustion::InputBytes);
+        return IngressDecode::Failed(Exhaustion::InputBytes);
     };
-    TrackedIngressDecode::InvalidEncoding(EncodingFailure::new(span, kind))
+    IngressDecode::InvalidEncoding(EncodingFailure::new(span, kind))
 }

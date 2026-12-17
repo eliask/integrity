@@ -6,10 +6,9 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 
 use crate::Edition;
-use crate::evaluation::{Evaluation, evaluate_one_shot};
 use crate::profile::CompiledPlan;
 use crate::profile::repertoire::check_repertoire_features;
-use crate::{BuildError, Input, PackSet, Repertoire, ReportOptions, RuleId, Unit, UnknownId};
+use crate::{BuildError, Input, PackSet, Repertoire, RuleId, Unit, UnknownId};
 
 /// The largest bound a policy accepts (`2^53 - 1`), which every binding represents exactly.
 pub const MAX_POLICY_INT: u64 = (1u64 << 53) - 1;
@@ -624,30 +623,27 @@ impl Policy {
         }
     }
 
-    pub(crate) const fn limits(&self) -> &Limits {
-        &self.limits
-    }
-
     pub(crate) const fn plan(&self) -> &CompiledPlan {
         &self.plan
     }
 
-    /// Evaluate `input` under this policy within the operational caps of `options`, keeping the
-    /// detail `report` asks for.
+    /// Decide whether this policy accepts `input`, within the operational caps of `options`.
+    ///
+    /// A pass gives the accepted text, its counts and every repair. A refusal gives every
+    /// violation at the first stage that fails: exact counts per subject and the first
+    /// [`WITNESSES`](crate::WITNESSES) in order. Neither the caps nor the detail kept change a
+    /// decision or the accepted text.
     ///
     /// # Errors
     ///
-    /// [`OperationError`](crate::OperationError) when `input` is over the input cap, the
-    /// evaluation needs more output or storage than `options` allows, or an allocation fails.
-    /// Neither `options` nor `report` ever alters a completed evaluation's admission
-    /// [`crate::Outcome`], accepted text, or [`crate::DecidingRefusal`].
-    pub fn evaluate_with_options<'a>(
+    /// [`OperationError`](crate::OperationError) when `input` is over the input cap, admission
+    /// needs more output or storage than `options` allows, or an allocation fails.
+    pub fn admit<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        options: crate::Options,
-        report: &ReportOptions,
-    ) -> Result<Evaluation<'a>, crate::OperationError> {
-        evaluate_one_shot(self, input.into(), options, report)
+        options: &crate::Options,
+    ) -> Result<crate::admission::Admission<'a>, crate::OperationError> {
+        crate::admission::admit(self, input.into(), options)
     }
 }
 

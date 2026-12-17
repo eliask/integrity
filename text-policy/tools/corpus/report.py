@@ -161,7 +161,9 @@ def count(value):
 
 
 def decision_table(outcomes, manifest, columns, repertoire):
-    """Sentences per decision, repair and deciding rule, per FLORES variety, for each field."""
+    """Sentences per decision, per FLORES variety, for each field. A repaired sentence counts once
+    under each repair it needed, and a refused one once under each rule it violates at the check
+    that refused it."""
     order = rule_order(manifest)
     out = ["| Decision | " + " | ".join(f"`{c}`" for c in columns) + " |"]
     out.append("| --- |" + " ---: |" * len(columns))
@@ -175,14 +177,14 @@ def decision_table(outcomes, manifest, columns, repertoire):
             result = o["fields"][key]
             details = [result["decision"]]
             details += [("repaired", r) for r in result.get("repairs", [])]
-            details += [("refused", result["by"])] if "by" in result else []
+            details += [("refused", rule) for rule in result.get("violated", [])]
             for detail in details:
                 tally[(detail, o["variety"])] = tally.get((detail, o["variety"]), 0) + 1
         out.append(f"| **`{field}`** |" + " |" * len(columns))
         for decision, label in DECISION_ROWS:
             out.append(f"| {label} | " + " | ".join(count(tally.get((decision, c), 0)) for c in columns) + " |")
             subs = {d[1] for d, _ in tally if isinstance(d, tuple) and d[0] == decision}
-            verb = "Repaired by" if decision == "repaired" else "Refused by"
+            verb = "Repaired by" if decision == "repaired" else "Violates"
             for rule in ordered(subs, order):
                 cells = [count(tally.get(((decision, rule), c), 0)) for c in columns]
                 out.append(f"| {verb} `{rule}` | " + " | ".join(cells) + " |")
@@ -243,7 +245,7 @@ def fixture_outcome_table(outcomes):
         if result["decision"] == "repaired":
             return "repairs " + ", ".join(f"`{r}`" for r in result["repairs"])
         if result["decision"] == "refused":
-            return f"refuses: `{result['by']}`"
+            return "refuses: " + ", ".join(f"`{r}`" for r in result["violated"])
         return {"unchanged": "passes", "incomplete": "could not finish"}[result["decision"]]
 
     shown = {"warning": "warns", "quiet": "names", "plain": "names", "incomplete": "could not finish"}

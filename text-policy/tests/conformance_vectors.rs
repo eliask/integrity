@@ -1,31 +1,26 @@
-//! Portable semantic (`core@1`) conformance runner.
+//! Portable semantic (`core@1`) conformance runner: admits every vector of
+//! `spec/vectors/semantic-core-1.json` and compares the pass or refusal record, as the inspector
+//! and the C library write it, with the vector's expectation. The Python and JavaScript bindings
+//! run the same vectors and compare the C library's JSON with the same expectations.
 #![forbid(unsafe_code)]
 
 #[allow(dead_code)]
 #[path = "../src/json.rs"]
 mod json;
-use json::ParseLimits;
-
-use std::fmt;
+#[allow(dead_code)]
+#[path = "../src/records.rs"]
+mod records;
 
 mod support {
     pub mod replay;
 }
 
+use std::fmt;
+
+use json::{JcsObject, JcsValue, ParseLimits};
+use records::Style;
 use support::replay::{RawReplayRecord, Replay, replay_raw};
-use text_policy::Edition;
-use text_policy::{
-    Attribution, DecidingTarget, EncodingErrorKind, Evaluation, FindingKind, FitBoundary,
-    IngressConfig, IngressDecode, IngressMode, Input, OffsetUnit, Options, Outcome, Policy,
-    PolicyMatcher, RefusalClass, RefusalReason, RepairConflictCause, RepairImpact, ReportOptions,
-    RuleId, SourceEncoding, SourceId, SourceStage, Span, SpanSet, Unit, decode_ingress,
-};
-
-const ORIG: SourceId = SourceId::new(1);
-
-fn ensure(cond: bool, msg: impl FnOnce() -> String) -> Result<(), String> {
-    if cond { Ok(()) } else { Err(msg()) }
-}
+use text_policy::{Accepted, Admission, Edition, Input, Options, Policy, Refused, Span};
 
 fn ensure_eq<T: PartialEq + fmt::Debug>(actual: &T, expected: &T, ctx: &str) -> Result<(), String> {
     if actual == expected {
@@ -35,204 +30,35 @@ fn ensure_eq<T: PartialEq + fmt::Debug>(actual: &T, expected: &T, ctx: &str) -> 
     }
 }
 
-fn ensure_ne<T: PartialEq + fmt::Debug>(left: &T, right: &T, ctx: &str) -> Result<(), String> {
-    if left != right {
-        Ok(())
-    } else {
-        Err(format!("{ctx}: expected distinct values, both {left:?}"))
-    }
-}
+/// Every vector asks for the refused text at the failing stage, so a refusal at the candidate
+/// or the output records it.
+const OPTIONS: Options = Options::for_max_input(65_536).with_diagnostic(true);
 
-fn vector_parse_limits() -> ParseLimits {
-    ParseLimits::new(8 * 1024 * 1024, 32, 100_000, 200_000)
-}
-
-const OPTIONS: Options = Options::for_max_input(65_536);
-
-fn evaluate<'a>(
-    policy: &Policy,
-    input: Input<'a>,
-    report: &ReportOptions,
-    ctx: &str,
-) -> Result<Evaluation<'a>, String> {
-    policy
-        .evaluate_with_options(input, OPTIONS, report)
-        .map_err(|err| format!("{ctx}: {err}"))
-}
-
-fn full_report_options() -> ReportOptions {
-    ReportOptions::new()
-        .counts(true)
-        .findings(64)
-        .observations(64)
-        .refused_candidate(true)
-        .edit_map(true)
-}
-
-fn minimal_report_options() -> ReportOptions {
-    ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .refused_candidate(false)
-        .edit_map(false)
-}
-
-fn jcs_obj<'a>(val: &'a json::JcsValue, ctx: &str) -> Result<&'a json::JcsObject, String> {
+fn jcs_obj<'a>(val: &'a JcsValue, ctx: &str) -> Result<&'a JcsObject, String> {
     val.as_object()
         .ok_or_else(|| format!("{ctx}: expected JSON object"))
 }
 
-fn jcs_arr<'a>(val: &'a json::JcsValue, ctx: &str) -> Result<&'a [json::JcsValue], String> {
+fn jcs_arr<'a>(val: &'a JcsValue, ctx: &str) -> Result<&'a [JcsValue], String> {
     val.as_array()
         .ok_or_else(|| format!("{ctx}: expected JSON array"))
 }
 
-fn jcs_field<'a>(
-    obj: &'a json::JcsObject,
-    key: &str,
-    ctx: &str,
-) -> Result<&'a json::JcsValue, String> {
+fn jcs_field<'a>(obj: &'a JcsObject, key: &str, ctx: &str) -> Result<&'a JcsValue, String> {
     obj.get(key)
         .ok_or_else(|| format!("{ctx}: missing field {key:?}"))
 }
 
-fn jcs_str<'a>(obj: &'a json::JcsObject, key: &str, ctx: &str) -> Result<&'a str, String> {
+fn jcs_str<'a>(obj: &'a JcsObject, key: &str, ctx: &str) -> Result<&'a str, String> {
     jcs_field(obj, key, ctx)?
         .as_str()
         .ok_or_else(|| format!("{ctx}.{key}: expected string"))
 }
 
-fn jcs_u64(obj: &json::JcsObject, key: &str, ctx: &str) -> Result<u64, String> {
+fn jcs_u64(obj: &JcsObject, key: &str, ctx: &str) -> Result<u64, String> {
     jcs_field(obj, key, ctx)?
         .as_u64()
         .ok_or_else(|| format!("{ctx}.{key}: expected integer"))
-}
-
-fn parse_span(val: &json::JcsValue, source: SourceId, ctx: &str) -> Result<Span, String> {
-    let arr = jcs_arr(val, ctx)?;
-    ensure_eq(&arr.len(), &2, ctx)?;
-    let start = arr
-        .first()
-        .and_then(json::JcsValue::as_u64)
-        .ok_or_else(|| format!("{ctx}[0]: expected u64"))?;
-    let end = arr
-        .get(1)
-        .and_then(json::JcsValue::as_u64)
-        .ok_or_else(|| format!("{ctx}[1]: expected u64"))?;
-    Span::new(source, start, end).ok_or_else(|| format!("{ctx}: invalid span [{start}, {end})"))
-}
-
-fn parse_opt_span(
-    val: &json::JcsValue,
-    source: SourceId,
-    ctx: &str,
-) -> Result<Option<Span>, String> {
-    match val {
-        json::JcsValue::Null => Ok(None),
-        _ => parse_span(val, source, ctx).map(Some),
-    }
-}
-
-fn parse_range_usize(val: &json::JcsValue, ctx: &str) -> Result<std::ops::Range<usize>, String> {
-    let arr = jcs_arr(val, ctx)?;
-    ensure_eq(&arr.len(), &2, ctx)?;
-    let start_u64 = arr
-        .first()
-        .and_then(json::JcsValue::as_u64)
-        .ok_or_else(|| format!("{ctx}[0]: expected u64"))?;
-    let end_u64 = arr
-        .get(1)
-        .and_then(json::JcsValue::as_u64)
-        .ok_or_else(|| format!("{ctx}[1]: expected u64"))?;
-    let start = usize::try_from(start_u64).map_err(|_| format!("{ctx}: start overflows usize"))?;
-    let end = usize::try_from(end_u64).map_err(|_| format!("{ctx}: end overflows usize"))?;
-    Ok(start..end)
-}
-
-fn parse_attribution(
-    val: &json::JcsValue,
-    source: SourceId,
-    ctx: &str,
-) -> Result<Attribution, String> {
-    let obj = jcs_obj(val, ctx)?;
-    match jcs_str(obj, "kind", ctx)? {
-        "exact" => {
-            let span = parse_span(jcs_field(obj, "span", ctx)?, source, ctx)?;
-            Ok(Attribution::Exact(span))
-        }
-        "covering" => {
-            let span = parse_span(jcs_field(obj, "span", ctx)?, source, ctx)?;
-            Ok(Attribution::Covering(span))
-        }
-        "disjoint" => {
-            let arr = jcs_arr(jcs_field(obj, "spans", ctx)?, ctx)?;
-            let mut spans = Vec::with_capacity(arr.len());
-            for (idx, item) in arr.iter().enumerate() {
-                spans.push(parse_span(item, source, &format!("{ctx}.spans[{idx}]"))?);
-            }
-            let set =
-                SpanSet::new(spans).ok_or_else(|| format!("{ctx}: invalid disjoint SpanSet"))?;
-            Ok(Attribution::Disjoint(set))
-        }
-        "unavailable" => Ok(Attribution::Unavailable),
-        other => Err(format!("{ctx}: unknown attribution kind {other:?}")),
-    }
-}
-
-fn parse_encoding(s: &str, ctx: &str) -> Result<SourceEncoding, String> {
-    match s {
-        "utf-8" => Ok(SourceEncoding::Utf8),
-        "utf-16le" => Ok(SourceEncoding::Utf16Le),
-        "utf-16be" => Ok(SourceEncoding::Utf16Be),
-        "utf-16-native" => Ok(SourceEncoding::Utf16Native),
-        other => Err(format!("{ctx}: unknown encoding {other:?}")),
-    }
-}
-
-fn parse_offset_unit(s: &str, ctx: &str) -> Result<OffsetUnit, String> {
-    match s {
-        "bytes" => Ok(OffsetUnit::Bytes),
-        "utf16-units" => Ok(OffsetUnit::Utf16Units),
-        other => Err(format!("{ctx}: unknown offset_unit {other:?}")),
-    }
-}
-
-fn parse_impact(s: &str, ctx: &str) -> Result<RepairImpact, String> {
-    match s {
-        "spelling" => Ok(RepairImpact::Spelling),
-        "layout" => Ok(RepairImpact::Layout),
-        "discarded-whitespace" => Ok(RepairImpact::DiscardedWhitespace),
-        other => Err(format!("{ctx}: unknown impact {other:?}")),
-    }
-}
-
-fn parse_unit(s: &str, ctx: &str) -> Result<Unit, String> {
-    s.parse::<Unit>()
-        .map_err(|_| format!("{ctx}: unknown unit {s:?}"))
-}
-
-fn parse_rule_id(s: &str, ctx: &str) -> Result<RuleId, String> {
-    RuleId::from_id(s).ok_or_else(|| format!("{ctx}: unknown rule ID {s:?}"))
-}
-
-fn parse_conflict_cause(s: &str, ctx: &str) -> Result<RepairConflictCause, String> {
-    match s {
-        "changes_grapheme_segmentation" => Ok(RepairConflictCause::ChangesGraphemeSegmentation),
-        "splits_grapheme" => Ok(RepairConflictCause::SplitsGrapheme),
-        "still_matches" => Ok(RepairConflictCause::StillMatches),
-        other => Err(format!("{ctx}: unknown conflict cause {other:?}")),
-    }
-}
-
-fn parse_encoding_error_kind(s: &str, ctx: &str) -> Result<EncodingErrorKind, String> {
-    match s {
-        "invalid_utf8" => Ok(EncodingErrorKind::InvalidUtf8),
-        "unpaired_high_surrogate" => Ok(EncodingErrorKind::UnpairedHighSurrogate),
-        "unpaired_low_surrogate" => Ok(EncodingErrorKind::UnpairedLowSurrogate),
-        "odd_utf16_byte_length" => Ok(EncodingErrorKind::OddUtf16ByteLength),
-        other => Err(format!("{ctx}: unknown encoding error kind {other:?}")),
-    }
 }
 
 enum OwnedInput {
@@ -244,32 +70,31 @@ enum OwnedInput {
 }
 
 impl OwnedInput {
-    fn from_jcs(val: &json::JcsValue, ctx: &str) -> Result<Self, String> {
+    fn from_jcs(val: &JcsValue, ctx: &str) -> Result<Self, String> {
         let obj = jcs_obj(val, ctx)?;
+        let numbers = |key: &str| -> Result<Vec<u64>, String> {
+            jcs_arr(jcs_field(obj, key, ctx)?, ctx)?
+                .iter()
+                .map(|item| item.as_u64().ok_or_else(|| format!("{ctx}.{key}: integer")))
+                .collect()
+        };
+        let bytes = || -> Result<Vec<u8>, String> {
+            numbers("bytes")?
+                .into_iter()
+                .map(|n| u8::try_from(n).map_err(|_| format!("{ctx}: {n} out of u8 range")))
+                .collect()
+        };
         match jcs_str(obj, "kind", ctx)? {
             "str" => Ok(Self::Str(jcs_str(obj, "text", ctx)?.to_owned())),
-            "repeat_str" => {
-                let unit = jcs_str(obj, "unit", ctx)?;
-                let count = usize::try_from(jcs_u64(obj, "count", ctx)?)
-                    .map_err(|_| format!("{ctx}.count overflows usize"))?;
-                Ok(Self::Str(unit.repeat(count)))
-            }
-            "utf8_bytes" => Ok(Self::Utf8Bytes(parse_byte_vec(
-                jcs_field(obj, "bytes", ctx)?,
-                ctx,
-            )?)),
-            "utf16le_bytes" => Ok(Self::Utf16LeBytes(parse_byte_vec(
-                jcs_field(obj, "bytes", ctx)?,
-                ctx,
-            )?)),
-            "utf16be_bytes" => Ok(Self::Utf16BeBytes(parse_byte_vec(
-                jcs_field(obj, "bytes", ctx)?,
-                ctx,
-            )?)),
-            "utf16_units" => Ok(Self::Utf16Units(parse_u16_vec(
-                jcs_field(obj, "units", ctx)?,
-                ctx,
-            )?)),
+            "utf8_bytes" => Ok(Self::Utf8Bytes(bytes()?)),
+            "utf16le_bytes" => Ok(Self::Utf16LeBytes(bytes()?)),
+            "utf16be_bytes" => Ok(Self::Utf16BeBytes(bytes()?)),
+            "utf16_units" => Ok(Self::Utf16Units(
+                numbers("units")?
+                    .into_iter()
+                    .map(|n| u16::try_from(n).map_err(|_| format!("{ctx}: {n} out of u16 range")))
+                    .collect::<Result<_, _>>()?,
+            )),
             other => Err(format!("{ctx}: unknown input kind {other:?}")),
         }
     }
@@ -283,36 +108,44 @@ impl OwnedInput {
             Self::Utf16Units(u) => Input::utf16_units(u.as_slice()),
         }
     }
-}
 
-fn parse_byte_vec(val: &json::JcsValue, ctx: &str) -> Result<Vec<u8>, String> {
-    let arr = jcs_arr(val, ctx)?;
-    let mut out = Vec::with_capacity(arr.len());
-    for (idx, item) in arr.iter().enumerate() {
-        let n = item
-            .as_u64()
-            .ok_or_else(|| format!("{ctx}[{idx}]: expected integer"))?;
-        let byte = u8::try_from(n).map_err(|_| format!("{ctx}[{idx}]: {n} out of u8 range"))?;
-        out.push(byte);
+    /// The text a pass's repairs start from: the well-formed input without the signature that
+    /// ingress consumed.
+    fn decoded(&self, signature: Option<Span>, ctx: &str) -> Result<String, String> {
+        let skip = signature.map_or(0, |span| span.end());
+        let skip = usize::try_from(skip).map_err(|_| format!("{ctx}: signature end"))?;
+        let rest = |len: usize| (skip <= len).then_some(skip);
+        let malformed = || format!("{ctx}: a passing input is malformed");
+        match self {
+            Self::Str(s) => s.get(skip..).map(str::to_owned).ok_or_else(malformed),
+            Self::Utf8Bytes(b) => b
+                .get(skip..)
+                .and_then(|b| String::from_utf8(b.to_vec()).ok())
+                .ok_or_else(malformed),
+            Self::Utf16LeBytes(b) | Self::Utf16BeBytes(b) => {
+                let start = rest(b.len()).ok_or_else(malformed)?;
+                let units: Vec<u16> = b
+                    .get(start..)
+                    .unwrap_or_default()
+                    .chunks_exact(2)
+                    .map(|pair| match (self, pair) {
+                        (Self::Utf16LeBytes(_), &[lo, hi]) => u16::from_le_bytes([lo, hi]),
+                        (_, &[hi, lo]) => u16::from_be_bytes([hi, lo]),
+                        _ => 0,
+                    })
+                    .collect();
+                String::from_utf16(&units).map_err(|_| malformed())
+            }
+            Self::Utf16Units(u) => u
+                .get(skip..)
+                .and_then(|u| String::from_utf16(u).ok())
+                .ok_or_else(malformed),
+        }
     }
-    Ok(out)
-}
-
-fn parse_u16_vec(val: &json::JcsValue, ctx: &str) -> Result<Vec<u16>, String> {
-    let arr = jcs_arr(val, ctx)?;
-    let mut out = Vec::with_capacity(arr.len());
-    for (idx, item) in arr.iter().enumerate() {
-        let n = item
-            .as_u64()
-            .ok_or_else(|| format!("{ctx}[{idx}]: expected integer"))?;
-        let unit = u16::try_from(n).map_err(|_| format!("{ctx}[{idx}]: {n} out of u16 range"))?;
-        out.push(unit);
-    }
-    Ok(out)
 }
 
 /// A vector's policy: its pinned `tp1:` string, which must read back to the same spelling.
-fn load_policy(policy_val: &json::JcsValue, ctx: &str) -> Result<Policy, String> {
+fn load_policy(policy_val: &JcsValue, ctx: &str) -> Result<Policy, String> {
     let pinned = policy_val
         .as_str()
         .ok_or_else(|| format!("{ctx}: policy must be a pinned tp1: string"))?;
@@ -326,529 +159,246 @@ fn load_policy(policy_val: &json::JcsValue, ctx: &str) -> Result<Policy, String>
     Ok(policy)
 }
 
-fn verify_pass_expectations(
+fn admit<'a>(policy: &Policy, input: Input<'a>, ctx: &str) -> Result<Admission<'a>, String> {
+    policy
+        .admit(input, &OPTIONS)
+        .map_err(|err| format!("{ctx}: {err}"))
+}
+
+/// The record `write` produces, as the C library writes it.
+fn record(write: impl FnOnce(&mut String) -> fmt::Result, ctx: &str) -> Result<String, String> {
+    let mut out = String::new();
+    write(&mut out).map_err(|_| format!("{ctx}: writing the record failed"))?;
+    Ok(out)
+}
+
+/// `actual` equals the expected record in `expected[key]`, compared as canonical JSON.
+fn ensure_record(actual: &str, expected: &JcsObject, key: &str, ctx: &str) -> Result<(), String> {
+    let want = jcs_field(expected, key, ctx)?.to_canonical_string();
+    ensure_eq(&actual, &want.as_str(), &format!("{ctx}.{key}"))
+}
+
+fn verify_pass(
     policy: &Policy,
-    input: Input<'_>,
-    ev: &Evaluation<'_>,
-    expected: &json::JcsObject,
+    input: &OwnedInput,
+    admission: &Admission<'_>,
+    expected: &JcsObject,
     ctx: &str,
 ) -> Result<(), String> {
-    let acc = ev
-        .accepted()
-        .ok_or_else(|| format!("{ctx}: expected Pass, got {:?}", ev.outcome()))?;
-    let expected_output = jcs_str(expected, "output", ctx)?;
-    ensure_eq(&acc.as_str(), &expected_output, &format!("{ctx}.output"))?;
+    let Admission::Pass(accepted) = admission else {
+        return Err(format!("{ctx}: expected a pass, got {admission:?}"));
+    };
+    let output = jcs_str(expected, "output", ctx)?;
+    ensure_eq(&accepted.as_str(), &output, &format!("{ctx}.output"))?;
+    let style = Style {
+        edition: policy.edition(),
+        ascii: false,
+    };
+    let actual = record(|out| records::accepted(out, style, accepted), ctx)?;
+    ensure_record(&actual, expected, "accepted", ctx)?;
+    verify_replay(policy, input, accepted, output, ctx)
+}
 
-    let expected_sig = parse_opt_span(
-        jcs_field(expected, "consumed_signature", ctx)?,
-        ORIG,
-        &format!("{ctx}.consumed_signature"),
-    )?;
-    ensure_eq(
-        &acc.consumed_signature(),
-        &expected_sig,
-        &format!("{ctx}.consumed_signature"),
-    )?;
-
-    if let Some(source_val) = expected.get("source") {
-        let source_obj = jcs_obj(source_val, &format!("{ctx}.source"))?;
-        let first_src = ev
-            .report()
-            .sources()
-            .first()
-            .ok_or_else(|| format!("{ctx}: missing original SourceInfo"))?;
-        let exp_enc = parse_encoding(
-            jcs_str(source_obj, "encoding", &format!("{ctx}.source"))?,
-            ctx,
-        )?;
-        let exp_unit = parse_offset_unit(
-            jcs_str(source_obj, "offset_unit", &format!("{ctx}.source"))?,
-            ctx,
-        )?;
-        ensure_eq(&first_src.encoding(), &exp_enc, &format!("{ctx}.encoding"))?;
-        ensure_eq(
-            &first_src.offset_unit(),
-            &exp_unit,
-            &format!("{ctx}.offset_unit"),
-        )?;
-    }
-
-    let out_id = ev
-        .report()
-        .sources()
-        .iter()
-        .find(|info| info.stage() == SourceStage::Output)
-        .ok_or_else(|| format!("{ctx}: missing output SourceInfo"))?
-        .id();
-
-    let expected_ledger = jcs_arr(
-        jcs_field(expected, "ledger", ctx)?,
-        &format!("{ctx}.ledger"),
-    )?;
-    ensure_eq(
-        &acc.ledger().len(),
-        &expected_ledger.len(),
-        &format!("{ctx}.ledger.len"),
-    )?;
-
-    for (idx, (actual_rec, exp_val)) in acc
-        .ledger()
+/// An independent replay of the repairs on the decoded input gives the accepted text.
+fn verify_replay(
+    policy: &Policy,
+    input: &OwnedInput,
+    accepted: &Accepted<'_>,
+    output: &str,
+    ctx: &str,
+) -> Result<(), String> {
+    let decoded = input.decoded(accepted.ingress().consumed_signature(), ctx)?;
+    let replayed = accepted
+        .repairs()
+        .replay(&decoded, policy)
+        .map_err(|err| format!("{ctx}: replay failed: {err}"))?;
+    ensure_eq(&replayed.as_str(), &output, &format!("{ctx}.replay"))?;
+    let raw: Vec<RawReplayRecord> = accepted
+        .repairs()
         .records()
         .iter()
-        .zip(expected_ledger.iter())
-        .enumerate()
-    {
-        let rctx = format!("{ctx}.ledger[{idx}]");
-        let exp_obj = jcs_obj(exp_val, &rctx)?;
-        let exp_rule = parse_rule_id(jcs_str(exp_obj, "rule", &rctx)?, &rctx)?;
-        let exp_impact = parse_impact(jcs_str(exp_obj, "impact", &rctx)?, &rctx)?;
-        let exp_range = parse_range_usize(jcs_field(exp_obj, "pass_input_range", &rctx)?, &rctx)?;
-        let exp_repl = jcs_str(exp_obj, "replacement", &rctx)?;
-        let exp_attr = parse_attribution(jcs_field(exp_obj, "attribution", &rctx)?, ORIG, &rctx)?;
-        let exp_final = parse_opt_span(jcs_field(exp_obj, "final_span", &rctx)?, out_id, &rctx)?;
-
-        ensure_eq(&actual_rec.rule(), &exp_rule, &format!("{rctx}.rule"))?;
-        ensure_eq(&actual_rec.impact(), &exp_impact, &format!("{rctx}.impact"))?;
-        ensure_eq(
-            &actual_rec.pass_input_range(),
-            &exp_range,
-            &format!("{rctx}.pass_input_range"),
-        )?;
-        ensure_eq(
-            &actual_rec.replacement(),
-            &exp_repl,
-            &format!("{rctx}.replacement"),
-        )?;
-        ensure_eq(
-            actual_rec.attribution(),
-            &exp_attr,
-            &format!("{rctx}.attribution"),
-        )?;
-        ensure_eq(
-            &actual_rec.final_span(),
-            &exp_final,
-            &format!("{rctx}.final_span"),
-        )?;
-    }
-
-    // Verify canonical ledger replay against decoded x.
-    let decoded = match decode_ingress(
-        input,
-        IngressConfig::new(IngressMode::Strict, policy.bom()),
-        ORIG,
-        SourceId::new(2),
-        OPTIONS,
-    )
-    .map_err(|err| format!("{ctx}: {err}"))?
-    {
-        IngressDecode::Decoded(d) => d,
-        other @ IngressDecode::InvalidEncoding(_) => {
-            return Err(format!(
-                "{ctx}: decode_ingress failed for passing case: {other:?}"
-            ));
-        }
-    };
-    let replayed = acc
-        .ledger()
-        .replay(decoded.text(), policy)
-        .map_err(|err| format!("{ctx}: ledger replay failed: {err}"))?;
-    ensure_eq(
-        &replayed.as_str(),
-        &expected_output,
-        &format!("{ctx}.replay"),
-    )?;
-
-    let raw_records: Vec<RawReplayRecord> = acc.ledger().records().iter().map(Into::into).collect();
-    let replayed_raw = replay_raw(&raw_records, decoded.text(), policy)
-        .map_err(|err| format!("{ctx}: raw ledger replay failed: {err}"))?;
+        .map(Into::into)
+        .collect();
+    let replayed_raw = replay_raw(&raw, &decoded, policy)
+        .map_err(|err| format!("{ctx}: raw replay failed: {err}"))?;
     ensure_eq(
         &replayed_raw.as_str(),
-        &expected_output,
+        &output,
         &format!("{ctx}.replay_raw"),
-    )?;
-
-    Ok(())
+    )
 }
 
-fn verify_refuse_expectations(
-    ev: &Evaluation<'_>,
-    expected: &json::JcsObject,
+fn verify_refusal(
+    policy: &Policy,
+    admission: &Admission<'_>,
+    expected: &JcsObject,
     ctx: &str,
 ) -> Result<(), String> {
-    ensure(ev.accepted().is_none(), || {
-        format!("{ctx}: accepted() must be None on Refuse")
-    })?;
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        return Err(format!("{ctx}: expected Refuse, got {:?}", ev.outcome()));
+    let Admission::Refuse(refused) = admission else {
+        return Err(format!("{ctx}: expected a refusal, got {admission:?}"));
     };
-
-    let dr_obj = jcs_obj(
-        jcs_field(expected, "deciding_refusal", ctx)?,
-        &format!("{ctx}.deciding_refusal"),
-    )?;
-    let exp_class_str = jcs_str(dr_obj, "class", &format!("{ctx}.deciding_refusal"))?;
-    let (exp_class, exp_target, exp_kind_check) = match exp_class_str {
-        "rule" => {
-            let matcher_str = jcs_str(dr_obj, "matcher", ctx)?;
-            let target = if matcher_str == "repertoire" {
-                DecidingTarget::Repertoire
-            } else {
-                DecidingTarget::Rule(parse_rule_id(matcher_str, ctx)?)
-            };
-            (RefusalClass::Rule, target, "rule")
-        }
-        "repair_conflict" => {
-            let cause = parse_conflict_cause(jcs_str(dr_obj, "cause", ctx)?, ctx)?;
-            let rule = parse_rule_id(jcs_str(dr_obj, "rule", ctx)?, ctx)?;
-            (
-                RefusalClass::RepairConflict(cause),
-                DecidingTarget::Rule(rule),
-                "repair_conflict",
-            )
-        }
-        "max_limit_exceeded" => {
-            let lim_obj = jcs_obj(jcs_field(dr_obj, "limit", ctx)?, ctx)?;
-            let unit = parse_unit(jcs_str(lim_obj, "unit", ctx)?, ctx)?;
-            let bound = jcs_u64(lim_obj, "bound", ctx)?;
-            (
-                RefusalClass::MaxLimitExceeded,
-                DecidingTarget::MaxLimit { unit, bound },
-                "max_limit_exceeded",
-            )
-        }
-        "min_limit_not_met" => {
-            let lim_obj = jcs_obj(jcs_field(dr_obj, "limit", ctx)?, ctx)?;
-            let unit = parse_unit(jcs_str(lim_obj, "unit", ctx)?, ctx)?;
-            let bound = jcs_u64(lim_obj, "bound", ctx)?;
-            (
-                RefusalClass::MinLimitNotMet,
-                DecidingTarget::MinLimit { unit, bound },
-                "min_limit_not_met",
-            )
-        }
-        "invalid_encoding" => (
-            RefusalClass::InvalidEncoding,
-            DecidingTarget::Absent,
-            "invalid_encoding",
-        ),
-        other => return Err(format!("{ctx}: unknown deciding_refusal class {other:?}")),
+    let style = Style {
+        edition: policy.edition(),
+        ascii: false,
     };
-
-    ensure_eq(
-        &refused.deciding_refusal().class(),
-        &exp_class,
-        &format!("{ctx}.deciding_refusal.class"),
-    )?;
-    ensure_eq(
-        refused.deciding_refusal().target(),
-        &exp_target,
-        &format!("{ctx}.deciding_refusal.target"),
-    )?;
-    ensure_eq(
-        &refused.deciding_refusal().source(),
-        &ORIG,
-        &format!("{ctx}.deciding_refusal.source"),
-    )?;
-
-    let exp_attr = parse_attribution(jcs_field(expected, "attribution", ctx)?, ORIG, ctx)?;
-    ensure_eq(
-        refused.attribution(),
-        &exp_attr,
-        &format!("{ctx}.attribution"),
-    )?;
-
-    if let Some(sig_val) = expected.get("consumed_signature") {
-        let exp_sig = parse_opt_span(sig_val, ORIG, &format!("{ctx}.consumed_signature"))?;
-        ensure_eq(
-            &refused.consumed_signature(),
-            &exp_sig,
-            &format!("{ctx}.consumed_signature"),
-        )?;
-    }
-
-    if let Some(source_val) = expected.get("source") {
-        let source_obj = jcs_obj(source_val, &format!("{ctx}.source"))?;
-        let first_src = ev
-            .report()
-            .sources()
-            .first()
-            .ok_or_else(|| format!("{ctx}: missing original SourceInfo"))?;
-        let exp_enc = parse_encoding(
-            jcs_str(source_obj, "encoding", &format!("{ctx}.source"))?,
-            ctx,
-        )?;
-        let exp_unit = parse_offset_unit(
-            jcs_str(source_obj, "offset_unit", &format!("{ctx}.source"))?,
-            ctx,
-        )?;
-        ensure_eq(&first_src.encoding(), &exp_enc, &format!("{ctx}.encoding"))?;
-        ensure_eq(
-            &first_src.offset_unit(),
-            &exp_unit,
-            &format!("{ctx}.offset_unit"),
-        )?;
-    }
-
-    match (exp_kind_check, refused.reason()) {
-        ("rule", RefusalReason::Rule { matcher, kind }) => {
-            let expected_matcher = match &exp_target {
-                DecidingTarget::Repertoire => PolicyMatcher::Repertoire,
-                DecidingTarget::Rule(r) => PolicyMatcher::Rule(*r),
-                _ => return Err(format!("{ctx}: internal target mismatch")),
-            };
-            ensure_eq(matcher, &expected_matcher, &format!("{ctx}.reason.matcher"))?;
-            if let Some(mk) = expected.get("match_kind") {
-                let mk_str = mk
-                    .as_str()
-                    .ok_or_else(|| format!("{ctx}.match_kind: expected string"))?;
-                if mk_str == "crlf" {
-                    ensure_eq(kind, &FindingKind::CrLf, &format!("{ctx}.reason.kind"))?;
-                } else {
-                    return Err(format!("{ctx}: unknown match_kind {mk_str:?}"));
-                }
-            }
-        }
-        ("repair_conflict", RefusalReason::RepairConflict { rule, cause }) => {
-            let expected_rule = match &exp_target {
-                DecidingTarget::Rule(r) => *r,
-                _ => return Err(format!("{ctx}: internal rule target mismatch")),
-            };
-            let expected_cause = match exp_class {
-                RefusalClass::RepairConflict(c) => c,
-                _ => return Err(format!("{ctx}: internal conflict class mismatch")),
-            };
-            ensure_eq(rule, &expected_rule, &format!("{ctx}.reason.rule"))?;
-            ensure_eq(cause, &expected_cause, &format!("{ctx}.reason.cause"))?;
-        }
-        ("max_limit_exceeded", RefusalReason::MaxLimitExceeded(v)) => {
-            let DecidingTarget::MaxLimit { unit, bound } = exp_target else {
-                return Err(format!("{ctx}: internal limit target mismatch"));
-            };
-            ensure_eq(&v.unit(), &unit, &format!("{ctx}.max_limit.unit"))?;
-            ensure_eq(&v.max(), &bound, &format!("{ctx}.max_limit.max"))?;
-            if let Some(over_val) = expected.get("over_by") {
-                let over = over_val
-                    .as_u64()
-                    .ok_or_else(|| format!("{ctx}.over_by: expected u64"))?;
-                ensure_eq(&v.over_by(), &over, &format!("{ctx}.over_by"))?;
-            }
-            if let Some(fb_val) = expected.get("fit_boundary") {
-                let fb_obj = jcs_obj(fb_val, &format!("{ctx}.fit_boundary"))?;
-                let exp_fb = match jcs_str(fb_obj, "kind", &format!("{ctx}.fit_boundary"))? {
-                    "fits_through" => FitBoundary::FitsThrough(jcs_u64(fb_obj, "offset", ctx)?),
-                    "no_fit" => FitBoundary::NoFit,
-                    "unavailable" => FitBoundary::Unavailable,
-                    other => return Err(format!("{ctx}: unknown fit_boundary {other:?}")),
-                };
-                ensure_eq(&v.fit_boundary(), &exp_fb, &format!("{ctx}.fit_boundary"))?;
-            }
-        }
-        ("min_limit_not_met", RefusalReason::MinLimitNotMet(v)) => {
-            let DecidingTarget::MinLimit { unit, bound } = exp_target else {
-                return Err(format!("{ctx}: internal min limit target mismatch"));
-            };
-            ensure_eq(&v.unit(), &unit, &format!("{ctx}.min_limit.unit"))?;
-            ensure_eq(&v.min(), &bound, &format!("{ctx}.min_limit.min"))?;
-            if let Some(actual_val) = expected.get("actual") {
-                let actual = actual_val
-                    .as_u64()
-                    .ok_or_else(|| format!("{ctx}.actual: expected u64"))?;
-                ensure_eq(&v.actual(), &actual, &format!("{ctx}.actual"))?;
-            }
-        }
-        ("invalid_encoding", RefusalReason::InvalidEncoding(failure)) => {
-            if let Some(kind_val) = expected.get("encoding_error_kind") {
-                let kind_str = kind_val
-                    .as_str()
-                    .ok_or_else(|| format!("{ctx}.encoding_error_kind: expected string"))?;
-                let exp_kind = parse_encoding_error_kind(kind_str, ctx)?;
-                ensure_eq(
-                    &failure.kind(),
-                    &exp_kind,
-                    &format!("{ctx}.encoding_error_kind"),
-                )?;
-            }
-            ensure_eq(
-                &Attribution::Exact(failure.span()),
-                &exp_attr,
-                &format!("{ctx}.encoding_failure.span"),
-            )?;
-        }
-        (_, other) => {
-            return Err(format!(
-                "{ctx}: expected {exp_kind_check} reason, got {other:?}"
-            ));
-        }
-    }
-
-    if let Some(cand_val) = expected.get("diagnostic_candidate") {
-        let exp_cand = cand_val
-            .as_str()
-            .ok_or_else(|| format!("{ctx}.diagnostic_candidate: expected string"))?;
-        ensure_eq(
-            &refused.diagnostic_candidate(),
-            &Some(exp_cand),
-            &format!("{ctx}.diagnostic_candidate"),
-        )?;
-    }
-
-    Ok(())
+    let actual = record(|out| records::refusal(out, style, refused), ctx)?;
+    ensure_record(&actual, expected, "refusal", ctx)
 }
 
-fn verify_report_options_invariance(
+fn verify(
+    policy: &Policy,
+    input: &OwnedInput,
+    admission: &Admission<'_>,
+    expected: &JcsObject,
+    ctx: &str,
+) -> Result<(), String> {
+    match jcs_str(expected, "outcome", ctx)? {
+        "pass" => verify_pass(policy, input, admission, expected, ctx),
+        "refuse" => verify_refusal(policy, admission, expected, ctx),
+        other => Err(format!("{ctx}: unknown outcome {other:?}")),
+    }
+}
+
+/// Without the diagnostic, admission decides and reports the same, and keeps no refused text.
+fn verify_diagnostic_changes_nothing_else(
     policy: &Policy,
     input: Input<'_>,
+    with: &Admission<'_>,
     ctx: &str,
 ) -> Result<(), String> {
-    let min_ev = evaluate(policy, input, &minimal_report_options(), ctx)?;
-    let full_ev = evaluate(policy, input, &full_report_options(), ctx)?;
-    match (min_ev.outcome(), full_ev.outcome()) {
-        (Outcome::Pass(a), Outcome::Pass(b)) => {
-            ensure_eq(&a.as_str(), &b.as_str(), &format!("{ctx}.opts_pass_text"))?;
-            ensure_eq(a.ledger(), b.ledger(), &format!("{ctx}.opts_pass_ledger"))?;
-        }
-        (Outcome::Refuse(a), Outcome::Refuse(b)) => {
-            ensure_eq(
-                a.deciding_refusal(),
-                b.deciding_refusal(),
-                &format!("{ctx}.opts_refuse_tuple"),
-            )?;
-            ensure_eq(a.reason(), b.reason(), &format!("{ctx}.opts_refuse_reason"))?;
-            ensure_eq(
-                a.attribution(),
-                b.attribution(),
-                &format!("{ctx}.opts_refuse_attr"),
-            )?;
-        }
-        (a, b) => {
-            return Err(format!(
-                "{ctx}: ReportOptions altered outcome: {a:?} vs {b:?}"
-            ));
-        }
+    let without = policy
+        .admit(input, &Options::for_max_input(65_536))
+        .map_err(|err| format!("{ctx}: {err}"))?;
+    let same_refusal = |a: &Refused, b: &Refused| {
+        a.at() == b.at()
+            && a.violations() == b.violations()
+            && a.total() == b.total()
+            && a.counts().eq(b.counts())
+            && a.ingress() == b.ingress()
+            && b.diagnostic().is_none()
+    };
+    let same = match (with, &without) {
+        (Admission::Pass(a), Admission::Pass(b)) => a == b,
+        (Admission::Refuse(a), Admission::Refuse(b)) => same_refusal(a, b),
+        _ => false,
+    };
+    if same {
+        Ok(())
+    } else {
+        Err(format!(
+            "{ctx}: the diagnostic changed the result: {with:?} vs {without:?}"
+        ))
     }
-    Ok(())
 }
 
 #[test]
 fn semantic_conformance_suite() -> Result<(), String> {
     let raw = include_bytes!("../spec/vectors/semantic-core-1.json");
-    let root = json::JcsValue::parse_with_limits(raw, vector_parse_limits())
-        .map_err(|err| format!("parse semantic-core-1.json failed: {err}"))?;
-
-    let obj = jcs_obj(&root, "semantic-core-1")?;
+    let root =
+        JcsValue::parse_with_limits(raw, ParseLimits::new(8 * 1024 * 1024, 32, 100_000, 200_000))
+            .map_err(|err| format!("parse semantic-core-1.json failed: {err}"))?;
+    let ctx = "semantic-core-1";
+    let obj = jcs_obj(&root, ctx)?;
+    ensure_eq(&jcs_u64(obj, "schema", ctx)?, &2, "semantic.schema")?;
     ensure_eq(
-        &jcs_u64(obj, "schema", "semantic-core-1")?,
-        &1,
-        "semantic.schema",
-    )?;
-    ensure_eq(
-        &jcs_str(obj, "kind", "semantic-core-1")?,
+        &jcs_str(obj, "kind", ctx)?,
         &"semantic-conformance",
         "semantic.kind",
     )?;
     ensure_eq(
-        &jcs_str(obj, "semantics", "semantic-core-1")?,
+        &jcs_str(obj, "semantics", ctx)?,
         &"core@1",
         "semantic.semantics",
     )?;
     ensure_eq(
-        &jcs_str(obj, "edition", "semantic-core-1")?,
+        &jcs_str(obj, "edition", ctx)?,
         &Edition::U18_0_2026.id(),
         "semantic.edition",
     )?;
     ensure_eq(
-        &jcs_str(obj, "edition_digest", "semantic-core-1")?,
+        &jcs_str(obj, "edition_digest", ctx)?,
         &Edition::U18_0_2026.digest(),
         "semantic.edition_digest",
     )?;
 
-    let full_opts = full_report_options();
-
-    // 1. Curated evaluation vectors
-    let vectors = jcs_arr(jcs_field(obj, "vectors", "semantic-core-1")?, "vectors")?;
-    ensure(!vectors.is_empty(), || {
-        "vectors must not be empty".to_owned()
-    })?;
+    // 1. Admission vectors.
+    let vectors = jcs_arr(jcs_field(obj, "vectors", ctx)?, "vectors")?;
+    if vectors.is_empty() {
+        return Err("vectors must not be empty".to_owned());
+    }
     for (idx, vec_val) in vectors.iter().enumerate() {
         let vobj = jcs_obj(vec_val, &format!("vectors[{idx}]"))?;
         let id = jcs_str(vobj, "id", &format!("vectors[{idx}]"))?;
         let policy = load_policy(jcs_field(vobj, "policy", id)?, id)?;
-        let owned_input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
-        let input = owned_input.as_input();
-        let ev = evaluate(&policy, input, &full_opts, id)?;
+        let input = OwnedInput::from_jcs(jcs_field(vobj, "input", id)?, id)?;
+        let admission = admit(&policy, input.as_input(), id)?;
         let expected = jcs_obj(jcs_field(vobj, "expected", id)?, id)?;
-        match jcs_str(expected, "outcome", id)? {
-            "pass" => verify_pass_expectations(&policy, input, &ev, expected, id)?,
-            "refuse" => verify_refuse_expectations(&ev, expected, id)?,
-            other => return Err(format!("{id}: unsupported semantic outcome {other:?}")),
-        }
-        verify_report_options_invariance(&policy, input, id)?;
+        verify(&policy, &input, &admission, expected, id)?;
+        verify_diagnostic_changes_nothing_else(&policy, input.as_input(), &admission, id)?;
     }
 
-    // 2. Declared equivalence pairs & counterexamples
+    // 2. Declared equivalences and counterexamples.
     let pairs = jcs_arr(
-        jcs_field(obj, "equivalence_pairs", "semantic-core-1")?,
+        jcs_field(obj, "equivalence_pairs", ctx)?,
         "equivalence_pairs",
     )?;
-    ensure(!pairs.is_empty(), || {
-        "equivalence_pairs must not be empty".to_owned()
-    })?;
+    if pairs.is_empty() {
+        return Err("equivalence_pairs must not be empty".to_owned());
+    }
     for (idx, pair_val) in pairs.iter().enumerate() {
         let pobj = jcs_obj(pair_val, &format!("equivalence_pairs[{idx}]"))?;
         let id = jcs_str(pobj, "id", &format!("equivalence_pairs[{idx}]"))?;
         let policy = load_policy(jcs_field(pobj, "policy", id)?, id)?;
-        let first_in = OwnedInput::from_jcs(jcs_field(pobj, "first", id)?, id)?;
-        let second_in = OwnedInput::from_jcs(jcs_field(pobj, "second", id)?, id)?;
-        let ev1 = evaluate(&policy, first_in.as_input(), &full_opts, id)?;
-        let ev2 = evaluate(&policy, second_in.as_input(), &full_opts, id)?;
-        let acc1 = ev1
-            .accepted()
-            .ok_or_else(|| format!("{id}: expected first input to pass"))?;
-        let acc2 = ev2
-            .accepted()
-            .ok_or_else(|| format!("{id}: expected second input to pass"))?;
+        let first = OwnedInput::from_jcs(jcs_field(pobj, "first", id)?, id)?;
+        let second = OwnedInput::from_jcs(jcs_field(pobj, "second", id)?, id)?;
+        let accepted = |input: &OwnedInput| match admit(&policy, input.as_input(), id)? {
+            Admission::Pass(accepted) => Ok(accepted.as_str().to_owned()),
+            refused @ Admission::Refuse(_) => {
+                Err(format!("{id}: expected a pass, got {refused:?}"))
+            }
+        };
+        let (a, b) = (accepted(&first)?, accepted(&second)?);
         match jcs_str(pobj, "relation", id)? {
-            "same" => ensure_eq(&acc1.as_str(), &acc2.as_str(), id)?,
-            "different" => ensure_ne(&acc1.as_str(), &acc2.as_str(), id)?,
+            "same" if a == b => {}
+            "different" if a != b => {}
+            relation @ ("same" | "different") => {
+                return Err(format!("{id}: expected {relation}, got {a:?} and {b:?}"));
+            }
             other => return Err(format!("{id}: unknown equivalence relation {other:?}")),
         }
     }
 
-    // 3. Re-entry counterexamples & idempotence checks
-    let reentries = jcs_arr(
-        jcs_field(obj, "reentry_cases", "semantic-core-1")?,
-        "reentry_cases",
-    )?;
-    ensure(!reentries.is_empty(), || {
-        "reentry_cases must not be empty".to_owned()
-    })?;
+    // 3. Re-entry: admitting the accepted text again.
+    let reentries = jcs_arr(jcs_field(obj, "reentry_cases", ctx)?, "reentry_cases")?;
+    if reentries.is_empty() {
+        return Err("reentry_cases must not be empty".to_owned());
+    }
     for (idx, case_val) in reentries.iter().enumerate() {
         let cobj = jcs_obj(case_val, &format!("reentry_cases[{idx}]"))?;
         let id = jcs_str(cobj, "id", &format!("reentry_cases[{idx}]"))?;
         let policy = load_policy(jcs_field(cobj, "policy", id)?, id)?;
-        let owned_input = OwnedInput::from_jcs(jcs_field(cobj, "input", id)?, id)?;
-        let ev1 = evaluate(&policy, owned_input.as_input(), &full_opts, id)?;
-        let first_exp = jcs_obj(jcs_field(cobj, "first_pass", id)?, id)?;
-        verify_pass_expectations(
+        let input = OwnedInput::from_jcs(jcs_field(cobj, "input", id)?, id)?;
+        let first = admit(&policy, input.as_input(), id)?;
+        let first_ctx = format!("{id}.first_pass");
+        verify(
             &policy,
-            owned_input.as_input(),
-            &ev1,
-            first_exp,
-            &format!("{id}.first_pass"),
+            &input,
+            &first,
+            jcs_obj(jcs_field(cobj, "first_pass", id)?, id)?,
+            &first_ctx,
         )?;
-        let acc1 = ev1
-            .accepted()
-            .ok_or_else(|| format!("{id}: expected first pass"))?;
-        let re_input = Input::str(acc1.as_str());
-        let ev2 = evaluate(&policy, re_input, &full_opts, id)?;
-        let re_exp = jcs_obj(jcs_field(cobj, "reentry", id)?, id)?;
-        match jcs_str(re_exp, "outcome", id)? {
-            "pass" => {
-                verify_pass_expectations(&policy, re_input, &ev2, re_exp, &format!("{id}.reentry"))?
-            }
-            "refuse" => verify_refuse_expectations(&ev2, re_exp, &format!("{id}.reentry"))?,
-            other => return Err(format!("{id}.reentry: unexpected outcome {other:?}")),
-        }
+        let Admission::Pass(accepted) = &first else {
+            return Err(format!("{first_ctx}: expected a pass"));
+        };
+        let again = OwnedInput::Str(accepted.as_str().to_owned());
+        let reentry = admit(&policy, again.as_input(), id)?;
+        verify(
+            &policy,
+            &again,
+            &reentry,
+            jcs_obj(jcs_field(cobj, "reentry", id)?, id)?,
+            &format!("{id}.reentry"),
+        )?;
     }
 
     Ok(())

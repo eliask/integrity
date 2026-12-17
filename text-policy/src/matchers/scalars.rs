@@ -1,20 +1,19 @@
 //! Rules that judge each scalar by itself.
 
 use super::{Emit, Event};
-use crate::accounting::MatchBreak;
-use crate::{Class, Edition, FindingKind, RuleId, range_value};
+use crate::{Class, Edition, Exhaustion, MatchKind, RuleId, range_value};
 
 pub(super) fn scalar_rule(
     edition: Edition,
     text: &str,
     rule: RuleId,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = chars.next() {
         let span = at..at + scalar.len_utf8();
         let classes = edition.classes(scalar);
-        let kind = FindingKind::Scalar { scalar, classes };
+        let kind = MatchKind::Scalar { scalar, classes };
         let event = match rule {
             RuleId::BIDI_CONTROLS_V1 if classes.contains(Class::BidiControl) => {
                 Event::complete(span, kind)
@@ -34,7 +33,7 @@ pub(super) fn scalar_rule(
             RuleId::STYLED_ALPHANUMERICS_V1 => {
                 match range_value(edition.tables().styled_compatibility, scalar) {
                     Some(tag) => {
-                        Event::complete(span, FindingKind::StyledCompatibility { scalar, tag })
+                        Event::complete(span, MatchKind::StyledCompatibility { scalar, tag })
                     }
                     None => continue,
                 }

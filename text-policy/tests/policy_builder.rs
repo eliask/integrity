@@ -2,10 +2,10 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::single_range_in_vec_init)]
 
 use text_policy::{
-    Action, Attribution, BomMode, BuildError, DecidingTarget, Edition, EncodingErrorKind,
-    FitBoundary, Input, LimitBounds, MAX_POLICY_INT, OperationError, Options, Outcome, PackId,
-    PackSet, Policy, PolicyBuilder, PresetId, RefusalClass, RefusalReason, Repertoire,
-    ReportOptions, RuleId, Unit,
+    Accepted, Action, Admission, Attribution, BomMode, BuildError, CheckPoint, Direction, Edition,
+    EncodingErrorKind, IngressInfo, Input, LimitBounds, Location, MAX_POLICY_INT, MatchKind,
+    OperationError, Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused,
+    Repertoire, RuleId, SourceId, Span, Unit,
 };
 
 const ED: Edition = Edition::U18_0_2026;
@@ -626,6 +626,74 @@ fn limits_up_to_max_policy_int_build_and_round_trip() {
     }
 }
 
+/// The admission of `input` under `policy` with [`OPTIONS`].
+fn admit<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Admission<'a> {
+    policy.admit(input, &OPTIONS).unwrap()
+}
+
+fn passed<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Accepted<'a> {
+    match admit(policy, input) {
+        Admission::Pass(accepted) => accepted,
+        Admission::Refuse(refused) => panic!("expected a pass, got {refused:?}"),
+    }
+}
+
+fn refused<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Refused {
+    match admit(policy, input) {
+        Admission::Refuse(refused) => refused,
+        Admission::Pass(accepted) => panic!("expected a refusal, got {:?}", accepted.as_str()),
+    }
+}
+
+/// Each violation's reason and location, in order.
+fn witnesses(refused: &Refused) -> Vec<(Reason, Location)> {
+    refused
+        .violations()
+        .iter()
+        .map(|violation| (*violation.reason(), violation.location().clone()))
+        .collect()
+}
+
+/// Each violated length bound in order: unit, direction, bound and actual length.
+fn limits(refused: &Refused) -> Vec<(Unit, Direction, u64, u64)> {
+    refused
+        .violations()
+        .iter()
+        .filter_map(|violation| match *violation.reason() {
+            Reason::Limit {
+                unit,
+                direction,
+                bound,
+                actual,
+            } => Some((unit, direction, bound, actual)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn exact(start: u64, end: u64) -> Location {
+    Location::Exact(Span::new(SourceId::new(1), start, end).unwrap())
+}
+
+/// Each repair's rule and exact original span.
+fn repairs(accepted: &Accepted<'_>) -> Vec<(RuleId, std::ops::Range<u64>)> {
+    accepted
+        .repairs()
+        .records()
+        .iter()
+        .map(|r| {
+            let Attribution::Exact(src) = r.attribution() else {
+                panic!("expected exact attribution: {:?}", r.attribution());
+            };
+            (r.rule(), src.start()..src.end())
+        })
+        .collect()
+}
+
+fn signature(ingress: &IngressInfo) -> Option<std::ops::Range<u64>> {
+    ingress.consumed_signature().map(|s| s.start()..s.end())
+}
+
 #[test]
 fn parsed_pinned_strings_evaluate_like_the_built_policies() {
     let prose = PolicyBuilder::new(ED)
@@ -688,16 +756,11 @@ fn parsed_pinned_strings_evaluate_like_the_built_policies() {
         let parsed = Policy::parse(policy.as_str()).unwrap();
         assert_eq!(&parsed, policy);
         assert_eq!(parsed.preset(), policy.preset());
+        assert_eq!(parsed.edition(), ED);
         for &input in inputs {
-            let built = policy
-                .evaluate_with_options(Input::utf8_bytes(input), OPTIONS, &ReportOptions::default())
-                .unwrap();
-            let read = parsed
-                .evaluate_with_options(Input::utf8_bytes(input), OPTIONS, &ReportOptions::default())
-                .unwrap();
-            assert_eq!(built.outcome(), read.outcome());
-            assert_eq!(built.edition(), ED);
-            assert_eq!(read.edition(), ED);
+            let built = admit(policy, Input::utf8_bytes(input));
+            let read = admit(&parsed, Input::utf8_bytes(input));
+            assert_eq!(built, read);
         }
     }
 }
@@ -746,28 +809,20 @@ fn a_derived_policy_keeps_bom_handling_and_limits() {
     assert_eq!(unrestricted.bom(), BomMode::StripEncodedSignature);
     assert_eq!(unrestricted.limit(Unit::Graphemes).min, Some(2));
     assert!(unrestricted.repertoire().is_unrestricted());
-    let derived_eval = unrestricted
-        .evaluate_with_options("a", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(refusal) = derived_eval.outcome() else {
-        panic!("expected refusal, got {derived_eval:?}");
-    };
+    let refusal = refused(&unrestricted, "a");
+    assert_eq!(refusal.at(), CheckPoint::Output);
     assert_eq!(
-        refusal.deciding_refusal().class(),
-        RefusalClass::MinLimitNotMet
+        witnesses(&refusal),
+        [(
+            Reason::Limit {
+                unit: Unit::Graphemes,
+                direction: Direction::Min,
+                bound: 2,
+                actual: 1,
+            },
+            Location::WholeField
+        )]
     );
-    assert_eq!(
-        refusal.deciding_refusal().target(),
-        &DecidingTarget::MinLimit {
-            unit: Unit::Graphemes,
-            bound: 2,
-        }
-    );
-    assert!(matches!(
-        refusal.reason(),
-        RefusalReason::MinLimitNotMet(v)
-            if v.unit() == Unit::Graphemes && v.min() == 2 && v.actual() == 1
-    ));
 }
 
 #[test]
@@ -779,211 +834,96 @@ fn strip_encoded_signature_handles_raw_bytes_str_double_bom_and_tight_budgets() 
         .build()
         .unwrap();
 
-    // 1. Raw bytes with leading UTF-8 BOM: consumed_signature is 0..3, not a repair.
-    let single_bom = strip_prose
-        .evaluate_with_options(
-            Input::utf8_bytes(b"\xEF\xBB\xBFa\r"),
-            OPTIONS,
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Pass(single_acc) = single_bom.outcome() else {
-        panic!("expected pass, got {single_bom:?}");
-    };
-    assert_eq!(single_acc.as_str(), "a\n");
-    assert_eq!(
-        single_acc.consumed_signature().map(|s| s.start()..s.end()),
-        Some(0..3)
-    );
-    assert_eq!(
-        single_acc
-            .ledger()
-            .records()
-            .iter()
-            .map(|r| {
-                let Attribution::Exact(src) = r.attribution() else {
-                    panic!("expected exact attribution: {:?}", r.attribution());
-                };
-                (r.rule(), src.start()..src.end())
-            })
-            .collect::<Vec<_>>(),
-        [(RuleId::CR_V1, 4..5)]
-    );
+    // 1. Raw bytes with leading UTF-8 BOM: the consumed signature is 0..3, not a repair.
+    let single = passed(&strip_prose, Input::utf8_bytes(b"\xEF\xBB\xBFa\r"));
+    assert_eq!(single.as_str(), "a\n");
+    assert_eq!(signature(single.ingress()), Some(0..3));
+    assert_eq!(repairs(&single), [(RuleId::CR_V1, 4..5)]);
 
-    // 2. Double BOM on raw bytes: first 0..3 is signature, second 3..6 is decoded text (paste-debris@1).
-    let double_bom = strip_prose
-        .evaluate_with_options(
-            Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
-            OPTIONS,
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Pass(double_acc) = double_bom.outcome() else {
-        panic!("expected pass, got {double_bom:?}");
-    };
-    assert_eq!(double_acc.as_str(), "a");
-    assert_eq!(
-        double_acc.consumed_signature().map(|s| s.start()..s.end()),
-        Some(0..3)
+    // 2. Double BOM on raw bytes: the first, 0..3, is the signature; the second, 3..6, is
+    // decoded text that paste-debris@1 deletes.
+    let double = passed(
+        &strip_prose,
+        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
     );
-    assert_eq!(
-        double_acc
-            .ledger()
-            .records()
-            .iter()
-            .map(|r| {
-                let Attribution::Exact(src) = r.attribution() else {
-                    panic!("expected exact attribution: {:?}", r.attribution());
-                };
-                (r.rule(), src.start()..src.end())
-            })
-            .collect::<Vec<_>>(),
-        [(RuleId::PASTE_DEBRIS_V1, 3..6)]
-    );
+    assert_eq!(double.as_str(), "a");
+    assert_eq!(signature(double.ingress()), Some(0..3));
+    assert_eq!(repairs(&double), [(RuleId::PASTE_DEBRIS_V1, 3..6)]);
 
     // 3. &str input never strips U+FEFF even with StripEncodedSignature.
-    let decoded_str = strip_prose
-        .evaluate_with_options("\u{FEFF}a", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Pass(decoded_acc) = decoded_str.outcome() else {
-        panic!("expected pass, got {decoded_str:?}");
-    };
-    assert_eq!(decoded_acc.as_str(), "a");
-    assert_eq!(decoded_acc.consumed_signature(), None);
-    assert_eq!(
-        decoded_acc
-            .ledger()
-            .records()
-            .iter()
-            .map(|r| {
-                let Attribution::Exact(src) = r.attribution() else {
-                    panic!("expected exact attribution: {:?}", r.attribution());
-                };
-                (r.rule(), src.start()..src.end())
-            })
-            .collect::<Vec<_>>(),
-        [(RuleId::PASTE_DEBRIS_V1, 0..3)]
-    );
+    let decoded = passed(&strip_prose, "\u{FEFF}a");
+    assert_eq!(decoded.as_str(), "a");
+    assert_eq!(decoded.ingress().consumed_signature(), None);
+    assert_eq!(repairs(&decoded), [(RuleId::PASTE_DEBRIS_V1, 0..3)]);
 
-    // 4. Rule refusal and invalid UTF-8 after stripped BOM shift source offsets by +3.
+    // 4. Rule refusal and invalid UTF-8 after a stripped BOM shift source offsets by +3.
     let reject_paste = PolicyBuilder::new(ED)
         .bom(BomMode::StripEncodedSignature)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::PASTE_DEBRIS_V1, Action::Reject)
         .build()
         .unwrap();
-    let refused_double = reject_paste
-        .evaluate_with_options(
-            Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
-            OPTIONS,
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Refuse(refusal) = refused_double.outcome() else {
-        panic!("expected refusal, got {refused_double:?}");
+    let feff = MatchKind::Scalar {
+        scalar: '\u{FEFF}',
+        classes: ED.classes('\u{FEFF}'),
     };
-    assert_eq!(refusal.deciding_refusal().class(), RefusalClass::Rule);
-    assert_eq!(
-        refusal.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::PASTE_DEBRIS_V1)
+    let debris = Reason::Rule {
+        id: RuleId::PASTE_DEBRIS_V1,
+        kind: feff,
+    };
+    let refusal = refused(
+        &reject_paste,
+        Input::utf8_bytes(b"\xEF\xBB\xBF\xEF\xBB\xBFa"),
     );
-    assert_eq!(
-        refusal.consumed_signature().map(|s| s.start()..s.end()),
-        Some(0..3)
-    );
-    assert!(matches!(
-        refusal.attribution(),
-        Attribution::Exact(s) if s.start() == 3 && s.end() == 6
-    ));
+    assert_eq!(refusal.at(), CheckPoint::Candidate);
+    assert_eq!(signature(refusal.ingress()), Some(0..3));
+    assert_eq!(witnesses(&refusal), [(debris, exact(3, 6))]);
 
-    let refused_str = reject_paste
-        .evaluate_with_options("\u{FEFF}a", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(ref_str) = refused_str.outcome() else {
-        panic!("expected refusal, got {refused_str:?}");
-    };
-    assert_eq!(ref_str.consumed_signature(), None);
-    assert!(matches!(
-        ref_str.attribution(),
-        Attribution::Exact(s) if s.start() == 0 && s.end() == 3
-    ));
+    let refusal = refused(&reject_paste, "\u{FEFF}a");
+    assert_eq!(refusal.ingress().consumed_signature(), None);
+    assert_eq!(witnesses(&refusal), [(debris, exact(0, 3))]);
 
-    let invalid_after_bom = strip_prose
-        .evaluate_with_options(
-            Input::utf8_bytes(b"\xEF\xBB\xBF\xFFa"),
-            OPTIONS,
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Refuse(invalid_refusal) = invalid_after_bom.outcome() else {
-        panic!("expected invalid encoding, got {invalid_after_bom:?}");
-    };
+    let refusal = refused(&strip_prose, Input::utf8_bytes(b"\xEF\xBB\xBF\xFFa"));
+    assert_eq!(refusal.at(), CheckPoint::Ingress);
+    assert_eq!(signature(refusal.ingress()), Some(0..3));
     assert_eq!(
-        invalid_refusal.deciding_refusal().class(),
-        RefusalClass::InvalidEncoding
+        witnesses(&refusal),
+        [(
+            Reason::InvalidEncoding(EncodingErrorKind::InvalidUtf8),
+            exact(3, 4)
+        )]
     );
-    assert_eq!(
-        invalid_refusal
-            .consumed_signature()
-            .map(|s| s.start()..s.end()),
-        Some(0..3)
-    );
-    assert!(matches!(
-        invalid_refusal.reason(),
-        RefusalReason::InvalidEncoding(failure) if failure.kind() == EncodingErrorKind::InvalidUtf8
-    ));
-    assert!(matches!(
-        invalid_refusal.attribution(),
-        Attribution::Exact(s) if s.start() == 3 && s.end() == 4
-    ));
 
     // 5. Truncated BOM bytes are invalid UTF-8, not stripped.
-    let truncated = strip_prose
-        .evaluate_with_options(
-            Input::utf8_bytes(b"\xEF\xBB"),
-            OPTIONS,
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Refuse(trunc_refusal) = truncated.outcome() else {
-        panic!("expected invalid encoding, got {truncated:?}");
-    };
+    let refusal = refused(&strip_prose, Input::utf8_bytes(b"\xEF\xBB"));
+    assert_eq!(refusal.at(), CheckPoint::Ingress);
+    assert_eq!(refusal.ingress().consumed_signature(), None);
     assert_eq!(
-        trunc_refusal.deciding_refusal().class(),
-        RefusalClass::InvalidEncoding
+        witnesses(&refusal),
+        [(
+            Reason::InvalidEncoding(EncodingErrorKind::InvalidUtf8),
+            exact(0, 2)
+        )]
     );
-    assert_eq!(trunc_refusal.consumed_signature(), None);
-    assert!(matches!(
-        trunc_refusal.attribution(),
-        Attribution::Exact(s) if s.start() == 0 && s.end() == 2
-    ));
 
     // 6. An input cap below the signature (< 3) refuses the input before decoding it.
     for cap in [0, 1, 2] {
-        let short = strip_prose.evaluate_with_options(
+        let short = strip_prose.admit(
             Input::utf8_bytes(b"\xEF\xBB\xBFa"),
-            OPTIONS.with_input_bytes(cap),
-            &ReportOptions::default(),
+            &OPTIONS.with_input_bytes(cap),
         );
         assert_eq!(short, Err(OperationError::InputTooLarge { limit: cap }));
     }
 
-    // 7. Exact 3-byte BOM-only input passes with empty output and consumed_signature 0..3.
-    let bom_only = strip_prose
-        .evaluate_with_options(
-            Input::utf8_bytes(b"\xEF\xBB\xBF"),
-            OPTIONS.with_input_bytes(3),
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Pass(bom_acc) = bom_only.outcome() else {
-        panic!("expected pass, got {bom_only:?}");
+    // 7. An exact 3-byte BOM-only input passes with empty output and signature 0..3.
+    let Ok(Admission::Pass(bom_only)) = strip_prose.admit(
+        Input::utf8_bytes(b"\xEF\xBB\xBF"),
+        &OPTIONS.with_input_bytes(3),
+    ) else {
+        panic!("expected a pass for a BOM-only input");
     };
-    assert_eq!(bom_acc.as_str(), "");
-    assert_eq!(
-        bom_acc.consumed_signature().map(|s| s.start()..s.end()),
-        Some(0..3)
-    );
+    assert_eq!(bom_only.as_str(), "");
+    assert_eq!(signature(bom_only.ingress()), Some(0..3));
 }
 
 #[test]
@@ -1000,83 +940,44 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         min: None,
         max: Some(0),
     };
+    let (max, min) = (Direction::Max, Direction::Min);
 
-    // Examples from spec/core-1.md tie-break section:
-    // "a" with min(scalars, 2) and min(graphemes, 2) -> MinLimit(scalars, 2).
+    // Examples from spec/core-1.md: "a" under min(scalars, 2) and min(graphemes, 2) violates
+    // both minima, scalars first.
     let scalars_before_graphemes = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
         .limit(Unit::Graphemes, min_2)
         .limit(Unit::Scalars, min_2)
         .build()
         .unwrap();
-    let res = scalars_before_graphemes
-        .evaluate_with_options("a", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(refusal) = res.outcome() else {
-        panic!("expected refusal, got {res:?}");
-    };
+    let refusal = refused(&scalars_before_graphemes, "a");
+    assert_eq!(refusal.at(), CheckPoint::Output);
     assert_eq!(
-        refusal.deciding_refusal().class(),
-        RefusalClass::MinLimitNotMet
+        limits(&refusal),
+        [(Unit::Scalars, min, 2, 1), (Unit::Graphemes, min, 2, 1)]
     );
-    assert_eq!(
-        refusal.deciding_refusal().target(),
-        &DecidingTarget::MinLimit {
-            unit: Unit::Scalars,
-            bound: 2,
-        }
+    assert!(
+        refusal
+            .violations()
+            .iter()
+            .all(|violation| violation.location() == &Location::WholeField)
     );
-    assert!(matches!(
-        refusal.reason(),
-        RefusalReason::MinLimitNotMet(v)
-            if v.unit() == Unit::Scalars && v.min() == 2 && v.actual() == 1
-    ));
-    assert!(matches!(
-        refusal.attribution(),
-        Attribution::Exact(s) if s.start() == 0 && s.end() == 1
-    ));
 
-    // "a" with min(bytes, 2) and max(graphemes, 0) -> MaxLimit(graphemes, 0).
+    // "a" under min(bytes, 2) and max(graphemes, 0): the maximum comes first.
     let max_before_min = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
         .limit(Unit::Bytes, min_2)
         .limit(Unit::Graphemes, max_0)
         .build()
         .unwrap();
-    let res = max_before_min
-        .evaluate_with_options("a", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(refusal) = res.outcome() else {
-        panic!("expected refusal, got {res:?}");
-    };
+    let refusal = refused(&max_before_min, "a");
     assert_eq!(
-        refusal.deciding_refusal().class(),
-        RefusalClass::MaxLimitExceeded
-    );
-    assert_eq!(
-        refusal.deciding_refusal().target(),
-        &DecidingTarget::MaxLimit {
-            unit: Unit::Graphemes,
-            bound: 0,
-        }
-    );
-    assert!(matches!(
-        refusal.reason(),
-        RefusalReason::MaxLimitExceeded(v)
-            if v.unit() == Unit::Graphemes && v.max() == 0 && v.fit_boundary() == FitBoundary::NoFit
-    ));
-    assert_eq!(
-        res.report()
-            .limits()
-            .iter()
-            .filter(|r| r.max().is_some() && r.actual() > r.max())
-            .map(|r| r.unit())
-            .collect::<Vec<_>>(),
-        [Unit::Graphemes]
+        limits(&refusal),
+        [(Unit::Graphemes, max, 0, 1), (Unit::Bytes, min, 2, 1)]
     );
 
-    // Repaired text ("e\u{0301}" -> "é": 2 bytes, 1 scalar, 1 utf16, 1 grapheme):
-    // test unit order bytes > scalars > utf16 > graphemes for minima, and maxima-before-minima.
+    // Repaired text ("e\u{0301}" -> "é": 2 bytes, 1 scalar, 1 UTF-16 unit, 1 grapheme): the
+    // minima follow unit order, bytes, scalars, UTF-16 units, graphemes.
     let repaired_min_bytes = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::NON_NFC_V1, Action::Repair)
@@ -1086,24 +987,15 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Bytes, min_3)
         .build()
         .unwrap();
-    let bytes_eval = repaired_min_bytes
-        .evaluate_with_options("e\u{0301}", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(bytes_refusal) = bytes_eval.outcome() else {
-        panic!("expected refusal, got {bytes_eval:?}");
-    };
     assert_eq!(
-        bytes_refusal.deciding_refusal().target(),
-        &DecidingTarget::MinLimit {
-            unit: Unit::Bytes,
-            bound: 3,
-        }
+        limits(&refused(&repaired_min_bytes, "e\u{0301}")),
+        [
+            (Unit::Bytes, min, 3, 2),
+            (Unit::Scalars, min, 2, 1),
+            (Unit::Utf16Units, min, 2, 1),
+            (Unit::Graphemes, min, 2, 1),
+        ]
     );
-    assert!(matches!(
-        bytes_refusal.reason(),
-        RefusalReason::MinLimitNotMet(v)
-            if v.unit() == Unit::Bytes && v.min() == 3 && v.actual() == 2
-    ));
 
     let repaired_min_utf16 = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
@@ -1112,24 +1004,10 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Utf16Units, min_2)
         .build()
         .unwrap();
-    let utf16_eval = repaired_min_utf16
-        .evaluate_with_options("e\u{0301}", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(utf16_refusal) = utf16_eval.outcome() else {
-        panic!("expected refusal, got {utf16_eval:?}");
-    };
     assert_eq!(
-        utf16_refusal.deciding_refusal().target(),
-        &DecidingTarget::MinLimit {
-            unit: Unit::Utf16Units,
-            bound: 2,
-        }
+        limits(&refused(&repaired_min_utf16, "e\u{0301}")),
+        [(Unit::Utf16Units, min, 2, 1), (Unit::Graphemes, min, 2, 1)]
     );
-    assert!(matches!(
-        utf16_refusal.reason(),
-        RefusalReason::MinLimitNotMet(v)
-            if v.unit() == Unit::Utf16Units && v.min() == 2 && v.actual() == 1
-    ));
 
     let repaired_min_graphemes = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
@@ -1137,13 +1015,9 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Graphemes, min_2)
         .build()
         .unwrap();
-    let pass = repaired_min_graphemes
-        .evaluate_with_options("e\u{0301}a", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    assert!(matches!(pass.outcome(), Outcome::Pass(_)));
-    assert_eq!(pass.accepted().unwrap().as_str(), "éa");
+    assert_eq!(passed(&repaired_min_graphemes, "e\u{0301}a").as_str(), "éa");
 
-    // A repaired policy with both min(bytes) and max(graphemes) decides the maximum.
+    // A repaired policy with min(bytes) and max(graphemes) violates both, the maximum first.
     let repaired_max_and_min = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::NON_NFC_V1, Action::Repair)
@@ -1151,46 +1025,25 @@ fn core_min_and_max_limits_follow_unit_order_and_maxima_precede_minima() {
         .limit(Unit::Graphemes, max_0)
         .build()
         .unwrap();
-    let step = repaired_max_and_min
-        .evaluate_with_options("e\u{0301}", OPTIONS, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(limit_refusal) = step.outcome() else {
-        panic!("expected refusal, got {step:?}");
-    };
+    let refusal = refused(&repaired_max_and_min, "e\u{0301}");
+    assert_eq!(refusal.at(), CheckPoint::Output);
     assert_eq!(
-        limit_refusal.deciding_refusal().class(),
-        RefusalClass::MaxLimitExceeded
-    );
-    assert_eq!(
-        limit_refusal.deciding_refusal().target(),
-        &DecidingTarget::MaxLimit {
-            unit: Unit::Graphemes,
-            bound: 0,
-        }
+        limits(&refusal),
+        [(Unit::Graphemes, max, 0, 1), (Unit::Bytes, min, 3, 2)]
     );
 }
 
 #[test]
 fn strip_encoded_signature_keeps_original_coordinates() {
-    let opts = ReportOptions::new();
-
     // 1. StripEncodedSignature on EF BB BF + "abcdef" reports the signature at [0, 3).
     let strip_only = PolicyBuilder::new(ED)
         .bom(BomMode::StripEncodedSignature)
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let res = strip_only
-        .evaluate_with_options(Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"), OPTIONS, &opts)
-        .unwrap();
-    let Outcome::Pass(acc) = res.outcome() else {
-        panic!("expected pass, got {res:?}");
-    };
-    assert_eq!(acc.as_str(), "abcdef");
-    assert_eq!(
-        acc.consumed_signature().map(|s| s.start()..s.end()),
-        Some(0..3)
-    );
+    let stripped = passed(&strip_only, Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"));
+    assert_eq!(stripped.as_str(), "abcdef");
+    assert_eq!(signature(stripped.ingress()), Some(0..3));
 
     // BomMode::Text preserves U+FEFF.
     let keep_bom = PolicyBuilder::new(ED)
@@ -1198,14 +1051,9 @@ fn strip_encoded_signature_keeps_original_coordinates() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    let kept = keep_bom
-        .evaluate_with_options(Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"), OPTIONS, &opts)
-        .unwrap();
-    let Outcome::Pass(kept_acc) = kept.outcome() else {
-        panic!("expected pass, got {kept:?}");
-    };
-    assert_eq!(kept_acc.as_str(), "\u{FEFF}abcdef");
-    assert_eq!(kept_acc.consumed_signature(), None);
+    let kept = passed(&keep_bom, Input::utf8_bytes(b"\xEF\xBB\xBFabcdef"));
+    assert_eq!(kept.as_str(), "\u{FEFF}abcdef");
+    assert_eq!(kept.ingress().consumed_signature(), None);
 
     // 2. Composed BOM strip + non-nfc@1 repair attributes the repair to original bytes [3, 6).
     let strip_nfc = PolicyBuilder::new(ED)
@@ -1214,33 +1062,11 @@ fn strip_encoded_signature_keeps_original_coordinates() {
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
         .unwrap();
-    let nfc_res = strip_nfc
-        .evaluate_with_options(
-            Input::utf8_bytes(b"\xEF\xBB\xBFe\xCC\x81 @name"),
-            OPTIONS,
-            &opts,
-        )
-        .unwrap();
-    let Outcome::Pass(nfc_acc) = nfc_res.outcome() else {
-        panic!("expected pass, got {nfc_res:?}");
-    };
-    assert_eq!(nfc_acc.as_str(), "é @name");
-    assert_eq!(
-        nfc_acc.consumed_signature().map(|s| s.start()..s.end()),
-        Some(0..3)
+    let nfc = passed(
+        &strip_nfc,
+        Input::utf8_bytes(b"\xEF\xBB\xBFe\xCC\x81 @name"),
     );
-    assert_eq!(
-        nfc_acc
-            .ledger()
-            .records()
-            .iter()
-            .map(|r| {
-                let Attribution::Exact(s) = r.attribution() else {
-                    panic!("expected exact attribution: {:?}", r.attribution());
-                };
-                (r.rule(), s.start()..s.end())
-            })
-            .collect::<Vec<_>>(),
-        [(RuleId::NON_NFC_V1, 3..6)]
-    );
+    assert_eq!(nfc.as_str(), "é @name");
+    assert_eq!(signature(nfc.ingress()), Some(0..3));
+    assert_eq!(repairs(&nfc), [(RuleId::NON_NFC_V1, 3..6)]);
 }

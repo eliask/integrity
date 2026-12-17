@@ -8,15 +8,45 @@ From the repository root with Rust 1.95 and a system linker, run the following c
 cargo run --locked -p text-policy --bin text-inspect -- --detail copied.txt
 ```
 
-If the file contains `é` followed by a RIGHT-TO-LEFT OVERRIDE and `x`, its report reads as follows.
+If the file contains `é` followed by a RIGHT-TO-LEFT OVERRIDE (U+202E) and `x`, its report reads as follows.
 
 ```text
 inspect: valid UTF-8 | 6 bytes, 3 scalars, 3 UTF-16 units, 3 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
-  at source 1 bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, Default_Ignorable_Code_Point)
+  bytes 2..5  RIGHT-TO-LEFT OVERRIDE (U+202E, Cf, Bidi_Control, Default_Ignorable_Code_Point)
   Source "copied.txt"  \u{00E9}\u{202E}x
 ```
 
-The control starts at byte 2 and ends before byte 5. The source line doubles a literal backslash, shows nonprinting and non-ASCII characters as escapes such as `\u{202E}`, and shows malformed bytes as escapes such as `\xFF`. When strict UTF-8 decoding fails on `inspect`, the inspector continues with a bounded raw-byte diagnostic recovery pass in the CLI so bytes after the first invalid sequence can still be escaped and observed. The [Rust API guide](design.md#choose-a-count) defines the four counting units.
+The control starts at byte 2 and ends before byte 5. The report lists every character with a property worth a look, such as a control, a format character or unusual white space, but not plain spaces and line feeds; without `--detail` it lists the first. The source line doubles a literal backslash, shows nonprinting and non-ASCII characters as escapes such as `\u{202E}`, and shows malformed bytes as escapes such as `\xFF`. Input that is not valid UTF-8 is reported as malformed with the place decoding failed; `--detail` still shows the whole source escaped, and `anatomy` lists the scalars before the failure. The [Rust API guide](design.md#choose-a-count) defines the four counting units.
+
+## Read a refusal
+
+A policy refuses a text at the first check that fails: decoding, a repair, the candidate before NFC, or the output. The headline names the first violation in source order; the next line names the check and counts every violation there, per rule, limit or repertoire.
+
+```text
+prose@1: refused (controls-except-lf@1 matched END OF TEXT (U+0003) at bytes 9..10) | edition u18.0.0-e18.0-cldr49-r1
+  Refused at the candidate check: 2 violations (controls-except-lf@1 1, repertoire@1 1)
+```
+
+`--detail` lists the violations kept (the first 64, within `--findings`), the refused value at the failing check and the source. The refused value is what the check saw, after any repairs before it, never output.
+
+```text
+  bytes 9..10  controls-except-lf@1 matched END OF TEXT (U+0003)
+  bytes 9..10  repertoire@1 matched END OF TEXT (U+0003) outside the selected repertoire
+  Refused value at the candidate check  Total: 12\u{0003} EUR\u{000A}
+  Source "draft.txt"  Total: 12\u{0003} EUR\u{000A}
+```
+
+A pass gives the counts of the accepted text, the number of repairs and each repair with its original bytes, its replacement and what it changes. `--detail` adds the source and the output.
+
+```text
+prose@1: pass | 11 bytes, 10 scalars, 10 UTF-16 units, 10 grapheme clusters | 4 repairs | edition u18.0.0-e18.0-cldr49-r1
+  bytes 7..9  cr@1 -> "\u{000A}" (spelling)
+  bytes 13..15  cr@1 -> "\u{000A}" (spelling)
+  bytes 6..7  line-end-whitespace@1 -> "" (discarded_whitespace)
+  bytes 3..6  non-nfc@1 -> "\u{00E9}" (spelling)
+```
+
+`explain` shows the same admission with the original bytes in hex behind each violation and repair, each repair's ranges in the original input, its pass and the output, and `--range START..END` to mark and filter them.
 
 ## Choose an operation
 
@@ -26,10 +56,10 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 
 | Arguments | Result |
 | --- | --- |
-| `FILE` | UTF-8 validity, counts, and scalar observations |
-| `measure FILE` | Strict UTF-8 validity and the four counts without diagnostic recovery |
-| `--policy POLICY_FILE FILE` | Evaluate against the `tp1:` string in a policy file |
-| `--policy-string STRING FILE` | Evaluate against a `tp1:` policy string or a short form |
+| `FILE` | UTF-8 validity, counts, and unusual characters |
+| `measure FILE` | UTF-8 validity and the four counts |
+| `--policy POLICY_FILE FILE` | Check against the `tp1:` string in a policy file |
+| `--policy-string STRING FILE` | Check against a `tp1:` policy string or a short form |
 | `--print-policy-string --policy POLICY_FILE` | Print the policy's `tp1:` string. Works with any policy selector in place of `--policy`. |
 | `--field prose@1 --unrestricted FILE` | Check unrestricted multiline prose |
 | `--field label@1 --unrestricted FILE` | Check an unrestricted display name or single-line label |
@@ -39,6 +69,8 @@ For `compare` or `--policy`, use `-` for at most one input. For example, `compar
 | `--field prose@1 --allow cjk-limited@1 --allow latin@1 FILE` | Check prose that uses CJK and Latin. Repeat `--allow` for additional packs. |
 | `--reject tag-payloads@1 FILE` | Refuse an unexplained Unicode tag payload |
 | `--repair non-nfc@1 --limit bytes=4096 --write FILE > normalized.txt` | Write accepted normalized UTF-8 bytes if they pass |
+| `explain --field prose@1 --allow latin@1 FILE` | The same check with the bytes and provenance behind each violation and repair |
+| `anatomy FILE` | Every scalar with its bytes, UTF-16 units, properties and grapheme cluster |
 | `compare BEFORE AFTER` | Byte equality or the first differing offset, including for malformed UTF-8 |
 | `target code-bidi FILE` | Refusal for literal controls that affect text direction. ASCII escape spellings pass. |
 | `target terminal FILE` | Possible effects of pasting the bytes into a terminal |
@@ -80,38 +112,42 @@ You can also type a short form, which leaves out `tp1:`, the edition and the che
 
 `text-inspect` accepts only the canonical spelling: packs and settings in ASCII order, and in a short form no setting that repeats what the preset already does. A string starting with `tp1:` must be exact. An invalid string exits 2 and names the defect and the bytes that show it. [Policy string specification](../spec/policy-string-1.md)
 
-## Exit codes
+## Outcomes and exit codes
 
-| Code | Outcome |
-| --- | --- |
-| 0 | Valid UTF-8, passing policy, equal bytes, or clear terminal check |
-| 1 | Malformed UTF-8, policy refusal, byte difference, or terminal check that needs review |
-| 2 | Usage, I/O, or internal failure |
-| 3 | No result: an input longer than `--input-bytes` is not evaluated, and an operation that needs more output or storage than its cap, or whose allocation fails, stops |
+Each conclusion has its own outcome, which `--json` gives as `outcome` and the human headline as its verdict.
 
-`compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts accepted `Outcome::Pass` output bytes on standard output and sends a status headline to standard error. Redirect it to a separate file to keep your draft available. `--write` never emits a refused candidate; if accepted output bytes exceed `--output-bytes`, `--write` exits 3 with standard output empty.
+| Outcome | Exit | Meaning |
+| --- | --- | --- |
+| `pass` | 0 | Valid UTF-8, an accepted text, identical bytes, or nothing for the terminal check to flag |
+| `refuse` | 1 | The policy refuses the text, including malformed input it refuses at decoding |
+| `invalid` | 1 | `inspect`, `measure`, `anatomy` or `target terminal` read malformed input |
+| `different` | 1 | `compare` found a differing byte |
+| `attention` | 1 | `target terminal` found bytes that can act on a terminal or the program reading it |
+| `not-evaluated` | 3 | An input is longer than `--input-bytes` |
+| `stopped` | 3 | The operation or its report needs more output or storage than its cap, or an allocation failed |
+
+Usage, I/O and internal errors exit 2. `compare` returns 0 for equal bytes, including identical malformed UTF-8. `--write` puts the accepted bytes on standard output and a status headline on standard error. Redirect it to a separate file to keep your draft available. `--write` never writes refused text; if the accepted bytes exceed `--output-bytes`, `--write` exits 3 with standard output empty.
 
 ## JSON
 
-Add `--json` to write one report object. For raw profile output, use `--write` by itself, since `--json` and `--detail` use standard output for the report.
+Add `--json` to write one report object. For raw output, use `--write` by itself, since `--json` and `--detail` use standard output for the report. Check the exit code and standard output before parsing.
 
-Check the exit code and standard output before parsing. If the report exceeds `--output-bytes`, the inspector keeps the exit code and emits a shorter object with the schema version (`5`), `operation`, `outcome`, and any `error` and `limit`. It tries to include the `reason`, `deciding_refusal`, `attribution` (or `first_difference` for comparisons), then the notice of truncated findings (`findings_complete: false`) and `limits` entries. A short rule refusal gives the rule ID in `reason` and omits `attribution` if only the reason and deciding tuple fit. If even the compact object exceeds the cap, it writes the headline to standard error.
+Every report starts with `schema` (`6`), `operation` (`inspect`, `measure`, `anatomy`, `explain`, `admit` for a policy check, `compare` or `target`), `label` for a policy check or target (the preset the policy equals, `Custom`, or the target such as `code-bidi` or `terminal`), and `outcome`. A report with no result adds `error` (`output_capacity`, `storage_capacity`, `allocation_failed` or `internal`; none for `not-evaluated`) and `limit`, then names only the input `path` (`before` and `after` for `compare`).
 
-Each object has `schema` set to `5`, an `operation` such as `inspect`, `measure`, `prose@1`, `label@1`, `Custom`, `code-bidi`, `terminal`, or `compare`, and an `outcome` (`pass`, `refuse`, `not-evaluated`, or `stopped`).
+- A policy check, `explain` and `target code-bidi` give `path`, `policy` (`edition`, `policy_string`, then `semantics`, the edition's digest and versions, `repertoire`, `rules`, `limits` and `bom`) and either a pass or a refusal. A pass gives `repair_count` and `accepted`: its `counts`, `ingress` (encoding, offset unit and any byte-order mark removed) and `repairs`. A refusal gives `ingress` and `refusal`: `at` (the check that failed), `counts` (the exact number of violations per rule, limit, repertoire or encoding), `violations` (`items` in order, `total` and `truncated`) and, when `--detail` asked for it, `diagnostic`, the refused value at that check. With `--detail` a pass adds `output`, the accepted text; `explain` always does. `explain` adds `encoding`, `range` and `range_excerpt`.
+- `inspect` gives `path`, `edition` and its digest and versions, and `inspection`: `counts`, `characters` (`items`, `total`, `truncated`), `features` (nonzero counts of categories, properties and scripts), `scripts`, `ingress` and `occurrences`. `measure` gives `counts` alone. Malformed input gives `failure` (`location` and `reason`) instead.
+- Locations count bytes of the original input, half-open: `{"kind":"exact","span":[2,5]}`, `disjoint` with `spans`, `covering`, or `whole_field` for a length limit. A repair gives `source` (in the original input), `before` (UTF-8 bytes of the text its pass read) and `surviving` (UTF-8 bytes of the accepted text, or `null` when no single range survives).
+- `--detail` adds `source`, the input bytes in the escaped notation of the human report. `compare` gives `first_difference`, and with `--detail` `before_source` and `after_source`. `anatomy` and `target terminal` give their scalars, clusters or findings with the number left out. [Report fixtures](../tests/fixtures/inspector)
 
-- `not-evaluated` means an input was longer than `--input-bytes`, which the report gives as `limit`. `stopped` gives an `error` (`output_capacity`, `storage_capacity`, `allocation_failed`, or `internal`) and, for a capacity, the cap as `limit`. Neither has a result: besides these fields the report names only the input `path` (`before` and `after` for `compare`).
-- `inspect` and `measure` include `edition`, `edition_digest`, `unicode`, `emoji`, `cldr`, `sources`, `sections` (`counts`, `observations`), `counts`, `consumed_signature`, `omitted_observations`, and `observations`. On invalid UTF-8 `inspect` falls back to raw-byte `observations` with `scanned` so observations after the invalid sequence remain inspectable. `terminal` includes `edition`.
-- Each `sections` entry is `complete` (everything found is listed), `truncated` (the list stops at `--findings` and `omitted_findings` or `omitted_observations` counts the rest) or `omitted` (not computed). Any truncated list adds `findings_complete: false`.
-- Policy evaluations (`prose@1`, `label@1`, `Custom`, `code-bidi`) include `policy` (`semantics: "core@1"`, edition metadata, `label`, `policy_string`, `repertoire`, `rules`, `limits`, and `bom`), `sources`, `sections` (`counts`, `findings`, `observations`, `edit_map`), `input_counts`, `candidate_counts`, `output_counts`, `consumed_signature`, `omitted_findings`, `findings`, `omitted_observations`, `observations`, `repairs`, and `limits`.
-- Refusals include `reason`, `deciding_refusal` (`class`, `target`, `source`), and `attribution`. Every retained `findings` entry gives `matcher`, `kind`, `name`, optional `scalar`/`classes`/`decomposition_tag`, and `attribution`. Every `repairs` entry gives `rule`, `impact`, `pass_input_range`, `replacement`, `attribution`, and `final_span`. Every `limits` entry gives `unit`, `min`, `max`, `actual`, and `fit_boundary` (`fits_through` with `offset`, `no_fit`, or `unavailable`). With `--detail`, passing evaluations can include `output` and refusals can include `refused_candidate` when candidate text is available. [Report fixtures](../tests/fixtures/inspector)
+A report longer than `--output-bytes` keeps its outcome, `operation`, `label`, paths, the policy string and edition, a refusal's `at`, `counts`, total and first violation, a pass's counts and `repair_count`, and `inspect` or `measure` counts. It leaves out optional detail first (texts, the decoded policy, edition versions), then list entries beyond those, and adds `"cut":true`; a human report ends with `(report cut to the N-byte output cap)`. A list cut short reads `truncated: true` beside its `total`. When even the parts it keeps do not fit, the report is the output capacity error: outcome `stopped`, `error` `output_capacity`, exit 3. When that does not fit either, its headline goes to standard error.
 
 ## Caps
 
 | Flag | Default | Scope |
 | --- | ---: | --- |
 | `--input-bytes` | 131,072 | Bytes of each input, shared by both files in a comparison. A longer input is not evaluated; the inspector reads at most one byte past the cap. |
-| `--output-bytes` | 2,097,152 | Text an operation produces, such as repaired output, and the bytes of the report or of `--write` output. A refused candidate longer than the cap is left out. |
-| `--storage-bytes` | Set from `--input-bytes`; `--help` prints it | Working storage an evaluation holds at once |
-| `--findings` | 100 | Retained findings, observations, scalars and grapheme clusters, with the same verdict at any cap. Use `--detail` to show all retained findings in the text report. |
+| `--output-bytes` | 2,097,152 | Text an operation produces, such as repaired output, and the bytes of the report or of `--write` output. A refused value longer than the cap is left out. |
+| `--storage-bytes` | Set from `--input-bytes`; `--help` prints it | Working storage an operation holds at once |
+| `--findings` | 100 | Entries listed per list: violations, repairs, characters, terminal findings, scalars and grapheme clusters. A refusal always lists its first violation. Counts and verdicts never depend on it. |
 
-An operation that needs more output or storage than its cap stops with exit status 3 and reports no result. A report longer than `--output-bytes` is shortened as [JSON](#json) describes.
+An operation that needs more output or storage than its cap stops with exit status 3 and reports no result. A report longer than `--output-bytes` is cut as [JSON](#json) describes.

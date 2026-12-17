@@ -1,4 +1,4 @@
-//! Mandatory storage accounting at allocation boundaries, and matcher control flow.
+//! Mandatory storage accounting at allocation boundaries.
 
 use std::mem::size_of;
 
@@ -9,37 +9,6 @@ use crate::execution::{
     StorageAccount, StorageFail, grow_tracked_string, grow_tracked_vec, grow_tracked_vec_sublinear,
     shrink_tracked_vec_exact,
 };
-
-/// What a matcher's sink returns: go on, or stop the matcher because the consumer has decided.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MatchControl<T = ()> {
-    Continue,
-    Decided(T),
-}
-
-/// Why a matcher stopped before the end of the text: its sink decided, or it failed.
-pub(crate) enum MatchBreak {
-    Decided,
-    Exhausted(Exhaustion),
-}
-
-impl From<Exhaustion> for MatchBreak {
-    fn from(ex: Exhaustion) -> Self {
-        Self::Exhausted(ex)
-    }
-}
-
-impl From<grapheme::InvalidCluster> for MatchBreak {
-    fn from(_: grapheme::InvalidCluster) -> Self {
-        Self::Exhausted(Exhaustion::Internal)
-    }
-}
-
-impl From<normalization::NormalizationError> for MatchBreak {
-    fn from(err: normalization::NormalizationError) -> Self {
-        Self::Exhausted(Exhaustion::from(err))
-    }
-}
 
 /// A `bounded_unicode` meter for traversals that allocate nothing: it charges nothing.
 pub(crate) struct Unmetered;
@@ -56,16 +25,14 @@ impl Meter for Unmetered {
 pub(crate) struct AccountingMatchMeter<'a, 'b>(pub(crate) &'a mut Accounting<'b>);
 
 impl Meter for AccountingMatchMeter<'_, '_> {
-    type Error = MatchBreak;
+    type Error = Exhaustion;
 
-    fn charge(&mut self, _units: u64) -> Result<(), MatchBreak> {
+    fn charge(&mut self, _units: u64) -> Result<(), Exhaustion> {
         Ok(())
     }
 
-    fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), MatchBreak> {
-        self.0
-            .reserve_scratch_bytes(delta_bytes)
-            .map_err(MatchBreak::Exhausted)
+    fn reserve_scratch_bytes(&mut self, delta_bytes: usize) -> Result<(), Exhaustion> {
+        self.0.reserve_scratch_bytes(delta_bytes)
     }
 
     fn release_scratch_bytes(&mut self, delta_bytes: usize) {

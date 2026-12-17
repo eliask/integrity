@@ -242,14 +242,14 @@ class = "Finding amplification"
 description = "Overlapping checks can produce many diagnostics."
 example = "One \\xFF followed by 100000 NULs"
 consequence = "Retaining every finding can dominate memory or report size."
-handling = "With text-policy, set ReportOptions::findings. Retained findings stop at that count, with exact totals. A known refusal survives a zero findings cap, and a malformed prefix refuses without storage."
+handling = "With text-policy, a refusal keeps its first 64 violations with exact counts per rule, limit and repertoire, so its size does not grow with the input, and a malformed prefix refuses without storage."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::finding_amplification_refuses_malformed_bytes_and_caps_retained_findings", bytes = "\\xFF" },
     { test = "text-policy/tests/conformance.rs::lossless_recovery_and_budgets_at_every_input_boundary", rule = "tag-payloads@1" },
 ]
 incidents = []
-gaps = "Truncated findings cannot serve as a complete inventory."
+gaps = "A refusal's 64 kept violations are not a complete inventory; inspection gives complete counts, with its own bounded detail."
 
 [[classes]]
 family = "Resource exhaustion"
@@ -623,7 +623,7 @@ handling = "Reject controls@1 at intake. To display the original bytes as text, 
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::scalar_rules_report_distinct_findings", rule = "controls@1", bytes = "\\x1B" },
-    { test = "text-policy/tests/inspector_cli.rs::escaped_json_recovers_source_and_uses_original_ranges", bytes = "\\x1B" },
+    { test = "text-policy/tests/inspector_cli.rs::malformed_input_to_inspect_keeps_the_escaped_source", bytes = "\\x1B" },
 ]
 incidents = [{ label = "Active Record log escaping (CVE-2025-55193)", url = "https://discuss.rubyonrails.org/t/cve-2025-55193-ansi-escape-injection-in-active-record-logging/89669" }]
 gaps = "This does not escape other display paths or change how a terminal interprets its own output stream."
@@ -848,11 +848,10 @@ class = "Splitting a cluster"
 description = "A scalar-safe cutoff can split one grapheme."
 example = "Cut between e and \\u{0301}"
 consequence = "A visible unit changes when text is shortened."
-handling = "Use a grapheme limit (`Unit::Graphemes`) for grapheme-aware prefix boundaries and recheck the shortened value."
+handling = "Use a grapheme limit (`Unit::Graphemes`) when whole clusters must fit, cut a value only at a cluster boundary in your own code, and recheck the shortened value."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::counts_and_limits_apply_to_output_and_use_complete_boundaries", scalar = "U+0301" },
-    { test = "text-policy/tests/inspector_cli.rs::limit_reports_distinguish_no_fit_unavailable_and_ordinary_cutoffs", scalar = "U+0301" },
 ]
 incidents = []
 gaps = "A generic byte limit stops at scalar boundaries and can split a cluster; use a grapheme limit when whole-cluster boundaries are required."
@@ -1106,7 +1105,7 @@ consequence = "A user may approve bytes they never saw."
 handling = "Inspect the actual source bytes with `text-inspect --json --detail -`."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/inspector_cli.rs::escaped_json_recovers_source_and_uses_original_ranges", scalar = "U+202E" },
+    { test = "text-policy/tests/inspector_cli.rs::inspect_lists_unusual_characters_with_original_ranges", scalar = "U+202E" },
 ]
 incidents = [{ label = "Webpage copy-event substitution demonstration", url = "https://github.com/dxa4481/Pastejacking" }]
 gaps = "A confirmation UI must show the exact value it will send."
@@ -1132,7 +1131,7 @@ consequence = "The display can alter terminal state or generate input."
 handling = "Use the inspector’s escaped JSON detailed output. In the archived display probes, the conformance reader also rendered controls as text."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/inspector_cli.rs::escaped_json_recovers_source_and_uses_original_ranges", bytes = "\\x1B" },
+    { test = "text-policy/tests/inspector_cli.rs::malformed_input_to_inspect_keeps_the_escaped_source", bytes = "\\x1B" },
 ]
 incidents = [{ label = "iTerm2 and Mintty terminal-response injection (CVE-2022-45872 and CVE-2022-47583)", url = "https://dgl.cx/2023/09/ansi-terminal-security" }]
 gaps = "These renderers cover their own output. The host terminal and every other output path need separate checks."

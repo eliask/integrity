@@ -341,6 +341,11 @@ impl RawScript {
         Self { backend, id }
     }
 
+    /// Its position among the edition's scripts, in the order of `Edition::raw_scripts`.
+    pub const fn index(self) -> usize {
+        self.id as usize
+    }
+
     #[cfg(feature = "anatomy")]
     fn tables(self) -> Option<&'static AnatomyTables> {
         self.backend.anatomy

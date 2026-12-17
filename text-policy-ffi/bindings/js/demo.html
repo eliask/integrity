@@ -94,17 +94,17 @@
         <option value="prose-latin">prose@1 (latin@1)</option>
         <option value="label-latin">label@1 (latin@1)</option>
       </select>
-      <button type="button" id="run-btn">Evaluate</button>
+      <button type="button" id="run-btn">Admit and inspect</button>
     </div>
     <div class="presets" id="presets"></div>
-    <label for="draft-input">Draft text (evaluated directly as native UTF-16 JS string):</label>
+    <label for="draft-input">Draft text (passed as native UTF-16 code units, so locations count them):</label>
     <textarea id="draft-input"></textarea>
   </div>
 
   <div class="grid">
     <div class="card">
       <h3>Outcome <span id="outcome-badge" class="badge">-</span></h3>
-      <div id="outcome-summary" class="muted">Waiting for evaluation…</div>
+      <div id="outcome-summary" class="muted">Waiting for the module…</div>
       <h3>Accepted Output</h3>
       <pre id="accepted-out">(none)</pre>
     </div>
@@ -116,20 +116,18 @@
 
   <div class="grid">
     <div class="card">
-      <h3>Refusal / Ledger</h3>
+      <h3>Violations or repairs</h3>
       <pre id="decision-json">[]</pre>
     </div>
     <div class="card">
-      <h3>Evaluation Report</h3>
-      <pre id="report-json">{}</pre>
+      <h3>Inspection</h3>
+      <pre id="inspection-json">{}</pre>
     </div>
   </div>
 
   <script type="module">
     import {
       OUTCOME_PASS,
-      OUTCOME_REFUSE,
-      ReportOptions,
       loadTextPolicy,
     } from "./text-policy.mjs";
 
@@ -156,7 +154,7 @@
     const acceptedOutEl = document.getElementById("accepted-out");
     const policyStringEl = document.getElementById("policy-string");
     const decisionJsonEl = document.getElementById("decision-json");
-    const reportJsonEl = document.getElementById("report-json");
+    const inspectionJsonEl = document.getElementById("inspection-json");
 
     let tp = null;
     let builtPolicies = new Map();
@@ -193,6 +191,10 @@
       return builtPolicies.get(key);
     }
 
+    function count(n, noun) {
+      return `${n} ${noun}${n === 1 ? "" : "s"}`;
+    }
+
     function evaluateNow() {
       if (!tp) return;
       const policy = getPolicy(policySelectEl.value);
@@ -201,29 +203,31 @@
       const input = draftInputEl.value;
       // The draft is the page's own input, so the caps fit it: 2 bytes per UTF-16 unit.
       const caps = tp.Options.forMaxInput(Math.max(4096, input.length * 2));
-      const report = new ReportOptions({ counts: true, editMap: true, refusedCandidate: true, findings: 32, observations: 32 });
-      const ev = policy.evaluate(input, caps, report);
+      const result = policy.admit(input, caps, { diagnostic: true });
 
-      try {
-        outcomeBadgeEl.className = "badge";
-        if (ev.outcome === OUTCOME_PASS) {
-          outcomeBadgeEl.classList.add("pass");
-          outcomeBadgeEl.textContent = "PASS";
-          outcomeSummaryEl.textContent = `Ledger records: ${ev.ledger.length}`;
-          acceptedOutEl.textContent = escapeVisible(ev.accepted);
-          decisionJsonEl.textContent = JSON.stringify(ev.ledger, null, 2);
-        } else if (ev.outcome === OUTCOME_REFUSE) {
-          const refusal = ev.refusal;
-          outcomeBadgeEl.classList.add("refuse");
-          outcomeBadgeEl.textContent = "REFUSE";
-          outcomeSummaryEl.textContent = `Class: ${refusal?.class ?? "unknown"}`;
-          acceptedOutEl.textContent = "(refused)";
-          decisionJsonEl.textContent = JSON.stringify(refusal, null, 2);
-        }
-        reportJsonEl.textContent = JSON.stringify(ev.report, null, 2);
-      } finally {
-        ev.dispose();
+      outcomeBadgeEl.className = "badge";
+      if (result.outcome === OUTCOME_PASS) {
+        outcomeBadgeEl.classList.add("pass");
+        outcomeBadgeEl.textContent = "PASS";
+        outcomeSummaryEl.textContent = count(result.repairs.length, "repair");
+        acceptedOutEl.textContent = escapeVisible(result.text);
+        decisionJsonEl.textContent = JSON.stringify(result.repairs, null, 2);
+      } else {
+        const { at, violations } = result;
+        const stage = at.stage === "repair" ? `the ${at.rule} repair` : `the ${at.stage}`;
+        outcomeBadgeEl.classList.add("refuse");
+        outcomeBadgeEl.textContent = "REFUSE";
+        outcomeSummaryEl.textContent = `${count(violations.total, "violation")} at ${stage}`;
+        acceptedOutEl.textContent = "(refused)";
+        decisionJsonEl.textContent = JSON.stringify(violations.items, null, 2);
       }
+      const inspection = tp.inspect(tp.editions()[0].id, input, caps, {
+        occurrences: 32,
+        occurrencesPerFeature: 8,
+        characters: 32,
+        skipPlainWhitespace: true,
+      });
+      inspectionJsonEl.textContent = JSON.stringify(inspection, null, 2);
     }
 
     async function initFromBytes(bytes, sourceLabel) {

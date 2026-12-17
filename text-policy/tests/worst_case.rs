@@ -1,12 +1,13 @@
 //! Worst-case growth on adversarial inputs: time and memory stay within n log n as the input
 //! doubles, and every run completes with the verdict and counts the input implies.
 //!
-//! Fourteen input classes, each one unit repeated to the target size between a fixed prefix and
+//! Fifteen input classes, each one unit repeated to the target size between a fixed prefix and
 //! suffix, run through four entry points: admission with every rule refusing, `prose@1` with an
 //! unrestricted repertoire, `label@1` with `latin@1`, and inspection facts. Each runs on the text
-//! as UTF-8 and as native UTF-16, with every report section on, and within the default caps for
+//! as UTF-8 and as native UTF-16, keeping a refusal's diagnostic, and within the default caps for
 //! the 512 KiB operational cap (1 MiB as UTF-16). Every class must complete within them, so the
-//! default storage ceiling admits the worst class at the cap.
+//! default storage ceiling admits the worst class at the cap. A run of CRs is the densest
+//! refusal: five rules match each CR, so admission counts five violations per input byte.
 //!
 //! Each series is measured at four sizes that double. Two kinds of check apply to each doubling:
 //!
@@ -18,6 +19,12 @@
 //!   grow at most 60% more than n log n per doubling and over the whole series. A series that
 //!   fails is measured again, up to twice, before the check fails: noise passes on a retry, a
 //!   quadratic step (four times per doubling, 64 times over the series) does not.
+//! - glibc maps allocations above its dynamic mmap threshold (at most 32 MiB) afresh and unmaps
+//!   them on free, so a buffer that crosses it is page-faulted on every run and CPU time jumps
+//!   at that size without any growth in the engine's work. At the cap a run of CRs keeps one
+//!   64-byte edit block per CR, 32 MiB. `scripts/gate.sh` therefore runs this test with
+//!   `MALLOC_MMAP_THRESHOLD_=1073741824 MALLOC_TRIM_THRESHOLD_=1073741824`; set the same when
+//!   running it by hand.
 //!
 //! `worst_case_growth` runs 4 KiB to 32 KiB in the ordinary gate, in about three seconds. `worst_case_at_the_cap`
 //! (ignored; `scripts/gate.sh --full` runs it in release) runs 64 KiB to 512 KiB and adds
@@ -37,10 +44,12 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use text_policy::Edition;
-use text_policy::inspection::{InspectionOutcome, InspectionPlan};
+use text_policy::inspection::{
+    DetailRequest, FeatureKind, InspectionOutcome, InspectionRequest, inspect,
+};
 use text_policy::{
-    Action, DecidingTarget, Input, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
-    PresetId, Repertoire, ReportOptions, RuleId, SectionState,
+    Action, Input, Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Repertoire, RuleId,
+    Subject,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -134,7 +143,7 @@ const fn class(name: &'static str, prefix: &'static str, unit: &'static str) -> 
     }
 }
 
-const CLASSES: [Class; 14] = [
+const CLASSES: [Class; 15] = [
     class("mark-run", "a", "\u{301}"),
     class("unsorted-marks", "a", "\u{301}\u{316}"),
     class("zwsp-every-char", "", "\u{200B}"),
@@ -148,6 +157,8 @@ const CLASSES: [Class; 14] = [
     class("decomposed-e", "", "e\u{301} "),
     class("hangul-jamo", "", "\u{1100}\u{1161}"),
     class("repeated-spaces", "a", " "),
+    // Five rules match each CR: the densest refusal per input byte.
+    class("cr-run", "", "\r"),
     // Each space ends a line, so line-end whitespace repairs one record per CR.
     Class {
         name: "spaces-before-crs",
@@ -220,7 +231,7 @@ impl Text {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
-    /// Admission with every catalogue rule refusing and every finding reported.
+    /// Admission with every catalogue rule refusing.
     Admission,
     /// `prose@1` with an unrestricted repertoire, which repairs.
     Prose,
@@ -244,7 +255,8 @@ impl Entry {
 }
 
 /// What a complete run reports in either encoding, with its count `per_unit * units + offset`:
-/// findings for a refusal, repairs for a pass, and rule matches for facts.
+/// violations for a refusal, repairs for a pass, and rule matches for facts. A refusal's verdict
+/// names the subject of its first violation.
 struct Expected {
     class: &'static str,
     entry: Entry,
@@ -273,14 +285,14 @@ use Entry::{Admission, Facts, Label, Prose};
 
 /// The results the engine gave when each class was added. Each count is linear in the units, so
 /// a run that stops early cannot match it.
-const EXPECTED: [Expected; 56] = [
+const EXPECTED: [Expected; 60] = [
     expect("mark-run", Admission, "refuse non-nfc@1", 0, 2),
     expect("mark-run", Prose, "refuse excessive-marks@1", 0, 1),
-    expect("mark-run", Label, "refuse excessive-marks@1", 0, 2),
+    expect("mark-run", Label, "refuse repertoire@1", 0, 2),
     expect("mark-run", Facts, "complete", 0, 2),
     expect("unsorted-marks", Admission, "refuse non-nfc@1", 0, 2),
     expect("unsorted-marks", Prose, "refuse excessive-marks@1", 0, 1),
-    expect("unsorted-marks", Label, "refuse excessive-marks@1", 0, 2),
+    expect("unsorted-marks", Label, "refuse repertoire@1", 0, 2),
     expect("unsorted-marks", Facts, "complete", 0, 2),
     expect("zwsp-every-char", Admission, "refuse invisibles@1", 2, 1),
     expect("zwsp-every-char", Prose, "pass", 0, 1),
@@ -294,7 +306,13 @@ const EXPECTED: [Expected; 56] = [
     expect("crlf-lines", Prose, "pass", 1, 0),
     expect("crlf-lines", Label, "refuse line-breaks@1", 1, -1),
     expect("crlf-lines", Facts, "complete", 5, 1),
-    expect("trailing-spaces", Admission, "refuse controls@1", 3, 1),
+    expect(
+        "trailing-spaces",
+        Admission,
+        "refuse line-end-whitespace@1",
+        3,
+        1,
+    ),
     expect("trailing-spaces", Prose, "pass", 1, 0),
     expect("trailing-spaces", Label, "refuse line-breaks@1", 1, -1),
     expect("trailing-spaces", Facts, "complete", 3, 1),
@@ -306,7 +324,13 @@ const EXPECTED: [Expected; 56] = [
         1,
     ),
     expect("mixed-script-word", Prose, "pass", 0, 0),
-    expect("mixed-script-word", Label, "refuse repertoire@1", 1, 1),
+    expect(
+        "mixed-script-word",
+        Label,
+        "refuse mixed-script-words@1",
+        1,
+        1,
+    ),
     expect("mixed-script-word", Facts, "complete", 0, 1),
     expect("rlo-runs", Admission, "refuse bidi-controls@1", 2, 0),
     expect("rlo-runs", Prose, "refuse bidi-controls@1", 2, 0),
@@ -314,11 +338,11 @@ const EXPECTED: [Expected; 56] = [
     expect("rlo-runs", Facts, "complete", 2, 0),
     expect("emoji-zwj-chain", Admission, "refuse emoji@1", 2, 0),
     expect("emoji-zwj-chain", Prose, "refuse invisibles@1", 1, 0),
-    expect("emoji-zwj-chain", Label, "refuse invisibles@1", 3, 0),
+    expect("emoji-zwj-chain", Label, "refuse repertoire@1", 3, 0),
     expect("emoji-zwj-chain", Facts, "complete", 2, 0),
     expect("tag-run", Admission, "refuse tag-payloads@1", 0, 3),
     expect("tag-run", Prose, "refuse tag-payloads@1", 0, 3),
-    expect("tag-run", Label, "refuse tag-payloads@1", 1, 3),
+    expect("tag-run", Label, "refuse repertoire@1", 1, 3),
     expect("tag-run", Facts, "complete", 0, 3),
     expect("decomposed-e", Admission, "refuse non-nfc@1", 1, 2),
     expect("decomposed-e", Prose, "pass", 1, 1),
@@ -338,7 +362,18 @@ const EXPECTED: [Expected; 56] = [
     expect("repeated-spaces", Prose, "pass", 0, 1),
     expect("repeated-spaces", Label, "pass", 0, 1),
     expect("repeated-spaces", Facts, "complete", 0, 3),
-    expect("spaces-before-crs", Admission, "refuse controls@1", 6, 0),
+    // Admission: five rules match each CR, and the run is outer whitespace and a blank field.
+    expect("cr-run", Admission, "refuse controls@1", 5, 2),
+    expect("cr-run", Prose, "pass", 0, 1),
+    expect("cr-run", Label, "pass", 0, 2),
+    expect("cr-run", Facts, "complete", 5, 2),
+    expect(
+        "spaces-before-crs",
+        Admission,
+        "refuse line-end-whitespace@1",
+        6,
+        0,
+    ),
     expect("spaces-before-crs", Prose, "pass", 2, 0),
     expect("spaces-before-crs", Label, "refuse line-breaks@1", 1, 0),
     expect("spaces-before-crs", Facts, "complete", 6, 0),
@@ -349,7 +384,7 @@ struct Engine {
     admission: Policy,
     prose: Policy,
     label: Policy,
-    facts: InspectionPlan,
+    facts: InspectionRequest,
 }
 
 impl Engine {
@@ -373,30 +408,32 @@ impl Engine {
                 PresetId::LABEL_V1,
                 Repertoire::packs(PackSet::single(PackId::LATIN_V1)),
             ),
-            facts: InspectionPlan::new(edition)
-                .unwrap()
-                .with_spans_per_feature(4),
+            facts: InspectionRequest {
+                detail: DetailRequest {
+                    occurrences: usize::MAX,
+                    occurrences_per_feature: 4,
+                    ..DetailRequest::NONE
+                },
+                ..InspectionRequest::new(edition)
+            },
         }
     }
 
     /// Run `entry` on `input` within `caps` and describe the result as `verdict count`.
-    /// Evaluations report every section in full: counts, every finding and observation, the
-    /// refused candidate and the edit map.
+    /// Admission keeps a refusal's diagnostic, the refused text, as well as its counts.
     fn run(&self, entry: Entry, input: Input<'_>, caps: Options) -> (String, u64) {
         let profile = match entry {
             Entry::Admission => &self.admission,
             Entry::Prose => &self.prose,
             Entry::Label => &self.label,
             Entry::Facts => {
-                return match self.facts.inspect(input, caps) {
+                return match inspect(input, &self.facts, &caps) {
                     Ok(InspectionOutcome::Complete(inspection)) => {
-                        let matches = self
-                            .facts
+                        let matches = inspection
                             .features()
                             .iter()
-                            .zip(inspection.counts())
-                            .filter(|(feature, _)| feature.id().starts_with("rule/"))
-                            .map(|(_, &count)| count)
+                            .filter(|feature| matches!(feature.kind(), FeatureKind::Rule(_)))
+                            .map(|feature| feature.count())
                             .sum();
                         ("complete".to_owned(), matches)
                     }
@@ -404,29 +441,19 @@ impl Engine {
                 };
             }
         };
-        let options = ReportOptions::new()
-            .counts(true)
-            .findings(1 << 26)
-            .observations(1 << 26)
-            .refused_candidate(true)
-            .edit_map(true);
-        let evaluation = match profile.evaluate_with_options(input, caps, &options) {
-            Ok(evaluation) => evaluation,
-            Err(error) => return (format!("error: {error}"), 0),
-        };
-        let findings = evaluation.report().findings().len() as u64;
-        let findings_complete = evaluation.report().findings_state() == SectionState::Complete;
-        match evaluation.outcome() {
-            Outcome::Pass(accepted) => ("pass".to_owned(), accepted.ledger().len() as u64),
-            Outcome::Refuse(refused) if findings_complete => {
-                let decider = match refused.deciding_refusal().target() {
-                    DecidingTarget::Rule(rule) => rule.as_str().to_owned(),
-                    DecidingTarget::Repertoire => "repertoire@1".to_owned(),
+        match profile.admit(input, &caps.with_diagnostic(true)) {
+            Ok(text_policy::Admission::Pass(accepted)) => {
+                ("pass".to_owned(), accepted.repairs().len() as u64)
+            }
+            Ok(text_policy::Admission::Refuse(refused)) => {
+                let first = match refused.violations()[0].reason().subject() {
+                    Subject::Rule(rule) => rule.as_str().to_owned(),
+                    Subject::Repertoire => "repertoire@1".to_owned(),
                     other => format!("{other:?}"),
                 };
-                (format!("refuse {decider}"), findings)
+                (format!("refuse {first}"), refused.total())
             }
-            Outcome::Refuse(_) => ("refuse with incomplete findings".to_owned(), findings),
+            Err(error) => (format!("error: {error}"), 0),
         }
     }
 }

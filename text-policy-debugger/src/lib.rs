@@ -1,4 +1,4 @@
-//! Protocol `0.1` WASM and native debugger engine bridge over `bounded-unicode` and `text-policy`.
+//! Protocol `0.2` WASM and native debugger engine bridge over `bounded-unicode` and `text-policy`.
 #![deny(unsafe_code)]
 
 mod anatomy_bridge;
@@ -11,6 +11,10 @@ pub mod generated_catalogue;
 mod json;
 mod ops;
 mod policy_bridge;
+// The JSON form of admission and inspection records, shared with the inspector and the C library.
+#[allow(dead_code)]
+#[path = "../../text-policy/src/records.rs"]
+mod records;
 #[allow(dead_code)]
 #[path = "../../text-policy/src/sha256.rs"]
 mod sha256;

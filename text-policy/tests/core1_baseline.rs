@@ -1,5 +1,8 @@
 //! Pre-1.0 examples from `spec/core-1.md`, projected onto `core@1` through `PolicyBuilder`
-//! and `Policy::evaluate_with_options` while keeping `spec/vectors/core-1-baseline.json` intact.
+//! and `Policy::admit` while keeping `spec/vectors/core-1-baseline.json` intact.
+//!
+//! Each baseline refusal names one deciding refusal. `core@1` reports every violation at the
+//! first stage that fails, so the baseline's refusal must be among them, at that stage.
 #![forbid(unsafe_code)]
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
@@ -19,30 +22,16 @@ use std::ops::Range;
 
 use text_policy::Edition;
 use text_policy::{
-    Action, Attribution, BuildError, DecidingTarget, FindingKind, FitBoundary, IngressConfig,
-    IngressMode, Input, LimitBounds, Offset, Options, Outcome, PackId, PackSet, Policy,
-    PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, RepairConflictCause,
-    Repertoire, ReportOptions, RuleId, SourceId, Span, SpanSet, Unit, decode_ingress,
+    Action, Admission, Attribution, BuildError, CheckPoint, ConflictCause, Direction, Input,
+    LimitBounds, Location, MatchKind, Offset, Options, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Reason, Refused, Repertoire, RuleId, SourceId, Span, SpanSet, Subject, Unit,
 };
 use unicode_normalization::UnicodeNormalization;
 
 const ORIG: SourceId = SourceId::new(1);
 
-const OPTIONS: Options = Options::for_max_input(4096);
-
-const FULL_OPTIONS: ReportOptions = ReportOptions::new()
-    .counts(true)
-    .findings(64)
-    .observations(0)
-    .refused_candidate(true)
-    .edit_map(true);
-
-const MINIMAL_OPTIONS: ReportOptions = ReportOptions::new()
-    .counts(false)
-    .findings(0)
-    .observations(0)
-    .refused_candidate(false)
-    .edit_map(false);
+/// Keeps a refusal's diagnostic: the refused text shows whether NFC ran.
+const OPTIONS: Options = Options::for_max_input(4096).with_diagnostic(true);
 
 fn fixture() -> JcsObject {
     let limits = ParseLimits::new(1024 * 1024, 32, 10_000, 10_000);
@@ -150,178 +139,126 @@ fn span(start: Offset, end: Offset) -> Span {
     Span::new(ORIG, start, end).unwrap()
 }
 
-fn expected_attribution(expected: &JcsObject, input_len: usize) -> Attribution {
+/// The baseline's source ranges as a violation location: none for a length limit, which covers
+/// the whole field.
+fn expected_location(expected: &JcsObject) -> Location {
     let ranges: Vec<_> = optional_list(expected, "source_ranges")
         .iter()
         .map(parse_span_range)
         .collect();
     match ranges.as_slice() {
-        [] => Attribution::Exact(span(0, u64::try_from(input_len).unwrap())),
-        [single] => Attribution::Exact(span(single.start, single.end)),
+        [] => Location::WholeField,
+        [single] => Location::Exact(span(single.start, single.end)),
         many => {
             let spans = many.iter().map(|r| span(r.start, r.end)).collect();
-            Attribution::Disjoint(SpanSet::new(spans).unwrap())
+            Location::Disjoint(SpanSet::new(spans).unwrap())
         }
     }
 }
 
-fn assert_refusal(
-    ev: &text_policy::Evaluation<'_>,
-    policy: &Policy,
-    input: &[u8],
-    expected: &JcsObject,
-    id: &str,
-) {
-    assert!(ev.accepted().is_none(), "{id}: expected Refuse");
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("{id}: expected Refuse, got {:?}", ev.outcome());
-    };
-
-    let outcome = jcs_str(expected, "outcome");
-    let expected_matcher = || -> PolicyMatcher {
-        match jcs_str(expected, "matcher") {
-            "repertoire" => PolicyMatcher::Repertoire,
-            rule => PolicyMatcher::Rule(RuleId::from_id(rule).unwrap()),
+/// The stage the baseline's refusal fails: ingress for an encoding error, the repair pass for a
+/// conflict, the output after NFC for a limit or when NFC applied, and the candidate otherwise.
+fn expected_checkpoint(expected: &JcsObject) -> CheckPoint {
+    let nfc_applied = matches!(expected.get("nfc_applied"), Some(JcsValue::Bool(true)));
+    match jcs_str(expected, "outcome") {
+        "invalid_encoding" => CheckPoint::Ingress,
+        "repair_conflict" => {
+            CheckPoint::Repair(RuleId::from_id(jcs_str(expected, "matcher")).unwrap())
         }
+        "max_limit_exceeded" => CheckPoint::Output,
+        _ if nfc_applied => CheckPoint::Output,
+        _ => CheckPoint::Candidate,
+    }
+}
+
+/// `admission` refuses at the baseline refusal's stage, and that refusal is among its
+/// violations.
+fn assert_refusal(admission: &Admission<'_>, input: &[u8], expected: &JcsObject, id: &str) {
+    let Admission::Refuse(refused) = admission else {
+        panic!("{id}: expected Refuse, got {admission:?}");
+    };
+    assert_eq!(refused.at(), expected_checkpoint(expected), "{id}");
+    assert!(!refused.is_truncated(), "{id}");
+    assert!(
+        refused.violations().iter().all(|v| v.at() == refused.at()),
+        "{id}"
+    );
+    let location = expected_location(expected);
+    let among = |wanted: &dyn Fn(&Reason) -> bool| {
+        refused
+            .violations()
+            .iter()
+            .any(|v| wanted(v.reason()) && v.location() == &location)
     };
 
-    match outcome {
+    match jcs_str(expected, "outcome") {
         "rule" => {
-            let matcher = expected_matcher();
-            let target = match matcher {
-                PolicyMatcher::Rule(r) => DecidingTarget::Rule(r),
-                PolicyMatcher::Repertoire => DecidingTarget::Repertoire,
-                _ => panic!("unexpected PolicyMatcher: {matcher:?}"),
+            let subject = match jcs_str(expected, "matcher") {
+                "repertoire" => Subject::Repertoire,
+                rule => Subject::Rule(RuleId::from_id(rule).unwrap()),
             };
-            assert_eq!(
-                refused.deciding_refusal().class(),
-                RefusalClass::Rule,
-                "{id}"
-            );
-            assert_eq!(refused.deciding_refusal().target(), &target, "{id}");
-            assert_eq!(refused.deciding_refusal().source(), ORIG, "{id}");
-            match refused.reason() {
-                RefusalReason::Rule {
-                    matcher: actual_matcher,
-                    kind,
-                } => {
-                    assert_eq!(actual_matcher, &matcher, "{id}");
-                    if let Some(match_kind) = expected.get("match_kind") {
-                        assert_eq!(match_kind.as_str(), Some("crlf"), "{id}");
-                        assert_eq!(kind, &FindingKind::CrLf, "{id}");
-                    }
-                }
-                other => panic!("{id}: expected Rule reason, got {other:?}"),
-            }
-            assert_eq!(
-                refused.attribution(),
-                &expected_attribution(expected, input.len()),
-                "{id}"
+            let kind = expected.get("match_kind").map(|kind| {
+                assert_eq!(kind.as_str(), Some("crlf"), "{id}");
+                MatchKind::CrLf
+            });
+            assert!(
+                among(&|reason| {
+                    matches!(
+                        reason,
+                        Reason::Rule { .. } | Reason::OutsideRepertoire { .. }
+                    ) && reason.subject() == subject
+                        && kind.is_none_or(|kind| reason.kind() == Some(kind))
+                }),
+                "{id}: {subject:?} at {location:?} not among {:?}",
+                refused.violations()
             );
         }
         "repair_conflict" => {
-            let PolicyMatcher::Rule(rule) = expected_matcher() else {
-                panic!("{id}: expected rule matcher for repair_conflict");
-            };
+            let rule = RuleId::from_id(jcs_str(expected, "matcher")).unwrap();
             let cause = match jcs_str(expected, "cause") {
-                "changes_grapheme_segmentation" => RepairConflictCause::ChangesGraphemeSegmentation,
-                "splits_grapheme" => RepairConflictCause::SplitsGrapheme,
+                "changes_grapheme_segmentation" => ConflictCause::ChangesGraphemeSegmentation,
                 other => panic!("{id}: unknown conflict cause {other}"),
             };
-            assert_eq!(
-                refused.deciding_refusal().class(),
-                RefusalClass::RepairConflict(cause),
-                "{id}"
-            );
-            assert_eq!(
-                refused.deciding_refusal().target(),
-                &DecidingTarget::Rule(rule),
-                "{id}"
-            );
-            assert_eq!(refused.deciding_refusal().source(), ORIG, "{id}");
-            assert_eq!(
-                refused.reason(),
-                &RefusalReason::RepairConflict { rule, cause },
-                "{id}"
-            );
-            assert_eq!(
-                refused.attribution(),
-                &expected_attribution(expected, input.len()),
-                "{id}"
+            assert!(
+                among(&|reason| *reason == Reason::RepairConflict { id: rule, cause }),
+                "{id}: {rule} conflict at {location:?} not among {:?}",
+                refused.violations()
             );
         }
         "invalid_encoding" => {
-            assert_eq!(
-                refused.deciding_refusal().class(),
-                RefusalClass::InvalidEncoding,
-                "{id}"
-            );
-            assert_eq!(
-                refused.deciding_refusal().target(),
-                &DecidingTarget::Absent,
-                "{id}"
-            );
-            assert!(matches!(
-                refused.reason(),
-                RefusalReason::InvalidEncoding(_)
-            ));
-            assert_eq!(
-                refused.attribution(),
-                &expected_attribution(expected, input.len()),
-                "{id}"
+            assert!(
+                among(&|reason| matches!(reason, Reason::InvalidEncoding(_))),
+                "{id}: encoding error at {location:?} not among {:?}",
+                refused.violations()
             );
         }
         "max_limit_exceeded" => {
-            assert_eq!(
-                refused.deciding_refusal().class(),
-                RefusalClass::MaxLimitExceeded,
-                "{id}"
-            );
-            let deciding = expected
-                .get("deciding_limit")
-                .map(parse_limit_entry)
-                .unwrap_or_else(|| {
-                    let list = jcs_list(expected, "exceeded_limits");
-                    parse_limit_entry(&list[0])
-                });
-            assert_eq!(
-                refused.deciding_refusal().target(),
-                &DecidingTarget::MaxLimit {
-                    unit: deciding.0,
-                    bound: deciding.1,
-                },
-                "{id}"
-            );
-            assert_eq!(
-                refused.attribution(),
-                &expected_attribution(expected, input.len()),
-                "{id}"
-            );
-            let RefusalReason::MaxLimitExceeded(violation) = refused.reason() else {
-                panic!("{id}: expected MaxLimitExceeded reason");
-            };
-            assert_eq!(violation.unit(), deciding.0, "{id}");
-            assert_eq!(violation.max(), deciding.1, "{id}");
-            assert!(violation.over_by() >= 1, "{id}");
-
+            let exceeded: Vec<(Unit, u64)> = refused
+                .violations()
+                .iter()
+                .filter_map(|v| match *v.reason() {
+                    Reason::Limit {
+                        unit,
+                        direction: Direction::Max,
+                        bound,
+                        actual,
+                    } => {
+                        assert!(actual > bound, "{id}");
+                        assert_eq!(v.location(), &location, "{id}");
+                        Some((unit, bound))
+                    }
+                    _ => None,
+                })
+                .collect();
             let expected_limits: Vec<_> = jcs_list(expected, "exceeded_limits")
                 .iter()
                 .map(parse_limit_entry)
                 .collect();
-            let reported_exceeded: Vec<_> = ev
-                .report()
-                .limits()
-                .iter()
-                .filter(|r| match (r.max(), r.actual()) {
-                    (Some(max), Some(actual)) => actual > max,
-                    _ => false,
-                })
-                .map(|r| (r.unit(), r.max().unwrap()))
-                .collect();
-            assert_eq!(reported_exceeded, expected_limits, "{id}");
-
-            // Check FitBoundary explicitly when all limits finished counting.
-            assert_ne!(violation.fit_boundary(), FitBoundary::Unavailable, "{id}");
+            assert_eq!(exceeded, expected_limits, "{id}");
+            let deciding = expected
+                .get("deciding_limit")
+                .map_or(expected_limits[0], parse_limit_entry);
+            assert!(exceeded.contains(&deciding), "{id}");
         }
         other => panic!("{id}: unexpected outcome {other:?}"),
     }
@@ -330,29 +267,31 @@ fn assert_refusal(
         let JcsValue::Bool(nfc_applied) = *applied_val else {
             panic!("{id}: expected bool for nfc_applied");
         };
-        // Stage witness: refused evaluations after NFC populate output_counts;
-        // candidate-guard refusals leave output_counts as None.
-        assert_eq!(ev.report().output_counts().is_some(), nfc_applied, "{id}");
-
-        // Decoded-candidate vs output NFC witness.
-        let decoded = match decode_ingress(
-            Input::utf8_bytes(input),
-            IngressConfig::new(IngressMode::Strict, policy.bom()),
-            ORIG,
-            SourceId::new(2),
-            OPTIONS,
-        )
-        .unwrap()
-        {
-            text_policy::IngressDecode::Decoded(d) => d.text().to_owned(),
-            other @ text_policy::IngressDecode::InvalidEncoding(_) => {
-                panic!("{id}: decode failed: {other:?}")
-            }
-        };
+        // The diagnostic is the refused text at the failing stage: the output after NFC, or
+        // the candidate before it.
+        let diagnostic = refused.diagnostic().unwrap();
+        assert_eq!(diagnostic.at() == CheckPoint::Output, nfc_applied, "{id}");
+        let decoded = std::str::from_utf8(input).unwrap();
         let nfc_text: String = decoded.nfc().collect();
-        let cand = refused.diagnostic_candidate().unwrap();
-        assert_eq!(cand != decoded && cand == nfc_text, nfc_applied, "{id}");
+        let text = diagnostic.text();
+        assert_eq!(text != decoded && text == nfc_text, nfc_applied, "{id}");
     }
+}
+
+fn admit<'a>(policy: &Policy, input: &'a [u8]) -> Admission<'a> {
+    policy.admit(Input::utf8_bytes(input), &OPTIONS).unwrap()
+}
+
+/// Each violation's subject and exact span.
+fn witnesses(refused: &Refused) -> Vec<(Subject, Span)> {
+    refused
+        .violations()
+        .iter()
+        .map(|v| match v.location() {
+            Location::Exact(span) => (v.reason().subject(), *span),
+            other => panic!("expected an exact location, got {other:?}"),
+        })
+        .collect()
 }
 
 #[test]
@@ -397,34 +336,6 @@ fn refusal_examples() {
         assert!(covered.insert(id), "duplicate refusal id {id}");
 
         let policy = jcs_field(case, "policy").as_object().unwrap();
-        if id == "refusal-11" {
-            // Pre-1.0 baseline expected Repertoire on "\u{0301}a" under prose@1 + latin@1;
-            // unified core@1 prose@1 includes detached-marks@1 (priority 21 < Repertoire 24).
-            let input = hex_bytes(jcs_str(case, "input_hex"));
-            let built = build_policy(policy).unwrap();
-            let ev = built
-                .evaluate_with_options(Input::utf8_bytes(&input), OPTIONS, &FULL_OPTIONS)
-                .unwrap();
-            let Outcome::Refuse(refused) = ev.outcome() else {
-                panic!("refusal-11: expected Refuse");
-            };
-            assert_eq!(
-                refused.deciding_refusal().class(),
-                RefusalClass::Rule,
-                "refusal-11"
-            );
-            assert_eq!(
-                refused.deciding_refusal().target(),
-                &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1),
-                "refusal-11"
-            );
-            assert_eq!(
-                refused.attribution(),
-                &Attribution::Exact(span(0, 2)),
-                "refusal-11"
-            );
-            continue;
-        }
         if id == "refusal-15" {
             // Historical pre-core@1 fixture requests repair(emoji@1).
             // core@1 explicitly rejects emoji@1 as a repair rule.
@@ -438,16 +349,28 @@ fn refusal_examples() {
 
         let input = hex_bytes(jcs_str(case, "input_hex"));
         let built = build_policy(policy).unwrap();
-        let ev = built
-            .evaluate_with_options(Input::utf8_bytes(&input), OPTIONS, &FULL_OPTIONS)
-            .unwrap();
+        let admission = admit(&built, &input);
         assert_refusal(
-            &ev,
-            &built,
+            &admission,
             &input,
             jcs_field(case, "expected").as_object().unwrap(),
             id,
         );
+        if id == "refusal-11" {
+            // The baseline predates detached-marks@1, which core@1 prose@1 rejects too: the
+            // leading mark is a violation of both.
+            let Admission::Refuse(refused) = &admission else {
+                panic!("{id}: expected Refuse");
+            };
+            assert_eq!(
+                witnesses(refused),
+                [
+                    (Subject::Rule(RuleId::DETACHED_MARKS_V1), span(0, 2)),
+                    (Subject::Repertoire, span(0, 2)),
+                ],
+                "{id}"
+            );
+        }
     }
 
     assert_eq!(covered, expected_ids);
@@ -511,23 +434,20 @@ fn worked_ledgers() {
         let expected_output = hex_bytes(jcs_str(case, "expected_output_hex"));
         let built = build_policy(jcs_field(case, "policy").as_object().unwrap()).unwrap();
 
-        let ev = built
-            .evaluate_with_options(Input::utf8_bytes(&input), OPTIONS, &FULL_OPTIONS)
-            .unwrap();
-        let acc = ev
-            .accepted()
-            .unwrap_or_else(|| panic!("{id}: expected Pass, got {:?}", ev.outcome()));
+        let Admission::Pass(acc) = admit(&built, &input) else {
+            panic!("{id}: expected Pass");
+        };
         assert_eq!(acc.as_str().as_bytes(), expected_output.as_slice(), "{id}");
 
         let decoded = std::str::from_utf8(&input).unwrap();
         assert_eq!(
-            acc.ledger().replay(decoded, &built),
+            acc.repairs().replay(decoded, &built),
             Ok(acc.as_str().to_owned()),
             "{id}"
         );
         assert_eq!(
             replay_raw(
-                &acc.ledger()
+                &acc.repairs()
                     .records()
                     .iter()
                     .map(Into::into)
@@ -552,7 +472,7 @@ fn worked_ledgers() {
 
         match mode {
             LedgerProjection::DirectElementaryParity => {
-                assert_eq!(acc.ledger().len(), elementary.len(), "{id}");
+                assert_eq!(acc.repairs().len(), elementary.len(), "{id}");
                 let expected_attrs: Vec<(RuleId, Attribution)> = if id
                     == "l4-label-cr-zwsp-sp-tab-a-nbsp"
                 {
@@ -572,7 +492,7 @@ fn worked_ledgers() {
                         .collect()
                 };
                 for (rec, (exp_rule, exp_attr)) in
-                    acc.ledger().records().iter().zip(&expected_attrs)
+                    acc.repairs().records().iter().zip(&expected_attrs)
                 {
                     assert_eq!(rec.rule(), *exp_rule, "{id}");
                     assert_eq!(rec.attribution(), exp_attr, "{id}");
@@ -588,34 +508,34 @@ fn worked_ledgers() {
                         (RuleId::SPACE_VARIANTS_V1, disjoint_3.clone()),
                         (RuleId::LINE_END_WHITESPACE_V1, disjoint_3),
                     ];
-                    assert_eq!(acc.ledger().len(), 4, "{id}");
+                    assert_eq!(acc.repairs().len(), 4, "{id}");
                     for (rec, (exp_rule, exp_attr)) in
-                        acc.ledger().records().iter().zip(&expected_l3_ledger)
+                        acc.repairs().records().iter().zip(&expected_l3_ledger)
                     {
                         assert_eq!(rec.rule(), *exp_rule, "{id}");
                         assert_eq!(rec.attribution(), exp_attr, "{id}");
                     }
                 } else if id == "l6-space-variants-and-outer-all-ws" {
-                    assert_eq!(acc.ledger().len(), 2, "{id}");
-                    assert_eq!(acc.ledger().records()[0].rule(), RuleId::SPACE_VARIANTS_V1);
+                    assert_eq!(acc.repairs().len(), 2, "{id}");
+                    assert_eq!(acc.repairs().records()[0].rule(), RuleId::SPACE_VARIANTS_V1);
                     assert_eq!(
-                        acc.ledger().records()[0].attribution(),
+                        acc.repairs().records()[0].attribution(),
                         &Attribution::Exact(span(0, 5))
                     );
                     assert_eq!(
-                        acc.ledger().records()[1].rule(),
+                        acc.repairs().records()[1].rule(),
                         RuleId::OUTER_WHITESPACE_V1
                     );
                     assert_eq!(
-                        acc.ledger().records()[1].attribution(),
+                        acc.repairs().records()[1].attribution(),
                         &Attribution::Exact(span(0, 5))
                     );
                 } else {
                     assert_eq!(id, "l8-prose-adjacent-nfc-segments");
-                    assert_eq!(acc.ledger().len(), 1, "{id}");
-                    assert_eq!(acc.ledger().records()[0].rule(), RuleId::NON_NFC_V1);
+                    assert_eq!(acc.repairs().len(), 1, "{id}");
+                    assert_eq!(acc.repairs().records()[0].rule(), RuleId::NON_NFC_V1);
                     assert_eq!(
-                        acc.ledger().records()[0].attribution(),
+                        acc.repairs().records()[0].attribution(),
                         &Attribution::Exact(span(0, 6))
                     );
                 }
@@ -662,29 +582,17 @@ fn equivalence_pairs() {
             let policy = policy_val.as_object().unwrap();
             let ctx = format!("{id} under {}", jcs_str(policy, "field"));
             let built = build_policy(policy).unwrap();
-            let ev_first = built
-                .evaluate_with_options(Input::utf8_bytes(&first), OPTIONS, &FULL_OPTIONS)
-                .unwrap();
-            let ev_second = built
-                .evaluate_with_options(Input::utf8_bytes(&second), OPTIONS, &FULL_OPTIONS)
-                .unwrap();
-
-            let second_acc = ev_second
-                .accepted()
-                .unwrap_or_else(|| panic!("{ctx}: expected second input Pass"));
+            let first_admission = admit(&built, &first);
+            let Admission::Pass(second_acc) = admit(&built, &second) else {
+                panic!("{ctx}: expected second input Pass");
+            };
 
             if let Some(refusal) = expected.get("first_refusal") {
-                assert_refusal(
-                    &ev_first,
-                    &built,
-                    &first,
-                    refusal.as_object().unwrap(),
-                    &ctx,
-                );
+                assert_refusal(&first_admission, &first, refusal.as_object().unwrap(), &ctx);
             } else {
-                let first_acc = ev_first
-                    .accepted()
-                    .unwrap_or_else(|| panic!("{ctx}: expected first input Pass"));
+                let Admission::Pass(first_acc) = first_admission else {
+                    panic!("{ctx}: expected first input Pass");
+                };
                 match jcs_str(expected, "output_relation") {
                     "same" => assert_eq!(first_acc.as_str(), second_acc.as_str(), "{ctx}"),
                     "different" => assert_ne!(first_acc.as_str(), second_acc.as_str(), "{ctx}"),
@@ -699,15 +607,12 @@ fn equivalence_pairs() {
 
 #[test]
 fn limit_cases() {
-    let fit_boundaries: BTreeMap<&str, FitBoundary> = [
-        (
-            "repaired-limit-priority-scalars",
-            FitBoundary::FitsThrough(2),
-        ),
-        ("unchanged-unit-order", FitBoundary::FitsThrough(2)),
-        ("repaired-full-report", FitBoundary::FitsThrough(2)),
-        ("recount-tie-break", FitBoundary::NoFit),
-        ("byte-cap-before-recount", FitBoundary::FitsThrough(2)),
+    let expected_ids: BTreeSet<&str> = [
+        "repaired-limit-priority-scalars",
+        "unchanged-unit-order",
+        "repaired-full-report",
+        "recount-tie-break",
+        "byte-cap-before-recount",
     ]
     .into_iter()
     .collect();
@@ -726,36 +631,17 @@ fn limit_cases() {
         let built = build_policy(policy).unwrap();
         let expected = jcs_field(case, "expected").as_object().unwrap();
 
-        let ev = built
-            .evaluate_with_options(Input::utf8_bytes(&input), OPTIONS, &FULL_OPTIONS)
-            .unwrap();
-        assert_refusal(&ev, &built, &input, expected, id);
+        let admission = admit(&built, &input);
+        assert_refusal(&admission, &input, expected, id);
 
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("{id}: expected Refuse");
-        };
-        let RefusalReason::MaxLimitExceeded(v) = refused.reason() else {
-            panic!("{id}: expected MaxLimitExceeded");
-        };
-        let fit_boundary = fit_boundaries
-            .get(id)
-            .unwrap_or_else(|| panic!("unexpected limit_case id {id}"));
-        assert_eq!(&v.fit_boundary(), fit_boundary, "{id}");
-
-        // A native string decides the same maximum as its UTF-8 bytes.
+        // A native string gives the same refusal as its UTF-8 bytes.
         let text = std::str::from_utf8(&input).unwrap();
-        let ev_str = built
-            .evaluate_with_options(Input::str(text), OPTIONS, &MINIMAL_OPTIONS)
-            .unwrap();
-        let Outcome::Refuse(refused_str) = ev_str.outcome() else {
-            panic!("{id}: expected Refuse for Input::str");
-        };
         assert_eq!(
-            refused_str.deciding_refusal(),
-            refused.deciding_refusal(),
+            built.admit(Input::str(text), &OPTIONS).unwrap(),
+            admission,
             "{id}"
         );
     }
 
-    assert_eq!(covered, fit_boundaries.keys().copied().collect());
+    assert_eq!(covered, expected_ids);
 }

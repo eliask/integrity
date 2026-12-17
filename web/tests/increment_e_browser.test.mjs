@@ -16,7 +16,7 @@ import { DebuggerWorkerClient } from "../shared/worker-client.mjs";
 import { CURATED_EXAMPLES } from "../debugger/parts/engine-session.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
 import { compilePolicyDraft } from "../debugger/policy.mjs";
-import { buildCompactContextLine } from "../debugger/present.mjs";
+import { buildCompactContextLine, violationSpan } from "../debugger/present.mjs";
 import { buildSourceMap } from "../debugger/source-map.mjs";
 import {
   catalogueStateFromProtocol,
@@ -1138,13 +1138,7 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
               output_bytes: evaluateLimits.output_bytes,
               storage_bytes: evaluateLimits.storage_bytes,
             },
-            report_options: {
-              counts: true,
-              findings: 64,
-              observations: 256,
-              exclude_plain_whitespace: true,
-              refused_candidate: true,
-            },
+            report_options: { characters: 256, skip_plain_whitespace: true },
           },
         });
         const evaluationVm = deriveEvaluationViewModel({
@@ -1174,20 +1168,14 @@ test("Per-cluster marks invariant: across every curated example and Allowed-char
         const vm = deriveFirstScreenViewModel(state);
 
         if (evaluationVm.verdictKind === "refuse") {
-          const findings = evaluationVm.frame?.metadata?.report?.findings ?? [];
-          const hasWordSpan = findings.some(
-            (f) => f.matcher === "mixed-script-words@1" || !clusters.some((c) => c.start <= f.attribution?.source?.start && f.attribution?.source?.end <= c.end),
-          );
+          const { violations } = evaluationVm.refusal;
+          const spans = violations.map((v) => violationSpan(v)).filter(Boolean);
+          const hasWordSpan =
+            violations.some((v) => v.reason.rule === "mixed-script-words@1") ||
+            spans.some((s) => !clusters.some((c) => c.start <= s.start && s.end <= c.end));
           if (!hasWordSpan) {
-            const refSpan = evaluationVm.refusalSummary?.attribution?.source;
             const clusterKeys = new Set();
-            if (refSpan) {
-              const cl = clusters.find((c) => c.start <= refSpan.start && refSpan.end <= c.end);
-              clusterKeys.add(cl ? `${cl.start}:${cl.end}` : `${refSpan.start}:${refSpan.end}`);
-            }
-            for (const f of findings) {
-              const s = f.attribution?.source;
-              if (!s) continue;
+            for (const s of spans) {
               const cl = clusters.find((c) => c.start <= s.start && s.end <= c.end);
               clusterKeys.add(cl ? `${cl.start}:${cl.end}` : `${s.start}:${s.end}`);
             }

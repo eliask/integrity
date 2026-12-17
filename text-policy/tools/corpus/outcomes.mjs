@@ -2,16 +2,16 @@
  * Record what readers receive for each corpus sample: the decision of each preset, and what the
  * browser extension shows after a copy.
  *
- * Preset decisions evaluate the original text under `prose@1` and `label@1` with an unrestricted
+ * Preset decisions admit the original text under `prose@1` and `label@1` with an unrestricted
  * repertoire and, for varieties written in Latin script (`*_Latn`), with `latin@1`. Each gives
- * "unchanged", "repaired" with the repairs it made, "refused" with the deciding rule, or
- * "incomplete" when the text or the evaluation needs more than its caps. A passing decision
- * also records the SHA-256 of the accepted UTF-8 bytes, so two runs can be compared on what
- * each policy wrote, not only on which repairs it made. The notification runs the extension's
- * own inspection and presentation code (src/inspect.mjs and src/present.mjs) with its
- * WebAssembly engine and catalogue, all loaded from the built package, and records whether
- * the headline warns, names ordinary typography, names only the writing system, or says the
- * check could not finish.
+ * "unchanged", "repaired" with the repairs it made, "refused" with every rule the text violates
+ * at the check that refused it, or "incomplete" when the text or the admission needs more than
+ * its caps. A passing decision also records the SHA-256 of the accepted UTF-8 bytes, so two
+ * runs can be compared on what each policy wrote, not only on which repairs it made. The
+ * notification runs the extension's own inspection and presentation code (src/inspect.mjs and
+ * src/present.mjs) with its WebAssembly engine and catalogue, all loaded from the built package,
+ * and records whether the headline warns, names ordinary typography, names only the writing
+ * system, or says the check could not finish.
  *
  * Offline. Build the package first with scripts/build-extension.py. Each output line holds a
  * sample's ID, its variety and the results, including the extension's headline and the word it
@@ -58,8 +58,7 @@ for (const preset of PRESETS) {
     policies.set(`${preset} ${name}`, tp.Policy.build({ edition: EDITION, preset, repertoire }));
   }
 }
-const NO_FINDINGS = new tp.ReportOptions({ counts: false, findings: 0 });
-// Sized for the longest text the extension inspects, as the extension sizes each evaluation.
+// Sized for the longest text the extension inspects, as the extension sizes each call.
 const CAPS = tp.Options.forMaxInput(MAX_UNITS * 2);
 const CAPACITY = new Set([
   tp.STATUS_INPUT_TOO_LARGE,
@@ -68,31 +67,32 @@ const CAPACITY = new Set([
   tp.STATUS_ALLOCATION_FAILED,
 ]);
 
-function decide(handle, text) {
-  let ev;
+/** What a refusal's count is of: a rule ID, `repertoire@1`, `limit` or `encoding`. */
+function subjectName(subject) {
+  if (subject.kind === "rule") {
+    return subject.rule;
+  }
+  return subject.kind === "repertoire" ? "repertoire@1" : subject.kind;
+}
+
+function decide(policy, text) {
+  let admission;
   try {
-    ev = handle.evaluate(text, CAPS, NO_FINDINGS);
+    admission = policy.admit(text, CAPS);
   } catch (error) {
     if (error instanceof tp.TextPolicyError && CAPACITY.has(error.status)) {
       return { decision: "incomplete" };
     }
     throw error;
   }
-  try {
-    if (ev.outcome === tp.OUTCOME_PASS) {
-      const repairs = [...new Set(ev.ledger.map((record) => record.rule))].sort();
-      const output = createHash("sha256").update(ev.acceptedBytes).digest("hex");
-      return repairs.length > 0 ? { decision: "repaired", repairs, output } : { decision: "unchanged", output };
-    }
-    if (ev.outcome === tp.OUTCOME_REFUSE) {
-      const refusal = ev.refusal;
-      const by = refusal.class === "rule" ? (refusal.matcher === "repertoire" ? "repertoire@1" : refusal.matcher) : refusal.class;
-      return { decision: "refused", by };
-    }
-    throw new Error(`unknown outcome ${ev.outcome}`);
-  } finally {
-    ev.dispose();
+  if (admission.outcome === tp.OUTCOME_PASS) {
+    const repairs = [...new Set(admission.repairs.map((record) => record.rule))].sort();
+    const output = createHash("sha256").update(admission.text, "utf8").digest("hex");
+    return repairs.length > 0 ? { decision: "repaired", repairs, output } : { decision: "unchanged", output };
   }
+  // Every subject the refusal counts, in catalogue order.
+  const violated = [...new Set(admission.counts.map((entry) => subjectName(entry.subject)))];
+  return { decision: "refused", violated };
 }
 
 function notify(text) {
@@ -122,17 +122,17 @@ for (const path of samplePaths) {
   for await (const line of reader) {
     const sample = JSON.parse(line);
     const fields = {};
-    for (const [key, handle] of policies) {
+    for (const [key, policy] of policies) {
       if (key.endsWith(" latin@1") && !sample.variety.endsWith("_Latn")) {
         continue;
       }
-      fields[key] = decide(handle, sample.text);
+      fields[key] = decide(policy, sample.text);
     }
     lines.push(JSON.stringify({ id: sample.id, variety: sample.variety, fields, extension: notify(sample.text) }));
   }
 }
 await writeFile(args.out, `${lines.join("\n")}\n`, "utf8");
-for (const handle of policies.values()) {
-  handle.dispose();
+for (const policy of policies.values()) {
+  policy.dispose();
 }
 inspector.dispose();

@@ -2,7 +2,8 @@
  * Embeddable decision-explanation part (`.itd-part.itd-decision`).
  *
  * Mounts strictly inside the provided container with zero global IDs or state,
- * displaying verdict pill, refusal jump action, before/stored diff, and copy action.
+ * displaying verdict pill, refusal jump action, the refusal's other violations (each selectable),
+ * before/stored diff, and copy action.
  */
 
 function el(tag, props = {}, ...children) {
@@ -97,6 +98,44 @@ export function createDecisionView(container, callbacks = {}) {
       if (dec.overlapSentence) {
         children.push(
           el("p", { className: "itd-result-overlap", "data-role": "result-overlap", textContent: dec.overlapSentence }),
+        );
+      }
+      // The refusal's other violations: selecting one explains it instead.
+      const others = dec.otherViolations ?? [];
+      if (others.length > 0) {
+        children.push(
+          el(
+            "div",
+            { className: "itd-result-others", "data-role": "other-violations" },
+            el("p", { className: "itd-result-note", textContent: "Also refused:" }),
+            el(
+              "ul",
+              { className: "itd-violation-list" },
+              ...others.map((item) =>
+                el(
+                  "li",
+                  {},
+                  el("button", {
+                    type: "button",
+                    className: "itd-btn-compact itd-violation-btn",
+                    "data-role": "select-violation",
+                    "data-index": item.index,
+                    textContent: item.text,
+                    onClick: () => callbacks.onSelectViolation?.(item),
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+      if (dec.violationsNote) {
+        children.push(
+          el("p", {
+            className: "itd-result-note",
+            "data-role": "result-violations-note",
+            textContent: dec.violationsNote,
+          }),
         );
       }
       if (dec.incompleteNotice) {

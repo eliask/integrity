@@ -1,26 +1,32 @@
-//! `scripts_present`: which writing systems a text uses, by `Script_Extensions` value.
+//! `Inspection::scripts`: which writing systems a text uses, by `Script_Extensions` value.
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
-use text_policy::{
-    Edition, EncodingErrorKind, Input, OperationError, Options, Resource, ScriptsOutcome,
-    ScriptsReport, scripts_present,
+use text_policy::inspection::{
+    FeatureSelection, Inspection, InspectionOutcome, InspectionRequest, inspect,
 };
+use text_policy::{Edition, EncodingErrorKind, Input, OperationError, Options, Resource};
 
 const EDITION: Edition = Edition::U18_0_2026;
 
 const OPTIONS: Options = Options::for_max_input(1 << 16);
 
-fn report(input: &str) -> ScriptsReport {
-    match scripts_present(EDITION, input, OPTIONS).unwrap() {
-        ScriptsOutcome::Complete(report) => report,
-        other @ ScriptsOutcome::InvalidEncoding(_) => panic!("{input:?}: {other:?}"),
+/// Scalar properties and scripts, with no matcher.
+const REQUEST: InspectionRequest = InspectionRequest {
+    features: FeatureSelection::PROPERTIES,
+    ..InspectionRequest::new(EDITION)
+};
+
+fn inspection(input: &str) -> Inspection {
+    match inspect(input, &REQUEST, &OPTIONS).unwrap() {
+        InspectionOutcome::Complete(inspection) => inspection,
+        other @ InspectionOutcome::InvalidEncoding(_) => panic!("{input:?}: {other:?}"),
     }
 }
 
-/// `(script codes of one value, scalars)`, in report order.
+/// `(script codes of one value, scalars)`, in inspection order.
 fn counts(input: &str) -> Vec<(Vec<&'static str>, u64)> {
-    report(input)
-        .counts()
+    inspection(input)
+        .scripts()
         .iter()
         .map(|count| {
             let codes = count.scripts().iter().map(|script| script.code()).collect();
@@ -31,10 +37,10 @@ fn counts(input: &str) -> Vec<(Vec<&'static str>, u64)> {
 
 #[test]
 fn single_script_text_counts_its_letters_and_marks() {
-    // "ภาษาไทย ๑๒" (Thai, with Thai digits): every scalar except the space is Thai.
+    // Thai "phasa thai" with Thai digits one and two: every scalar except the space is Thai.
     let thai = "\u{0E20}\u{0E32}\u{0E29}\u{0E32}\u{0E44}\u{0E17}\u{0E22} \u{0E51}\u{0E52}";
     assert_eq!(counts(thai), [(vec!["Thai"], 9)]);
-    let names: Vec<_> = report(thai).counts()[0]
+    let names: Vec<_> = inspection(thai).scripts()[0]
         .scripts()
         .iter()
         .map(|script| script.name())
@@ -86,7 +92,7 @@ fn common_inherited_and_unknown_scalars_are_not_counted() {
 
 #[test]
 fn separate_scripts_are_ordered_by_count_then_code() {
-    // "paypal" with a Cyrillic a, and "Ελλάδα".
+    // "paypal" with a Cyrillic a, and Greek "Ellada".
     let text = "p\u{0430}ypal \u{0395}\u{03BB}\u{03BB}\u{03AC}\u{03B4}\u{03B1}";
     assert_eq!(
         counts(text),
@@ -99,9 +105,13 @@ fn separate_scripts_are_ordered_by_count_then_code() {
 #[test]
 fn every_scalar_counts_toward_exactly_one_entry() {
     let text = "Tokyo \u{6771}\u{4EAC}\u{3001}\u{3068}\u{3046}\u{304D}\u{3087}\u{3046}\u{30FC}\u{30AB}\u{30BF}";
-    let report = report(text);
-    let edition = report.edition();
-    let counted: u64 = report.counts().iter().map(|count| count.scalars()).sum();
+    let inspection = inspection(text);
+    let edition = inspection.edition();
+    let counted: u64 = inspection
+        .scripts()
+        .iter()
+        .map(|count| count.scalars())
+        .sum();
     let expected = text
         .chars()
         .filter(|&scalar| {
@@ -114,8 +124,8 @@ fn every_scalar_counts_toward_exactly_one_entry() {
         .count();
     assert_eq!(counted, expected as u64);
     // Values are distinct: no Script_Extensions value appears twice.
-    for (index, count) in report.counts().iter().enumerate() {
-        for other in &report.counts()[index + 1..] {
+    for (index, count) in inspection.scripts().iter().enumerate() {
+        for other in &inspection.scripts()[index + 1..] {
             assert_ne!(count.scripts(), other.scripts());
         }
     }
@@ -145,39 +155,38 @@ fn no_script_extensions_value_mixes_common_inherited_or_unknown_with_scripts() {
 fn utf16_and_utf8_inputs_agree_and_malformed_input_is_refused() {
     let text = "Caf\u{00E9} \u{0430}\u{0431}";
     let units: Vec<u16> = text.encode_utf16().collect();
-    let ScriptsOutcome::Complete(from_units) =
-        scripts_present(EDITION, Input::utf16_units(&units), OPTIONS).unwrap()
+    let InspectionOutcome::Complete(from_units) =
+        inspect(Input::utf16_units(&units), &REQUEST, &OPTIONS).unwrap()
     else {
         panic!("UTF-16 input did not complete");
     };
-    assert_eq!(from_units.counts(), report(text).counts());
+    assert_eq!(from_units.scripts(), inspection(text).scripts());
 
-    let ScriptsOutcome::InvalidEncoding(failure) =
-        scripts_present(EDITION, Input::utf8_bytes(b"ab\xFFc"), OPTIONS).unwrap()
+    let InspectionOutcome::InvalidEncoding(failure) =
+        inspect(Input::utf8_bytes(b"ab\xFFc"), &REQUEST, &OPTIONS).unwrap()
     else {
         panic!("malformed UTF-8 was not refused");
     };
     assert_eq!(failure.kind(), EncodingErrorKind::InvalidUtf8);
     assert!(matches!(
-        scripts_present(EDITION, Input::utf16_units(&[0x61, 0xD800]), OPTIONS),
-        Ok(ScriptsOutcome::InvalidEncoding(_))
+        inspect(Input::utf16_units(&[0x61, 0xD800]), &REQUEST, &OPTIONS),
+        Ok(InspectionOutcome::InvalidEncoding(_))
     ));
 }
 
 #[test]
 fn every_budget_bounds_the_call_and_more_budget_never_changes_the_answer() {
     let text = "p\u{0430}ypal \u{0E44}\u{0E17}\u{0E22}";
-    let full = report(text);
+    let full = inspection(text);
 
     let limit = text.len() as u64 - 1;
     assert_eq!(
-        scripts_present(EDITION, text, OPTIONS.with_input_bytes(limit)),
+        inspect(text, &REQUEST, &OPTIONS.with_input_bytes(limit)),
         Err(OperationError::InputTooLarge { limit })
     );
 
     // Every storage cap below the smallest that completes refuses with no result.
-    let with_storage =
-        |storage: u64| scripts_present(EDITION, text, OPTIONS.with_storage_bytes(storage));
+    let with_storage = |storage: u64| inspect(text, &REQUEST, &OPTIONS.with_storage_bytes(storage));
     let needed = (0..=OPTIONS.storage_bytes())
         .find(|&storage| with_storage(storage).is_ok())
         .unwrap();
@@ -193,9 +202,9 @@ fn every_budget_bounds_the_call_and_more_budget_never_changes_the_answer() {
         );
     }
     for storage in [needed, needed + 1, needed * 4] {
-        let Ok(ScriptsOutcome::Complete(report)) = with_storage(storage) else {
+        let Ok(InspectionOutcome::Complete(inspection)) = with_storage(storage) else {
             panic!("storage {storage} did not complete");
         };
-        assert_eq!(report.counts(), full.counts());
+        assert_eq!(inspection.scripts(), full.scripts());
     }
 }

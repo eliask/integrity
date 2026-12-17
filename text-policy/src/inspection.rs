@@ -1,50 +1,45 @@
-//! Experimental inspection facts: what a text contains under a pinned edition, counted
-//! independently of any policy decision.
+//! Inspection: what a text contains under one edition, counted over the strictly decoded
+//! original with no repairs and no policy, so a count says what the text contains, never what a
+//! policy would decide.
 //!
-//! An [`InspectionPlan`] fixes an edition and a feature vocabulary. [`InspectionPlan::inspect`]
-//! counts every feature over the strictly decoded original text, with no repairs, so a count says
-//! what the text contains, never what a policy would decide. A rule feature counts every completed
-//! match of that rule's matcher; overlapping rules each count their own matches.
+//! [`inspect`] takes an [`InspectionRequest`]: the edition, the features to count and the detail
+//! to keep. A rule feature counts every completed match of that rule's matcher; overlapping rules
+//! each count their own matches. Each feature has a stable ID, which [`Vocabulary`] lists with
+//! its counting unit.
 //!
-//! The vocabulary, counting units and identifiers are experimental
-//! ([`INSPECTION_FORMAT`]) until the counting and completeness contracts have been exercised on
-//! real corpora. [`InspectionPlan::feature_digest`] identifies the exact vocabulary, so a consumer
-//! trained on one edition's features cannot silently read another's.
+//! The vocabulary, counting units and identifiers are experimental ([`INSPECTION_FORMAT`]) until
+//! the counting and completeness contracts have been exercised on real corpora.
+//! [`Vocabulary::feature_digest`] identifies the exact vocabulary, so a consumer trained on one
+//! edition's features cannot silently read another's.
 
+use std::collections::BinaryHeap;
 use std::fmt;
-use std::ops::Range;
 
 use crate::Edition;
-use bounded_unicode::{GeneralCategory, RawScript};
+use bounded_unicode::{GeneralCategory, RawScript, ScriptExtensions};
 
-use crate::accounting::{Accounting, MatchControl};
+use crate::accounting::Accounting;
+use crate::admission::{DECODED_SOURCE, Detail, IngressInfo, ORIGINAL_SOURCE, measure};
 use crate::execution::{StorageAccount, grow_tracked_vec};
-use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
+use crate::ingress::{IngressDecode, decode_ingress};
 use crate::json::{JcsObject, JcsValue};
+use crate::location::IngressMap;
 use crate::matchers::{self, Event, Matcher};
 use crate::policy::check_rule_feature;
 use crate::profile::repertoire;
 use crate::sha256::{hex_digest, sha256};
 use crate::{
-    BuildError, Class, EncodingFailure, Exhaustion, IngressConfig, Input, OperationError, Options,
-    PackId, PackSet, RuleId, SourceId,
+    BuildError, Class, Classes, Counts, EncodingFailure, Exhaustion, IngressConfig, Input,
+    MatchKind, OperationError, Options, PackId, PackSet, RuleId, Span,
 };
-
-mod inventory;
 
 pub use crate::matchers::InvisibleExemption;
-pub use inventory::{
-    Population, Probes, ScalarInventory, SingletonPopulation, for_each_probe, scalar_inventory,
-};
 
 /// Format tag for the experimental vocabulary, manifest and result conventions.
 pub const INSPECTION_FORMAT: &str = "inspection-experimental-1";
 
 /// Domain separator hashed before the canonical feature manifest.
 pub const FEATURE_DIGEST_DOMAIN: &[u8] = b"text-policy-inspection-features-experimental-1\0";
-
-const ORIGINAL_SOURCE: SourceId = SourceId::new(1);
-const DECODED_SOURCE: SourceId = SourceId::new(2);
 
 /// What one feature counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +82,12 @@ impl CountUnit {
     }
 }
 
+impl fmt::Display for CountUnit {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.id())
+    }
+}
+
 impl FeatureKind {
     /// Unit of counting.
     pub const fn unit(self) -> CountUnit {
@@ -100,12 +101,33 @@ impl FeatureKind {
         }
     }
 
-    /// Whether inspection can retain source spans for this feature.
-    pub const fn has_spans(self) -> bool {
+    /// Whether inspection reports where each occurrence of this feature is.
+    pub const fn has_occurrences(self) -> bool {
         matches!(
             self,
             Self::Rule(_) | Self::Repertoire(_) | Self::InvisiblesExemption(_)
         )
+    }
+}
+
+/// The stable identifier of a feature, such as `prop/gc/Cf@1`, `script/scx/Thai@1`,
+/// `rule/invisibles@1` or `exempt/invisibles@1/joining-zwnj`.
+impl fmt::Display for FeatureKind {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::GeneralCategory(gc) => write!(out, "prop/gc/{}@1", gc.code()),
+            Self::Class(class) => out.write_str(class_feature_id(class).unwrap_or(class.name())),
+            Self::Script(script) => write!(out, "script/sc/{}@1", script.code()),
+            Self::ScriptExtension(script) => write!(out, "script/scx/{}@1", script.code()),
+            Self::Rule(rule) => write!(out, "rule/{}", rule.as_str()),
+            Self::Repertoire(pack) => write!(out, "repertoire/{}", pack.as_str()),
+            Self::InvisiblesExemption(exemption) => write!(
+                out,
+                "exempt/{}/{}",
+                RuleId::INVISIBLES_V1.as_str(),
+                exemption.id()
+            ),
+        }
     }
 }
 
@@ -179,148 +201,57 @@ impl UnavailableFeature {
     }
 }
 
-/// A fixed edition and feature vocabulary, compiled once and used for many texts.
+/// The features of one edition in a fixed order, with their IDs, the features this build cannot
+/// observe, and the canonical manifest and digest that identify the vocabulary.
 #[derive(Clone, Debug)]
-pub struct InspectionPlan {
+pub struct Vocabulary {
     edition: Edition,
     features: Vec<Feature>,
     unavailable: Vec<UnavailableFeature>,
-    /// Feature index per `GeneralCategory` discriminant.
-    general_categories: [Option<usize>; 30],
-    classes: Vec<(Class, usize)>,
-    /// Raw scripts in code order; `Script` features start at `script_base` and
-    /// `Script_Extensions` features at `extension_base`, in the same order.
-    scripts: Vec<RawScript>,
-    script_base: usize,
-    extension_base: usize,
-    rules: Vec<(RuleId, usize)>,
-    packs: Vec<(PackId, usize)>,
-    exemptions: [Option<usize>; 5],
-    spans_per_feature: usize,
     manifest: String,
     digest: String,
 }
 
-impl InspectionPlan {
-    /// Compile the vocabulary of `edition`. Rules and packs this build cannot run are listed in
-    /// [`InspectionPlan::unavailable`] and never reported as zero.
+impl Vocabulary {
+    /// The vocabulary of `edition`. Rules and packs this build cannot run are listed in
+    /// [`Vocabulary::unavailable`] and never counted.
     ///
     /// # Errors
     ///
     /// [`BuildError::FeatureDisabled`] when the edition lacks the `anatomy` tables that
     /// `General_Category` and `Script` facts need.
     pub fn new(edition: Edition) -> Result<Self, BuildError> {
-        if !edition.has_anatomy() {
-            return Err(BuildError::FeatureDisabled {
-                feature: "anatomy",
-                id: edition.id(),
-            });
-        }
-        let mut features = Vec::new();
+        let layout = Layout::new(edition)?;
+        let features: Vec<Feature> = layout
+            .kinds()
+            .map(|kind| Feature {
+                kind,
+                id: kind.to_string(),
+            })
+            .collect();
         let mut unavailable = Vec::new();
-        let mut general_categories = [None; 30];
-        for gc in GeneralCategory::ALL {
-            // No scalar value is a surrogate code point.
-            if gc == GeneralCategory::Cs {
-                continue;
-            }
-            if let Some(slot) = general_categories.get_mut(usize::from(gc as u8)) {
-                *slot = Some(features.len());
-            }
-            features.push(Feature {
-                kind: FeatureKind::GeneralCategory(gc),
-                id: format!("prop/gc/{}@1", gc.code()),
-            });
-        }
-        let mut classes = Vec::new();
-        for class in Class::ALL {
-            if let Some(id) = class_feature_id(class) {
-                classes.push((class, features.len()));
-                features.push(Feature {
-                    kind: FeatureKind::Class(class),
-                    id: id.to_owned(),
+        for &rule in RuleId::ALL {
+            if let Err(error) = check_rule_feature(rule) {
+                unavailable.push(UnavailableFeature {
+                    id: FeatureKind::Rule(rule).to_string(),
+                    missing: missing(error),
                 });
             }
         }
-        let scripts: Vec<RawScript> = edition.raw_scripts().collect();
-        let script_base = features.len();
-        for &script in &scripts {
-            let code = script.code();
-            features.push(Feature {
-                kind: FeatureKind::Script(script),
-                id: format!("script/sc/{code}@1"),
-            });
-        }
-        let extension_base = features.len();
-        for &script in &scripts {
-            let code = script.code();
-            features.push(Feature {
-                kind: FeatureKind::ScriptExtension(script),
-                id: format!("script/scx/{code}@1"),
-            });
-        }
-        let mut rules = Vec::new();
-        for &rule in RuleId::ALL {
-            let id = format!("rule/{}", rule.as_str());
-            match check_rule_feature(rule) {
-                Ok(()) => {
-                    rules.push((rule, features.len()));
-                    features.push(Feature {
-                        kind: FeatureKind::Rule(rule),
-                        id,
-                    });
-                }
-                Err(error) => unavailable.push(UnavailableFeature {
-                    id,
-                    missing: error
-                        .disabled_feature()
-                        .map_or("unknown", |(feature, _)| feature),
-                }),
-            }
-        }
-        let mut packs = Vec::new();
         for &pack in PackId::ALL {
-            let id = format!("repertoire/{}", pack.as_str());
-            match repertoire::check_pack_feature(pack) {
-                Ok(()) => {
-                    packs.push((pack, features.len()));
-                    features.push(Feature {
-                        kind: FeatureKind::Repertoire(pack),
-                        id,
-                    });
-                }
-                Err(error) => unavailable.push(UnavailableFeature {
-                    id,
-                    missing: error
-                        .disabled_feature()
-                        .map_or("unknown", |(feature, _)| feature),
-                }),
+            if let Err(error) = repertoire::check_pack_feature(pack) {
+                unavailable.push(UnavailableFeature {
+                    id: FeatureKind::Repertoire(pack).to_string(),
+                    missing: missing(error),
+                });
             }
         }
-        let invisibles = check_rule_feature(RuleId::INVISIBLES_V1);
-        let mut exemptions = [None; 5];
-        for exemption in InvisibleExemption::ALL {
-            let id = format!(
-                "exempt/{}/{}",
-                RuleId::INVISIBLES_V1.as_str(),
-                exemption.id()
-            );
-            match invisibles {
-                Ok(()) => {
-                    if let Some(slot) = exemptions.get_mut(exemption.index()) {
-                        *slot = Some(features.len());
-                    }
-                    features.push(Feature {
-                        kind: FeatureKind::InvisiblesExemption(exemption),
-                        id,
-                    });
-                }
-                Err(error) => unavailable.push(UnavailableFeature {
-                    id,
-                    missing: error
-                        .disabled_feature()
-                        .map_or("unknown", |(feature, _)| feature),
-                }),
+        if let Err(error) = check_rule_feature(RuleId::INVISIBLES_V1) {
+            for exemption in InvisibleExemption::ALL {
+                unavailable.push(UnavailableFeature {
+                    id: FeatureKind::InvisiblesExemption(exemption).to_string(),
+                    missing: missing(error),
+                });
             }
         }
         let manifest = manifest_json(edition, &features, &unavailable);
@@ -331,33 +262,17 @@ impl InspectionPlan {
             edition,
             features,
             unavailable,
-            general_categories,
-            classes,
-            scripts,
-            script_base,
-            extension_base,
-            rules,
-            packs,
-            exemptions,
-            spans_per_feature: 0,
             manifest,
             digest,
         })
-    }
-
-    /// Retain at most `spans` source spans per span-bearing feature in each inspection. Counts
-    /// never depend on this setting.
-    #[must_use]
-    pub const fn with_spans_per_feature(mut self, spans: usize) -> Self {
-        self.spans_per_feature = spans;
-        self
     }
 
     pub const fn edition(&self) -> Edition {
         self.edition
     }
 
-    /// The vocabulary, in the column order of [`Inspection::counts`].
+    /// The features in vocabulary order: the order of [`Inspection::features`] when every
+    /// feature is selected.
     pub fn features(&self) -> &[Feature] {
         &self.features
     }
@@ -382,104 +297,576 @@ impl InspectionPlan {
     pub fn feature_digest(&self) -> &str {
         &self.digest
     }
+}
 
-    pub const fn spans_per_feature(&self) -> usize {
-        self.spans_per_feature
+fn missing(error: BuildError) -> &'static str {
+    error
+        .disabled_feature()
+        .map_or("unknown", |(feature, _)| feature)
+}
+
+/// Which features an inspection counts. Scalar properties and scripts are always counted; rules
+/// and packs only when selected, since each runs a matcher over the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FeatureSelection {
+    rules: [bool; RuleId::ALL.len()],
+    packs: bool,
+}
+
+impl FeatureSelection {
+    /// Every feature of the vocabulary.
+    pub const ALL: Self = Self {
+        rules: [true; RuleId::ALL.len()],
+        packs: true,
+    };
+
+    /// Scalar properties and scripts only, with no matcher.
+    pub const PROPERTIES: Self = Self {
+        rules: [false; RuleId::ALL.len()],
+        packs: false,
+    };
+
+    /// Also count `rule`'s matches, and for `invisibles@1` its exemptions.
+    #[must_use]
+    pub fn with_rule(mut self, rule: RuleId) -> Self {
+        if let Some(slot) = self.rules.get_mut(rule.index()) {
+            *slot = true;
+        }
+        self
     }
 
-    /// Count every feature over the strictly decoded original text, within `options`.
-    ///
-    /// `options` caps the input, the decoded text and the storage of the counts. Retained spans
-    /// are bounded by [`InspectionPlan::spans_per_feature`] instead: a feature with more
-    /// occurrences keeps its exact count and leaves [`Inspection::detail_complete`] false.
-    pub fn inspect<'a>(
-        &self,
-        input: impl Into<Input<'a>>,
-        options: Options,
-    ) -> Result<InspectionOutcome, OperationError> {
-        let input = input.into();
-        options.admit_input(input)?;
-        let mut storage = StorageAccount::new(options.storage_bytes());
-        let mut acct = Accounting::new(Some(&mut storage));
-        let text = match decode_ingress_tracked(
-            input,
-            IngressConfig::default(),
-            ORIGINAL_SOURCE,
-            DECODED_SOURCE,
-            options.output_bytes(),
-            &mut acct,
-        ) {
-            TrackedIngressDecode::Decoded(decoded) => decoded.into_parts().0,
-            TrackedIngressDecode::InvalidEncoding(failure) => {
-                return Ok(InspectionOutcome::InvalidEncoding(failure));
+    /// Count each pack's repertoire matches, or not.
+    #[must_use]
+    pub const fn with_packs(mut self, packs: bool) -> Self {
+        self.packs = packs;
+        self
+    }
+
+    /// Whether `rule`'s matches are counted.
+    pub fn has_rule(&self, rule: RuleId) -> bool {
+        self.rules.get(rule.index()).copied().unwrap_or(false)
+    }
+
+    /// Whether the pack features are counted.
+    pub const fn has_packs(&self) -> bool {
+        self.packs
+    }
+
+    /// Whether the feature of `kind` is counted.
+    pub fn contains(&self, kind: FeatureKind) -> bool {
+        match kind {
+            FeatureKind::Rule(rule) => self.has_rule(rule),
+            FeatureKind::Repertoire(_) => self.packs,
+            FeatureKind::InvisiblesExemption(_) => self.has_rule(RuleId::INVISIBLES_V1),
+            _ => true,
+        }
+    }
+}
+
+/// The detail an inspection keeps besides its counts. Counts never depend on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetailRequest {
+    /// Occurrences kept in all: the first by feature in vocabulary order, then by location.
+    pub occurrences: usize,
+    /// Occurrences kept per feature.
+    pub occurrences_per_feature: usize,
+    /// Characters with an inspection [`Class`] kept, in text order.
+    pub characters: usize,
+    /// Leave U+0020 SPACE and U+000A LINE FEED out of the characters.
+    pub skip_plain_whitespace: bool,
+}
+
+impl DetailRequest {
+    /// Counts only.
+    pub const NONE: Self = Self {
+        occurrences: 0,
+        occurrences_per_feature: 0,
+        characters: 0,
+        skip_plain_whitespace: false,
+    };
+}
+
+/// What [`inspect`] counts and keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InspectionRequest {
+    /// The edition whose data defines every feature.
+    pub edition: Edition,
+    pub features: FeatureSelection,
+    pub detail: DetailRequest,
+}
+
+impl InspectionRequest {
+    /// Every feature of `edition`, with no detail.
+    pub const fn new(edition: Edition) -> Self {
+        Self {
+            edition,
+            features: FeatureSelection::ALL,
+            detail: DetailRequest::NONE,
+        }
+    }
+}
+
+/// The count of one feature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FeatureCount {
+    kind: FeatureKind,
+    count: u64,
+}
+
+impl FeatureCount {
+    pub const fn kind(&self) -> FeatureKind {
+        self.kind
+    }
+
+    pub const fn count(&self) -> u64 {
+        self.count
+    }
+}
+
+/// One occurrence of a rule, a pack or an exemption, located in the original input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Occurrence {
+    feature: FeatureKind,
+    kind: Option<MatchKind>,
+    location: Span,
+}
+
+impl Occurrence {
+    /// The feature it counts under.
+    pub const fn feature(&self) -> FeatureKind {
+        self.feature
+    }
+
+    /// What a rule or pack matched; `None` for an exemption.
+    pub const fn kind(&self) -> Option<MatchKind> {
+        self.kind
+    }
+
+    /// Where in the original input, in its units: bytes, or UTF-16 code units for native UTF-16.
+    pub const fn location(&self) -> Span {
+        self.location
+    }
+}
+
+/// A character with an inspection [`Class`], located in the original input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterInfo {
+    scalar: char,
+    classes: Classes,
+    location: Span,
+}
+
+impl CharacterInfo {
+    pub const fn scalar(&self) -> char {
+        self.scalar
+    }
+
+    pub const fn classes(&self) -> Classes {
+        self.classes
+    }
+
+    /// Where in the original input, in its units.
+    pub const fn location(&self) -> Span {
+        self.location
+    }
+}
+
+/// The scalars of a text that have one `Script_Extensions` value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptCount {
+    scripts: ScriptExtensions,
+    scalars: u64,
+}
+
+impl ScriptCount {
+    /// The value: one script, or several for a character that writing systems share, such as
+    /// the Arabic comma, which Arabic, Syriac, Thaana and four other scripts use.
+    pub const fn scripts(&self) -> ScriptExtensions {
+        self.scripts
+    }
+
+    /// How many scalars of the text have this value.
+    pub const fn scalars(&self) -> u64 {
+        self.scalars
+    }
+}
+
+/// What one text contains, counted over its decoded original.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inspection {
+    edition: Edition,
+    ingress: IngressInfo,
+    counts: Counts,
+    features: Vec<FeatureCount>,
+    scripts: Vec<ScriptCount>,
+    occurrences: Detail<Occurrence>,
+    characters: Detail<CharacterInfo>,
+}
+
+impl Inspection {
+    pub const fn edition(&self) -> Edition {
+        self.edition
+    }
+
+    /// The input's encoding, offset unit and any consumed byte-order mark.
+    pub const fn ingress(&self) -> &IngressInfo {
+        &self.ingress
+    }
+
+    /// Lengths of the decoded text in the four units.
+    pub const fn counts(&self) -> &Counts {
+        &self.counts
+    }
+
+    /// The count of every selected feature this build can observe, zero included, in vocabulary
+    /// order.
+    pub fn features(&self) -> &[FeatureCount] {
+        &self.features
+    }
+
+    /// One entry per distinct `Script_Extensions` value, most scalars first, then in script code
+    /// order. Each scalar counts once, under its whole value: the Arabic comma counts under the
+    /// seven scripts that use it together, never once under each. Common (`Zyyy`), Inherited
+    /// (`Zinh`) and Unknown (`Zzzz`) scalars are not counted, and many combining accents are not
+    /// Inherited: the acute accent counts under the eight scripts that use it.
+    pub fn scripts(&self) -> &[ScriptCount] {
+        &self.scripts
+    }
+
+    /// Occurrences of the selected rules, packs and exemptions, by feature in vocabulary order
+    /// and then by location.
+    pub const fn occurrences(&self) -> &Detail<Occurrence> {
+        &self.occurrences
+    }
+
+    /// Characters with an inspection class, in text order.
+    pub const fn characters(&self) -> &Detail<CharacterInfo> {
+        &self.characters
+    }
+}
+
+/// Outcome of [`inspect`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
+pub enum InspectionOutcome {
+    /// Every selected feature was counted.
+    Complete(Inspection),
+    /// The input is not valid in its declared encoding; nothing was counted.
+    InvalidEncoding(EncodingFailure),
+}
+
+/// Count what `input` contains under `request.edition`, within `options`.
+///
+/// `options` caps the input, the decoded text and the storage of the counts. The detail kept is
+/// bounded by `request.detail` instead: a feature with more occurrences keeps its exact count
+/// and marks its detail truncated.
+///
+/// # Errors
+///
+/// [`OperationError`] when `input` is over the input cap, the decoded text or the counts need
+/// more output or storage than `options` allows, an allocation fails, or the edition lacks the
+/// `anatomy` tables.
+pub fn inspect<'a>(
+    input: impl Into<Input<'a>>,
+    request: &InspectionRequest,
+    options: &Options,
+) -> Result<InspectionOutcome, OperationError> {
+    let input = input.into();
+    options.admit_input(input)?;
+    let layout = Layout::new(request.edition).map_err(|_| OperationError::Internal)?;
+    let mut storage = StorageAccount::new(options.storage_bytes());
+    let mut acct = Accounting::new(Some(&mut storage));
+    let (text, map, signature) = match decode_ingress(
+        input,
+        IngressConfig::default(),
+        ORIGINAL_SOURCE,
+        DECODED_SOURCE,
+        options.output_bytes(),
+        &mut acct,
+    ) {
+        IngressDecode::Decoded(decoded) => decoded.into_parts(),
+        IngressDecode::InvalidEncoding(failure) => {
+            return Ok(InspectionOutcome::InvalidEncoding(failure));
+        }
+        IngressDecode::Failed(ex) => return Err(options.error(ex)),
+    };
+    let run = Run {
+        layout: &layout,
+        request,
+        map: &map,
+    };
+    run.count(&text, IngressInfo::of(input, signature), &mut acct)
+        .map(InspectionOutcome::Complete)
+        .map_err(|ex| options.error(ex))
+}
+
+/// Where each feature of an edition's vocabulary sits.
+struct Layout {
+    edition: Edition,
+    /// Feature index per `GeneralCategory` discriminant.
+    general_categories: [Option<usize>; 30],
+    /// Each class with a feature of its own, in class order.
+    classes: [Option<(Class, usize)>; Class::ALL.len()],
+    /// `Script` features start at `script_base` and `Script_Extensions` features at
+    /// `extension_base`, each in the edition's script order.
+    script_base: usize,
+    extension_base: usize,
+    /// Each rule and pack this build can run, in catalogue order.
+    rules: [Option<(RuleId, usize)>; RuleId::ALL.len()],
+    packs: [Option<(PackId, usize)>; PackId::ALL.len()],
+    exemptions: [Option<usize>; 5],
+    len: usize,
+}
+
+impl Layout {
+    fn new(edition: Edition) -> Result<Self, BuildError> {
+        if !edition.has_anatomy() {
+            return Err(BuildError::FeatureDisabled {
+                feature: "anatomy",
+                id: edition.id(),
+            });
+        }
+        let mut len = 0;
+        let mut general_categories = [None; 30];
+        for gc in GeneralCategory::ALL {
+            // No scalar value is a surrogate code point.
+            if gc == GeneralCategory::Cs {
+                continue;
             }
-            TrackedIngressDecode::Failed(ex) => return Err(options.error(ex)),
-        };
-        self.count(&text, &mut acct)
-            .map(InspectionOutcome::Complete)
-            .map_err(|ex| options.error(ex))
+            if let Some(slot) = general_categories.get_mut(usize::from(gc as u8)) {
+                *slot = Some(len);
+            }
+            len += 1;
+        }
+        // Inspection lays out the vocabulary on every call, so the layout allocates nothing.
+        let mut classes = [None; Class::ALL.len()];
+        for (slot, class) in classes.iter_mut().zip(Class::ALL) {
+            if class_feature_id(class).is_some() {
+                *slot = Some((class, len));
+                len += 1;
+            }
+        }
+        let scripts = edition.raw_scripts().count();
+        let script_base = len;
+        len += scripts;
+        let extension_base = len;
+        len += scripts;
+        let mut rules = [None; RuleId::ALL.len()];
+        for (slot, &rule) in rules.iter_mut().zip(RuleId::ALL) {
+            if check_rule_feature(rule).is_ok() {
+                *slot = Some((rule, len));
+                len += 1;
+            }
+        }
+        let mut packs = [None; PackId::ALL.len()];
+        for (slot, &pack) in packs.iter_mut().zip(PackId::ALL) {
+            if repertoire::check_pack_feature(pack).is_ok() {
+                *slot = Some((pack, len));
+                len += 1;
+            }
+        }
+        let mut exemptions = [None; 5];
+        if check_rule_feature(RuleId::INVISIBLES_V1).is_ok() {
+            for exemption in InvisibleExemption::ALL {
+                if let Some(slot) = exemptions.get_mut(exemption.index()) {
+                    *slot = Some(len);
+                }
+                len += 1;
+            }
+        }
+        Ok(Self {
+            edition,
+            general_categories,
+            classes,
+            script_base,
+            extension_base,
+            rules,
+            packs,
+            exemptions,
+            len,
+        })
     }
 
-    fn count(&self, text: &str, acct: &mut Accounting<'_>) -> Result<Inspection, Exhaustion> {
+    /// Every feature in vocabulary order.
+    fn kinds(&self) -> impl Iterator<Item = FeatureKind> + '_ {
+        let categories = GeneralCategory::ALL
+            .into_iter()
+            .filter(|&gc| gc != GeneralCategory::Cs)
+            .map(FeatureKind::GeneralCategory);
+        let classes = self
+            .classes
+            .iter()
+            .flatten()
+            .map(|&(class, _)| FeatureKind::Class(class));
+        let scripts = self.edition.raw_scripts().map(FeatureKind::Script);
+        let extensions = self.edition.raw_scripts().map(FeatureKind::ScriptExtension);
+        let rules = self
+            .rules
+            .iter()
+            .flatten()
+            .map(|&(rule, _)| FeatureKind::Rule(rule));
+        let packs = self
+            .packs
+            .iter()
+            .flatten()
+            .map(|&(pack, _)| FeatureKind::Repertoire(pack));
+        let exemptions = InvisibleExemption::ALL
+            .into_iter()
+            .filter(|exemption| {
+                self.exemptions
+                    .get(exemption.index())
+                    .copied()
+                    .flatten()
+                    .is_some()
+            })
+            .map(FeatureKind::InvisiblesExemption);
+        categories
+            .chain(classes)
+            .chain(scripts)
+            .chain(extensions)
+            .chain(rules)
+            .chain(packs)
+            .chain(exemptions)
+    }
+}
+
+struct Run<'r> {
+    layout: &'r Layout,
+    request: &'r InspectionRequest,
+    map: &'r IngressMap,
+}
+
+impl Run<'_> {
+    fn count(
+        &self,
+        text: &str,
+        ingress: IngressInfo,
+        acct: &mut Accounting<'_>,
+    ) -> Result<Inspection, Exhaustion> {
+        let layout = self.layout;
+        let edition = layout.edition;
+        let detail = self.request.detail;
         let mut counts = Vec::new();
         let mut counts_cap = 0usize;
-        acct.reserve_tracked_vec(&mut counts, &mut counts_cap, self.features.len(), false)?;
-        counts.resize(self.features.len(), 0u64);
-        let mut scalars = 0u64;
-        let mut utf16_units = 0u64;
-        for scalar in text.chars() {
-            scalars += 1;
-            utf16_units += u64::from(u8::try_from(scalar.len_utf16()).unwrap_or(2));
+        acct.reserve_tracked_vec(&mut counts, &mut counts_cap, layout.len, false)?;
+        counts.resize(layout.len, 0u64);
+        let mut characters = Collected::new(detail.characters);
+        for (offset, scalar) in text.char_indices() {
             self.count_scalar_features(scalar, &mut counts)?;
+            if detail.skip_plain_whitespace && matches!(scalar, ' ' | '\n') {
+                continue;
+            }
+            let classes = edition.classes(scalar);
+            if !classes.is_empty() {
+                characters.push(|| {
+                    Ok(CharacterInfo {
+                        scalar,
+                        classes,
+                        location: self.locate(offset..offset + scalar.len_utf8())?,
+                    })
+                })?;
+            }
         }
-        let mut collector = Collector {
+        let mut occurrences = Occurrences {
             counts,
-            spans: Vec::new(),
-            spans_cap: 0,
-            per_feature: self.spans_per_feature,
-            detail_complete: true,
+            kept: BinaryHeap::new(),
+            total: 0,
+            per_feature: detail.occurrences_per_feature,
+            all: detail.occurrences,
         };
-        for &(rule, index) in &self.rules {
-            self.count_matches(text, Matcher::Rule(rule), index, &mut collector, acct)?;
+        let features = self.request.features;
+        for &(rule, index) in layout.rules.iter().flatten() {
+            if features.has_rule(rule) {
+                self.count_matches(
+                    text,
+                    Matcher::Rule(rule),
+                    FeatureKind::Rule(rule),
+                    index,
+                    &mut occurrences,
+                    acct,
+                )?;
+            }
         }
-        for &(pack, index) in &self.packs {
-            let packs = PackSet::single(pack);
-            self.count_matches(
-                text,
-                Matcher::Repertoire(&packs),
-                index,
-                &mut collector,
-                acct,
-            )?;
+        if features.has_packs() {
+            for &(pack, index) in layout.packs.iter().flatten() {
+                let packs = PackSet::single(pack);
+                self.count_matches(
+                    text,
+                    Matcher::Repertoire(&packs),
+                    FeatureKind::Repertoire(pack),
+                    index,
+                    &mut occurrences,
+                    acct,
+                )?;
+            }
         }
-        let Collector {
+        let Occurrences {
             counts,
-            mut spans,
-            detail_complete,
+            kept,
+            total,
             ..
-        } = collector;
-        // Spans with equal keys are equal, so the unstable sort, which allocates nothing, gives
-        // the one order.
-        spans.sort_unstable_by_key(|span| (span.feature, span.span.start, span.span.end));
+        } = occurrences;
+        let mut kept = kept.into_vec();
+        // Occurrences with equal keys are equal, so the unstable sort, which allocates nothing,
+        // gives the one order.
+        kept.sort_unstable_by_key(|kept| {
+            (
+                kept.feature,
+                kept.occurrence.location.start(),
+                kept.occurrence.location.end(),
+            )
+        });
+        let mut items = Vec::new();
+        items
+            .try_reserve_exact(kept.len())
+            .map_err(|_| Exhaustion::AllocationFailed)?;
+        items.extend(kept.into_iter().map(|kept| kept.occurrence));
+        let occurrences = Detail::new(items, total);
+        let mut feature_counts = Vec::new();
+        let mut feature_counts_cap = 0usize;
+        acct.reserve_tracked_vec(
+            &mut feature_counts,
+            &mut feature_counts_cap,
+            layout.len,
+            false,
+        )?;
+        for (kind, count) in layout.kinds().zip(counts) {
+            if features.contains(kind) {
+                feature_counts.push(FeatureCount { kind, count });
+            }
+        }
+        let scripts = count_scripts(edition, text, acct)?;
         Ok(Inspection {
-            edition: self.edition,
-            utf8_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
-            scalars,
-            utf16_units,
-            counts,
-            spans,
-            detail_complete,
+            edition,
+            ingress,
+            counts: measure(edition, text),
+            features: feature_counts,
+            scripts,
+            occurrences,
+            characters: characters.finish(),
         })
+    }
+
+    /// The original location of `range` in the decoded text.
+    fn locate(&self, range: std::ops::Range<usize>) -> Result<Span, Exhaustion> {
+        let (Ok(start), Ok(end)) = (u64::try_from(range.start), u64::try_from(range.end)) else {
+            return Err(Exhaustion::Internal);
+        };
+        self.map
+            .map_decoded_range_backward(start, end)
+            .map(|(span, _)| span)
+            .ok_or(Exhaustion::Internal)
     }
 
     /// Count the scalar features of `scalar`: its category, classes, script and script
     /// extensions.
     fn count_scalar_features(&self, scalar: char, counts: &mut [u64]) -> Result<(), Exhaustion> {
-        let edition = self.edition;
+        let layout = self.layout;
+        let edition = layout.edition;
         let gc = edition
             .general_category(scalar)
             .ok_or(Exhaustion::Internal)?;
-        let category = self
+        let category = layout
             .general_categories
             .get(usize::from(gc as u8))
             .copied()
@@ -487,26 +874,20 @@ impl InspectionPlan {
             .ok_or(Exhaustion::Internal)?;
         bump(counts, category)?;
         let classes = edition.classes(scalar);
-        for &(class, index) in &self.classes {
+        for &(class, index) in layout.classes.iter().flatten() {
             if classes.contains(class) {
                 bump(counts, index)?;
             }
         }
         let script = edition.raw_script(scalar).ok_or(Exhaustion::Internal)?;
-        bump(counts, self.script_offset(script)? + self.script_base)?;
+        bump(counts, script.index() + layout.script_base)?;
         let extensions = edition
             .script_extensions(scalar)
             .ok_or(Exhaustion::Internal)?;
         for extension in extensions.iter() {
-            bump(counts, self.script_offset(extension)? + self.extension_base)?;
+            bump(counts, extension.index() + layout.extension_base)?;
         }
         Ok(())
-    }
-
-    fn script_offset(&self, script: RawScript) -> Result<usize, Exhaustion> {
-        self.scripts
-            .binary_search(&script)
-            .map_err(|_| Exhaustion::Internal)
     }
 
     /// Count each occurrence `matcher` reports under the feature at `index`, and each exemption
@@ -515,24 +896,40 @@ impl InspectionPlan {
         &self,
         text: &str,
         matcher: Matcher<'_>,
+        feature: FeatureKind,
         index: usize,
-        collector: &mut Collector,
+        occurrences: &mut Occurrences,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
-        matchers::run(self.edition, text, matcher, acct, |event, _| {
+        let layout = self.layout;
+        matchers::run(layout.edition, text, matcher, acct, |event, _| {
             match event {
-                Event::Complete { span, .. } => collector.record(index, span)?,
+                Event::Complete { span, kind, .. } => {
+                    occurrences.record(index, || {
+                        Ok(Occurrence {
+                            feature,
+                            kind: Some(kind),
+                            location: self.locate(span)?,
+                        })
+                    })?;
+                }
                 Event::Exempt { span, exemption } => {
-                    let feature = self
+                    let exempt = layout
                         .exemptions
                         .get(exemption.index())
                         .copied()
                         .flatten()
                         .ok_or(Exhaustion::Internal)?;
-                    collector.record(feature, span)?;
+                    occurrences.record(exempt, || {
+                        Ok(Occurrence {
+                            feature: FeatureKind::InvisiblesExemption(exemption),
+                            kind: None,
+                            location: self.locate(span)?,
+                        })
+                    })?;
                 }
             }
-            Ok(MatchControl::Continue)
+            Ok(())
         })?;
         Ok(())
     }
@@ -544,40 +941,177 @@ fn bump(counts: &mut [u64], index: usize) -> Result<(), Exhaustion> {
     Ok(())
 }
 
-struct Collector {
+/// The counts of every feature and the occurrences kept. Kept occurrences are detail: they draw
+/// on no storage cap.
+struct Occurrences {
     counts: Vec<u64>,
-    spans: Vec<FeatureSpan>,
-    spans_cap: usize,
+    /// The first `all` occurrences by feature and then by report, the last of them on top.
+    kept: BinaryHeap<Kept>,
+    total: u64,
     per_feature: usize,
-    detail_complete: bool,
+    all: usize,
 }
 
-impl Collector {
-    /// Count an occurrence of `feature` and keep its span while the feature has fewer than
-    /// `per_feature` spans. Retained spans are detail: they draw on no storage cap.
-    fn record(&mut self, feature: usize, span: Range<usize>) -> Result<(), Exhaustion> {
+/// A kept occurrence, ordered by its feature's place in the vocabulary and then by when its
+/// matcher reported it. Each matcher reports in text order, but `invisibles@1` reports the
+/// exemptions, which come last in the vocabulary, during its own run.
+struct Kept {
+    feature: usize,
+    report: u64,
+    occurrence: Occurrence,
+}
+
+impl Kept {
+    const fn key(&self) -> (usize, u64) {
+        (self.feature, self.report)
+    }
+}
+
+impl PartialEq for Kept {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Kept {}
+
+impl PartialOrd for Kept {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Kept {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
+}
+
+impl Occurrences {
+    /// Count an occurrence of the feature at `feature`. Keep it if it is among the first
+    /// `per_feature` of its feature and the first `all` of the inspection, by feature and then
+    /// by text order, whatever order the features are reported in.
+    fn record(
+        &mut self,
+        feature: usize,
+        occurrence: impl FnOnce() -> Result<Occurrence, Exhaustion>,
+    ) -> Result<(), Exhaustion> {
         let count = self
             .counts
             .get(feature)
             .copied()
             .ok_or(Exhaustion::Internal)?;
         bump(&mut self.counts, feature)?;
-        if count >= u64::try_from(self.per_feature).unwrap_or(u64::MAX) {
-            self.detail_complete = false;
+        let report = self.total;
+        self.total = self.total.saturating_add(1);
+        if count >= u64::try_from(self.per_feature).unwrap_or(u64::MAX) || self.all == 0 {
+            return Ok(());
+        }
+        if self.kept.len() >= self.all {
+            match self.kept.peek() {
+                Some(last) if (feature, report) < last.key() => {
+                    self.kept.pop();
+                }
+                _ => return Ok(()),
+            }
+        } else {
+            self.kept
+                .try_reserve(1)
+                .map_err(|_| Exhaustion::AllocationFailed)?;
+        }
+        self.kept.push(Kept {
+            feature,
+            report,
+            occurrence: occurrence()?,
+        });
+        Ok(())
+    }
+}
+
+/// Detail kept up to a count. It draws on no storage cap.
+struct Collected<T> {
+    items: Vec<T>,
+    cap: usize,
+    limit: usize,
+    total: u64,
+}
+
+impl<T> Collected<T> {
+    const fn new(limit: usize) -> Self {
+        Self {
+            items: Vec::new(),
+            cap: 0,
+            limit,
+            total: 0,
+        }
+    }
+
+    fn push(&mut self, item: impl FnOnce() -> Result<T, Exhaustion>) -> Result<(), Exhaustion> {
+        self.total = self.total.saturating_add(1);
+        if self.items.len() >= self.limit {
             return Ok(());
         }
         let needed = self
-            .spans
+            .items
             .len()
             .checked_add(1)
             .ok_or(Exhaustion::Internal)?;
-        if needed > self.spans_cap {
-            grow_tracked_vec(&mut self.spans, &mut self.spans_cap, needed, true, None)
+        if needed > self.cap {
+            grow_tracked_vec(&mut self.items, &mut self.cap, needed, true, None)
                 .map_err(Accounting::map_storage_fail)?;
         }
-        self.spans.push(FeatureSpan { feature, span });
+        self.items.push(item()?);
         Ok(())
     }
+
+    fn finish(self) -> Detail<T> {
+        Detail::new(self.items, self.total)
+    }
+}
+
+/// One entry per distinct `Script_Extensions` value of `text`, most scalars first.
+pub(crate) fn count_scripts(
+    edition: Edition,
+    text: &str,
+    acct: &mut Accounting<'_>,
+) -> Result<Vec<ScriptCount>, Exhaustion> {
+    // Kept sorted by value while counting, so each scalar costs one binary search.
+    let mut counts: Vec<ScriptCount> = Vec::new();
+    let mut requested_cap = 0usize;
+    for scalar in text.chars() {
+        let scripts = edition
+            .script_extensions(scalar)
+            .ok_or(Exhaustion::Internal)?;
+        let mut values = scripts.iter();
+        if let (Some(only), None) = (values.next(), values.next())
+            && (only.is_common() || only.is_inherited() || only.is_unknown())
+        {
+            continue;
+        }
+        match counts.binary_search_by(|entry| entry.scripts.cmp(&scripts)) {
+            Ok(index) => {
+                let entry = counts.get_mut(index).ok_or(Exhaustion::Internal)?;
+                entry.scalars = entry.scalars.saturating_add(1);
+            }
+            Err(index) => {
+                acct.reserve_tracked_vec(&mut counts, &mut requested_cap, 1, true)?;
+                counts.insert(
+                    index,
+                    ScriptCount {
+                        scripts,
+                        scalars: 1,
+                    },
+                );
+            }
+        }
+    }
+    // Values are distinct, so this order is total.
+    counts.sort_unstable_by(|a, b| {
+        b.scalars
+            .cmp(&a.scalars)
+            .then_with(|| a.scripts.cmp(&b.scripts))
+    });
+    Ok(counts)
 }
 
 fn manifest_json(
@@ -629,83 +1163,4 @@ fn manifest_json(
         ("unavailable", JcsValue::Array(unavailable)),
     ])
     .to_canonical_string()
-}
-
-/// A retained source span of one feature occurrence.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FeatureSpan {
-    feature: usize,
-    span: Range<usize>,
-}
-
-impl FeatureSpan {
-    /// Index into [`InspectionPlan::features`].
-    pub const fn feature(&self) -> usize {
-        self.feature
-    }
-
-    /// Half-open byte range in the decoded original UTF-8 text.
-    pub fn span(&self) -> Range<usize> {
-        self.span.clone()
-    }
-}
-
-/// Facts about one text, counted over its decoded original.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Inspection {
-    edition: Edition,
-    utf8_bytes: u64,
-    scalars: u64,
-    utf16_units: u64,
-    counts: Vec<u64>,
-    spans: Vec<FeatureSpan>,
-    detail_complete: bool,
-}
-
-impl Inspection {
-    pub const fn edition(&self) -> Edition {
-        self.edition
-    }
-
-    pub const fn utf8_bytes(&self) -> u64 {
-        self.utf8_bytes
-    }
-
-    pub const fn scalars(&self) -> u64 {
-        self.scalars
-    }
-
-    pub const fn utf16_units(&self) -> u64 {
-        self.utf16_units
-    }
-
-    /// One complete count per feature of the plan, in [`InspectionPlan::features`] order.
-    pub fn counts(&self) -> &[u64] {
-        &self.counts
-    }
-
-    /// Retained spans, by feature and then source order.
-    pub fn spans(&self) -> &[FeatureSpan] {
-        &self.spans
-    }
-
-    /// Whether every occurrence of every span-bearing feature has its span retained.
-    pub const fn detail_complete(&self) -> bool {
-        self.detail_complete
-    }
-}
-
-/// Outcome of [`InspectionPlan::inspect`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InspectionOutcome {
-    /// Every feature was counted.
-    Complete(Inspection),
-    /// The input is not valid in its declared encoding; nothing was counted.
-    InvalidEncoding(EncodingFailure),
-}
-
-impl fmt::Display for CountUnit {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str(self.id())
-    }
 }

@@ -1,6 +1,6 @@
-// A text with more matches than the engine's report keeps: the engine reports such a list as
-// truncated and counts the rest, and the page says it is not the whole list instead of
-// presenting it as complete.
+// A text with more violations or characters than the engine keeps: the engine counts them all and
+// marks the list truncated, and the page says it is not the whole list instead of presenting it
+// as complete.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -24,6 +24,7 @@ const READ_PAGE = `(() => {
     verdict: text('[data-role="verdict-heading"]'),
     marked: text('.itd-marked-summary-count'),
     scope: text('[data-role="scope-bar"]'),
+    violationsNote: text('[data-role="result-violations-note"]'),
     decisionNote: text('[data-role="result-incomplete-note"]'),
     panelNote: text('[data-role="policy-incomplete-note"]'),
   };
@@ -80,15 +81,21 @@ test("lists cut at the report limits say they are incomplete", async () => {
       return cdp.evaluate(READ_PAGE);
     };
 
-    // 300 right-to-left overrides, each refused by two rules: 600 rule matches, more than the 64
-    // the page asks the engine to keep, and 300 special characters, more than its 256.
+    // 300 right-to-left overrides, each refused by two rules: 600 violations, more than the 64 a
+    // refusal keeps, and 300 special characters, more than the 256 the page asks for. The counts
+    // per rule are exact, so the rule list is whole.
     const refused = await check("a\u202E".repeat(300), "Refused", "refused");
     assert.equal(refused.marked, "64 marked (may be incomplete):");
     assert.equal(refused.scope, SCOPE);
-    const matches =
-      "This text has 600 rule matches, more than the page lists, so other rules may also refuse it.";
-    assert.equal(refused.decisionNote, matches);
-    assert.equal(refused.panelNote, matches);
+    assert.equal(
+      refused.violationsNote,
+      "This text breaks the policy in 600 places; the page lists the first 64.",
+    );
+    assert.equal(
+      refused.decisionNote,
+      "This text has 300 special characters, more than the page marks.",
+    );
+    assert.equal(refused.panelNote, null);
 
     // 300 no-break spaces, each repaired: more special characters than the engine keeps and more
     // repairs than one page of the repair ledger holds. The count is the engine's, not the page's.

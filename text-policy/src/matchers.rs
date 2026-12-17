@@ -8,8 +8,8 @@
 
 use std::ops::Range;
 
-use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl};
-use crate::{Edition, Exhaustion, FindingKind, PackSet, PolicyMatcher, RuleId};
+use crate::accounting::{Accounting, AccountingMatchMeter};
+use crate::{Edition, Exhaustion, MatchKind, PackSet, PolicyMatcher, RuleId};
 
 pub(crate) mod context;
 mod debris;
@@ -30,7 +30,7 @@ pub(crate) enum Event<'a> {
     /// replaces it with.
     Complete {
         span: Range<usize>,
-        kind: FindingKind,
+        kind: MatchKind,
         replacement: Option<Replacement<'a>>,
     },
     /// A scalar the matcher passes because of its context, and the exemption that passes it.
@@ -52,7 +52,7 @@ pub(crate) enum Replacement<'a> {
 }
 
 impl Event<'_> {
-    pub(crate) const fn complete(span: Range<usize>, kind: FindingKind) -> Self {
+    pub(crate) const fn complete(span: Range<usize>, kind: MatchKind) -> Self {
         Self::Complete {
             span,
             kind,
@@ -60,7 +60,7 @@ impl Event<'_> {
         }
     }
 
-    const fn repair(span: Range<usize>, kind: FindingKind, replacement: &'static str) -> Self {
+    const fn repair(span: Range<usize>, kind: MatchKind, replacement: &'static str) -> Self {
         Self::Complete {
             span,
             kind,
@@ -89,36 +89,27 @@ impl<'a> Matcher<'a> {
     }
 }
 
-/// Where a matcher sends its events. `MatchBreak::Decided` stops the matcher.
-pub(crate) type Emit<'s> = dyn FnMut(Event<'_>) -> Result<(), MatchBreak> + 's;
+/// Where a matcher sends its events.
+pub(crate) type Emit<'s> = dyn FnMut(Event<'_>) -> Result<(), Exhaustion> + 's;
 
-/// Run `matcher` over `text`, giving `sink` each event and the account the matcher draws its
-/// scratch storage from. The sink stops the matcher with `MatchControl::Decided`.
+/// Run `matcher` over all of `text`, giving `sink` each event and the account the matcher draws
+/// its scratch storage from.
 pub(crate) fn run(
     edition: Edition,
     text: &str,
     matcher: Matcher<'_>,
     acct: &mut Accounting<'_>,
-    mut sink: impl FnMut(Event<'_>, &mut Accounting<'_>) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    let result = if matches!(matcher, Matcher::Rule(RuleId::NON_NFC_V1)) {
-        non_nfc(edition, text, acct, &mut sink)
-    } else {
-        let mut emit = |event: Event<'_>| match sink(event, acct)? {
-            MatchControl::Continue => Ok(()),
-            MatchControl::Decided(()) => Err(MatchBreak::Decided),
-        };
-        match matcher {
-            Matcher::Rule(rule) => rule_matches(edition, text, rule, &mut emit),
-            Matcher::Repertoire(packs) => {
-                crate::profile::repertoire::matches(edition, packs, text, &mut emit)
-            }
+    mut sink: impl FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+) -> Result<(), Exhaustion> {
+    if matches!(matcher, Matcher::Rule(RuleId::NON_NFC_V1)) {
+        return non_nfc(edition, text, acct, &mut sink);
+    }
+    let mut emit = |event: Event<'_>| sink(event, acct);
+    match matcher {
+        Matcher::Rule(rule) => rule_matches(edition, text, rule, &mut emit),
+        Matcher::Repertoire(packs) => {
+            crate::profile::repertoire::matches(edition, packs, text, &mut emit)
         }
-    };
-    match result {
-        Ok(()) => Ok(MatchControl::Continue),
-        Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
-        Err(MatchBreak::Exhausted(ex)) => Err(ex),
     }
 }
 
@@ -127,7 +118,7 @@ fn rule_matches(
     text: &str,
     rule: RuleId,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     match rule {
         RuleId::TAG_PAYLOADS_V1 => tags::tags(edition, text, emit),
         RuleId::EMOJI_V1 => emoji::emoji(edition, text, emit),
@@ -154,7 +145,7 @@ fn rule_matches(
         RuleId::BLANK_V1 => whitespace::blank(edition, text, emit),
         RuleId::MIXED_SCRIPT_WORDS_V1 => words::mixed_script_words(edition, text, emit),
         // non-nfc@1 needs the storage account; `run` calls it directly.
-        _ => Err(Exhaustion::Internal.into()),
+        _ => Err(Exhaustion::Internal),
     }
 }
 
@@ -164,21 +155,18 @@ fn non_nfc(
     edition: Edition,
     text: &str,
     acct: &mut Accounting<'_>,
-    sink: &mut dyn FnMut(Event<'_>, &mut Accounting<'_>) -> Result<MatchControl, Exhaustion>,
-) -> Result<(), MatchBreak> {
+    sink: &mut dyn FnMut(Event<'_>, &mut Accounting<'_>) -> Result<(), Exhaustion>,
+) -> Result<(), Exhaustion> {
     let mut meter = AccountingMatchMeter(acct);
     edition.normalization_changes(text, true, &mut meter, |change, meter| {
         let event = Event::Complete {
             span: change.start()..change.start() + change.source().len(),
-            kind: FindingKind::NonNfc,
+            kind: MatchKind::NonNfc,
             replacement: Some(Replacement::Normalized {
                 scalars: change.normalized_scalars(),
                 utf8_len: change.normalized_utf8_len(),
             }),
         };
-        match sink(event, meter.0)? {
-            MatchControl::Continue => Ok(()),
-            MatchControl::Decided(()) => Err(MatchBreak::Decided),
-        }
+        sink(event, meter.0)
     })
 }

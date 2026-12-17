@@ -1,0 +1,2 @@
+inspect: malformed UTF-8 (invalid UTF-8 at bytes 0..1) | edition u18.0.0-e18.0-cldr49-r1
+  Source "invalid.input"  \xFF\xFF

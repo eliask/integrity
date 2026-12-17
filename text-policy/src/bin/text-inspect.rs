@@ -9,11 +9,16 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use bounded_unicode::anatomy::RawSource;
-use text_policy::{
-    Action, BuildError, Edition, FindingKind, Input, LimitBounds, MeasureOutcome, OperationError,
-    Options, Outcome, PackId, PackSet, Policy, PolicyBuilder, PolicyStringError, PresetId,
-    Repertoire, ReportOptions, Resource, RuleId, SectionState, Unit, inspect_input, measure_input,
+use text_policy::inspection::{
+    DetailRequest, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
 };
+use text_policy::{
+    Action, Admission, BuildError, Edition, Input, LimitBounds, OperationError, Options, PackId,
+    PackSet, Policy, PolicyBuilder, PolicyStringError, PresetId, Repertoire, Resource, RuleId,
+    Unit,
+};
+
+use render::Head;
 
 #[path = "inspector/anatomy.rs"]
 mod anatomy;
@@ -21,12 +26,17 @@ mod anatomy;
 mod explain;
 #[path = "inspector/facts.rs"]
 mod facts;
+#[path = "inspector/inventory.rs"]
+mod inventory;
 // Shared with the library, which keeps them out of its public API.
 #[allow(dead_code)]
 #[path = "../json.rs"]
 mod json;
 #[path = "inspector/names.rs"]
 mod names;
+#[allow(dead_code)]
+#[path = "../records.rs"]
+mod records;
 #[path = "inspector/render.rs"]
 mod render;
 #[allow(dead_code)]
@@ -72,7 +82,7 @@ explain requires a policy selector (--policy, --policy-string, --field, --allow,
 --range START..END restricts anatomy display or highlights/filters explain output using half-open
 original byte coordinates (validated against the input length).
 --encoding selects input decoding for anatomy or explain: utf8 (default), utf16le, utf16be.
-Report options: --detail, --json (schema 5).
+Report options: --detail, --json (schema 6).
 ";
 
 const HELP_POLICY: &str = "\
@@ -94,8 +104,17 @@ Repairs run in fixed core@1 order: cr@1, paste-debris@1, space-variants@1, hyphe
 line-end-whitespace@1, outer-whitespace@1, non-nfc@1. Rejected rules guard the candidate before NFC
 and every selected rule must pass on the output.
 --write writes passing accepted output bytes to stdout and a status headline to stderr.
-Exit status: 0 pass, 1 refuse/invalid/different/attention, 2 usage or system error,
-3 not evaluated or stopped at a cap.
+A refusal names its first violation, the check that failed and the exact count per rule, limit
+or repertoire; --detail lists the violations kept and the refused value at that check.
+Outcomes (JSON \"outcome\" and exit status):
+  pass           0  valid input, accepted text, identical bytes or nothing to flag
+  refuse         1  the policy refuses the input, including malformed input at ingress
+  invalid        1  inspect, measure, anatomy or target terminal read malformed input
+  different      1  compare found a differing byte
+  attention      1  target terminal found bytes that can act on a terminal or its reader
+  not-evaluated  3  an input is longer than --input-bytes
+  stopped        3  the operation or its report needs more output or storage than its cap
+Usage, I/O and internal errors exit 2.
 ";
 
 /// The caps paragraph of the help, which names the default storage cap this build computes.
@@ -109,8 +128,11 @@ Caps: --input-bytes {DEFAULT_INPUT_BYTES} (each input; both together for compare
       --storage-bytes {storage} (working storage; the default scales with --input-bytes),
       --findings {DEFAULT_FINDINGS} (entries listed per report section).
 An input longer than the input cap is not evaluated. An operation that needs more output or
-storage than its cap stops with no result. JSON reports give the outcome \"not-evaluated\" or
-\"stopped\", the \"error\" and the \"limit\"; a report longer than the output cap is shortened.
+storage than its cap stops with no result; JSON reports give the \"error\" and the \"limit\".
+A report longer than the output cap leaves out optional detail (texts, further list entries)
+and says it was cut. It always keeps the outcome, operation, label, path, policy and edition,
+a refusal's check, counts and first violation, and a pass's counts and number of repairs; when
+even those do not fit, the report stops with the error \"output_capacity\".
 "
     )
 }
@@ -732,31 +754,41 @@ impl Stage {
     }
 }
 
+/// What a report concludes. Each conclusion has its own JSON outcome and human verdict.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
-    Clear,
-    Invalid,
-    Refused,
-    Attention,
+    /// The input is valid, the policy accepts it, the inputs are equal or the terminal check
+    /// found nothing.
+    Pass,
+    /// The policy refuses the input, including malformed input it refuses at ingress.
+    Refuse,
+    /// `compare` found a differing byte.
     Different,
-    /// The operation gave no result: its input was over the input cap, or it needed more output
-    /// or storage than its cap, or it failed.
+    /// `target terminal` found bytes that can act on a terminal or its reader.
+    Attention,
+    /// `inspect`, `measure`, `anatomy` or `target terminal` read malformed input.
+    Invalid,
+    /// The operation gave no result: its input was over the input cap, or it or its report
+    /// needed more output or storage than its cap, or it failed.
     Stopped(OperationError),
 }
 
 impl Status {
     const fn exit(self) -> u8 {
         match self {
-            Self::Clear => 0,
-            Self::Invalid | Self::Refused | Self::Attention | Self::Different => 1,
+            Self::Pass => 0,
+            Self::Refuse | Self::Different | Self::Attention | Self::Invalid => 1,
             Self::Stopped(_) => 3,
         }
     }
 
     const fn outcome_id(self) -> &'static str {
         match self {
-            Self::Clear => "pass",
-            Self::Invalid | Self::Refused | Self::Attention | Self::Different => "refuse",
+            Self::Pass => "pass",
+            Self::Refuse => "refuse",
+            Self::Different => "different",
+            Self::Attention => "attention",
+            Self::Invalid => "invalid",
             Self::Stopped(error) => render::stop_outcome(error),
         }
     }
@@ -801,6 +833,7 @@ impl Finding {
     }
 }
 
+/// The findings of `target terminal`, the first `cap` kept, and the finding that set its status.
 struct Check {
     status: Status,
     deciding: Option<(String, Option<ByteSpan>)>,
@@ -810,9 +843,9 @@ struct Check {
 }
 
 impl Check {
-    fn new(cap: usize) -> Self {
+    const fn new(cap: usize) -> Self {
         Self {
-            status: Status::Clear,
+            status: Status::Pass,
             deciding: None,
             findings: Vec::new(),
             omitted: 0,
@@ -833,62 +866,6 @@ impl Check {
     }
 }
 
-/// Raw-byte diagnostics used only by the CLI when strict `inspect_input` reports
-/// `InvalidEncoding`, so bytes after the first invalid UTF-8 sequence can still be escaped and
-/// diagnosed without a second policy engine in `text-policy`. The input is within the input cap
-/// and the observations kept within the findings cap.
-struct RawDiagnostics {
-    scanned_end: usize,
-    observations: Vec<RawObservation>,
-    omitted_observations: usize,
-    observations_state: SectionState,
-}
-
-struct RawObservation {
-    span: ByteSpan,
-    kind: FindingKind,
-}
-
-fn raw_diagnostics(edition: Edition, bytes: &[u8], findings_cap: usize) -> RawDiagnostics {
-    let mut observations = Vec::new();
-    let mut omitted = 0usize;
-    let mut keep = |observation: RawObservation| {
-        if observations.len() < findings_cap {
-            observations.push(observation);
-        } else {
-            omitted += 1;
-        }
-    };
-    let mut at = 0usize;
-    for chunk in bytes.utf8_chunks() {
-        for (offset, scalar) in chunk.valid().char_indices() {
-            let classes = edition.classes(scalar);
-            if !classes.is_empty() {
-                let start = at + offset;
-                keep(RawObservation {
-                    span: start..start + scalar.len_utf8(),
-                    kind: FindingKind::Scalar { scalar, classes },
-                });
-            }
-        }
-        at += chunk.valid().len();
-        let invalid = chunk.invalid().len();
-        if invalid > 0 {
-            keep(RawObservation {
-                span: at..at + invalid,
-                kind: FindingKind::MalformedUtf8,
-            });
-            at += invalid;
-        }
-    }
-    RawDiagnostics {
-        scanned_end: at,
-        observations,
-        omitted_observations: omitted,
-        observations_state: SectionState::finished(omitted),
-    }
-}
-
 fn read(path: &OsStr, limit: usize) -> Result<Vec<u8>, (u8, String)> {
     read_input(path, limit).map_err(|error| (2, format!("cannot read {} ({error})", quote(path))))
 }
@@ -897,62 +874,38 @@ fn output_error(error: io::Error) -> (u8, String) {
     (2, format!("cannot write output ({error})"))
 }
 
-fn eval_report_options(args: &Args) -> ReportOptions {
-    if args.write {
-        ReportOptions::new()
-            .counts(false)
-            .findings(0)
-            .observations(0)
-            .refused_candidate(false)
-            .edit_map(false)
-    } else {
-        ReportOptions::new()
-            .counts(true)
-            .findings(args.findings_cap)
-            .observations(args.findings_cap)
-            .refused_candidate(args.detail)
-            .edit_map(false)
-    }
-}
-
 /// Report an operation that gave no result, and return its exit status.
 fn stop(
     out: &mut render::Output,
     args: &Args,
-    op_name: &str,
+    head: Head<'_>,
     paths: &[(&str, &OsStr)],
     error: OperationError,
 ) -> Result<u8, (u8, String)> {
-    let status = Status::Stopped(error);
-    render::stopped(out, args, op_name, paths, status)?;
+    let status = render::stopped(out, args, head.with_status(Status::Stopped(error)), paths)?;
     Ok(status.exit())
 }
 
-fn run_policy_evaluation(
+/// Check `file` against `policy`: write the accepted bytes for `--write`, else report.
+fn run_admission(
     out: &mut render::Output,
     args: &Args,
-    op_name: &str,
+    head: Head<'_>,
     policy: &Policy,
     file: &OsStr,
 ) -> Result<u8, (u8, String)> {
     let input = read(file, input_cap(args.caps))?;
-    let report_options = eval_report_options(args);
-    let evaluation =
-        match policy.evaluate_with_options(Input::utf8_bytes(&input), args.caps, &report_options) {
-            Ok(evaluation) => evaluation,
-            Err(error) => return stop(out, args, op_name, &[("path", file)], error),
-        };
-
-    let status = match evaluation.outcome() {
-        Outcome::Pass(_) => Status::Clear,
-        Outcome::Refuse(refused) => match refused.reason() {
-            text_policy::RefusalReason::InvalidEncoding(_) => Status::Invalid,
-            _ => Status::Refused,
-        },
+    let options = args.caps.with_diagnostic(args.detail);
+    let admission = match policy.admit(Input::utf8_bytes(&input), &options) {
+        Ok(admission) => admission,
+        Err(error) => return stop(out, args, head, &[("path", file)], error),
     };
-
-    if let Some(accepted) = evaluation.accepted()
-        && args.write
+    let status = match &admission {
+        Admission::Pass(_) => Status::Pass,
+        Admission::Refuse(_) => Status::Refuse,
+    };
+    if args.write
+        && let Admission::Pass(accepted) = &admission
     {
         let bytes = accepted.as_str().as_bytes();
         let limit = args.caps.output_bytes();
@@ -961,32 +914,64 @@ fn run_policy_evaluation(
                 resource: Resource::Output,
                 limit,
             };
-            return stop(out, args, op_name, &[("path", file)], error);
+            return stop(out, args, head, &[("path", file)], error);
         }
         let mut stdout = io::stdout().lock();
         stdout
             .write_all(bytes)
             .and_then(|()| stdout.flush())
             .map_err(output_error)?;
+        let repairs = accepted.repairs().records().len();
         eprintln!(
-            "{op_name}: pass | {} output byte{} | edition {}",
+            "{}: pass | {} output byte{} | {repairs} repair{} | edition {}",
+            head.name(),
             bytes.len(),
-            render::plural(bytes.len()),
-            accepted.edition().id()
+            render::s(bytes.len()),
+            render::s(repairs),
+            policy.edition().id()
         );
         return Ok(status.exit());
     }
+    let head = head.with_status(status);
+    let status = render::admission(out, args, head, file, &input, policy, &admission)?;
+    Ok(status.exit())
+}
 
-    render::evaluation(
-        out,
-        args,
-        op_name,
-        file,
-        &input,
-        policy,
-        &evaluation,
-        status,
-    )?;
+/// Count what `file` contains: characters as its detail for `inspect`, counts alone for
+/// `measure`.
+fn run_inspection(
+    out: &mut render::Output,
+    args: &Args,
+    operation: &'static str,
+    file: &OsStr,
+    edition: Edition,
+) -> Result<u8, (u8, String)> {
+    let head = Head::plain(operation, Status::Pass);
+    let input = read(file, input_cap(args.caps))?;
+    let detail = if operation == "measure" {
+        DetailRequest::NONE
+    } else {
+        DetailRequest {
+            characters: args.findings_cap,
+            skip_plain_whitespace: true,
+            ..DetailRequest::NONE
+        }
+    };
+    let request = InspectionRequest {
+        edition,
+        features: FeatureSelection::PROPERTIES,
+        detail,
+    };
+    let status = match inspect(Input::utf8_bytes(&input), &request, &args.caps) {
+        Ok(InspectionOutcome::Complete(inspection)) => {
+            render::inspection(out, args, head, edition, file, &input, Ok(&inspection))?
+        }
+        Ok(InspectionOutcome::InvalidEncoding(failure)) => {
+            let head = head.with_status(Status::Invalid);
+            render::inspection(out, args, head, edition, file, &input, Err(&failure))?
+        }
+        Err(error) => return stop(out, args, head, &[("path", file)], error),
+    };
     Ok(status.exit())
 }
 
@@ -1044,106 +1029,17 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             return Ok(0);
         }
         Operation::Inspect(file, edition) => {
-            let input = read(file, input_cap)?;
-            let options = ReportOptions::new()
-                .counts(true)
-                .observations(args.findings_cap);
-            match inspect_input(*edition, Input::utf8_bytes(&input), caps, &options) {
-                Ok(MeasureOutcome::Complete(report)) => {
-                    let status = Status::Clear;
-                    render::measure_report(
-                        &mut out,
-                        &args,
-                        *edition,
-                        "inspect",
-                        file,
-                        &input,
-                        Some(&report),
-                        None,
-                        None,
-                        status,
-                    )?;
-                    status.exit()
-                }
-                Ok(MeasureOutcome::InvalidEncoding(failure)) => {
-                    let status = Status::Invalid;
-                    let raw = raw_diagnostics(*edition, &input, args.findings_cap);
-                    render::measure_report(
-                        &mut out,
-                        &args,
-                        *edition,
-                        "inspect",
-                        file,
-                        &input,
-                        None,
-                        Some(&failure),
-                        Some(&raw),
-                        status,
-                    )?;
-                    status.exit()
-                }
-                Err(error) => stop(&mut out, &args, "inspect", &[("path", file)], error)?,
-            }
+            run_inspection(&mut out, &args, "inspect", file, *edition)?
         }
         Operation::Measure(file, edition) => {
-            let input = read(file, input_cap)?;
-            match measure_input(*edition, Input::utf8_bytes(&input), caps) {
-                Ok(MeasureOutcome::Complete(report)) => {
-                    let status = Status::Clear;
-                    render::measure_report(
-                        &mut out,
-                        &args,
-                        *edition,
-                        "measure",
-                        file,
-                        &input,
-                        Some(&report),
-                        None,
-                        None,
-                        status,
-                    )?;
-                    status.exit()
-                }
-                Ok(MeasureOutcome::InvalidEncoding(failure)) => {
-                    let status = Status::Invalid;
-                    render::measure_report(
-                        &mut out,
-                        &args,
-                        *edition,
-                        "measure",
-                        file,
-                        &input,
-                        None,
-                        Some(&failure),
-                        None,
-                        status,
-                    )?;
-                    status.exit()
-                }
-                Err(error) => stop(&mut out, &args, "measure", &[("path", file)], error)?,
-            }
+            run_inspection(&mut out, &args, "measure", file, *edition)?
         }
         Operation::Policy { policy, path } => {
-            let op_name = render::policy_label(policy);
-            return run_policy_evaluation(&mut out, &args, op_name, policy, path).and_then(
-                |code| {
-                    if !args.write {
-                        let mut stdout = io::stdout().lock();
-                        stdout
-                            .write_all(out.bytes())
-                            .and_then(|()| stdout.flush())
-                            .map_err(output_error)?;
-                    } else if !out.bytes().is_empty() {
-                        io::stderr()
-                            .lock()
-                            .write_all(out.bytes())
-                            .map_err(output_error)?;
-                    }
-                    Ok(code)
-                },
-            );
+            let head = Head::labelled("admit", render::policy_label(policy), Status::Pass);
+            run_admission(&mut out, &args, head, policy, path)?
         }
         Operation::Compare(before, after) => {
+            let head = Head::plain("compare", Status::Pass);
             // The input cap bounds both inputs together.
             let a = read(before, input_cap)?;
             let b = match input_cap.checked_sub(a.len()) {
@@ -1160,15 +1056,16 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                         .or((a.len() != b.len()).then_some(common));
                     let status = match difference {
                         Some(_) => Status::Different,
-                        None => Status::Clear,
+                        None => Status::Pass,
                     };
-                    render::compare(&mut out, &args, before, after, &a, &b, status, difference)?;
-                    status.exit()
+                    let head = head.with_status(status);
+                    render::compare(&mut out, &args, head, before, after, &a, &b, difference)?
+                        .exit()
                 }
                 Err(error) => stop(
                     &mut out,
                     &args,
-                    "compare",
+                    head,
                     &[("before", before), ("after", after)],
                     error,
                 )?,
@@ -1180,13 +1077,8 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
                 .action(RuleId::BIDI_CONTROLS_V1, Action::Reject)
                 .build()
                 .map_err(|e| (2, e.to_string()))?;
-            let code = run_policy_evaluation(&mut out, &args, "code-bidi", &policy, file)?;
-            let mut stdout = io::stdout().lock();
-            stdout
-                .write_all(out.bytes())
-                .and_then(|()| stdout.flush())
-                .map_err(output_error)?;
-            return Ok(code);
+            let head = Head::labelled("target", "code-bidi", Status::Pass);
+            run_admission(&mut out, &args, head, &policy, file)?
         }
         Operation::Anatomy {
             path,
@@ -1201,23 +1093,26 @@ fn run(args: Args) -> Result<u8, (u8, String)> {
             encoding,
         } => explain::run_explain(&mut out, &args, policy, path, range.clone(), *encoding)?,
         Operation::Target(Target::Terminal, file, edition) => {
+            let head = Head::labelled("target", "terminal", Status::Pass);
             let bytes = read(file, input_cap)?;
             match admit(bytes.len(), caps) {
                 Ok(()) => {
                     let check = terminal::check(*edition, &bytes, args.findings_cap);
-                    render::terminal(&mut out, &args, *edition, file, &bytes, &check)?;
-                    check.status.exit()
+                    let head = head.with_status(check.status);
+                    render::terminal(&mut out, &args, head, *edition, file, &bytes, &check)?.exit()
                 }
-                Err(error) => stop(&mut out, &args, "terminal", &[("path", file)], error)?,
+                Err(error) => stop(&mut out, &args, head, &[("path", file)], error)?,
             }
         }
     };
 
     if args.write {
-        io::stderr().lock().write_all(out.bytes())
+        io::stderr().lock().write_all(out.as_bytes())
     } else {
         let mut stdout = io::stdout().lock();
-        stdout.write_all(out.bytes()).and_then(|()| stdout.flush())
+        stdout
+            .write_all(out.as_bytes())
+            .and_then(|()| stdout.flush())
     }
     .map_err(output_error)?;
     Ok(exit)

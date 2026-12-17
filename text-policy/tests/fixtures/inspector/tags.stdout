@@ -1,10 +1,5 @@
-Custom: refused (tag-payloads@1 matched tag payload outside a flag or legacy language tag at source 1 bytes 7..31) | 31 bytes, 13 scalars, 19 UTF-16 units, 7 grapheme clusters | edition u18.0.0-e18.0-cldr49-r1
-  at source 1 bytes 7..31  tag payload (tag-payloads@1)
-  at source 1 bytes 7..11  TAG LATIN SMALL LETTER S (U+E0073, Cf, Default_Ignorable_Code_Point, Tag_Payload)
-  at source 1 bytes 11..15  TAG LATIN SMALL LETTER E (U+E0065, Cf, Default_Ignorable_Code_Point, Tag_Payload)
-  at source 1 bytes 15..19  TAG LATIN SMALL LETTER C (U+E0063, Cf, Default_Ignorable_Code_Point, Tag_Payload)
-  at source 1 bytes 19..23  TAG LATIN SMALL LETTER R (U+E0072, Cf, Default_Ignorable_Code_Point, Tag_Payload)
-  at source 1 bytes 23..27  TAG LATIN SMALL LETTER E (U+E0065, Cf, Default_Ignorable_Code_Point, Tag_Payload)
-  at source 1 bytes 27..31  TAG LATIN SMALL LETTER T (U+E0074, Cf, Default_Ignorable_Code_Point, Tag_Payload)
+Custom: refused (tag-payloads@1 matched tag payload outside a flag or legacy language tag at bytes 7..31) | edition u18.0.0-e18.0-cldr49-r1
+  Refused at the candidate check: 1 violation (tag-payloads@1 1)
+  bytes 7..31  tag-payloads@1 matched tag payload outside a flag or legacy language tag
+  Refused value at the candidate check  visible\u{E0073}\u{E0065}\u{E0063}\u{E0072}\u{E0065}\u{E0074}
   Source "tags.input"  visible\u{E0073}\u{E0065}\u{E0063}\u{E0072}\u{E0065}\u{E0074}
-  Refused candidate  visible\u{E0073}\u{E0065}\u{E0063}\u{E0072}\u{E0065}\u{E0074}

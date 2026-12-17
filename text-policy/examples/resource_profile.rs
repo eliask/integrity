@@ -5,8 +5,8 @@ use std::fmt;
 
 use text_policy::Edition;
 use text_policy::{
-    BomMode, Input, OperationError, Options, Outcome, PackId, PackSet, Policy, PolicyBuilder,
-    PresetId, Repertoire, ReportOptions, Resource,
+    Admission, BomMode, Input, OperationError, Options, PackId, PackSet, Policy, PolicyBuilder,
+    PresetId, Repertoire, Resource,
 };
 
 #[derive(Debug)]
@@ -29,7 +29,7 @@ struct Measurement {
     input_bytes: u64,
     outcome_label: String,
     ledger_len: Option<usize>,
-    /// The smallest storage cap under which the evaluation completes.
+    /// The smallest storage cap under which admission completes.
     storage_bytes: u64,
     options: Options,
 }
@@ -39,8 +39,7 @@ fn measure_single(
     profile: &Policy,
     input: Input<'_>,
     options: Options,
-    report: &ReportOptions,
-) -> Result<(Measurement, Option<String>), Box<dyn Error>> {
+) -> Result<Measurement, Box<dyn Error>> {
     let input_bytes = match input {
         Input::Str(s) => u64::try_from(s.len())?,
         Input::Utf8Bytes(b) | Input::Utf16LeBytes(b) | Input::Utf16BeBytes(b) => {
@@ -49,26 +48,25 @@ fn measure_single(
         Input::Utf16Units(u) => u64::try_from(u.len())?.saturating_mul(2),
     };
 
-    let eval = profile.evaluate_with_options(input, options, report)?;
+    let admission = profile.admit(input, &options)?;
 
-    let (outcome_label, ledger_len, accepted_preview) = match eval.outcome() {
-        Outcome::Pass(accepted) => (
-            String::from("Pass"),
-            Some(accepted.ledger().len()),
-            Some(accepted.as_str().to_owned()),
-        ),
-        Outcome::Refuse(refused) => (
-            format!("Refuse({})", refused.reason().describe(eval.edition())),
-            None,
-            None,
-        ),
+    let (outcome_label, ledger_len) = match &admission {
+        Admission::Pass(accepted) => (String::from("Pass"), Some(accepted.repairs().len())),
+        Admission::Refuse(refused) => {
+            let first = refused
+                .violations()
+                .first()
+                .map(|violation| violation.reason().describe(profile.edition()).to_string())
+                .unwrap_or_default();
+            (format!("Refuse({first})"), None)
+        }
     };
 
     // Every storage cap below the smallest that completes gives the storage capacity error.
     let (mut low, mut high) = (0, options.storage_bytes());
     while low < high {
         let mid = low + (high - low) / 2;
-        match profile.evaluate_with_options(input, options.with_storage_bytes(mid), report) {
+        match profile.admit(input, &options.with_storage_bytes(mid)) {
             Ok(_) => high = mid,
             Err(OperationError::Capacity {
                 resource: Resource::Storage,
@@ -77,23 +75,20 @@ fn measure_single(
             Err(err) => return Err(err.into()),
         }
     }
-    if profile.evaluate_with_options(input, options.with_storage_bytes(low), report)? != eval {
+    if profile.admit(input, &options.with_storage_bytes(low))? != admission {
         return fail(format!(
             "{scenario}: the result at the smallest storage cap differs"
         ));
     }
 
-    Ok((
-        Measurement {
-            scenario: String::from(scenario),
-            input_bytes,
-            outcome_label,
-            ledger_len,
-            storage_bytes: low,
-            options,
-        },
-        accepted_preview,
-    ))
+    Ok(Measurement {
+        scenario: String::from(scenario),
+        input_bytes,
+        outcome_label,
+        ledger_len,
+        storage_bytes: low,
+        options,
+    })
 }
 
 fn print_measurement(m: &Measurement, default_options: Options, len: u64) {
@@ -125,8 +120,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("edition: {}", Edition::U18_0_2026.id());
     println!();
 
-    let default_opts = ReportOptions::new();
-
     // 1. Clean ASCII prose under prose@1 + latin@1
     let prose_latin = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
@@ -134,12 +127,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .build()?;
     let ascii_input = "Plain ASCII field with no repairs.";
     let ascii_len = u64::try_from(ascii_input.len())?;
-    let (m1, _) = measure_single(
+    let m1 = measure_single(
         "1. Clean ASCII prose (prose@1 + latin@1)",
         &prose_latin,
         Input::str(ascii_input),
         Options::for_max_input(ascii_len),
-        &default_opts,
     )?;
     if m1.outcome_label != "Pass" || m1.ledger_len != Some(0) {
         return fail("expected scenario 1 to Pass with 0 ledger records");
@@ -154,12 +146,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .build()?;
     let multi_input = "Příliš žluťoučký café\r\nΚαλημε\u{301}ρα　東京";
     let multi_len = u64::try_from(multi_input.len())?;
-    let (m2, _) = measure_single(
+    let m2 = measure_single(
         "2. Multilingual NFD + CJK (prose@1 + MULTILINGUAL_LIMITED)",
         &prose_multi,
         Input::str(multi_input),
         Options::for_max_input(multi_len),
-        &default_opts,
     )?;
     if m2.outcome_label != "Pass" {
         return fail(format!(
@@ -200,13 +191,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         } else {
             defaults
         };
-        let (m, _) = measure_single(
-            label,
-            &prose_latin,
-            Input::str(input.as_str()),
-            run_options,
-            &default_opts,
-        )?;
+        let m = measure_single(label, &prose_latin, Input::str(input.as_str()), run_options)?;
         if m.outcome_label != "Pass" {
             return fail(format!("expected {label} to Pass, got {}", m.outcome_label));
         }
@@ -222,20 +207,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         dos_input.push('\u{0301}');
     }
     let dos_len = u64::try_from(dos_input.len())?;
-    let (m4, _) = measure_single(
+    let m4 = measure_single(
         "4. Combining-mark flood (\"a\" + U+0301 * 4_096)",
         &prose_latin,
         Input::str(dos_input.as_str()),
         Options::for_max_input(dos_len),
-        &default_opts,
     )?;
     print_measurement(&m4, Options::for_max_input(dos_len), dos_len);
     let limit = dos_len - 1;
-    match prose_latin.evaluate_with_options(
-        dos_input.as_str(),
-        Options::for_max_input(limit),
-        &default_opts,
-    ) {
+    match prose_latin.admit(dos_input.as_str(), &Options::for_max_input(limit)) {
         Err(err @ OperationError::InputTooLarge { .. }) => {
             println!("  one byte over the cap: {err}")
         }
@@ -259,12 +239,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         utf16le_bytes.extend_from_slice(&unit.to_le_bytes());
     }
     let utf16_len = u64::try_from(utf16le_bytes.len())?;
-    let (m5, _) = measure_single(
+    let m5 = measure_single(
         "5. UTF-16LE BOM + NFC (prose@1 + strip_encoded_signature)",
         &utf16_profile,
         Input::utf16_le_bytes(&utf16le_bytes),
         Options::for_max_input(utf16_len),
-        &default_opts,
     )?;
     if m5.outcome_label != "Pass" {
         return fail(format!(

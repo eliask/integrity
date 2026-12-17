@@ -13,12 +13,14 @@ use std::ops::Range;
 
 use bounded_unicode::Meter;
 use text_policy::Edition;
+use text_policy::inspection::{
+    DetailRequest, FeatureKind, FeatureSelection, InspectionOutcome, InspectionRequest, inspect,
+};
 use text_policy::{
-    Action, Attribution, BuildError, Class, DecidingTarget, DecompositionTag, FindingKind,
-    FitBoundary, Input, LimitBounds, Offset, OperationError, Options, Outcome, PackId, PackSet,
-    Policy, PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason,
-    RepairConflictCause, RepairLedger, Repertoire, ReportOptions, Resource, RuleId, SectionState,
-    SourceId, Span, SpanSet, Unit,
+    Accepted, Action, Admission, Attribution, BuildError, CheckPoint, Class, ConflictCause,
+    DecompositionTag, Direction, Input, LimitBounds, Location, MatchKind, Offset, OperationError,
+    Options, PackId, PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire,
+    Resource, RuleId, SourceId, Span, SpanSet, Subject, Unit, WITNESSES,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -58,15 +60,15 @@ fn unrestricted_policy(actions: impl IntoIterator<Item = (RuleId, Action)>) -> P
 
 const FULL: Options = Options::for_max_input(1_048_576);
 
-/// The smallest storage cap under which `evaluate` completes, searched up to `options`'s cap.
+/// The smallest storage cap under which `admit` completes, searched up to `options`'s cap.
 fn smallest_storage<T>(
     options: Options,
-    evaluate: impl Fn(Options) -> Result<T, OperationError>,
+    admit: impl Fn(Options) -> Result<T, OperationError>,
 ) -> u64 {
     let (mut low, mut high) = (0, options.storage_bytes());
     while low < high {
         let mid = low + (high - low) / 2;
-        if evaluate(options.with_storage_bytes(mid)).is_ok() {
+        if admit(options.with_storage_bytes(mid)).is_ok() {
             high = mid;
         } else {
             low = mid + 1;
@@ -75,30 +77,114 @@ fn smallest_storage<T>(
     low
 }
 
-fn minimal_options() -> ReportOptions {
-    ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0)
-        .refused_candidate(false)
-        .edit_map(false)
+fn admit<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Admission<'a> {
+    policy.admit(input, &FULL).unwrap()
 }
 
-fn full_options() -> ReportOptions {
-    ReportOptions::new()
-        .counts(true)
-        .findings(64)
-        .observations(64)
-        .refused_candidate(true)
-        .edit_map(true)
+/// Whether `policy` accepts `input` under [`FULL`].
+fn passes<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> bool {
+    matches!(admit(policy, input), Admission::Pass(_))
+}
+
+/// The text `policy` accepts, failing the test with the violations if it refuses.
+fn accept<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Accepted<'a> {
+    match admit(policy, input) {
+        Admission::Pass(accepted) => accepted,
+        Admission::Refuse(refused) => panic!("refused: {:?}", witnesses(&refused)),
+    }
+}
+
+/// The refusal of `input` under `options`, failing the test if `policy` accepts it.
+fn refuse_with<'a>(policy: &Policy, input: impl Into<Input<'a>>, options: &Options) -> Refused {
+    match policy.admit(input, options).unwrap() {
+        Admission::Refuse(refused) => refused,
+        Admission::Pass(accepted) => panic!("passed as {:?}", accepted.as_str()),
+    }
+}
+
+/// The refusal of `input` under [`FULL`], keeping the refused text.
+fn refuse<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Refused {
+    refuse_with(policy, input, &FULL.with_diagnostic(true))
+}
+
+/// Each kept violation as `SUBJECT LOCATION`, such as `controls@1 E[0,1)`. A repair conflict adds
+/// its cause after the rule, and a limit its bound and actual length: `bytes:max=6:8 field`.
+fn witnesses(refused: &Refused) -> Vec<String> {
+    refused
+        .violations()
+        .iter()
+        .map(|violation| {
+            let subject = match *violation.reason() {
+                Reason::InvalidEncoding(_) => "encoding".to_owned(),
+                Reason::Rule { id, .. } => id.as_str().to_owned(),
+                Reason::OutsideRepertoire { .. } => "repertoire@1".to_owned(),
+                Reason::RepairConflict {
+                    id,
+                    cause: ConflictCause::StillMatches,
+                } => format!("{id} still-matches"),
+                Reason::RepairConflict {
+                    id,
+                    cause: ConflictCause::ChangesGraphemeSegmentation,
+                } => format!("{id} segmentation"),
+                Reason::Limit {
+                    unit,
+                    direction,
+                    bound,
+                    actual,
+                } => format!("{}:{}={bound}:{actual}", unit.id(), direction.id()),
+                other => panic!("unexpected reason: {other:?}"),
+            };
+            let span = |span: &Span| format!("[{},{})", span.start(), span.end());
+            let location = match violation.location() {
+                Location::Exact(exact) => format!("E{}", span(exact)),
+                Location::Disjoint(set) => {
+                    format!("D{}", set.spans().iter().map(span).collect::<String>())
+                }
+                Location::Covering(covering) => format!("C{}", span(covering)),
+                Location::WholeField => "field".to_owned(),
+                other => panic!("unexpected location: {other:?}"),
+            };
+            format!("{subject} {location}")
+        })
+        .collect()
+}
+
+/// Assert that `refused` fails `at` with violations of `rule` only, the first at `location` for
+/// `kind`: what a policy rejecting `rule` alone reports.
+fn assert_rule_refusal(
+    refused: &Refused,
+    at: CheckPoint,
+    rule: RuleId,
+    location: Location,
+    kind: MatchKind,
+    context: &str,
+) {
+    assert_eq!(refused.at(), at, "{context}");
+    assert_eq!(
+        refused.count(Subject::Rule(rule)),
+        refused.total(),
+        "{context}: {:?}",
+        witnesses(refused)
+    );
+    let first = &refused.violations()[0];
+    assert_eq!(first.location(), &location, "{context}");
+    assert_eq!(
+        first.reason(),
+        &Reason::Rule { id: rule, kind },
+        "{context}"
+    );
 }
 
 fn span(start: Offset, end: Offset) -> Span {
     Span::new(ORIG, start, end).unwrap()
 }
 
-fn scalar_kind(scalar: char) -> FindingKind {
-    FindingKind::Scalar {
+fn exact(start: Offset, end: Offset) -> Location {
+    Location::Exact(span(start, end))
+}
+
+fn scalar_kind(scalar: char) -> MatchKind {
+    MatchKind::Scalar {
         scalar,
         classes: Edition::U18_0_2026.classes(scalar),
     }
@@ -282,8 +368,8 @@ fn independent_scalar_matches(input: &str, pred: impl Fn(char) -> bool) -> Vec<R
         .collect()
 }
 
-fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, FindingKind)> {
-    let scalar_findings = |pred: fn(char) -> bool| -> Vec<(Range<usize>, FindingKind)> {
+fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
+    let scalar_findings = |pred: fn(char) -> bool| -> Vec<(Range<usize>, MatchKind)> {
         input
             .char_indices()
             .filter(|&(_, ch)| pred(ch))
@@ -296,9 +382,9 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
             .into_iter()
             .map(|r| {
                 let kind = if r.len() == 2 {
-                    FindingKind::CrLf
+                    MatchKind::CrLf
                 } else {
-                    FindingKind::Cr
+                    MatchKind::Cr
                 };
                 (r, kind)
             })
@@ -311,13 +397,13 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         while i < bytes.len() {
             let ch = input[i..].chars().next().unwrap();
             if ch == '\r' && bytes.get(i + 1) == Some(&b'\n') {
-                out.push((i..i + 2, FindingKind::CrLf));
+                out.push((i..i + 2, MatchKind::CrLf));
                 i += 2;
             } else if ch == '\r' {
-                out.push((i..i + 1, FindingKind::Cr));
+                out.push((i..i + 1, MatchKind::Cr));
                 i += 1;
             } else if LINE_BREAKS.contains(&ch) {
-                out.push((i..i + ch.len_utf8(), FindingKind::HardBreak { scalar: ch }));
+                out.push((i..i + ch.len_utf8(), MatchKind::HardBreak { scalar: ch }));
                 i += ch.len_utf8();
             } else {
                 i += ch.len_utf8();
@@ -348,7 +434,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
     if rule == RuleId::LINE_END_WHITESPACE_V1 {
         return independent_line_ends(input)
             .into_iter()
-            .map(|r| (r, FindingKind::LineEndWhitespace))
+            .map(|r| (r, MatchKind::LineEndWhitespace))
             .collect();
     }
     if rule == RuleId::OUTER_WHITESPACE_V1 {
@@ -358,7 +444,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         return [0..start, end..input.len()]
             .into_iter()
             .filter(|r| !r.is_empty())
-            .map(|r| (r, FindingKind::OuterWhitespace))
+            .map(|r| (r, MatchKind::OuterWhitespace))
             .collect();
     }
     if rule == RuleId::REPEATED_SPACES_V1 {
@@ -369,7 +455,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
                 let &(start, first) = run.first()?;
                 let &(last, scalar) = run.last()?;
                 (run.len() >= 2 && HORIZONTAL.contains(&first))
-                    .then_some((start..last + scalar.len_utf8(), FindingKind::RepeatedSpaces))
+                    .then_some((start..last + scalar.len_utf8(), MatchKind::RepeatedSpaces))
             })
             .collect();
     }
@@ -416,65 +502,62 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Fin
         Edition::U18_0_2026
             .normalization_changes(input, true, &mut NoopMeter, |change, _| {
                 let start = change.start();
-                out.push((start..start + change.source().len(), FindingKind::NonNfc));
+                out.push((start..start + change.source().len(), MatchKind::NonNfc));
                 Ok(())
             })
             .unwrap();
         return out;
     }
 
-    // Complex Unicode-table matchers probed in isolation so the multi-pass
-    // pipeline, matcher priority, conflicts, NFC boundaries, and limits remain
-    // independent of the compiled matcher plan.
-    let single = PolicyBuilder::new(Edition::U18_0_2026)
-        .repertoire(Repertoire::unrestricted())
-        .action(rule, Action::Reject)
-        .build()
-        .unwrap();
-    let ev = single
-        .evaluate_with_options(input, FULL, &full_options())
-        .unwrap();
-    ev.report()
-        .findings()
+    // Complex Unicode-table matchers are probed in isolation, through inspection, so the
+    // multi-pass pipeline, the stages, conflicts, NFC boundaries, and limits remain independent
+    // of the compiled matcher plan.
+    inspected_matches(rule, input)
+}
+
+/// The matches of `rule` on `input` that inspection reports.
+fn inspected_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
+    let mut request = InspectionRequest::new(Edition::U18_0_2026);
+    request.features = FeatureSelection::PROPERTIES.with_rule(rule);
+    request.detail = DetailRequest {
+        occurrences: usize::MAX,
+        occurrences_per_feature: usize::MAX,
+        ..DetailRequest::NONE
+    };
+    let InspectionOutcome::Complete(inspection) = inspect(input, &request, &FULL).unwrap() else {
+        panic!("{input:?} is valid UTF-8");
+    };
+    let occurrences = inspection.occurrences();
+    assert!(!occurrences.is_truncated());
+    occurrences
+        .items()
         .iter()
-        .filter(|f| f.matcher() == PolicyMatcher::Rule(rule))
-        .map(|f| {
-            let range = match f.attribution() {
-                Attribution::Exact(sp) => {
-                    usize::try_from(sp.start()).unwrap()..usize::try_from(sp.end()).unwrap()
-                }
-                other => panic!("unexpected single-rule attribution: {other:?}"),
-            };
-            (range, f.kind())
+        .filter(|occurrence| occurrence.feature() == FeatureKind::Rule(rule))
+        .map(|occurrence| {
+            let location = occurrence.location();
+            let range = usize::try_from(location.start()).unwrap()
+                ..usize::try_from(location.end()).unwrap();
+            (range, occurrence.kind().unwrap())
         })
         .collect()
 }
 
-fn independent_repertoire_matches(
-    packs: &PackSet,
-    input: &str,
-) -> Vec<(Range<usize>, FindingKind)> {
+/// The number of matches of the repertoire of `packs` alone on `input`: the violations of a
+/// policy with that repertoire and no rules.
+fn repertoire_matches(packs: &PackSet, input: &str) -> u64 {
     let single = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::packs(*packs))
         .build()
         .unwrap();
-    let ev = single
-        .evaluate_with_options(input, FULL, &full_options())
-        .unwrap();
-    ev.report()
-        .findings()
-        .iter()
-        .filter(|f| f.matcher() == PolicyMatcher::Repertoire)
-        .map(|f| {
-            let range = match f.attribution() {
-                Attribution::Exact(sp) => {
-                    usize::try_from(sp.start()).unwrap()..usize::try_from(sp.end()).unwrap()
-                }
-                other => panic!("unexpected repertoire attribution: {other:?}"),
-            };
-            (range, f.kind())
-        })
-        .collect()
+    match admit(&single, input) {
+        Admission::Pass(_) => 0,
+        Admission::Refuse(refused) => {
+            assert_eq!(refused.at(), CheckPoint::Candidate);
+            let count = refused.count(Subject::Repertoire);
+            assert_eq!(count, refused.total());
+            count
+        }
+    }
 }
 
 struct ReferenceField {
@@ -482,12 +565,16 @@ struct ReferenceField {
     boundaries: Vec<Option<usize>>,
 }
 
+/// What the reference admits: the accepted text, or the stage that fails first with every
+/// subject that has violations there, in catalogue order, and their number where the reference
+/// counts them. It counts every match of a rule, the repertoire and each limit; it does not count
+/// the grapheme conflicts of a repair.
 #[derive(Debug, PartialEq, Eq)]
 enum RefOutcome {
     Pass(String),
     Refuse {
-        class: RefusalClass,
-        target: DecidingTarget,
+        at: CheckPoint,
+        subjects: Vec<(Subject, Option<u64>)>,
     },
 }
 
@@ -514,7 +601,8 @@ impl ReferenceField {
         output.push_str(&self.candidate[span_range]);
     }
 
-    fn repair(&mut self, rule: RuleId) -> Result<(), (RefusalClass, DecidingTarget)> {
+    /// Apply `rule`'s repair, or fail its stage when it would change grapheme boundaries.
+    fn repair(&mut self, rule: RuleId) -> Result<(), CheckPoint> {
         let input = &self.candidate;
         let edits: Vec<Range<usize>> = if rule == RuleId::NON_NFC_V1 {
             independent_rule_matches(RuleId::NON_NFC_V1, input)
@@ -549,10 +637,7 @@ impl ReferenceField {
         };
 
         if rule == RuleId::LINE_END_WHITESPACE_V1 && line_end_marks_conflict(input) {
-            return Err((
-                RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation),
-                DecidingTarget::Rule(rule),
-            ));
+            return Err(CheckPoint::Repair(rule));
         }
 
         let mut next = String::new();
@@ -612,10 +697,7 @@ impl ReferenceField {
         if !edits.is_empty() {
             let original = clusters(input);
             if segmentation_changed(input, &next, &original, unchanged) {
-                return Err((
-                    RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation),
-                    DecidingTarget::Rule(rule),
-                ));
+                return Err(CheckPoint::Repair(rule));
             }
         }
         for boundary in &mut self.boundaries {
@@ -626,43 +708,11 @@ impl ReferenceField {
     }
 }
 
-/// Every matcher in the order admission checks them.
-const MATCHER_ORDER: [PolicyMatcher; 25] = [
-    PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
-    PolicyMatcher::Rule(RuleId::EMOJI_V1),
-    PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
-    PolicyMatcher::Rule(RuleId::INVISIBLES_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
-    PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
-    PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
-    PolicyMatcher::Rule(RuleId::PRIVATE_USE_V1),
-    PolicyMatcher::Rule(RuleId::UNASSIGNED_V1),
-    PolicyMatcher::Rule(RuleId::NON_NFC_V1),
-    PolicyMatcher::Rule(RuleId::CR_V1),
-    PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1),
-    PolicyMatcher::Rule(RuleId::PASTE_DEBRIS_V1),
-    PolicyMatcher::Rule(RuleId::SPACE_VARIANTS_V1),
-    PolicyMatcher::Rule(RuleId::HYPHEN_VARIANTS_V1),
-    PolicyMatcher::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
-    PolicyMatcher::Rule(RuleId::LINE_END_WHITESPACE_V1),
-    PolicyMatcher::Rule(RuleId::OUTER_WHITESPACE_V1),
-    PolicyMatcher::Rule(RuleId::REPEATED_SPACES_V1),
-    PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
-    PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
-    PolicyMatcher::Rule(RuleId::BLANK_V1),
-    PolicyMatcher::Repertoire,
-    PolicyMatcher::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
-];
-
-fn matcher_rank(matcher: &PolicyMatcher) -> usize {
-    MATCHER_ORDER
-        .iter()
-        .position(|candidate| candidate == matcher)
-        .unwrap()
-}
-
-fn reference_evaluate(policy: &Policy, input: &str) -> RefOutcome {
+/// What `policy` admits for `input`, computed independently of the compiled plan: the
+/// preliminary repairs in fixed order, the candidate check, NFC, then the output check with the
+/// repair postconditions and every length limit. A stage that fails reports every subject with
+/// violations there.
+fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
     let mut field = ReferenceField::new(input);
     let has_repair = |r: RuleId| policy.action(r) == Action::Repair;
     let has_reject = |r: RuleId| policy.action(r) == Action::Reject;
@@ -676,93 +726,90 @@ fn reference_evaluate(policy: &Policy, input: &str) -> RefOutcome {
         RuleId::OUTER_WHITESPACE_V1,
     ] {
         if has_repair(rule)
-            && let Err((class, target)) = field.repair(rule)
+            && let Err(at) = field.repair(rule)
         {
-            return RefOutcome::Refuse { class, target };
+            return RefOutcome::Refuse {
+                at,
+                subjects: vec![(Subject::Rule(rule), None)],
+            };
         }
     }
 
-    let check_guard =
-        |candidate: &str, include_repairs: bool| -> Option<(RefusalClass, DecidingTarget)> {
-            let mut matchers: Vec<PolicyMatcher> = RuleId::ALL
-                .iter()
-                .copied()
-                .filter(|&r| has_reject(r) || (include_repairs && has_repair(r)))
-                .map(PolicyMatcher::Rule)
-                .collect();
-            if policy.repertoire().pack_set().is_some() {
-                matchers.push(PolicyMatcher::Repertoire);
-            }
-            matchers.sort_by_key(matcher_rank);
-
-            for matcher in matchers {
-                match matcher {
-                    PolicyMatcher::Rule(rule) => {
-                        if !independent_rule_matches(rule, candidate).is_empty() {
-                            if include_repairs && has_repair(rule) {
-                                return Some((
-                                    RefusalClass::RepairConflict(RepairConflictCause::StillMatches),
-                                    DecidingTarget::Rule(rule),
-                                ));
-                            }
-                            return Some((RefusalClass::Rule, DecidingTarget::Rule(rule)));
-                        }
-                    }
-                    PolicyMatcher::Repertoire => {
-                        let packs = policy.repertoire().pack_set().unwrap();
-                        if !independent_repertoire_matches(packs, candidate).is_empty() {
-                            return Some((RefusalClass::Rule, DecidingTarget::Repertoire));
-                        }
-                    }
-                    other => panic!("unexpected PolicyMatcher: {other:?}"),
+    // The rules and repertoire a stage checks that match `text`, in catalogue order, with the
+    // repertoire just before `mixed-script-words@1`.
+    let matches = |text: &str, include_repairs: bool| -> Vec<(Subject, Option<u64>)> {
+        let mut found = Vec::new();
+        for &rule in RuleId::ALL {
+            if rule == RuleId::MIXED_SCRIPT_WORDS_V1
+                && let Some(packs) = policy.repertoire().pack_set()
+            {
+                let count = repertoire_matches(packs, text);
+                if count > 0 {
+                    found.push((Subject::Repertoire, Some(count)));
                 }
             }
-            None
+            if has_reject(rule) || (include_repairs && has_repair(rule)) {
+                let count = independent_rule_matches(rule, text).len() as u64;
+                if count > 0 {
+                    found.push((Subject::Rule(rule), Some(count)));
+                }
+            }
+        }
+        found
+    };
+
+    let candidate = matches(&field.candidate, false);
+    if !candidate.is_empty() {
+        return RefOutcome::Refuse {
+            at: CheckPoint::Candidate,
+            subjects: candidate,
         };
-
-    if let Some((class, target)) = check_guard(&field.candidate, false) {
-        return RefOutcome::Refuse { class, target };
     }
 
-    if has_repair(RuleId::NON_NFC_V1)
-        && let Err((class, target)) = field.repair(RuleId::NON_NFC_V1)
-    {
-        return RefOutcome::Refuse { class, target };
+    if has_repair(RuleId::NON_NFC_V1) {
+        field
+            .repair(RuleId::NON_NFC_V1)
+            .unwrap_or_else(|_| panic!("NFC changed grapheme boundaries in {input:?}"));
     }
 
-    if let Some((class, target)) = check_guard(&field.candidate, true) {
-        return RefOutcome::Refuse { class, target };
-    }
-
-    let output = &field.candidate;
+    let mut output = matches(&field.candidate, true);
+    let text = &field.candidate;
     let counts = [
-        (Unit::Bytes, output.len() as u64),
-        (Unit::Scalars, output.chars().count() as u64),
-        (Unit::Utf16Units, output.encode_utf16().count() as u64),
-        (Unit::Graphemes, clusters(output).len() as u64),
+        (Unit::Bytes, text.len() as u64),
+        (Unit::Scalars, text.chars().count() as u64),
+        (Unit::Utf16Units, text.encode_utf16().count() as u64),
+        (Unit::Graphemes, clusters(text).len() as u64),
     ];
     for (unit, actual) in counts {
         if let Some(max) = policy.limit(unit).max
             && actual > max
         {
-            return RefOutcome::Refuse {
-                class: RefusalClass::MaxLimitExceeded,
-                target: DecidingTarget::MaxLimit { unit, bound: max },
+            let subject = Subject::Limit {
+                unit,
+                direction: Direction::Max,
             };
+            output.push((subject, Some(1)));
         }
     }
     for (unit, actual) in counts {
         if let Some(min) = policy.limit(unit).min
             && actual < min
         {
-            return RefOutcome::Refuse {
-                class: RefusalClass::MinLimitNotMet,
-                target: DecidingTarget::MinLimit { unit, bound: min },
+            let subject = Subject::Limit {
+                unit,
+                direction: Direction::Min,
             };
+            output.push((subject, Some(1)));
         }
     }
-
-    RefOutcome::Pass(field.candidate)
+    if output.is_empty() {
+        RefOutcome::Pass(field.candidate)
+    } else {
+        RefOutcome::Refuse {
+            at: CheckPoint::Output,
+            subjects: output,
+        }
+    }
 }
 
 #[test]
@@ -861,19 +908,21 @@ fn reference_single_field_matches_compiled_evaluator() {
         "1234567890123456789012345",
     ];
 
-    for policy in &policies {
-        let profile = policy.clone();
+    for policy in policies {
         for input in &inputs {
-            let expected = reference_evaluate(policy, input);
-            let ev = profile
-                .evaluate_with_options(*input, FULL, &full_options())
-                .unwrap();
-            let actual = match ev.outcome() {
-                Outcome::Pass(acc) => RefOutcome::Pass(acc.as_str().to_owned()),
-                Outcome::Refuse(r) => RefOutcome::Refuse {
-                    class: r.deciding_refusal().class(),
-                    target: *r.deciding_refusal().target(),
-                },
+            let expected = reference_admit(&policy, input);
+            let actual = match admit(&policy, *input) {
+                Admission::Pass(accepted) => RefOutcome::Pass(accepted.as_str().to_owned()),
+                Admission::Refuse(refused) => {
+                    let counted = !matches!(refused.at(), CheckPoint::Repair(_));
+                    RefOutcome::Refuse {
+                        at: refused.at(),
+                        subjects: refused
+                            .counts()
+                            .map(|(subject, count)| (subject, counted.then_some(count)))
+                            .collect(),
+                    }
+                }
             };
             assert_eq!(actual, expected, "policy={policy:?}, input={input:?}");
         }
@@ -881,24 +930,18 @@ fn reference_single_field_matches_compiled_evaluator() {
 }
 
 #[test]
-fn matcher_priority_beats_source_position_and_builder_order() {
+fn violations_follow_source_position_and_catalogue_order_not_builder_order() {
     for rules in [
         [RuleId::OUTER_WHITESPACE_V1, RuleId::HYPHEN_VARIANTS_V1],
         [RuleId::HYPHEN_VARIANTS_V1, RuleId::OUTER_WHITESPACE_V1],
     ] {
         let profile = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
-        let ev = profile
-            .evaluate_with_options(" \u{2011}", FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse");
-        };
-        assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
+        let refused = refuse(&profile, " \u{2011}");
+        assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::HYPHEN_VARIANTS_V1)
+            witnesses(&refused),
+            ["outer-whitespace@1 E[0,1)", "hyphen-variants@1 E[1,4)"]
         );
-        assert_eq!(refused.attribution(), &Attribution::Exact(span(1, 4)));
     }
 
     for rules in [
@@ -906,18 +949,12 @@ fn matcher_priority_beats_source_position_and_builder_order() {
         [RuleId::BIDI_CONTROLS_V1, RuleId::CONTROLS_V1],
     ] {
         let profile = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
-        let ev = profile
-            .evaluate_with_options("\0\u{202E}x", FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse");
-        };
-        assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
+        let refused = refuse(&profile, "\0\u{202E}x");
+        assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::BIDI_CONTROLS_V1)
+            witnesses(&refused),
+            ["controls@1 E[0,1)", "bidi-controls@1 E[1,4)"]
         );
-        assert_eq!(refused.attribution(), &Attribution::Exact(span(1, 4)));
     }
 }
 
@@ -941,7 +978,7 @@ fn a_run_refusal_is_the_same_beside_a_later_matcher() {
                 .build()
                 .unwrap(),
             format!("{tail}p\u{0430}"),
-            DecidingTarget::Rule(RuleId::OUTER_WHITESPACE_V1),
+            Subject::Rule(RuleId::OUTER_WHITESPACE_V1),
         ),
         (
             PolicyBuilder::new(Edition::U18_0_2026)
@@ -956,7 +993,7 @@ fn a_run_refusal_is_the_same_beside_a_later_matcher() {
                 .build()
                 .unwrap(),
             format!("a{tail}p\u{0430}"),
-            DecidingTarget::Rule(RuleId::REPEATED_SPACES_V1),
+            Subject::Rule(RuleId::REPEATED_SPACES_V1),
         ),
         (
             PolicyBuilder::new(Edition::U18_0_2026)
@@ -969,7 +1006,7 @@ fn a_run_refusal_is_the_same_beside_a_later_matcher() {
                 .build()
                 .unwrap(),
             format!("{marks}a"),
-            DecidingTarget::Repertoire,
+            Subject::Repertoire,
         ),
         (
             PolicyBuilder::new(Edition::U18_0_2026)
@@ -982,7 +1019,7 @@ fn a_run_refusal_is_the_same_beside_a_later_matcher() {
                 .build()
                 .unwrap(),
             format!("a{marks}b"),
-            DecidingTarget::Repertoire,
+            Subject::Repertoire,
         ),
         (
             PolicyBuilder::new(Edition::U18_0_2026)
@@ -996,32 +1033,33 @@ fn a_run_refusal_is_the_same_beside_a_later_matcher() {
                 .build()
                 .unwrap(),
             format!("p\u{0430}{marks}b"),
-            DecidingTarget::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
+            Subject::Rule(RuleId::MIXED_SCRIPT_WORDS_V1),
         ),
     ];
 
-    for (only_policy, both_policy, input, target) in cases {
-        let p_only = only_policy;
-        let p_both = both_policy;
+    for (only_policy, both_policy, input, subject) in cases {
+        // The run's matcher alone refuses on `subject`, first at an exact span.
+        let only = refuse(&only_policy, input.as_str());
+        let first = &only.violations()[0];
+        assert_eq!(first.reason().subject(), subject, "{subject:?}");
+        assert!(
+            matches!(first.location(), Location::Exact(_)),
+            "{subject:?}"
+        );
 
-        // Both policies refuse on `target`, with the same deciding refusal and attribution.
-        let ev_only = p_only
-            .evaluate_with_options(Input::str(&input), FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(r_only) = ev_only.outcome() else {
-            panic!("expected Refuse on p_only");
-        };
-        assert_eq!(r_only.deciding_refusal().target(), &target);
-        assert!(matches!(r_only.attribution(), Attribution::Exact(_)));
-
-        let ev_both = p_both
-            .evaluate_with_options(Input::str(&input), FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(r_both) = ev_both.outcome() else {
-            panic!("expected Refuse on p_both");
-        };
-        assert_eq!(r_both.deciding_refusal(), r_only.deciding_refusal());
-        assert_eq!(r_both.attribution(), r_only.attribution());
+        // Beside mixed-script-words@1 the run's violations are the same, at the same stage.
+        let both = refuse(&both_policy, input.as_str());
+        assert_eq!(both.at(), only.at(), "{subject:?}");
+        for (counted, count) in only.counts() {
+            assert_eq!(both.count(counted), count, "{subject:?}: {counted:?}");
+        }
+        assert_eq!(
+            both.violations()
+                .iter()
+                .find(|violation| violation.reason().subject() == subject),
+            Some(first),
+            "{subject:?}"
+        );
     }
 }
 
@@ -1032,28 +1070,26 @@ fn nfc_reject_and_repair_fit_a_long_combining_run_in_default_storage() {
 
     for action in [Action::Reject, Action::Repair] {
         let profile = unrestricted_policy([(RuleId::NON_NFC_V1, action)]);
-        let evaluate = |options| {
-            profile.evaluate_with_options(Input::str(&input), options, &minimal_options())
-        };
+        let admit = |options: Options| profile.admit(Input::str(&input), &options);
 
         // The already-NFC run passes under the default caps.
-        let ev = evaluate(defaults).unwrap();
-        let acc = ev.accepted().unwrap_or_else(|| {
-            panic!(
-                "expected Pass on already-NFC combining run, got {:?}",
-                ev.outcome()
-            )
-        });
+        let admission = admit(defaults).unwrap();
+        let Admission::Pass(acc) = &admission else {
+            panic!("expected Pass on already-NFC combining run, got {admission:?}");
+        };
         assert_eq!(acc.as_str(), input);
-        assert!(acc.ledger().is_empty());
+        assert!(acc.repairs().is_empty());
 
         // Normalization needs storage; one byte less than it needs refuses with no result.
-        let needed = smallest_storage(defaults, evaluate);
+        let needed = smallest_storage(defaults, admit);
         assert!(needed > 0, "{action:?}");
         assert!(needed < defaults.storage_bytes(), "{action:?}");
-        assert_eq!(evaluate(defaults.with_storage_bytes(needed)).unwrap(), ev);
         assert_eq!(
-            evaluate(defaults.with_storage_bytes(needed - 1)),
+            admit(defaults.with_storage_bytes(needed)).unwrap(),
+            admission
+        );
+        assert_eq!(
+            admit(defaults.with_storage_bytes(needed - 1)),
             Err(OperationError::Capacity {
                 resource: Resource::Storage,
                 limit: needed - 1,
@@ -1097,7 +1133,7 @@ fn repairs_preflight_output_capacity_before_materialization() {
 
         let options = Options::for_max_input(input.len() as u64).with_output_bytes(cap);
         assert_eq!(
-            profile.evaluate_with_options(Input::str(input), options, &minimal_options()),
+            profile.admit(Input::str(input), &options),
             Err(OperationError::Capacity {
                 resource: Resource::Output,
                 limit: cap,
@@ -1122,12 +1158,6 @@ fn decision_monotonicity_across_input_output_and_storage_caps() {
         .build()
         .unwrap();
 
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    enum Snap {
-        Pass(String, RepairLedger),
-        Refuse(RefusalClass, DecidingTarget),
-    }
-
     for input in [
         "ok",
         "e\u{0301}\r ",
@@ -1139,7 +1169,9 @@ fn decision_monotonicity_across_input_output_and_storage_caps() {
         let output_caps = [0u64, 1, 4, input.len() as u64, 64];
         let storage_caps = [0u64, 128, 512, 2048, 8192, 65_536];
 
-        let mut expected_final: Option<Snap> = None;
+        // Every call that finishes gives this same admission: the decision, the accepted text
+        // and its ledger, or the same violations at the same stage.
+        let mut expected_final: Option<Admission<'_>> = None;
         let mut decided =
             vec![vec![vec![false; storage_caps.len()]; output_caps.len()]; input_caps.len()];
 
@@ -1149,12 +1181,8 @@ fn decision_monotonicity_across_input_output_and_storage_caps() {
                     let options = Options::for_max_input(ib)
                         .with_output_bytes(ob)
                         .with_storage_bytes(st);
-                    let ev = profile.evaluate_with_options(
-                        Input::utf8_bytes(input.as_bytes()),
-                        options,
-                        &minimal_options(),
-                    );
-                    let is_decided = match ev {
+                    let admission = profile.admit(Input::utf8_bytes(input.as_bytes()), &options);
+                    let is_decided = match admission {
                         Err(err) => {
                             assert!(
                                 matches!(
@@ -1174,20 +1202,11 @@ fn decision_monotonicity_across_input_output_and_storage_caps() {
                             );
                             false
                         }
-                        Ok(ev) => {
-                            let snap = match ev.outcome() {
-                                Outcome::Pass(acc) => {
-                                    Snap::Pass(acc.as_str().to_owned(), acc.ledger().clone())
-                                }
-                                Outcome::Refuse(r) => Snap::Refuse(
-                                    r.deciding_refusal().class(),
-                                    *r.deciding_refusal().target(),
-                                ),
-                            };
+                        Ok(admission) => {
                             if let Some(prev) = &expected_final {
-                                assert_eq!(prev, &snap, "{input:?} at {options:?}");
+                                assert_eq!(prev, &admission, "{input:?} at {options:?}");
                             } else {
-                                expected_final = Some(snap);
+                                expected_final = Some(admission);
                             }
                             true
                         }
@@ -1208,7 +1227,7 @@ fn decision_monotonicity_across_input_output_and_storage_caps() {
 }
 
 #[test]
-fn all_units_measure_final_output_and_fit_complete_prefixes() {
+fn all_units_measure_the_final_output() {
     // Repaired "e\u{0301} 😀\r\n" -> "é 😀\n": 8 bytes, 4 scalars, 5 utf16, 4 graphemes.
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
@@ -1244,39 +1263,18 @@ fn all_units_measure_final_output_and_fit_complete_prefixes() {
         )
         .build()
         .unwrap();
-    let ev = profile
-        .evaluate_with_options("e\u{0301} 😀\r\n", FULL, &full_options())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("expected Refuse");
-    };
+    let refused = refuse(&profile, "e\u{0301} 😀\r\n");
+    assert_eq!(refused.at(), CheckPoint::Output);
     assert_eq!(
-        refused.deciding_refusal().class(),
-        RefusalClass::MaxLimitExceeded
+        witnesses(&refused),
+        [
+            "bytes:max=6:8 field",
+            "scalars:max=3:4 field",
+            "utf16:max=3:5 field",
+            "graphemes:max=2:4 field",
+        ]
     );
-    assert_eq!(
-        refused.deciding_refusal().target(),
-        &DecidingTarget::MaxLimit {
-            unit: Unit::Bytes,
-            bound: 6,
-        }
-    );
-    let limits = ev.report().limits();
-    assert_eq!(limits.len(), 4);
-    // Output "é 😀\n" = [0..2) 'é', [2..3) ' ', [3..7) '😀', [7..8) '\n'.
-    // Byte max 6 fits through "é " (3 bytes) because '😀' ends at byte 7.
-    assert_eq!(limits[0].unit(), Unit::Bytes);
-    assert_eq!(limits[0].actual(), Some(8));
-    assert_eq!(limits[0].fit_boundary(), FitBoundary::FitsThrough(3));
-    assert_eq!(limits[1].unit(), Unit::Scalars);
-    assert_eq!(limits[1].actual(), Some(4));
-    assert_eq!(limits[1].fit_boundary(), FitBoundary::FitsThrough(7));
-    assert_eq!(limits[2].unit(), Unit::Utf16Units);
-    assert_eq!(limits[2].actual(), Some(5));
-    assert_eq!(limits[2].fit_boundary(), FitBoundary::FitsThrough(3));
-    assert_eq!(limits[3].unit(), Unit::Graphemes);
-    assert_eq!(limits[3].actual(), Some(4));
-    assert_eq!(limits[3].fit_boundary(), FitBoundary::FitsThrough(3));
+    assert_eq!(refused.diagnostic().unwrap().text(), "\u{E9} 😀\n");
 }
 
 #[test]
@@ -1289,29 +1287,20 @@ fn mandatory_refusal_evidence_precedes_optional_reporting() {
         .unwrap();
 
     let input = "\r\u{202E}";
-    let full = profile
-        .evaluate_with_options(input, FULL, &full_options())
-        .unwrap();
-    let Outcome::Refuse(full_refused) = full.outcome() else {
-        panic!("expected Refuse");
-    };
-    assert_eq!(full_refused.attribution(), &Attribution::Exact(span(1, 4)));
+    let full = refuse(&profile, input);
+    assert_eq!(full.at(), CheckPoint::Candidate);
+    assert_eq!(witnesses(&full), ["bidi-controls@1 E[1,4)"]);
+    assert_eq!(full.diagnostic().unwrap().text(), "\n\u{202E}");
 
-    // At the smallest storage cap that decides the verdict alone, requesting every optional
-    // section changes neither the verdict nor completion: retained detail draws on no storage.
+    // At the smallest storage cap that decides without the refused text, asking for it changes
+    // neither the refusal nor completion: the refused text draws on no storage.
     let options = Options::for_max_input(16);
-    let needed = smallest_storage(options, |options| {
-        profile.evaluate_with_options(input, options, &minimal_options())
-    });
-    let ev = profile
-        .evaluate_with_options(input, options.with_storage_bytes(needed), &full_options())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("expected Refuse");
-    };
-    assert_eq!(refused.deciding_refusal(), full_refused.deciding_refusal());
-    assert_eq!(ev.report().counts_state(), SectionState::Complete);
-    assert_eq!(ev.report().findings_state(), SectionState::Complete);
+    let needed = smallest_storage(options, |options| profile.admit(input, &options));
+    let without = refuse_with(&profile, input, &options.with_storage_bytes(needed));
+    assert_eq!(without.diagnostic(), None);
+    assert_eq!(without.violations(), full.violations());
+    let with = options.with_storage_bytes(needed).with_diagnostic(true);
+    assert_eq!(refuse_with(&profile, input, &with), full);
 }
 
 #[test]
@@ -1327,13 +1316,10 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
 
     let input =
         "\u{FEFF}\t hy\u{00AD}phenation\u{2060}: 10\u{00A0}000, call\u{2009}555\u{2011}0123 \n";
-    let ev = repair
-        .evaluate_with_options(input, FULL, &full_options())
-        .unwrap();
-    let acc = ev.accepted().unwrap();
+    let acc = accept(&repair, input);
     assert_eq!(acc.as_str(), "hyphenation: 10 000, call 555-0123");
     let ledger_pairs: Vec<_> = acc
-        .ledger()
+        .repairs()
         .records()
         .iter()
         .map(|rec| {
@@ -1360,17 +1346,22 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         ]
     );
 
-    let ev_rej = reject
-        .evaluate_with_options(input, FULL, &minimal_options())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev_rej.outcome() else {
-        panic!("expected Refuse");
-    };
+    // Rejected instead, every match refuses at its original span. Without the debris repair the
+    // text starts with U+FEFF, so only the trailing whitespace is outer whitespace.
+    let refused = refuse(&reject, input);
+    assert_eq!(refused.at(), CheckPoint::Candidate);
     assert_eq!(
-        refused.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::PASTE_DEBRIS_V1)
+        witnesses(&refused),
+        [
+            "paste-debris@1 E[0,3)",
+            "paste-debris@1 E[7,9)",
+            "paste-debris@1 E[18,21)",
+            "space-variants@1 E[25,27)",
+            "space-variants@1 E[36,39)",
+            "hyphen-variants@1 E[42,45)",
+            "outer-whitespace@1 E[49,51)",
+        ]
     );
-    assert_eq!(refused.attribution(), &Attribution::Exact(span(0, 3)));
 
     // Single U+200B between Southeast Asian letters/marks is preserved by paste-debris@1
     // and invisibles@1, while U+200B beside non-SE-Asian text is deleted/rejected.
@@ -1379,77 +1370,34 @@ fn copy_paste_repairs_are_opt_in_and_keep_original_ranges() {
         .repertoire(Repertoire::unrestricted())
         .build()
         .unwrap();
-    assert_eq!(
-        passthrough
-            .evaluate_with_options(thai, FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        thai
-    );
-    assert_eq!(
-        repair
-            .evaluate_with_options(thai, FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        thai
-    );
+    assert_eq!(accept(&passthrough, thai).as_str(), thai);
+    assert_eq!(accept(&repair, thai).as_str(), thai);
 
     let invisibles = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::INVISIBLES_V1, Action::Reject)
         .build()
         .unwrap();
-    assert_eq!(
-        invisibles
-            .evaluate_with_options(thai, FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        thai
-    );
+    assert_eq!(accept(&invisibles, thai).as_str(), thai);
 
     let thai_punct = "สวัสดี\u{200B}!";
     let end = "สวัสดี".len() as u64;
-    let ev_thai = repair
-        .evaluate_with_options(thai_punct, FULL, &ReportOptions::default())
-        .unwrap();
-    let acc_thai = ev_thai.accepted().unwrap();
+    let acc_thai = accept(&repair, thai_punct);
     assert_eq!(acc_thai.as_str(), "สวัสดี!");
-    assert_eq!(acc_thai.ledger().len(), 1);
+    assert_eq!(acc_thai.repairs().len(), 1);
     assert_eq!(
-        acc_thai.ledger().records()[0].attribution(),
+        acc_thai.repairs().records()[0].attribution(),
         &Attribution::Exact(span(end, end + 3))
     );
 
-    let ev_inv = invisibles
-        .evaluate_with_options(thai_punct, FULL, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(inv_ref) = ev_inv.outcome() else {
-        panic!("expected Refuse");
-    };
+    let inv_ref = refuse(&invisibles, thai_punct);
+    assert_eq!(inv_ref.at(), CheckPoint::Candidate);
     assert_eq!(
-        inv_ref.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
-    );
-    assert_eq!(
-        inv_ref.attribution(),
-        &Attribution::Exact(span(end, end + 3))
+        witnesses(&inv_ref),
+        [format!("invisibles@1 E[{end},{})", end + 3)]
     );
 
-    assert_eq!(
-        repair
-            .evaluate_with_options("東\u{3000}京", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        "東\u{3000}京"
-    );
+    assert_eq!(accept(&repair, "東\u{3000}京").as_str(), "東\u{3000}京");
 }
 
 #[test]
@@ -1470,30 +1418,26 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
         "\n", "\x0B", "\x0C", "\r", "\r\n", "\u{0085}", "\u{2028}", "\u{2029}",
     ] {
         let input = format!("a \t\u{3000}{line_break}\u{3000}b ");
-        let ev_rej = reject
-            .evaluate_with_options(input.as_str(), FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev_rej.outcome() else {
-            panic!("expected Refuse");
-        };
+        // Both line ends refuse: the run before the break and the space at the end of the field.
+        let end = input.len() as u64;
+        let refused = refuse(&reject, input.as_str());
+        assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(rule)
+            witnesses(&refused),
+            [
+                "line-end-whitespace@1 E[1,6)".to_owned(),
+                format!("line-end-whitespace@1 E[{},{end})", end - 1),
+            ]
         );
-        assert_eq!(refused.attribution(), &Attribution::Exact(span(1, 6)));
 
-        let ev = repair
-            .evaluate_with_options(input.as_str(), FULL, &ReportOptions::default())
-            .unwrap();
-        let acc = ev.accepted().unwrap();
+        let acc = accept(&repair, input.as_str());
         assert_eq!(acc.as_str(), format!("a{line_break}\u{3000}b"));
         let ranges: Vec<_> = acc
-            .ledger()
+            .repairs()
             .records()
             .iter()
             .map(|r| r.attribution().clone())
             .collect();
-        let end = input.len() as u64;
         assert_eq!(
             ranges,
             [
@@ -1505,36 +1449,18 @@ fn line_end_whitespace_matches_every_hard_break_and_field_end() {
 
     let input = "    code\n \n\u{3000}paragraph";
     assert_eq!(
-        repair
-            .evaluate_with_options(input, FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
+        accept(&repair, input).as_str(),
         "    code\n\n\u{3000}paragraph"
     );
-    assert!(
-        reject
-            .evaluate_with_options("a \u{0301}\n", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .is_some()
-    );
+    assert!(passes(&reject, "a \u{0301}\n"));
 
+    // The space ends no line: the mark after it continues its cluster, so the rule never matches.
     let detached_mark = "\u{0600} \u{0301}\n";
+    assert_eq!(inspected_matches(rule, detached_mark), []);
     for profile in [reject, repair] {
-        let ev = profile
-            .evaluate_with_options(detached_mark, FULL, &full_options())
-            .unwrap();
-        let acc = ev.accepted().unwrap();
+        let acc = accept(&profile, detached_mark);
         assert_eq!(acc.as_str(), detached_mark);
-        assert!(acc.ledger().is_empty());
-        assert!(
-            ev.report()
-                .findings()
-                .iter()
-                .all(|f| f.matcher() != PolicyMatcher::Rule(rule))
-        );
+        assert!(acc.repairs().is_empty());
     }
 }
 
@@ -1551,16 +1477,12 @@ fn preliminary_repairs_expose_later_matches_in_fixed_order() {
     let reversed: Vec<RuleId> = rules.into_iter().rev().collect();
     let profile = unrestricted_policy(reversed.iter().map(|&rule| (rule, Action::Repair)));
 
-    let ev = profile
-        .evaluate_with_options(
-            "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}Start\u{3000}",
-            FULL,
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let acc = ev.accepted().unwrap();
+    let acc = accept(
+        &profile,
+        "\t\u{FEFF}55\u{2011}12\u{00A0}\r\n\u{3000}Start\u{3000}",
+    );
     assert_eq!(acc.as_str(), "55-12\n\u{3000}Start");
-    let ledger_rules: Vec<RuleId> = acc.ledger().records().iter().map(|r| r.rule()).collect();
+    let ledger_rules: Vec<RuleId> = acc.repairs().records().iter().map(|r| r.rule()).collect();
     assert_eq!(
         ledger_rules,
         [
@@ -1598,7 +1520,7 @@ fn policy_builder_rejects_unsupported_actions() {
 }
 
 #[test]
-fn retention_does_not_change_matcher_precedence() {
+fn matches_at_one_span_follow_catalogue_order_whatever_the_detail_kept() {
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::INVISIBLES_V1, Action::Reject)
@@ -1607,32 +1529,16 @@ fn retention_does_not_change_matcher_precedence() {
         .action(RuleId::NON_NFC_V1, Action::Repair)
         .build()
         .unwrap();
-
-    for cap in [0usize, 1, 64] {
-        let opts = ReportOptions::new().findings(cap);
-        let ev = profile
-            .evaluate_with_options("\u{2067}", FULL, &opts)
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::BIDI_CONTROLS_V1)
-        );
-        assert_eq!(refused.attribution(), &Attribution::Exact(span(0, 3)));
-        if cap == 64 {
-            let matchers: Vec<PolicyMatcher> =
-                ev.report().findings().iter().map(|f| f.matcher()).collect();
-            assert_eq!(
-                matchers,
-                [
-                    PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
-                    PolicyMatcher::Rule(RuleId::INVISIBLES_V1),
-                ]
-            );
-        }
-    }
+    let refused = refuse(&profile, "\u{2067}");
+    assert_eq!(refused.at(), CheckPoint::Candidate);
+    assert_eq!(
+        witnesses(&refused),
+        ["bidi-controls@1 E[0,3)", "invisibles@1 E[0,3)"]
+    );
+    // Without the refused text the violations are the same.
+    let without = refuse_with(&profile, "\u{2067}", &FULL);
+    assert_eq!(without.diagnostic(), None);
+    assert_eq!(without.violations(), refused.violations());
 
     let cr_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
@@ -1642,54 +1548,51 @@ fn retention_does_not_change_matcher_precedence() {
         .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
         .build()
         .unwrap();
-    let ev = cr_profile
-        .evaluate_with_options("\r", FULL, &full_options())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("expected Refuse");
-    };
+    let refused = refuse(&cr_profile, "\r");
     assert_eq!(
-        refused.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::CONTROLS_V1)
-    );
-    let matchers: Vec<PolicyMatcher> = ev.report().findings().iter().map(|f| f.matcher()).collect();
-    assert_eq!(
-        matchers,
+        witnesses(&refused),
         [
-            PolicyMatcher::Rule(RuleId::CONTROLS_V1),
-            PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1),
-            PolicyMatcher::Rule(RuleId::CR_V1),
-            PolicyMatcher::Rule(RuleId::LINE_BREAKS_V1),
+            "controls@1 E[0,1)",
+            "controls-except-tab-lf@1 E[0,1)",
+            "cr@1 E[0,1)",
+            "line-breaks@1 E[0,1)",
         ]
     );
 }
 
 #[test]
 fn scalar_rules_report_distinct_findings() {
-    fn eval_rule(rule: RuleId, text: &str) -> Result<(), (Attribution, RefusalReason)> {
+    /// The kept violations of a policy rejecting `rule` alone, each with its location, if it
+    /// refuses `text`.
+    fn eval_rule(rule: RuleId, text: &str) -> Result<(), Vec<(Location, Reason)>> {
         let p = PolicyBuilder::new(Edition::U18_0_2026)
             .repertoire(Repertoire::unrestricted())
             .action(rule, Action::Reject)
             .build()
             .unwrap();
-        let ev = p
-            .evaluate_with_options(text, FULL, &minimal_options())
-            .unwrap();
-        match ev.outcome() {
-            Outcome::Pass(_) => Ok(()),
-            Outcome::Refuse(r) => Err((r.attribution().clone(), r.reason().clone())),
+        match admit(&p, text) {
+            Admission::Pass(_) => Ok(()),
+            Admission::Refuse(refused) => {
+                assert_eq!(refused.at(), CheckPoint::Candidate, "{text:?}");
+                Err(refused
+                    .violations()
+                    .iter()
+                    .map(|violation| (violation.location().clone(), *violation.reason()))
+                    .collect())
+            }
         }
     }
 
     assert!(eval_rule(RuleId::BIDI_CONTROLS_V1, "שלום سلام").is_ok());
-    let (attr, reason) = eval_rule(RuleId::BIDI_CONTROLS_V1, "é\u{2067}سلام").unwrap_err();
-    assert_eq!(attr, Attribution::Exact(span(2, 5)));
     assert_eq!(
-        reason,
-        RefusalReason::Rule {
-            matcher: PolicyMatcher::Rule(RuleId::BIDI_CONTROLS_V1),
-            kind: scalar_kind('\u{2067}'),
-        }
+        eval_rule(RuleId::BIDI_CONTROLS_V1, "é\u{2067}سلام"),
+        Err(vec![(
+            exact(2, 5),
+            Reason::Rule {
+                id: RuleId::BIDI_CONTROLS_V1,
+                kind: scalar_kind('\u{2067}'),
+            }
+        )])
     );
 
     assert!(eval_rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, "\té\n\r\n").is_ok());
@@ -1710,15 +1613,29 @@ fn scalar_rules_report_distinct_findings() {
         (RuleId::CONTROLS_V1, "\t", 0..1, '\t'),
         (RuleId::CONTROLS_V1, "\n", 0..1, '\n'),
     ] {
-        let (attr, reason) = eval_rule(rule, text).unwrap_err();
-        assert_eq!(attr, Attribution::Exact(span(range.start, range.end)));
+        // The refusal lists every match the independent matcher finds, this one first.
+        let found = eval_rule(rule, text).unwrap_err();
         assert_eq!(
-            reason,
-            RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(rule),
-                kind: scalar_kind(scalar),
-            }
+            found[0],
+            (
+                exact(range.start, range.end),
+                Reason::Rule {
+                    id: rule,
+                    kind: scalar_kind(scalar),
+                }
+            ),
+            "{text:?}"
         );
+        let independent: Vec<(Location, Reason)> = independent_rule_matches(rule, text)
+            .into_iter()
+            .map(|(range, kind)| {
+                (
+                    exact(range.start as u64, range.end as u64),
+                    Reason::Rule { id: rule, kind },
+                )
+            })
+            .collect();
+        assert_eq!(found, independent, "{text:?}");
     }
 
     for (text, scalar, class, rule, other) in [
@@ -1753,14 +1670,15 @@ fn scalar_rules_report_distinct_findings() {
     ] {
         let classes = Edition::U18_0_2026.classes(scalar);
         assert!(classes.contains(class));
-        let (attr, reason) = eval_rule(rule, text).unwrap_err();
-        assert_eq!(attr, Attribution::Exact(span(2, text.len() as u64)));
         assert_eq!(
-            reason,
-            RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(rule),
-                kind: FindingKind::Scalar { scalar, classes },
-            }
+            eval_rule(rule, text),
+            Err(vec![(
+                exact(2, text.len() as u64),
+                Reason::Rule {
+                    id: rule,
+                    kind: MatchKind::Scalar { scalar, classes },
+                }
+            )])
         );
         assert!(eval_rule(other, text).is_ok());
     }
@@ -1777,13 +1695,7 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         .action(RuleId::STYLED_ALPHANUMERICS_V1, Action::Reject)
         .build()
         .unwrap();
-    assert!(
-        profile
-            .evaluate_with_options("ª º ™ ℹ Ĳ ﬁ Ａ", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .is_some()
-    );
+    assert!(passes(&profile, "ª º ™ ℹ Ĳ ﬁ Ａ"));
 
     for (text, scalar, tag) in [
         ("𝐀", '𝐀', DecompositionTag::Font),
@@ -1794,27 +1706,16 @@ fn styled_alphanumerics_preserve_scalar_and_decomposition_tag() {
         ("㎞", '㎞', DecompositionTag::Square),
     ] {
         let draft = format!("é{text}");
-        let ev = profile
-            .evaluate_with_options(draft.as_str(), FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {draft:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::STYLED_ALPHANUMERICS_V1)
+        let refused = refuse(&profile, draft.as_str());
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::STYLED_ALPHANUMERICS_V1,
+            exact(2, draft.len() as u64),
+            MatchKind::StyledCompatibility { scalar, tag },
+            &draft,
         );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(2, draft.len() as u64))
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::STYLED_ALPHANUMERICS_V1),
-                kind: FindingKind::StyledCompatibility { scalar, tag },
-            }
-        );
+        assert_eq!(refused.total(), 1, "{draft:?}");
     }
 }
 
@@ -1845,14 +1746,7 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         "क्\u{200C}ष",
         "\u{094D}\u{200D}",
     ] {
-        assert!(
-            profile
-                .evaluate_with_options(draft, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .is_some(),
-            "{draft:?}"
-        );
+        assert!(passes(&profile, draft), "{draft:?}");
     }
 
     for (draft, range, kind) in [
@@ -1892,35 +1786,21 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
             scalar_kind('\u{E0001}'),
         ),
         ("\u{E007F}", 0..4, scalar_kind('\u{E007F}')),
-        (&flag[..flag.len() - 4], 4..24, FindingKind::TagPayload),
+        (&flag[..flag.len() - 4], 4..24, MatchKind::TagPayload),
         (
             "🏴\u{E007A}\u{E007A}\u{E007F}",
             4..12,
-            FindingKind::TagPayload,
+            MatchKind::TagPayload,
         ),
     ] {
-        let ev = profile
-            .evaluate_with_options(draft, FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {draft:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
-        );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(range.start, range.end)),
-            "{draft:?}"
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::INVISIBLES_V1),
-                kind,
-            },
-            "{draft:?}"
+        let refused = refuse(&profile, draft);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::INVISIBLES_V1,
+            exact(range.start, range.end),
+            kind,
+            draft,
         );
     }
 }
@@ -1959,51 +1839,25 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
             6..9,
         ),
     ] {
-        assert_eq!(
-            nfc_only
-                .evaluate_with_options(draft, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            normalized
-        );
-        assert_eq!(
-            check
-                .evaluate_with_options(draft, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .is_some(),
-            created
-        );
-        assert_eq!(
-            check
-                .evaluate_with_options(normalized, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .is_some(),
-            !created
-        );
+        assert_eq!(accept(&nfc_only, draft).as_str(), normalized);
+        assert_eq!(passes(&check, draft), created);
+        assert_eq!(passes(&check, normalized), !created);
 
-        let ev = profile
-            .evaluate_with_options(draft, FULL, &full_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {draft:?}");
+        // A match NFC creates refuses the output; one it removes refuses the candidate first.
+        let refused = refuse(&profile, draft);
+        let at = if created {
+            CheckPoint::Output
+        } else {
+            CheckPoint::Candidate
         };
+        assert_eq!(refused.at(), at, "{draft:?}");
         assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
+            witnesses(&refused),
+            [format!("invisibles@1 E[{},{})", range.start, range.end)]
         );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(range.start, range.end))
-        );
-        assert_eq!(ev.report().output_counts().is_some(), created);
-        assert_eq!(
-            refused.diagnostic_candidate(),
-            Some(if created { normalized } else { draft })
-        );
+        let diagnostic = refused.diagnostic().unwrap();
+        assert_eq!(diagnostic.at(), at);
+        assert_eq!(diagnostic.text(), if created { normalized } else { draft });
     }
 
     let with_breaks = policy
@@ -2011,18 +1865,9 @@ fn nfc_can_create_or_remove_an_invisibles_match() {
         .action(RuleId::LINE_BREAKS_V1, Action::Reject)
         .build()
         .unwrap();
-    let ev = with_breaks
-        .evaluate_with_options("क\u{0301}\u{094D}\u{200D}\n", FULL, &full_options())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("expected Refuse");
-    };
-    assert_eq!(
-        refused.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::LINE_BREAKS_V1)
-    );
-    assert_eq!(refused.attribution(), &Attribution::Exact(span(11, 12)));
-    assert!(ev.report().output_counts().is_none());
+    let refused = refuse(&with_breaks, "क\u{0301}\u{094D}\u{200D}\n");
+    assert_eq!(refused.at(), CheckPoint::Candidate);
+    assert_eq!(witnesses(&refused), ["line-breaks@1 E[11,12)"]);
 }
 
 #[test]
@@ -2033,15 +1878,7 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
         .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
         .build()
         .unwrap();
-    assert_eq!(
-        check_only
-            .evaluate_with_options(input, FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        input
-    );
+    assert_eq!(accept(&check_only, input).as_str(), input);
 
     let repaired = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
@@ -2056,46 +1893,31 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
         .unwrap();
 
     for profile in [repaired, label] {
-        let ev = profile
-            .evaluate_with_options(input, FULL, &full_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse");
-        };
+        let refused = refuse(&profile, input);
+        assert_eq!(refused.at(), CheckPoint::Candidate);
+        assert_eq!(witnesses(&refused), ["repeated-spaces@1 D[1,2)[5,6)"]);
         assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::REPEATED_SPACES_V1)
+            refused.violations()[0].location(),
+            &Location::Disjoint(SpanSet::new(vec![span(1, 2), span(5, 6)]).unwrap())
         );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Disjoint(SpanSet::new(vec![span(1, 2), span(5, 6)]).unwrap())
-        );
-        assert_eq!(refused.diagnostic_candidate(), Some("a  b"));
+        assert_eq!(refused.diagnostic().unwrap().text(), "a  b");
     }
 }
 
 #[test]
 fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
-    for (rule, input, expected_attr) in [
+    for (rule, input, expected_location) in [
         (
             RuleId::PASTE_DEBRIS_V1,
             "e\u{200B}\u{0301}",
-            Attribution::Disjoint(SpanSet::new(vec![span(0, 1), span(4, 6)]).unwrap()),
+            Location::Disjoint(SpanSet::new(vec![span(0, 1), span(4, 6)]).unwrap()),
         ),
-        (
-            RuleId::OUTER_WHITESPACE_V1,
-            " \u{0301}a",
-            Attribution::Exact(span(0, 3)),
-        ),
-        (
-            RuleId::OUTER_WHITESPACE_V1,
-            "a\u{0600} ",
-            Attribution::Exact(span(1, 4)),
-        ),
+        (RuleId::OUTER_WHITESPACE_V1, " \u{0301}a", exact(0, 3)),
+        (RuleId::OUTER_WHITESPACE_V1, "a\u{0600} ", exact(1, 4)),
         (
             RuleId::LINE_END_WHITESPACE_V1,
             "a \u{0301}\n",
-            Attribution::Disjoint(SpanSet::new(vec![span(0, 1), span(2, 4)]).unwrap()),
+            Location::Disjoint(SpanSet::new(vec![span(0, 1), span(2, 4)]).unwrap()),
         ),
     ] {
         let profile = PolicyBuilder::new(Edition::U18_0_2026)
@@ -2103,22 +1925,20 @@ fn repair_conflicts_preserve_boundaries_at_gaps_and_field_edges() {
             .action(rule, Action::Repair)
             .build()
             .unwrap();
-        let ev = profile
-            .evaluate_with_options(input, FULL, &full_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {input:?}");
-        };
+        // The repair's own stage fails, and keeps no refused text: there is no candidate yet.
+        let refused = refuse(&profile, input);
+        assert_eq!(refused.at(), CheckPoint::Repair(rule), "{input:?}");
+        assert_eq!(refused.total(), 1, "{input:?}");
+        let violation = &refused.violations()[0];
         assert_eq!(
-            refused.deciding_refusal().class(),
-            RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+            violation.reason(),
+            &Reason::RepairConflict {
+                id: rule,
+                cause: ConflictCause::ChangesGraphemeSegmentation,
+            }
         );
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(rule)
-        );
-        assert_eq!(refused.attribution(), &expected_attr);
-        assert!(refused.diagnostic_candidate().is_none());
+        assert_eq!(violation.location(), &expected_location, "{input:?}");
+        assert!(refused.diagnostic().is_none());
     }
 }
 
@@ -2132,17 +1952,14 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
         .build()
         .unwrap();
     let input = "\r\nx\u{200B}\u{2126}\u{0958}";
-    let ev = profile_pass
-        .evaluate_with_options(input, FULL, &full_options())
-        .unwrap();
-    let acc = ev.accepted().unwrap();
+    let acc = accept(&profile_pass, input);
     assert_eq!(acc.as_str(), "\nxΩ\u{0915}\u{093C}");
     assert_eq!(
-        acc.ledger().replay(input, &profile_pass),
+        acc.repairs().replay(input, &profile_pass),
         Ok(acc.as_str().to_owned())
     );
     let attrs: Vec<_> = acc
-        .ledger()
+        .repairs()
         .records()
         .iter()
         .map(|r| (r.rule(), r.attribution().clone()))
@@ -2165,14 +1982,10 @@ fn multipass_repairs_and_refusals_attribute_to_original_input() {
         .action(RuleId::REPEATED_SPACES_V1, Action::Reject)
         .build()
         .unwrap();
-    let ev_ref = profile_refuse
-        .evaluate_with_options("a\r\nb  c", FULL, &full_options())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev_ref.outcome() else {
-        panic!("expected Refuse");
-    };
-    assert_eq!(refused.diagnostic_candidate(), Some("a\nb  c"));
-    assert_eq!(refused.attribution(), &Attribution::Exact(span(4, 6)));
+    let refused = refuse(&profile_refuse, "a\r\nb  c");
+    assert_eq!(refused.at(), CheckPoint::Candidate);
+    assert_eq!(refused.diagnostic().unwrap().text(), "a\nb  c");
+    assert_eq!(witnesses(&refused), ["repeated-spaces@1 E[4,6)"]);
 }
 
 #[test]
@@ -2184,21 +1997,13 @@ fn candidate_guard_precedes_nfc() {
         .action(RuleId::CONTROLS_EXCEPT_TAB_LF_V1, Action::Reject)
         .build()
         .unwrap();
-    let ev = profile
-        .evaluate_with_options("\r\0e\u{0301}", FULL, &full_options())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("expected Refuse");
-    };
-    assert_eq!(
-        refused.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::CONTROLS_EXCEPT_TAB_LF_V1)
-    );
-    assert_eq!(refused.attribution(), &Attribution::Exact(span(1, 2)));
-    // Candidate guard stopped before NFC ran: output_counts is None and diagnostic_candidate is pre-NFC.
-    assert!(ev.report().output_counts().is_none());
-    assert_eq!(refused.diagnostic_candidate(), Some("\n\0e\u{0301}"));
-    assert!(ev.ledger().is_empty());
+    // The candidate check fails before NFC runs, so the refused text is the candidate.
+    let refused = refuse(&profile, "\r\0e\u{0301}");
+    assert_eq!(refused.at(), CheckPoint::Candidate);
+    assert_eq!(witnesses(&refused), ["controls-except-tab-lf@1 E[1,2)"]);
+    let diagnostic = refused.diagnostic().unwrap();
+    assert_eq!(diagnostic.at(), CheckPoint::Candidate);
+    assert_eq!(diagnostic.text(), "\n\0e\u{0301}");
 }
 
 #[test]
@@ -2236,55 +2041,32 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
         )
         .build()
         .unwrap();
-    let ev = profile
-        .evaluate_with_options("a\r\n😀e\u{0301}", FULL, &full_options())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("expected Refuse");
-    };
+    // The repaired output "a\n😀e\u{0301}" is 9 bytes, 5 scalars, 6 UTF-16 units and 4
+    // graphemes: every maximum is exceeded, each one violation over the whole field.
+    let refused = refuse(&profile, "a\r\n😀e\u{0301}");
+    assert_eq!(refused.at(), CheckPoint::Output);
+    assert_eq!(refused.diagnostic().unwrap().text(), "a\n😀e\u{0301}");
     assert_eq!(
-        refused.deciding_refusal().target(),
-        &DecidingTarget::MaxLimit {
-            unit: Unit::Bytes,
-            bound: 7,
-        }
-    );
-    assert_eq!(refused.diagnostic_candidate(), Some("a\n😀e\u{0301}"));
-    let counts = ev.report().output_counts().unwrap();
-    assert_eq!(
-        (
-            counts.bytes,
-            counts.scalars,
-            counts.utf16_units,
-            counts.graphemes
-        ),
-        (9, 5, 6, 4)
-    );
-    let actual_limits: Vec<_> = ev
-        .report()
-        .limits()
-        .iter()
-        .map(|l| (l.unit(), l.max(), l.actual(), l.fit_boundary()))
-        .collect();
-    assert_eq!(
-        actual_limits,
+        witnesses(&refused),
         [
-            (Unit::Bytes, Some(7), Some(9), FitBoundary::FitsThrough(7)),
-            (Unit::Scalars, Some(2), Some(5), FitBoundary::FitsThrough(2)),
-            (
-                Unit::Utf16Units,
-                Some(4),
-                Some(6),
-                FitBoundary::FitsThrough(6)
-            ),
-            (
-                Unit::Graphemes,
-                Some(2),
-                Some(4),
-                FitBoundary::FitsThrough(2)
-            ),
+            "bytes:max=7:9 field",
+            "scalars:max=2:5 field",
+            "utf16:max=4:6 field",
+            "graphemes:max=2:4 field",
         ]
     );
+    for (unit, count) in [
+        (Unit::Bytes, 9),
+        (Unit::Scalars, 5),
+        (Unit::Utf16Units, 6),
+        (Unit::Graphemes, 4),
+    ] {
+        assert!(refused.violations().iter().any(|violation| matches!(
+            *violation.reason(),
+            Reason::Limit { unit: u, direction: Direction::Max, actual, .. }
+                if u == unit && actual == count
+        )));
+    }
 
     let cluster_boundary = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
@@ -2304,24 +2086,14 @@ fn counts_and_limits_apply_to_output_and_use_complete_boundaries() {
         )
         .build()
         .unwrap();
-    let ev2 = cluster_boundary
-        .evaluate_with_options("e\u{0301}😀", FULL, &full_options())
-        .unwrap();
+    // A combining sequence is one grapheme: it alone fits both bounds; the emoji after it
+    // exceeds both.
+    let refused = refuse(&cluster_boundary, "e\u{0301}😀");
     assert_eq!(
-        ev2.report().limits()[0].fit_boundary(),
-        FitBoundary::FitsThrough(3)
+        witnesses(&refused),
+        ["bytes:max=4:7 field", "graphemes:max=1:2 field"]
     );
-    assert_eq!(
-        ev2.report().limits()[1].fit_boundary(),
-        FitBoundary::FitsThrough(3)
-    );
-    assert!(
-        cluster_boundary
-            .evaluate_with_options("e\u{0301}", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .is_some()
-    );
+    assert!(passes(&cluster_boundary, "e\u{0301}"));
 }
 
 #[test]
@@ -2386,17 +2158,11 @@ fn equivalent_policy_construction_has_identical_string_and_outcome() {
     }
 
     let profiles = [p1, p2, p3, p4];
+    let options = FULL.with_diagnostic(true);
     for input in ["", "Cafe\u{0301}\r\n", "Αθήνα\u{202E}", &"a".repeat(65)] {
-        let base = profiles[0]
-            .evaluate_with_options(input, FULL, &full_options())
-            .unwrap();
+        let base = profiles[0].admit(input, &options).unwrap();
         for other in &profiles[1..] {
-            assert_eq!(
-                other
-                    .evaluate_with_options(input, FULL, &full_options())
-                    .unwrap(),
-                base
-            );
+            assert_eq!(other.admit(input, &options).unwrap(), base);
         }
     }
 }
@@ -2433,34 +2199,26 @@ fn inclusive_minima_and_maxima_use_configured_units() {
             .build()
             .unwrap();
 
-        assert!(
-            profile
-                .evaluate_with_options(exact_text.as_str(), FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .is_some(),
-            "{unit:?}"
-        );
-        let ev_over = profile
-            .evaluate_with_options(over_text.as_str(), FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(over_ref) = ev_over.outcome() else {
-            panic!("expected MaxLimitExceeded for {unit:?}");
-        };
-        assert_eq!(
-            over_ref.deciding_refusal().target(),
-            &DecidingTarget::MaxLimit { unit, bound: exact }
-        );
-        let ev_under = profile
-            .evaluate_with_options(under_text.as_str(), FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(under_ref) = ev_under.outcome() else {
-            panic!("expected MinLimitNotMet for {unit:?}");
-        };
-        assert_eq!(
-            under_ref.deciding_refusal().target(),
-            &DecidingTarget::MinLimit { unit, bound: exact }
-        );
+        assert!(passes(&profile, exact_text.as_str()), "{unit:?}");
+        for (text, direction, actual) in [
+            (over_text, Direction::Max, exact + per_atom),
+            (under_text, Direction::Min, exact - per_atom),
+        ] {
+            let refused = refuse(&profile, text.as_str());
+            assert_eq!(refused.at(), CheckPoint::Output, "{unit:?}");
+            assert_eq!(refused.total(), 1, "{unit:?}");
+            assert_eq!(
+                refused.violations()[0].reason(),
+                &Reason::Limit {
+                    unit,
+                    direction,
+                    bound: exact,
+                    actual,
+                },
+                "{unit:?}"
+            );
+            assert_eq!(refused.violations()[0].location(), &Location::WholeField);
+        }
     }
 }
 
@@ -2492,15 +2250,17 @@ fn storage_and_input_boundaries_fail_one_byte_before_completion() {
     let options = Options::for_max_input(1024).with_storage_bytes(65_536);
     for (name, bytes, expect_pass) in cases {
         checked.insert(name);
-        let evaluate = |options| {
-            profile.evaluate_with_options(Input::utf8_bytes(bytes), options, &minimal_options())
-        };
-        let needed = smallest_storage(options, evaluate);
-        let ev = evaluate(options.with_storage_bytes(needed)).unwrap();
-        assert_eq!(ev.accepted().is_some(), expect_pass, "{name}");
+        let admit = |options: Options| profile.admit(Input::utf8_bytes(bytes), &options);
+        let needed = smallest_storage(options, admit);
+        let admission = admit(options.with_storage_bytes(needed)).unwrap();
+        assert_eq!(
+            matches!(admission, Admission::Pass(_)),
+            expect_pass,
+            "{name}"
+        );
         if needed > 0 {
             assert_eq!(
-                evaluate(options.with_storage_bytes(needed - 1)),
+                admit(options.with_storage_bytes(needed - 1)),
                 Err(OperationError::Capacity {
                     resource: Resource::Storage,
                     limit: needed - 1,
@@ -2513,7 +2273,7 @@ fn storage_and_input_boundaries_fail_one_byte_before_completion() {
         // An input one byte over the input cap is not decoded, even when it is malformed.
         let limit = (bytes.len() - 1) as u64;
         assert_eq!(
-            evaluate(options.with_input_bytes(limit)),
+            admit(options.with_input_bytes(limit)),
             Err(OperationError::InputTooLarge { limit }),
             "{name}: one byte over the input cap must refuse"
         );
@@ -2532,73 +2292,30 @@ fn finding_amplification_refuses_malformed_bytes_and_caps_retained_findings() {
         .build()
         .unwrap();
 
-    // Invalid UTF-8 prefix (\xFF) followed by many NUL bytes refuses at ingress without
-    // scanning the tail or retaining optional findings.
+    // Invalid UTF-8 prefix (\xFF) followed by many NUL bytes refuses at ingress, with no
+    // storage, without scanning the tail.
     let mut malformed = b"\xFF".to_vec();
     malformed.extend(std::iter::repeat_n(0u8, 10_000));
-    let ev_malformed = profile
-        .evaluate_with_options(
-            Input::utf8_bytes(&malformed),
-            Options::for_max_input(malformed.len() as u64).with_storage_bytes(0),
-            &ReportOptions::new().counts(false).findings(0),
-        )
-        .unwrap();
-    let Outcome::Refuse(refused_malformed) = ev_malformed.outcome() else {
-        panic!(
-            "expected Refuse for malformed prefix, got {:?}",
-            ev_malformed.outcome()
-        );
-    };
-    assert_eq!(
-        refused_malformed.deciding_refusal().class(),
-        RefusalClass::InvalidEncoding
+    let refused = refuse_with(
+        &profile,
+        Input::utf8_bytes(&malformed),
+        &Options::for_max_input(malformed.len() as u64).with_storage_bytes(0),
     );
+    assert_eq!(refused.at(), CheckPoint::Ingress);
+    assert_eq!(witnesses(&refused), ["encoding E[0,1)"]);
 
-    // Valid repeated NULs under a tight findings retention cap still produce a known refusal
-    // while bounding retained findings to the configured cap.
+    // Valid repeated NULs refuse with every match counted and the first ones kept.
     let nuls = "\0".repeat(1_000);
     let options = Options::for_max_input(nuls.len() as u64);
-
-    let ev_zero = profile
-        .evaluate_with_options(
-            nuls.as_str(),
-            options,
-            &ReportOptions::new().counts(false).findings(0),
-        )
-        .unwrap();
-    let Outcome::Refuse(refused_zero) = ev_zero.outcome() else {
-        panic!("expected Refuse at zero findings cap");
-    };
-    assert_eq!(
-        refused_zero.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::CONTROLS_V1)
-    );
-    assert!(ev_zero.report().findings().is_empty());
-    assert_eq!(
-        ev_zero.report().findings_state(),
-        text_policy::SectionState::Omitted
-    );
-
-    let ev_capped = profile
-        .evaluate_with_options(
-            nuls.as_str(),
-            options,
-            &ReportOptions::new().counts(false).findings(2),
-        )
-        .unwrap();
-    let Outcome::Refuse(refused_capped) = ev_capped.outcome() else {
-        panic!("expected Refuse at capped findings");
-    };
-    assert_eq!(
-        refused_capped.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::CONTROLS_V1)
-    );
-    assert_eq!(ev_capped.report().findings().len(), 2);
-    assert_eq!(ev_capped.report().omitted_findings(), 998);
-    assert_eq!(
-        ev_capped.report().findings_state(),
-        text_policy::SectionState::Truncated
-    );
+    let refused = refuse_with(&profile, nuls.as_str(), &options);
+    assert_eq!(refused.at(), CheckPoint::Candidate);
+    assert_eq!(refused.total(), 1_000);
+    assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS_V1)), 1_000);
+    assert!(refused.is_truncated());
+    assert_eq!(refused.violations().len(), WITNESSES);
+    for (at, violation) in (0u64..).zip(refused.violations()) {
+        assert_eq!(violation.location(), &exact(at, at + 1));
+    }
 }
 
 fn eval_unrestricted_reject(rule: RuleId) -> Policy {
@@ -2610,15 +2327,7 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
     let profile = eval_unrestricted_reject(RuleId::CONTROLS_EXCEPT_LF_V1);
 
     for ok in ["", "hello\nworld\n", "a b c"] {
-        assert_eq!(
-            profile
-                .evaluate_with_options(ok, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            ok
-        );
+        assert_eq!(accept(&profile, ok).as_str(), ok);
     }
 
     for (bad, range, scalar) in [
@@ -2630,30 +2339,16 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
         ("a\u{0085}b", 1..3, '\u{0085}'),
         ("a\u{009F}b", 1..3, '\u{009F}'),
     ] {
-        let ev = profile
-            .evaluate_with_options(bad, FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {bad:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::CONTROLS_EXCEPT_LF_V1)
+        let refused = refuse(&profile, bad);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::CONTROLS_EXCEPT_LF_V1,
+            exact(range.start, range.end),
+            scalar_kind(scalar),
+            bad,
         );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(range.start, range.end))
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF_V1),
-                kind: FindingKind::Scalar {
-                    scalar,
-                    classes: Edition::U18_0_2026.classes(scalar),
-                },
-            }
-        );
+        assert_eq!(refused.total(), 1, "{bad:?}");
     }
 
     let with_cr = PolicyBuilder::new(Edition::U18_0_2026)
@@ -2662,22 +2357,8 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
         .action(RuleId::CONTROLS_EXCEPT_LF_V1, Action::Reject)
         .build()
         .unwrap();
-    assert_eq!(
-        with_cr
-            .evaluate_with_options("a\r\nb\rc", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        "a\nb\nc"
-    );
-    assert!(
-        with_cr
-            .evaluate_with_options("a\tb", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .is_none()
-    );
+    assert_eq!(accept(&with_cr, "a\r\nb\rc").as_str(), "a\nb\nc");
+    assert!(!passes(&with_cr, "a\tb"));
 }
 
 #[test]
@@ -2714,12 +2395,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         "東\u{0301}\u{3000}\u{3000}a",
     ] {
         assert_eq!(
-            profile
-                .evaluate_with_options(ok, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
+            accept(&profile, ok).as_str(),
             ok,
             "expected pass for {ok:?}"
         );
@@ -2729,7 +2405,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "a\u{2028}b",
             1..4,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{2028}',
                 classes: Edition::U18_0_2026.classes('\u{2028}'),
             },
@@ -2737,7 +2413,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "a\u{2029}b",
             1..4,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{2029}',
                 classes: Edition::U18_0_2026.classes('\u{2029}'),
             },
@@ -2745,7 +2421,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "\u{1680}",
             0..3,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{1680}',
                 classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
@@ -2753,7 +2429,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "a\u{1680}b",
             1..4,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{1680}',
                 classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
@@ -2761,7 +2437,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "᚛\u{1680}᚜",
             3..6,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{1680}',
                 classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
@@ -2769,62 +2445,43 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         (
             "ᚁ\u{1680}\u{1680}\u{1680}b",
             6..9,
-            FindingKind::Scalar {
+            MatchKind::Scalar {
                 scalar: '\u{1680}',
                 classes: Edition::U18_0_2026.classes('\u{1680}'),
             },
         ),
-        ("\u{3000}", 0..3, FindingKind::IdeographicSpaceContext),
-        (
-            "\u{3000}\u{3000}",
-            0..3,
-            FindingKind::IdeographicSpaceContext,
-        ),
+        ("\u{3000}", 0..3, MatchKind::IdeographicSpaceContext),
+        ("\u{3000}\u{3000}", 0..3, MatchKind::IdeographicSpaceContext),
         (
             "  \u{3000}\u{3000}abc",
             2..5,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
         (
             "東\u{3000}\u{0301}\u{3000}a",
             8..11,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
-        ("a\u{3000}b", 1..4, FindingKind::IdeographicSpaceContext),
+        ("a\u{3000}b", 1..4, MatchKind::IdeographicSpaceContext),
         (
             "a\u{3099}\u{3000}b",
             4..7,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
         (
             "x\u{3000}\u{3099}",
             1..4,
-            FindingKind::IdeographicSpaceContext,
+            MatchKind::IdeographicSpaceContext,
         ),
     ] {
-        let ev = profile
-            .evaluate_with_options(bad, FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {bad:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
-            "{bad:?}"
-        );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(range.start, range.end)),
-            "{bad:?}"
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::NONSTANDARD_SEPARATORS_V1),
-                kind,
-            },
-            "{bad:?}"
+        let refused = refuse(&profile, bad);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::NONSTANDARD_SEPARATORS_V1,
+            exact(range.start, range.end),
+            kind,
+            bad,
         );
     }
 }
@@ -2842,12 +2499,7 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
         "क\u{094D}\u{094D}\u{094D}\u{094D}\u{094D}\u{094D}ष\u{094D}\u{094D}",
     ] {
         assert_eq!(
-            profile
-                .evaluate_with_options(ok, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
+            accept(&profile, ok).as_str(),
             ok,
             "expected pass for {ok:?}"
         );
@@ -2866,55 +2518,39 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
             3..17,
         ),
     ] {
-        let ev = profile
-            .evaluate_with_options(bad, FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {bad:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::EXCESSIVE_MARKS_V1)
+        let refused = refuse(&profile, bad);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::EXCESSIVE_MARKS_V1,
+            exact(range.start as u64, range.end as u64),
+            MatchKind::ExcessiveMarks,
+            bad,
         );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(range.start as u64, range.end as u64)),
-            "{bad:?}"
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::EXCESSIVE_MARKS_V1),
-                kind: FindingKind::ExcessiveMarks,
-            }
-        );
+        assert_eq!(refused.total(), 1, "{bad:?}");
 
         let utf16: Vec<u16> = bad.encode_utf16().collect();
-        let ev16 = profile
-            .evaluate_with_options(Input::utf16_units(&utf16), FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(ref16) = ev16.outcome() else {
-            panic!("expected UTF-16 Refuse on {bad:?}");
-        };
+        let ref16 = refuse(&profile, Input::utf16_units(&utf16));
         let expected_u16_start = bad[..range.start].encode_utf16().count() as u64;
         let expected_u16_end = bad[..range.end].encode_utf16().count() as u64;
-        assert_eq!(
-            ref16.attribution(),
-            &Attribution::Exact(Span::new(ORIG, expected_u16_start, expected_u16_end).unwrap())
+        assert_rule_refusal(
+            &ref16,
+            CheckPoint::Candidate,
+            RuleId::EXCESSIVE_MARKS_V1,
+            exact(expected_u16_start, expected_u16_end),
+            MatchKind::ExcessiveMarks,
+            bad,
         );
     }
 
     // Storage monotonicity: every cap below the first refusal gives the storage capacity error,
-    // never Pass, and every larger cap preserves the deciding refusal.
+    // never Pass, and every larger cap gives the same refusal.
     let sample = "b a\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307} c";
     let options = Options::for_max_input(sample.len() as u64);
+    let full = refuse_with(&profile, sample, &options);
     let mut saw_refuse = false;
     for storage in (0..=4096).step_by(16) {
-        match profile.evaluate_with_options(
-            sample,
-            options.with_storage_bytes(storage),
-            &minimal_options(),
-        ) {
+        match profile.admit(sample, &options.with_storage_bytes(storage)) {
             Err(err) => {
                 assert!(!saw_refuse, "storage {storage} reverted to {err}");
                 assert_eq!(
@@ -2925,15 +2561,12 @@ fn excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotoni
                     }
                 );
             }
-            Ok(ev) => {
-                let Outcome::Refuse(refused) = ev.outcome() else {
-                    panic!("unexpected outcome at storage {storage}: {ev:?}");
-                };
-                assert_eq!(
-                    refused.deciding_refusal().target(),
-                    &DecidingTarget::Rule(RuleId::EXCESSIVE_MARKS_V1)
-                );
+            Ok(Admission::Refuse(refused)) => {
+                assert_eq!(refused, full, "storage {storage}");
                 saw_refuse = true;
+            }
+            Ok(Admission::Pass(accepted)) => {
+                panic!("storage {storage} passed as {:?}", accepted.as_str())
             }
         }
     }
@@ -2978,12 +2611,7 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         "👍🏻",
     ] {
         assert_eq!(
-            profile
-                .evaluate_with_options(ok, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
+            accept(&profile, ok).as_str(),
             ok,
             "expected pass for {ok:?}"
         );
@@ -3006,29 +2634,16 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         ("\u{200B}\u{0301}", 3..5),
         ("\u{200D}\u{0301}", 3..5),
     ] {
-        let ev = profile
-            .evaluate_with_options(bad, FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {bad:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1),
-            "{bad:?}"
+        let refused = refuse(&profile, bad);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::DETACHED_MARKS_V1,
+            exact(range.start, range.end),
+            MatchKind::InvalidMarkSequence,
+            bad,
         );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(range.start, range.end)),
-            "{bad:?}"
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::DETACHED_MARKS_V1),
-                kind: FindingKind::InvalidMarkSequence,
-            }
-        );
+        assert_eq!(refused.total(), 1, "{bad:?}");
     }
 
     // Unrestricted prose@1 combination: line-end-whitespace@1 + detached-marks@1
@@ -3039,17 +2654,9 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
         .build()
         .unwrap();
-    let ev = prose_like
-        .evaluate_with_options("a \u{0301} \n", FULL, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(refused) = ev.outcome() else {
-        panic!("expected Refuse");
-    };
-    assert_eq!(
-        refused.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
-    );
-    assert_eq!(refused.attribution(), &Attribution::Exact(span(2, 4)));
+    let refused = refuse(&prose_like, "a \u{0301} \n");
+    assert_eq!(refused.at(), CheckPoint::Candidate);
+    assert_eq!(witnesses(&refused), ["detached-marks@1 E[2,4)"]);
 
     // Non-Mn/Mc/Me GCB Extend/SpacingMark scalars are refused when detached under unrestricted prose@1,
     // while valid attached forms pass and stay idempotent.
@@ -3066,39 +2673,20 @@ fn detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_
         "\u{1F3FB}",
         " \u{FF9F} \n",
     ] {
-        let ev = prose_unr
-            .evaluate_with_options(witness, FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected detached-marks@1 Refuse on {witness:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1),
-            "{witness:?}"
+        let refused = refuse(&prose_unr, witness);
+        assert!(
+            refused.count(Subject::Rule(RuleId::DETACHED_MARKS_V1)) > 0,
+            "{witness:?}: {:?}",
+            witnesses(&refused)
         );
     }
-    let ev_detached_ff9f = profile
-        .evaluate_with_options(" \u{FF9F}", FULL, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(ref_ff9f) = ev_detached_ff9f.outcome() else {
-        panic!("expected detached-marks@1 Refuse on leading space + FF9F");
-    };
-    assert_eq!(
-        ref_ff9f.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
-    );
+    let ref_ff9f = refuse(&profile, " \u{FF9F}");
+    assert_eq!(witnesses(&ref_ff9f), ["detached-marks@1 E[1,4)"]);
     for ok in ["กำ", "ກຳ", "ｶﾞ", "👍🏻", "กำ ", "👍🏻\n"] {
-        let ev1 = prose_unr
-            .evaluate_with_options(ok, FULL, &ReportOptions::default())
-            .unwrap();
-        let acc1 = ev1.accepted().unwrap();
-        let ev2 = prose_unr
-            .evaluate_with_options(acc1.as_str(), FULL, &ReportOptions::default())
-            .unwrap();
-        let acc2 = ev2.accepted().unwrap();
+        let acc1 = accept(&prose_unr, ok);
+        let acc2 = accept(&prose_unr, acc1.as_str());
         assert_eq!(acc2.as_str(), acc1.as_str());
-        assert!(acc2.ledger().is_empty());
+        assert!(acc2.repairs().is_empty());
     }
 }
 
@@ -3123,23 +2711,10 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         "ສະບາຍດີ\u{200B}ລາວ",
         "မင်္ဂလာ\u{200B}ပါ",
     ] {
-        let acc = combined
-            .evaluate_with_options(ok, FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .clone();
+        let acc = accept(&combined, ok);
         assert_eq!(acc.as_str(), ok);
-        assert!(acc.ledger().is_empty());
-        assert_eq!(
-            invis
-                .evaluate_with_options(ok, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            ok
-        );
+        assert!(acc.repairs().is_empty());
+        assert_eq!(accept(&invis, ok).as_str(), ok);
     }
 
     for (input, repaired, first_bad_zwsp) in [
@@ -3150,45 +2725,22 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         ("\u{200B}ส", "ส", 0..3),
         ("ส\u{200B}", "ส", 3..6),
     ] {
-        assert_eq!(
-            combined
-                .evaluate_with_options(input, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            repaired,
-            "{input:?}"
-        );
-        let ev_invis = invis
-            .evaluate_with_options(input, FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev_invis.outcome() else {
-            panic!("expected invisibles@1 Refuse on {input:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
-        );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(first_bad_zwsp.start, first_bad_zwsp.end))
+        assert_eq!(accept(&combined, input).as_str(), repaired, "{input:?}");
+        let refused = refuse(&invis, input);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::INVISIBLES_V1,
+            exact(first_bad_zwsp.start, first_bad_zwsp.end),
+            scalar_kind('\u{200B}'),
+            input,
         );
     }
 
     // Soft hyphen, word joiner, BOM are still deleted even in Thai text,
     // while skipping them when testing U+200B neighbor context.
     assert_eq!(
-        combined
-            .evaluate_with_options(
-                "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข",
-                FULL,
-                &ReportOptions::default()
-            )
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
+        accept(&combined, "ส\u{00AD}ค\u{2060}ก\u{FEFF}ข").as_str(),
         "สคกข"
     );
     for (input, expected) in [
@@ -3197,41 +2749,22 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         ("ก\u{2060}\u{200B}\u{FEFF}ข", "ก\u{200B}ข"),
         ("ก\u{200B}\u{00AD}\u{200B}ข", "กข"),
     ] {
-        assert_eq!(
-            combined
-                .evaluate_with_options(input, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            expected,
-            "{input:?}"
-        );
+        assert_eq!(accept(&combined, input).as_str(), expected, "{input:?}");
     }
-    let ev_shy_zwsp = invis
-        .evaluate_with_options(
-            "ก\u{00AD}\u{200B}ข",
-            FULL,
-            &ReportOptions::new().findings(10),
-        )
-        .unwrap();
-    let Outcome::Refuse(ref_shy_zwsp) = ev_shy_zwsp.outcome() else {
-        panic!("expected invisibles@1 Refuse on U+00AD");
-    };
-    assert_eq!(ref_shy_zwsp.attribution(), &Attribution::Exact(span(3, 5)));
-    assert_eq!(ev_shy_zwsp.report().findings().len(), 1);
+    // invisibles@1 refuses the soft hyphen and only it: the U+200B is a Thai word break.
+    let ref_shy_zwsp = refuse(&invis, "ก\u{00AD}\u{200B}ข");
+    assert_eq!(witnesses(&ref_shy_zwsp), ["invisibles@1 E[3,5)"]);
 
     // Deleting U+200B before a Thai combining mark changes grapheme segmentation.
-    let ev_conflict = debris
-        .evaluate_with_options("ส\u{200B}\u{0E35}", FULL, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(conflict) = ev_conflict.outcome() else {
-        panic!("expected RepairConflict");
-    };
-    assert_eq!(
-        conflict.deciding_refusal().class(),
-        RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
-    );
+    let conflict = refuse(&debris, "ส\u{200B}\u{0E35}");
+    assert_eq!(conflict.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1));
+    assert!(conflict.violations().iter().all(|violation| {
+        violation.reason()
+            == &Reason::RepairConflict {
+                id: RuleId::PASTE_DEBRIS_V1,
+                cause: ConflictCause::ChangesGraphemeSegmentation,
+            }
+    }));
 
     // paste-debris@1 runs before outer-whitespace@1 so "\u{200B} a" trims to "a".
     let label_repairs = PolicyBuilder::new(Edition::U18_0_2026)
@@ -3240,15 +2773,7 @@ fn paste_debris_and_invisibles_preserve_se_asian_zwsp_only_between_valid_neighbo
         .action(RuleId::OUTER_WHITESPACE_V1, Action::Repair)
         .build()
         .unwrap();
-    assert_eq!(
-        label_repairs
-            .evaluate_with_options("\u{200B} a", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        "a"
-    );
+    assert_eq!(accept(&label_repairs, "\u{200B} a").as_str(), "a");
 }
 
 #[test]
@@ -3308,34 +2833,19 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
         ),
     ];
     for (input, matches, detached_before, repaired) in cases {
-        let found: Vec<_> = debris
-            .evaluate_with_options(input, FULL, &full_options())
-            .unwrap()
-            .report()
-            .findings()
+        let refused = refuse(&debris, input);
+        assert_eq!(refused.at(), CheckPoint::Candidate, "{input:?}");
+        let found: Vec<_> = refused
+            .violations()
             .iter()
-            .map(|finding| match finding.attribution() {
-                Attribution::Exact(sp) => (sp.start(), sp.end()),
+            .map(|violation| match violation.location() {
+                Location::Exact(sp) => (sp.start(), sp.end()),
                 other => panic!("{input:?}: {other:?}"),
             })
             .collect();
         assert_eq!(found, matches, "{input:?}");
-        assert_eq!(
-            detached
-                .evaluate_with_options(input, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .is_none(),
-            detached_before,
-            "{input:?}"
-        );
-        let ev = prose
-            .evaluate_with_options(input, FULL, &ReportOptions::default())
-            .unwrap();
-        let accepted = ev
-            .accepted()
-            .unwrap_or_else(|| panic!("{input:?}: {:?}", ev.outcome()));
-        assert_eq!(accepted.as_str(), repaired, "{input:?}");
+        assert_eq!(!passes(&detached, input), detached_before, "{input:?}");
+        assert_eq!(accept(&prose, input).as_str(), repaired, "{input:?}");
     }
 
     // Between letters, or beside anything but a space or punctuation, it is not debris.
@@ -3346,26 +2856,15 @@ fn a_non_joiner_beside_a_space_punctuation_or_text_end_is_paste_debris() {
         "\u{06F1}\u{200C}\u{0628}",
         "\u{0628}\u{200C}\u{200C}\u{0628}",
     ] {
-        assert!(
-            debris
-                .evaluate_with_options(input, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .is_some(),
-            "{input:?}"
-        );
+        assert!(passes(&debris, input), "{input:?}");
     }
 
     // Deleting the non-joiner would leave the prepended number sign attached to the space.
-    let ev = prose
-        .evaluate_with_options("\u{0600}\u{200C} ", FULL, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(conflict) = ev.outcome() else {
-        panic!("expected RepairConflict");
-    };
+    let conflict = refuse(&prose, "\u{0600}\u{200C} ");
+    assert_eq!(conflict.at(), CheckPoint::Repair(RuleId::PASTE_DEBRIS_V1));
     assert_eq!(
-        conflict.deciding_refusal().class(),
-        RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+        witnesses(&conflict),
+        ["paste-debris@1 segmentation D[0,2)[5,6)"]
     );
 }
 
@@ -3374,16 +2873,7 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
     let profile = eval_unrestricted_reject(RuleId::BLANK_V1);
 
     for ok in ["", "\u{2800}x", " x ", "a\u{200B}b"] {
-        assert_eq!(
-            profile
-                .evaluate_with_options(ok, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            ok,
-            "{ok:?}"
-        );
+        assert_eq!(accept(&profile, ok).as_str(), ok, "{ok:?}");
     }
 
     for blank in [
@@ -3396,38 +2886,26 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
         "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}",
         " \u{2800}\u{200B}",
     ] {
-        let ev = profile
-            .evaluate_with_options(blank, FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected Refuse on {blank:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::BLANK_V1)
+        let refused = refuse(&profile, blank);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::BLANK_V1,
+            exact(0, blank.len() as u64),
+            MatchKind::BlankField,
+            blank,
         );
-        assert_eq!(
-            refused.attribution(),
-            &Attribution::Exact(span(0, blank.len() as u64))
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::BLANK_V1),
-                kind: FindingKind::BlankField,
-            }
-        );
+        assert_eq!(refused.total(), 1, "{blank:?}");
 
         let utf16: Vec<u16> = blank.encode_utf16().collect();
-        let ev16 = profile
-            .evaluate_with_options(Input::utf16_units(&utf16), FULL, &minimal_options())
-            .unwrap();
-        let Outcome::Refuse(ref16) = ev16.outcome() else {
-            panic!("expected UTF-16 Refuse on {blank:?}");
-        };
-        assert_eq!(
-            ref16.attribution(),
-            &Attribution::Exact(Span::new(ORIG, 0, utf16.len() as u64).unwrap())
+        let ref16 = refuse(&profile, Input::utf16_units(&utf16));
+        assert_rule_refusal(
+            &ref16,
+            CheckPoint::Candidate,
+            RuleId::BLANK_V1,
+            exact(0, utf16.len() as u64),
+            MatchKind::BlankField,
+            blank,
         );
     }
 
@@ -3438,22 +2916,8 @@ fn blank_rule_refuses_whitespace_and_enumerated_blank_fields_but_allows_empty_an
         .action(RuleId::BLANK_V1, Action::Reject)
         .build()
         .unwrap();
-    assert_eq!(
-        trimmed
-            .evaluate_with_options("   ", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        ""
-    );
-    assert!(
-        trimmed
-            .evaluate_with_options("\u{2800}", FULL, &ReportOptions::default())
-            .unwrap()
-            .accepted()
-            .is_none()
-    );
+    assert_eq!(accept(&trimmed, "   ").as_str(), "");
+    assert!(!passes(&trimmed, "\u{2800}"));
 }
 
 #[test]
@@ -3476,23 +2940,15 @@ fn assumption_removal_and_cross_rule_interactions() {
         (RuleId::BLANK_V1, "\u{2800}"),
     ] {
         let isolated = eval_unrestricted_reject(rule);
-        let ev = isolated
-            .evaluate_with_options(witness, FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("isolated {rule} should refuse {witness:?}");
-        };
+        let refused = refuse(&isolated, witness);
+        assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(rule)
+            refused.count(Subject::Rule(rule)),
+            refused.total(),
+            "{witness:?}"
         );
         assert_eq!(
-            unrestricted_empty
-                .evaluate_with_options(witness, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
+            accept(&unrestricted_empty, witness).as_str(),
             witness,
             "removing {rule} should stop refusing {witness:?}"
         );
@@ -3506,44 +2962,14 @@ fn assumption_removal_and_cross_rule_interactions() {
         .action(RuleId::INVISIBLES_V1, Action::Reject)
         .build()
         .unwrap();
-    let ev_after_nfc = nfc_invis
-        .evaluate_with_options(
-            "\u{0915}\u{0301}\u{094D}\u{200D}",
-            FULL,
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Refuse(after_nfc) = ev_after_nfc.outcome() else {
-        panic!("expected post-NFC invisibles@1 refusal");
-    };
-    assert_eq!(
-        after_nfc.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
-    );
-    let ev_before_nfc = nfc_invis
-        .evaluate_with_options(
-            "\u{0915}\u{094D}\u{0334}\u{200D}",
-            FULL,
-            &ReportOptions::default(),
-        )
-        .unwrap();
-    let Outcome::Refuse(before_nfc) = ev_before_nfc.outcome() else {
-        panic!("expected pre-NFC invisibles@1 refusal");
-    };
-    assert_eq!(
-        before_nfc.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
-    );
+    let after_nfc = refuse(&nfc_invis, "\u{0915}\u{0301}\u{094D}\u{200D}");
+    assert_eq!(after_nfc.at(), CheckPoint::Output);
+    assert_eq!(witnesses(&after_nfc), ["invisibles@1 E[8,11)"]);
+    let before_nfc = refuse(&nfc_invis, "\u{0915}\u{094D}\u{0334}\u{200D}");
+    assert_eq!(before_nfc.at(), CheckPoint::Candidate);
+    assert_eq!(witnesses(&before_nfc), ["invisibles@1 E[8,11)"]);
     for valid in ["\u{0915}\u{094D}\u{200D}\u{0937}", "می\u{200C}خواهم"] {
-        assert_eq!(
-            nfc_invis
-                .evaluate_with_options(valid, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            valid
-        );
+        assert_eq!(accept(&nfc_invis, valid).as_str(), valid);
     }
 
     // (b) NFC × detached marks: "=\u{0338}" passes detached-marks@1 and normalizes to "≠".
@@ -3553,21 +2979,11 @@ fn assumption_removal_and_cross_rule_interactions() {
         .action(RuleId::DETACHED_MARKS_V1, Action::Reject)
         .build()
         .unwrap();
-    let eq_acc = nfc_detached
-        .evaluate_with_options("=\u{0338}", FULL, &ReportOptions::default())
-        .unwrap()
-        .accepted()
-        .unwrap()
-        .clone();
+    let eq_acc = accept(&nfc_detached, "=\u{0338}");
     assert_eq!(eq_acc.as_str(), "≠");
-    let eq_re = nfc_detached
-        .evaluate_with_options(eq_acc.as_str(), FULL, &ReportOptions::default())
-        .unwrap()
-        .accepted()
-        .unwrap()
-        .clone();
+    let eq_re = accept(&nfc_detached, eq_acc.as_str());
     assert_eq!(eq_re.as_str(), "≠");
-    assert!(eq_re.ledger().is_empty());
+    assert!(eq_re.repairs().is_empty());
 
     // (c) Variants × detached marks and variation selectors × detached marks.
     let variants_detached = PolicyBuilder::new(Edition::U18_0_2026)
@@ -3585,27 +3001,14 @@ fn assumption_removal_and_cross_rule_interactions() {
         "=\u{0338}",
         "☺\u{FE0E}",
     ] {
-        assert_eq!(
-            variants_detached
-                .evaluate_with_options(ok, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            ok,
-            "{ok:?}"
-        );
+        assert_eq!(accept(&variants_detached, ok).as_str(), ok, "{ok:?}");
     }
-    for bad in ["\u{00A0}\u{0301}", "\u{2010}\u{0301}"] {
-        let ev = variants_detached
-            .evaluate_with_options(bad, FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected detached-marks@1 Refuse on {bad:?}");
-        };
+    for (bad, mark) in [("\u{00A0}\u{0301}", "[2,4)"), ("\u{2010}\u{0301}", "[3,5)")] {
+        let refused = refuse(&variants_detached, bad);
+        assert_eq!(refused.at(), CheckPoint::Candidate, "{bad:?}");
         assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1),
+            witnesses(&refused),
+            [format!("detached-marks@1 E{mark}")],
             "{bad:?}"
         );
     }
@@ -3620,47 +3023,22 @@ fn assumption_removal_and_cross_rule_interactions() {
         "\u{2018}\u{FE00}",
         "\u{1820}\u{180B}",
     ] {
+        assert_eq!(accept(&detached_only, seq).as_str(), seq);
+        assert_eq!(accept(&invis_only, seq).as_str(), seq);
+    }
+    for (bad, selector) in [
+        ("A\u{FE00}", "[1,4)"),
+        ("\u{3402}\u{E0100}\u{E0100}", "[7,11)"),
+    ] {
+        let refused = refuse(&invis_only, bad);
         assert_eq!(
-            detached_only
-                .evaluate_with_options(seq, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            seq
-        );
-        assert_eq!(
-            invis_only
-                .evaluate_with_options(seq, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .unwrap()
-                .as_str(),
-            seq
+            witnesses(&refused),
+            [format!("invisibles@1 E{selector}")],
+            "{bad:?}"
         );
     }
-    for bad in ["A\u{FE00}", "\u{3402}\u{E0100}\u{E0100}"] {
-        let ev = invis_only
-            .evaluate_with_options(bad, FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected invisibles@1 Refuse on {bad:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::INVISIBLES_V1)
-        );
-    }
-    let ev_trailing_mark = detached_only
-        .evaluate_with_options("\u{2018}\u{FE00}\u{0301}", FULL, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(ref_trailing) = ev_trailing_mark.outcome() else {
-        panic!("expected detached-marks@1 Refuse on trailing mark after variation sequence");
-    };
-    assert_eq!(
-        ref_trailing.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
-    );
+    let ref_trailing = refuse(&detached_only, "\u{2018}\u{FE00}\u{0301}");
+    assert_eq!(witnesses(&ref_trailing), ["detached-marks@1 E[6,8)"]);
 
     // (d) Blank × trimming × min_limit.
     let label_trim_blank_min = PolicyBuilder::new(Edition::U18_0_2026)
@@ -3677,28 +3055,19 @@ fn assumption_removal_and_cross_rule_interactions() {
         )
         .build()
         .unwrap();
+    // The repairs empty these fields; blank@1 does not match the empty output, the minimum does.
     for emptied in ["   ", "\u{200B}"] {
-        let ev = label_trim_blank_min
-            .evaluate_with_options(emptied, FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!("expected MinLimitNotMet on {emptied:?}");
-        };
+        let refused = refuse(&label_trim_blank_min, emptied);
+        assert_eq!(refused.at(), CheckPoint::Output, "{emptied:?}");
         assert_eq!(
-            refused.deciding_refusal().class(),
-            RefusalClass::MinLimitNotMet
+            witnesses(&refused),
+            ["scalars:min=1:0 field"],
+            "{emptied:?}"
         );
     }
-    let ev_braille = label_trim_blank_min
-        .evaluate_with_options(" \u{2800} ", FULL, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(refused_braille) = ev_braille.outcome() else {
-        panic!("expected blank@1 Refuse on trimmed braille blank");
-    };
-    assert_eq!(
-        refused_braille.deciding_refusal().target(),
-        &DecidingTarget::Rule(RuleId::BLANK_V1)
-    );
+    let refused_braille = refuse(&label_trim_blank_min, " \u{2800} ");
+    assert_eq!(refused_braille.at(), CheckPoint::Candidate);
+    assert_eq!(witnesses(&refused_braille), ["blank@1 E[1,4)"]);
 }
 
 /// NFC can break the context that exempts a joiner after a virama, or a zero width space between
@@ -3731,11 +3100,9 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
             .unwrap();
         (with_nfc, without_nfc)
     };
-    let invisible = (RefusalClass::Rule, RuleId::INVISIBLES_V1);
-    let debris_again = (
-        RefusalClass::RepairConflict(RepairConflictCause::StillMatches),
-        RuleId::PASTE_DEBRIS_V1,
-    );
+    // The violation the output check must find: a rule match, or a repair that still matches.
+    let invisible = (RuleId::INVISIBLES_V1, None);
+    let debris_again = (RuleId::PASTE_DEBRIS_V1, Some(ConflictCause::StillMatches));
     // A joiner after a virama: reordering puts a mark of a higher class after the virama, or
     // composition absorbs the Sinhala virama (U+0DD9 U+0DCA is U+0DDA).
     let virama: &[&str] = &[
@@ -3768,7 +3135,8 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
     let (prose, prose_without_nfc) = field(PresetId::PROSE_V1);
     let (label, label_without_nfc) = field(PresetId::LABEL_V1);
 
-    let mut cases: Vec<(&Policy, &Policy, &str, (RefusalClass, RuleId))> = Vec::new();
+    type Expected = (RuleId, Option<ConflictCause>);
+    let mut cases: Vec<(&Policy, &Policy, &str, Expected)> = Vec::new();
     for &input in virama.iter().chain(word_break) {
         cases.push((&nfc_invisibles, &invisibles, input, invisible));
     }
@@ -3787,30 +3155,25 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
         cases.push((&label, &label_without_nfc, input, invisible));
     }
 
-    for (with_nfc, without_nfc, input, (class, rule)) in cases {
+    for (with_nfc, without_nfc, input, (rule, conflict)) in cases {
         assert_eq!(
-            without_nfc
-                .evaluate_with_options(input, FULL, &ReportOptions::default())
-                .unwrap()
-                .accepted()
-                .map(|accepted| accepted.as_str()),
-            Some(input),
+            accept(without_nfc, input).as_str(),
+            input,
             "{input:?} should pass the candidate check unchanged"
         );
-        let ev = with_nfc
-            .evaluate_with_options(input, FULL, &ReportOptions::default())
-            .unwrap();
-        let Outcome::Refuse(refused) = ev.outcome() else {
-            panic!(
-                "{input:?} should be refused after NFC, got {:?}",
-                ev.outcome()
-            );
-        };
-        assert_eq!(refused.deciding_refusal().class(), class, "{input:?}");
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(rule),
-            "{input:?}"
-        );
+        let refused = refuse(with_nfc, input);
+        assert_eq!(refused.at(), CheckPoint::Output, "{input:?}");
+        let found =
+            refused
+                .violations()
+                .iter()
+                .any(|violation| match (*violation.reason(), conflict) {
+                    (Reason::Rule { id, .. }, None) => id == rule,
+                    (Reason::RepairConflict { id, cause }, Some(expected)) => {
+                        id == rule && cause == expected
+                    }
+                    _ => false,
+                });
+        assert!(found, "{input:?}: {:?}", witnesses(&refused));
     }
 }

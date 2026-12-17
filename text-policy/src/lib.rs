@@ -5,8 +5,8 @@ use std::borrow::Cow;
 use std::fmt;
 
 mod accounting;
+mod admission;
 mod editions;
-mod evaluation;
 mod execution;
 mod fast_path;
 #[cfg(feature = "edition-u18")]
@@ -24,31 +24,29 @@ mod matchers;
 mod policy;
 mod policy_string;
 mod profile;
-#[cfg(feature = "anatomy")]
-mod scripts;
 // The command, the tests and the debugger include this file too.
 #[allow(dead_code)]
 mod sha256;
 
-pub use evaluation::*;
+pub use admission::{
+    Accepted, Admission, CheckPoint, Detail, Diagnostic, Direction, IngressInfo,
+    MAX_LOCATION_SPANS, Reason, Refused, Subject, Violation, WITNESSES,
+};
+pub(crate) use execution::Exhaustion;
 pub use execution::Options;
 pub use ids::{PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
-pub use ingress::{
-    DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
-};
+pub use ingress::{EncodingErrorKind, EncodingFailure, Input};
 pub use ledger::{RepairLedger, RepairRecord};
 pub use location::{
-    Affinity, Anchor, Attribution, Offset, OffsetUnit, SourceEncoding, SourceId, SourceInfo,
-    SourceStage, Span, SpanSet,
+    Affinity, Anchor, Attribution, Location, Offset, OffsetUnit, SourceEncoding, SourceId,
+    SourceInfo, SourceStage, Span, SpanSet,
 };
 pub use policy::{
     Action, BomMode, IngressConfig, IngressMode, LimitBounds, MAX_POLICY_INT, Policy,
     PolicyBuilder, PresetId,
 };
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
-pub use profile::{BuildError, PackId, PackSet, RepairConflictCause, Repertoire, Unit};
-#[cfg(feature = "anatomy")]
-pub use scripts::{ScriptCount, ScriptsOutcome, ScriptsReport, scripts_present};
+pub use profile::{BuildError, ConflictCause, PackId, PackSet, Repertoire, Unit};
 
 #[cfg(feature = "anatomy")]
 pub use bounded_unicode::RawScript;
@@ -180,7 +178,8 @@ pub enum Class {
 }
 
 impl Class {
-    pub(crate) const ALL: [Self; 13] = [
+    /// Every class, in report order.
+    pub const ALL: [Self; 13] = [
         Self::Control,
         Self::Format,
         Self::WhiteSpace,
@@ -309,10 +308,11 @@ impl DecompositionTag {
     }
 }
 
-/// A finding names its original character or sequence.
+/// What a match found: its original character or sequence, such as a scalar, a break kind or a
+/// mixed-script word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
-pub enum FindingKind {
+pub enum MatchKind {
     Scalar { scalar: char, classes: Classes },
     StyledCompatibility { scalar: char, tag: DecompositionTag },
     MalformedUtf8,
@@ -335,7 +335,7 @@ pub enum FindingKind {
     MixedScriptWord,
 }
 
-impl FindingKind {
+impl MatchKind {
     /// The scalar for a single-character finding.
     pub fn scalar(self) -> Option<char> {
         match self {

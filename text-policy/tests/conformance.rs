@@ -6,21 +6,30 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use bounded_unicode::MajorCategory;
 use text_policy::Edition;
+use text_policy::inspection::{
+    DetailRequest, FeatureKind, FeatureSelection, Inspection, InspectionOutcome, InspectionRequest,
+    inspect,
+};
 use text_policy::{
-    Action, Attribution, BuildError, Class, DecidingTarget, DecompositionTag, EncodingErrorKind,
-    Evaluation, FindingKind, Input, LimitBounds, MeasureOutcome, OperationError, Options, Outcome,
-    PolicyBuilder, PolicyMatcher, PresetId, RefusalClass, RefusalReason, Repertoire, ReportOptions,
-    Resource, RuleId, SectionState, Unit, escape, inspect_input, measure_input,
+    Action, Admission, BuildError, CheckPoint, Class, DecompositionTag, Diagnostic, Direction,
+    EncodingErrorKind, Input, LimitBounds, Location, MatchKind, OperationError, Options,
+    PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource, RuleId, Unit, escape,
 };
 use unicode_normalization::UnicodeNormalization;
 
 const FULL: Options = Options::for_max_input(10_000_000);
 
-const ALL_FINDINGS: ReportOptions = ReportOptions::new().findings(100_000);
-const ALL_OBSERVATIONS: ReportOptions = ReportOptions::new().observations(100_000);
+/// Every occurrence and every classed character an inspection finds.
+const ALL_DETAIL: DetailRequest = DetailRequest {
+    occurrences: usize::MAX,
+    occurrences_per_feature: usize::MAX,
+    characters: usize::MAX,
+    skip_plain_whitespace: false,
+};
 
 macro_rules! data {
     ($name:literal) => {
@@ -48,64 +57,132 @@ fn tag(text: &str) -> String {
         .collect()
 }
 
-fn exact_range(attr: &Attribution) -> std::ops::Range<usize> {
-    match attr {
-        Attribution::Exact(span) => span.as_usize_range().unwrap(),
-        other => panic!("expected Attribution::Exact, got {other:?}"),
+fn exact_range(location: &Location) -> Range<usize> {
+    match location {
+        Location::Exact(span) => span.as_usize_range().unwrap(),
+        other => panic!("expected Location::Exact, got {other:?}"),
     }
 }
 
-fn checked(input: &[u8], rule: RuleId, options: Options) -> Result<Evaluation<'_>, OperationError> {
+/// Inspect `input` under `features`, keeping every occurrence and classed character.
+fn inspected(
+    input: Input<'_>,
+    features: FeatureSelection,
+    options: Options,
+) -> Result<InspectionOutcome, OperationError> {
+    let request = InspectionRequest {
+        edition: Edition::U18_0_2026,
+        features,
+        detail: ALL_DETAIL,
+    };
+    inspect(input, &request, &options)
+}
+
+fn complete(input: Input<'_>, features: FeatureSelection) -> Inspection {
+    match inspected(input, features, FULL).unwrap() {
+        InspectionOutcome::Complete(inspection) => inspection,
+        other @ InspectionOutcome::InvalidEncoding(_) => panic!("{input:?}: {other:?}"),
+    }
+}
+
+/// Admission of `input` by a policy that rejects only `rule`.
+fn checked(input: &[u8], rule: RuleId, options: Options) -> Result<Admission<'_>, OperationError> {
     PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(rule, Action::Reject)
         .build()
         .unwrap()
-        .evaluate_with_options(Input::utf8_bytes(input), options, &ALL_FINDINGS)
+        .admit(Input::utf8_bytes(input), &options)
 }
 
-fn refusals(text: &str, rule: RuleId) -> Vec<(std::ops::Range<usize>, FindingKind)> {
-    let eval = checked(text.as_bytes(), rule, FULL).unwrap();
-    assert!(matches!(
-        eval.outcome(),
-        Outcome::Pass(_) | Outcome::Refuse(_)
-    ));
-    eval.report()
-        .findings()
+fn refused(admission: Admission<'_>) -> Refused {
+    match admission {
+        Admission::Refuse(refused) => refused,
+        Admission::Pass(accepted) => panic!("expected a refusal, got {accepted:?}"),
+    }
+}
+
+fn accepted(admission: Admission<'_>) -> String {
+    match admission {
+        Admission::Pass(accepted) => accepted.as_str().to_owned(),
+        Admission::Refuse(refused) => panic!("expected a pass, got {refused:?}"),
+    }
+}
+
+/// Every match of `rule` on `text`, as inspection reports them. A policy that rejects only
+/// `rule` refuses exactly when there is one, counting every match and keeping the first.
+fn refusals(text: &str, rule: RuleId) -> Vec<(Range<usize>, MatchKind)> {
+    let inspection = complete(
+        Input::utf8_bytes(text.as_bytes()),
+        FeatureSelection::PROPERTIES.with_rule(rule),
+    );
+    let matches: Vec<_> = inspection
+        .occurrences()
+        .items()
         .iter()
-        .map(|finding| {
-            assert_eq!(finding.matcher(), PolicyMatcher::Rule(rule));
-            (exact_range(finding.attribution()), finding.kind())
+        .filter(|occurrence| occurrence.feature() == FeatureKind::Rule(rule))
+        .map(|occurrence| {
+            (
+                occurrence.location().as_usize_range().unwrap(),
+                occurrence.kind().unwrap(),
+            )
         })
-        .collect()
+        .collect();
+    match checked(text.as_bytes(), rule, FULL).unwrap() {
+        Admission::Pass(_) => assert!(matches.is_empty(), "{rule} passed {text:?}"),
+        Admission::Refuse(refused) => {
+            assert_eq!(refused.total(), matches.len() as u64, "{rule} {text:?}");
+            let kept: Vec<_> = refused
+                .violations()
+                .iter()
+                .map(|violation| match *violation.reason() {
+                    Reason::Rule { id, kind } if id == rule => {
+                        (exact_range(violation.location()), kind)
+                    }
+                    _ => panic!("{rule} {text:?}: {violation:?}"),
+                })
+                .collect();
+            assert_eq!(kept, matches[..kept.len()], "{rule} {text:?}");
+        }
+    }
+    matches
 }
 
-fn edited(input: &str, edit: RuleId, options: Options) -> Result<Evaluation<'_>, OperationError> {
+/// Admission of `input` by a policy that repairs only `edit`.
+fn edited(input: &str, edit: RuleId, options: Options) -> Result<Admission<'_>, OperationError> {
     PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(edit, Action::Repair)
         .build()
         .unwrap()
-        .evaluate_with_options(Input::str(input), options, &ALL_FINDINGS)
+        .admit(Input::str(input), &options)
 }
 
 fn hidden_passes(text: &str) -> bool {
     matches!(
-        checked(text.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL)
-            .unwrap()
-            .outcome(),
-        Outcome::Pass(_)
+        checked(text.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL).unwrap(),
+        Admission::Pass(_)
     )
 }
 
-fn emoji(text: &str) -> Vec<std::ops::Range<usize>> {
-    checked(text.as_bytes(), RuleId::EMOJI_V1, FULL)
-        .unwrap()
-        .report()
-        .findings()
-        .iter()
-        .map(|f| exact_range(f.attribution()))
+fn emoji(text: &str) -> Vec<Range<usize>> {
+    refusals(text, RuleId::EMOJI_V1)
+        .into_iter()
+        .map(|(range, _)| range)
         .collect()
+}
+
+/// The encoding failure that refuses `input` at ingress under a policy rejecting `rule`, as its
+/// kind and byte range.
+fn invalid_encoding(input: &[u8], rule: RuleId) -> (EncodingErrorKind, Range<usize>) {
+    let refused = refused(checked(input, rule, FULL).unwrap());
+    assert_eq!(refused.at(), CheckPoint::Ingress);
+    assert_eq!(refused.total(), 1);
+    let violation = &refused.violations()[0];
+    let Reason::InvalidEncoding(kind) = *violation.reason() else {
+        panic!("expected an encoding failure, got {violation:?}");
+    };
+    (kind, exact_range(violation.location()))
 }
 
 #[test]
@@ -134,40 +211,31 @@ fn writing_systems_and_layout_survive_inspection_and_hidden_content() {
     ] {
         assert!(
             matches!(
-                inspect_input(
-                    Edition::U18_0_2026,
+                inspected(
                     Input::utf8_bytes(s.as_bytes()),
-                    FULL,
-                    &ALL_OBSERVATIONS
+                    FeatureSelection::PROPERTIES,
+                    FULL
                 ),
-                Ok(MeasureOutcome::Complete(_))
+                Ok(InspectionOutcome::Complete(_))
             ),
             "{s:?}"
         );
         assert!(hidden_passes(s), "{s:?}");
     }
-    let Ok(MeasureOutcome::Complete(report)) = inspect_input(
-        Edition::U18_0_2026,
-        Input::str("é\u{202E}x"),
-        FULL,
-        &ALL_OBSERVATIONS,
-    ) else {
-        panic!("expected complete measurement");
-    };
-    let obs = report
-        .observations()
+    let inspection = complete(Input::str("é\u{202E}x"), FeatureSelection::PROPERTIES);
+    let character = inspection
+        .characters()
+        .items()
         .iter()
-        .find(|o| exact_range(o.attribution()) == (2..5))
+        .find(|character| character.location().as_usize_range() == Some(2..5))
         .unwrap();
-    let FindingKind::Scalar { classes, .. } = obs.kind() else {
-        panic!("expected scalar")
+    let kind = MatchKind::Scalar {
+        scalar: character.scalar(),
+        classes: character.classes(),
     };
-    assert_eq!(
-        obs.kind().label(Edition::U18_0_2026),
-        "RIGHT-TO-LEFT OVERRIDE"
-    );
+    assert_eq!(kind.label(Edition::U18_0_2026), "RIGHT-TO-LEFT OVERRIDE");
     for class in [Class::Format, Class::BidiControl, Class::DefaultIgnorable] {
-        assert!(classes.contains(class));
+        assert!(character.classes().contains(class));
     }
 }
 
@@ -264,22 +332,17 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
     let mut tested = 0;
     for start in (0..0x110000).step_by(4096) {
         let text: String = (start..start + 4096).filter_map(char::from_u32).collect();
-        let Ok(MeasureOutcome::Complete(report)) = inspect_input(
-            Edition::U18_0_2026,
-            Input::str(&text),
-            FULL,
-            &ALL_OBSERVATIONS,
-        ) else {
-            panic!("expected complete measurement");
-        };
-        let mut observations = report
-            .observations()
+        let inspection = complete(Input::str(&text), FeatureSelection::PROPERTIES);
+        let mut observations = inspection
+            .characters()
+            .items()
             .iter()
-            .filter_map(|o| match o.kind() {
-                FindingKind::Scalar { scalar, classes } => {
-                    Some((exact_range(o.attribution()), scalar, classes))
-                }
-                _ => None,
+            .map(|character| {
+                (
+                    character.location().as_usize_range().unwrap(),
+                    character.scalar(),
+                    character.classes(),
+                )
             })
             .peekable();
         for (start, c) in text.char_indices() {
@@ -336,14 +399,14 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                 };
                 if refuses {
                     let kind = if rule == RuleId::STYLED_ALPHANUMERICS_V1 {
-                        FindingKind::StyledCompatibility {
+                        MatchKind::StyledCompatibility {
                             scalar: c,
                             tag: styles[&(c as usize)],
                         }
                     } else if rule == RuleId::INVISIBLES_V1 && has(Class::TagPayload) {
-                        FindingKind::TagPayload
+                        MatchKind::TagPayload
                     } else {
-                        FindingKind::Scalar {
+                        MatchKind::Scalar {
                             scalar: c,
                             classes: Edition::U18_0_2026.classes(c),
                         }
@@ -554,7 +617,7 @@ fn complete_flag_and_legacy_tag_contexts() {
             .unwrap();
         assert_eq!(
             (payload_source, payload_kind),
-            (4..flag.len() - 4, FindingKind::TagPayload),
+            (4..flag.len() - 4, MatchKind::TagPayload),
             "{id}"
         );
     }
@@ -584,44 +647,25 @@ fn complete_flag_and_legacy_tag_contexts() {
     ] {
         let encoded = tag(payload);
         let input = format!("{before}{encoded}{after}");
-        let decision = checked(input.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL).unwrap();
+        let refused = refused(checked(input.as_bytes(), RuleId::TAG_PAYLOADS_V1, FULL).unwrap());
         let extra = usize::from(after == "\u{E007E}") * after.len();
         let expected_range = before.len()..before.len() + encoded.len() + extra;
-        let Outcome::Refuse(refused) = decision.outcome() else {
-            panic!("expected refusal for {input:?}");
-        };
-        assert_eq!(
-            refused.deciding_refusal().class(),
-            RefusalClass::Rule,
-            "{input:?}"
-        );
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(RuleId::TAG_PAYLOADS_V1),
-            "{input:?}"
-        );
-        assert_eq!(
-            refused.reason(),
-            &RefusalReason::Rule {
-                matcher: PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
-                kind: FindingKind::TagPayload,
-            },
-            "{input:?}"
-        );
-        assert_eq!(exact_range(refused.attribution()), expected_range);
-        let causes: Vec<_> = decision
-            .report()
-            .findings()
+        assert_eq!(refused.at(), CheckPoint::Candidate, "{input:?}");
+        let causes: Vec<_> = refused
+            .violations()
             .iter()
-            .map(|f| (f.matcher(), f.kind(), exact_range(f.attribution())))
+            .map(|violation| (*violation.reason(), exact_range(violation.location())))
             .collect();
         assert_eq!(
             causes,
             [(
-                PolicyMatcher::Rule(RuleId::TAG_PAYLOADS_V1),
-                FindingKind::TagPayload,
+                Reason::Rule {
+                    id: RuleId::TAG_PAYLOADS_V1,
+                    kind: MatchKind::TagPayload,
+                },
                 expected_range
-            )]
+            )],
+            "{input:?}"
         );
     }
 }
@@ -671,12 +715,7 @@ fn registered_non_emoji_variation_sequences_pass_invisibles_and_detached_marks()
                 "detached-marks refused punctuation SV row: {row}"
             );
             assert_eq!(
-                prose_unrestricted
-                    .evaluate_with_options(s.as_str(), FULL, &ReportOptions::default())
-                    .unwrap()
-                    .accepted()
-                    .unwrap()
-                    .as_str(),
+                accepted(prose_unrestricted.admit(s.as_str(), &FULL).unwrap()),
                 s,
                 "unrestricted prose@1 refused punctuation SV row: {row}"
             );
@@ -800,31 +839,19 @@ fn emoji_repair_is_rejected_by_builder() {
 #[test]
 fn nfc_lines_and_count_units() {
     let input = "\u{1100}\u{1161} e\u{301} \u{16D63}\u{16D68} \u{0344}";
-    let normalized = edited(input, RuleId::NON_NFC_V1, FULL)
-        .unwrap()
-        .accepted()
-        .unwrap()
-        .as_str()
-        .to_owned();
+    let normalized = accepted(edited(input, RuleId::NON_NFC_V1, FULL).unwrap());
     assert_eq!(normalized, "가 é \u{16D6A} \u{0308}\u{0301}");
     assert_eq!(normalized, input.nfc().collect::<String>());
     assert_eq!(
-        edited(&normalized, RuleId::NON_NFC_V1, FULL)
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
+        accepted(edited(&normalized, RuleId::NON_NFC_V1, FULL).unwrap()),
         normalized
     );
-    let decision = checked(input.as_bytes(), RuleId::NON_NFC_V1, FULL).unwrap();
-    let refused: Vec<_> = decision
-        .report()
-        .findings()
-        .iter()
-        .map(|f| &input[exact_range(f.attribution())])
+    let refused_spans: Vec<_> = refusals(input, RuleId::NON_NFC_V1)
+        .into_iter()
+        .map(|(range, _)| &input[range])
         .collect();
     assert_eq!(
-        refused,
+        refused_spans,
         [
             "\u{1100}\u{1161}",
             "e\u{301}",
@@ -833,16 +860,12 @@ fn nfc_lines_and_count_units() {
         ]
     );
     assert!(matches!(
-        checked(normalized.as_bytes(), RuleId::NON_NFC_V1, FULL)
-            .unwrap()
-            .outcome(),
-        Outcome::Pass(_)
+        checked(normalized.as_bytes(), RuleId::NON_NFC_V1, FULL).unwrap(),
+        Admission::Pass(_)
     ));
     assert!(matches!(
-        checked("\u{0301}".as_bytes(), RuleId::NON_NFC_V1, FULL)
-            .unwrap()
-            .outcome(),
-        Outcome::Pass(_)
+        checked("\u{0301}".as_bytes(), RuleId::NON_NFC_V1, FULL).unwrap(),
+        Admission::Pass(_)
     ));
 
     let input = "\r\n\ra\n\x0B\x0C\u{0085}\u{2028}\u{2029}";
@@ -853,51 +876,30 @@ fn nfc_lines_and_count_units() {
             vec![0..2, 2..3, 4..5, 5..6, 6..7, 7..9, 9..12, 12..15],
         ),
     ] {
-        let decision = checked(input.as_bytes(), rule, FULL).unwrap();
-        let Outcome::Refuse(refused) = decision.outcome() else {
-            panic!("expected refusal for {rule}");
-        };
-        assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
-        assert_eq!(
-            refused.deciding_refusal().target(),
-            &DecidingTarget::Rule(rule)
-        );
-        let breaks: Vec<_> = decision
-            .report()
-            .findings()
+        let refused = refused(checked(input.as_bytes(), rule, FULL).unwrap());
+        assert_eq!(refused.at(), CheckPoint::Candidate);
+        let breaks: Vec<_> = refused
+            .violations()
             .iter()
-            .map(|f| exact_range(f.attribution()))
+            .map(|violation| {
+                assert!(
+                    matches!(*violation.reason(), Reason::Rule { id, .. } if id == rule),
+                    "{violation:?}"
+                );
+                exact_range(violation.location())
+            })
             .collect();
         assert_eq!(breaks, expected);
     }
-    let lf = edited(input, RuleId::CR_V1, FULL)
-        .unwrap()
-        .accepted()
-        .unwrap()
-        .as_str()
-        .to_owned();
+    let lf = accepted(edited(input, RuleId::CR_V1, FULL).unwrap());
     assert_eq!(lf, "\n\na\n\x0B\x0C\u{0085}\u{2028}\u{2029}");
-    assert_eq!(
-        edited(&lf, RuleId::CR_V1, FULL)
-            .unwrap()
-            .accepted()
-            .unwrap()
-            .as_str(),
-        lf
-    );
+    assert_eq!(accepted(edited(&lf, RuleId::CR_V1, FULL).unwrap()), lf);
     assert!(matches!(
-        checked(lf.as_bytes(), RuleId::CR_V1, FULL)
-            .unwrap()
-            .outcome(),
-        Outcome::Pass(_)
+        checked(lf.as_bytes(), RuleId::CR_V1, FULL).unwrap(),
+        Admission::Pass(_)
     ));
-    let text = "👩\u{200D}🔬";
-    let MeasureOutcome::Complete(report) =
-        measure_input(Edition::U18_0_2026, Input::str(text), FULL).unwrap()
-    else {
-        panic!("expected complete measurement");
-    };
-    let counts = *report.counts().unwrap();
+    let inspection = complete(Input::str("👩\u{200D}🔬"), FeatureSelection::PROPERTIES);
+    let counts = *inspection.counts();
     assert_eq!(
         (
             counts.bytes,
@@ -908,13 +910,8 @@ fn nfc_lines_and_count_units() {
         (11, 3, 5, 1)
     );
     assert_eq!(counts.unicode_version, "18.0.0");
-    assert_eq!(report.edition(), Edition::U18_0_2026);
-    let MeasureOutcome::Complete(empty) =
-        measure_input(Edition::U18_0_2026, Input::str(""), FULL).unwrap()
-    else {
-        panic!("expected complete measurement");
-    };
-    let counts = empty.counts().copied().unwrap();
+    assert_eq!(inspection.edition(), Edition::U18_0_2026);
+    let counts = *complete(Input::str(""), FeatureSelection::PROPERTIES).counts();
     assert_eq!(
         (
             counts.bytes,
@@ -937,7 +934,7 @@ fn normalization_budgets_cover_alternating_classes_and_decomposition() {
         ("\u{0344}".repeat(1024), "\u{0308}\u{0301}".repeat(1024)),
     ] {
         let full = edited(&input, RuleId::NON_NFC_V1, FULL).unwrap();
-        assert_eq!(full.accepted().unwrap().as_str(), normalized);
+        assert_eq!(accepted(full.clone()), normalized);
 
         // The smallest storage cap that completes gives the full result; one byte less refuses.
         let with_storage =
@@ -976,12 +973,7 @@ fn normalization_budgets_cover_alternating_classes_and_decomposition() {
 #[test]
 fn a_single_cluster_passes_a_grapheme_limit_but_not_a_byte_limit() {
     let input = "\u{1100}".repeat(4096);
-    let MeasureOutcome::Complete(measured) =
-        measure_input(Edition::U18_0_2026, Input::str(&input), FULL).unwrap()
-    else {
-        panic!("expected complete measurement");
-    };
-    let counts = *measured.counts().unwrap();
+    let counts = *complete(Input::str(&input), FeatureSelection::PROPERTIES).counts();
     assert_eq!(
         (counts.bytes, counts.scalars, counts.graphemes),
         (12288, 4096, 1)
@@ -998,11 +990,8 @@ fn a_single_cluster_passes_a_grapheme_limit_but_not_a_byte_limit() {
         );
     let graphemes = limit.clone().build().unwrap();
     assert!(matches!(
-        graphemes
-            .evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default())
-            .unwrap()
-            .outcome(),
-        Outcome::Pass(_)
+        graphemes.admit(Input::str(&input), &FULL).unwrap(),
+        Admission::Pass(_)
     ));
     let bytes = limit
         .limit(
@@ -1014,34 +1003,43 @@ fn a_single_cluster_passes_a_grapheme_limit_but_not_a_byte_limit() {
         )
         .build()
         .unwrap();
-    let eval = bytes
-        .evaluate_with_options(Input::str(&input), FULL, &ReportOptions::default())
-        .unwrap();
-    let Outcome::Refuse(refused) = eval.outcome() else {
-        panic!("expected limit refusal");
-    };
+    let refused = refused(bytes.admit(Input::str(&input), &FULL).unwrap());
+    assert_eq!(refused.at(), CheckPoint::Output);
+    let violations: Vec<_> = refused
+        .violations()
+        .iter()
+        .map(|violation| (*violation.reason(), violation.location().clone()))
+        .collect();
     assert_eq!(
-        refused.deciding_refusal().class(),
-        RefusalClass::MaxLimitExceeded
+        violations,
+        [(
+            Reason::Limit {
+                unit: Unit::Bytes,
+                direction: Direction::Max,
+                bound: (input.len() - 1) as u64,
+                actual: input.len() as u64,
+            },
+            Location::WholeField
+        )]
     );
 }
 
 #[test]
 fn surrogate_encodings_are_invalid_utf8() {
     for bytes in [b"\xED\xA0\x80", b"\xED\xBF\xBF"] {
-        assert!(matches!(
-            inspect_input(Edition::U18_0_2026, Input::utf8_bytes(bytes), FULL, &ALL_OBSERVATIONS),
-            Ok(MeasureOutcome::InvalidEncoding(failure)) if failure.kind() == EncodingErrorKind::InvalidUtf8
-        ));
-        let check = checked(bytes, RuleId::CONTROLS_V1, FULL).unwrap();
-        let Outcome::Refuse(refused) = check.outcome() else {
-            panic!("expected invalid encoding refusal");
+        let Ok(InspectionOutcome::InvalidEncoding(failure)) =
+            inspected(Input::utf8_bytes(bytes), FeatureSelection::PROPERTIES, FULL)
+        else {
+            panic!("expected an encoding failure for {bytes:?}");
         };
+        assert_eq!(failure.kind(), EncodingErrorKind::InvalidUtf8);
         assert_eq!(
-            refused.deciding_refusal().class(),
-            RefusalClass::InvalidEncoding
+            invalid_encoding(bytes, RuleId::CONTROLS_V1),
+            (
+                EncodingErrorKind::InvalidUtf8,
+                failure.span().as_usize_range().unwrap()
+            )
         );
-        assert_eq!(refused.deciding_refusal().target(), &DecidingTarget::Absent);
     }
 }
 
@@ -1082,14 +1080,13 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
                 random.to_le_bytes()[0]
             })
             .collect();
-        let outcome = inspect_input(
-            Edition::U18_0_2026,
+        let outcome = inspected(
             Input::utf8_bytes(&bytes),
+            FeatureSelection::PROPERTIES,
             FULL,
-            &ALL_OBSERVATIONS,
         );
         assert_eq!(
-            matches!(outcome, Ok(MeasureOutcome::Complete(_))),
+            matches!(outcome, Ok(InspectionOutcome::Complete(_))),
             std::str::from_utf8(&bytes).is_ok()
         );
         let ascii = escape(&bytes).to_string();
@@ -1112,11 +1109,10 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
             let too_large = OperationError::InputTooLarge { limit };
             let options = FULL.with_input_bytes(limit);
             assert_eq!(
-                inspect_input(
-                    Edition::U18_0_2026,
+                inspected(
                     Input::utf8_bytes(text.as_bytes()),
-                    options,
-                    &ALL_OBSERVATIONS
+                    FeatureSelection::ALL,
+                    options
                 ),
                 Err(too_large)
             );
@@ -1134,84 +1130,88 @@ fn lossless_recovery_and_budgets_at_every_input_boundary() {
             }
             if !text.is_char_boundary(cut) {
                 assert!(matches!(
-                    inspect_input(
-                        Edition::U18_0_2026,
+                    inspected(
                         Input::utf8_bytes(&text.as_bytes()[..cut]),
-                        FULL,
-                        &ALL_OBSERVATIONS
+                        FeatureSelection::PROPERTIES,
+                        FULL
                     ),
-                    Ok(MeasureOutcome::InvalidEncoding(_))
+                    Ok(InspectionOutcome::InvalidEncoding(_))
                 ));
             }
         }
     }
     let overlong = b"\xC0\xAF";
     assert!(matches!(
-        inspect_input(Edition::U18_0_2026, Input::utf8_bytes(overlong), FULL, &ALL_OBSERVATIONS),
-        Ok(MeasureOutcome::InvalidEncoding(failure)) if failure.kind() == EncodingErrorKind::InvalidUtf8
+        inspected(Input::utf8_bytes(overlong), FeatureSelection::PROPERTIES, FULL),
+        Ok(InspectionOutcome::InvalidEncoding(failure)) if failure.kind() == EncodingErrorKind::InvalidUtf8
     ));
-    let overlong_check = checked(overlong, RuleId::CONTROLS_V1, FULL).unwrap();
-    let Outcome::Refuse(refused) = overlong_check.outcome() else {
-        panic!("expected invalid encoding refusal");
-    };
     assert_eq!(
-        refused.deciding_refusal().class(),
-        RefusalClass::InvalidEncoding
+        invalid_encoding(overlong, RuleId::CONTROLS_V1).0,
+        EncodingErrorKind::InvalidUtf8
     );
 
     let raw = b"e\xF0\x9F\x92\xe2\x80\xae\xFF";
     assert_eq!(unescape(&escape(raw).to_string()), raw);
     assert!(matches!(
-        inspect_input(Edition::U18_0_2026, Input::utf8_bytes(raw), FULL, &ALL_OBSERVATIONS),
-        Ok(MeasureOutcome::InvalidEncoding(failure)) if failure.span().as_usize_range() == Some(1..4)
+        inspected(Input::utf8_bytes(raw), FeatureSelection::PROPERTIES, FULL),
+        Ok(InspectionOutcome::InvalidEncoding(failure)) if failure.span().as_usize_range() == Some(1..4)
     ));
     let separated = format!("🇫{}🇮", char::REPLACEMENT_CHARACTER);
     let mut split = "🇫".as_bytes().to_vec();
     split.push(0xFF);
     split.extend_from_slice("🇮".as_bytes());
     assert!(emoji(&separated).is_empty());
-    let split_eval = checked(&split, RuleId::EMOJI_V1, FULL).unwrap();
-    assert!(matches!(
-        split_eval.outcome(),
-        Outcome::Refuse(refused)
-            if refused.deciding_refusal().class() == RefusalClass::InvalidEncoding
-    ));
-    assert!(split_eval.report().findings().is_empty());
+    // Ingress fails first, so the refusal reports the invalid byte and no emoji match.
+    assert_eq!(
+        invalid_encoding(&split, RuleId::EMOJI_V1),
+        (EncodingErrorKind::InvalidUtf8, 4..5)
+    );
 
+    // The detail kept never changes a result: a refusal counts and lists both payloads whether
+    // or not it keeps the refused text, and an inspection keeping one occurrence or none still
+    // counts both.
     let encoded = format!("{} {}", tag("secret"), tag("hidden"));
+    let input = Input::utf8_bytes(encoded.as_bytes());
     let profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::TAG_PAYLOADS_V1, Action::Reject)
         .build()
         .unwrap();
-    let observed = profile
-        .evaluate_with_options(Input::utf8_bytes(encoded.as_bytes()), FULL, &ALL_FINDINGS)
-        .unwrap();
-    let capped = profile
-        .evaluate_with_options(
-            Input::utf8_bytes(encoded.as_bytes()),
-            FULL,
-            &ReportOptions::new().findings(1),
-        )
-        .unwrap();
-    let omitted = profile
-        .evaluate_with_options(
-            Input::utf8_bytes(encoded.as_bytes()),
-            FULL,
-            &ReportOptions::new().findings(0),
-        )
-        .unwrap();
-    assert_eq!(capped.outcome(), observed.outcome());
-    assert_eq!(omitted.outcome(), observed.outcome());
-    assert_eq!(capped.report().findings().len(), 1);
+    let plain = refused(profile.admit(input, &FULL).unwrap());
+    let kept = refused(profile.admit(input, &FULL.with_diagnostic(true)).unwrap());
+    assert_eq!((plain.total(), plain.violations().len()), (2, 2));
     assert_eq!(
-        capped.report().omitted_findings(),
-        observed.report().findings().len() - 1
+        (kept.at(), kept.violations(), kept.total()),
+        (plain.at(), plain.violations(), plain.total())
     );
-    assert_eq!(observed.report().findings_state(), SectionState::Complete);
-    assert_eq!(capped.report().findings_state(), SectionState::Truncated);
-    assert_eq!(omitted.report().findings_state(), SectionState::Omitted);
-    assert!(omitted.report().findings().is_empty());
+    assert_eq!(plain.diagnostic(), None);
+    assert_eq!(
+        kept.diagnostic().map(Diagnostic::text),
+        Some(encoded.as_str())
+    );
+    let features = FeatureSelection::PROPERTIES.with_rule(RuleId::TAG_PAYLOADS_V1);
+    let every = complete(input, features);
+    for spans in [0, 1] {
+        let request = InspectionRequest {
+            edition: Edition::U18_0_2026,
+            features,
+            detail: DetailRequest {
+                occurrences: usize::MAX,
+                occurrences_per_feature: spans,
+                ..DetailRequest::NONE
+            },
+        };
+        let Ok(InspectionOutcome::Complete(capped)) = inspect(input, &request, &FULL) else {
+            panic!("expected a complete inspection keeping {spans} occurrences");
+        };
+        assert_eq!(capped.features(), every.features());
+        assert_eq!(capped.occurrences().total(), 2);
+        assert_eq!(
+            capped.occurrences().items(),
+            &every.occurrences().items()[..spans]
+        );
+        assert!(capped.occurrences().is_truncated());
+    }
 
     for (input, limit) in [("é", 0), ("\u{0344}", 3)] {
         assert_eq!(
@@ -1237,13 +1237,12 @@ fn arbitrary_text_without_tag_payload_passes_hidden_content() {
             .collect();
         assert!(hidden_passes(&text));
         assert!(matches!(
-            inspect_input(
-                Edition::U18_0_2026,
+            inspected(
                 Input::utf8_bytes(text.as_bytes()),
-                FULL,
-                &ALL_OBSERVATIONS
+                FeatureSelection::PROPERTIES,
+                FULL
             ),
-            Ok(MeasureOutcome::Complete(_))
+            Ok(InspectionOutcome::Complete(_))
         ));
     }
 }

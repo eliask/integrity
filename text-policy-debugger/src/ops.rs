@@ -4,13 +4,16 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::mem::size_of;
 
+use text_policy::inspection::{
+    DetailRequest, FeatureSelection, Inspection, InspectionOutcome, InspectionRequest, inspect,
+};
 use text_policy::{
-    Affinity, Attribution, DecidingTarget, Edition, Evaluation, FitBoundary, Input, OperationError,
-    Options, Outcome, Policy, PolicyFinding, PolicyMatcher, RefusalClass, RefusalReason,
-    RepairImpact, RepairRecord, ReportOptions, SectionState, TextObservation,
+    Accepted, Admission, Attribution, CheckPoint, Edition, Input, Location, OperationError,
+    Options, Policy, RepairRecord, Span, Violation,
 };
 
 use crate::json::JcsValue;
+use crate::records::{self, Style};
 use crate::sha256::sha256_hex;
 
 use crate::anatomy_bridge::{
@@ -74,10 +77,8 @@ pub(crate) struct RetainedEval {
     pub(crate) orig_encoding: Option<&'static str>,
     pub(crate) accepted_val_id: String,
     pub(crate) accepted_space_id: String,
-    pub(crate) candidate_val_id: String,
-    pub(crate) edition_id: String,
-    pub(crate) eval: Evaluation<'static>,
-    pub(crate) replacements: Vec<(String, String)>, // (value_id, utf8_text)
+    pub(crate) edition: Edition,
+    pub(crate) admission: Admission<'static>,
 }
 
 enum RetainedRun {
@@ -112,14 +113,14 @@ fn grown_bytes<T>(len: usize) -> usize {
 
 fn attribution_heap_bytes(attribution: &Attribution) -> usize {
     match attribution {
-        Attribution::Disjoint(set) => grown_bytes::<text_policy::Span>(set.spans().len()),
+        Attribution::Disjoint(set) => grown_bytes::<Span>(set.spans().len()),
         _ => 0,
     }
 }
 
 impl RetainedEval {
-    /// Bytes this run holds: its own fields, the specimen copy and the owned evaluation, counted
-    /// from lengths and never below what it holds.
+    /// Bytes this run holds: its own fields, the specimen copy and the accepted text with its
+    /// repairs, counted from lengths and never below what it holds.
     pub(crate) fn held_bytes(&self) -> u64 {
         let strings = [
             &self.run_id,
@@ -131,8 +132,6 @@ impl RetainedEval {
             &self.orig_space_id,
             &self.accepted_val_id,
             &self.accepted_space_id,
-            &self.candidate_val_id,
-            &self.edition_id,
         ]
         .iter()
         .map(|s| s.capacity())
@@ -141,15 +140,9 @@ impl RetainedEval {
             SpecimenPayload::Bytes(b) => b.capacity(),
             SpecimenPayload::Utf16Units(u) => u.capacity().saturating_mul(2),
         };
-        let replacements = self.replacements.capacity() * size_of::<(String, String)>()
-            + self
-                .replacements
-                .iter()
-                .map(|(id, text)| id.capacity() + text.capacity())
-                .sum::<usize>();
-        let outcome = match self.eval.outcome() {
-            Outcome::Pass(accepted) => {
-                let records = accepted.ledger().records();
+        let result = match &self.admission {
+            Admission::Pass(accepted) => {
+                let records = accepted.repairs().records();
                 accepted.as_str().len().saturating_mul(2)
                     + grown_bytes::<RepairRecord>(records.len())
                     + records
@@ -157,34 +150,34 @@ impl RetainedEval {
                         .map(|r| r.replacement().len() + attribution_heap_bytes(r.attribution()))
                         .sum::<usize>()
             }
-            Outcome::Refuse(refused) => {
-                refused
-                    .diagnostic_candidate()
-                    .map_or(0, |c| c.len().saturating_mul(2))
-                    + attribution_heap_bytes(refused.attribution())
+            Admission::Refuse(refused) => {
+                let violations = refused.violations();
+                grown_bytes::<Violation>(violations.len())
+                    + violations
+                        .iter()
+                        .map(|v| match v.location() {
+                            Location::Disjoint(set) => grown_bytes::<Span>(set.spans().len()),
+                            _ => 0,
+                        })
+                        .sum::<usize>()
             }
         };
-        let report = self.eval.report();
-        let findings = grown_bytes::<PolicyFinding>(report.findings().len())
-            + report
-                .findings()
-                .iter()
-                .map(|f| attribution_heap_bytes(f.attribution()))
-                .sum::<usize>();
-        let observations = grown_bytes::<TextObservation>(report.observations().len())
-            + report
-                .observations()
-                .iter()
-                .map(|o| attribution_heap_bytes(o.attribution()))
-                .sum::<usize>();
-        let total = size_of::<Self>()
-            + strings
-            + payload
-            + replacements
-            + outcome
-            + findings
-            + observations;
+        let total = size_of::<Self>() + strings + payload + result;
         u64::try_from(total).unwrap_or(u64::MAX)
+    }
+
+    /// The accepted text and its repairs; `None` when the policy refused the text.
+    pub(crate) const fn accepted(&self) -> Option<&Accepted<'static>> {
+        match &self.admission {
+            Admission::Pass(accepted) => Some(accepted),
+            Admission::Refuse(_) => None,
+        }
+    }
+
+    /// Whether admission examined all of the original: every stage does but a failed decode,
+    /// which stops at the first malformed sequence.
+    fn whole_text_checked(&self) -> bool {
+        !matches!(&self.admission, Admission::Refuse(refused) if refused.at() == CheckPoint::Ingress)
     }
 }
 
@@ -234,7 +227,7 @@ impl DemoEngine {
         Ok(())
     }
 
-    /// Process a Protocol 0.1 JSON request with an optional binary payload (for `register-specimen`).
+    /// Process a Protocol 0.2 JSON request with an optional binary payload (for `register-specimen`).
     pub fn handle_json(&mut self, req_json: &str, binary_payload: Option<&[u8]>) -> EngineReply {
         let req = match parse_request_envelope(req_json) {
             Ok(req) => req,
@@ -278,7 +271,7 @@ impl DemoEngine {
 
     fn error_reply(&self, err: &RequestError) -> EngineReply {
         let json = serialize_error_response(err).unwrap_or_else(|()| {
-            "{\"buffers\":[],\"evidence_records\":[],\"error\":{\"code\":\"internal-error\",\"message\":\"error serialization failed\"},\"op\":\"capabilities\",\"request\":\"unknown-invalid-request\",\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[]},\"status\":\"error\",\"worker_epoch\":\"0\"}".to_owned()
+            "{\"buffers\":[],\"evidence_records\":[],\"error\":{\"code\":\"internal-error\",\"message\":\"error serialization failed\"},\"op\":\"capabilities\",\"request\":\"unknown-invalid-request\",\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[]},\"status\":\"error\",\"worker_epoch\":\"0\"}".to_owned()
         });
         EngineReply {
             json,
@@ -795,8 +788,7 @@ impl DemoEngine {
         })?;
 
         let policy = self.resolve_policy_for_run(req, &key.policy)?;
-        let (report_options, report_flags) = parse_report_options_with_flags(&key.report_options)
-            .map_err(|msg| {
+        let detail = parse_report_options(&key.report_options).map_err(|msg| {
             RequestError::new(
                 &req.request_id,
                 &req.worker_epoch,
@@ -810,22 +802,21 @@ impl DemoEngine {
             key,
             &specimen,
             &policy,
-            options_from_core(key.core_options),
-            &report_options,
-            report_flags,
+            &options_from_core(key.core_options),
+            detail,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Admit the specimen under `policy` and inspect its characters, retain the run and answer
+    /// with its frame.
     fn execute_evaluation(
         &mut self,
         req: &ParsedRequest,
         key: &ParsedRunKey,
         specimen: &RetainedSpecimen,
         policy: &Policy,
-        options: Options,
-        report_options: &ReportOptions,
-        report_flags: ReportFlags,
+        options: &Options,
+        detail: DetailRequest,
     ) -> Result<EngineReply, RequestError> {
         let temp_utf8: String;
         let (input, orig_unit, orig_encoding): (Input<'_>, &'static str, Option<&'static str>) =
@@ -876,47 +867,39 @@ impl DemoEngine {
                 }
             };
 
-        let eval_owned = policy
-            .evaluate_with_options(input, options, report_options)
-            .and_then(Evaluation::try_into_owned)
+        let admission = policy
+            .admit(input, options)
+            .and_then(Admission::try_into_owned)
             .map_err(|err| operation_error(req, err))?;
+        // The characters the page marks: what the original contains under the policy's edition,
+        // whatever the policy decides. Counting properties runs no rule's matcher.
+        let request = InspectionRequest {
+            edition: policy.edition(),
+            features: FeatureSelection::PROPERTIES,
+            detail,
+        };
+        let inspection = match inspect(input, &request, options) {
+            Ok(InspectionOutcome::Complete(inspection)) => Some(inspection),
+            Ok(InspectionOutcome::InvalidEncoding(_)) => None,
+            Err(err) => return Err(operation_error(req, err)),
+        };
 
         let run_id = key.analysis.run.clone();
-        let orig_val_id = format!("val-{run_id}-orig");
-        let orig_space_id = format!("space-{run_id}-orig");
-        let accepted_val_id = format!("val-{run_id}-accepted");
-        let accepted_space_id = format!("space-{run_id}-accepted");
-        let candidate_val_id = format!("val-{run_id}-candidate");
-        let snapshot_id = format!("snap-{run_id}");
-
-        let mut replacements: Vec<(String, String)> = Vec::new();
-        let mut repl_map: BTreeMap<String, String> = BTreeMap::new();
-        for rec in eval_owned.ledger().records() {
-            let text = rec.replacement();
-            if !repl_map.contains_key(text) {
-                let vid = format!("val-{run_id}-repl-{}", replacements.len());
-                repl_map.insert(text.to_owned(), vid.clone());
-                replacements.push((vid, text.to_owned()));
-            }
-        }
-
         let retained = RetainedEval {
             run_id: run_id.clone(),
             worker_epoch: req.worker_epoch.clone(),
             specimen_id: specimen.id.clone(),
             specimen_rev: specimen.revision.clone(),
-            snapshot_id: snapshot_id.clone(),
-            orig_val_id: orig_val_id.clone(),
-            orig_space_id: orig_space_id.clone(),
+            snapshot_id: format!("snap-{run_id}"),
+            orig_val_id: format!("val-{run_id}-orig"),
+            orig_space_id: format!("space-{run_id}-orig"),
             orig_payload: specimen.payload.clone(),
             orig_unit,
             orig_encoding,
-            accepted_val_id: accepted_val_id.clone(),
-            accepted_space_id: accepted_space_id.clone(),
-            candidate_val_id: candidate_val_id.clone(),
-            edition_id: policy.edition().id().to_owned(),
-            eval: eval_owned,
-            replacements,
+            accepted_val_id: format!("val-{run_id}-accepted"),
+            accepted_space_id: format!("space-{run_id}-accepted"),
+            edition: policy.edition(),
+            admission,
         };
 
         let mut out_buffers: Vec<OutboundBuffer> = Vec::new();
@@ -925,9 +908,8 @@ impl DemoEngine {
         let mut frame_buf = FallibleString::new();
         let frame_res = self.serialize_eval_frame(
             key,
-            report_flags,
             &retained,
-            &repl_map,
+            inspection.as_ref(),
             &mut env_buf_refs,
             &mut out_buffers,
             &mut frame_buf,
@@ -970,27 +952,30 @@ impl DemoEngine {
             })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// The frame of an evaluation. A pass carries the accepted text's counts and the first page
+    /// of its repairs; a refusal carries the refusal record: the stage that failed, the exact
+    /// count per subject, and the first violations in order with their total. The original's
+    /// characters, from inspection, are in `metadata.inspection`.
     fn serialize_eval_frame(
         &self,
         key: &ParsedRunKey,
-        report_flags: ReportFlags,
         ev: &RetainedEval,
-        repl_map: &BTreeMap<String, String>,
+        inspection: Option<&Inspection>,
         env_buf_refs: &mut Vec<ParsedBufferRef>,
         out_buffers: &mut Vec<OutboundBuffer>,
         out: &mut FallibleString,
     ) -> Result<(), (RpcErrorCode, String)> {
-        let eval = &ev.eval;
         let ev_core_id = "ev-eval-core";
-        let ev_opt_id = "ev-eval-opt";
         let orig_len = u64::try_from(ev.orig_payload.len()).unwrap_or(u64::MAX);
+        let style = Style {
+            edition: ev.edition,
+            ascii: false,
+        };
 
-        let ledger_page_json = match eval.outcome() {
-            Outcome::Pass(_) => Some(
+        let ledger_page_json = match ev.accepted() {
+            Some(_) => Some(
                 build_ledger_page_json(
                     ev,
-                    repl_map,
                     &self.provider.id,
                     ev_core_id,
                     0,
@@ -999,52 +984,35 @@ impl DemoEngine {
                 )
                 .map_err(|(_, msg)| (RpcErrorCode::ResourceLimit, msg))?,
             ),
-            Outcome::Refuse(_) => None,
+            None => None,
         };
 
-        let domain_scan = match eval.outcome() {
-            Outcome::Pass(_) => "complete",
-            Outcome::Refuse(_) => "partial",
-        };
-
-        let mut total_outbound_bytes = 0usize;
-        let mut try_attach_utf8_chunk = |buf_id: String, bytes: &[u8]| -> Option<ParsedBufferRef> {
-            if bytes.len() > MAX_PAGE_BYTES
-                || total_outbound_bytes.saturating_add(bytes.len()) > MAX_PAGE_BYTES * 2
-                || env_buf_refs.len() >= 60
-            {
-                return None;
+        // Accepted text up to one page travels with the frame; longer text is read by value.
+        let accepted_buf_ref = match ev.accepted() {
+            Some(accepted) if accepted.as_str().len() <= MAX_PAGE_BYTES => {
+                let bytes = accepted.as_str().as_bytes();
+                let mut owned = Vec::new();
+                owned.try_reserve_exact(bytes.len()).map_err(|_| {
+                    (
+                        RpcErrorCode::ResourceLimit,
+                        "allocation failed copying the accepted text".to_owned(),
+                    )
+                })?;
+                owned.extend_from_slice(bytes);
+                let bref = ParsedBufferRef {
+                    id: format!("buf-{}-accepted", ev.run_id),
+                    byte_length: bytes.len(),
+                    sha256: Some(sha256_hex(bytes)),
+                    residency: BufferResidency::HostCopy,
+                };
+                env_buf_refs.push(bref.clone());
+                out_buffers.push(OutboundBuffer {
+                    id: bref.id.clone(),
+                    bytes: owned,
+                });
+                Some(bref)
             }
-            let mut owned = Vec::new();
-            owned.try_reserve_exact(bytes.len()).ok()?;
-            owned.extend_from_slice(bytes);
-            let digest = sha256_hex(bytes);
-            let bref = ParsedBufferRef {
-                id: buf_id.clone(),
-                byte_length: bytes.len(),
-                sha256: Some(digest),
-                residency: BufferResidency::HostCopy,
-            };
-            total_outbound_bytes = total_outbound_bytes.saturating_add(bytes.len());
-            env_buf_refs.push(bref.clone());
-            out_buffers.push(OutboundBuffer {
-                id: buf_id,
-                bytes: owned,
-            });
-            Some(bref)
-        };
-
-        let accepted_buf_ref = eval.accepted().and_then(|acc| {
-            try_attach_utf8_chunk(
-                format!("buf-{}-accepted", ev.run_id),
-                acc.as_str().as_bytes(),
-            )
-        });
-        let candidate_buf_ref = match eval.outcome() {
-            Outcome::Refuse(refused) => refused.diagnostic_candidate().and_then(|cand| {
-                try_attach_utf8_chunk(format!("buf-{}-candidate", ev.run_id), cand.as_bytes())
-            }),
-            Outcome::Pass(_) => None,
+            _ => None,
         };
 
         let fmt_res = (|| -> fmt::Result {
@@ -1081,58 +1049,32 @@ impl DemoEngine {
             out.write_str(",\"diagnostic_bindings\":[]")?;
 
             // Evaluations
-            out.write_str(",\"evaluations\":[{\"core\":")?;
-            match eval.outcome() {
-                Outcome::Pass(_) => {
-                    out.write_str("{\"evidence\":")?;
-                    write_str(out, ev_core_id)?;
-                    out.write_str(",\"status\":\"available\",\"value\":{\"accepted\":")?;
+            out.write_str(",\"evaluations\":[{\"core\":{\"evidence\":")?;
+            write_str(out, ev_core_id)?;
+            out.write_str(",\"status\":\"available\",\"value\":")?;
+            match &ev.admission {
+                Admission::Pass(accepted) => {
+                    out.write_str("{\"accepted\":")?;
                     write_str(out, &ev.accepted_val_id)?;
+                    out.write_str(",\"counts\":")?;
+                    records::counts(out, accepted.counts())?;
+                    out.write_str(",\"ingress\":")?;
+                    records::ingress(out, accepted.ingress())?;
                     out.write_str(",\"kind\":\"pass\",\"ledger\":")?;
                     if let Some((ref_json, _)) = &ledger_page_json {
                         out.write_str(ref_json)?;
                     }
-                    out.write_str("}}")?;
+                    out.write_char('}')?;
                 }
-                Outcome::Refuse(refused) => {
-                    out.write_str("{\"evidence\":")?;
-                    write_str(out, ev_core_id)?;
-                    out.write_str(",\"status\":\"available\",\"value\":{\"candidate\":")?;
-                    if refused.diagnostic_candidate().is_some() {
-                        out.write_str("{\"evidence\":")?;
-                        write_str(out, ev_opt_id)?;
-                        out.write_str(",\"status\":\"available\",\"value\":")?;
-                        write_str(out, &ev.candidate_val_id)?;
-                        out.write_char('}')?;
-                    } else if !report_flags.refused_candidate {
-                        out.write_str("{\"reason\":\"refused_candidate not enabled in ReportOptions\",\"status\":\"not-requested\"}")?;
-                    } else if matches!(refused.reason(), RefusalReason::InvalidEncoding(_)) {
-                        out.write_str("{\"reason\":\"invalid encoding stopped before candidate\",\"status\":\"not-applicable\"}")?;
-                    } else {
-                        out.write_str("{\"reason\":\"the refusal came before a candidate was built, or the candidate is longer than the output cap\",\"status\":\"not-applicable\"}")?;
-                    }
-                    out.write_str(",\"kind\":\"refuse\",\"refusal\":{\"attribution\":")?;
-                    write_backward_attribution_json(
-                        refused.attribution(),
-                        &ev.orig_val_id,
-                        &ev.orig_space_id,
-                        ev_core_id,
-                        out,
-                    )?;
-                    let cause_msg = refused.reason().describe(eval.edition()).to_string();
-                    out.write_str(",\"cause\":")?;
-                    write_str(out, &cause_msg)?;
-                    out.write_str(",\"class\":")?;
-                    write_str(out, refusal_class_str(refused.deciding_refusal().class()))?;
-                    out.write_str(",\"evidence\":")?;
-                    write_str(out, ev_core_id)?;
-                    out.write_str(",\"original_value\":")?;
-                    write_str(out, &ev.orig_val_id)?;
-                    out.write_str(",\"target\":")?;
-                    write_deciding_target_json(refused.deciding_refusal().target(), out)?;
-                    out.write_str("}}}")?;
+                Admission::Refuse(refused) => {
+                    out.write_str("{\"ingress\":")?;
+                    records::ingress(out, refused.ingress())?;
+                    out.write_str(",\"kind\":\"refuse\",\"refusal\":")?;
+                    records::refusal(out, style, refused)?;
+                    out.write_char('}')?;
                 }
             }
+            out.write_char('}')?;
 
             // Host + RunKey
             out.write_str(",\"host\":{\"kind\":\"finished\"},\"key\":{\"analysis_options\":")?;
@@ -1158,37 +1100,9 @@ impl DemoEngine {
 
             out.write_str("},\"retired_worker_pages\":[],\"retained_host_bytes\":\"0\"}]")?;
 
-            // Evidence records
-            let report = eval.report();
-            // The engine's section state decides completeness: a section is partial when it
-            // was truncated at its cap, or when it was requested but omitted.
-            let section_partial = |requested: bool, state: SectionState| match state {
-                SectionState::Complete => false,
-                SectionState::Omitted => requested,
-                _ => true,
-            };
-            let any_section_partial = section_partial(report_flags.counts, report.counts_state())
-                || section_partial(report_flags.findings, report.findings_state())
-                || section_partial(report_flags.observations, report.observations_state());
-            let (opt_claim_support, opt_domain_scan) = if any_section_partial {
-                ("partial", "partial")
-            } else {
-                ("established", domain_scan)
-            };
-
             out.write_str(",\"evidence_records\":[")?;
-            write_eval_core_evidence_record(ev, &ev.edition_id, &self.provider.id, out)?;
-            out.write_str(",{\"assumptions\":[],\"basis\":\"engine-result\",\"claim_support\":")?;
-            write_str(out, opt_claim_support)?;
-            out.write_str(",\"domain\":[")?;
-            write_span(out, &ev.orig_val_id, &ev.orig_space_id, 0, orig_len)?;
-            out.write_str("],\"domain_scan\":")?;
-            write_str(out, opt_domain_scan)?;
-            out.write_str(",\"id\":")?;
-            write_str(out, ev_opt_id)?;
-            out.write_str(",\"provider\":")?;
-            write_str(out, &self.provider.id)?;
-            out.write_str(",\"references\":[\"core@1\"]}]")?;
+            write_eval_core_evidence_record(ev, &self.provider.id, out)?;
+            out.write_str("]")?;
 
             out.write_str(",\"glyphs\":{\"reason\":\"no qualified shaping provider attached\",\"status\":\"unsupported\"}")?;
 
@@ -1199,9 +1113,12 @@ impl DemoEngine {
             }
             out.write_str("]")?;
 
-            // Metadata: structured report details (counts, findings, observations, limits)
-            out.write_str(",\"metadata\":{\"report\":")?;
-            write_report_metadata_json(ev, eval, out)?;
+            // The original's characters, or null when it is not valid in its encoding.
+            out.write_str(",\"metadata\":{\"inspection\":")?;
+            match inspection {
+                Some(inspection) => records::inspection(out, style, inspection)?,
+                None => out.write_str("null")?,
+            }
             out.write_str("}")?;
 
             out.write_str(
@@ -1222,7 +1139,7 @@ impl DemoEngine {
                 ev.orig_encoding,
                 orig_len,
             )?;
-            if let Some(acc) = eval.accepted() {
+            if let Some(acc) = ev.accepted() {
                 out.write_char(',')?;
                 write_space_json(
                     out,
@@ -1231,19 +1148,6 @@ impl DemoEngine {
                     "byte",
                     Some("utf-8"),
                     u64::try_from(acc.as_str().len()).unwrap_or(u64::MAX),
-                )?;
-            }
-            if let Outcome::Refuse(refused) = eval.outcome()
-                && let Some(cand) = refused.diagnostic_candidate()
-            {
-                out.write_char(',')?;
-                write_space_json(
-                    out,
-                    &format!("space-{}-candidate", ev.run_id),
-                    &ev.candidate_val_id,
-                    "byte",
-                    Some("utf-8"),
-                    u64::try_from(cand.len()).unwrap_or(u64::MAX),
                 )?;
             }
 
@@ -1264,7 +1168,7 @@ impl DemoEngine {
             write_str(out, &ev.specimen_rev)?;
             out.write_str("}}")?;
 
-            if let Some(acc) = eval.accepted() {
+            if let Some(acc) = ev.accepted() {
                 let acc_len = u64::try_from(acc.as_str().len()).unwrap_or(u64::MAX);
                 out.write_str(",{\"available_ranges\":[")?;
                 write_span(out, &ev.accepted_val_id, &ev.accepted_space_id, 0, acc_len)?;
@@ -1291,62 +1195,6 @@ impl DemoEngine {
                 out.write_str(",\"primary_space\":")?;
                 write_str(out, &ev.accepted_space_id)?;
                 out.write_str(",\"role\":\"accepted\",\"run\":")?;
-                write_str(out, &ev.run_id)?;
-                out.write_str(",\"specimen\":{\"id\":")?;
-                write_str(out, &ev.specimen_id)?;
-                out.write_str(",\"revision\":")?;
-                write_str(out, &ev.specimen_rev)?;
-                out.write_str("}}")?;
-            }
-
-            if let Outcome::Refuse(refused) = eval.outcome()
-                && let Some(cand) = refused.diagnostic_candidate()
-            {
-                let cand_len = u64::try_from(cand.len()).unwrap_or(u64::MAX);
-                let cand_space = format!("space-{}-candidate", ev.run_id);
-                out.write_str(",{\"available_ranges\":[")?;
-                write_span(out, &ev.candidate_val_id, &cand_space, 0, cand_len)?;
-                out.write_str("],\"content\":")?;
-                if let Some(bref) = &candidate_buf_ref {
-                    out.write_str("{\"chunks\":[{\"buffer\":")?;
-                    write_buffer_ref(
-                        out,
-                        &bref.id,
-                        bref.byte_length,
-                        bref.sha256.as_deref(),
-                        None,
-                    )?;
-                    out.write_str(",\"evidence\":")?;
-                    write_str(out, ev_opt_id)?;
-                    out.write_str(",\"range\":")?;
-                    write_span(out, &ev.candidate_val_id, &cand_space, 0, cand_len)?;
-                    out.write_str(",\"serialization\":\"utf8\"}],\"kind\":\"resident\"}")?;
-                } else {
-                    out.write_str("{\"kind\":\"unavailable\",\"reason\":\"Exceeds inline resident chunk size; query via read-value\"}")?;
-                }
-                out.write_str(",\"extent\":\"complete\",\"id\":")?;
-                write_str(out, &ev.candidate_val_id)?;
-                out.write_str(",\"primary_space\":")?;
-                write_str(out, &cand_space)?;
-                out.write_str(",\"role\":\"refused-candidate\",\"run\":")?;
-                write_str(out, &ev.run_id)?;
-                out.write_str(",\"specimen\":{\"id\":")?;
-                write_str(out, &ev.specimen_id)?;
-                out.write_str(",\"revision\":")?;
-                write_str(out, &ev.specimen_rev)?;
-                out.write_str("}}")?;
-            }
-
-            for (repl_id, repl_text) in &ev.replacements {
-                let rlen = u64::try_from(repl_text.len()).unwrap_or(u64::MAX);
-                let rspace = format!("space-{repl_id}");
-                out.write_str(",{\"available_ranges\":[")?;
-                write_span(out, repl_id, &rspace, 0, rlen)?;
-                out.write_str("],\"content\":{\"kind\":\"unavailable\",\"reason\":\"Query via read-value\"},\"extent\":\"complete\",\"id\":")?;
-                write_str(out, repl_id)?;
-                out.write_str(",\"primary_space\":")?;
-                write_str(out, &rspace)?;
-                out.write_str(",\"role\":\"replacement\",\"run\":")?;
                 write_str(out, &ev.run_id)?;
                 out.write_str(",\"specimen\":{\"id\":")?;
                 write_str(out, &ev.specimen_id)?;
@@ -1588,19 +1436,10 @@ impl DemoEngine {
                 }
             }
         } else if value_id == ev.accepted_val_id
-            && let Some(acc) = ev.eval.accepted()
+            && let Some(acc) = ev.accepted()
         {
             let b = acc.as_str().as_bytes();
             (b, "utf8", ev.accepted_space_id.clone(), b.len())
-        } else if value_id == ev.candidate_val_id
-            && let Outcome::Refuse(refused) = ev.eval.outcome()
-            && let Some(cand) = refused.diagnostic_candidate()
-        {
-            let b = cand.as_bytes();
-            (b, "utf8", format!("space-{}-candidate", ev.run_id), b.len())
-        } else if let Some((_, text)) = ev.replacements.iter().find(|(id, _)| id == value_id) {
-            let b = text.as_bytes();
-            (b, "utf8", format!("space-{value_id}"), b.len())
         } else {
             return Err(RequestError::new(
                 &req.request_id,
@@ -2035,17 +1874,12 @@ impl DemoEngine {
                         })?,
                     None => 0,
                 };
-                let mut repl_map = BTreeMap::new();
-                for (vid, text) in &ev.replacements {
-                    repl_map.insert(text.clone(), vid.clone());
-                }
                 let max_bytes = usize::try_from(budget.serialized_bytes)
                     .unwrap_or(MAX_PAGE_BYTES)
                     .min(MAX_PAGE_BYTES);
                 let max_items = budget.page_items.min(MAX_PAGE_ITEMS);
                 let (_, page_json) = build_ledger_page_json(
                     ev,
-                    &repl_map,
                     &self.provider.id,
                     "ev-eval-core",
                     cursor,
@@ -2062,14 +1896,7 @@ impl DemoEngine {
                 })?;
 
                 let mut ev_buf = FallibleString::new();
-                if write_eval_core_evidence_record(
-                    ev,
-                    &ev.edition_id,
-                    &self.provider.id,
-                    &mut ev_buf,
-                )
-                .is_err()
-                {
+                if write_eval_core_evidence_record(ev, &self.provider.id, &mut ev_buf).is_err() {
                     return Err(RequestError::new(
                         &req.request_id,
                         &req.worker_epoch,
@@ -2168,14 +1995,14 @@ impl DemoEngine {
 
 pub(crate) fn write_eval_core_evidence_record(
     ev: &RetainedEval,
-    edition_id: &str,
     provider_id: &str,
     out: &mut FallibleString,
 ) -> fmt::Result {
     let orig_len = u64::try_from(ev.orig_payload.len()).unwrap_or(u64::MAX);
-    let domain_scan = match ev.eval.outcome() {
-        Outcome::Pass(_) => "complete",
-        Outcome::Refuse(_) => "partial",
+    let domain_scan = if ev.whole_text_checked() {
+        "complete"
+    } else {
+        "partial"
     };
     out.write_str(
         "{\"assumptions\":[],\"basis\":\"engine-result\",\"claim_support\":\"established\"",
@@ -2187,7 +2014,7 @@ pub(crate) fn write_eval_core_evidence_record(
     out.write_str(",\"id\":\"ev-eval-core\",\"provider\":")?;
     write_str(out, provider_id)?;
     out.write_str(",\"references\":[\"core@1\",")?;
-    write_str(out, edition_id)?;
+    write_str(out, ev.edition.id())?;
     out.write_str("]}")
 }
 
@@ -2253,228 +2080,59 @@ fn operation_error(req: &ParsedRequest, err: OperationError) -> RequestError {
     )
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct ReportFlags {
-    pub(crate) counts: bool,
-    pub(crate) findings: bool,
-    pub(crate) observations: bool,
-    pub(crate) refused_candidate: bool,
-}
-
-impl Default for ReportFlags {
-    fn default() -> Self {
-        Self {
-            counts: true,
-            findings: true,
-            observations: false,
-            refused_candidate: false,
-        }
-    }
-}
-
-pub(crate) fn parse_report_options_with_flags(
-    val: &JcsValue,
-) -> Result<(ReportOptions, ReportFlags), String> {
+/// The detail an evaluation keeps besides its result, from `report_options`: `characters`, how
+/// many of the original's characters with an inspection class to list, and
+/// `skip_plain_whitespace`, whether to leave U+0020 and U+000A out of that list. Both default to
+/// none.
+pub(crate) fn parse_report_options(val: &JcsValue) -> Result<DetailRequest, String> {
+    let mut detail = DetailRequest::NONE;
     if matches!(val, JcsValue::Null) {
-        return Ok((ReportOptions::default(), ReportFlags::default()));
+        return Ok(detail);
     }
     let Some(obj) = val.as_object() else {
         return Err("report_options must be an object".to_owned());
     };
-    let mut opts = ReportOptions::new();
-    let mut flags = ReportFlags::default();
     for (k, v) in obj.entries() {
         match k.as_str() {
-            "counts" => {
-                let JcsValue::Bool(b) = v else {
-                    return Err("report_options.counts must be boolean".to_owned());
-                };
-                opts = opts.counts(*b);
-                flags.counts = *b;
-            }
-            "refused_candidate" => {
-                let JcsValue::Bool(b) = v else {
-                    return Err("report_options.refused_candidate must be boolean".to_owned());
-                };
-                opts = opts.refused_candidate(*b);
-                flags.refused_candidate = *b;
-            }
-            "findings" => {
-                let Some(n) = v.as_u64() else {
-                    return Err("report_options.findings must be non-negative integer".to_owned());
-                };
-                let cap = usize::try_from(n).unwrap_or(usize::MAX);
-                opts = opts.findings(cap);
-                flags.findings = cap > 0;
-            }
-            "observations" => {
+            "characters" => {
                 let Some(n) = v.as_u64() else {
                     return Err(
-                        "report_options.observations must be non-negative integer".to_owned()
+                        "report_options.characters must be a non-negative integer".to_owned()
                     );
                 };
-                let cap = usize::try_from(n).unwrap_or(usize::MAX);
-                opts = opts.observations(cap);
-                flags.observations = cap > 0;
+                detail.characters = usize::try_from(n).unwrap_or(usize::MAX);
             }
-            "exclude_plain_whitespace" => {
+            "skip_plain_whitespace" => {
                 let JcsValue::Bool(b) = v else {
-                    return Err(
-                        "report_options.exclude_plain_whitespace must be boolean".to_owned()
-                    );
+                    return Err("report_options.skip_plain_whitespace must be boolean".to_owned());
                 };
-                opts = opts.exclude_plain_ascii_whitespace(*b);
+                detail.skip_plain_whitespace = *b;
             }
             other => {
                 return Err(format!("unknown report_options field: {other}"));
             }
         }
     }
-    Ok((opts, flags))
+    Ok(detail)
 }
 
-fn affinity_str(a: Affinity) -> &'static str {
-    match a {
-        Affinity::Left => "left",
-        Affinity::Right => "right",
-    }
-}
-
-pub(crate) fn refusal_class_str(c: RefusalClass) -> &'static str {
-    match c {
-        RefusalClass::Rule => "rule",
-        RefusalClass::RepairConflict(_) => "repair-conflict",
-        RefusalClass::MaxLimitExceeded => "max-limit-exceeded",
-        RefusalClass::MinLimitNotMet => "min-limit-not-met",
-        RefusalClass::InvalidEncoding => "invalid-encoding",
-        _ => "rule",
-    }
-}
-
-fn repair_impact_str(impact: RepairImpact) -> &'static str {
-    match impact {
-        RepairImpact::Spelling => "spelling",
-        RepairImpact::Layout => "layout",
-        RepairImpact::DiscardedWhitespace => "discarded-whitespace",
-        _ => "spelling",
-    }
-}
-
-pub(crate) fn write_deciding_target_json(
-    target: &DecidingTarget,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    match target {
-        DecidingTarget::Rule(id) => {
-            out.write_str("{\"id\":")?;
-            write_str(out, id.as_str())?;
-            out.write_str(",\"kind\":\"rule\"}")
-        }
-        DecidingTarget::Repertoire => out.write_str("{\"kind\":\"repertoire\"}"),
-        DecidingTarget::MaxLimit { unit, bound } => {
-            out.write_str("{\"bound\":")?;
-            write_str(out, &bound.to_string())?;
-            out.write_str(",\"kind\":\"max-limit\",\"unit\":")?;
-            write_str(out, unit.id())?;
-            out.write_char('}')
-        }
-        DecidingTarget::MinLimit { unit, bound } => {
-            out.write_str("{\"bound\":")?;
-            write_str(out, &bound.to_string())?;
-            out.write_str(",\"kind\":\"min-limit\",\"unit\":")?;
-            write_str(out, unit.id())?;
-            out.write_char('}')
-        }
-        DecidingTarget::Absent => out.write_str("{\"kind\":\"absent\"}"),
-        _ => out.write_str("{\"kind\":\"absent\"}"),
-    }
-}
-
-fn write_source_backed_attribution_json(
-    attr: &Attribution,
-    orig_val_id: &str,
-    orig_space_id: &str,
-    ev_id: &str,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    match attr {
-        Attribution::Exact(span) => {
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"kind\":\"exact\",\"source\":")?;
-            write_span(out, orig_val_id, orig_space_id, span.start(), span.end())?;
-            out.write_char('}')
-        }
-        Attribution::Covering(span) => {
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"kind\":\"covering\",\"source\":")?;
-            write_span(out, orig_val_id, orig_space_id, span.start(), span.end())?;
-            out.write_char('}')
-        }
-        Attribution::Disjoint(set) => {
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"kind\":\"disjoint\",\"sources\":[")?;
-            for (i, span) in set.spans().iter().enumerate() {
-                if i > 0 {
-                    out.write_char(',')?;
-                }
-                write_span(out, orig_val_id, orig_space_id, span.start(), span.end())?;
-            }
-            out.write_str("]}")
-        }
-        _ => {
-            // RepairRecord attribution in core@1 is source-backed; fallback safely to zero span covering.
-            out.write_str("{\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"kind\":\"covering\",\"source\":")?;
-            write_span(out, orig_val_id, orig_space_id, 0, 0)?;
-            out.write_char('}')
-        }
-    }
-}
-
-pub(crate) fn write_backward_attribution_json(
-    attr: &Attribution,
-    orig_val_id: &str,
-    orig_space_id: &str,
-    ev_id: &str,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    match attr {
-        Attribution::Exact(_) | Attribution::Covering(_) | Attribution::Disjoint(_) => {
-            write_source_backed_attribution_json(attr, orig_val_id, orig_space_id, ev_id, out)
-        }
-        Attribution::Inserted(anchor) => {
-            out.write_str("{\"anchor\":")?;
-            crate::codec::write_anchor(
-                out,
-                orig_val_id,
-                orig_space_id,
-                anchor.offset(),
-                affinity_str(anchor.affinity()),
-            )?;
-            out.write_str(",\"evidence\":")?;
-            write_str(out, ev_id)?;
-            out.write_str(",\"kind\":\"inserted\"}")
-        }
-        Attribution::Unavailable | _ => {
-            out.write_str("{\"kind\":\"unavailable\",\"reason\":\"attribution unavailable\"}")
-        }
-    }
-}
-
+/// One page of a passed run's repairs from `cursor_idx`, each in the shared repair record form:
+/// the page reference and the page.
 pub(crate) fn build_ledger_page_json(
     ev: &RetainedEval,
-    repl_map: &BTreeMap<String, String>,
     provider_id: &str,
     ev_id: &str,
     cursor_idx: usize,
     max_items: usize,
     max_bytes: usize,
 ) -> Result<(String, String), (&'static str, String)> {
-    let records = ev.eval.ledger().records();
+    let Some(accepted) = ev.accepted() else {
+        return Err((
+            "invalid-page",
+            "a refused text has no repair ledger".to_owned(),
+        ));
+    };
+    let records = accepted.repairs().records();
     if cursor_idx > records.len() {
         return Err((
             "invalid-page",
@@ -2482,31 +2140,31 @@ pub(crate) fn build_ledger_page_json(
         ));
     }
     let total = records.len();
-    let pass_val_id = format!("val-{}-pass-input", ev.run_id);
-    let pass_space_id = format!("space-{}-pass-input", ev.run_id);
+    let style = Style {
+        edition: ev.edition,
+        ascii: false,
+    };
     let items_budget = max_bytes.saturating_sub(1024);
 
     let mut items_json = FallibleString::new();
     let mut next_cursor: Option<usize> = None;
-    let mut rendered_count = 0usize;
     for (count, (idx, rec)) in records.iter().enumerate().skip(cursor_idx).enumerate() {
         if count >= max_items {
             next_cursor = Some(idx);
             break;
         }
-        let item_str =
-            serialize_repair_record(idx, rec, ev, repl_map, &pass_val_id, &pass_space_id, ev_id)
-                .map_err(|()| {
-                    (
-                        "resource-limit",
-                        "allocation failed serializing repair record".to_owned(),
-                    )
-                })?;
+        let mut item = FallibleString::new();
+        records::repair(&mut item, style, rec).map_err(|_| {
+            (
+                "resource-limit",
+                "allocation failed serializing repair record".to_owned(),
+            )
+        })?;
         let sep = usize::from(count > 0);
         if items_json
             .len()
             .saturating_add(sep)
-            .saturating_add(item_str.len())
+            .saturating_add(item.len())
             > items_budget
         {
             if count == 0 {
@@ -2518,18 +2176,15 @@ pub(crate) fn build_ledger_page_json(
             next_cursor = Some(idx);
             break;
         }
-        if count > 0 {
-            let _ = items_json.try_push_str(",");
-        }
-        if items_json.try_push_str(&item_str).is_err() {
+        if (count > 0 && items_json.try_push_str(",").is_err())
+            || items_json.try_push_str(item.as_str()).is_err()
+        {
             return Err((
                 "resource-limit",
                 "allocation failed building ledger page".to_owned(),
             ));
         }
-        rendered_count = count + 1;
     }
-    let _ = rendered_count;
 
     let next_str = next_cursor.map(|n| format!("rep:{n}"));
     let page_id = format!("pg-rep-{}-{cursor_idx}", ev.run_id);
@@ -2572,67 +2227,6 @@ pub(crate) fn build_ledger_page_json(
     let page_json =
         finalize_serialized_page_json(ev_id, items_json.as_str(), ref_buf.as_str(), max_bytes)?;
     Ok((ref_buf.into_string(), page_json))
-}
-
-fn serialize_repair_record(
-    idx: usize,
-    rec: &RepairRecord,
-    ev: &RetainedEval,
-    repl_map: &BTreeMap<String, String>,
-    pass_val_id: &str,
-    pass_space_id: &str,
-    ev_id: &str,
-) -> Result<String, ()> {
-    let mut out = FallibleString::new();
-    let range = rec.pass_input_range();
-    let repl_id = repl_map
-        .get(rec.replacement())
-        .map(String::as_str)
-        .unwrap_or("val-repl-unknown");
-
-    let res = (|| -> fmt::Result {
-        out.write_str("{\"attribution\":")?;
-        write_source_backed_attribution_json(
-            rec.attribution(),
-            &ev.orig_val_id,
-            &ev.orig_space_id,
-            ev_id,
-            &mut out,
-        )?;
-        out.write_str(",\"evidence\":")?;
-        write_str(&mut out, ev_id)?;
-        out.write_str(",\"final_survival\":")?;
-        match rec.final_span() {
-            Some(sp) => {
-                out.write_str("{\"kind\":\"single-interval\",\"span\":")?;
-                write_span(
-                    &mut out,
-                    &ev.accepted_val_id,
-                    &ev.accepted_space_id,
-                    sp.start(),
-                    sp.end(),
-                )?;
-                out.write_char('}')?;
-            }
-            None => out.write_str("{\"kind\":\"no-single-interval\"}")?,
-        }
-        write!(out, ",\"id\":\"rep-{idx}\",\"impact\":")?;
-        write_str(&mut out, repair_impact_str(rec.impact()))?;
-        out.write_str(",\"pass_input\":")?;
-        write_span(
-            &mut out,
-            pass_val_id,
-            pass_space_id,
-            u64::try_from(range.start).unwrap_or(u64::MAX),
-            u64::try_from(range.end).unwrap_or(u64::MAX),
-        )?;
-        out.write_str(",\"replacement\":")?;
-        write_str(&mut out, repl_id)?;
-        out.write_str(",\"rule\":")?;
-        write_str(&mut out, rec.rule().as_str())?;
-        out.write_char('}')
-    })();
-    res.map(|()| out.into_string()).map_err(|_| ())
 }
 
 pub(crate) fn write_interpretation_json(
@@ -2681,140 +2275,6 @@ pub(crate) fn write_space_json(
     write_str(out, unit)?;
     out.write_str(",\"value\":")?;
     write_str(out, value)?;
-    out.write_char('}')
-}
-
-fn write_counts_opt(c: Option<&text_policy::Counts>, out: &mut FallibleString) -> fmt::Result {
-    let Some(c) = c else {
-        return out.write_str("null");
-    };
-    write!(
-        out,
-        "{{\"bytes\":{},\"graphemes\":{},\"scalars\":{},\"unicode_version\":",
-        c.bytes, c.graphemes, c.scalars
-    )?;
-    write_str(out, c.unicode_version)?;
-    write!(out, ",\"utf16_units\":{}}}", c.utf16_units)
-}
-
-pub(crate) fn write_report_metadata_json(
-    ev: &RetainedEval,
-    eval: &Evaluation<'static>,
-    out: &mut FallibleString,
-) -> fmt::Result {
-    let report = eval.report();
-    out.write_str("{\"counts\":{\"candidate\":")?;
-    write_counts_opt(report.candidate_counts(), out)?;
-    out.write_str(",\"input\":")?;
-    write_counts_opt(report.input_counts(), out)?;
-    out.write_str(",\"output\":")?;
-    write_counts_opt(report.output_counts(), out)?;
-    out.write_str("},\"counts_state\":")?;
-    write_section_state(report.counts_state(), out)?;
-
-    out.write_str(",\"findings\":[")?;
-    for (idx, f) in report.findings().iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        let matcher_name = match f.matcher() {
-            PolicyMatcher::Rule(r) => r.as_str(),
-            PolicyMatcher::Repertoire => "repertoire",
-            _ => "unknown",
-        };
-        out.write_str("{\"attribution\":")?;
-        write_backward_attribution_json(
-            f.attribution(),
-            &ev.orig_val_id,
-            &ev.orig_space_id,
-            "ev-eval-opt",
-            out,
-        )?;
-        out.write_str(",\"kind\":")?;
-        write_str(out, &f.kind().label(eval.edition()))?;
-        out.write_str(",\"matcher\":")?;
-        write_str(out, matcher_name)?;
-        out.write_char('}')?;
-    }
-    out.write_str("],\"findings_state\":")?;
-    write_section_state(report.findings_state(), out)?;
-
-    out.write_str(",\"limits\":[")?;
-    for (idx, lim) in report.limits().iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        out.write_str("{\"actual\":")?;
-        match lim.actual() {
-            Some(a) => write!(out, "{a}")?,
-            None => out.write_str("null")?,
-        }
-        out.write_str(",\"fit_boundary\":")?;
-        match lim.fit_boundary() {
-            FitBoundary::FitsThrough(off) => {
-                write!(out, "{{\"kind\":\"fits_through\",\"offset\":{off}}}")?
-            }
-            FitBoundary::NoFit => out.write_str("{\"kind\":\"no_fit\"}")?,
-            _ => out.write_str("{\"kind\":\"unavailable\"}")?,
-        }
-        out.write_str(",\"max\":")?;
-        match lim.max() {
-            Some(m) => write!(out, "{m}")?,
-            None => out.write_str("null")?,
-        }
-        out.write_str(",\"min\":")?;
-        match lim.min() {
-            Some(m) => write!(out, "{m}")?,
-            None => out.write_str("null")?,
-        }
-        out.write_str(",\"unit\":")?;
-        write_str(out, lim.unit().id())?;
-        out.write_char('}')?;
-    }
-    out.write_str("],\"observations\":[")?;
-    for (idx, obs) in report.observations().iter().enumerate() {
-        if idx > 0 {
-            out.write_char(',')?;
-        }
-        out.write_str("{\"attribution\":")?;
-        write_backward_attribution_json(
-            obs.attribution(),
-            &ev.orig_val_id,
-            &ev.orig_space_id,
-            "ev-eval-opt",
-            out,
-        )?;
-        out.write_str(",\"classes\":[")?;
-        for (ci, cls) in obs.classes().iter().enumerate() {
-            if ci > 0 {
-                out.write_char(',')?;
-            }
-            write_str(out, cls.name())?;
-        }
-        out.write_str("],\"kind\":")?;
-        write_str(out, &obs.kind().label(eval.edition()))?;
-        out.write_str(",\"scalar\":")?;
-        match obs.scalar() {
-            Some(ch) => write!(out, "{}", u32::from(ch))?,
-            None => out.write_str("null")?,
-        }
-        out.write_char('}')?;
-    }
-    out.write_str("],\"observations_state\":")?;
-    write_section_state(report.observations_state(), out)?;
-    write!(
-        out,
-        ",\"omitted_findings\":{},\"omitted_observations\":{}}}",
-        report.omitted_findings(),
-        report.omitted_observations()
-    )
-}
-
-/// Writes the engine's state for a report section: `complete`, `truncated` (cut at the report
-/// options' cap, with the rest counted) or `omitted`.
-fn write_section_state(state: SectionState, out: &mut FallibleString) -> fmt::Result {
-    out.write_str("{\"kind\":")?;
-    write_str(out, state.id())?;
     out.write_char('}')
 }
 

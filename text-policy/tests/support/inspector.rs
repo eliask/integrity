@@ -182,6 +182,12 @@ impl Parser<'_> {
                 b'\\' => match self.byte() {
                     b'"' => u16::from(b'"'),
                     b'\\' => u16::from(b'\\'),
+                    b'/' => u16::from(b'/'),
+                    b'b' => 0x08,
+                    b'f' => 0x0C,
+                    b'n' => u16::from(b'\n'),
+                    b'r' => u16::from(b'\r'),
+                    b't' => u16::from(b'\t'),
                     b'u' => {
                         let (hex, rest) = self.0.split_at(4);
                         self.0 = rest;

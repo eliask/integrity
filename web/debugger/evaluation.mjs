@@ -1,11 +1,11 @@
 /**
- * Evaluation view model for the text-policy debugger (Protocol 0.1).
+ * Evaluation view model for the text-policy debugger (Protocol 0.2).
  *
  * Derives what the page shows from a settled Worker evaluation response, checked
  * against the expected `(specimenId, revision, interpretation, policy, providerBuild,
- * workerEpoch)`, where `policy` is the pinned tp1: string. It separates HostStatus from CoreOutcome (`Pass` /
- * `Refuse`), labels refused candidates as `"Candidate — not admitted"` and
- * discloses partial `ReportOptions`.
+ * workerEpoch)`, where `policy` is the pinned tp1: string. It separates HostStatus from
+ * CoreOutcome: a pass with its accepted value, or a refusal with every violation the engine
+ * kept, in order, and how many there are in all.
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
@@ -45,20 +45,14 @@ function summarizeAvailableField(avail, label) {
   });
 }
 
-function resolveEvidence(frame, evidenceId) {
-  if (!frame || !Array.isArray(frame.evidence_records) || !evidenceId) return null;
-  return frame.evidence_records.find((e) => e.id === evidenceId) ?? null;
-}
-
 function resolveValueRecord(frame, valueId) {
   if (!frame || !Array.isArray(frame.values) || !valueId) return null;
   return frame.values.find((v) => v.id === valueId) ?? null;
 }
 
 /**
- * Derives the honest UI view-model from a settled Worker evaluation response
- * or retained host snapshot. Never conflates HostStatus with CoreOutcome, and
- * never displays a refused candidate as accepted output (§4.1 / T006 / T009).
+ * Derives the UI view-model from a settled Worker evaluation response or retained host
+ * snapshot. Never conflates HostStatus with CoreOutcome.
  */
 export function deriveEvaluationViewModel({
   settled,
@@ -98,7 +92,6 @@ export function deriveEvaluationViewModel({
               : `Worker failed (${host.reason})`,
       coreOutcome: null,
       acceptedOutput: null,
-      refusedCandidate: null,
       stale: staleReasons.length > 0,
       staleReasons: Object.freeze(staleReasons),
       workerEpoch: settled.workerEpoch ?? workerEpoch,
@@ -175,8 +168,7 @@ export function deriveEvaluationViewModel({
   let verdictKind = "unavailable";
   let compactVerdict = `Core unavailable (${coreAvail.status})`;
   let acceptedOutput = null;
-  let refusedCandidate = null;
-  let refusalSummary = null;
+  let refusal = null;
   let ledgerRef = null;
 
   if (coreAvail.status === "available" || coreAvail.status === "partial") {
@@ -194,41 +186,22 @@ export function deriveEvaluationViewModel({
       ledgerRef = core.ledger;
     } else if (core.kind === "refuse") {
       verdictKind = "refuse";
-      const ref = core.refusal;
-      compactVerdict = `Refuse — ${ref.class}`;
-      refusalSummary = Object.freeze({
-        class: ref.class,
-        target: ref.target,
-        cause: ref.cause ?? null,
-        originalValue: ref.original_value,
-        attribution: ref.attribution,
-        evidenceId: ref.evidence,
-        evidence: resolveEvidence(frame, ref.evidence),
+      compactVerdict = "Refuse";
+      // The stage that failed, the exact count per rule, repertoire, limit or encoding, and the
+      // first violations in order: by location, then in catalogue order.
+      const { at, counts, violations } = core.refusal;
+      refusal = Object.freeze({
+        at,
+        counts: Object.freeze([...counts]),
+        violations: Object.freeze([...violations.items]),
+        total: violations.total,
+        truncated: violations.truncated,
+        ingress: core.ingress,
       });
-      if (core.candidate.status === "available" || core.candidate.status === "partial") {
-        const candVal = resolveValueRecord(frame, core.candidate.value);
-        refusedCandidate = Object.freeze({
-          valueId: core.candidate.value,
-          label: "Candidate — not admitted",
-          admitted: false,
-          role: candVal?.role ?? "refused-candidate",
-          value: candVal,
-          evidenceId: core.candidate.evidence,
-          note: "Refused candidate output is shown for inspection only and is NOT accepted output.",
-        });
-      } else {
-        refusedCandidate = Object.freeze({
-          valueId: null,
-          label: "Accepted output unavailable (refused)",
-          admitted: false,
-          availabilityStatus: core.candidate.status,
-          reason: core.candidate.reason,
-        });
-      }
     }
   }
 
-  // Partial ReportOptions
+  // Frame sections this evaluation did not produce, and why.
   const partialReportDisclosures = Object.freeze({
     stages: summarizeAvailableField(frame.stages, "stages"),
     anatomy: summarizeAvailableField(frame.anatomy, "anatomy"),
@@ -258,8 +231,7 @@ export function deriveEvaluationViewModel({
     stale: staleReasons.length > 0,
     staleReasons: Object.freeze(staleReasons),
     acceptedOutput,
-    refusedCandidate,
-    refusalSummary,
+    refusal,
     ledgerRef,
     partialReportDisclosures,
     frame,

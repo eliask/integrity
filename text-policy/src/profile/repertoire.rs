@@ -2,7 +2,6 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use crate::Edition;
-use crate::accounting::MatchBreak;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
 use crate::matchers::context::CJK_PUNCTUATION;
@@ -13,7 +12,7 @@ use crate::matchers::{Emit, Event};
     feature = "pack-cyrillic"
 ))]
 use crate::range_value;
-use crate::{BuildError, Exhaustion, FindingKind, UnknownId};
+use crate::{BuildError, Exhaustion, MatchKind, UnknownId};
 
 const IDEOGRAPHIC_SPACE: char = '\u{3000}';
 
@@ -569,7 +568,7 @@ pub(crate) fn matches(
     packs: &PackSet,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let tables = edition.tables();
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;
@@ -579,7 +578,7 @@ pub(crate) fn matches(
         let outside = |scalar: char| {
             Event::complete(
                 start..start + scalar.len_utf8(),
-                FindingKind::OutsideRepertoire { scalar },
+                MatchKind::OutsideRepertoire { scalar },
             )
         };
         let detached = edition.is_mark(scalar);
@@ -615,7 +614,7 @@ pub(crate) fn matches(
         if space && !previous_cjk && !cjk_on_right(edition, next, &chars)? {
             emit(Event::complete(
                 start..start + scalar.len_utf8(),
-                FindingKind::IdeographicSpaceContext,
+                MatchKind::IdeographicSpaceContext,
             ))?;
             previous_cjk = false;
             continue;
@@ -665,10 +664,7 @@ pub(crate) fn matches(
         previous_cjk = accepted && current_cjk;
         if !accepted {
             let end = next.map_or(text.len(), |(at, _)| at);
-            emit(Event::complete(
-                start..end,
-                FindingKind::InvalidMarkSequence,
-            ))?;
+            emit(Event::complete(start..end, MatchKind::InvalidMarkSequence))?;
         }
     }
     Ok(())

@@ -1,26 +1,57 @@
 #![allow(clippy::panic, clippy::unwrap_used, clippy::cast_possible_truncation)]
 
 use text_policy::{
-    Action, Attribution, DecidingTarget, Edition, LimitBounds, Options, Outcome, PackId, PackSet,
-    Policy, PolicyBuilder, PresetId, RefusalClass, Repertoire, ReportOptions, RuleId, Unit,
+    Action, Admission, Direction, Edition, LimitBounds, Location, Options, PackId, PackSet, Policy,
+    PolicyBuilder, PresetId, Reason, Repertoire, RuleId, Unit,
 };
 use text_policy_debugger::generated_catalogue::{
     CATALOGUE_FIELD_DOCS, CATALOGUE_PACK_DOCS, CATALOGUE_RULE_DOCS, ExampleDoc,
 };
 
+/// Whether `reason` is the refusal the example expects: a match of its rule or of the
+/// repertoire, or its length limit.
+fn is_expected(ctx: &str, ex: &ExampleDoc, reason: &Reason) -> bool {
+    match ex.expect_refusal.unwrap_or("rule") {
+        "rule" => {
+            let want_rule = ex
+                .expect_rule
+                .unwrap_or_else(|| panic!("{ctx}/{}: missing expect_rule", ex.id));
+            if want_rule == "repertoire@1" {
+                matches!(reason, Reason::OutsideRepertoire { .. })
+            } else {
+                let expected_id: RuleId = want_rule.parse().unwrap();
+                matches!(reason, Reason::Rule { id, .. } if *id == expected_id)
+            }
+        }
+        "min-limit-not-met" => matches!(
+            reason,
+            Reason::Limit {
+                direction: Direction::Min,
+                ..
+            }
+        ),
+        "max-limit-exceeded" => matches!(
+            reason,
+            Reason::Limit {
+                direction: Direction::Max,
+                ..
+            }
+        ),
+        other => panic!("{ctx}/{}: unsupported expect_refusal {other}", ex.id),
+    }
+}
+
 fn verify_example(ctx: &str, policy: &Policy, ex: &ExampleDoc) {
-    let eval = policy
-        .evaluate_with_options(
+    let admission = policy
+        .admit(
             ex.text.as_bytes(),
-            Options::for_max_input(ex.text.len() as u64),
-            &ReportOptions::default(),
+            &Options::for_max_input(ex.text.len() as u64),
         )
         .unwrap_or_else(|err| panic!("{ctx}/{}: {err}", ex.id));
-    let outcome = eval.outcome();
 
     match ex.expect_verdict {
-        "pass" => match outcome {
-            Outcome::Pass(acc) => {
+        "pass" => match admission {
+            Admission::Pass(acc) => {
                 let want = ex
                     .expect_accepted
                     .unwrap_or_else(|| panic!("{ctx}/{}: missing expect_accepted", ex.id));
@@ -31,69 +62,50 @@ fn verify_example(ctx: &str, policy: &Policy, ex: &ExampleDoc) {
                     ex.id
                 );
             }
-            other @ Outcome::Refuse(_) => panic!("{ctx}/{}: expected Pass, got {other:?}", ex.id),
+            other @ Admission::Refuse(_) => {
+                panic!("{ctx}/{}: expected Pass, got {other:?}", ex.id)
+            }
         },
-        "refuse" => match outcome {
-            Outcome::Refuse(refused) => {
-                let ref_tuple = refused.deciding_refusal();
-                let want_cls = ex.expect_refusal.unwrap_or("rule");
-                match want_cls {
-                    "rule" => {
-                        assert_eq!(ref_tuple.class(), RefusalClass::Rule, "{ctx}/{}", ex.id);
-                        let want_rule = ex
-                            .expect_rule
-                            .unwrap_or_else(|| panic!("{ctx}/{}: missing expect_rule", ex.id));
-                        if want_rule == "repertoire@1" {
-                            assert_eq!(
-                                *ref_tuple.target(),
-                                DecidingTarget::Repertoire,
-                                "{ctx}/{}: expected Repertoire refusal",
-                                ex.id
-                            );
-                        } else {
-                            let expected_id: RuleId = want_rule.parse().unwrap();
-                            assert_eq!(
-                                *ref_tuple.target(),
-                                DecidingTarget::Rule(expected_id),
-                                "{ctx}/{}: expected rule {want_rule}",
-                                ex.id
-                            );
-                        }
-                    }
-                    "min-limit-not-met" => {
-                        assert_eq!(
-                            ref_tuple.class(),
-                            RefusalClass::MinLimitNotMet,
-                            "{ctx}/{}",
-                            ex.id
-                        );
-                    }
-                    "max-limit-exceeded" => {
-                        assert_eq!(
-                            ref_tuple.class(),
-                            RefusalClass::MaxLimitExceeded,
-                            "{ctx}/{}",
-                            ex.id
-                        );
-                    }
-                    other => panic!("{ctx}/{}: unsupported expect_refusal {other}", ex.id),
-                }
-
-                if let Some([want_start, want_end]) = ex.expect_span {
-                    let span = match refused.attribution() {
-                        Attribution::Exact(s) | Attribution::Covering(s) => *s,
-                        Attribution::Disjoint(set) => set.covering_span(),
-                        other => panic!("{ctx}/{}: unexpected attribution {other:?}", ex.id),
-                    };
-                    assert_eq!(
-                        [span.start() as usize, span.end() as usize],
-                        [want_start, want_end],
-                        "{ctx}/{}: original span mismatch",
+        // A refusal lists every violation at the stage that fails; the example's is among them,
+        // at its span when it names one.
+        "refuse" => match admission {
+            Admission::Refuse(refused) => {
+                let expected: Vec<_> = refused
+                    .violations()
+                    .iter()
+                    .filter(|v| is_expected(ctx, ex, v.reason()))
+                    .collect();
+                assert!(
+                    !expected.is_empty(),
+                    "{ctx}/{}: no expected violation in {:?}",
+                    ex.id,
+                    refused.violations()
+                );
+                if let Some(want) = ex.expect_span {
+                    let spans: Vec<[usize; 2]> = expected
+                        .iter()
+                        .map(|v| match v.location() {
+                            Location::Exact(s) | Location::Covering(s) => {
+                                [s.start() as usize, s.end() as usize]
+                            }
+                            Location::Disjoint(set) => {
+                                let s = set.covering_span();
+                                [s.start() as usize, s.end() as usize]
+                            }
+                            // A length limit covers the whole field.
+                            _ => [0, ex.text.len()],
+                        })
+                        .collect();
+                    assert!(
+                        spans.contains(&want),
+                        "{ctx}/{}: original span {want:?} not among {spans:?}",
                         ex.id
                     );
                 }
             }
-            other @ Outcome::Pass(_) => panic!("{ctx}/{}: expected Refuse, got {other:?}", ex.id),
+            other @ Admission::Pass(_) => {
+                panic!("{ctx}/{}: expected Refuse, got {other:?}", ex.id)
+            }
         },
         other => panic!("{ctx}/{}: unknown expect_verdict {other}", ex.id),
     }

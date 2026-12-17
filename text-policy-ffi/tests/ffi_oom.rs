@@ -7,15 +7,17 @@ use std::ptr;
 use std::sync::Mutex;
 
 use text_policy_ffi::{
-    TP_ACTION_REJECT, TP_ACTION_REPAIR, TP_ENCODING_UTF8, TP_OUTCOME_PASS, TP_OUTCOME_REFUSE,
+    TP_ACTION_REJECT, TP_ACTION_REPAIR, TP_ENCODING_UTF8, TP_INSPECTION_COMPLETE,
+    TP_INSPECTION_INVALID_ENCODING, TP_OUTCOME_PASS, TP_OUTCOME_REFUSE,
     TP_STATUS_ALLOCATION_FAILED, TP_STATUS_BUFFER_TOO_SMALL, TP_STATUS_OK, TP_UNIT_BYTES,
-    TP_UNIT_GRAPHEMES, TpEvaluation, TpPolicy, TpPolicyBuilder, TpStatus, tp_editions_json,
-    tp_evaluate_bytes, tp_evaluation_free, tp_evaluation_ledger_json, tp_evaluation_outcome,
-    tp_evaluation_refusal_json, tp_evaluation_report_json, tp_options_for_max_input, tp_options_t,
-    tp_policy_builder_action, tp_policy_builder_build, tp_policy_builder_free,
-    tp_policy_builder_limit, tp_policy_builder_new, tp_policy_builder_preset,
-    tp_policy_builder_repertoire_any, tp_policy_builder_repertoire_pack, tp_policy_free,
-    tp_policy_parse, tp_policy_string, tp_report_options_t, tp_scripts_bytes,
+    TP_UNIT_GRAPHEMES, TpAdmission, TpInspection, TpPolicy, TpPolicyBuilder, TpStatus,
+    tp_admission_free, tp_admission_json, tp_admission_outcome, tp_admit_bytes, tp_editions_json,
+    tp_inspect_bytes, tp_inspection_free, tp_inspection_json, tp_inspection_outcome,
+    tp_inspection_request_t, tp_options_for_max_input, tp_options_t, tp_policy_builder_action,
+    tp_policy_builder_build, tp_policy_builder_free, tp_policy_builder_limit,
+    tp_policy_builder_new, tp_policy_builder_preset, tp_policy_builder_repertoire_any,
+    tp_policy_builder_repertoire_pack, tp_policy_error_t, tp_policy_free, tp_policy_parse,
+    tp_policy_string,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -23,8 +25,6 @@ struct ProbeState {
     active: bool,
     alloc_calls: usize,
     fail_on_call: Option<usize>,
-    /// The largest allocation or reallocation asked for, in bytes.
-    largest: usize,
 }
 
 impl ProbeState {
@@ -33,7 +33,6 @@ impl ProbeState {
             active: false,
             alloc_calls: 0,
             fail_on_call: None,
-            largest: 0,
         }
     }
 }
@@ -48,7 +47,7 @@ struct FailingAllocator;
 #[global_allocator]
 static ALLOCATOR: FailingAllocator = FailingAllocator;
 
-fn should_fail_alloc(size: usize) -> bool {
+fn should_fail_alloc() -> bool {
     let entered = IN_HOOK
         .try_with(|in_hook| {
             if in_hook.get() {
@@ -70,7 +69,6 @@ fn should_fail_alloc(size: usize) -> bool {
             }
             let idx = state.alloc_calls;
             state.alloc_calls += 1;
-            state.largest = state.largest.max(size);
             let hit = state.fail_on_call == Some(idx);
             cell.set(state);
             hit
@@ -82,7 +80,7 @@ fn should_fail_alloc(size: usize) -> bool {
 
 unsafe impl GlobalAlloc for FailingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if should_fail_alloc(layout.size()) {
+        if should_fail_alloc() {
             ptr::null_mut()
         } else {
             unsafe { System.alloc(layout) }
@@ -90,7 +88,7 @@ unsafe impl GlobalAlloc for FailingAllocator {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if should_fail_alloc(layout.size()) {
+        if should_fail_alloc() {
             ptr::null_mut()
         } else {
             unsafe { System.alloc_zeroed(layout) }
@@ -98,7 +96,7 @@ unsafe impl GlobalAlloc for FailingAllocator {
     }
 
     unsafe fn realloc(&self, ptr_in: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if should_fail_alloc(new_size) {
+        if should_fail_alloc() {
             ptr::null_mut()
         } else {
             unsafe { System.realloc(ptr_in, layout, new_size) }
@@ -112,12 +110,9 @@ unsafe impl GlobalAlloc for FailingAllocator {
 
 static PROBE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Run `f` with the `fail_on_call`th allocation failing, if any: its value and how many
+/// allocations it asked for.
 fn with_oom_probe<T>(fail_on_call: Option<usize>, f: impl FnOnce() -> T) -> (T, usize) {
-    let (value, state) = probe(fail_on_call, f);
-    (value, state.alloc_calls)
-}
-
-fn probe<T>(fail_on_call: Option<usize>, f: impl FnOnce() -> T) -> (T, ProbeState) {
     let _guard = PROBE_LOCK.lock().unwrap();
     PROBE.with(|cell| {
         cell.set(ProbeState {
@@ -128,7 +123,7 @@ fn probe<T>(fail_on_call: Option<usize>, f: impl FnOnce() -> T) -> (T, ProbeStat
     });
     let value = f();
     let state = PROBE.with(|cell| cell.replace(ProbeState::default()));
-    (value, state)
+    (value, state.alloc_calls)
 }
 
 /// Build `prose@1` over Greek and Latin with emoji rejected and at most 80 graphemes.
@@ -175,50 +170,61 @@ fn build_policy() -> (TpStatus, *mut TpPolicy) {
 
 fn parse_policy(text: &[u8]) -> (TpStatus, *mut TpPolicy) {
     let mut policy: *mut TpPolicy = ptr::null_mut();
-    // SAFETY: Valid input bytes and stack output slot.
+    let mut error = tp_policy_error_t::default();
+    let mut err_buf = [0u8; 64];
+    let mut err_len = 0usize;
+    // SAFETY: Valid input bytes and stack output slots.
     let status = unsafe {
         tp_policy_parse(
             text.as_ptr(),
             text.len(),
             &raw mut policy,
-            ptr::null_mut(),
-            0,
-            ptr::null_mut(),
+            &raw mut error,
+            err_buf.as_mut_ptr(),
+            err_buf.len(),
+            &raw mut err_len,
         )
     };
     (status, policy)
 }
 
-fn assert_oom_fails_cleanly(run: impl Fn() -> (TpStatus, *mut TpPolicy)) {
-    let ((status, policy_ptr), total_allocs) = with_oom_probe(None, &run);
+/// Each allocation `make` asks for, failing in turn, gives `TP_STATUS_ALLOCATION_FAILED` and no
+/// handle, or the handle `make` gives with no failure; some failure is reported.
+fn assert_oom_fails_cleanly<T>(
+    make: impl Fn() -> (TpStatus, *mut T),
+    check: impl Fn(*mut T),
+    free: unsafe extern "C" fn(*mut T),
+) {
+    let ((status, handle), total_allocs) = with_oom_probe(None, &make);
     assert_eq!(status, TP_STATUS_OK);
-    assert!(!policy_ptr.is_null());
-    // SAFETY: Valid handle allocated above.
-    unsafe { tp_policy_free(policy_ptr) };
-
+    check(handle);
+    // SAFETY: A handle `make` gave, freed once.
+    unsafe { free(handle) };
     assert!(total_allocs > 0);
-    let mut oom_count = 0usize;
+    let mut failed = 0usize;
     for nth in 0..total_allocs {
-        let ((oom_status, oom_ptr), _) = with_oom_probe(Some(nth), &run);
-        match oom_status {
-            TP_STATUS_OK => {
-                assert!(!oom_ptr.is_null());
-                // SAFETY: Valid handle allocated above.
-                unsafe { tp_policy_free(oom_ptr) };
-            }
+        let ((status, handle), _) = with_oom_probe(Some(nth), &make);
+        match status {
+            TP_STATUS_OK => check(handle),
             TP_STATUS_ALLOCATION_FAILED => {
-                assert!(oom_ptr.is_null());
-                oom_count += 1;
+                assert!(handle.is_null());
+                failed += 1;
             }
-            other => panic!("allocation #{nth} failing returned unexpected status {other}"),
+            other => panic!("allocation #{nth} failing returned status {other}"),
         }
+        // SAFETY: Null or a handle `make` gave, freed once.
+        unsafe { free(handle) };
     }
-    assert!(oom_count > 0);
+    assert!(failed > 0);
 }
 
 #[test]
 fn ffi_policy_builder_oom_returns_allocation_failed_without_aborting() {
-    assert_oom_fails_cleanly(build_policy);
+    assert_oom_fails_cleanly(
+        build_policy,
+        |policy| assert!(!policy.is_null()),
+        tp_policy_free,
+    );
 }
 
 #[test]
@@ -237,14 +243,18 @@ fn ffi_policy_parse_oom_returns_allocation_failed_without_aborting() {
         tp_policy_free(policy);
         text
     };
-    assert_oom_fails_cleanly(|| parse_policy(&text));
+    assert_oom_fails_cleanly(
+        || parse_policy(&text),
+        |policy| assert!(!policy.is_null()),
+        tp_policy_free,
+    );
 }
 
 const EDITION: &str = "u18.0.0-e18.0-cldr49-r1";
 
-/// A policy over any character from `preset` with `rule` set to `action` and at most
+/// A policy over any character from `preset` with `rule` set to `action` and, if given, at most
 /// `max_bytes` bytes.
-fn policy_with(preset: &str, rule: &str, action: u32, max_bytes: u64) -> *mut TpPolicy {
+fn policy_with(preset: &str, rule: &str, action: u32, max_bytes: Option<u64>) -> *mut TpPolicy {
     let mut builder: *mut TpPolicyBuilder = ptr::null_mut();
     let mut policy: *mut TpPolicy = ptr::null_mut();
     // SAFETY: Every ID outlives its call; the builder is live from `new` until it is freed.
@@ -262,10 +272,12 @@ fn policy_with(preset: &str, rule: &str, action: u32, max_bytes: u64) -> *mut Tp
             tp_policy_builder_action(builder, rule.as_ptr(), rule.len(), action),
             TP_STATUS_OK
         );
-        assert_eq!(
-            tp_policy_builder_limit(builder, TP_UNIT_BYTES, 0, 0, 1, max_bytes),
-            TP_STATUS_OK
-        );
+        if let Some(max) = max_bytes {
+            assert_eq!(
+                tp_policy_builder_limit(builder, TP_UNIT_BYTES, 0, 0, 1, max),
+                TP_STATUS_OK
+            );
+        }
         assert_eq!(
             tp_policy_builder_build(
                 builder,
@@ -281,102 +293,129 @@ fn policy_with(preset: &str, rule: &str, action: u32, max_bytes: u64) -> *mut Tp
     policy
 }
 
-/// Every report section on, with room for every finding and observation.
-static FULL_REPORT: tp_report_options_t = tp_report_options_t {
-    counts: 1,
-    refused_candidate: 1,
-    edit_map: 1,
-    _reserved: 0,
-    findings: u32::MAX,
-    observations: u32::MAX,
-};
-
-fn evaluate(policy: *const TpPolicy, input: &[u8]) -> (TpStatus, *mut TpEvaluation) {
+fn options(input: &[u8]) -> tp_options_t {
     let mut options = tp_options_t::default();
-    let mut eval: *mut TpEvaluation = ptr::null_mut();
-    // SAFETY: `input` outlives the call and every out slot is a valid stack location.
+    // SAFETY: `options` is a valid stack slot.
+    let status = unsafe { tp_options_for_max_input(input.len() as u64, &raw mut options) };
+    assert_eq!(status, TP_STATUS_OK);
+    options
+}
+
+/// Admit `input` under `policy`, keeping the refused text of a refusal.
+fn admit(policy: *const TpPolicy, input: &[u8]) -> (TpStatus, *mut TpAdmission) {
+    let options = options(input);
+    let mut admission: *mut TpAdmission = ptr::null_mut();
+    // SAFETY: `input` and `options` outlive the call and `admission` is a valid stack slot.
     let status = unsafe {
-        assert_eq!(
-            tp_options_for_max_input(input.len() as u64, &raw mut options),
-            TP_STATUS_OK
-        );
-        tp_evaluate_bytes(
+        tp_admit_bytes(
             policy,
             TP_ENCODING_UTF8,
             input.as_ptr(),
             input.len(),
             &raw const options,
-            &raw const FULL_REPORT,
-            &raw mut eval,
+            1,
+            &raw mut admission,
         )
     };
-    (status, eval)
+    (status, admission)
+}
+
+/// Every feature, keeping every occurrence and character.
+const EVERYTHING: tp_inspection_request_t = tp_inspection_request_t {
+    rules: ptr::null(),
+    rules_len: 0,
+    occurrences: u32::MAX,
+    occurrences_per_feature: u32::MAX,
+    characters: u32::MAX,
+    every_rule: 1,
+    packs: 1,
+    skip_plain_whitespace: 0,
+};
+
+fn inspect(input: &[u8]) -> (TpStatus, *mut TpInspection) {
+    let options = options(input);
+    let mut inspection: *mut TpInspection = ptr::null_mut();
+    // SAFETY: `input`, the request and `options` outlive the call.
+    let status = unsafe {
+        tp_inspect_bytes(
+            EDITION.as_ptr(),
+            EDITION.len(),
+            TP_ENCODING_UTF8,
+            input.as_ptr(),
+            input.len(),
+            &EVERYTHING,
+            &raw const options,
+            &raw mut inspection,
+        )
+    };
+    (status, inspection)
 }
 
 type Writer<'a> = Box<dyn Fn(*mut u8, usize, *mut usize) -> TpStatus + 'a>;
 
-/// Each JSON writer of `eval` and of the whole library, by name.
-fn writers<'a>(
-    eval: *const TpEvaluation,
-    scripts_input: &'a [u8],
-) -> Vec<(&'static str, Writer<'a>)> {
-    let options = tp_options_t {
-        input_bytes: u64::MAX,
-        output_bytes: u64::MAX,
-        storage_bytes: u64::MAX,
-    };
-    // SAFETY (each closure): `eval` is live while the writers are, and the caller passes a
-    // buffer valid for `cap` bytes and a writable length slot.
+/// Each JSON writer of the library, by name: the editions, a refusal with its diagnostic, a pass
+/// with its repairs, an inspection with its detail, and a malformed inspected input.
+fn writers(
+    refused: *const TpAdmission,
+    passed: *const TpAdmission,
+    inspected: *const TpInspection,
+    malformed: *const TpInspection,
+) -> Vec<(&'static str, Writer<'static>)> {
+    // SAFETY (each closure): the handles are live while the writers are, and the caller passes
+    // a buffer valid for `cap` bytes and a writable length slot.
     vec![
         (
             "editions",
             Box::new(|b, c, l| unsafe { tp_editions_json(b, c, l) }),
         ),
         (
-            "report",
-            Box::new(move |b, c, l| unsafe { tp_evaluation_report_json(eval, b, c, l) }),
-        ),
-        (
-            "ledger",
-            Box::new(move |b, c, l| unsafe { tp_evaluation_ledger_json(eval, b, c, l) }),
-        ),
-        (
             "refusal",
-            Box::new(move |b, c, l| unsafe { tp_evaluation_refusal_json(eval, b, c, l) }),
+            Box::new(move |b, c, l| unsafe { tp_admission_json(refused, b, c, l) }),
         ),
         (
-            "scripts",
-            Box::new(move |b, c, l| unsafe {
-                tp_scripts_bytes(
-                    EDITION.as_ptr(),
-                    EDITION.len(),
-                    TP_ENCODING_UTF8,
-                    scripts_input.as_ptr(),
-                    scripts_input.len(),
-                    &raw const options,
-                    b,
-                    c,
-                    l,
-                )
-            }),
+            "pass",
+            Box::new(move |b, c, l| unsafe { tp_admission_json(passed, b, c, l) }),
+        ),
+        (
+            "inspection",
+            Box::new(move |b, c, l| unsafe { tp_inspection_json(inspected, b, c, l) }),
+        ),
+        (
+            "invalid encoding",
+            Box::new(move |b, c, l| unsafe { tp_inspection_json(malformed, b, c, l) }),
         ),
     ]
 }
 
 /// Every JSON writer measures before it writes: a buffer one byte short, or any shorter, gets
-/// `TP_STATUS_BUFFER_TOO_SMALL`, the length it needs and not one byte, and no writer allocates
-/// as much as the JSON it writes.
+/// `TP_STATUS_BUFFER_TOO_SMALL`, the length it needs and not one byte. No writer allocates, so
+/// none can fail for want of memory, and none holds the JSON it writes.
 #[test]
-fn json_writers_write_nothing_into_a_short_buffer_and_never_hold_their_json() {
-    // NBSP repairs and a ZWSP each, over the byte limit: a refusal with a long diagnostic
-    // candidate, a long ledger and a long report.
+fn json_writers_write_nothing_into_a_short_buffer_and_never_allocate() {
+    // NBSPs and ZWSPs, repaired: over the byte limit a refusal with a long diagnostic, and without
+    // it a pass with 8192 repairs. An eighth of it, inspected, keeps every occurrence and character.
     let input = "a\u{A0}\u{200B}".repeat(4096);
-    let policy = policy_with("prose@1", "space-variants@1", TP_ACTION_REPAIR, 16);
-    let (status, eval) = evaluate(policy, input.as_bytes());
+    let limited = policy_with("prose@1", "space-variants@1", TP_ACTION_REPAIR, Some(16));
+    let unlimited = policy_with("prose@1", "space-variants@1", TP_ACTION_REPAIR, None);
+    let (status, refused) = admit(limited, input.as_bytes());
     assert_eq!(status, TP_STATUS_OK);
-    // SAFETY: `eval` is live.
-    assert_eq!(unsafe { tp_evaluation_outcome(eval) }, TP_OUTCOME_REFUSE);
-    for (name, write) in writers(eval, input.as_bytes()) {
+    let (status, passed) = admit(unlimited, input.as_bytes());
+    assert_eq!(status, TP_STATUS_OK);
+    let (status, inspected) = inspect("a\u{A0}\u{200B}".repeat(512).as_bytes());
+    assert_eq!(status, TP_STATUS_OK);
+    let (status, malformed) = inspect(b"a\xFF");
+    assert_eq!(status, TP_STATUS_OK);
+    // SAFETY: Each handle is live.
+    unsafe {
+        assert_eq!(tp_admission_outcome(refused), TP_OUTCOME_REFUSE);
+        assert_eq!(tp_admission_outcome(passed), TP_OUTCOME_PASS);
+        assert_eq!(tp_inspection_outcome(inspected), TP_INSPECTION_COMPLETE);
+        assert_eq!(
+            tp_inspection_outcome(malformed),
+            TP_INSPECTION_INVALID_ENCODING
+        );
+    }
+    for (name, write) in writers(refused, passed, inspected, malformed) {
         let mut needed = 0usize;
         assert_eq!(
             write(ptr::null_mut(), 0, &raw mut needed),
@@ -389,114 +428,72 @@ fn json_writers_write_nothing_into_a_short_buffer_and_never_hold_their_json() {
             (0..needed).collect()
         } else {
             (0..needed)
-                .step_by(needed / 512)
+                .step_by(needed / 128)
                 .chain([needed - 1])
                 .collect()
         };
         for cap in short {
             let mut len = 0usize;
-            assert_eq!(
-                write(buf.as_mut_ptr(), cap, &raw mut len),
-                TP_STATUS_BUFFER_TOO_SMALL,
-                "{name} {cap}"
-            );
-            assert_eq!(len, needed, "{name} {cap}");
+            let (status, calls) =
+                with_oom_probe(None, || write(buf.as_mut_ptr(), cap, &raw mut len));
+            assert_eq!(status, TP_STATUS_BUFFER_TOO_SMALL, "{name} {cap}");
+            assert_eq!((len, calls), (needed, 0), "{name} {cap}");
             assert!(
                 buf.iter().all(|&b| b == 0xA5),
                 "{name} wrote into {cap} bytes"
             );
         }
         let mut len = 0usize;
-        let (status, state) = probe(None, || write(buf.as_mut_ptr(), needed, &raw mut len));
+        let (status, calls) =
+            with_oom_probe(None, || write(buf.as_mut_ptr(), needed, &raw mut len));
         assert_eq!((status, len), (TP_STATUS_OK, needed), "{name}");
+        assert_eq!(calls, 0, "{name} allocated");
         assert_eq!(buf.get(needed), Some(&0xA5), "{name} wrote past its length");
         assert!(
             std::str::from_utf8(buf.get(..needed).unwrap()).is_ok(),
             "{name}"
         );
-        if needed > 4096 {
-            assert!(
-                state.largest < needed / 4,
-                "{name} allocated {} bytes for {needed} bytes of JSON",
-                state.largest
-            );
-        }
-        eprintln!(
-            "{name}: {needed} bytes, largest allocation {}",
-            state.largest
-        );
+        eprintln!("{name}: {needed} bytes");
     }
     // SAFETY: Each handle is freed once.
     unsafe {
-        tp_evaluation_free(eval);
-        tp_policy_free(policy);
+        tp_admission_free(refused);
+        tp_admission_free(passed);
+        tp_inspection_free(inspected);
+        tp_inspection_free(malformed);
+        tp_policy_free(limited);
+        tp_policy_free(unlimited);
     }
 }
 
-/// Evaluating and writing JSON survive every allocation failing in turn: each call returns
-/// `TP_STATUS_ALLOCATION_FAILED` and nothing, or its whole result. The report and refusal
-/// writers name scalars through bounded-unicode, whose name lookup allocates infallibly, so
-/// they are left out.
+/// Admission and inspection survive every allocation failing in turn: each call returns
+/// `TP_STATUS_ALLOCATION_FAILED` and no handle, or its whole result.
 #[test]
-fn evaluation_and_json_writers_survive_each_allocation_failing() {
+fn admission_and_inspection_survive_each_allocation_failing() {
     let input = "Cafe\u{301} a\u{A0}b \u{200B}x\r\n".repeat(4);
     for (action, outcome) in [
         (TP_ACTION_REPAIR, TP_OUTCOME_PASS),
         (TP_ACTION_REJECT, TP_OUTCOME_REFUSE),
     ] {
-        let policy = policy_with("prose@1", "space-variants@1", action, 4096);
-        let ((status, eval), calls) = with_oom_probe(None, || evaluate(policy, input.as_bytes()));
-        assert_eq!(status, TP_STATUS_OK);
-        // SAFETY: `eval` is live.
-        assert_eq!(unsafe { tp_evaluation_outcome(eval) }, outcome);
-        let mut failed = 0usize;
-        for nth in 0..calls {
-            let ((status, failing), _) =
-                with_oom_probe(Some(nth), || evaluate(policy, input.as_bytes()));
-            match status {
-                TP_STATUS_OK => {
-                    // SAFETY: Both handles are live.
-                    assert_eq!(unsafe { tp_evaluation_outcome(failing) }, outcome);
-                }
-                TP_STATUS_ALLOCATION_FAILED => {
-                    assert!(failing.is_null());
-                    failed += 1;
-                }
-                other => panic!("allocation #{nth} failing returned status {other}"),
-            }
-            // SAFETY: Null or a handle made above, freed once.
-            unsafe { tp_evaluation_free(failing) };
-        }
-        assert!(failed > 0);
-
-        for (name, write) in writers(eval, input.as_bytes()) {
-            if matches!(name, "report" | "refusal") {
-                continue;
-            }
-            let mut needed = 0usize;
-            let _ = write(ptr::null_mut(), 0, &raw mut needed);
-            let mut whole = vec![0u8; needed];
-            let mut len = 0usize;
-            let (status, calls) =
-                with_oom_probe(None, || write(whole.as_mut_ptr(), needed, &raw mut len));
-            if status != TP_STATUS_OK {
-                continue;
-            }
-            for nth in 0..calls {
-                let mut buf = vec![0u8; needed];
-                let (status, _) =
-                    with_oom_probe(Some(nth), || write(buf.as_mut_ptr(), needed, &raw mut len));
-                match status {
-                    TP_STATUS_OK => assert_eq!(buf, whole, "{name}"),
-                    TP_STATUS_ALLOCATION_FAILED => {}
-                    other => panic!("{name}: allocation #{nth} failing returned status {other}"),
-                }
-            }
-        }
-        // SAFETY: Each handle is freed once.
-        unsafe {
-            tp_evaluation_free(eval);
-            tp_policy_free(policy);
-        }
+        let policy = policy_with("prose@1", "space-variants@1", action, Some(4096));
+        assert_oom_fails_cleanly(
+            || admit(policy, input.as_bytes()),
+            // SAFETY: A live handle the call made.
+            |admission| assert_eq!(unsafe { tp_admission_outcome(admission) }, outcome),
+            tp_admission_free,
+        );
+        // SAFETY: Freed once.
+        unsafe { tp_policy_free(policy) };
     }
+    assert_oom_fails_cleanly(
+        || inspect(input.as_bytes()),
+        // SAFETY: A live handle the call made.
+        |inspection| {
+            assert_eq!(
+                unsafe { tp_inspection_outcome(inspection) },
+                TP_INSPECTION_COMPLETE
+            );
+        },
+        tp_inspection_free,
+    );
 }

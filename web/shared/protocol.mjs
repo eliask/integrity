@@ -1,6 +1,6 @@
 /**
  * Bounded fail-closed protocol envelope encoders, decoders, and validators for
- * text-policy debugger Protocol 0.1.
+ * text-policy debugger Protocol 0.2.
  *
  * Pure vanilla ES module — zero external or Node-only dependencies.
  */
@@ -10,16 +10,14 @@ import {
   VALID_COORDINATE_UNITS,
   isValidIndex,
   isValidU64,
-  validateBackwardAttribution,
   validateContractSpan,
   validateRelation,
-  validateSourceBackedAttribution,
 } from "./coordinates.mjs";
 
 const SCHEMA_FAMILY = "text-policy-debugger";
 const SCHEMA_MAJOR = 0;
-const SCHEMA_MINOR = 1;
-const SUPPORTED_MINORS = Object.freeze([1]);
+const SCHEMA_MINOR = 2;
+const SUPPORTED_MINORS = Object.freeze([2]);
 const SUPPORTED_REQUIRED_EXTENSIONS = Object.freeze([]);
 
 export const PROTOCOL_LIMITS = Object.freeze({
@@ -68,9 +66,7 @@ const VALID_VALUE_ROLES = Object.freeze([
   "decoded",
   "intermediate",
   "accepted",
-  "refused-candidate",
   "recovered",
-  "replacement",
 ]);
 const VALID_VALUE_EXTENTS = Object.freeze(["complete", "partial"]);
 const VALID_EVIDENCE_BASES = Object.freeze([
@@ -105,28 +101,58 @@ const VALID_AVAILABLE_STATUSES = Object.freeze([
   "incomplete",
   "failed",
 ]);
-const VALID_REPAIR_IMPACTS = Object.freeze([
-  "spelling",
-  "layout",
-  "discarded-whitespace",
+// The shared admission records, as text-policy's records.rs writes them.
+const VALID_REPAIR_IMPACTS = Object.freeze(["spelling", "layout", "discarded_whitespace"]);
+const VALID_STAGES = Object.freeze(["ingress", "repair", "candidate", "output"]);
+const VALID_LOCATION_KINDS = Object.freeze(["exact", "covering", "disjoint", "whole_field"]);
+const VALID_REPAIR_SOURCE_KINDS = Object.freeze([
+  "exact",
+  "covering",
+  "disjoint",
+  "inserted",
+  "unavailable",
 ]);
-const VALID_FINAL_SURVIVAL_KINDS = Object.freeze([
-  "single-interval",
-  "no-single-interval",
-]);
-const VALID_REFUSAL_CLASSES = Object.freeze([
+const VALID_REASON_KINDS = Object.freeze([
   "rule",
-  "repair-conflict",
-  "max-limit-exceeded",
-  "min-limit-not-met",
-  "invalid-encoding",
+  "repertoire",
+  "repair_conflict",
+  "limit",
+  "invalid_encoding",
 ]);
-const VALID_LIMIT_UNITS = Object.freeze([
-  "bytes",
-  "scalars",
-  "utf16",
-  "graphemes",
+const VALID_SUBJECT_KINDS = Object.freeze(["rule", "repertoire", "limit", "encoding"]);
+const VALID_MATCH_KINDS = Object.freeze([
+  "scalar",
+  "styled_compatibility",
+  "malformed_utf8",
+  "tag_payload",
+  "flag_tag_sequence",
+  "legacy_language_tag",
+  "emoji",
+  "non_nfc",
+  "crlf",
+  "cr",
+  "hard_break",
+  "line_end_whitespace",
+  "outer_whitespace",
+  "repeated_spaces",
+  "outside_repertoire",
+  "invalid_mark_sequence",
+  "excessive_marks",
+  "blank_field",
+  "ideographic_space_context",
+  "mixed_script_word",
 ]);
+const VALID_CONFLICT_CAUSES = Object.freeze(["still_matches", "changes_grapheme_segmentation"]);
+const VALID_ENCODING_ERRORS = Object.freeze([
+  "invalid_utf8",
+  "unpaired_high_surrogate",
+  "unpaired_low_surrogate",
+  "odd_utf16_byte_length",
+]);
+const VALID_LIMIT_UNITS = Object.freeze(["bytes", "scalars", "utf16", "graphemes"]);
+const VALID_LIMIT_DIRECTIONS = Object.freeze(["max", "min"]);
+const VALID_SOURCE_ENCODINGS = Object.freeze(["utf-8", "utf-16le", "utf-16be", "utf-16"]);
+const VALID_OFFSET_UNITS = Object.freeze(["bytes", "utf16_units"]);
 const VALID_CORE_OUTCOME_KINDS = Object.freeze(["pass", "refuse"]);
 const VALID_HOST_STATUS_KINDS = Object.freeze([
   "finished",
@@ -161,12 +187,6 @@ const VALID_STAGE_RESULTS = Object.freeze([
   "matched",
   "changed",
   "unchanged",
-  "unknown",
-]);
-const VALID_STAGE_DECIDING_ROLES = Object.freeze([
-  "decides",
-  "contributes",
-  "does-not-decide",
   "unknown",
 ]);
 const VALID_DIAGNOSTIC_BINDING_STATUSES = Object.freeze([
@@ -393,7 +413,7 @@ function validateKnown(val, innerValidator, label) {
 /**
  * Fail-closed schema validation:
  * - requires family === "text-policy-debugger"
- * - requires major === 0 and explicitly supported minor (1)
+ * - requires major === 0 and explicitly supported minor (2)
  * - rejects any unknown required_extensions
  */
 export function validateSchema(schema) {
@@ -940,25 +960,174 @@ function validatePageRef(ref, label = "page_ref") {
   return ref;
 }
 
+// A half-open range `[start, end]` in the original's units, as the shared records write it.
+function validateRecordSpan(span, label) {
+  if (!Array.isArray(span) || span.length !== 2) {
+    throw new ProtocolError("invalid-shape", `${label} must be [start, end]`);
+  }
+  assertIndex(span[0], `${label}[0]`);
+  assertIndex(span[1], `${label}[1]`);
+  if (span[0] > span[1]) {
+    throw new ProtocolError("invalid-span", `${label} starts after it ends`);
+  }
+  return span;
+}
+
+function validateRecordSpans(spans, label) {
+  if (!Array.isArray(spans) || spans.length === 0) {
+    throw new ProtocolError("invalid-shape", `${label} must be a non-empty array`);
+  }
+  spans.forEach((span, i) => validateRecordSpan(span, `${label}[${i}]`));
+  return spans;
+}
+
+/** Where a violation is in the original: one exact or covering span, several, or the field. */
+function validateLocation(location, label = "location") {
+  assertPlainObject(location, label);
+  assertEnum(location.kind, VALID_LOCATION_KINDS, "unknown-location-kind", `${label}.kind`);
+  if (location.kind === "exact" || location.kind === "covering") {
+    validateRecordSpan(location.span, `${label}.span`);
+  } else if (location.kind === "disjoint") {
+    validateRecordSpans(location.spans, `${label}.spans`);
+  }
+  return location;
+}
+
+function validateCheckpoint(at, label = "at") {
+  assertPlainObject(at, label);
+  assertEnum(at.stage, VALID_STAGES, "unknown-stage", `${label}.stage`);
+  if (at.stage === "repair") assertNonEmptyString(at.rule, `${label}.rule`);
+  return at;
+}
+
+function validateMatch(match, label = "match") {
+  assertPlainObject(match, label);
+  assertEnum(match.kind, VALID_MATCH_KINDS, "unknown-match-kind", `${label}.kind`);
+  assertString(match.name, `${label}.name`);
+  if (match.scalar !== undefined) assertUnicodeScalar(match.scalar, `${label}.scalar`);
+  if (match.classes !== undefined) {
+    if (!Array.isArray(match.classes)) {
+      throw new ProtocolError("invalid-shape", `${label}.classes must be an array`);
+    }
+    for (const c of match.classes) assertNonEmptyString(c, `${label}.classes[]`);
+  }
+  if (match.tag !== undefined) assertNonEmptyString(match.tag, `${label}.tag`);
+  return match;
+}
+
+function validateReason(reason, label = "reason") {
+  assertPlainObject(reason, label);
+  assertEnum(reason.kind, VALID_REASON_KINDS, "unknown-reason-kind", `${label}.kind`);
+  switch (reason.kind) {
+    case "rule":
+      assertNonEmptyString(reason.rule, `${label}.rule`);
+      validateMatch(reason.match, `${label}.match`);
+      break;
+    case "repertoire":
+      validateMatch(reason.match, `${label}.match`);
+      break;
+    case "repair_conflict":
+      assertNonEmptyString(reason.rule, `${label}.rule`);
+      assertEnum(reason.cause, VALID_CONFLICT_CAUSES, "unknown-conflict-cause", `${label}.cause`);
+      break;
+    case "limit":
+      assertEnum(reason.unit, VALID_LIMIT_UNITS, "unknown-limit-unit", `${label}.unit`);
+      assertEnum(reason.direction, VALID_LIMIT_DIRECTIONS, "unknown-limit-direction", `${label}.direction`);
+      assertIndex(reason.bound, `${label}.bound`);
+      assertIndex(reason.actual, `${label}.actual`);
+      break;
+    default:
+      assertEnum(reason.error, VALID_ENCODING_ERRORS, "unknown-encoding-error", `${label}.error`);
+  }
+  return reason;
+}
+
+function validateSubject(subject, label = "subject") {
+  assertPlainObject(subject, label);
+  assertEnum(subject.kind, VALID_SUBJECT_KINDS, "unknown-subject-kind", `${label}.kind`);
+  if (subject.kind === "rule") assertNonEmptyString(subject.rule, `${label}.rule`);
+  if (subject.kind === "limit") {
+    assertEnum(subject.unit, VALID_LIMIT_UNITS, "unknown-limit-unit", `${label}.unit`);
+    assertEnum(subject.direction, VALID_LIMIT_DIRECTIONS, "unknown-limit-direction", `${label}.direction`);
+  }
+  return subject;
+}
+
+function validateViolation(violation, label = "violation") {
+  assertPlainObject(violation, label);
+  validateCheckpoint(violation.at, `${label}.at`);
+  validateLocation(violation.location, `${label}.location`);
+  validateReason(violation.reason, `${label}.reason`);
+  return violation;
+}
+
+/**
+ * A refusal: the stage that failed, the exact count of violations per subject, and the first
+ * violations in order with how many there are in all. A refusal always has a violation.
+ */
+function validateRefusalRecord(refusal, label = "refusal") {
+  assertPlainObject(refusal, label);
+  validateCheckpoint(refusal.at, `${label}.at`);
+  if (!Array.isArray(refusal.counts) || refusal.counts.length === 0) {
+    throw new ProtocolError("invalid-refusal", `${label}.counts must be a non-empty array`);
+  }
+  for (const [i, entry] of refusal.counts.entries()) {
+    assertPlainObject(entry, `${label}.counts[${i}]`);
+    assertIndex(entry.count, `${label}.counts[${i}].count`);
+    validateSubject(entry.subject, `${label}.counts[${i}].subject`);
+  }
+  const violations = assertPlainObject(refusal.violations, `${label}.violations`);
+  if (!Array.isArray(violations.items) || violations.items.length === 0) {
+    throw new ProtocolError("invalid-refusal", `${label}.violations.items must be a non-empty array`);
+  }
+  violations.items.forEach((v, i) => validateViolation(v, `${label}.violations.items[${i}]`));
+  assertIndex(violations.total, `${label}.violations.total`);
+  if (violations.truncated !== violations.total > violations.items.length) {
+    throw new ProtocolError(
+      "invalid-refusal",
+      `${label}.violations.truncated must say whether total exceeds the items kept`,
+    );
+  }
+  return refusal;
+}
+
+function validateIngressRecord(ingress, label = "ingress") {
+  assertPlainObject(ingress, label);
+  if (ingress.consumed_signature !== null) {
+    validateRecordSpan(ingress.consumed_signature, `${label}.consumed_signature`);
+  }
+  assertEnum(ingress.encoding, VALID_SOURCE_ENCODINGS, "unknown-encoding", `${label}.encoding`);
+  assertEnum(ingress.offset_unit, VALID_OFFSET_UNITS, "unknown-offset-unit", `${label}.offset_unit`);
+  return ingress;
+}
+
+function validateCountsRecord(counts, label = "counts") {
+  assertPlainObject(counts, label);
+  for (const unit of ["bytes", "graphemes", "scalars", "utf16_units"]) {
+    assertIndex(counts[unit], `${label}.${unit}`);
+  }
+  return counts;
+}
+
+/**
+ * One repair: the rule, its range in the pass input (`before`), its replacement text, its source
+ * in the original and where it survives in the accepted text, if it does.
+ */
 function validateRepairRecord(rec, label = "repair_record") {
   assertPlainObject(rec, label);
-  assertNonEmptyString(rec.id, `${label}.id`);
-  assertNonEmptyString(rec.rule, `${label}.rule`);
+  validateRecordSpan(rec.before, `${label}.before`);
   assertEnum(rec.impact, VALID_REPAIR_IMPACTS, "unknown-repair-impact", `${label}.impact`);
-  validateContractSpan(rec.pass_input);
-  assertNonEmptyString(rec.replacement, `${label}.replacement`);
-  validateSourceBackedAttribution(rec.attribution);
-  assertPlainObject(rec.final_survival, `${label}.final_survival`);
-  assertEnum(
-    rec.final_survival.kind,
-    VALID_FINAL_SURVIVAL_KINDS,
-    "unknown-final-survival-kind",
-    `${label}.final_survival.kind`,
-  );
-  if (rec.final_survival.kind === "single-interval") {
-    validateContractSpan(rec.final_survival.span);
+  assertString(rec.replacement, `${label}.replacement`);
+  assertNonEmptyString(rec.rule, `${label}.rule`);
+  const source = assertPlainObject(rec.source, `${label}.source`);
+  assertEnum(source.kind, VALID_REPAIR_SOURCE_KINDS, "unknown-source-kind", `${label}.source.kind`);
+  if (source.kind === "inserted") {
+    assertEnum(source.affinity, ["left", "right"], "unknown-affinity", `${label}.source.affinity`);
+    assertIndex(source.offset, `${label}.source.offset`);
+  } else if (source.kind !== "unavailable") {
+    validateLocation(source, `${label}.source`);
   }
-  assertNonEmptyString(rec.evidence, `${label}.evidence`);
+  if (rec.surviving !== null) validateRecordSpan(rec.surviving, `${label}.surviving`);
   return rec;
 }
 
@@ -1024,8 +1193,6 @@ function validateStageObservation(st, label = "stage") {
   assertEnum(st.completion, VALID_STAGE_COMPLETIONS, "unknown-stage-completion", `${label}.completion`);
   assertEnum(st.establishment, VALID_STAGE_ESTABLISHMENTS, "unknown-stage-establishment", `${label}.establishment`);
   assertEnum(st.result, VALID_STAGE_RESULTS, "unknown-stage-result", `${label}.result`);
-  assertEnum(st.deciding_role, VALID_STAGE_DECIDING_ROLES, "unknown-stage-deciding-role", `${label}.deciding_role`);
-  validateAvailable(st.findings, assertIndex, `${label}.findings`);
   if (st.stop_reason !== undefined) assertString(st.stop_reason, `${label}.stop_reason`);
   assertNonEmptyString(st.evidence, `${label}.evidence`);
   return st;
@@ -1073,39 +1240,24 @@ export function validatePage(page, expectedKind = undefined, limits = PROTOCOL_L
   return page;
 }
 
-function validateRefusal(refusal, label = "refusal") {
-  assertPlainObject(refusal, label);
-  assertEnum(refusal.class, VALID_REFUSAL_CLASSES, "unknown-refusal-class", `${label}.class`);
-  assertPlainObject(refusal.target, `${label}.target`);
-  const t = refusal.target;
-  if (t.kind === "rule") {
-    assertNonEmptyString(t.id, `${label}.target.id`);
-  } else if (t.kind === "max-limit" || t.kind === "min-limit") {
-    assertEnum(t.unit, VALID_LIMIT_UNITS, "unknown-limit-unit", `${label}.target.unit`);
-    assertU64(t.bound, `${label}.target.bound`);
-  } else if (t.kind !== "repertoire" && t.kind !== "absent") {
-    throw new ProtocolError("unknown-deciding-target-kind", `Unsupported DecidingTarget kind: ${String(t.kind)}`);
-  }
-  assertNonEmptyString(refusal.original_value, `${label}.original_value`);
-  if (refusal.cause !== undefined) assertString(refusal.cause, `${label}.cause`);
-  validateBackwardAttribution(refusal.attribution);
-  assertNonEmptyString(refusal.evidence, `${label}.evidence`);
-  return refusal;
-}
-
+/**
+ * A pass names the accepted value and carries its counts, the input's form and the first page of
+ * its repairs; a refusal carries the input's form and the refusal record.
+ */
 function validateCoreOutcome(outcome, label = "core_outcome") {
   assertPlainObject(outcome, label);
   assertEnum(outcome.kind, VALID_CORE_OUTCOME_KINDS, "unknown-core-outcome-kind", `${label}.kind`);
+  validateIngressRecord(outcome.ingress, `${label}.ingress`);
   if (outcome.kind === "pass") {
     assertNonEmptyString(outcome.accepted, `${label}.accepted`);
+    validateCountsRecord(outcome.counts, `${label}.counts`);
     validatePageRef(outcome.ledger, `${label}.ledger`);
     if (outcome.ledger.kind !== "repair-records") {
       throw new ProtocolError("invalid-core-outcome", `${label}.ledger must have kind "repair-records"`);
     }
     return outcome;
   }
-  validateRefusal(outcome.refusal, `${label}.refusal`);
-  validateAvailable(outcome.candidate, assertNonEmptyString, `${label}.candidate`);
+  validateRefusalRecord(outcome.refusal, `${label}.refusal`);
   return outcome;
 }
 

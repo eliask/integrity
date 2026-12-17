@@ -746,6 +746,21 @@ impl Edition {
         names::scalar_display_name_in(self.backend, scalar)
     }
 
+    /// Write the name [`scalar_display_name`](Self::scalar_display_name) gives to `out`,
+    /// allocating nothing, and return whether `scalar` has one. A writer that must not abort on
+    /// an allocation failure uses this.
+    ///
+    /// # Errors
+    ///
+    /// The error `out` returns.
+    pub fn write_scalar_display_name(
+        &self,
+        scalar: char,
+        out: &mut (impl std::fmt::Write + ?Sized),
+    ) -> Result<bool, std::fmt::Error> {
+        names::write_scalar_display_name_in(self.backend, scalar, out)
+    }
+
     /// Classify `scalar` as a formal Unicode name, control character (with optional Unicode 1.0
     /// name), private-use scalar, noncharacter, unassigned scalar, or unavailable assigned name.
     pub fn classify_scalar_name(&self, scalar: char) -> ScalarName {

@@ -231,7 +231,7 @@ def has_expectation(kind, value, body):
         if value == "repertoire@1":
             return (
                 has_expectation("id", value, body)
-                or re.search(r"\b(?:PolicyMatcher|DecidingTarget)::Repertoire\b", body)
+                or re.search(r"\b(?:PolicyMatcher::Repertoire|Subject::Repertoire|Reason::OutsideRepertoire)\b", body)
                 or (value in variants and re.search(rf"\bRule::{variants[value]}\b", body))
             )
         if value in constants:
@@ -242,7 +242,9 @@ def has_expectation(kind, value, body):
                 or (value in variants and re.search(rf"\bRule::{variants[value]}\b", body))
             )
     if kind == "id" and re.fullmatch(r"[a-z][a-z0-9-]*(?:@\d+(?:-\d{2})?)?", value):
-        return f'"{value}"' in body or f"'{value}'" in body
+        # The ID as a whole token inside a string literal, such as "candidate: label@1 [0,3)".
+        token = rf"(?<![\w@-]){re.escape(value)}(?![\w@-])"
+        return bool(re.search(rf'"[^"\n]*{token}[^"\n]*"', body)) or f"'{value}'" in body
     if kind == "scalar" and re.fullmatch(r"U\+[0-9A-F]{4,6}", value):
         scalar = chr(int(value[2:], 16))
         if unicodedata.category(scalar) == "Cs":
@@ -364,7 +366,7 @@ def render(catalogue, allowed, passed):
         "4. When the receiving platform counts length its own way, set limits in its `Unit` "
         "(`bytes`, `scalars`, `utf16`, or `graphemes`). "
         "[Adapter guidance](../text-policy/docs/destinations.md)\n"
-        "5. Set input, output and storage caps with `Options`, and retained findings with `ReportOptions` counts.",
+        "5. Set input, output and storage caps with `Options`.",
         "[Field profiles and rules](../text-policy/docs/policies.md) · "
         "[Caps](../text-policy/docs/inspector.md#caps) · "
         "[Adapter guidance](../text-policy/docs/destinations.md)",

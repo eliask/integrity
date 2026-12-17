@@ -392,10 +392,6 @@ impl RuleId {
         self.descriptor().matcher_priority
     }
 
-    pub(crate) const fn repair_priority(&self) -> Option<u16> {
-        self.descriptor().repair_priority
-    }
-
     pub const fn repair_impact(&self) -> Option<RepairImpact> {
         self.descriptor().impact
     }

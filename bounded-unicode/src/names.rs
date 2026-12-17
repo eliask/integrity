@@ -1,7 +1,7 @@
 //! Unicode character name lookup and algorithmic name generation.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
+use std::fmt;
 
 use crate::{EditionBackend, ScalarClasses};
 
@@ -49,28 +49,44 @@ pub(crate) static U18_COMPRESSED_NAMES: CompressedNames = CompressedNames {
 };
 
 pub(crate) fn scalar_name_in(backend: &EditionBackend, scalar: char) -> Option<Cow<'static, str>> {
-    let cp = u32::from(scalar);
-    if let Some(name) = prefix_hex_name(backend.scalar_name_prefixes, cp) {
-        return Some(Cow::Owned(name));
+    let mut name = String::new();
+    match write_scalar_name_in(backend, scalar, &mut name) {
+        Ok(true) => Some(Cow::Owned(name)),
+        Ok(false) | Err(fmt::Error) => None,
     }
-    if backend.has_hangul_names
-        && let Some(name) = hangul_syllable_name(scalar)
-    {
-        return Some(Cow::Owned(name));
+}
+
+/// Write the name `scalar_name_in` gives to `out`, allocating nothing itself. Returns whether
+/// `scalar` has one.
+pub(crate) fn write_scalar_name_in(
+    backend: &EditionBackend,
+    scalar: char,
+    out: &mut (impl fmt::Write + ?Sized),
+) -> Result<bool, fmt::Error> {
+    let cp = u32::from(scalar);
+    if write_prefix_hex_name(backend.scalar_name_prefixes, cp, out)? {
+        return Ok(true);
+    }
+    if backend.has_hangul_names && write_hangul_syllable_name(scalar, out)? {
+        return Ok(true);
     }
     #[cfg(feature = "scalar-names")]
     if let Some(tables) = backend.compressed_names {
-        if let Some(name) = prefix_hex_name(tables.algo_hex_prefixes, cp) {
-            return Some(Cow::Owned(name));
+        if write_prefix_hex_name(tables.algo_hex_prefixes, cp, out)?
+            || write_tangut_component_name(tables.tangut_component_ranges, cp, out)?
+        {
+            return Ok(true);
         }
-        if let Some(name) = tangut_component_name(tables.tangut_component_ranges, cp) {
-            return Some(Cow::Owned(name));
-        }
-        if let Some(name) = decode_compressed(tables, cp) {
-            return Some(Cow::Owned(name));
+        if let Some((buf, len)) = decode_compressed(tables, cp) {
+            let name = buf
+                .get(..len)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .ok_or(fmt::Error)?;
+            out.write_str(name)?;
+            return Ok(true);
         }
     }
-    None
+    Ok(false)
 }
 
 pub(crate) fn classify_scalar_name_in(backend: &EditionBackend, scalar: char) -> ScalarName {
@@ -102,49 +118,84 @@ pub(crate) fn scalar_display_name_in(
     if let Some(name) = scalar_name_in(backend, scalar) {
         return Some(name);
     }
+    category_label(backend, scalar).map(Cow::Borrowed)
+}
+
+/// Write the name `scalar_display_name_in` gives to `out`, allocating nothing itself. Returns
+/// whether `scalar` has one.
+pub(crate) fn write_scalar_display_name_in(
+    backend: &EditionBackend,
+    scalar: char,
+    out: &mut (impl fmt::Write + ?Sized),
+) -> Result<bool, fmt::Error> {
+    if write_scalar_name_in(backend, scalar, out)? {
+        return Ok(true);
+    }
+    match category_label(backend, scalar) {
+        Some(label) => out.write_str(label).map(|()| true),
+        None => Ok(false),
+    }
+}
+
+/// The label of a scalar with no formal name: `CONTROL`, `PRIVATE USE`, `NONCHARACTER` or
+/// `UNASSIGNED`.
+fn category_label(backend: &EditionBackend, scalar: char) -> Option<&'static str> {
     let bits = backend.common_props.lookup(scalar) & 0x1FFF;
     let classes = ScalarClasses(u16::try_from(bits).unwrap_or(0));
     if classes.contains(ScalarClasses::CC) {
-        Some(Cow::Borrowed("CONTROL"))
+        Some("CONTROL")
     } else if classes.contains(ScalarClasses::CO) {
-        Some(Cow::Borrowed("PRIVATE USE"))
+        Some("PRIVATE USE")
     } else if classes.contains(ScalarClasses::NONCHARACTER) {
-        Some(Cow::Borrowed("NONCHARACTER"))
+        Some("NONCHARACTER")
     } else if classes.contains(ScalarClasses::CN) {
-        Some(Cow::Borrowed("UNASSIGNED"))
+        Some("UNASSIGNED")
     } else {
         None
     }
 }
 
-fn prefix_hex_name(ranges: &[(u32, u32, &'static str)], cp: u32) -> Option<String> {
+fn write_prefix_hex_name(
+    ranges: &[(u32, u32, &'static str)],
+    cp: u32,
+    out: &mut (impl fmt::Write + ?Sized),
+) -> Result<bool, fmt::Error> {
     let next = ranges.partition_point(|&(start, _, _)| start <= cp);
-    let &(_, end, prefix) = next.checked_sub(1).and_then(|i| ranges.get(i))?;
-    if cp <= end {
-        let mut out = String::with_capacity(prefix.len() + 6);
-        let _ = write!(out, "{prefix}{cp:04X}");
-        Some(out)
-    } else {
-        None
+    match next.checked_sub(1).and_then(|i| ranges.get(i)) {
+        Some(&(_, end, prefix)) if cp <= end => write!(out, "{prefix}{cp:04X}").map(|()| true),
+        _ => Ok(false),
     }
 }
 
 #[cfg(feature = "scalar-names")]
-fn tangut_component_name(ranges: &[(u32, u32, u32)], cp: u32) -> Option<String> {
+fn write_tangut_component_name(
+    ranges: &[(u32, u32, u32)],
+    cp: u32,
+    out: &mut (impl fmt::Write + ?Sized),
+) -> Result<bool, fmt::Error> {
     let next = ranges.partition_point(|&(start, _, _)| start <= cp);
-    let &(start, end, base) = next.checked_sub(1).and_then(|i| ranges.get(i))?;
-    if cp <= end {
-        let index = base.checked_add(cp - start)?;
-        let mut out = String::with_capacity(20);
-        let _ = write!(out, "TANGUT COMPONENT-{index:03}");
-        Some(out)
-    } else {
-        None
+    match next.checked_sub(1).and_then(|i| ranges.get(i)) {
+        Some(&(start, end, base)) if cp <= end => {
+            let index = base.checked_add(cp - start).ok_or(fmt::Error)?;
+            write!(out, "TANGUT COMPONENT-{index:03}").map(|()| true)
+        }
+        _ => Ok(false),
     }
 }
 
 /// Unicode 18, section 3.12: Hangul Syllable Name Generation.
 pub fn hangul_syllable_name(scalar: char) -> Option<String> {
+    let mut name = String::new();
+    match write_hangul_syllable_name(scalar, &mut name) {
+        Ok(true) => Some(name),
+        Ok(false) | Err(fmt::Error) => None,
+    }
+}
+
+fn write_hangul_syllable_name(
+    scalar: char,
+    out: &mut (impl fmt::Write + ?Sized),
+) -> Result<bool, fmt::Error> {
     const LEAD: [&str; 19] = [
         "G", "GG", "N", "D", "DD", "R", "M", "B", "BB", "S", "SS", "", "J", "JJ", "C", "K", "T",
         "P", "H",
@@ -159,18 +210,17 @@ pub fn hangul_syllable_name(scalar: char) -> Option<String> {
     ];
     let cp = u32::from(scalar);
     if !(0xAC00..=0xD7A3).contains(&cp) {
-        return None;
+        return Ok(false);
     }
-    let syllable = usize::try_from(cp - 0xAC00).ok()?;
-    let lead = LEAD.get(syllable / (21 * 28))?;
-    let vowel = VOWEL.get((syllable / 28) % 21)?;
-    let trail = TRAIL.get(syllable % 28)?;
-    let mut out = String::with_capacity(16 + lead.len() + vowel.len() + trail.len());
-    out.push_str("HANGUL SYLLABLE ");
-    out.push_str(lead);
-    out.push_str(vowel);
-    out.push_str(trail);
-    Some(out)
+    let syllable = usize::try_from(cp - 0xAC00).map_err(|_| fmt::Error)?;
+    let (Some(lead), Some(vowel), Some(trail)) = (
+        LEAD.get(syllable / (21 * 28)),
+        VOWEL.get((syllable / 28) % 21),
+        TRAIL.get(syllable % 28),
+    ) else {
+        return Err(fmt::Error);
+    };
+    write!(out, "HANGUL SYLLABLE {lead}{vowel}{trail}").map(|()| true)
 }
 
 #[cfg(feature = "scalar-names")]
@@ -226,8 +276,9 @@ fn dict_word(tables: &CompressedNames, tid: usize) -> Option<&'static [u8]> {
     tables.dict_bytes.get(start..end)
 }
 
+/// The name of `cp` from the compressed tables, decoded into a buffer longer than any name.
 #[cfg(feature = "scalar-names")]
-fn decode_compressed(tables: &CompressedNames, cp: u32) -> Option<String> {
+fn decode_compressed(tables: &CompressedNames, cp: u32) -> Option<([u8; 128], usize)> {
     let next = tables.runs.partition_point(|&(start, _, _)| start <= cp);
     let &(start, end, base) = next.checked_sub(1).and_then(|i| tables.runs.get(i))?;
     if cp > end {
@@ -310,8 +361,7 @@ fn decode_compressed(tables: &CompressedNames, cp: u32) -> Option<String> {
         }
     }
 
-    let bytes = buf.get(..len)?;
-    std::str::from_utf8(bytes).ok().map(str::to_owned)
+    Some((buf, len))
 }
 
 #[cfg(all(test, feature = "edition-u18"))]
@@ -323,6 +373,23 @@ mod tests {
     use crate::{Edition, ScalarClasses, ScalarName};
 
     const UNICODE_DATA: &str = include_str!("../tools/ucd-18.0.0/UnicodeData.txt");
+
+    #[test]
+    fn written_display_names_equal_the_allocated_ones() {
+        let edition = Edition::U18_0_2026;
+        let mut written = String::new();
+        for scalar in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
+            written.clear();
+            let found = edition
+                .write_scalar_display_name(scalar, &mut written)
+                .unwrap();
+            assert_eq!(
+                found.then_some(written.as_str()),
+                edition.scalar_display_name(scalar).as_deref(),
+                "{scalar:?}"
+            );
+        }
+    }
 
     #[test]
     fn exhaustive_scalar_names_match_unicode_data_for_all_scalars() {

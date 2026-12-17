@@ -33,3 +33,11 @@ field/label@1:any scalars=c52f169e32d4 contexts=081adb12e806 texts=e5ce3f3afdc9 
 field/label@1:latin@1 scalars=e2f35cd0ddc7 contexts=e0c02705aeef texts=a3ee5feec630 baseline
 field/prose@1:any scalars=4cb68efc3a37 contexts=0a99c82dfe95 texts=8cb1b48a1c59 baseline
 field/prose@1:latin@1 scalars=28c4d0c563a1 contexts=06cd364f8a85 texts=7b178568db35 baseline
+field/label@1:any scalars=b46a08f601f1 contexts=1f3a3e0f1073 texts=b6a630834270 decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/label@1:any
+refusal/label@1:any scalars=23f90788c47a contexts=a2eaddaf3ee5 texts=18b2963aa3af S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
+field/label@1:latin@1 scalars=2e716fc449d6 contexts=a2a779b2d20a texts=26e5a93a734e decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/label@1:latin@1
+refusal/label@1:latin@1 scalars=6a055358a522 contexts=6057276b9295 texts=ec40038d0c91 S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
+field/prose@1:any scalars=7b89fef8fc16 contexts=256d34ea0ef7 texts=3143397b94bf decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/prose@1:any
+refusal/prose@1:any scalars=c38c0e36ce2c contexts=5f5e871faad3 texts=155f16c990bb S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span
+field/prose@1:latin@1 scalars=b53b7aa9a432 contexts=cd12cb272a66 texts=847f484c3340 decisions only: each listing is the previous one with the explanation cut from every refuse line, which moved to refusal/prose@1:latin@1
+refusal/prose@1:latin@1 scalars=c5b12d98c738 contexts=2af04533e26c texts=f8f85fc63311 S3: the failing stage and every violation there in source order, replacing the deciding refusal and its span

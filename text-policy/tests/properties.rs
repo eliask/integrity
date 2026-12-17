@@ -19,12 +19,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bounded_unicode::{MajorCategory, ScalarClasses};
 use text_policy::Edition;
+use text_policy::inspection::{DetailRequest, InspectionOutcome, InspectionRequest, inspect};
 use text_policy::{
-    Action, Attribution, BomMode, DecidingRefusal, DecidingTarget, EncodingErrorKind, Evaluation,
-    Input, LimitBounds, MeasureOutcome, Offset, OperationError, Options, Outcome, PackId, PackSet,
-    Policy, PolicyBuilder, PresetId, RefusalClass, RefusalReason, RepairConflictCause,
-    RepairImpact, RepairLedger, Repertoire, ReportOptions, Resource, RuleId, SourceEncoding,
-    SourceId, Span, Unit, measure_input,
+    Accepted, Action, Admission, Attribution, BomMode, CheckPoint, ConflictCause, Direction,
+    EncodingErrorKind, Input, LimitBounds, Location, Offset, OperationError, Options, PackId,
+    PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, RepairImpact, RepairLedger,
+    Repertoire, Resource, RuleId, SourceEncoding, SourceId, Span, Subject, Unit,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -59,6 +59,59 @@ fn preset_policy_for_mask(preset: PresetId, mask: usize) -> Result<Policy, Strin
         .map_err(|err| format!("build {preset} with pack mask {mask} failed: {err:?}"))
 }
 
+/// `policy`'s admission of `input` under generous caps.
+fn admit<'a>(policy: &Policy, input: impl Into<Input<'a>>) -> Result<Admission<'a>, String> {
+    policy
+        .admit(input, &GENEROUS)
+        .map_err(|err| err.to_string())
+}
+
+/// The text `policy` accepts from `input` under generous caps, or `None` when it refuses.
+fn accepted<'a>(
+    policy: &Policy,
+    input: impl Into<Input<'a>>,
+) -> Result<Option<Accepted<'a>>, String> {
+    Ok(match admit(policy, input)? {
+        Admission::Pass(accepted) => Some(accepted),
+        Admission::Refuse(_) => None,
+    })
+}
+
+/// Each kept violation as `subject location`, such as `controls@1 E[0,1)`, with ` conflict`
+/// after the subject of a repair conflict.
+fn witnesses(refused: &Refused) -> Vec<String> {
+    refused
+        .violations()
+        .iter()
+        .map(|violation| {
+            let subject = match violation.reason().subject() {
+                Subject::Encoding => "encoding".to_owned(),
+                Subject::Rule(rule) => rule.as_str().to_owned(),
+                Subject::Repertoire => "repertoire@1".to_owned(),
+                Subject::Limit { unit, direction } => {
+                    format!("{}:{}", unit.id(), direction.id())
+                }
+                other => format!("{other:?}"),
+            };
+            let conflict = match violation.reason() {
+                Reason::RepairConflict { .. } => " conflict",
+                _ => "",
+            };
+            let span = |span: &Span| format!("[{},{})", span.start(), span.end());
+            let location = match violation.location() {
+                Location::Exact(exact) => format!("E{}", span(exact)),
+                Location::Disjoint(set) => {
+                    format!("D{}", set.spans().iter().map(span).collect::<String>())
+                }
+                Location::Covering(covering) => format!("C{}", span(covering)),
+                Location::WholeField => "field".to_owned(),
+                other => format!("{other:?}"),
+            };
+            format!("{subject}{conflict} {location}")
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LedgerEntrySnapshot {
     rule: RuleId,
@@ -69,23 +122,20 @@ struct LedgerEntrySnapshot {
     final_span: Option<(Offset, Offset)>,
 }
 
+/// An admission without its original locations, which depend on the input's encoding: a pass's
+/// output and ledger in output coordinates, or a refusal's stage and the reasons of its
+/// violations in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum DecidingSnapshot {
+enum AdmissionSnapshot {
     Pass {
         output: Vec<u8>,
         ledger: Vec<LedgerEntrySnapshot>,
     },
     Refuse {
-        class: RefusalClass,
-        target: DecidingTarget,
-        attribution_non_unavailable: bool,
+        at: CheckPoint,
+        reasons: Vec<Reason>,
+        total: u64,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum MonotonicDecision {
-    Pass(Vec<u8>),
-    Refuse(RefusalClass, DecidingTarget),
 }
 
 type IngressForm<'a> = (
@@ -102,11 +152,11 @@ type MalformedIngressCase<'a> = (
     Option<(Offset, Offset)>,
 );
 
-fn snapshot_evaluation(eval: &Evaluation<'_>) -> DecidingSnapshot {
-    match eval.outcome() {
-        Outcome::Pass(acc) => {
+fn snapshot(admission: &Admission<'_>) -> AdmissionSnapshot {
+    match admission {
+        Admission::Pass(acc) => {
             let ledger = acc
-                .ledger()
+                .repairs()
                 .records()
                 .iter()
                 .map(|rec| {
@@ -121,31 +171,20 @@ fn snapshot_evaluation(eval: &Evaluation<'_>) -> DecidingSnapshot {
                     }
                 })
                 .collect();
-            DecidingSnapshot::Pass {
+            AdmissionSnapshot::Pass {
                 output: acc.as_str().as_bytes().to_vec(),
                 ledger,
             }
         }
-        Outcome::Refuse(refused) => DecidingSnapshot::Refuse {
-            class: refused.deciding_refusal().class(),
-            target: *refused.deciding_refusal().target(),
-            attribution_non_unavailable: !matches!(refused.attribution(), Attribution::Unavailable),
+        Admission::Refuse(refused) => AdmissionSnapshot::Refuse {
+            at: refused.at(),
+            reasons: refused
+                .violations()
+                .iter()
+                .map(|violation| *violation.reason())
+                .collect(),
+            total: refused.total(),
         },
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct RefusalSignature {
-    class: RefusalClass,
-    target: DecidingTarget,
-    source: SourceId,
-}
-
-fn refusal_signature(deciding: &DecidingRefusal) -> RefusalSignature {
-    RefusalSignature {
-        class: deciding.class(),
-        target: *deciding.target(),
-        source: deciding.source(),
     }
 }
 
@@ -240,16 +279,11 @@ fn pack_union_never_turns_pass_into_refuse() -> TestResult {
         for &input in &corpus {
             let mut snapshots = Vec::with_capacity(profiles.len());
             for profile in &profiles {
-                let eval_snap = snapshot_evaluation(
-                    &profile
-                        .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                        .map_err(|err| err.to_string())?,
-                );
-                snapshots.push(eval_snap);
+                snapshots.push(snapshot(&admit(profile, input)?));
             }
 
             for (idx, snap) in snapshots.iter().enumerate() {
-                let DecidingSnapshot::Pass { output, .. } = snap else {
+                let AdmissionSnapshot::Pass { output, .. } = snap else {
                     continue;
                 };
                 let mask = idx + 1;
@@ -262,7 +296,7 @@ fn pack_union_never_turns_pass_into_refuse() -> TestResult {
                         return Err(format!("missing snapshot for mask {expanded_mask}"));
                     };
                     match expanded_snap {
-                        DecidingSnapshot::Pass {
+                        AdmissionSnapshot::Pass {
                             output: expanded_out,
                             ..
                         } => {
@@ -273,7 +307,7 @@ fn pack_union_never_turns_pass_into_refuse() -> TestResult {
                                 PACKS.get(bit).map_or("?", |p| p.as_str())
                             );
                         }
-                        other @ DecidingSnapshot::Refuse { .. } => {
+                        other @ AdmissionSnapshot::Refuse { .. } => {
                             return Err(format!(
                                 "{preset}: adding pack {} turned Pass into {other:?} for {input:?} (mask {mask} -> {expanded_mask})",
                                 PACKS.get(bit).map_or("?", |p| p.as_str())
@@ -296,26 +330,20 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
         for mask in 1..PACK_COMBINATIONS {
             let profile = preset_policy_for_mask(preset, mask)?;
             for &input in &corpus {
-                let eval = profile
-                    .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?;
-                let Some(acc) = eval.accepted() else {
+                let Some(acc) = accepted(&profile, input)? else {
                     continue;
                 };
                 let accepted_str = acc.as_str();
 
                 // Re-enter with the same caps.
-                let re_eval = profile
-                    .evaluate_with_options(accepted_str, GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?;
-                let Some(re_acc) = re_eval.accepted() else {
+                let Admission::Pass(re_acc) = admit(&profile, accepted_str)? else {
                     return Err(format!(
-                        "{preset} mask={mask} re-entry via evaluate failed: {:?}",
-                        re_eval.outcome()
+                        "{preset} mask={mask} re-entry refused: {:?}",
+                        admit(&profile, accepted_str)?
                     ));
                 };
                 assert_eq!(re_acc.as_str().as_bytes(), accepted_str.as_bytes());
-                assert!(re_acc.ledger().is_empty());
+                assert!(re_acc.repairs().is_empty());
             }
         }
     }
@@ -330,19 +358,14 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
             .map_err(|err| format!("build unrestricted {preset} failed: {err:?}"))?;
 
         for &input in &corpus {
-            let eval = profile
-                .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?;
+            let admission = admit(&profile, input)?;
             if preset == PresetId::PROSE_V1 && input == "a \u{0301} \n" {
-                match eval.outcome() {
-                    Outcome::Refuse(refused) => {
-                        assert_eq!(refused.deciding_refusal().class(), RefusalClass::Rule);
-                        assert_eq!(
-                            refused.deciding_refusal().target(),
-                            &DecidingTarget::Rule(RuleId::DETACHED_MARKS_V1)
-                        );
+                match &admission {
+                    Admission::Refuse(refused) => {
+                        assert_eq!(refused.at(), CheckPoint::Candidate);
+                        assert_eq!(witnesses(refused), ["detached-marks@1 E[2,4)"]);
                     }
-                    other @ Outcome::Pass(_) => {
+                    other @ Admission::Pass(_) => {
                         return Err(format!(
                             "prose@1 unrestricted on \"a \\u{{0301}} \\n\": expected detached-marks@1 refusal, got {other:?}"
                         ));
@@ -350,22 +373,19 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
                 }
             }
 
-            let Some(acc) = eval.accepted() else {
+            let Admission::Pass(acc) = admission else {
                 continue;
             };
             let accepted_str = acc.as_str();
 
-            let re_eval = profile
-                .evaluate_with_options(accepted_str, GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?;
-            let Some(re_acc) = re_eval.accepted() else {
+            let Admission::Pass(re_acc) = admit(&profile, accepted_str)? else {
                 return Err(format!(
-                    "{preset} unrestricted re-entry via evaluate failed on {input:?}: {:?}",
-                    re_eval.outcome()
+                    "{preset} unrestricted re-entry refused on {input:?}: {:?}",
+                    admit(&profile, accepted_str)?
                 ));
             };
             assert_eq!(re_acc.as_str().as_bytes(), accepted_str.as_bytes());
-            assert!(re_acc.ledger().is_empty());
+            assert!(re_acc.repairs().is_empty());
         }
     }
 
@@ -377,33 +397,35 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
         .map_err(|err| format!("build custom policy failed: {err:?}"))?;
 
     let sample = "a \u{0301} \n";
-    let first = custom
-        .evaluate_with_options(sample, GENEROUS, &ReportOptions::default())
-        .map_err(|err| err.to_string())?;
-    let Some(first_acc) = first.accepted() else {
-        return Err(format!(
-            "expected first custom pass, got {:?}",
-            first.outcome()
-        ));
+    let first = admit(&custom, sample)?;
+    let Admission::Pass(first_acc) = first else {
+        return Err(format!("expected first custom pass, got {first:?}"));
     };
     assert_eq!(first_acc.as_str(), "a \u{0301}\n");
-    assert_eq!(first_acc.ledger().len(), 1);
+    assert_eq!(first_acc.repairs().len(), 1);
 
-    let re_eval = custom
-        .evaluate_with_options(first_acc.as_str(), GENEROUS, &ReportOptions::default())
-        .map_err(|err| err.to_string())?;
-    match re_eval.outcome() {
-        Outcome::Refuse(refused) => {
+    match admit(&custom, first_acc.as_str())? {
+        Admission::Refuse(refused) => {
             assert_eq!(
-                refused.deciding_refusal().class(),
-                RefusalClass::RepairConflict(RepairConflictCause::ChangesGraphemeSegmentation)
+                refused.at(),
+                CheckPoint::Repair(RuleId::LINE_END_WHITESPACE_V1)
             );
             assert_eq!(
-                refused.deciding_refusal().target(),
-                &DecidingTarget::Rule(RuleId::LINE_END_WHITESPACE_V1)
+                witnesses(&refused),
+                ["line-end-whitespace@1 conflict D[0,1)[2,4)"]
+            );
+            assert_eq!(
+                refused
+                    .violations()
+                    .first()
+                    .map(|violation| *violation.reason()),
+                Some(Reason::RepairConflict {
+                    id: RuleId::LINE_END_WHITESPACE_V1,
+                    cause: ConflictCause::ChangesGraphemeSegmentation,
+                })
             );
         }
-        other @ Outcome::Pass(_) => {
+        other @ Admission::Pass(_) => {
             return Err(format!(
                 "expected RepairConflict on re-entry, got {other:?}"
             ));
@@ -413,9 +435,25 @@ fn idempotence_for_named_fields_and_custom_counterexample() -> TestResult {
     Ok(())
 }
 
-// 3. ReportOptions never change verdict, deciding tuple, accepted output, or repair ledger.
+/// Whether two admissions are the same apart from a refusal's diagnostic.
+fn same_apart_from_diagnostic(a: &Admission<'_>, b: &Admission<'_>) -> bool {
+    match (a, b) {
+        (Admission::Pass(a), Admission::Pass(b)) => a == b,
+        (Admission::Refuse(a), Admission::Refuse(b)) => {
+            a.at() == b.at()
+                && a.violations() == b.violations()
+                && a.total() == b.total()
+                && a.counts().eq(b.counts())
+                && a.ingress() == b.ingress()
+        }
+        _ => false,
+    }
+}
+
+// 3. The detail a call keeps, a refusal's refused text or an inspection's occurrences and
+// characters, never changes its result and never causes a capacity error.
 #[test]
-fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
+fn detail_kept_never_changes_the_result_or_causes_a_capacity_error() -> TestResult {
     let profile_a = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
         .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
@@ -428,27 +466,17 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
         )
         .build()
         .map_err(|e| format!("{e:?}"))?;
+    let counts_only = InspectionRequest::new(Edition::U18_0_2026);
+    let mut detailed = counts_only;
+    detailed.detail = DetailRequest {
+        occurrences: usize::MAX,
+        occurrences_per_feature: usize::MAX,
+        characters: usize::MAX,
+        skip_plain_whitespace: false,
+    };
 
-    // Full 32-combination toggle matrix over ReportOptions.
-    let mut all_options = Vec::with_capacity(32);
-    for mask in 0u8..32 {
-        let counts = (mask & 1) != 0;
-        let findings = if (mask & 2) != 0 { 64 } else { 0 };
-        let observations = if (mask & 4) != 0 { 64 } else { 0 };
-        let refused_candidate = (mask & 8) != 0;
-        let edit_map = (mask & 16) != 0;
-        all_options.push(
-            ReportOptions::new()
-                .counts(counts)
-                .findings(findings)
-                .observations(observations)
-                .refused_candidate(refused_candidate)
-                .edit_map(edit_map),
-        );
-    }
-
-    // Under each storage cap, every evaluation either refuses with the storage capacity error or
-    // matches the result under generous caps, whatever the report options.
+    // Under each storage cap, a call with detail finishes exactly when the call without it does,
+    // and both match the result under generous caps.
     let inputs = [
         "e\u{0301} ok",
         "a\r\u{200B}b",
@@ -458,45 +486,73 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
         "p\u{0430}ypal",
     ];
     let generous = Options::for_max_input(256).with_output_bytes(256);
+    let storage_error = |storage| OperationError::Capacity {
+        resource: Resource::Storage,
+        limit: storage,
+    };
     for &input in &inputs {
-        let Some(first_opts) = all_options.first() else {
-            return Err("empty options matrix".to_owned());
-        };
-        let base_eval = profile_a
-            .evaluate_with_options(input, generous, first_opts)
+        let base = profile_a
+            .admit(input, &generous)
             .map_err(|err| err.to_string())?;
-        let base_snap = snapshot_evaluation(&base_eval);
-        let base_attr = match base_eval.outcome() {
-            Outcome::Refuse(r) => Some(r.attribution().clone()),
-            Outcome::Pass(_) => None,
-        };
+        let base_counts =
+            match inspect(input, &counts_only, &generous).map_err(|err| err.to_string())? {
+                InspectionOutcome::Complete(inspection) => inspection,
+                other @ InspectionOutcome::InvalidEncoding(_) => {
+                    return Err(format!("{input:?}: {other:?}"));
+                }
+            };
 
         for storage in [0u64, 64, 256, 1024, 4096, 65_536] {
             let options = generous.with_storage_bytes(storage);
-            for opts in &all_options {
-                let varied = match profile_a.evaluate_with_options(input, options, opts) {
-                    Err(OperationError::Capacity {
-                        resource: Resource::Storage,
-                        limit,
-                    }) if limit == storage && storage < 65_536 => continue,
-                    other => {
-                        other.map_err(|err| format!("{input:?} at storage={storage}: {err}"))?
-                    }
-                };
-                assert_eq!(
-                    snapshot_evaluation(&varied),
-                    base_snap,
-                    "ReportOptions changed outcome at storage={storage} for {input:?}"
-                );
-                if let (Some(expected_attr), Outcome::Refuse(r)) = (&base_attr, varied.outcome()) {
-                    assert_eq!(r.attribution(), expected_attr);
-                    assert_eq!(
-                        refusal_signature(r.deciding_refusal()),
-                        match base_eval.outcome() {
-                            Outcome::Refuse(br) => refusal_signature(br.deciding_refusal()),
-                            Outcome::Pass(_) => return Err("unreachable mismatch".to_owned()),
-                        }
+            let plain = profile_a.admit(input, &options);
+            let asked = profile_a.admit(input, &options.with_diagnostic(true));
+            match (plain, asked) {
+                (Ok(plain), Ok(asked)) => {
+                    assert_eq!(plain, base, "{input:?} at storage={storage}");
+                    assert!(
+                        same_apart_from_diagnostic(&asked, &base),
+                        "the diagnostic changed the admission at storage={storage} for {input:?}"
                     );
+                    // A preliminary repair that fails leaves no refused text to keep.
+                    if let Admission::Refuse(refused) = &asked {
+                        assert_eq!(
+                            refused.diagnostic().is_some(),
+                            matches!(refused.at(), CheckPoint::Candidate | CheckPoint::Output),
+                            "{input:?}"
+                        );
+                    }
+                }
+                (Err(plain), Err(asked)) => {
+                    assert!(storage < 65_536, "{input:?}: {plain}");
+                    assert_eq!(plain, storage_error(storage), "{input:?}");
+                    assert_eq!(asked, storage_error(storage), "{input:?}");
+                }
+                (plain, asked) => {
+                    return Err(format!(
+                        "{input:?} at storage={storage}: without the diagnostic {plain:?}, with it {asked:?}"
+                    ));
+                }
+            }
+
+            let plain = inspect(input, &counts_only, &options);
+            let kept = inspect(input, &detailed, &options);
+            match (plain, kept) {
+                (Ok(InspectionOutcome::Complete(plain)), Ok(InspectionOutcome::Complete(kept))) => {
+                    assert_eq!(plain, base_counts, "{input:?} at storage={storage}");
+                    assert_eq!(kept.counts(), plain.counts(), "{input:?}");
+                    assert_eq!(kept.features(), plain.features(), "{input:?}");
+                    assert_eq!(kept.scripts(), plain.scripts(), "{input:?}");
+                    assert_eq!(kept.ingress(), plain.ingress(), "{input:?}");
+                }
+                (Err(plain), Err(kept)) => {
+                    assert!(storage < 65_536, "{input:?}: {plain}");
+                    assert_eq!(plain, storage_error(storage), "{input:?}");
+                    assert_eq!(kept, storage_error(storage), "{input:?}");
+                }
+                (plain, kept) => {
+                    return Err(format!(
+                        "{input:?} at storage={storage}: counts only {plain:?}, with detail {kept:?}"
+                    ));
                 }
             }
         }
@@ -505,7 +561,8 @@ fn report_options_never_change_verdict_or_deciding_tuple() -> TestResult {
     Ok(())
 }
 
-// 4 & 5. Decision monotonicity and output stability across caps and ingress forms.
+// 4 & 5. Any storage cap that lets admission finish gives the same admission, across ingress
+// forms; a smaller cap gives the storage capacity error.
 #[test]
 fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
     let valid_profile = PolicyBuilder::new(Edition::U18_0_2026)
@@ -572,11 +629,6 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
         ("min_limit_refused", "a", &limit_min_profile),
     ];
 
-    let opts = ReportOptions::new()
-        .counts(false)
-        .findings(0)
-        .observations(0);
-
     for (case_name, text, profile) in cases {
         let units: Vec<u16> = text.encode_utf16().collect();
         let le = encode_utf16_le(text, false);
@@ -594,14 +646,14 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
             let mut storage_steps: Vec<u64> = (0..=16).map(|i| i * 16).collect();
             storage_steps.extend([320, 512, 1024, 4096, 65_536]);
 
-            let mut decided: Option<MonotonicDecision> = None;
+            let mut decided: Option<Admission<'_>> = None;
 
             for &ws_bytes in &storage_steps {
                 let options = Options::for_max_input(512)
                     .with_output_bytes(512)
                     .with_storage_bytes(ws_bytes);
 
-                let ev = match profile.evaluate_with_options(input, options, &opts) {
+                let admission = match profile.admit(input, &options) {
                     Err(err) => {
                         assert_eq!(
                             err,
@@ -617,30 +669,13 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
                         );
                         continue;
                     }
-                    Ok(ev) => ev,
+                    Ok(admission) => admission,
                 };
 
-                match ev.outcome() {
-                    Outcome::Pass(acc) => {
-                        let bytes = acc.as_str().as_bytes().to_vec();
-                        let next = MonotonicDecision::Pass(bytes);
-                        if let Some(prev) = &decided {
-                            assert_eq!(prev, &next, "{case_name}/{form_name} at ws={ws_bytes}");
-                        } else {
-                            decided = Some(next);
-                        }
-                    }
-                    Outcome::Refuse(refused) => {
-                        let next = MonotonicDecision::Refuse(
-                            refused.deciding_refusal().class(),
-                            *refused.deciding_refusal().target(),
-                        );
-                        if let Some(prev) = &decided {
-                            assert_eq!(prev, &next, "{case_name}/{form_name} at ws={ws_bytes}");
-                        } else {
-                            decided = Some(next);
-                        }
-                    }
+                if let Some(prev) = &decided {
+                    assert_eq!(prev, &admission, "{case_name}/{form_name} at ws={ws_bytes}");
+                } else {
+                    decided = Some(admission);
                 }
             }
             assert!(
@@ -865,14 +900,11 @@ fn reconstructability_and_edits_only_inside_repairs() -> TestResult {
             ];
 
             for input in forms {
-                let eval = profile
-                    .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?;
-                if let Some(acc) = eval.accepted() {
+                if let Some(acc) = accepted(profile, input)? {
                     verify_ledger_splice_invariants(
                         decoded_x,
                         acc.as_str(),
-                        acc.ledger(),
+                        acc.repairs(),
                         profile,
                     )?;
                 }
@@ -941,6 +973,24 @@ fn assert_native_char_attribution(
         _ => return Err(format!("{context}: unknown attribution variant")),
     }
     Ok(())
+}
+
+/// Check a refusal's violation location against the native scalar boundaries, as
+/// [`assert_native_char_attribution`] does for a repair.
+fn assert_native_char_location(
+    location: &Location,
+    expected_source: SourceId,
+    bounds: &BTreeSet<Offset>,
+    consumed_sig: Option<Span>,
+    context: &str,
+) -> TestResult {
+    let attribution = match location {
+        Location::Exact(span) => Attribution::Exact(*span),
+        Location::Covering(span) => Attribution::Covering(*span),
+        Location::Disjoint(set) => Attribution::Disjoint(set.clone()),
+        other => return Err(format!("{context}: unexpected location {other:?}")),
+    };
+    assert_native_char_attribution(&attribution, expected_source, bounds, consumed_sig, context)
 }
 
 // 7. Mandatory attribution contracts.
@@ -1018,23 +1068,22 @@ fn mandatory_attribution_contracts() -> TestResult {
         ];
 
         for (label, input, enc, expected_sig) in cases {
-            let ev = prose
-                .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?;
+            let admission = admit(&prose, input)?;
             let orig = SourceId::new(1);
             let expected_sig_span = expected_sig
                 .map(|(s, e)| Span::new(orig, s, e).ok_or_else(|| "bad sig span".to_owned()))
                 .transpose()?;
             let bounds = native_scalar_boundaries(text, enc, expected_sig_span);
 
-            match ev.outcome() {
-                Outcome::Pass(acc) => {
+            match &admission {
+                Admission::Pass(acc) => {
                     assert_eq!(
-                        acc.consumed_signature(),
+                        acc.ingress().consumed_signature(),
                         expected_sig_span,
                         "{label}/{text:?}"
                     );
-                    for rec in acc.ledger().records() {
+                    assert_eq!(acc.ingress().encoding(), enc, "{label}/{text:?}");
+                    for rec in acc.repairs().records() {
                         assert_native_char_attribution(
                             rec.attribution(),
                             orig,
@@ -1044,23 +1093,31 @@ fn mandatory_attribution_contracts() -> TestResult {
                         )?;
                     }
                 }
-                Outcome::Refuse(refused) => {
+                Admission::Refuse(refused) => {
                     assert_eq!(
-                        refused.consumed_signature(),
+                        refused.ingress().consumed_signature(),
                         expected_sig_span,
                         "{label}/{text:?}"
                     );
-                    assert!(matches!(
-                        refused.deciding_refusal().class(),
-                        RefusalClass::Rule | RefusalClass::RepairConflict(_)
-                    ));
-                    assert_native_char_attribution(
-                        refused.attribution(),
-                        orig,
-                        &bounds,
-                        expected_sig_span,
-                        &format!("{label}/{text:?}/refusal"),
-                    )?;
+                    assert_eq!(refused.ingress().encoding(), enc, "{label}/{text:?}");
+                    for violation in refused.violations() {
+                        assert!(
+                            matches!(
+                                violation.reason(),
+                                Reason::Rule { .. }
+                                    | Reason::OutsideRepertoire { .. }
+                                    | Reason::RepairConflict { .. }
+                            ),
+                            "{label}/{text:?}: {violation:?}"
+                        );
+                        assert_native_char_location(
+                            violation.location(),
+                            orig,
+                            &bounds,
+                            expected_sig_span,
+                            &format!("{label}/{text:?}/refusal"),
+                        )?;
+                    }
                 }
             }
         }
@@ -1124,45 +1181,39 @@ fn mandatory_attribution_contracts() -> TestResult {
     ];
 
     for (name, input, expected_kind, (es, ee), expected_sig) in malformed_cases {
-        let ev = prose
-            .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-            .map_err(|err| err.to_string())?;
         let expected_span = make_span(es, ee)?;
         let expected_sig_span = expected_sig.map(|(s, e)| make_span(s, e)).transpose()?;
 
-        match ev.outcome() {
-            Outcome::Refuse(refused) => {
+        match admit(&prose, input)? {
+            Admission::Refuse(refused) => {
+                assert_eq!(refused.at(), CheckPoint::Ingress, "{name}");
+                assert_eq!(refused.total(), 1, "{name}");
+                let [violation] = refused.violations() else {
+                    return Err(format!("{name}: {:?}", refused.violations()));
+                };
                 assert_eq!(
-                    refused.deciding_refusal().class(),
-                    RefusalClass::InvalidEncoding,
+                    violation.reason(),
+                    &Reason::InvalidEncoding(expected_kind),
                     "{name}"
                 );
                 assert_eq!(
-                    refused.deciding_refusal().target(),
-                    &DecidingTarget::Absent,
+                    violation.location(),
+                    &Location::Exact(expected_span),
                     "{name}"
                 );
-                assert_eq!(refused.consumed_signature(), expected_sig_span, "{name}");
                 assert_eq!(
-                    refused.attribution(),
-                    &Attribution::Exact(expected_span),
+                    refused.ingress().consumed_signature(),
+                    expected_sig_span,
                     "{name}"
                 );
-                match refused.reason() {
-                    RefusalReason::InvalidEncoding(failure) => {
-                        assert_eq!(failure.kind(), expected_kind, "{name}");
-                        assert_eq!(failure.span(), expected_span, "{name}");
-                    }
-                    other => return Err(format!("{name}: unexpected reason {other:?}")),
-                }
             }
-            other @ Outcome::Pass(_) => {
+            other @ Admission::Pass(_) => {
                 return Err(format!("{name}: expected InvalidEncoding, got {other:?}"));
             }
         }
     }
 
-    // Limits / MinLimitNotMet: Evaluation report has zero match findings and whole-field attribution.
+    // A length limit is the only violation of its refusal here, and covers the whole field.
     let limit_profile = PolicyBuilder::new(Edition::U18_0_2026)
         .repertoire(Repertoire::unrestricted())
         .limit(
@@ -1182,36 +1233,37 @@ fn mandatory_attribution_contracts() -> TestResult {
         .build()
         .map_err(|e| format!("{e:?}"))?;
 
-    for (input, expected_class, expected_target) in [
+    for (input, expected) in [
         (
             "abcd",
-            RefusalClass::MaxLimitExceeded,
-            DecidingTarget::MaxLimit {
+            Reason::Limit {
                 unit: Unit::Bytes,
+                direction: Direction::Max,
                 bound: 3,
+                actual: 4,
             },
         ),
         (
             "a",
-            RefusalClass::MinLimitNotMet,
-            DecidingTarget::MinLimit {
+            Reason::Limit {
                 unit: Unit::Scalars,
+                direction: Direction::Min,
                 bound: 2,
+                actual: 1,
             },
         ),
     ] {
-        let ev = limit_profile
-            .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-            .map_err(|err| err.to_string())?;
-        let expected_whole = make_span(0, u64::try_from(input.len()).map_err(|e| format!("{e}"))?)?;
-        match ev.outcome() {
-            Outcome::Refuse(refused) => {
-                assert_eq!(refused.deciding_refusal().class(), expected_class);
-                assert_eq!(refused.deciding_refusal().target(), &expected_target);
-                assert!(ev.report().findings().is_empty());
-                assert_eq!(refused.attribution(), &Attribution::Exact(expected_whole));
+        match admit(&limit_profile, input)? {
+            Admission::Refuse(refused) => {
+                assert_eq!(refused.at(), CheckPoint::Output, "{input:?}");
+                assert_eq!(refused.total(), 1, "{input:?}");
+                let [violation] = refused.violations() else {
+                    return Err(format!("{input:?}: {:?}", refused.violations()));
+                };
+                assert_eq!(violation.reason(), &expected, "{input:?}");
+                assert_eq!(violation.location(), &Location::WholeField, "{input:?}");
             }
-            other @ Outcome::Pass(_) => {
+            other @ Admission::Pass(_) => {
                 return Err(format!(
                     "expected limit refusal for {input:?}, got {other:?}"
                 ));
@@ -1264,21 +1316,18 @@ fn no_laundering_through_nfc_alone() -> TestResult {
             .build()
             .map_err(|e| format!("build rule {rule}: {e:?}"))?;
 
+        // Every violation is the rule's own match, before NFC or after it.
         for &input in inputs {
-            let snap = snapshot_evaluation(
-                &profile
-                    .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?,
-            );
-            match snap {
-                DecidingSnapshot::Refuse {
-                    class: RefusalClass::Rule,
-                    target: DecidingTarget::Rule(got),
-                    ..
-                } => {
-                    assert_eq!(got, rule, "input {input:?} under {rule}");
+            match admit(&profile, input)? {
+                Admission::Refuse(refused) => {
+                    assert_eq!(
+                        refused.count(Subject::Rule(rule)),
+                        refused.total(),
+                        "input {input:?} under {rule}: {:?}",
+                        witnesses(&refused)
+                    );
                 }
-                other => {
+                other @ Admission::Pass(_) => {
                     return Err(format!("rule {rule} laundered {input:?} into {other:?}"));
                 }
             }
@@ -1324,18 +1373,17 @@ fn no_laundering_through_nfc_alone() -> TestResult {
             .map_err(|e| format!("{e:?}"))?;
 
         for &input in inputs {
-            let snap = snapshot_evaluation(
-                &profile
-                    .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?,
-            );
-            match snap {
-                DecidingSnapshot::Refuse {
-                    class: RefusalClass::Rule,
-                    target: DecidingTarget::Repertoire,
-                    ..
-                } => {}
-                other => {
+            match admit(&profile, input)? {
+                Admission::Refuse(refused) => {
+                    assert_eq!(refused.at(), CheckPoint::Candidate, "{pack} {input:?}");
+                    assert_eq!(
+                        refused.count(Subject::Repertoire),
+                        refused.total(),
+                        "{pack} {input:?}: {:?}",
+                        witnesses(&refused)
+                    );
+                }
+                other @ Admission::Pass(_) => {
                     return Err(format!(
                         "repertoire {pack} laundered {input:?} into {other:?}"
                     ));
@@ -1786,10 +1834,7 @@ fn check_completeness_and_soundness<'a>(
 
     for input in inputs {
         total_count += 1;
-        let eval = profile
-            .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-            .map_err(|err| err.to_string())?;
-        let Some(acc) = eval.accepted() else {
+        let Some(acc) = accepted(profile, input)? else {
             continue;
         };
         accepted_count += 1;
@@ -1926,19 +1971,11 @@ fn canonical_completeness_and_soundness_exhaustive_small_scope() -> TestResult {
             .build()
             .map_err(|e| format!("{e:?}"))?;
         for input in &ext_strings {
-            if let Some(acc) = profile
-                .evaluate_with_options(input.as_str(), GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?
-                .accepted()
-            {
-                let re_ev = profile
-                    .evaluate_with_options(acc.as_str(), GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?;
-                let re_acc = re_ev
-                    .accepted()
+            if let Some(acc) = accepted(&profile, input.as_str())? {
+                let re_acc = accepted(&profile, acc.as_str())?
                     .ok_or_else(|| format!("{preset} extender idempotence failed on {input:?}"))?;
                 assert_eq!(re_acc.as_str(), acc.as_str());
-                assert!(re_acc.ledger().is_empty());
+                assert!(re_acc.repairs().is_empty());
             }
         }
     }
@@ -2074,20 +2111,14 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
             ("ສະບາຍ\u{200B}ດີ", "ສະບາຍດີ"),
             ("မင်္ဂလာ\u{200B}ပါ", "မင်္ဂလာပါ"),
         ] {
-            let out_with = unrestricted
-                .evaluate_with_options(with_zwsp, GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?
-                .accepted()
+            let out_with = accepted(&unrestricted, with_zwsp)?
                 .ok_or_else(|| format!("{preset} rejected {with_zwsp:?}"))?
-                .as_str()
-                .to_owned();
-            let out_without = unrestricted
-                .evaluate_with_options(without_zwsp, GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?
-                .accepted()
+                .into_cow()
+                .into_owned();
+            let out_without = accepted(&unrestricted, without_zwsp)?
                 .ok_or_else(|| format!("{preset} rejected {without_zwsp:?}"))?
-                .as_str()
-                .to_owned();
+                .into_cow()
+                .into_owned();
             assert_eq!(out_with, with_zwsp);
             assert_eq!(out_without, without_zwsp);
             assert_ne!(out_with, out_without);
@@ -2096,20 +2127,14 @@ fn canonical_completeness_and_soundness_structure_aware_fragments() -> TestResul
         // Completeness: U+200B with non-SE-Asian neighbor is deleted and matches the ZWSP-free form.
         for (with_zwsp, without_zwsp) in [("สวัสดี\u{200B}!", "สวัสดี!"), ("!\u{200B}ครับ", "!ครับ")]
         {
-            let out_with = unrestricted
-                .evaluate_with_options(with_zwsp, GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?
-                .accepted()
+            let out_with = accepted(&unrestricted, with_zwsp)?
                 .ok_or_else(|| format!("{preset} rejected {with_zwsp:?}"))?
-                .as_str()
-                .to_owned();
-            let out_without = unrestricted
-                .evaluate_with_options(without_zwsp, GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?
-                .accepted()
+                .into_cow()
+                .into_owned();
+            let out_without = accepted(&unrestricted, without_zwsp)?
                 .ok_or_else(|| format!("{preset} rejected {without_zwsp:?}"))?
-                .as_str()
-                .to_owned();
+                .into_cow()
+                .into_owned();
             assert_eq!(out_with, out_without);
         }
     }
@@ -2348,19 +2373,11 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                 ));
             }
 
-            let baseline = snapshot_evaluation(
-                &profile
-                    .evaluate_with_options(Input::str(text), GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?,
-            );
+            let baseline = snapshot(&admit(profile, Input::str(text))?);
 
             for (name, input, enc, expected_sig) in inputs {
-                let ev = profile
-                    .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?;
-                let snap = snapshot_evaluation(&ev);
-
-                assert_eq!(snap, baseline, "{bom_mode}/{name}/{text:?}");
+                let admission = admit(profile, input)?;
+                assert_eq!(snapshot(&admission), baseline, "{bom_mode}/{name}/{text:?}");
 
                 let orig = SourceId::new(1);
                 let expected_sig_span = expected_sig
@@ -2368,10 +2385,11 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                     .transpose()?;
                 let bounds = native_scalar_boundaries(text, enc, expected_sig_span);
 
-                match ev.outcome() {
-                    Outcome::Pass(acc) => {
-                        assert_eq!(acc.consumed_signature(), expected_sig_span);
-                        for rec in acc.ledger().records() {
+                match &admission {
+                    Admission::Pass(acc) => {
+                        assert_eq!(acc.ingress().consumed_signature(), expected_sig_span);
+                        assert_eq!(acc.ingress().encoding(), enc);
+                        for rec in acc.repairs().records() {
                             assert_native_char_attribution(
                                 rec.attribution(),
                                 orig,
@@ -2381,15 +2399,22 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
                             )?;
                         }
                     }
-                    Outcome::Refuse(refused) => {
-                        assert_eq!(refused.consumed_signature(), expected_sig_span);
-                        assert_native_char_attribution(
-                            refused.attribution(),
-                            orig,
-                            &bounds,
-                            expected_sig_span,
-                            &format!("{bom_mode}/{name}/{text:?}"),
-                        )?;
+                    Admission::Refuse(refused) => {
+                        assert_eq!(refused.ingress().consumed_signature(), expected_sig_span);
+                        assert_eq!(refused.ingress().encoding(), enc);
+                        for violation in refused.violations() {
+                            if matches!(violation.reason(), Reason::Limit { .. }) {
+                                assert_eq!(violation.location(), &Location::WholeField);
+                                continue;
+                            }
+                            assert_native_char_location(
+                                violation.location(),
+                                orig,
+                                &bounds,
+                                expected_sig_span,
+                                &format!("{bom_mode}/{name}/{text:?}"),
+                            )?;
+                        }
                     }
                 }
             }
@@ -2403,28 +2428,21 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
         .build()
         .map_err(|e| format!("{e:?}"))?;
     let le_with_bom_bytes = encode_utf16_le("abc", true);
-    let ev_text_bom = text_label
-        .evaluate_with_options(
-            Input::utf16_le_bytes(&le_with_bom_bytes),
-            GENEROUS,
-            &ReportOptions::default(),
-        )
-        .map_err(|err| err.to_string())?;
-    let Some(acc) = ev_text_bom.accepted() else {
+    let text_bom = admit(&text_label, Input::utf16_le_bytes(&le_with_bom_bytes))?;
+    let Admission::Pass(acc) = text_bom else {
         return Err(format!(
-            "expected Pass for Text mode U+FEFF + abc, got {:?}",
-            ev_text_bom.outcome()
+            "expected Pass for Text mode U+FEFF + abc, got {text_bom:?}"
         ));
     };
-    assert_eq!(acc.consumed_signature(), None);
+    assert_eq!(acc.ingress().consumed_signature(), None);
     assert_eq!(acc.as_str(), "abc");
-    assert_eq!(acc.ledger().len(), 1);
+    assert_eq!(acc.repairs().len(), 1);
     assert_eq!(
-        acc.ledger().records().first().map(|r| r.rule()),
+        acc.repairs().records().first().map(|r| r.rule()),
         Some(RuleId::PASTE_DEBRIS_V1)
     );
     assert_eq!(
-        acc.ledger().records().first().map(|r| r.attribution()),
+        acc.repairs().records().first().map(|r| r.attribution()),
         Some(&Attribution::Exact(
             Span::new(SourceId::new(1), 0, 2).ok_or_else(|| "bad span".to_owned())?
         ))
@@ -2484,26 +2502,36 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     assert_eq!(manifest_json, vec_canonical);
     assert_eq!(Edition::U18_0_2026.digest(), vec_sha);
 
-    // A policy pinned to the edition evaluates under it.
+    // A policy pinned to the edition admits under it, and an inspection reports the edition it
+    // was asked for.
     let pinned_policy = PolicyBuilder::new(Edition::U18_0_2026)
         .preset(PresetId::PROSE_V1)
         .repertoire(Repertoire::packs(PackId::LATIN_V1.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
     assert_eq!(pinned_policy.edition(), Edition::U18_0_2026);
-    let ev = pinned_policy
-        .evaluate_with_options("hello", GENEROUS, &ReportOptions::default())
-        .map_err(|err| err.to_string())?;
-    assert_eq!(ev.edition(), Edition::U18_0_2026);
-    if let MeasureOutcome::Complete(measured) =
-        measure_input(Edition::U18_0_2026, "hello", GENEROUS).map_err(|err| err.to_string())?
+    let hello =
+        accepted(&pinned_policy, "hello")?.ok_or_else(|| "prose@1 refused \"hello\"".to_owned())?;
+    assert_eq!(
+        hello.counts().unicode_version,
+        Edition::U18_0_2026.unicode_version()
+    );
+    match inspect(
+        "hello",
+        &InspectionRequest::new(Edition::U18_0_2026),
+        &GENEROUS,
+    )
+    .map_err(|err| err.to_string())?
     {
-        assert_eq!(measured.edition(), Edition::U18_0_2026);
-    } else {
-        return Err("measure_input did not complete".to_owned());
+        InspectionOutcome::Complete(inspection) => {
+            assert_eq!(inspection.edition(), Edition::U18_0_2026);
+        }
+        other @ InspectionOutcome::InvalidEncoding(_) => {
+            return Err(format!("inspecting \"hello\": {other:?}"));
+        }
     }
 
-    // Pack snapshots / memberships match pinned fixtures through public Repertoire evaluation.
+    // Pack snapshots / memberships match pinned fixtures through admission by the repertoire.
     let pack_fixtures: [(PackId, &str); 4] = [
         (PackId::LATIN_V1, include_str!("fixtures/latin@1.txt")),
         (
@@ -2550,13 +2578,10 @@ fn edition_stability_and_manifest_identity() -> TestResult {
                     let ch = char::from_u32(cp).ok_or_else(|| format!("bad scalar {cp:#x}"))?;
                     buf.push(ch);
                 }
-                let ev = pack_profile
-                    .evaluate_with_options(buf.as_str(), GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?;
+                let admission = admit(&pack_profile, buf.as_str())?;
                 assert!(
-                    ev.accepted().is_some(),
-                    "{pack}: marked spelling {line} rejected: {:?}",
-                    ev.outcome()
+                    matches!(admission, Admission::Pass(_)),
+                    "{pack}: marked spelling {line} rejected: {admission:?}"
                 );
             } else {
                 let (first_s, last_s) = line.split_once("..").unwrap_or((line, line));
@@ -2585,13 +2610,10 @@ fn edition_stability_and_manifest_identity() -> TestResult {
                     let ch = char::from_u32(cp).ok_or_else(|| format!("bad scalar {cp:#x}"))?;
                     buf.clear();
                     buf.push(ch);
-                    let ev = pack_profile
-                        .evaluate_with_options(buf.as_str(), GENEROUS, &ReportOptions::default())
-                        .map_err(|err| err.to_string())?;
+                    let admission = admit(&pack_profile, buf.as_str())?;
                     assert!(
-                        ev.accepted().is_some(),
-                        "{pack}: snapshot scalar U+{cp:04X} rejected: {:?}",
-                        ev.outcome()
+                        matches!(admission, Admission::Pass(_)),
+                        "{pack}: snapshot scalar U+{cp:04X} rejected: {admission:?}"
                     );
                 }
             }
@@ -2611,18 +2633,15 @@ fn edition_stability_and_manifest_identity() -> TestResult {
                 {
                     buf.clear();
                     buf.push(ch);
-                    let ev = pack_profile
-                        .evaluate_with_options(buf.as_str(), GENEROUS, &ReportOptions::default())
-                        .map_err(|err| err.to_string())?;
-                    match ev.outcome() {
-                        Outcome::Refuse(refused) => {
+                    match admit(&pack_profile, buf.as_str())? {
+                        Admission::Refuse(refused) => {
                             assert_eq!(
-                                refused.deciding_refusal().target(),
-                                &DecidingTarget::Repertoire,
+                                witnesses(&refused),
+                                [format!("repertoire@1 E[0,{})", ch.len_utf8())],
                                 "{pack}: neighbor U+{candidate:04X}"
                             );
                         }
-                        other @ Outcome::Pass(_) => {
+                        other @ Admission::Pass(_) => {
                             return Err(format!(
                                 "{pack}: neighbor U+{candidate:04X} outside snapshot was not refused: {other:?}"
                             ));
@@ -2638,24 +2657,18 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         .repertoire(Repertoire::packs(PackId::CJK_LIMITED_V1.into()))
         .build()
         .map_err(|e| format!("{e:?}"))?;
-    assert!(
-        cjk_profile
-            .evaluate_with_options("漢\u{3000}!", GENEROUS, &ReportOptions::default())
-            .map_err(|err| err.to_string())?
-            .accepted()
-            .is_some()
-    );
-    assert!(matches!(
-        cjk_profile.evaluate_with_options("!\u{3000}!", GENEROUS, &ReportOptions::default()).map_err(|err| err.to_string())?.outcome(),
-        Outcome::Refuse(r) if r.deciding_refusal().target() == &DecidingTarget::Repertoire
-    ));
-    assert!(
-        cjk_profile
-            .evaluate_with_options("\u{1100}\u{1161}", GENEROUS, &ReportOptions::default())
-            .map_err(|err| err.to_string())?
-            .accepted()
-            .is_some()
-    );
+    assert!(accepted(&cjk_profile, "漢\u{3000}!")?.is_some());
+    match admit(&cjk_profile, "!\u{3000}!")? {
+        Admission::Refuse(refused) => {
+            assert_eq!(witnesses(&refused), ["repertoire@1 E[1,4)"]);
+        }
+        other @ Admission::Pass(_) => {
+            return Err(format!(
+                "cjk-limited@1 accepted U+3000 between ASCII: {other:?}"
+            ));
+        }
+    }
+    assert!(accepted(&cjk_profile, "\u{1100}\u{1161}")?.is_some());
 
     Ok(())
 }
@@ -2701,12 +2714,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
 
         let mut unrestricted_snaps = Vec::with_capacity(inputs.len());
         for &input in &inputs {
-            let eval_snap = snapshot_evaluation(
-                &unrestricted
-                    .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?,
-            );
-            unrestricted_snaps.push(eval_snap);
+            unrestricted_snaps.push(snapshot(&admit(&unrestricted, input)?));
         }
 
         for packs in &pack_sets {
@@ -2717,14 +2725,9 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
                 .map_err(|e| format!("{e:?}"))?;
 
             for (idx, &input) in inputs.iter().enumerate() {
-                let pack_snap = snapshot_evaluation(
-                    &pack_profile
-                        .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-                        .map_err(|err| err.to_string())?,
-                );
-                let DecidingSnapshot::Pass {
+                let AdmissionSnapshot::Pass {
                     output: pack_out, ..
-                } = pack_snap
+                } = snapshot(&admit(&pack_profile, input)?)
                 else {
                     continue;
                 };
@@ -2733,7 +2736,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
                     return Err("missing unrestricted snapshot".to_owned());
                 };
                 match unr_snap {
-                    DecidingSnapshot::Pass {
+                    AdmissionSnapshot::Pass {
                         output: unr_out, ..
                     } => {
                         assert_eq!(
@@ -2741,7 +2744,7 @@ fn repertoire_relaxation_and_mode_consistency_for_fields() -> TestResult {
                             "{preset} mode consistency mismatch for {input:?} with {packs:?}"
                         );
                     }
-                    other @ DecidingSnapshot::Refuse { .. } => {
+                    other @ AdmissionSnapshot::Refuse { .. } => {
                         return Err(format!(
                             "{preset} repertoire relaxation violated for {input:?} with {packs:?}: packs passed, unrestricted gave {other:?}"
                         ));
@@ -2820,12 +2823,10 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         .map_err(|e| format!("{e:?}"))?;
 
     for input in &all_strings {
-        let ev = paste_only
-            .evaluate_with_options(input.as_str(), GENEROUS, &ReportOptions::default())
-            .map_err(|err| err.to_string())?;
-        let acc = ev
-            .accepted()
-            .ok_or_else(|| format!("paste-debris@1 failed on {input:?}: {:?}", ev.outcome()))?;
+        let admission = admit(&paste_only, input.as_str())?;
+        let Admission::Pass(acc) = &admission else {
+            return Err(format!("paste-debris@1 failed on {input:?}: {admission:?}"));
+        };
         let actual = acc.as_str();
         let reference = strip_other_debris_first(input);
         let declared = substitute_declared_spellings(input)?;
@@ -2838,15 +2839,11 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
             "simultaneous vs declared equivalence disagreement on {input:?}"
         );
 
-        let re_ev = paste_only
-            .evaluate_with_options(actual, GENEROUS, &ReportOptions::default())
-            .map_err(|err| err.to_string())?;
-        let re_acc = re_ev
-            .accepted()
+        let re_acc = accepted(&paste_only, actual)?
             .ok_or_else(|| format!("idempotence failed on {input:?} -> {actual:?}"))?;
         assert_eq!(re_acc.as_str(), actual);
         assert!(
-            re_acc.ledger().is_empty(),
+            re_acc.repairs().is_empty(),
             "non-empty ledger on idempotence re-entry for {input:?} -> {actual:?}"
         );
     }
@@ -2859,13 +2856,10 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         ("ก\u{200B}\u{200B}ข", "กข"),
         ("ก\u{200B}\u{2060}\u{200B}ข", "กข"),
     ] {
-        let out = paste_only
-            .evaluate_with_options(input, GENEROUS, &ReportOptions::default())
-            .map_err(|err| err.to_string())?
-            .accepted()
+        let out = accepted(&paste_only, input)?
             .ok_or_else(|| format!("unexpected refusal on {input:?}"))?
-            .as_str()
-            .to_owned();
+            .into_cow()
+            .into_owned();
         assert_eq!(out, expected, "{input:?}");
         assert_eq!(strip_other_debris_first(input), expected, "{input:?}");
     }
@@ -2876,28 +2870,20 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
             .repertoire(Repertoire::unrestricted())
             .build()
             .map_err(|e| format!("{e:?}"))?;
-        let (total, accepted) = check_completeness_and_soundness(
+        let (total, accepted_count) = check_completeness_and_soundness(
             preset,
             &profile,
             all_strings.iter().map(String::as_str),
             "debris_interaction_7scalar",
         )?;
         assert_eq!(total, 19_608);
-        assert!(accepted > 10_000);
+        assert!(accepted_count > 10_000);
         for input in &all_strings {
-            if let Some(acc) = profile
-                .evaluate_with_options(input.as_str(), GENEROUS, &ReportOptions::default())
-                .map_err(|err| err.to_string())?
-                .accepted()
-            {
-                let re_ev = profile
-                    .evaluate_with_options(acc.as_str(), GENEROUS, &ReportOptions::default())
-                    .map_err(|err| err.to_string())?;
-                let re_acc = re_ev
-                    .accepted()
+            if let Some(acc) = accepted(&profile, input.as_str())? {
+                let re_acc = accepted(&profile, acc.as_str())?
                     .ok_or_else(|| format!("{preset} idempotence failed on {input:?}"))?;
                 assert_eq!(re_acc.as_str(), acc.as_str());
-                assert!(re_acc.ledger().is_empty());
+                assert!(re_acc.repairs().is_empty());
             }
         }
     }

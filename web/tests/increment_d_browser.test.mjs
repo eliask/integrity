@@ -138,10 +138,29 @@ test("Increment D full Chromium developer workflow: field profiles, Allowed char
       decText: document.querySelector('[data-part="decision"]').textContent,
     })`);
     assert.equal(labelCheck.pressed, "true");
-    assert.match(labelCheck.alt, /Repeated interior spaces/);
-    assert.match(labelCheck.decText, /Line breaks are not allowed in this field \(refused by Line breaks\)\./);
+    // Both rules refuse the text. The decision first explains the earlier violation, the double
+    // space, lists the line break, and says what permitting the first rule would do.
+    assert.match(labelCheck.decText, /Repeated interior spaces are not allowed in this field \(refused by Repeated interior spaces\)\./);
+    assert.match(labelCheck.decText, /Also refused:Line breaks: U\+000A LINE FEED \(LF\)/);
+    assert.equal(
+      labelCheck.alt,
+      "Permitting Repeated interior spaces alone still leaves this text refused by Line breaks.",
+    );
     await checkInvariants("Single-line label 1280x800");
     await capture("increment-d-label-1280x800");
+
+    // Selecting the listed violation explains it instead, and lists the first.
+    await cdp.evaluate("document.querySelector('[data-role=\"select-violation\"]').click()");
+    await cdp.waitFor(
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Line breaks are not allowed in this field (refused by Line breaks).')",
+      "Label explains the selected line break",
+    );
+    const selectedCheck = await cdp.evaluate(`({
+      decText: document.querySelector('[data-part="decision"]').textContent,
+      alt: document.querySelector('.itd-result-alternative')?.textContent ?? null,
+    })`);
+    assert.match(selectedCheck.decText, /Also refused:Repeated interior spaces: /);
+    assert.equal(selectedCheck.alt, null);
 
     // --- 2. Example #5: Latin word containing a Cyrillic letter selects the label, which refuses it ---
     await cdp.evaluate("document.querySelector('[data-role=\"field-btn\"][data-field-id=\"prose@1\"]').click()");

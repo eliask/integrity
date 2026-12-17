@@ -771,10 +771,114 @@ export function describeMultiScalarCluster(constituents, rawSlice = "") {
   return null;
 }
 
+/** The names of the length units of limits, singular and plural, by unit ID. */
+export const LIMIT_UNIT_NAMES = Object.freeze({
+  bytes: ["UTF-8 byte", "UTF-8 bytes"],
+  scalars: ["code point", "code points"],
+  utf16: ["UTF-16 unit", "UTF-16 units"],
+  graphemes: ["grapheme cluster", "grapheme clusters"],
+});
+
+function formatLimitCount(n, unit) {
+  const [one, many] = LIMIT_UNIT_NAMES[unit] ?? ["unit", "units"];
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
+const ENCODING_ERROR_WORDS = Object.freeze({
+  invalid_utf8: "invalid UTF-8",
+  unpaired_high_surrogate: "an unpaired high surrogate",
+  unpaired_low_surrogate: "an unpaired low surrogate",
+  odd_utf16_byte_length: "an odd number of UTF-16 bytes",
+});
+
+/** The spans a violation's location points at in the original, in its units; none for a field. */
+export function locationSpans(location) {
+  switch (location?.kind) {
+    case "exact":
+    case "covering":
+      return [{ start: location.span[0], end: location.span[1] }];
+    case "disjoint":
+      return location.spans.map(([start, end]) => ({ start, end }));
+    default:
+      return [];
+  }
+}
+
+/**
+ * The span of the original to mark for a violation, or null for a whole-field limit. A disjoint
+ * location is one match that a repair split, so its marker covers all the pieces, except for a
+ * repair conflict: its pieces are the neighbors whose grapheme clusters the repair would change,
+ * and the marker is the text the repair removes between the first two.
+ */
+export function violationSpan(violation) {
+  const spans = locationSpans(violation.location);
+  if (spans.length <= 1) return spans[0] ?? null;
+  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  if (violation.reason.kind === "repair_conflict" && sorted[0].end < sorted[1].start) {
+    return { start: sorted[0].end, end: sorted[1].start };
+  }
+  return { start: sorted[0].start, end: Math.max(...sorted.map((s) => s.end)) };
+}
+
+function describeWhere(location, sourceMap) {
+  const unit = sourceMap?.kind === "utf16-units" ? ["UTF-16 unit", "UTF-16 units"] : ["byte", "bytes"];
+  const spans = locationSpans(location);
+  if (spans.length === 0) return "the whole text";
+  const line = (offset) => {
+    if (!sourceMap || (sourceMap.lines?.length ?? 0) < 2) return "";
+    const index = sourceMap.findLineForNativeOffset(offset);
+    return typeof index === "number" ? `line ${sourceMap.lines[index]?.lineNumber ?? index + 1}, ` : "";
+  };
+  const fmt = (n) => n.toLocaleString("en-US");
+  if (location.kind === "covering") {
+    return `${line(spans[0].start)}somewhere in ${unit[1]} ${fmt(spans[0].start)}–${fmt(spans[0].end)}`;
+  }
+  if (spans.length === 1) return `${line(spans[0].start)}${unit[0]} ${fmt(spans[0].start)}`;
+  // The pieces of one match, each as its range.
+  return `${line(spans[0].start)}${unit[1]} ${formatListPlain(spans.map((s) => `${fmt(s.start)}–${fmt(s.end)}`))}`;
+}
+
+/**
+ * One violation in a line: what refuses it, what it found and where, such as
+ * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)".
+ */
+export function presentViolationLine(violation, { catalogueRules = null, sourceMap = null } = {}) {
+  const { reason } = violation;
+  let subject;
+  let what;
+  switch (reason.kind) {
+    case "rule":
+    case "repertoire": {
+      subject =
+        reason.kind === "rule" ? presentRule(reason.rule, catalogueRules).name : "Allowed characters";
+      const m = reason.match;
+      what = typeof m.scalar === "number" ? `${formatCodePointHex(m.scalar)} ${m.name}` : m.name;
+      break;
+    }
+    case "repair_conflict":
+      subject = presentRule(reason.rule, catalogueRules).name;
+      what =
+        reason.cause === "still_matches"
+          ? "still matches after its repair"
+          : "its repair would change how characters combine";
+      break;
+    case "limit":
+      subject = "Length";
+      what = `${formatLimitCount(reason.actual, reason.unit)}, ${reason.direction === "max" ? "over the maximum" : "under the minimum"} of ${reason.bound.toLocaleString("en-US")}`;
+      break;
+    default:
+      subject = "Encoding";
+      what = ENCODING_ERROR_WORDS[reason.error] ?? "not valid in its encoding";
+  }
+  return `${subject}: ${what} (${describeWhere(violation.location, sourceMap)})`;
+}
+
+/**
+ * The headline explaining one violation, the selected one: its `reason` record, and the marked
+ * character it points at when it has one.
+ */
 export function presentRefusalExplanation({
-  ruleId,
-  refusalClass,
-  refusalTargetKind,
+  reason,
   codePoint,
   nativeStart,
   sourceMap,
@@ -789,46 +893,48 @@ export function presentRefusalExplanation({
   markerToken = null,
   clusterShortLabel = null,
   selectedPackNames = null,
-  cause = null,
   foldedCluster = null,
   foldedMarkName = null,
   prevNeighbor = null,
   nextNeighbor = null,
   matchingRuleCount = 0,
 }) {
-  if (refusalClass === "invalid-encoding" || refusalTargetKind === "invalid-encoding") {
+  const ruleId = reason?.rule ?? null;
+  if (reason?.kind === "invalid_encoding") {
     const offset = typeof nativeStart === "number" ? nativeStart : 0;
     const offsetLabel = offset.toLocaleString("en-US");
     if (sourceMap.kind === "utf16-units") {
       return {
         headline: `Unpaired UTF-16 surrogate at UTF-16 unit ${offsetLabel}.`,
         orderNote: null,
-        namesDecidingRule: true,
       };
     }
     const encLabel = sourceMap.encoding === "utf-8" ? "UTF-8" : sourceMap.encoding.toUpperCase();
     return {
       headline: `Invalid ${encLabel} byte sequence at byte offset ${offsetLabel}.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
 
-  if (refusalClass === "max-limit-exceeded" || refusalTargetKind === "max-limit") {
+  if (reason?.kind === "limit") {
+    const actual = formatLimitCount(reason.actual, reason.unit);
+    const bound = formatLimitCount(reason.bound, reason.unit);
     return {
-      headline: "This text exceeds the maximum length allowed by this field.",
+      headline:
+        reason.direction === "max"
+          ? `This text is ${actual} long; this field allows at most ${bound}.`
+          : `This text is ${actual} long; this field needs at least ${bound}.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
-  if (refusalClass === "min-limit-not-met" || refusalTargetKind === "min-limit") {
-    return {
-      headline: "This text is shorter than the minimum length required by this field.",
-      orderNote: null,
-      namesDecidingRule: true,
-    };
-  }
-  if (refusalClass === "repair-conflict") {
+  if (reason?.kind === "repair_conflict") {
+    const rule = presentRule(ruleId, catalogueRules);
+    if (reason.cause === "still_matches") {
+      return {
+        headline: `${rule.name} still matches this text after its repair, so the policy refuses it instead of guessing.`,
+        orderNote: null,
+      };
+    }
     const prevChar =
       typeof prevNeighbor?.codePoint === "number"
         ? String.fromCodePoint(prevNeighbor.codePoint)
@@ -843,7 +949,7 @@ export function presentRefusalExplanation({
         : markerLabel
           ? markerLabel.toLowerCase()
           : "this character";
-    if (prevChar && nextChar && (!cause || /grapheme/i.test(cause))) {
+    if (prevChar && nextChar) {
       const combined = (prevChar + nextChar).normalize("NFC");
       if ([...combined].length === 1 && combined !== prevChar) {
         const nextCpHex = formatCodePointHex(nextNeighbor.codePoint);
@@ -856,19 +962,15 @@ export function presentRefusalExplanation({
         return {
           headline: `Removing the ${targetDesc} would attach the ${nextDesc} (${nextCpHex}) to ${prevText}, giving ${combined} (${combinedCpHex}), a different character from what was written. The policy refuses instead of guessing.`,
           orderNote: null,
-          namesDecidingRule: true,
         };
       }
     }
-    const rule = ruleId ? presentRule(ruleId, catalogueRules) : null;
-    const rulePrefix = rule ? `Applying ${rule.name} to ${targetDesc}` : `Repairing ${targetDesc}`;
     return {
-      headline: `${rulePrefix} would change neighboring characters in a way that conflicts with another rule. The policy refuses instead of guessing.`,
+      headline: `Applying ${rule.name} to ${targetDesc} would change how the neighboring characters combine. The policy refuses instead of guessing.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
-  if (refusalTargetKind === "repertoire") {
+  if (reason?.kind === "repertoire") {
     const packList =
       Array.isArray(selectedPackNames) && selectedPackNames.length > 0
         ? selectedPackNames.join(", ")
@@ -886,7 +988,6 @@ export function presentRefusalExplanation({
     return {
       headline: `${charPart} isn't in the selected packs (${packList}).`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   if (ruleId === "emoji@1") {
@@ -903,7 +1004,6 @@ export function presentRefusalExplanation({
     return {
       headline: `${subject} is an emoji, and this field's Emoji rule refuses emoji.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   if (ruleId === "excessive-marks@1") {
@@ -919,19 +1019,16 @@ export function presentRefusalExplanation({
         return {
           headline: `${foldedCluster.baseChar} carries ${countText} ${markDesc} in a row; ${rule.name} refuses the seventh and later.`,
           orderNote: null,
-          namesDecidingRule: true,
         };
       }
       return {
         headline: `${countText} ${markDesc} appear in a row; ${rule.name} refuses the seventh and later.`,
         orderNote: null,
-        namesDecidingRule: true,
       };
     }
     return {
       headline: `Too many combining marks appear in a row; ${rule.name} refuses the seventh and later.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   if (ruleId === "mixed-script-words@1") {
@@ -942,18 +1039,16 @@ export function presentRefusalExplanation({
       return {
         headline: `A word${sample} mixes writing systems${loc} (${formatListPlain(mixedScripts)}), which ${rule.name} refuses.`,
         orderNote: null,
-        namesDecidingRule: true,
       };
     }
     return {
       headline: `A word mixes incompatible writing systems${loc}, which ${rule.name} refuses.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
 
   if (!ruleId) {
-    return { headline: "This text is refused.", orderNote: null, namesDecidingRule: false };
+    return { headline: "This text is refused.", orderNote: null };
   }
   const rule = presentRule(ruleId, catalogueRules);
   if (codePoint === 0x202e) {
@@ -972,7 +1067,6 @@ export function presentRefusalExplanation({
     return {
       headline,
       orderNote,
-      namesDecidingRule: matchingRuleCount < 2,
     };
   }
   if (codePoint >= 0x202a && codePoint <= 0x2069 && SPECIAL_SCALARS[codePoint]) {
@@ -980,7 +1074,6 @@ export function presentRefusalExplanation({
     return {
       headline: `${SPECIAL_SCALARS[codePoint].shortName}${loc} alters bidirectional ordering and is refused by ${rule.name}.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   if (codePoint === 0x0003) {
@@ -988,7 +1081,6 @@ export function presentRefusalExplanation({
     return {
       headline: `A hidden control character (End of text, Ctrl+C)${loc} is refused by ${rule.name}.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   if (codePoint !== undefined && SPECIAL_SCALARS[codePoint]) {
@@ -996,34 +1088,29 @@ export function presentRefusalExplanation({
     return {
       headline: `${sp.shortName} is refused by ${rule.name}.`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   if (ruleId === "line-breaks@1") {
     return {
       headline: `Line breaks are not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   if (ruleId === "repeated-spaces@1") {
     return {
       headline: `Repeated interior spaces are not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   if (ruleId === "blank@1") {
     return {
       headline: `Blank-only text is not allowed in this field (refused by ${rule.name}).`,
       orderNote: null,
-      namesDecidingRule: true,
     };
   }
   return {
     headline: `${rule.name} refuses this character.`,
     orderNote: null,
-    namesDecidingRule: true,
   };
 }
 
@@ -1201,7 +1288,7 @@ export function buildLogicalLineSegments(sourceMap, line, lineMarkers) {
       m.constituents.length > 1 &&
       !m.isFoldedCluster &&
       m.token !== "CRLF" &&
-      m.decidingRuleId !== "mixed-script-words@1";
+      !m.matchingRuleIds?.includes("mixed-script-words@1");
     if (explodeCluster) {
       for (const c of m.constituents) {
         if (segments.length >= 64) break;

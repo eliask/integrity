@@ -1540,3 +1540,19 @@ body.itd-page {
   font-weight: 600;
   text-decoration: underline;
 }
+
+.itd-decision .itd-violation-list {
+  margin: 0.25rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.itd-decision button.itd-violation-btn {
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
