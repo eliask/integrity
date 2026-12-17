@@ -2,12 +2,11 @@
 
 use super::context::{is_horizontal_whitespace, is_line_break};
 use super::{Emit, Event};
-use crate::accounting::MatchBreak;
-use crate::{Class, Edition, MatchKind, RuleId};
+use crate::{Class, Edition, Exhaustion, MatchKind, RuleId};
 
 /// `cr@1`, which replaces a CR or CRLF with LF, or `line-breaks@1`, which also matches every
 /// other hard line break.
-pub(super) fn line_breaks(text: &str, rule: RuleId, emit: &mut Emit<'_>) -> Result<(), MatchBreak> {
+pub(super) fn line_breaks(text: &str, rule: RuleId, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
     let repair = |span, kind| {
         if rule == RuleId::CR_V1 {
             Event::repair(span, kind, "\n")
@@ -38,7 +37,7 @@ pub(super) fn line_end_whitespace(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let mut run = None;
     for (at, scalar) in text.char_indices() {
         if is_horizontal_whitespace(edition, scalar) {
@@ -64,7 +63,7 @@ pub(super) fn outer_whitespace(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let mut run = None;
     for (at, scalar) in text.char_indices() {
         if edition.classes(scalar).contains(Class::WhiteSpace) {
@@ -88,7 +87,7 @@ pub(super) fn repeated_spaces(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let mut run: Option<(usize, bool)> = None;
     for (at, scalar) in text.char_indices() {
         if is_horizontal_whitespace(edition, scalar) {
@@ -130,7 +129,7 @@ fn is_blank_scalar(edition: Edition, scalar: char) -> bool {
 }
 
 /// A nonempty text of whitespace and blank-looking scalars only.
-pub(super) fn blank(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), MatchBreak> {
+pub(super) fn blank(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
     if !text.is_empty() && text.chars().all(|scalar| is_blank_scalar(edition, scalar)) {
         emit(Event::complete(0..text.len(), MatchKind::BlankField))?;
     }

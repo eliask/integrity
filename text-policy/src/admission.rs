@@ -13,9 +13,9 @@ use std::collections::BinaryHeap;
 use std::fmt;
 use std::ops::Range;
 
-use crate::accounting::{Accounting, MatchControl, require_output_bytes};
+use crate::accounting::{Accounting, require_output_bytes};
 use crate::execution::{StorageAccount, TrackedString, TrackedVec, merge_spans_to_attribution};
-use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
+use crate::ingress::{IngressDecode, decode_ingress};
 use crate::location::{AttributedOutcome, EditMap, EditPass, Location};
 use crate::matchers::{self, Event, Matcher};
 use crate::profile::rewrite;
@@ -572,7 +572,7 @@ fn run<'a>(
     let mut storage = StorageAccount::new(options.storage_bytes());
     let mut acct = Accounting::new(Some(&mut storage));
     let ingress_config = policy.plan().ingress;
-    let decoded = match decode_ingress_tracked(
+    let decoded = match decode_ingress(
         input,
         ingress_config,
         ORIGINAL_SOURCE,
@@ -580,8 +580,8 @@ fn run<'a>(
         options.output_bytes(),
         &mut acct,
     ) {
-        TrackedIngressDecode::Decoded(decoded) => decoded,
-        TrackedIngressDecode::InvalidEncoding(failure) => {
+        IngressDecode::Decoded(decoded) => decoded,
+        IngressDecode::InvalidEncoding(failure) => {
             let signature = consumed_signature_on_invalid_encoding(
                 input,
                 ingress_config,
@@ -600,7 +600,7 @@ fn run<'a>(
                 .map_err(|ex| options.error(ex))?;
             return Ok((Admission::Refuse(refused), all));
         }
-        TrackedIngressDecode::Failed(ex) => return Err(options.error(ex)),
+        IngressDecode::Failed(ex) => return Err(options.error(ex)),
     };
     let (decoded, ingress_map, signature) = decoded.into_parts();
     let ingress = IngressInfo::of(input, signature);
@@ -929,7 +929,7 @@ fn check(
         let matcher = Matcher::of(entry.matcher, packs)?;
         matchers::run(edition, text, matcher, acct, |event, _| {
             let Event::Complete { span, kind, .. } = event else {
-                return Ok(MatchControl::Continue);
+                return Ok(());
             };
             let reason = match entry.matcher {
                 PolicyMatcher::Rule(id) if entry.is_repair_postcondition => {
@@ -943,7 +943,7 @@ fn check(
             };
             let location = attribute_pass_span(edit_map, pass_idx, &span)?;
             violations.push(reason, location)?;
-            Ok(MatchControl::Continue)
+            Ok(())
         })?;
     }
     Ok(())

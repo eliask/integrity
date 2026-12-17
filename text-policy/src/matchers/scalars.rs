@@ -1,15 +1,14 @@
 //! Rules that judge each scalar by itself.
 
 use super::{Emit, Event};
-use crate::accounting::MatchBreak;
-use crate::{Class, Edition, MatchKind, RuleId, range_value};
+use crate::{Class, Edition, Exhaustion, MatchKind, RuleId, range_value};
 
 pub(super) fn scalar_rule(
     edition: Edition,
     text: &str,
     rule: RuleId,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let mut chars = text.char_indices();
     while let Some((at, scalar)) = chars.next() {
         let span = at..at + scalar.len_utf8();

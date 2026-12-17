@@ -3,7 +3,7 @@
 use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 
 use super::{Emit, Event};
-use crate::accounting::{MatchBreak, Unmetered};
+use crate::accounting::Unmetered;
 use crate::{Edition, Exhaustion, MatchKind};
 
 const SINGLE: SequenceFacts = SequenceFacts::RGI
@@ -91,9 +91,9 @@ fn longest(edition: Edition, text: &str) -> usize {
 /// Each listed emoji spelling: a whole cluster when it joins listed elements, otherwise the
 /// longest listed spelling at each position of the cluster, skipping a registered text
 /// presentation pair.
-pub(super) fn emoji(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), MatchBreak> {
+pub(super) fn emoji(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), Exhaustion> {
     if !edition.has_emoji_data() {
-        return Err(Exhaustion::Internal.into());
+        return Err(Exhaustion::Internal);
     }
     edition.grapheme_clusters(text, true, &mut Unmetered, |base, cluster, _| {
         if joined(edition, cluster)? {

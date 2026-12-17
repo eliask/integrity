@@ -2,9 +2,19 @@
 
 use std::mem::size_of;
 
-use crate::Exhaustion;
 use crate::ingress::Input;
 use crate::location::{Attribution, Span, SpanSet};
+
+/// Why an internal step stopped; [`Options::error`] turns it into the public
+/// [`OperationError`](crate::OperationError).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Exhaustion {
+    InputBytes,
+    OutputBytes,
+    WorkingStorage,
+    AllocationFailed,
+    Internal,
+}
 
 /// Mandatory storage bytes [`Options::for_max_input`] allows per input byte, on top of
 /// [`BASE_STORAGE_BYTES`]. The densest repairs measured, a space before every CR, need about
@@ -19,9 +29,9 @@ const BASE_STORAGE_BYTES: u64 = 65_536;
 /// A cap is not part of a policy. An input over the input cap is not decoded or evaluated, and a
 /// call that needs more output or storage than its cap gives
 /// [`OperationError::Capacity`](crate::OperationError::Capacity) instead of a result. Retained
-/// detail, such as findings and observations, is bounded by the counts in
-/// [`ReportOptions`](crate::ReportOptions) and never counts against these caps; a refused
-/// candidate longer than the output cap is left out of the refusal.
+/// detail, such as a refusal's kept violations or an inspection's kept occurrences, has fixed or
+/// requested bounds and never counts against these caps; a diagnostic longer than the output cap
+/// is left out of the refusal.
 ///
 /// Storage is counted as the engine requests it, before each allocation: the capacity of every
 /// buffer it grows, times the element size. Allocator rounding and metadata are not counted.

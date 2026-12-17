@@ -1,6 +1,5 @@
 //! Locations, source metadata, backward attribution and surviving marks.
 
-use std::fmt;
 use std::ops::Range;
 
 use crate::execution::{StorageAccount, StorageFail, TrackedVec, grow_tracked_vec};
@@ -97,69 +96,6 @@ impl SourceInfo {
     /// The pipeline stage of this source.
     pub const fn stage(&self) -> SourceStage {
         self.stage
-    }
-}
-
-const EMPTY_SOURCE_INFO: SourceInfo = SourceInfo::new(
-    SourceId::new(0),
-    SourceEncoding::Utf8,
-    OffsetUnit::Bytes,
-    SourceStage::Original,
-);
-
-/// Inline fixed-capacity source metadata list (`Copy`, zero heap allocation).
-#[derive(Clone, Copy)]
-pub(crate) struct SourceList {
-    items: [SourceInfo; 4],
-    len: u8,
-}
-
-impl SourceList {
-    pub(crate) const fn from_1(a: SourceInfo) -> Self {
-        Self {
-            items: [a, EMPTY_SOURCE_INFO, EMPTY_SOURCE_INFO, EMPTY_SOURCE_INFO],
-            len: 1,
-        }
-    }
-
-    pub(crate) const fn from_2(a: SourceInfo, b: SourceInfo) -> Self {
-        Self {
-            items: [a, b, EMPTY_SOURCE_INFO, EMPTY_SOURCE_INFO],
-            len: 2,
-        }
-    }
-
-    pub(crate) const fn from_3(a: SourceInfo, b: SourceInfo, c: SourceInfo) -> Self {
-        Self {
-            items: [a, b, c, EMPTY_SOURCE_INFO],
-            len: 3,
-        }
-    }
-
-    pub(crate) fn push(&mut self, info: SourceInfo) {
-        if let Some(slot) = self.items.get_mut(usize::from(self.len)) {
-            *slot = info;
-            self.len += 1;
-        }
-    }
-
-    pub(crate) fn as_slice(&self) -> &[SourceInfo] {
-        let len = usize::from(self.len).min(self.items.len());
-        self.items.get(..len).unwrap_or(&[])
-    }
-}
-
-impl PartialEq for SourceList {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_slice() == other.as_slice()
-    }
-}
-
-impl Eq for SourceList {}
-
-impl fmt::Debug for SourceList {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.as_slice().fmt(out)
     }
 }
 
@@ -890,15 +826,6 @@ impl EditMap {
     /// Passes recorded in this correspondence map.
     pub(crate) fn passes(&self) -> &[EditPass] {
         &self.passes
-    }
-
-    pub(crate) fn attribute_output_range_tracked(
-        &self,
-        start: Offset,
-        end: Offset,
-        storage: Option<&mut StorageAccount>,
-    ) -> Result<Attribution, Exhaustion> {
-        self.try_attribute_pass_range_tracked(self.passes.len(), start, end, storage)
     }
 
     /// Attribute a half-open UTF-8 byte range `[start, end)` in the input to `pass_index`

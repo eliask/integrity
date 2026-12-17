@@ -7,7 +7,6 @@ use std::fmt;
 mod accounting;
 mod admission;
 mod editions;
-mod evaluation;
 mod execution;
 mod fast_path;
 #[cfg(feature = "edition-u18")]
@@ -25,30 +24,6 @@ mod matchers;
 mod policy;
 mod policy_string;
 mod profile;
-#[cfg(all(
-    test,
-    feature = "edition-u18",
-    feature = "anatomy",
-    feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
-))]
-mod s3_compare;
-#[cfg(all(
-    test,
-    feature = "edition-u18",
-    feature = "anatomy",
-    feature = "emoji-data",
-    feature = "pack-latin",
-    feature = "pack-greek",
-    feature = "pack-cyrillic",
-    feature = "pack-cjk"
-))]
-mod s3_record;
-#[cfg(feature = "anatomy")]
-mod scripts;
 // The command, the tests and the debugger include this file too.
 #[allow(dead_code)]
 mod sha256;
@@ -57,14 +32,10 @@ pub use admission::{
     Accepted, Admission, CheckPoint, Detail, Diagnostic, Direction, IngressInfo,
     MAX_LOCATION_SPANS, Reason, Refused, Subject, Violation, WITNESSES,
 };
-pub use evaluation::*;
+pub(crate) use execution::Exhaustion;
 pub use execution::Options;
 pub use ids::{PolicyMatcher, RepairImpact, RuleDescriptor, RuleId};
-pub use ingress::{
-    DecodedIngress, EncodingErrorKind, EncodingFailure, IngressDecode, Input, decode_ingress,
-};
-#[cfg(feature = "anatomy")]
-pub use inspection::ScriptCount;
+pub use ingress::{EncodingErrorKind, EncodingFailure, Input};
 pub use ledger::{RepairLedger, RepairRecord};
 pub use location::{
     Affinity, Anchor, Attribution, Location, Offset, OffsetUnit, SourceEncoding, SourceId,
@@ -76,8 +47,6 @@ pub use policy::{
 };
 pub use policy_string::{PolicyStringError, PolicyStringErrorKind};
 pub use profile::{BuildError, ConflictCause, PackId, PackSet, Repertoire, Unit};
-#[cfg(feature = "anatomy")]
-pub use scripts::{ScriptsOutcome, ScriptsReport, scripts_present};
 
 #[cfg(feature = "anatomy")]
 pub use bounded_unicode::RawScript;

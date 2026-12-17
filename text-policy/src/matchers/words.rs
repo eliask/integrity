@@ -4,7 +4,6 @@
 use bounded_unicode::{JoiningType, ScriptSet};
 
 use super::{Emit, Event};
-use crate::accounting::MatchBreak;
 use crate::{Edition, Exhaustion, MatchKind};
 
 /// Whether a word can end between two adjacent letters with these scripts: the scripts differ,
@@ -45,7 +44,7 @@ pub(super) fn mixed_script_words(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let tables = edition.tables();
     let word_script_groups = tables.word_script_groups;
     let all_word_script_groups = (1u32 << word_script_groups.len()) - 1;

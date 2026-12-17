@@ -6,7 +6,7 @@ use super::context::{
     is_word_break,
 };
 use super::{Emit, Event, emoji};
-use crate::accounting::{MatchBreak, Unmetered};
+use crate::accounting::Unmetered;
 use crate::{Class, Edition, Exhaustion, MatchKind};
 
 /// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
@@ -53,9 +53,9 @@ pub(super) fn invisibles(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     if !edition.has_emoji_data() {
-        return Err(Exhaustion::Internal.into());
+        return Err(Exhaustion::Internal);
     }
     let mut previous = None;
     let mut prev_zwsp = None;

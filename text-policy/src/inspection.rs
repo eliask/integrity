@@ -17,10 +17,10 @@ use std::fmt;
 use crate::Edition;
 use bounded_unicode::{GeneralCategory, RawScript, ScriptExtensions};
 
-use crate::accounting::{Accounting, MatchControl};
+use crate::accounting::Accounting;
 use crate::admission::{DECODED_SOURCE, Detail, IngressInfo, ORIGINAL_SOURCE, measure};
 use crate::execution::{StorageAccount, grow_tracked_vec};
-use crate::ingress::{TrackedIngressDecode, decode_ingress_tracked};
+use crate::ingress::{IngressDecode, decode_ingress};
 use crate::json::{JcsObject, JcsValue};
 use crate::location::IngressMap;
 use crate::matchers::{self, Event, Matcher};
@@ -575,7 +575,7 @@ pub fn inspect<'a>(
     let layout = Layout::new(request.edition).map_err(|_| OperationError::Internal)?;
     let mut storage = StorageAccount::new(options.storage_bytes());
     let mut acct = Accounting::new(Some(&mut storage));
-    let (text, map, signature) = match decode_ingress_tracked(
+    let (text, map, signature) = match decode_ingress(
         input,
         IngressConfig::default(),
         ORIGINAL_SOURCE,
@@ -583,11 +583,11 @@ pub fn inspect<'a>(
         options.output_bytes(),
         &mut acct,
     ) {
-        TrackedIngressDecode::Decoded(decoded) => decoded.into_parts(),
-        TrackedIngressDecode::InvalidEncoding(failure) => {
+        IngressDecode::Decoded(decoded) => decoded.into_parts(),
+        IngressDecode::InvalidEncoding(failure) => {
             return Ok(InspectionOutcome::InvalidEncoding(failure));
         }
-        TrackedIngressDecode::Failed(ex) => return Err(options.error(ex)),
+        IngressDecode::Failed(ex) => return Err(options.error(ex)),
     };
     let run = Run {
         layout: &layout,
@@ -727,7 +727,6 @@ impl Layout {
             .chain(packs)
             .chain(exemptions)
     }
-
 }
 
 struct Run<'r> {
@@ -885,10 +884,7 @@ impl Run<'_> {
             .script_extensions(scalar)
             .ok_or(Exhaustion::Internal)?;
         for extension in extensions.iter() {
-            bump(
-                counts,
-                extension.index() + layout.extension_base,
-            )?;
+            bump(counts, extension.index() + layout.extension_base)?;
         }
         Ok(())
     }
@@ -932,7 +928,7 @@ impl Run<'_> {
                     })?;
                 }
             }
-            Ok(MatchControl::Continue)
+            Ok(())
         })?;
         Ok(())
     }

@@ -180,7 +180,6 @@ pub(crate) struct CompiledPlan {
     output_matchers_after_nfc_len: usize,
     pub(crate) max_limits: [Option<u64>; 4],
     pub(crate) min_limits: [Option<u64>; 4],
-    pub(crate) needs_output_counts: bool,
     pub(crate) clean_field_kind: Option<PresetId>,
     pub(crate) can_skip_output_after_nfc: bool,
 }
@@ -260,10 +259,6 @@ impl CompiledPlan {
             max_limits[unit as usize] = bounds.max;
             min_limits[unit as usize] = bounds.min;
         }
-        let needs_output_counts = Unit::ALL.into_iter().enumerate().any(|(i, unit)| {
-            unit != Unit::Bytes
-                && (max_limits[i].is_some() || min_limits[i].is_some_and(|min| min > 0))
-        });
         let clean_field_kind = PresetId::ALL
             .iter()
             .copied()
@@ -286,7 +281,6 @@ impl CompiledPlan {
             output_matchers_after_nfc_len,
             max_limits,
             min_limits,
-            needs_output_counts,
             clean_field_kind,
             can_skip_output_after_nfc,
         }
@@ -322,22 +316,6 @@ impl CompiledPlan {
             .take(self.output_matchers_after_nfc_len)
             .flatten()
             .copied()
-    }
-
-    pub(crate) const fn has_prelim_repairs(&self) -> bool {
-        self.prelim_repairs_len > 0
-    }
-
-    pub(crate) const fn has_candidate_matchers(&self) -> bool {
-        self.candidate_matchers_len > 0
-    }
-
-    pub(crate) const fn has_postcondition_matchers(&self) -> bool {
-        self.postcondition_matchers_len > 0
-    }
-
-    pub(crate) const fn has_output_matchers_after_nfc(&self) -> bool {
-        self.output_matchers_after_nfc_len > 0
     }
 
     pub(crate) const fn supports_clean_fast_path(&self) -> bool {
@@ -376,7 +354,6 @@ mod tests {
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
     use crate::MatchKind;
     #[cfg(all(feature = "edition-u18", feature = "emoji-data"))]
-    use crate::accounting::MatchControl;
     #[cfg(feature = "edition-u18")]
     use crate::{Admission, CheckPoint, Options, PolicyBuilder, Reason, Subject};
     #[cfg(all(
@@ -420,7 +397,7 @@ mod tests {
                 if let crate::matchers::Event::Complete { span, kind, .. } = event {
                     matches.push((span, kind));
                 }
-                Ok(MatchControl::Continue)
+                Ok(())
             },
         )
         .unwrap();

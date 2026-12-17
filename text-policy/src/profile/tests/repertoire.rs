@@ -640,7 +640,7 @@ fn ideographic_space_context_agrees_for_every_admitted_scalar() {
                         if let crate::matchers::Event::Complete { span, kind, .. } = event {
                             actual.push((span, kind));
                         }
-                        Ok(crate::accounting::MatchControl::Continue)
+                        Ok(())
                     },
                 )
                 .unwrap();

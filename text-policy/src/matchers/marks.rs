@@ -5,7 +5,6 @@ use bounded_unicode::MajorCategory;
 
 use super::context::is_registered_variation;
 use super::{Emit, Event};
-use crate::accounting::MatchBreak;
 use crate::{Class, Edition, Exhaustion, MatchKind};
 
 const MAX_CONSECUTIVE_NFD_MARKS: usize = 6;
@@ -14,17 +13,17 @@ fn visit_nfd_leaves(
     edition: Edition,
     scalar: char,
     depth: u8,
-    visit: &mut impl FnMut(char) -> Result<(), MatchBreak>,
-) -> Result<(), MatchBreak> {
+    visit: &mut impl FnMut(char) -> Result<(), Exhaustion>,
+) -> Result<(), Exhaustion> {
     if depth > 32 {
-        return Err(MatchBreak::Exhausted(Exhaustion::Internal));
+        return Err(Exhaustion::Internal);
     }
     let values = edition
         .decomposition_values(scalar)
-        .map_err(|_| MatchBreak::Exhausted(Exhaustion::Internal))?;
+        .map_err(|_| Exhaustion::Internal)?;
     if let Some(values) = values {
         for &value in values {
-            let sub = char::from_u32(value).ok_or(MatchBreak::Exhausted(Exhaustion::Internal))?;
+            let sub = char::from_u32(value).ok_or(Exhaustion::Internal)?;
             visit_nfd_leaves(edition, sub, depth + 1, visit)?;
         }
         Ok(())
@@ -39,7 +38,7 @@ pub(super) fn excessive_marks(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let mut mark_count = 0usize;
     let mut run_start: Option<usize> = None;
     for (at, scalar) in text.char_indices() {
@@ -94,7 +93,7 @@ pub(super) fn detached_marks(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let mut state = MarkAttachState::Detached;
     let mut prev_scalar: Option<char> = None;
     let mut bad_start: Option<usize> = None;

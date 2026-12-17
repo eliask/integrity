@@ -4,8 +4,7 @@ use super::context::{
     NonJoinerContext, NonJoinerScan, is_unconditional_paste_debris, is_word_break,
 };
 use super::{Emit, Event};
-use crate::accounting::MatchBreak;
-use crate::{Edition, MatchKind};
+use crate::{Edition, Exhaustion, MatchKind};
 
 /// Every U+00AD, U+2060 and U+FEFF, U+200B outside a word break and U+200C beside a space,
 /// punctuation or an end of the text.
@@ -13,7 +12,7 @@ pub(super) fn paste_debris(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let mut prev = None;
     let mut non_joiners = NonJoinerScan::new();
     let mut chars = text.char_indices();

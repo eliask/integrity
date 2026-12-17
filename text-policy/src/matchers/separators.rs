@@ -5,8 +5,7 @@ use bounded_unicode::{Script, ScriptSet};
 
 use super::context::{CJK_PUNCTUATION, resolve_script_set};
 use super::{Emit, Event};
-use crate::accounting::MatchBreak;
-use crate::{Edition, MatchKind};
+use crate::{Edition, Exhaustion, MatchKind};
 
 fn is_ogham_letter(edition: Edition, ogam: Option<Script>, scalar: char) -> bool {
     ogam.is_some_and(|ogam| {
@@ -30,7 +29,7 @@ pub(super) fn nonstandard_separators(
     edition: Edition,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let ogam = edition.script_from_name("Ogam");
     let cjk_scripts = resolve_script_set(edition, &["Hani", "Hira", "Kana", "Hang", "Bopo"]);
     let mut prev_ogam = false;

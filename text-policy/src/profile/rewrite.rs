@@ -6,7 +6,7 @@ use std::{
 use crate::Edition;
 use bounded_unicode::grapheme;
 
-use crate::accounting::{Accounting, MatchControl, require_output_bytes};
+use crate::accounting::{Accounting, require_output_bytes};
 use crate::execution::{StorageAccount, TrackedString, grow_tracked_string};
 use crate::location::{EditBlock, EditPass};
 use crate::matchers::context::{is_horizontal_whitespace, is_line_break};
@@ -368,7 +368,7 @@ fn run_rewrite(
                 }
             }
         }
-        Ok(MatchControl::Continue)
+        Ok(())
     })?;
     rewrite.finish(acct)?;
     // CR and CRLF are already whole line-break clusters. NFC preserves

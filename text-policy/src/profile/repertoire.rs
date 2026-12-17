@@ -2,7 +2,6 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use crate::Edition;
-use crate::accounting::MatchBreak;
 use crate::editions::PolicyTables;
 use crate::ids::{IndexSet, index_set_words};
 use crate::matchers::context::CJK_PUNCTUATION;
@@ -569,7 +568,7 @@ pub(crate) fn matches(
     packs: &PackSet,
     text: &str,
     emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
+) -> Result<(), Exhaustion> {
     let tables = edition.tables();
     let cjk = packs.contains(PackId::CJK_LIMITED_V1);
     let mut previous_cjk = false;
