@@ -16,12 +16,15 @@ import {
   formatListPlain,
   formatMalformedLabel,
   formatPolicyDifference,
+  LIMIT_UNIT_NAMES,
   presentFieldProfile,
   presentPack,
   presentRefusalExplanation,
   presentRule,
+  presentViolationLine,
   REPAIR_RULE_BY_SCALAR,
   SPECIAL_SCALARS,
+  violationSpan,
 } from "./present.mjs";
 import { buildSourceMap, DISPLAY_WINDOW_MAX_UNITS } from "./source-map.mjs";
 
@@ -33,6 +36,15 @@ const KIND_PRIORITY = Object.freeze({
   repair: 1,
   structure: 2,
 });
+
+// Rules whose characters the page describes by their general category.
+const CATEGORY_RULES = new Set([
+  "private-use@1",
+  "unassigned@1",
+  "detached-marks@1",
+  "excessive-marks@1",
+  "nonstandard-separators@1",
+]);
 
 const SMALL_NUMBER_WORDS = Object.freeze({
   2: "two",
@@ -86,6 +98,9 @@ export function createInitialState(initial = {}) {
     acceptedText: null,
     alternativeProbe: null,
     permitProbe: null,
+    // The index of the refusal's violation the decision explains: the first, until the reader
+    // picks another.
+    selectedViolation: 0,
     selectedMarkerId: null,
     activeLineIndex: null,
     copiedFeedback: false,
@@ -198,6 +213,7 @@ function nextEvalState(state, evalSeq, patch = {}) {
     acceptedText: null,
     alternativeProbe: null,
     permitProbe: null,
+    selectedViolation: 0,
     selectedMarkerId: specimenChanged ? null : state.selectedMarkerId,
     activeLineIndex: nextActiveLine,
     copiedFeedback: false,
@@ -244,6 +260,7 @@ export function reduce(state, action) {
         evaluationVm: action.evaluationVm,
         anatomyFrame: action.anatomyFrame ?? null,
         acceptedText: action.acceptedText ?? null,
+        selectedViolation: 0,
         errorMessage: null,
       });
 
@@ -443,6 +460,12 @@ export function reduce(state, action) {
       });
     }
 
+    case "SELECT_VIOLATION":
+      return Object.freeze({
+        ...state,
+        selectedViolation: action.index,
+      });
+
     case "CLEAR_SELECTION":
       return Object.freeze({
         ...state,
@@ -488,21 +511,21 @@ export function reduce(state, action) {
   }
 }
 
+// The repairs on the first ledger page whose source is one span of the original. `finalSurvival`
+// is the repair's `[start, end]` in the accepted text, or null when nothing of it survives.
 function extractRepairs(evaluationVm) {
   const ledgerPage = evaluationVm?.frame?.ledgers?.[0] ?? null;
   const items = Array.isArray(ledgerPage?.items) ? ledgerPage.items : [];
   const repairs = [];
-  for (const item of items) {
-    const srcSpan = item.attribution?.source ?? null;
-    if (!srcSpan) continue;
+  for (const [index, item] of items.entries()) {
+    const source = item.source;
+    if (source?.kind !== "exact" && source?.kind !== "covering") continue;
     repairs.push({
-      id: item.id,
+      id: `rep-${index}`,
       ruleId: item.rule,
-      attributionKind: item.attribution?.kind ?? "covering",
-      nativeStart: srcSpan.start,
-      nativeEnd: srcSpan.end,
-      finalSurvival: item.final_survival ?? null,
-      impact: item.impact ?? null,
+      nativeStart: source.span[0],
+      nativeEnd: source.span[1],
+      finalSurvival: item.surviving,
     });
   }
   return repairs;
@@ -554,16 +577,12 @@ function boundAdjacentContext(raw, side, maxChars = 20) {
 }
 
 function sliceAcceptedUtf8Span(acceptedText, finalSurvival) {
-  if (
-    typeof acceptedText !== "string" ||
-    finalSurvival?.kind !== "single-interval" ||
-    !finalSurvival.span
-  ) {
+  if (typeof acceptedText !== "string" || !Array.isArray(finalSurvival)) {
     return null;
   }
   const utf8 = utf8Encoder.encode(acceptedText);
-  const s = Math.max(0, Math.min(finalSurvival.span.start, utf8.byteLength));
-  const e = Math.max(s, Math.min(finalSurvival.span.end, utf8.byteLength));
+  const s = Math.max(0, Math.min(finalSurvival[0], utf8.byteLength));
+  const e = Math.max(s, Math.min(finalSurvival[1], utf8.byteLength));
   if (e <= s) return "";
   return utf8Decoder.decode(utf8.subarray(s, e));
 }
@@ -685,27 +704,15 @@ function buildMarkerDetails({
   };
 }
 
-// The engine reports each list's state: "complete", "truncated" (it found more entries than the
-// page asked it to keep, and counts the rest) or "omitted".
-function reportList(report, name) {
-  const shown = report?.[name]?.length ?? 0;
-  return Object.freeze({
-    state: report?.[`${name}_state`]?.kind ?? null,
-    shown,
-    found: shown + (report?.[`omitted_${name}`] ?? 0),
-  });
-}
-
 const formatCount = (n) => n.toLocaleString("en-US");
 
-// What a list cut at its limit leaves out, in the reader's words: the full count and what the
-// reader cannot rule out.
-function unlistedMatchesSentence(findings) {
-  return `This text has ${formatCount(findings.found)} rule matches, more than the page lists, so other rules may also refuse it.`;
+// What a list cut at its limit leaves out, in the reader's words: the full count.
+function unlistedViolationsSentence(refusal) {
+  return `This text breaks the policy in ${formatCount(refusal.total)} places; the page lists the first ${formatCount(refusal.violations.length)}.`;
 }
 
-function unmarkedCharactersSentence(observations) {
-  return `This text has ${formatCount(observations.found)} special characters, more than the page marks.`;
+function unmarkedCharactersSentence(characters) {
+  return `This text has ${formatCount(characters.found)} special characters, more than the page marks.`;
 }
 
 function unlistedRepairsSentence(repairList) {
@@ -720,49 +727,61 @@ export function ledgerCount(evaluationVm) {
   return Object.freeze({ shown, found: Number(page?.reference?.total?.value ?? shown) });
 }
 
+// A refusal reports only the stage that failed: the checks after it did not run. What the reader
+// should know about them, or null when the stage was the last.
+function laterChecksSentence(refusal, policy, catalogueRules) {
+  const at = refusal?.at;
+  if (at?.stage === "ingress") {
+    return "Later characters after this invalid sequence were not checked.";
+  }
+  if (at?.stage === "repair") {
+    const rule = presentRule(at.rule, catalogueRules).name;
+    return `Checking stopped at the ${rule} repair, so the rules that check the repaired text did not run.`;
+  }
+  const hasLimits = Object.values(policy?.limits ?? {}).some(
+    (b) => typeof b?.min === "number" || typeof b?.max === "number",
+  );
+  if (at?.stage === "candidate" && hasLimits) {
+    return "Length limits are checked only once the text passes these checks, so they did not run.";
+  }
+  return null;
+}
+
 function deriveReportCompleteness(state) {
   const vm = state.evaluationVm;
-  const report = vm?.frame?.metadata?.report ?? null;
-  const findings = reportList(report, "findings");
-  const observations = reportList(report, "observations");
+  const refusal = vm?.verdictKind === "refuse" ? vm.refusal : null;
+  // The characters the page marks, from inspecting the original; none when it does not decode.
+  const inspected = vm?.frame?.metadata?.inspection?.characters ?? null;
+  const characters = Object.freeze({
+    items: inspected?.items ?? [],
+    found: inspected?.total ?? 0,
+  });
   const repairList = ledgerCount(vm);
   const repairsTruncated = repairList.found > repairList.shown;
-  // The page asks for both lists, so a list is whole only when the engine reports it complete.
-  const findingsIncomplete = Boolean(report) && findings.state !== "complete";
-  const findingsTruncated = findings.state === "truncated";
-  const obsIncomplete = Boolean(report) && observations.state !== "complete";
-  const obsTruncated = observations.state === "truncated";
-  const refusalClass = vm?.verdictKind === "refuse" ? (vm.refusalSummary?.class ?? null) : null;
-  const isInvalidEncoding = refusalClass === "invalid-encoding";
+  const obsTruncated = Boolean(inspected?.truncated);
+  const violationsTruncated = Boolean(refusal?.truncated);
+  const isInvalidEncoding = refusal?.at?.stage === "ingress";
   const isIncompleteEval =
     state.phase === "error" ||
     (state.phase === "ready" &&
       (!vm || (vm.verdictKind !== "pass" && vm.verdictKind !== "refuse")));
-  const isCompletePass =
-    state.phase === "ready" &&
-    vm?.verdictKind === "pass" &&
-    !obsIncomplete &&
-    !findingsIncomplete;
-  const hasTruncatedScan =
-    isIncompleteEval || isInvalidEncoding || obsIncomplete || findingsIncomplete;
-  // A list was cut at its cap, so the check saw all of the text.
+  const isCompletePass = state.phase === "ready" && vm?.verdictKind === "pass" && !obsTruncated;
+  const hasTruncatedScan = isIncompleteEval || isInvalidEncoding;
+  // A list was cut at its limit, so the check saw all of the text.
   const onlyTruncated =
     !isIncompleteEval &&
     !isInvalidEncoding &&
-    (findingsTruncated || obsTruncated || repairsTruncated);
+    (violationsTruncated || obsTruncated || repairsTruncated);
 
   return {
     vm,
-    findings,
-    observations,
+    refusal,
+    characters,
     repairList,
     repairsTruncated,
-    obsIncomplete,
     obsTruncated,
-    findingsIncomplete,
-    findingsTruncated,
+    violationsTruncated,
     onlyTruncated,
-    refusalClass,
     isInvalidEncoding,
     isIncompleteEval,
     isCompletePass,
@@ -773,7 +792,7 @@ function deriveReportCompleteness(state) {
 function buildMarkers({ state, repairs, sourceMap }) {
   const anatomyItems = state.anatomyFrame?.anatomy?.value?.items ?? [];
   const clusters = extractGraphemeClusters(state.anatomyFrame);
-  const { vm, findingsIncomplete, isInvalidEncoding } = deriveReportCompleteness(state);
+  const { vm, refusal, characters } = deriveReportCompleteness(state);
   const spanMap = new Map();
   const keyFor = (s, e) => `${s}:${e}`;
   const foldedRanges = sourceMap.foldedClusters ?? [];
@@ -785,81 +804,27 @@ function buildMarkers({ state, repairs, sourceMap }) {
     return cl ? { start: cl.start, end: cl.end } : { start, end };
   };
 
-  // 1. Refusal & findings (highest priority)
-  const ref = vm?.verdictKind === "refuse" ? vm.refusalSummary : null;
-  const refTargetKind =
-    ref?.class === "invalid-encoding" ? "invalid-encoding" : (ref?.target?.kind ?? null);
-  let refSpan = ref?.attribution?.source ?? null;
-  if (
-    !refSpan &&
-    ref?.attribution?.kind === "disjoint" &&
-    Array.isArray(ref.attribution.sources) &&
-    ref.attribution.sources.length >= 2
-  ) {
-    const sorted = [...ref.attribution.sources].sort((a, b) => a.start - b.start);
-    refSpan =
-      sorted[0].end < sorted[1].start
-        ? { start: sorted[0].end, end: sorted[1].start }
-        : { start: sorted[0].start, end: sorted[0].end };
-  }
-  const decidingRuleId = refTargetKind === "rule" ? ref.target.id : null;
-
-  if (refSpan) {
-    if (refTargetKind !== "invalid-encoding") {
-      refSpan = snapSpanToCluster(refSpan.start, refSpan.end);
+  // 1. Violations (highest priority). Violations at one span share its marker; a whole-field
+  // limit has none. The marker of each violation, by its index in the refusal.
+  const violationMarkerIds = [];
+  for (const violation of refusal?.violations ?? []) {
+    const raw = violationSpan(violation);
+    if (!raw) {
+      violationMarkerIds.push(null);
+      continue;
     }
-    const k = keyFor(refSpan.start, refSpan.end);
-    spanMap.set(k, {
-      id: `m-ref-${refSpan.start}-${refSpan.end}`,
-      kind: "refuse",
-      nativeStart: refSpan.start,
-      nativeEnd: refSpan.end,
-      matchingRuleIds: decidingRuleId ? [decidingRuleId] : [],
-      decidingRuleId,
-      refusalTargetKind: refTargetKind,
-      repairRuleId: null,
-      finalSurvival: null,
-      customLabel: null,
-      customToken: null,
-      extraSummary: null,
-    });
-  } else if (refTargetKind === "invalid-encoding") {
-    const badItem = anatomyItems.find((it) => it.token?.kind === "invalid-unit");
-    if (badItem?.span) {
-      const k = keyFor(badItem.span.start, badItem.span.end);
-      spanMap.set(k, {
-        id: `m-ref-${badItem.span.start}-${badItem.span.end}`,
-        kind: "refuse",
-        nativeStart: badItem.span.start,
-        nativeEnd: badItem.span.end,
-        matchingRuleIds: [],
-        decidingRuleId: null,
-        refusalTargetKind: "invalid-encoding",
-        repairRuleId: null,
-        finalSurvival: null,
-        customLabel: null,
-        customToken: null,
-        extraSummary: null,
-      });
-    }
-  }
-
-  const findings = vm?.frame?.metadata?.report?.findings ?? [];
-  for (const f of findings) {
-    const rawSrc = f.attribution?.source ?? null;
-    if (!rawSrc) continue;
-    const src = snapSpanToCluster(rawSrc.start, rawSrc.end);
+    const { kind, rule } = violation.reason;
+    const src = kind === "invalid_encoding" ? raw : snapSpanToCluster(raw.start, raw.end);
     const k = keyFor(src.start, src.end);
     let entry = spanMap.get(k);
     if (!entry) {
       entry = {
-        id: `m-find-${src.start}-${src.end}`,
+        id: `m-ref-${src.start}-${src.end}`,
         kind: "refuse",
         nativeStart: src.start,
         nativeEnd: src.end,
         matchingRuleIds: [],
-        decidingRuleId: null,
-        refusalTargetKind: null,
+        refusalKind: null,
         repairRuleId: null,
         finalSurvival: null,
         customLabel: null,
@@ -868,11 +833,14 @@ function buildMarkers({ state, repairs, sourceMap }) {
       };
       spanMap.set(k, entry);
     }
-    if (f.matcher === "repertoire" || f.matcher === "repertoire@1") {
-      entry.refusalTargetKind = entry.refusalTargetKind ?? "repertoire";
-    } else if (f.matcher && !entry.matchingRuleIds.includes(f.matcher)) {
-      entry.matchingRuleIds.push(f.matcher);
+    if (kind === "invalid_encoding") {
+      entry.refusalKind = "invalid-encoding";
+    } else if (kind === "repertoire") {
+      entry.refusalKind = entry.refusalKind ?? "repertoire";
+    } else if (rule && !entry.matchingRuleIds.includes(rule)) {
+      entry.matchingRuleIds.push(rule);
     }
+    violationMarkerIds.push(entry.id);
   }
 
   // 2. Repairs
@@ -891,8 +859,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       nativeStart: rep.nativeStart,
       nativeEnd: rep.nativeEnd,
       matchingRuleIds: [],
-      decidingRuleId: null,
-      refusalTargetKind: null,
+      refusalKind: null,
       repairRuleId: rep.ruleId,
       finalSurvival: rep.finalSurvival,
       customLabel: null,
@@ -914,12 +881,10 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const findClusterForOffset = (offset) =>
     clusters.find((c) => offset >= c.start && offset < c.end) ?? null;
 
-  const observations = vm?.frame?.metadata?.report?.observations ?? [];
-  for (const obs of observations) {
-    const cp = obs.scalar;
-    if (typeof cp !== "number" || cp === 0x20 || cp === 0x0a) continue;
-    const src = obs.attribution?.source ?? null;
-    if (!src) continue;
+  for (const character of characters.items) {
+    const cp = character.scalar;
+    if (cp === 0x20 || cp === 0x0a) continue;
+    const src = { start: character.location.span[0], end: character.location.span[1] };
 
     // Collapse joiners / variation selectors inside a multi-scalar grapheme cluster into ONE marker
     if (cp === 0x200d || cp === 0x200c || cp === 0xfe0e || cp === 0xfe0f) {
@@ -954,8 +919,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
             nativeStart: cluster.start,
             nativeEnd: cluster.end,
             matchingRuleIds: [],
-            decidingRuleId: null,
-            refusalTargetKind: null,
+            refusalKind: null,
             repairRuleId: null,
             finalSurvival: null,
             customLabel,
@@ -975,8 +939,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       nativeStart: src.start,
       nativeEnd: src.end,
       matchingRuleIds: [],
-      decidingRuleId: null,
-      refusalTargetKind: null,
+      refusalKind: null,
       repairRuleId: null,
       finalSurvival: null,
       customLabel: null,
@@ -1005,8 +968,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       nativeStart: fold.nativeStart,
       nativeEnd: fold.nativeEnd,
       matchingRuleIds: [],
-      decidingRuleId: null,
-      refusalTargetKind: null,
+      refusalKind: null,
       repairRuleId: null,
       finalSurvival: null,
       isFoldedCluster: true,
@@ -1037,8 +999,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       nativeStart: cluster.start,
       nativeEnd: cluster.end,
       matchingRuleIds: [],
-      decidingRuleId: null,
-      refusalTargetKind: null,
+      refusalKind: null,
       repairRuleId: null,
       finalSurvival: null,
       customLabel: "Combining accent sequence",
@@ -1058,8 +1019,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       nativeStart: seg.nativeStart,
       nativeEnd: seg.nativeEnd,
       matchingRuleIds: [],
-      decidingRuleId: null,
-      refusalTargetKind: null,
+      refusalKind: null,
       repairRuleId: null,
       finalSurvival: null,
       isLaterBadUnit: true,
@@ -1072,7 +1032,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
   const orderedAll = [...spanMap.values()].sort(
     (a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd,
   );
-  // Keep rendered markers strictly bounded (at most 64), always preserving deciding/refusal seeds.
+  // Keep rendered markers strictly bounded (at most 64), always preserving the violations.
   // The marked-list label says when this cut leaves markers out.
   const ordered =
     orderedAll.length <= 64
@@ -1084,7 +1044,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
           .slice(0, 64)
           .sort((a, b) => a.nativeStart - b.nativeStart || a.nativeEnd - b.nativeEnd);
   const firstBadSeed = ordered.find(
-    (s) => s.kind === "refuse" && s.refusalTargetKind === "invalid-encoding",
+    (s) => s.kind === "refuse" && s.refusalKind === "invalid-encoding",
   );
   const firstBadSeg = firstBadSeed
     ? sourceMap.displaySegments.find(
@@ -1129,20 +1089,13 @@ function buildMarkers({ state, repairs, sourceMap }) {
       }
     }
 
-    const showScript =
-      seed.decidingRuleId === "mixed-script-words@1" ||
-      seed.matchingRuleIds.includes("mixed-script-words@1") ||
-      seed.refusalTargetKind === "repertoire";
-    const showCategory = Boolean(
-      seed.decidingRuleId === "private-use@1" ||
-        seed.decidingRuleId === "unassigned@1" ||
-        seed.decidingRuleId === "detached-marks@1" ||
-        seed.decidingRuleId === "excessive-marks@1" ||
-        seed.decidingRuleId === "nonstandard-separators@1" ||
-        seed.decidingRuleId?.startsWith("controls"),
+    const isMixedScriptWord = seed.matchingRuleIds.includes("mixed-script-words@1");
+    const showScript = isMixedScriptWord || seed.refusalKind === "repertoire";
+    const showCategory = seed.matchingRuleIds.some(
+      (rid) => CATEGORY_RULES.has(rid) || rid.startsWith("controls"),
     );
 
-    if (seed.decidingRuleId === "mixed-script-words@1" && details.constituents.length > 1) {
+    if (isMixedScriptWord && details.constituents.length > 1) {
       label = "Mixed-script word";
       token = rawSlice;
     }
@@ -1174,12 +1127,12 @@ function buildMarkers({ state, repairs, sourceMap }) {
 
     let policyEffectSentence;
     if (seed.kind === "refuse") {
-      if (seed.refusalTargetKind === "invalid-encoding") {
+      if (seed.refusalKind === "invalid-encoding") {
         policyEffectSentence =
           sourceMap.kind === "utf16-units"
             ? `Rejected at UTF-16 unit ${seed.nativeStart.toLocaleString("en-US")}: not valid Unicode.`
             : `Rejected at byte offset ${seed.nativeStart.toLocaleString("en-US")}: not valid ${sourceMap.encoding.toUpperCase()}.`;
-      } else if (seed.refusalTargetKind === "repertoire") {
+      } else if (seed.refusalKind === "repertoire") {
         policyEffectSentence = "Excluded by the selected Allowed characters packs.";
       } else if (matchingRuleTitles.length >= 2) {
         policyEffectSentence = `Refused by ${formatListPlain(matchingRuleTitles)}.`;
@@ -1213,9 +1166,6 @@ function buildMarkers({ state, repairs, sourceMap }) {
     } else if (!vm || vm.verdictKind !== "pass") {
       policyEffectSentence =
         "Inspection did not finish, so whether rules affect this character is not known.";
-    } else if (findingsIncomplete) {
-      policyEffectSentence =
-        "Left unchanged by reported rules; the full finding check stopped early.";
     } else {
       policyEffectSentence = "Left unchanged under current rules.";
     }
@@ -1239,7 +1189,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     const canDescribeCluster =
       details.constituents.length > 1 &&
       !seed.isFoldedCluster &&
-      seed.decidingRuleId !== "mixed-script-words@1" &&
+      !isMixedScriptWord &&
       seed.repairRuleId !== "non-nfc@1" &&
       seed.repairRuleId !== "cr@1" &&
       info.codePoint !== 0x000d;
@@ -1294,8 +1244,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
       graphemeSummary,
       matchingRuleIds: Object.freeze(seed.matchingRuleIds),
       matchingRuleTitles: Object.freeze(matchingRuleTitles),
-      decidingRuleId: seed.decidingRuleId,
-      refusalTargetKind: seed.refusalTargetKind,
+      refusalKind: seed.refusalKind,
       repairRuleId: seed.repairRuleId,
       repairRuleTitle,
       neighbors: finalNeighbors,
@@ -1318,7 +1267,7 @@ function buildMarkers({ state, repairs, sourceMap }) {
     });
   });
 
-  return { markers, found: orderedAll.length };
+  return { markers, found: orderedAll.length, violationMarkerIds };
 }
 
 function buildMarkedGroups(markers) {
@@ -1345,9 +1294,18 @@ function buildMarkedGroups(markers) {
   );
 }
 
+// The probe permits the rule of the refusal's first violation, or allows any writing system for a
+// repertoire violation. Its answer applies to the violations of that rule or of the repertoire.
+function probeAppliesTo(probe, violation) {
+  if (!probe || !violation) return false;
+  return probe.subjectKind === "repertoire"
+    ? violation.reason.kind === "repertoire"
+    : violation.reason.rule === probe.ruleId;
+}
+
 function formatAlternativeSentence(probe, catalogueRules = null) {
   if (!probe) return null;
-  if (probe.decidingTargetKind === "repertoire") {
+  if (probe.subjectKind === "repertoire") {
     if (probe.incomplete) {
       return "Could not finish checking what happens when Allowed characters is switched to Any writing system.";
     }
@@ -1373,28 +1331,28 @@ function formatAlternativeSentence(probe, catalogueRules = null) {
     return null;
   }
 
-  const decidingTitle = presentRule(probe.decidingRuleId, catalogueRules).name;
+  const ruleTitle = presentRule(probe.ruleId, catalogueRules).name;
   if (probe.incomplete) {
-    return `Could not finish checking what happens when ${decidingTitle} is permitted.`;
+    return `Could not finish checking what happens when ${ruleTitle} is permitted.`;
   }
   if (probe.verdictKind === "refuse") {
     if (probe.nextRefusalRuleId) {
       const nextTitle = presentRule(probe.nextRefusalRuleId, catalogueRules).name;
-      return `Permitting ${decidingTitle} alone still leaves this text refused by ${nextTitle}.`;
+      return `Permitting ${ruleTitle} alone still leaves this text refused by ${nextTitle}.`;
     }
-    return `Permitting ${decidingTitle} alone still leaves this text refused.`;
+    return `Permitting ${ruleTitle} alone still leaves this text refused.`;
   }
   if (probe.verdictKind === "pass") {
     if (probe.repairCount === 0) {
-      return `Permitting ${decidingTitle} would accept this text unchanged.`;
+      return `Permitting ${ruleTitle} would accept this text unchanged.`;
     }
     const repairNames = (probe.repairRuleIds ?? []).map(
       (rid) => presentRule(rid, catalogueRules).name,
     );
     if (repairNames.length > 0) {
-      return `Permitting ${decidingTitle} would accept this text after ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"} by ${formatListPlain(repairNames)}.`;
+      return `Permitting ${ruleTitle} would accept this text after ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"} by ${formatListPlain(repairNames)}.`;
     }
-    return `Permitting ${decidingTitle} would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
+    return `Permitting ${ruleTitle} would accept this text with ${probe.repairCount} ${probe.repairCount === 1 ? "repair" : "repairs"}.`;
   }
   return null;
 }
@@ -1415,7 +1373,7 @@ function formatLineLogicalPreview(sourceMap, line) {
   return out;
 }
 
-function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
+function buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sourceMap }) {
   if (state.policyLinkError) {
     return Object.freeze({
       kind: "error",
@@ -1484,23 +1442,9 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     });
   }
 
-  const {
-    vm,
-    findings,
-    observations,
-    obsIncomplete,
-    obsTruncated,
-    findingsIncomplete,
-    findingsTruncated,
-    repairList,
-    refusalClass,
-    isInvalidEncoding,
-  } = deriveReportCompleteness(state);
-  const obsNotice = obsTruncated
-    ? unmarkedCharactersSentence(observations)
-    : obsIncomplete
-      ? "Some characters may not be marked because the check did not report all of them."
-      : null;
+  const { vm, refusal, characters, obsTruncated, violationsTruncated, repairList } =
+    deriveReportCompleteness(state);
+  const obsNotice = obsTruncated ? unmarkedCharactersSentence(characters) : null;
 
   if (!vm || (vm.verdictKind !== "pass" && vm.verdictKind !== "refuse")) {
     return Object.freeze({
@@ -1520,22 +1464,16 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
   }
 
   if (vm.verdictKind === "refuse") {
-    const refMarker =
-      markers.find(
-        (m) =>
-          m.kind === "refuse" &&
-          (m.decidingRuleId !== null || m.refusalTargetKind !== null),
-      ) ??
-      markers.find((m) => m.kind === "refuse") ??
-      null;
+    // The decision explains one violation, the first until the reader selects another, and lists
+    // the others.
+    const index = Math.min(Math.max(0, state.selectedViolation ?? 0), refusal.violations.length - 1);
+    const selected = refusal.violations[index];
+    const markerFor = (i) => markers.find((m) => m.id === violationMarkerIds[i]) ?? null;
+    const refMarker = markerFor(index);
     const refLine =
       refMarker && refMarker.inDisplayWindow !== false
         ? (sourceMap.lines[refMarker.lineIndex] ?? null)
         : null;
-    const refTargetKind = isInvalidEncoding
-      ? "invalid-encoding"
-      : (vm.refusalSummary?.target?.kind ?? refMarker?.refusalTargetKind ?? null);
-    const ruleId = refTargetKind === "rule" ? vm.refusalSummary.target.id : null;
 
     const afterLineText =
       refMarker && refLine
@@ -1550,10 +1488,8 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     const nextNeighbor = refMarker?.neighbors?.find((n) => n.role === "after") ?? null;
 
     const refExplain = presentRefusalExplanation({
-      ruleId,
-      refusalClass,
-      refusalTargetKind: refTargetKind,
-      codePoint: refMarker?.codePoint,
+      reason: selected.reason,
+      codePoint: refMarker?.codePoint ?? selected.reason.match?.scalar,
       nativeStart: refMarker?.nativeStart,
       sourceMap,
       afterLineText,
@@ -1567,7 +1503,6 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       markerToken: refMarker?.token ?? null,
       clusterShortLabel: refMarker?.clusterShortLabel ?? null,
       selectedPackNames,
-      cause: vm.refusalSummary?.cause ?? null,
       foldedCluster: refMarker?.foldedCluster ?? null,
       foldedMarkName: refMarker?.foldedMarkName ?? null,
       prevNeighbor,
@@ -1576,21 +1511,29 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
     });
 
     let overlapSentence = null;
-    if (refTargetKind !== "invalid-encoding") {
-      if (matchTitles.length === 2) {
-        overlapSentence = `Two rules refuse this character: ${matchTitles[0]} and ${matchTitles[1]}.`;
-      } else if (matchTitles.length > 2) {
-        overlapSentence = `${matchTitles.length} rules refuse this character: ${formatListPlain(matchTitles)}.`;
-      }
+    if (matchTitles.length === 2) {
+      overlapSentence = `Two rules refuse this character: ${matchTitles[0]} and ${matchTitles[1]}.`;
+    } else if (matchTitles.length > 2) {
+      overlapSentence = `${matchTitles.length} rules refuse this character: ${formatListPlain(matchTitles)}.`;
     }
 
-    const incompleteNotice = isInvalidEncoding
-      ? "Later characters after this invalid sequence were not checked."
-      : findingsTruncated
-        ? unlistedMatchesSentence(findings)
-        : findingsIncomplete
-          ? "Other rules may also match this text because the full finding check did not finish."
-          : obsNotice;
+    const otherViolations = Object.freeze(
+      refusal.violations.flatMap((violation, i) => {
+        if (i === index) return [];
+        const marker = markerFor(i);
+        return [
+          Object.freeze({
+            index: i,
+            text: presentViolationLine(violation, {
+              catalogueRules: state.catalogueRules,
+              sourceMap,
+            }),
+            markerId: marker?.id ?? null,
+            lineIndex: marker?.lineIndex ?? null,
+          }),
+        ];
+      }),
+    );
 
     const refusalLocation = refMarker
       ? Object.freeze({
@@ -1614,8 +1557,13 @@ function buildDecisionSummary({ state, repairs, markers, sourceMap }) {
       orderNote: refExplain.orderNote,
       refusalLocation,
       overlapSentence,
-      incompleteNotice,
-      alternativeSentence: formatAlternativeSentence(state.alternativeProbe, state.catalogueRules),
+      otherViolations,
+      violationsNote: violationsTruncated ? unlistedViolationsSentence(refusal) : null,
+      incompleteNotice:
+        laterChecksSentence(refusal, state.policy, state.catalogueRules) ?? obsNotice,
+      alternativeSentence: probeAppliesTo(state.alternativeProbe, selected)
+        ? formatAlternativeSentence(state.alternativeProbe, state.catalogueRules)
+        : null,
       beforeSegments: Object.freeze([]),
       afterText: null,
       showStoredPreview: false,
@@ -1692,13 +1640,6 @@ function buildRuleExamplesVm(examples) {
     ),
   );
 }
-
-const LIMIT_UNIT_NAMES = Object.freeze({
-  bytes: ["UTF-8 byte", "UTF-8 bytes"],
-  scalars: ["code point", "code points"],
-  utf16: ["UTF-16 unit", "UTF-16 units"],
-  graphemes: ["grapheme cluster", "grapheme clusters"],
-});
 
 function formatLimits(limits) {
   const parts = [];
@@ -1819,30 +1760,17 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     state.repertoire?.mode === "pack-union" ||
     hasLimitsOrBom;
 
-  const {
-    vm,
-    findings,
-    findingsIncomplete,
-    findingsTruncated,
-    repairList,
-    repairsTruncated,
-    refusalClass,
-    isInvalidEncoding,
-    isIncompleteEval,
-  } = deriveReportCompleteness(state);
+  const { vm, refusal, characters, repairList, repairsTruncated, isInvalidEncoding, isIncompleteEval } =
+    deriveReportCompleteness(state);
 
-  const repertoireRefused =
-    vm?.verdictKind === "refuse" && vm.refusalSummary?.target?.kind === "repertoire";
-  const decidingRuleId =
-    vm?.verdictKind === "refuse" && vm.refusalSummary?.target?.kind === "rule"
-      ? vm.refusalSummary.target.id
-      : null;
-  const findingRules = new Set();
-  for (const f of vm?.frame?.metadata?.report?.findings ?? []) {
-    if (f.matcher && f.matcher !== "repertoire" && f.matcher !== "repertoire@1") {
-      findingRules.add(f.matcher);
-    }
+  // The exact number of violations of each rule and of the repertoire, kept or not.
+  const refusedCounts = new Map();
+  let repertoireCount = 0;
+  for (const { count, subject } of refusal?.counts ?? []) {
+    if (subject.kind === "rule") refusedCounts.set(subject.rule, count);
+    if (subject.kind === "repertoire") repertoireCount = count;
   }
+  const repertoireRefused = repertoireCount > 0;
   const repairCounts = new Map();
   for (const r of repairs) {
     repairCounts.set(r.ruleId, (repairCounts.get(r.ruleId) ?? 0) + 1);
@@ -1850,9 +1778,8 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
 
   const observedRelevantRules = new Set();
   if (vm?.verdictKind === "refuse" && !isInvalidEncoding) {
-    for (const obs of vm?.frame?.metadata?.report?.observations ?? []) {
-      const ruleId =
-        typeof obs.scalar === "number" ? REPAIR_RULE_BY_SCALAR[obs.scalar] : null;
+    for (const character of characters.items) {
+      const ruleId = REPAIR_RULE_BY_SCALAR[character.scalar];
       if (!ruleId) continue;
       const effAct = state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "permit";
       if (effAct === "repair") observedRelevantRules.add(ruleId);
@@ -1888,28 +1815,31 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     );
   }
 
-  addId(decidingRuleId);
-  for (const fid of findingRules) addId(fid);
+  // Refusing rules first, in the order of their first violation, then those the list left out.
+  for (const violation of refusal?.violations ?? []) addId(violation.reason.rule);
+  for (const rid of refusedCounts.keys()) addId(rid);
   for (const rid of repairCounts.keys()) addId(rid);
   for (const rrid of observedRelevantRules) addId(rrid);
   for (const oid of Object.keys(state.ruleOverrides ?? {})) addId(oid);
 
+  const places = (cnt) => (cnt === 1 ? "1 place" : `${formatCount(cnt)} places`);
   const buildRuleRowVm = (ruleId) => {
     const pres = presentRule(ruleId, state.catalogueRules);
     const currentAction =
       state.ruleOverrides[ruleId] ?? state.baseRules[ruleId] ?? "permit";
 
     let effectLine;
-    if (ruleId === decidingRuleId) {
-      effectLine = "Refuses this text.";
-    } else if (findingRules.has(ruleId)) {
-      effectLine = "Also refuses this text.";
+    if (refusedCounts.has(ruleId)) {
+      // A repairing rule's violations are repairs it could not make.
+      effectLine =
+        currentAction === "repair"
+          ? `Cannot repair this text in ${places(refusedCounts.get(ruleId))}, so it is refused.`
+          : `Refuses this text in ${places(refusedCounts.get(ruleId))}.`;
     } else if (repairCounts.has(ruleId)) {
       const cnt = repairCounts.get(ruleId);
-      const places = cnt === 1 ? "1 place" : `${formatCount(cnt)} places`;
       effectLine = repairsTruncated
-        ? `Repairs this text in at least ${places}.`
-        : `Repairs this text in ${places}.`;
+        ? `Repairs this text in at least ${places(cnt)}.`
+        : `Repairs this text in ${places(cnt)}.`;
     } else if (permitRefusers.has(ruleId)) {
       effectLine = `Permitted by this rule; refused by ${formatListPlain(permitRefusers.get(ruleId))}.`;
     } else if (observedRelevantRules.has(ruleId)) {
@@ -1933,7 +1863,6 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       currentAction,
       allowedActions: pres.actions,
       effectLine,
-      isDeciding: ruleId === decidingRuleId,
       isModified: Boolean(state.ruleOverrides[ruleId]),
     });
   };
@@ -1961,18 +1890,9 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
         sourceMap?.kind === "utf16-units"
           ? "No rule ran: the text was refused as unpaired UTF-16 surrogates before the rules."
           : `No rule ran: the text was refused as invalid ${sourceMap?.encoding === "utf-8" || !sourceMap?.encoding ? "UTF-8" : sourceMap.encoding.toUpperCase()} before the rules.`;
-    } else if (refusalClass === "max-limit-exceeded" || refusalClass === "min-limit-not-met") {
-      emptyReason = "Stopped at a field length limit; rules that did not run are not reported.";
-    } else if (refusalClass === "repair-conflict") {
-      emptyReason = "Stopped by a policy repair conflict; other rule matches are not reported.";
     } else if (vm?.verdictKind === "refuse") {
-      emptyReason = findingsTruncated
-        ? unlistedMatchesSentence(findings)
-        : findingsIncomplete
-          ? "Checking stopped early; other rule matches are not known."
-          : "Stopped by a field policy check; other rule matches are not reported for this refused text.";
-    } else if (findingsIncomplete) {
-      emptyReason = "Checking finished with a partial report; omitted rule matches are not known.";
+      // Only a length limit is left: the rules ran on the whole text and matched nothing.
+      emptyReason = "No rule refuses this text; its length does.";
     } else if (vm?.verdictKind === "pass") {
       // Character markers do not add rules, so only the rule matches decide this.
       emptyReason = "No rule matched or changed this text.";
@@ -1981,13 +1901,13 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
     }
   }
 
-  // The rules listed here come from the rule matches; character markers do not add rules.
+  // The rules listed here come from the violations and repairs; character markers add none.
   let incompleteNotice = null;
-  if (affectedRules.length > 0 && findingsTruncated) {
-    incompleteNotice = unlistedMatchesSentence(findings);
+  if (refusal?.at?.stage === "repair") {
+    incompleteNotice = laterChecksSentence(refusal, state.policy, state.catalogueRules);
   } else if (affectedRules.length > 0 && repairsTruncated) {
     incompleteNotice = unlistedRepairsSentence(repairList);
-  } else if (affectedRules.length > 0 && (findingsIncomplete || isIncompleteEval)) {
+  } else if (affectedRules.length > 0 && isIncompleteEval) {
     incompleteNotice = "The full check stopped early; other rules may also match this text.";
   }
 
@@ -2006,6 +1926,9 @@ function buildPolicyPanel({ state, repairs, sourceMap }) {
       errorMessage: state.policyDraftError,
     }),
     repertoireRefused,
+    repertoireEffectLine: repertoireRefused
+      ? `Refuses this text in ${places(repertoireCount)} outside the selected packs.`
+      : null,
     diffSummary,
     canReset,
     applied,
@@ -2049,7 +1972,7 @@ function buildSourceBadge(state, sourceMap) {
 function buildScopeBar(
   state,
   sourceMap,
-  { isIncompleteEval, isInvalidEncoding, obsIncomplete, findingsIncomplete, onlyTruncated, vm },
+  { isIncompleteEval, isInvalidEncoding, onlyTruncated, refusal },
 ) {
   if (
     state.phase === "loading" ||
@@ -2061,13 +1984,12 @@ function buildScopeBar(
   }
 
   const isWindowed = Boolean(sourceMap.isWindowed);
-  const partialReport = Boolean(obsIncomplete || findingsIncomplete || onlyTruncated);
   if (
     !isWindowed &&
     !sourceMap.hasMalformation &&
     !sourceMap.hasFoldedClusters &&
     !isIncompleteEval &&
-    !partialReport
+    !onlyTruncated
   ) {
     return null;
   }
@@ -2082,9 +2004,10 @@ function buildScopeBar(
       sourceMap.kind === "utf16-units" ? "UTF-16 unit" : "byte";
     const pluralUnit =
       sourceMap.kind === "utf16-units" ? "UTF-16 units" : "bytes";
-    const srcSpan = vm?.refusalSummary?.attribution?.source;
-    const off = srcSpan?.start;
-    const endOff = srcSpan?.end ?? (typeof off === "number" ? off + 1 : 0);
+    // A failed decode reports one violation: the first malformed sequence.
+    const span = refusal?.violations[0]?.location?.span;
+    const off = span?.[0];
+    const endOff = span?.[1] ?? (typeof off === "number" ? off + 1 : 0);
     const hasTrailing = typeof off === "number" && endOff < sourceMap.nativeLength;
     const checkPart =
       typeof off === "number"
@@ -2098,14 +2021,6 @@ function buildScopeBar(
     text = winPrefix
       ? `${winPrefix}; all of it was checked, but some characters it found may not be marked.`
       : "All of it was checked, but some characters it found may not be marked.";
-  } else if (vm?.verdictKind === "refuse" && partialReport) {
-    text = winPrefix
-      ? `${winPrefix}; checking stopped at this refusal, so later characters were not checked.`
-      : "Checking stopped at this refusal; later characters were not checked.";
-  } else if (partialReport) {
-    text = winPrefix
-      ? `${winPrefix}; all of it was checked, though some characters may not be marked.`
-      : "All of it was checked, though some characters may not be marked.";
   } else if (isWindowed) {
     text = `${winPrefix}; all of it is checked.`;
   } else if (sourceMap.hasFoldedClusters) {
@@ -2129,10 +2044,18 @@ function buildScopeBar(
 export function deriveFirstScreenViewModel(state) {
   const sourceMap = state.sourceMap ?? buildSourceMap(state.specimen);
   const repairs = state.phase === "ready" ? extractRepairs(state.evaluationVm) : [];
-  const { markers: rawMarkers, found: markersFound } =
-    state.phase === "ready"
-      ? buildMarkers({ state, repairs, sourceMap })
-      : { markers: [], found: 0 };
+  const {
+    markers: rawMarkers,
+    found: markersFound,
+    violationMarkerIds,
+  } = state.phase === "ready"
+    ? buildMarkers({ state, repairs, sourceMap })
+    : { markers: [], found: 0, violationMarkerIds: [] };
+  // The marker of the violation the decision explains, if it marks one.
+  const selectedViolationMarkerId =
+    violationMarkerIds[
+      Math.min(Math.max(0, state.selectedViolation ?? 0), violationMarkerIds.length - 1)
+    ] ?? null;
 
   const markers = Object.freeze(
     rawMarkers.map((m) =>
@@ -2173,6 +2096,7 @@ export function deriveFirstScreenViewModel(state) {
   } else {
     const windowMarkers = markers.filter((m) => m.inDisplayWindow !== false);
     const priorityMarker =
+      windowMarkers.find((m) => m.id === selectedViolationMarkerId) ??
       windowMarkers.find((m) => m.kind === "refuse") ??
       windowMarkers.find((m) => m.kind === "repair") ??
       windowMarkers[0] ??
@@ -2197,12 +2121,12 @@ export function deriveFirstScreenViewModel(state) {
     segments: buildLogicalLineSegments(sourceMap, curLine, lineMarkers),
   });
 
-  const decision = buildDecisionSummary({ state, repairs, markers, sourceMap });
+  const decision = buildDecisionSummary({ state, repairs, markers, violationMarkerIds, sourceMap });
   const policyPanel = buildPolicyPanel({ state, repairs, sourceMap });
   const {
     vm: evalVm,
-    obsIncomplete,
-    findingsIncomplete,
+    refusal,
+    obsTruncated,
     onlyTruncated,
     isInvalidEncoding,
     isIncompleteEval,
@@ -2224,11 +2148,7 @@ export function deriveFirstScreenViewModel(state) {
       emptyMarkedLabel = null;
     } else if (isInvalidEncoding) {
       emptyMarkedLabel = "Stopped at invalid encoding before scanning later characters";
-    } else if (obsIncomplete || findingsIncomplete) {
-      emptyMarkedLabel = "Scan stopped early; marked characters may be omitted";
-    } else if (evalVm?.verdictKind === "refuse") {
-      emptyMarkedLabel = "Refused; other character markers are not reported";
-    } else if (isCompletePass) {
+    } else if (isCompletePass || (evalVm?.verdictKind === "refuse" && !obsTruncated)) {
       emptyMarkedLabel = "No marked characters";
     } else {
       emptyMarkedLabel = "Inspection did not finish scanning characters";
@@ -2270,10 +2190,8 @@ export function deriveFirstScreenViewModel(state) {
     scopeBar: buildScopeBar(state, sourceMap, {
       isIncompleteEval,
       isInvalidEncoding,
-      obsIncomplete,
-      findingsIncomplete,
       onlyTruncated,
-      vm: evalVm,
+      refusal,
     }),
     lines: sourceMap.lines,
     activeLine,

@@ -14,6 +14,7 @@ import {
 import { DebuggerWorkerClient } from "../../shared/worker-client.mjs";
 import { deriveEvaluationViewModel } from "../evaluation.mjs";
 import { compilePolicyDraft, compilePolicyString } from "../policy.mjs";
+import { locationSpans } from "../present.mjs";
 import {
   detectEncodingFromBytes,
   spliceBackingUnits,
@@ -99,12 +100,11 @@ export const CURATED_EXAMPLES = Object.freeze([
   }),
 ]);
 
+// The characters the page marks: up to 256 of the original's, leaving out plain spaces and line
+// feeds.
 const REPORT_OPTIONS_DEFAULT = Object.freeze({
-  counts: true,
-  findings: 64,
-  observations: 256,
-  exclude_plain_whitespace: true,
-  refused_candidate: true,
+  characters: 256,
+  skip_plain_whitespace: true,
 });
 
 const utf8DecoderLenient = new TextDecoder("utf-8");
@@ -434,19 +434,14 @@ export function createDebuggerSession(options = {}) {
             acceptedText,
           });
 
-          const decidingTargetKind = evaluationVm.refusalSummary?.target?.kind ?? null;
-          const decidingRuleId =
-            decidingTargetKind === "rule" ? evaluationVm.refusalSummary.target.id : null;
-          if (
-            evaluationVm.verdictKind === "refuse" &&
-            (decidingRuleId || decidingTargetKind === "repertoire")
-          ) {
-            void runAlternativeRuleProbe(
-              targetSpecimen,
-              decidingRuleId,
-              decidingTargetKind,
-              targetSeq,
-            );
+          // What a changed policy would do about the first violation: its rule permitted, or any
+          // writing system allowed.
+          const first = evaluationVm.refusal?.violations[0]?.reason ?? null;
+          const probedRuleId = first?.rule ?? null;
+          const subjectKind =
+            first?.kind === "repertoire" ? "repertoire" : probedRuleId ? "rule" : null;
+          if (subjectKind) {
+            void runAlternativeRuleProbe(targetSpecimen, probedRuleId, subjectKind, targetSeq);
           }
           if (evaluationVm.verdictKind === "refuse") {
             void runPermitProbe(targetSpecimen, targetSeq);
@@ -554,19 +549,14 @@ export function createDebuggerSession(options = {}) {
     return null;
   };
 
-  const runAlternativeRuleProbe = async (
-    specimen,
-    decidingRuleId,
-    decidingTargetKind,
-    evalSeq,
-  ) => {
+  const runAlternativeRuleProbe = async (specimen, ruleId, subjectKind, evalSeq) => {
     try {
       const compiled = await compileDraft(
         policyDraft(state, {
           repertoire:
-            decidingTargetKind === "repertoire" ? { mode: "unrestricted" } : state.repertoire,
+            subjectKind === "repertoire" ? { mode: "unrestricted" } : state.repertoire,
           actions: (rid, current) =>
-            decidingTargetKind === "rule" && rid === decidingRuleId ? "permit" : current,
+            subjectKind === "rule" && rid === ruleId ? "permit" : current,
         }),
       );
       if (disposed || evalSeq !== state.evalSeq || !compiled) return;
@@ -584,12 +574,7 @@ export function createDebuggerSession(options = {}) {
               analysis_options: {},
               policy: compiled.pinned,
               core_options: coreOptions(),
-              report_options: {
-                counts: true,
-                findings: 16,
-                observations: 0,
-                refused_candidate: false,
-              },
+              report_options: {},
             },
           },
           { ignoreCurrentContext: true },
@@ -614,8 +599,8 @@ export function createDebuggerSession(options = {}) {
           type: "ALT_PROBE_SETTLED",
           evalSeq,
           probe: Object.freeze({
-            decidingRuleId,
-            decidingTargetKind,
+            ruleId,
+            subjectKind,
             incomplete: true,
           }),
         });
@@ -631,22 +616,16 @@ export function createDebuggerSession(options = {}) {
           repairRuleIds.push(item.rule);
         }
       }
-      const nextTarget = vm.refusalSummary?.target ?? null;
-      const nextRefusalRuleId =
-        vm.verdictKind === "refuse" && nextTarget?.kind === "rule"
-          ? nextTarget.id
-          : null;
-      const nextRefusalTargetKind =
-        vm.verdictKind === "refuse" ? (nextTarget?.kind ?? null) : null;
+      // The rule of the changed policy's first violation, when one refuses it.
+      const nextRefusalRuleId = vm.refusal?.violations[0]?.reason.rule ?? null;
       dispatch({
         type: "ALT_PROBE_SETTLED",
         evalSeq,
         probe: Object.freeze({
-          decidingRuleId,
-          decidingTargetKind,
+          ruleId,
+          subjectKind,
           verdictKind: vm.verdictKind,
           nextRefusalRuleId,
-          nextRefusalTargetKind,
           repairCount,
           repairRuleIds: Object.freeze(repairRuleIds),
           incomplete: false,
@@ -658,8 +637,8 @@ export function createDebuggerSession(options = {}) {
         type: "ALT_PROBE_SETTLED",
         evalSeq,
         probe: Object.freeze({
-          decidingRuleId,
-          decidingTargetKind,
+          ruleId,
+          subjectKind,
           incomplete: true,
         }),
       });
@@ -707,12 +686,7 @@ export function createDebuggerSession(options = {}) {
               analysis_options: {},
               policy: compiled.pinned,
               core_options: coreOptions(),
-              report_options: {
-                counts: false,
-                findings: 64,
-                observations: 0,
-                refused_candidate: false,
-              },
+              report_options: {},
             },
           },
           { ignoreCurrentContext: true },
@@ -736,20 +710,20 @@ export function createDebuggerSession(options = {}) {
         return;
       }
 
-      const findings = (vm.frame?.metadata?.report?.findings ?? []).filter(
-        (f) => f.attribution?.source && f.matcher,
-      );
+      // Each kept rule or repertoire match, by what refuses it: its rule, or "repertoire".
+      const matches = (vm.refusal?.violations ?? []).flatMap(({ reason, location }) => {
+        const who =
+          reason.kind === "rule" ? reason.rule : reason.kind === "repertoire" ? "repertoire" : null;
+        return who ? locationSpans(location).map((span) => ({ who, span })) : [];
+      });
       const refusedBy = {};
-      for (const f of findings) {
-        if (!permitted.has(f.matcher)) continue;
-        const span = f.attribution.source;
-        for (const g of findings) {
-          if (permitted.has(g.matcher)) continue;
-          const other = g.attribution.source;
-          if (other.start >= span.end || span.start >= other.end) continue;
-          const refuser = g.matcher === "repertoire@1" ? "repertoire" : g.matcher;
-          const list = (refusedBy[f.matcher] ??= []);
-          if (!list.includes(refuser)) list.push(refuser);
+      for (const f of matches) {
+        if (!permitted.has(f.who)) continue;
+        for (const g of matches) {
+          if (permitted.has(g.who)) continue;
+          if (g.span.start >= f.span.end || f.span.start >= g.span.end) continue;
+          const list = (refusedBy[f.who] ??= []);
+          if (!list.includes(g.who)) list.push(g.who);
         }
       }
       settle(refusedBy);
@@ -1199,6 +1173,15 @@ export function createDebuggerSession(options = {}) {
       }
       const resolvedLine = typeof lineIndex === "number" ? lineIndex : marker?.lineIndex;
       dispatch({ type: "SELECT_MARKER", markerId, forceSelect, lineIndex: resolvedLine });
+    },
+
+    /**
+     * Explains another of the refusal's violations, by its index in the refusal, and selects its
+     * marker when it marks a span.
+     */
+    selectViolation(index, { markerId = null, lineIndex = undefined } = {}) {
+      dispatch({ type: "SELECT_VIOLATION", index });
+      if (markerId) this.selectMarker(markerId, { forceSelect: true, lineIndex });
     },
 
     clearSelection() {

@@ -19,8 +19,8 @@ const WASM = path.join(
 );
 
 const STATUS_LINES = [
-  /^Refuses this text\.$/,
-  /^Also refuses this text\.$/,
+  /^Refuses this text in (1 place|[2-9]\d* places|1\d+ places)\.$/,
+  /^Cannot repair this text in (1 place|[2-9]\d* places|1\d+ places), so it is refused\.$/,
   /^Repairs this text in (1 place|[2-9]\d* places|1\d+ places)\.$/,
   /^Permitted by this rule; refused by .+\.$/,
   /^Repairs are not shown because this text is refused\.$/,
@@ -141,6 +141,6 @@ test("status lines use the same wording for every rule and example", async () =>
   check(latin, "emoji under Latin");
   const emoji = ruleRows(latin).find((r) => r.id === "emoji@1");
   assert.equal(emoji?.effectLine, "Permitted by this rule; refused by Allowed characters (Latin).");
-  assert.ok(seen.has("Refuses this text."));
+  assert.ok(seen.has("Refuses this text in 1 place."));
   assert.ok(seen.has("Permits these characters."));
 });

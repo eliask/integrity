@@ -23,7 +23,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-PROTOCOL_VERSION = "0.1"
+PROTOCOL_VERSION = "0.2"
 FORMAT_VERSION = 1
 FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 

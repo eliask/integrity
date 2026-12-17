@@ -547,7 +547,7 @@ export function createPolicyPanelView(target, callbacks = {}) {
             }),
             el("p", {
               className: "itd-rule-effect",
-              textContent: "Refuses this text outside the selected packs.",
+              textContent: panel.repertoireEffectLine,
             }),
           ),
         );

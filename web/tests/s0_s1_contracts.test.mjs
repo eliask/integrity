@@ -7,8 +7,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   CoordinateError,
-  createAnchor,
-  validateBackwardAttribution,
   validateRelation,
 } from "../shared/coordinates.mjs";
 import {
@@ -276,37 +274,7 @@ test("Raw hex parser enforces a strict small grammar and bounds", () => {
 // 3. Attributions and relations
 // ============================================================================
 
-test("D17: Backward attributions, anchors and relations validate their kinds fail-closed", () => {
-  // Exact, disjoint, covering and inserted attributions
-  validateBackwardAttribution({
-    kind: "exact",
-    source: { value: "orig", space: "sp-orig", start: 0, end: 3 },
-    evidence: "ev-1",
-  });
-  validateBackwardAttribution({
-    kind: "disjoint",
-    sources: [
-      { value: "orig", space: "sp-orig", start: 0, end: 2 },
-      { value: "orig", space: "sp-orig", start: 5, end: 7 },
-    ],
-    evidence: "ev-2",
-  });
-  validateBackwardAttribution({
-    kind: "covering",
-    source: { value: "orig", space: "sp-orig", start: 0, end: 10 },
-    evidence: "ev-3",
-  });
-  validateBackwardAttribution({
-    kind: "inserted",
-    anchor: createAnchor({ value: "orig", space: "sp-orig", offset: 4, affinity: "left" }),
-    evidence: "ev-4",
-  });
-  assert.throws(
-    () => createAnchor({ value: "orig", space: "sp-orig", offset: 4, affinity: "center" }),
-    (err) => err instanceof CoordinateError && err.code === "invalid-anchor-affinity",
-  );
-
-  // Relation precision enum validation
+test("D17: Relations validate their kinds fail-closed", () => {
   validateRelation({
     id: "rel-1",
     sources: [{ value: "orig", space: "sp-orig", start: 0, end: 2 }],
@@ -337,11 +305,11 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
   assert.deepEqual(validateSchema(createSchema()), createSchema());
 
   for (const badSchema of [
-    { family: "other", major: 0, minor: 1, required_extensions: [] },
+    { family: "other", major: 0, minor: 2, required_extensions: [] },
     { family: "text-policy-debugger", major: 1, minor: 0, required_extensions: [] },
-    { family: "text-policy-debugger", major: 0, minor: 2, required_extensions: [] },
-    { family: "text-policy-debugger", major: 0, minor: 0, required_extensions: [] },
-    { family: "text-policy-debugger", major: 0, minor: 1, required_extensions: ["future-semantic-v2"] },
+    { family: "text-policy-debugger", major: 0, minor: 1, required_extensions: [] },
+    { family: "text-policy-debugger", major: 0, minor: 3, required_extensions: [] },
+    { family: "text-policy-debugger", major: 0, minor: 2, required_extensions: ["future-semantic-v2"] },
   ]) {
     assert.throws(() => validateSchema(badSchema), (err) => err instanceof ProtocolError);
   }
@@ -422,8 +390,6 @@ test("T072: Protocol rejects unknown versions, required extensions, enums, units
       completion: "completed",
       establishment: "scanned",
       result: "satisfied",
-      deciding_role: "does-not-decide",
-      findings: { status: "available", value: 0, evidence: "ev-1" },
       evidence: "ev-1",
     }),
   };

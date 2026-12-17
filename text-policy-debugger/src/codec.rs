@@ -6,7 +6,7 @@ use crate::json::{JcsObject, JcsValue, ParseLimits, write_jcs_string};
 
 pub const PROTOCOL_FAMILY: &str = "text-policy-debugger";
 pub const PROTOCOL_MAJOR: u64 = 0;
-pub const PROTOCOL_MINOR: u64 = 1;
+pub const PROTOCOL_MINOR: u64 = 2;
 
 pub const MAX_SPECIMEN_BYTES: usize = 1_048_576; // 1 MiB
 pub const MAX_SPECIMEN_UTF16_UNITS: usize = 524_288; // 512 Ki units
@@ -610,7 +610,9 @@ fn validate_schema(val: &JcsValue, ctx: &ErrorCtx) -> Result<(), RequestError> {
     if major != PROTOCOL_MAJOR || minor != PROTOCOL_MINOR {
         return Err(ctx.err(
             RpcErrorCode::UnsupportedSchema,
-            format!("unsupported protocol version {major}.{minor} (expected 0.1)"),
+            format!(
+                "unsupported protocol version {major}.{minor} (expected {PROTOCOL_MAJOR}.{PROTOCOL_MINOR})"
+            ),
         ));
     }
     let Some(exts) = obj.get("required_extensions").and_then(JcsValue::as_array) else {
@@ -1574,22 +1576,6 @@ pub(crate) fn write_span(
     write!(out, "{end},\"space\":")?;
     write_str(out, space)?;
     write!(out, ",\"start\":{start},\"value\":")?;
-    write_str(out, value)?;
-    out.write_char('}')
-}
-
-pub(crate) fn write_anchor(
-    out: &mut FallibleString,
-    value: &str,
-    space: &str,
-    offset: u64,
-    affinity: &str,
-) -> fmt::Result {
-    out.write_str("{\"affinity\":")?;
-    write_str(out, affinity)?;
-    write!(out, ",\"offset\":{offset},\"space\":")?;
-    write_str(out, space)?;
-    out.write_str(",\"value\":")?;
     write_str(out, value)?;
     out.write_char('}')
 }

@@ -81,7 +81,7 @@ test("Increment C source-map contracts: exact UTF-16 units, CRLF mapping, BOM de
   assert.equal(utf16UnitsToString(spliced), "one\r\nX\r\nY\r\n");
 });
 
-test("Req 15 absence-claim guard across all refusal classes, incomplete, error, and omitted reports + wording clarity", () => {
+test("Req 15 absence-claim guard across every kind of violation, incomplete, error, and cut lists + wording clarity", () => {
   const ABSENCE_RE = /No rule matched|No marked characters|No characters were removed|nothing marked/i;
   const spec = createSpecimen({
     kind: "utf16-units",
@@ -110,25 +110,59 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
       .filter(Boolean)
       .join("\n");
 
-  const makeReport = ({ observations_state = "complete", findings_state = "complete", omitted_observations = 0, omitted_findings = 0 } = {}) => ({
-    observations_state: { kind: observations_state },
-    findings_state: { kind: findings_state },
-    omitted_observations,
-    omitted_findings,
-    observations: [],
-    findings: [],
-    actions: [],
+  // The inspected characters: none kept, and `total` of them in all.
+  const makeInspection = (total = 0) => ({
+    characters: { items: [], total, truncated: total > 0 },
   });
+  const violation = (at, location, reason) => ({ at, location, reason });
+  const candidate = { stage: "candidate" };
+  const output = { stage: "output" };
+  const scalarA = { classes: [], kind: "scalar", name: "LATIN SMALL LETTER A", scalar: 0x61 };
 
-  // 1. All 5 refusal classes + repertoire target
+  // 1. Every kind of violation, alone
   const refusalCases = [
-    { name: "invalid-encoding-utf8", cls: "invalid-encoding", target: { kind: "absent" }, spec: utf8BadSpec, expectPolicy: /No rule ran: the text was refused as invalid UTF-8 before the rules\./ },
-    { name: "invalid-encoding-utf16", cls: "invalid-encoding", target: { kind: "absent" }, spec, expectPolicy: /No rule ran: the text was refused as unpaired UTF-16 surrogates before the rules\./ },
-    { name: "rule", cls: "rule", target: { kind: "rule", id: "controls@1" } },
-    { name: "repertoire", cls: "rule", target: { kind: "repertoire" } },
-    { name: "repair-conflict", cls: "repair-conflict", target: { kind: "absent" } },
-    { name: "max-limit-exceeded", cls: "max-limit-exceeded", target: { kind: "max-limit", unit: "bytes", bound: "10" } },
-    { name: "min-limit-not-met", cls: "min-limit-not-met", target: { kind: "min-limit", unit: "bytes", bound: "10" } },
+    {
+      name: "invalid-encoding-utf8",
+      spec: utf8BadSpec,
+      v: violation({ stage: "ingress" }, { kind: "exact", span: [1, 2] }, { error: "invalid_utf8", kind: "invalid_encoding" }),
+      subject: { kind: "encoding" },
+      expectPolicy: /No rule ran: the text was refused as invalid UTF-8 before the rules\./,
+    },
+    {
+      name: "invalid-encoding-utf16",
+      v: violation({ stage: "ingress" }, { kind: "exact", span: [1, 2] }, { error: "unpaired_high_surrogate", kind: "invalid_encoding" }),
+      subject: { kind: "encoding" },
+      expectPolicy: /No rule ran: the text was refused as unpaired UTF-16 surrogates before the rules\./,
+    },
+    {
+      name: "rule",
+      v: violation(candidate, { kind: "exact", span: [0, 1] }, { kind: "rule", match: scalarA, rule: "controls@1" }),
+      subject: { kind: "rule", rule: "controls@1" },
+    },
+    {
+      name: "repertoire",
+      v: violation(candidate, { kind: "exact", span: [0, 1] }, { kind: "repertoire", match: scalarA }),
+      subject: { kind: "repertoire" },
+    },
+    {
+      name: "repair-conflict",
+      v: violation(
+        { rule: "controls@1", stage: "repair" },
+        { kind: "disjoint", spans: [[0, 1], [2, 3]] },
+        { cause: "changes_grapheme_segmentation", kind: "repair_conflict", rule: "controls@1" },
+      ),
+      subject: { kind: "rule", rule: "controls@1" },
+    },
+    {
+      name: "max-limit",
+      v: violation(output, { kind: "whole_field" }, { actual: 20, bound: 10, direction: "max", kind: "limit", unit: "bytes" }),
+      subject: { direction: "max", kind: "limit", unit: "bytes" },
+    },
+    {
+      name: "min-limit",
+      v: violation(output, { kind: "whole_field" }, { actual: 5, bound: 10, direction: "min", kind: "limit", unit: "bytes" }),
+      subject: { direction: "min", kind: "limit", unit: "bytes" },
+    },
   ];
 
   // Rule text comes only from the engine catalogue; supply the entry this case names.
@@ -145,7 +179,8 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
   };
   for (const rc of refusalCases) {
     const activeSpec = rc.spec ?? spec;
-    for (const findingsState of ["complete", "truncated", "incomplete", "omitted"]) {
+    // Kept whole, or past the limits: more violations and characters than kept.
+    for (const unkept of [0, 2]) {
       const state = {
         ...createInitialState(),
         ...catalogue,
@@ -155,24 +190,25 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
         evaluationVm: {
           status: "evaluated",
           verdictKind: "refuse",
-          refusalSummary: {
-            class: rc.cls,
-            target: rc.target,
-            attribution: null,
+          refusal: {
+            at: rc.v.at,
+            counts: [{ count: 1 + unkept, subject: rc.subject }],
+            violations: [rc.v],
+            total: 1 + unkept,
+            truncated: unkept > 0,
           },
           frame: {
-            metadata: {
-              report: makeReport({
-                findings_state: findingsState,
-                omitted_findings: findingsState === "truncated" ? 2 : 0,
-              }),
-            },
+            metadata: { inspection: rc.v.at.stage === "ingress" ? null : makeInspection(unkept) },
           },
         },
       };
       const vm = deriveFirstScreenViewModel(state);
-      const visible = collectVisibleStrings(vm);
-      assert.doesNotMatch(visible, ABSENCE_RE, `Refusal ${rc.name} (findings ${findingsState}) must not claim absence`);
+      // A refusal's characters come from inspecting the whole text, so only a cut list leaves
+      // an absence claim unbacked.
+      if (unkept > 0) {
+        const visible = collectVisibleStrings(vm);
+        assert.doesNotMatch(visible, ABSENCE_RE, `Refusal ${rc.name} (${unkept} not kept) must not claim absence`);
+      }
       if (rc.expectPolicy) {
         assert.match(vm.policyPanel.emptyReason ?? "", rc.expectPolicy);
       }
@@ -189,7 +225,7 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
       evaluationVm: {
         status: "evaluated",
         verdictKind: "unavailable",
-        frame: { metadata: { report: makeReport({ observations_state: "omitted", findings_state: "omitted", omitted_observations: 1, omitted_findings: 1 }) } },
+        frame: { metadata: { inspection: makeInspection(1) } },
       },
     };
     const vm = deriveFirstScreenViewModel(state);
@@ -210,41 +246,25 @@ test("Req 15 absence-claim guard across all refusal classes, incomplete, error, 
     assert.doesNotMatch(collectVisibleStrings(vm), ABSENCE_RE, "Error phase must not claim absence");
   }
 
-  // 4. A findings or observations list the engine did not report complete, on a pass verdict.
-  // Findings back the claim that no rule matched; observations back the claim that nothing is marked.
-  const claimBackedBy = {
-    findings: /No rule matched/i,
-    observations: /No marked characters|nothing marked/i,
-  };
-  for (const [kind, claim] of Object.entries(claimBackedBy)) {
-    for (const listState of ["truncated", "incomplete", "omitted"]) {
-      const state = {
-        ...createInitialState(),
-        phase: "ready",
-        specimen: spec,
-        sourceMap: buildSourceMap(spec),
-        evaluationVm: {
-          status: "evaluated",
-          verdictKind: "pass",
-          frame: {
-            metadata: {
-              report: makeReport({
-                observations_state: kind === "observations" ? listState : "complete",
-                findings_state: kind === "findings" ? listState : "complete",
-                omitted_observations: kind === "observations" && listState === "truncated" ? 3 : 0,
-                omitted_findings: kind === "findings" && listState === "truncated" ? 2 : 0,
-              }),
-            },
-          },
-        },
-      };
-      const vm = deriveFirstScreenViewModel(state);
-      assert.doesNotMatch(
-        collectVisibleStrings(vm),
-        claim,
-        `Pass report with ${kind} ${listState} must not claim what that list would show`,
-      );
-    }
+  // 4. A pass whose characters were cut at their limit must not claim nothing is marked.
+  {
+    const state = {
+      ...createInitialState(),
+      phase: "ready",
+      specimen: spec,
+      sourceMap: buildSourceMap(spec),
+      evaluationVm: {
+        status: "evaluated",
+        verdictKind: "pass",
+        frame: { metadata: { inspection: makeInspection(3) } },
+      },
+    };
+    const vm = deriveFirstScreenViewModel(state);
+    assert.doesNotMatch(
+      collectVisibleStrings(vm),
+      /No marked characters|nothing marked/i,
+      "A pass with characters past the limit must not claim nothing is marked",
+    );
   }
 
   // 5. Wording Note 1: "Between two spaces in \"y_i + 1\"."

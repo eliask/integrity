@@ -22,6 +22,7 @@ import {
 } from "../debugger/worker.mjs";
 import { compilePolicyString } from "../debugger/policy.mjs";
 import { deriveEvaluationViewModel } from "../debugger/evaluation.mjs";
+import { ProtocolError, validateFrame } from "../shared/protocol.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -166,7 +167,7 @@ test("WasmDemoBridge ABI lifecycle, getCatalogue, capabilities, and dispose", as
 
   const handler = createWasmWorkerHandler({ bridge });
   const capResp = handler({
-    schema: { family: "text-policy-debugger", major: 0, minor: 1, required_extensions: [] },
+    schema: { family: "text-policy-debugger", major: 0, minor: 2, required_extensions: [] },
     request: "req-cap-1",
     worker_epoch: "1",
     buffers: [],
@@ -297,7 +298,7 @@ test("Real WASM specimen registration, read-value, and inspect-range across F01-
   }
 });
 
-test("NFC repair (F13), repair ledger attribution, Refusal candidate, and a capacity stop", async () => {
+test("NFC repair (F13), repair ledger attribution, every violation of a refusal, and a capacity stop", async () => {
   const bridge = await WasmDemoBridge.instantiate(WASM_BYTES, {
     buildId: TEST_BUILD_ID,
     artifactSha256: WASM_SHA256,
@@ -322,7 +323,7 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, and a capa
       policy: compNfc.policy.pinned,
       provider,
       coreOptions,
-      reportOptions: { counts: true, refused_candidate: true, findings: 64, observations: 64 },
+      reportOptions: { characters: 64 },
     });
     assert.equal(evalNfc.viewModel.status, "evaluated");
     assert.equal(evalNfc.viewModel.verdictKind, "pass");
@@ -336,10 +337,11 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, and a capa
     // Repair ledger preserves exact many-to-one attribution
     const ledgerItems = evalNfc.viewModel.frame.ledgers?.[0]?.items ?? [];
     assert.equal(ledgerItems.length, 1);
-    assert.equal(ledgerItems[0].attribution.kind, "exact");
-    assert.deepEqual([ledgerItems[0].attribution.source.start, ledgerItems[0].attribution.source.end], [0, 3]);
+    assert.deepEqual(ledgerItems[0].source, { kind: "exact", span: [0, 3] });
+    assert.deepEqual(ledgerItems[0].surviving, [0, 2]);
 
-    // 2. Refusal candidate ("Candidate — not admitted") & backward attribution on F01 under the prose preset
+    // 2. A refusal lists every violation at the stage that failed, in order: both rules refuse the
+    // override in F01 under the prose preset.
     const compProse = await compilePolicyString(client, "prose@1:any");
     assert.equal(compProse.policy.label, "prose@1");
 
@@ -349,12 +351,37 @@ test("NFC repair (F13), repair ledger attribution, Refusal candidate, and a capa
       policy: compProse.policy.pinned,
       provider,
       coreOptions,
-      reportOptions: { counts: true, refused_candidate: true, findings: 64 },
+      reportOptions: {},
     });
     assert.equal(evalRefuse.viewModel.verdictKind, "refuse");
-    assert.equal(evalRefuse.viewModel.refusedCandidate.admitted, false);
-    assert.equal(evalRefuse.viewModel.refusedCandidate.label, "Candidate — not admitted");
-    assert.equal(evalRefuse.viewModel.refusalSummary.class, "rule");
+    const { refusal } = evalRefuse.viewModel;
+    assert.equal(refusal.at.stage, "candidate");
+    assert.deepEqual(
+      refusal.violations.map((v) => v.reason.rule),
+      ["bidi-controls@1", "invisibles@1"],
+    );
+    assert.equal(refusal.total, 2);
+    assert.equal(refusal.truncated, false);
+
+    // The page reads a refusal record only when it is whole: a truncation mark that disagrees
+    // with the total, or a reason it does not know, fails closed.
+    const refusalFrame = (mutate) => {
+      const frame = structuredClone(evalRefuse.viewModel.frame);
+      mutate(frame.evaluations[0].core.value.refusal);
+      return frame;
+    };
+    assert.throws(
+      () => validateFrame(refusalFrame((r) => { r.violations.truncated = true; })),
+      (err) => err instanceof ProtocolError && err.code === "invalid-refusal",
+    );
+    assert.throws(
+      () => validateFrame(refusalFrame((r) => { r.violations.items[0].reason.kind = "deciding"; })),
+      (err) => err instanceof ProtocolError && err.code === "unknown-reason-kind",
+    );
+    assert.throws(
+      () => validateFrame(refusalFrame((r) => { r.violations.items = []; })),
+      (err) => err instanceof ProtocolError && err.code === "invalid-refusal",
+    );
 
     // 3. Past its storage cap a run stops with an error naming the cap, distinct from Pass and
     // Refuse, and gives no result.
@@ -399,7 +426,7 @@ test("F30 (10k marks) WASM evaluation + Stop recovery", async () => {
       policy: comp.policy.pinned,
       provider,
       coreOptions,
-      reportOptions: { counts: true },
+      reportOptions: {},
     });
     assert.equal(res30.viewModel.status, "evaluated");
 
@@ -412,7 +439,7 @@ test("F30 (10k marks) WASM evaluation + Stop recovery", async () => {
       policy: comp.policy.pinned,
       provider,
       coreOptions,
-      reportOptions: { counts: true },
+      reportOptions: {},
     });
     assert.equal(reloadedEval.viewModel.verdictKind, "pass");
   } finally {
@@ -454,7 +481,7 @@ test("build-debugger.py produces byte-identical manifests & ZIPs, valid SHA-256s
 
     // Verify every asset hash & byte count in manifest.json matches disk
     const manifest = JSON.parse(manifestA.toString("utf8"));
-    assert.equal(manifest.protocol_version, "0.1");
+    assert.equal(manifest.protocol_version, "0.2");
     assert.ok(manifest.assets["text-policy/wasm/text_policy_debugger.wasm"]);
     assert.ok(manifest.assets["text-policy/index.html"]);
     assert.ok(manifest.assets["shared/protocol.mjs"]);

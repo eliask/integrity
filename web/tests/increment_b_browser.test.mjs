@@ -109,7 +109,7 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
   // Delayed old evalSeq and altProbe must be dropped
   st = reduce(st, { type: "EVAL_SETTLED", evalSeq: 2, evaluationVm: { verdictKind: "pass" } });
   assert.equal(st.phase, "checking");
-  st = reduce(st, { type: "ALT_PROBE_SETTLED", evalSeq: 2, probe: { decidingRuleId: "bidi-controls@1", verdictKind: "pass" } });
+  st = reduce(st, { type: "ALT_PROBE_SETTLED", evalSeq: 2, probe: { ruleId: "bidi-controls@1", subjectKind: "rule", verdictKind: "pass" } });
   assert.equal(st.alternativeProbe, null);
 
   st = reduce(st, { type: "SET_ACTIVE_LINE", lineIndex: 2 });

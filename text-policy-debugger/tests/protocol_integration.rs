@@ -28,7 +28,7 @@ fn parse_json(s: &str) -> JcsValue {
 
 fn envelope(req_id: &str, epoch: &str, op_json: &str) -> String {
     format!(
-        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[]}},\"request\":\"{req_id}\",\"worker_epoch\":\"{epoch}\",\"buffers\":[],\"operation\":{op_json}}}"
+        "{{\"schema\":{{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[]}},\"request\":\"{req_id}\",\"worker_epoch\":\"{epoch}\",\"buffers\":[],\"operation\":{op_json}}}"
     )
 }
 
@@ -159,8 +159,8 @@ fn default_core_options_json(max_input: u64) -> String {
 fn protocol_envelope_validation_and_fail_closed_errors() {
     let mut engine = DemoEngine::new();
 
-    // 1. Bad minor version (!= 0.1)
-    let bad_ver = "{\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[]},\"request\":\"r1\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{\"op\":\"capabilities\"}}";
+    // 1. The previous minor version, 0.1, is refused.
+    let bad_ver = "{\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[]},\"request\":\"r1\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{\"op\":\"capabilities\"}}";
     let res = parse_json(&engine.handle_json_only(bad_ver));
     let obj = res.as_object().unwrap();
     assert_eq!(obj.get("status").unwrap().as_str(), Some("error"));
@@ -176,7 +176,7 @@ fn protocol_envelope_validation_and_fail_closed_errors() {
     );
 
     // 2. Unknown required_extensions
-    let bad_ext = "{\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":1,\"required_extensions\":[\"future-shaper-v2\"]},\"request\":\"r2\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{\"op\":\"capabilities\"}}";
+    let bad_ext = "{\"schema\":{\"family\":\"text-policy-debugger\",\"major\":0,\"minor\":2,\"required_extensions\":[\"future-shaper-v2\"]},\"request\":\"r2\",\"worker_epoch\":\"1\",\"buffers\":[],\"operation\":{\"op\":\"capabilities\"}}";
     let res = parse_json(&engine.handle_json_only(bad_ext));
     let obj = res.as_object().unwrap();
     assert_eq!(obj.get("status").unwrap().as_str(), Some("error"));
@@ -1173,7 +1173,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         "eval-pass",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pass\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":16,\"refused_candidate\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-pass\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":16}}}}}}"
         ),
     );
     let eval_reply = engine.handle_json(&eval_req, None);
@@ -1224,39 +1224,40 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         .unwrap();
     assert_eq!(acc_buf.bytes, "a\n\u{00e9}".as_bytes());
 
-    // Repair ledger has 2 records (cr@1 and non-nfc@1)
-    let ledger = frame.get("ledgers").unwrap().as_array().unwrap()[0]
-        .as_object()
-        .unwrap();
-    assert_eq!(ledger.get("items").unwrap().as_array().unwrap().len(), 2);
+    // The pass carries the accepted text's counts, and its ledger page the two repairs (cr@1 and
+    // non-nfc@1) in the shared repair record form, in repair order.
+    let core_counts = at(&eval_json, &["operation", "frame", "evaluations"])
+        .as_array()
+        .unwrap()[0]
+        .clone();
+    assert_eq!(
+        at(&core_counts, &["core", "value", "counts"]).to_canonical_string(),
+        "{\"bytes\":4,\"graphemes\":3,\"scalars\":3,\"utf16_units\":3}"
+    );
+    let ledger = &frame.get("ledgers").unwrap().as_array().unwrap()[0];
+    let items: Vec<String> = at(ledger, &["items"])
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(JcsValue::to_canonical_string)
+        .collect();
+    assert_eq!(
+        items,
+        [
+            "{\"before\":[1,3],\"impact\":\"spelling\",\"replacement\":\"\\n\",\"rule\":\"cr@1\",\"source\":{\"kind\":\"exact\",\"span\":[1,3]},\"surviving\":[1,2]}",
+            "{\"before\":[2,5],\"impact\":\"spelling\",\"replacement\":\"\u{e9}\",\"rule\":\"non-nfc@1\",\"source\":{\"kind\":\"exact\",\"span\":[3,6]},\"surviving\":[2,4]}",
+        ]
+    );
 
-    // 2. ReportOptions isolation check: the accepted bytes do not depend on the report options
+    // 2. The accepted bytes do not depend on the detail asked for.
     let eval_min_req = envelope(
         "eval-min",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-min\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":false,\"findings\":0,\"observations\":0,\"refused_candidate\":false}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-min\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"pass-1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
     let min_reply = engine.handle_json(&eval_min_req, None);
-    let min_json = parse_json(&min_reply.json);
-    let _min_ev = min_json
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("evaluations")
-        .unwrap()
-        .as_array()
-        .unwrap()[0]
-        .as_object()
-        .unwrap();
     assert_eq!(
         min_reply
             .buffers
@@ -1267,7 +1268,8 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         acc_buf.bytes
     );
 
-    // Filtered observations omit plain ASCII space/LF while keeping engine-detected special scalars
+    // The characters come from inspecting the original: plain spaces and line feeds are left out
+    // on request, and the special characters stay.
     let _ = register_bytes(
         &mut engine,
         "obs-prose",
@@ -1279,123 +1281,70 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         "eval-obs-filtered",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-obs-filtered\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"obs-prose\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":64,\"exclude_plain_whitespace\":true,\"refused_candidate\":false}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-obs-filtered\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"obs-prose\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":64,\"skip_plain_whitespace\":true}}}}}}"
         ),
     );
-    let obs_reply = engine.handle_json(&obs_req, None);
-    let obs_json = parse_json(&obs_reply.json);
-    let obs_report = obs_json
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("metadata")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("report")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(
-        obs_report
-            .get("observations_state")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("kind")
-            .unwrap()
-            .as_str(),
-        Some("complete")
+    let obs_json = parse_json(&engine.handle_json(&obs_req, None).json);
+    let characters = at(
+        &obs_json,
+        &["operation", "frame", "metadata", "inspection", "characters"],
     );
-    assert_eq!(
-        obs_report.get("omitted_observations").unwrap().as_u64(),
-        Some(0)
-    );
-    let obs_scalars: Vec<Option<u64>> = obs_report
-        .get("observations")
-        .unwrap()
+    assert_eq!(at(characters, &["total"]).as_u64(), Some(2));
+    assert_eq!(at(characters, &["truncated"]), &JcsValue::Bool(false));
+    let obs_scalars: Vec<Option<u64>> = at(characters, &["items"])
         .as_array()
         .unwrap()
         .iter()
-        .map(|o| {
-            o.as_object()
-                .unwrap()
-                .get("scalar")
-                .and_then(|v| v.as_u64())
-        })
+        .map(|o| at(o, &["scalar"]).as_u64())
         .collect();
     assert_eq!(obs_scalars, vec![Some(0x200b), Some(0x00a0)]);
 
-    // 3. Refuse with candidate + attribution (unclosed RLO: F01)
+    // 3. A refusal lists every violation at the stage that failed, first by location and then in
+    // catalogue order: the unclosed RLO (F01) is refused by both rules and the Latin pack at bytes
+    // 0..3.
     let _ = register_bytes(&mut engine, "f01", "1", "1", "\u{202e}txt.exe".as_bytes());
     let ref_req = envelope(
         "eval-refuse",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-refuse\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-refuse\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{}}}}}}"
         ),
     );
-    let ref_reply = engine.handle_json(&ref_req, None);
-    let ref_json = parse_json(&ref_reply.json);
-    let ref_core = ref_json
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("evaluations")
-        .unwrap()
+    let ref_json = parse_json(&engine.handle_json(&ref_req, None).json);
+    let ref_core = at(&ref_json, &["operation", "frame", "evaluations"])
         .as_array()
         .unwrap()[0]
-        .as_object()
+        .clone();
+    let ref_core = at(&ref_core, &["core", "value"]);
+    assert_eq!(at(ref_core, &["kind"]).as_str(), Some("refuse"));
+    let refusal = at(ref_core, &["refusal"]);
+    assert_eq!(at(refusal, &["at", "stage"]).as_str(), Some("candidate"));
+    let violations: Vec<(String, String)> = at(refusal, &["violations", "items"])
+        .as_array()
         .unwrap()
-        .get("core")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(ref_core.get("kind").unwrap().as_str(), Some("refuse"));
+        .iter()
+        .map(|v| {
+            (
+                at(v, &["reason"])
+                    .as_object()
+                    .unwrap()
+                    .get("rule")
+                    .map_or("repertoire", |r| r.as_str().unwrap())
+                    .to_owned(),
+                at(v, &["location"]).to_canonical_string(),
+            )
+        })
+        .collect();
+    let rlo = "{\"kind\":\"exact\",\"span\":[0,3]}".to_owned();
     assert_eq!(
-        ref_core
-            .get("refusal")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("target")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("id")
-            .unwrap()
-            .as_str(),
-        Some("bidi-controls@1")
+        violations,
+        [
+            ("bidi-controls@1".to_owned(), rlo.clone()),
+            ("invisibles@1".to_owned(), rlo.clone()),
+            ("repertoire".to_owned(), rlo)
+        ]
     );
-    assert_eq!(
-        ref_core
-            .get("candidate")
-            .unwrap()
-            .as_object()
-            .unwrap()
-            .get("status")
-            .unwrap()
-            .as_str(),
-        Some("available")
-    );
+    assert_eq!(at(refusal, &["violations", "total"]).as_u64(), Some(3));
 
     // 4. An evaluation past a cap stops with an error naming the resource and its cap, and keeps
     // no run.
@@ -1943,7 +1892,7 @@ fn immutable_specimen_id_revision_rejects_conflict_and_preserves_digest() {
 }
 
 #[test]
-fn policy_cache_cap_and_refused_candidate_report() {
+fn policy_cache_cap_and_refusal_record() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
@@ -1970,7 +1919,8 @@ fn policy_cache_cap_and_refused_candidate_report() {
         );
     }
 
-    // 2. A requested refused candidate is reported whole, and the optional evidence is established
+    // 2. A refusal frame carries the refusal record: the stage that failed, the exact count per
+    // subject, and the violations in order with their total. It carries no refused text.
     let pol0_ident = run_key_policy(&mut engine, "any:bidi-controls@1=reject");
     let _ = register_bytes(
         &mut engine,
@@ -1980,54 +1930,50 @@ fn policy_cache_cap_and_refused_candidate_report() {
         "\u{202e}txt.exe".as_bytes(),
     );
     let opt_cb = default_core_options_json(65_536);
-    let opt_req = envelope(
-        "eval-zero-opt",
-        "1",
-        &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-zero-opt\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01-opt\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol0_ident},\"core_options\":{opt_cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":0,\"refused_candidate\":true}}}}}}"
-        ),
+    let refuse_req = |report_options: &str| {
+        envelope(
+            "eval-zero-opt",
+            "1",
+            &format!(
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-zero-opt\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"f01-opt\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol0_ident},\"core_options\":{opt_cb},\"report_options\":{report_options}}}}}"
+            ),
+        )
+    };
+    let opt_json = parse_json(&engine.handle_json_only(&refuse_req("{}")));
+    let frame = at(&opt_json, &["operation", "frame"]);
+    let core = &at(frame, &["evaluations"]).as_array().unwrap()[0];
+    let value = at(core, &["core", "value"]);
+    assert_eq!(at(value, &["kind"]).as_str(), Some("refuse"));
+    assert!(value.as_object().unwrap().get("candidate").is_none());
+    let refusal = at(value, &["refusal"]);
+    assert_eq!(
+        refusal.to_canonical_string(),
+        "{\"at\":{\"stage\":\"candidate\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"rule\",\"rule\":\"bidi-controls@1\"}}],\"violations\":{\"items\":[{\"at\":{\"stage\":\"candidate\"},\"location\":{\"kind\":\"exact\",\"span\":[0,3]},\"reason\":{\"kind\":\"rule\",\"match\":{\"classes\":[\"Cf\",\"Bidi_Control\",\"Default_Ignorable_Code_Point\"],\"kind\":\"scalar\",\"name\":\"RIGHT-TO-LEFT OVERRIDE\",\"scalar\":8238},\"rule\":\"bidi-controls@1\"}}],\"total\":1,\"truncated\":false}}"
     );
-    let opt_json = parse_json(&engine.handle_json_only(&opt_req));
-    let opt_frame = opt_json
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    let cand = opt_frame.get("evaluations").unwrap().as_array().unwrap()[0]
-        .as_object()
-        .unwrap()
-        .get("core")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("candidate")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(cand.get("status").unwrap().as_str(), Some("available"));
-    let ev_opt = opt_frame
-        .get("evidence_records")
-        .unwrap()
+    let evidence = at(frame, &["evidence_records"]).as_array().unwrap();
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(at(&evidence[0], &["id"]).as_str(), Some("ev-eval-core"));
+    assert_eq!(
+        at(&evidence[0], &["domain_scan"]).as_str(),
+        Some("complete")
+    );
+    let roles: Vec<&str> = at(frame, &["values"])
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e.as_object().unwrap().get("id").and_then(|v| v.as_str()) == Some("ev-eval-opt"))
-        .unwrap()
-        .as_object()
-        .unwrap();
+        .map(|v| at(v, &["role"]).as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["original"]);
+
+    // The report options of the previous protocol are refused by name.
+    let old = parse_json(&engine.handle_json_only(&refuse_req("{\"refused_candidate\":true}")));
     assert_eq!(
-        ev_opt.get("claim_support").unwrap().as_str(),
-        Some("established")
+        at(&old, &["error", "code"]).as_str(),
+        Some("invalid-request")
+    );
+    assert_eq!(
+        at(&old, &["error", "message"]).as_str(),
+        Some("unknown report_options field: refused_candidate")
     );
 }
 
@@ -2073,7 +2019,7 @@ fn inspect_range_flood_does_not_evict_retained_evaluation_run_and_read_value_ref
             run_id,
             "1",
             &format!(
-                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"refused_candidate\":true,\"findings\":16,\"observations\":16}}}}}}"
+                "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"{run_id}\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"spec-lru\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":16}}}}}}"
             ),
         )
     };
@@ -2306,52 +2252,30 @@ fn inspect_anatomy_resume_malformed_scans_past_errors_under_shared_bound_while_e
         "eval-mal-e1",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-eval-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":16,\"observations\":64,\"refused_candidate\":false}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-eval-mal\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"mal-e1\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{pol_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":64}}}}}}"
         ),
     );
     let eval_res = parse_json(&engine.handle_json_only(&eval_req));
-    let ref_core = eval_res
-        .as_object()
-        .unwrap()
-        .get("operation")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("frame")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("evaluations")
-        .unwrap()
-        .as_array()
-        .unwrap()[0]
-        .as_object()
-        .unwrap()
-        .get("core")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("value")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(ref_core.get("kind").unwrap().as_str(), Some("refuse"));
-    let refusal = ref_core.get("refusal").unwrap().as_object().unwrap();
-    assert_eq!(
-        refusal.get("class").unwrap().as_str(),
-        Some("invalid-encoding")
+    let frame = at(&eval_res, &["operation", "frame"]);
+    let ref_core = at(
+        &at(frame, &["evaluations"]).as_array().unwrap()[0],
+        &["core", "value"],
     );
-    let ref_span = refusal
-        .get("attribution")
-        .unwrap()
-        .as_object()
-        .unwrap()
-        .get("source")
-        .unwrap()
-        .as_object()
-        .unwrap();
-    assert_eq!(ref_span.get("start").unwrap().as_u64(), Some(1));
-    assert_eq!(ref_span.get("end").unwrap().as_u64(), Some(2));
+    assert_eq!(at(ref_core, &["kind"]).as_str(), Some("refuse"));
+    assert_eq!(
+        at(ref_core, &["refusal"]).to_canonical_string(),
+        "{\"at\":{\"stage\":\"ingress\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"encoding\"}}],\"violations\":{\"items\":[{\"at\":{\"stage\":\"ingress\"},\"location\":{\"kind\":\"exact\",\"span\":[1,2]},\"reason\":{\"error\":\"invalid_utf8\",\"kind\":\"invalid_encoding\"}}],\"total\":1,\"truncated\":false}}"
+    );
+    // A text that does not decode has no characters to inspect.
+    assert_eq!(at(frame, &["metadata", "inspection"]), &JcsValue::Null);
+    assert_eq!(
+        at(
+            &at(frame, &["evidence_records"]).as_array().unwrap()[0],
+            &["domain_scan"]
+        )
+        .as_str(),
+        Some("partial")
+    );
 
     // 2. UTF-16LE bytes with two unpaired surrogates + valid tail + tiny retained-bytes budget
     // yielding unexamined
@@ -2536,7 +2460,7 @@ fn at<'a>(value: &'a JcsValue, path: &[&str]) -> &'a JcsValue {
 }
 
 #[test]
-fn findings_and_observations_cut_at_their_caps_report_truncated() {
+fn violations_and_characters_past_their_limits_keep_exact_totals() {
     let mut engine = DemoEngine::new();
     let ed = text_policy::Edition::U18_0_2026;
     let prov = provider_stub_json(ed.id(), ed.digest());
@@ -2544,45 +2468,35 @@ fn findings_and_observations_cut_at_their_caps_report_truncated() {
     let cb = default_core_options_json(65_536);
 
     // 300 right-to-left overrides, each refused by the direction-control rule, the
-    // invisible-character rule and the Latin pack, and each an observation: more than the
-    // debugger's caps of 64 findings and 256 observations.
+    // invisible-character rule and the Latin pack, and each a special character: more than the
+    // 64 violations a refusal keeps and the 256 characters the page asks for.
     let text = "a\u{202e}".repeat(300);
     let _ = register_bytes(&mut engine, "many-rlo", "1", "1", text.as_bytes());
     let req = envelope(
         "eval-many-rlo",
         "1",
         &format!(
-            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-many-rlo\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"many-rlo\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"counts\":true,\"findings\":64,\"observations\":256,\"exclude_plain_whitespace\":true,\"refused_candidate\":true}}}}}}"
+            "{{\"op\":\"evaluate\",\"key\":{{\"run\":\"run-many-rlo\",\"worker_epoch\":\"1\",\"specimen\":{{\"id\":\"many-rlo\",\"revision\":\"1\"}},\"interpretation\":{{\"kind\":\"raw-bytes\",\"encoding\":\"utf-8\"}},\"provider\":{prov},\"analysis_options\":{{}},\"policy\":{policy_ident},\"core_options\":{cb},\"report_options\":{{\"characters\":256,\"skip_plain_whitespace\":true}}}}}}"
         ),
     );
     let res = parse_json(&engine.handle_json_only(&req));
-    let report = at(&res, &["operation", "frame", "metadata", "report"]);
-
-    assert_eq!(
-        at(report, &["findings_state", "kind"]).as_str(),
-        Some("truncated")
+    let frame = at(&res, &["operation", "frame"]);
+    let refusal = at(
+        &at(frame, &["evaluations"]).as_array().unwrap()[0],
+        &["core", "value", "refusal"],
     );
-    let findings = at(report, &["findings"]).as_array().unwrap();
-    assert_eq!(findings.len(), 64);
-    assert_eq!(at(report, &["omitted_findings"]).as_u64(), Some(900 - 64));
-
+    let violations = at(refusal, &["violations"]);
+    assert_eq!(at(violations, &["items"]).as_array().unwrap().len(), 64);
+    assert_eq!(at(violations, &["total"]).as_u64(), Some(900));
+    assert_eq!(at(violations, &["truncated"]), &JcsValue::Bool(true));
+    // The counts per subject are exact, whatever was kept.
     assert_eq!(
-        at(report, &["observations_state", "kind"]).as_str(),
-        Some("truncated")
-    );
-    assert_eq!(at(report, &["observations"]).as_array().unwrap().len(), 256);
-    assert_eq!(
-        at(report, &["omitted_observations"]).as_u64(),
-        Some(300 - 256)
+        at(refusal, &["counts"]).to_canonical_string(),
+        "[{\"count\":300,\"subject\":{\"kind\":\"rule\",\"rule\":\"bidi-controls@1\"}},{\"count\":300,\"subject\":{\"kind\":\"rule\",\"rule\":\"invisibles@1\"}},{\"count\":300,\"subject\":{\"kind\":\"repertoire\"}}]"
     );
 
-    // A list cut at its cap cannot establish the optional report's claims.
-    let records = at(&res, &["operation", "frame", "evidence_records"])
-        .as_array()
-        .unwrap();
-    let optional = records
-        .iter()
-        .find(|r| at(r, &["id"]).as_str() == Some("ev-eval-opt"))
-        .unwrap();
-    assert_eq!(at(optional, &["claim_support"]).as_str(), Some("partial"));
+    let characters = at(frame, &["metadata", "inspection", "characters"]);
+    assert_eq!(at(characters, &["items"]).as_array().unwrap().len(), 256);
+    assert_eq!(at(characters, &["total"]).as_u64(), Some(300));
+    assert_eq!(at(characters, &["truncated"]), &JcsValue::Bool(true));
 }

@@ -103,6 +103,12 @@ export function mountDebuggerPage(rootEl, options = {}) {
         lineIndex: loc.lineIndex,
       });
     },
+    onSelectViolation: (item) => {
+      session.selectViolation(item.index, {
+        markerId: item.markerId,
+        lineIndex: item.lineIndex ?? undefined,
+      });
+    },
     onCopyAccepted: async (text) => {
       if (!text) return;
       try {
