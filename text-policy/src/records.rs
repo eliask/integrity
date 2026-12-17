@@ -483,7 +483,8 @@ pub(crate) fn character(
 }
 
 /// `{"characters":{...},"counts":{...},"features":[{"count":N,"feature":"id"},...],
-/// "ingress":{...},"occurrences":{...},"scripts":[{"scalars":N,"scripts":["Arab",...]},...]}`.
+/// "ingress":{...},"occurrences":{...},
+/// "scripts":[{"scalars":N,"scripts":[{"code":"Arab","name":"Arabic"},...]},...]}`.
 /// Features with a zero count are left out.
 pub(crate) fn inspection(
     out: &mut (impl Write + ?Sized),
@@ -601,7 +602,12 @@ pub(crate) fn inspection_kept(
             if j > 0 {
                 out.write_char(',')?;
             }
-            write!(out, "\"{}\"", script.code())?;
+            write!(
+                out,
+                "{{\"code\":\"{}\",\"name\":\"{}\"}}",
+                script.code(),
+                script.name()
+            )?;
         }
         out.write_str("]}")?;
     }

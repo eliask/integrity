@@ -129,7 +129,7 @@ An inspection always counts the text's lengths, its scalar properties and its sc
 ```python
 found = tp.inspect("u18.0.0-e18.0-cldr49-r1", text, options, occurrences=32, characters=32)
 if isinstance(found, tp.Inspection):
-    scripts = found.scripts  # [{"scalars": 5, "scripts": ["Latn"]}, {"scalars": 1, "scripts": ["Cyrl"]}]
+    scripts = found.scripts  # [{"scalars": 5, "scripts": [{"code": "Latn", "name": "Latin"}]}, ...]
 ```
 
 In Python an inspection is `Inspection(characters, counts, features, ingress, occurrences, scripts)` or `InvalidEncoding(error, location)`. JavaScript's `tp.inspect(edition, input, options, { matchers, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace })` returns the same record with its `outcome`. [C11 header](include/text_policy.h)

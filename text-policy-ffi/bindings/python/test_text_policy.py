@@ -140,13 +140,15 @@ class TestTextPolicyBindings(unittest.TestCase):
         result = tp.inspect(EDITION_ID, text, options, matchers=False)
         self.assertIsInstance(result, tp.Inspection)
         self.assertEqual(result.outcome, tp.INSPECTION_COMPLETE)
+        codes = [(entry["scalars"], [script["code"] for script in entry["scripts"]]) for entry in result.scripts]
         self.assertEqual(
-            result.scripts,
-            [
-                {"scalars": 7, "scripts": ["Thai"]},
-                {"scalars": 5, "scripts": ["Arab"]},
-                {"scalars": 1, "scripts": ["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"]},
-            ],
+            codes,
+            [(7, ["Thai"]), (5, ["Arab"]), (1, ["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"])],
+        )
+        self.assertEqual(result.scripts[0]["scripts"], [{"code": "Thai", "name": "Thai"}])
+        self.assertEqual(
+            [script["name"] for script in result.scripts[2]["scripts"]],
+            ["Arabic", "Garay", "Nko", "Hanifi_Rohingya", "Syriac", "Thaana", "Yezidi"],
         )
         self.assertEqual(result.ingress, {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "utf16_units"})
         self.assertFalse(any(f["feature"].startswith("rule/") for f in result.features))

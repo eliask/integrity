@@ -498,15 +498,16 @@ tp_inspection_outcome_t tp_inspection_outcome(const TpInspection *inspection);
  * Write the inspection as canonical JSON into `out_buf`.
  *
  * A complete inspection is `{"characters":D,"counts":C,"features":[F,...],
- * "ingress":I,"occurrences":D,"scripts":[{"scalars":N,"scripts":["Arab",...]},...]}`,
+ * "ingress":I,"occurrences":D,"scripts":[{"scalars":N,"scripts":[{"code":"Arab",
+ * "name":"Arabic"},...]},...]}`,
  * with `C`, `I`, `L` and `M` as in `tp_admission_json()`:
  * - `features` lists each counted feature with a nonzero count,
  *   `{"count":N,"feature":"rule/invisibles@1"}`, by its stable ID in vocabulary
  *   order.
  * - `scripts` has one entry per whole `Script_Extensions` value, most scalars
  *   first: a character several scripts share, such as the Arabic comma, counts
- *   once under the set of them. Common, Inherited and Unknown scalars are not
- *   counted.
+ *   once under the set of them. Each script gives its ISO 15924 `code` and its
+ *   UCD `name`. Common, Inherited and Unknown scalars are not counted.
  * - A detail list `D` is `{"items":[...],"total":N,"truncated":false}`: what
  *   the request kept, how many there are in all, and whether some were left
  *   out. An occurrence is `{"feature":"rule/id","location":L,"match":M|null}`

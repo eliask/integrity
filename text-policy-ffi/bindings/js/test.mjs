@@ -128,11 +128,17 @@ test("inspect counts each Script_Extensions value once", () => {
   const text = "\u{E20}\u{E32}\u{E29}\u{E32}\u{E44}\u{E17}\u{E22} \u{645}\u{631}\u{62D}\u{628}\u{627}\u{60C}";
   const result = tp.inspect(EDITION_ID, text, options, { matchers: false });
   assert.equal(result.outcome, INSPECTION_COMPLETE);
-  assert.deepEqual(result.scripts, [
-    { scalars: 7, scripts: ["Thai"] },
-    { scalars: 5, scripts: ["Arab"] },
-    { scalars: 1, scripts: ["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"] },
+  const codes = result.scripts.map((entry) => [entry.scalars, entry.scripts.map((script) => script.code)]);
+  assert.deepEqual(codes, [
+    [7, ["Thai"]],
+    [5, ["Arab"]],
+    [1, ["Arab", "Gara", "Nkoo", "Rohg", "Syrc", "Thaa", "Yezi"]],
   ]);
+  assert.deepEqual(result.scripts[0].scripts, [{ code: "Thai", name: "Thai" }]);
+  assert.deepEqual(
+    result.scripts[2].scripts.map((script) => script.name),
+    ["Arabic", "Garay", "Nko", "Hanifi_Rohingya", "Syriac", "Thaana", "Yezidi"],
+  );
   assert.deepEqual(result.ingress, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" });
   assert.ok(!result.features.some((f) => f.feature.startsWith("rule/")));
   const fromBytes = tp.inspect(EDITION_ID, new TextEncoder().encode(text), options, { matchers: false });

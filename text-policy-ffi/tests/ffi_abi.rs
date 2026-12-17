@@ -1278,9 +1278,13 @@ fn inspection_counts_scripts_once_per_script_extensions_value() {
     };
     assert_eq!(
         scripts(&units),
-        "[{\"scalars\":7,\"scripts\":[\"Thai\"]},{\"scalars\":5,\"scripts\":[\"Arab\"]},\
-         {\"scalars\":2,\"scripts\":[\"Latn\"]},{\"scalars\":1,\"scripts\":[\"Arab\",\"Gara\",\
-         \"Nkoo\",\"Rohg\",\"Syrc\",\"Thaa\",\"Yezi\"]}]}"
+        "[{\"scalars\":7,\"scripts\":[{\"code\":\"Thai\",\"name\":\"Thai\"}]},\
+         {\"scalars\":5,\"scripts\":[{\"code\":\"Arab\",\"name\":\"Arabic\"}]},\
+         {\"scalars\":2,\"scripts\":[{\"code\":\"Latn\",\"name\":\"Latin\"}]},\
+         {\"scalars\":1,\"scripts\":[{\"code\":\"Arab\",\"name\":\"Arabic\"},\
+         {\"code\":\"Gara\",\"name\":\"Garay\"},{\"code\":\"Nkoo\",\"name\":\"Nko\"},\
+         {\"code\":\"Rohg\",\"name\":\"Hanifi_Rohingya\"},{\"code\":\"Syrc\",\"name\":\"Syriac\"},\
+         {\"code\":\"Thaa\",\"name\":\"Thaana\"},{\"code\":\"Yezi\",\"name\":\"Yezidi\"}]}]}"
     );
     assert_eq!(scripts(&bytes), scripts(&units));
     // Properties only: no rule feature is counted.
