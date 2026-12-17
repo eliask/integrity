@@ -3,8 +3,13 @@ then paints, when continued. "naive" sets them once and restores them only at a 
 Neither can run anything on SIGKILL or SIGSTOP."""
 import os, signal, sys, time
 
-ON = b"\033[?1000h\033[?1006h\033[?1004h\033[?2004h\033[>1u"
-OFF = b"\033[?1000l\033[?1006l\033[?1004l\033[?2004l\033[<u"
+def tag(b):
+    """With "id" the request names its writer: ESC _ E4 ; pgrp ; sequence ESC \\"""
+    return b"\033_E4;%d;" % os.getpgrp() + b + b"\033\\" if "id" in sys.argv else b
+
+
+ON = tag(b"\033[?1000h\033[?1006h\033[?1004h\033[?2004h\033[>1u")
+OFF = tag(b"\033[?1000l\033[?1006l\033[?1004l\033[?2004l\033[<u")
 
 
 def out(b):

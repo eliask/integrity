@@ -15,6 +15,7 @@ from term import Term, DEFAULT
 SEQ = {"paste": (b"\x1b[?2004h", b"\x1b[?2004l"), "focus": (b"\x1b[?1004h", b"\x1b[?1004l"),
        "mouse": (b"\x1b[?1000h\x1b[?1006h", b"\x1b[?1000l\x1b[?1006l"), "kbd": (b"\x1b[>1u", b"\x1b[<u")}
 MODE = re.compile(rb"\x1b\[(\?[0-9;]*[hl]|[>=<][0-9;]*u)")
+TAGGED = re.compile(rb"\x1b_E4;(\d+);(.*?)\x1b\\", re.S)       # a request that names its own writer: ESC _ E4 ; pgrp ; sequence ESC \\
 
 
 class Ownerd:
@@ -22,7 +23,7 @@ class Ownerd:
 
     def __init__(self, fd, shell_pgrp, term):
         self.fd, self.base, self.term, self.reqs, self.cur, self.errs = fd, shell_pgrp, term, {}, None, 0
-        self.kst = {}
+        self.tagged = set()
 
     def attribute(self, pg, seq):
         t = Term()
@@ -70,10 +71,15 @@ class Ownerd:
         if pg != self.cur:
             self.sync(pg)
         pos = 0
-        for m in MODE.finditer(data):
+        for m in re.finditer(TAGGED.pattern + rb"|" + MODE.pattern, data, re.S):
             self.term.feed(data[pos:m.start()])
-            self.attribute(pg, m.group(0))
-            self.sync(pg)
+            if m.group(1):                                  # tagged: the writer says who it is
+                self.tagged.add(int(m.group(1)))
+                self.attribute(int(m.group(1)), m.group(2))
+                self.sync(pg)
+            elif pg not in self.tagged:                    # untagged: the foreground group at read time, unless that group speaks tagged
+                self.attribute(pg, m.group(0))
+                self.sync(pg)
             pos = m.end()
         self.term.feed(data[pos:])
 
@@ -216,6 +222,7 @@ PROGS = {
     "less": ("less /tmp/e4-vim.txt", rb"e4-vim|\(END\)|:"),
     "careful": ("python3 -I setter.py", rb"SETTER-READY"),
     "naive": ("python3 -I setter.py naive", rb"SETTER-READY"),
+    "naive-id": ("python3 -I setter.py naive id", rb"SETTER-READY"),
 }
 QUIT = {"vim": b":q!\r", "less": b"q"}
 SSH = "ssh -tt -i ~/.ssh/e4key -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR localhost "
@@ -348,7 +355,7 @@ def sc_rapid(r, n=12):
 def sc_attribution(r, n=30):
     """A program that writes a request and stops. The tracker should end at the shell's state each time."""
     s0 = r.start_shell()
-    r.p.send(b"python3 -I flip.py\r")
+    r.p.send(b"python3 -I flip.py" + (b" id" if r.prog == "flip-id" else b"") + b"\r")
     r.p.expect(rb"Stopped")
     r.to_prompt()
     wrong = 0
@@ -357,7 +364,7 @@ def sc_attribution(r, n=30):
         r.p.expect(rb"Stopped")
         r.to_prompt()
         wrong += r.p.term.eff() != s0
-    r.rows.append({"policy": r.policy, "scenario": "attribution", "prog": f"flip lag={r.p.lag}", "checkpoint": f"{n} resumes of a program that writes a request and stops",
+    r.rows.append({"policy": r.policy, "scenario": "attribution", "prog": f"{r.prog} lag={r.p.lag}", "checkpoint": f"{n} resumes of a program that writes a request and stops",
                    "cycles": n, "wrong_at_prompt": wrong, "lag_s": r.p.lag, "ok": wrong == 0})
 
 
@@ -405,20 +412,23 @@ def main(out, only=()):
         for sc, fn in SCEN.items():
             if only and sc not in only:
                 continue
-            for prog, lag in ([("flip", l) for l in (0, 0.001, 0.005, 0.02)] if sc == "attribution" else
+            for prog, lag in ([("flip", l) for l in (0, 0.001, 0.005, 0.02)] + [("flip-id", l) for l in (0, 0.02)] if sc == "attribution" else
                               [(p, 0) for p in (["vim"] if sc in SOLO else list(PROGS))]):
-                if sc == "attribution" and policy == "raw" and lag:
+                if os.environ.get("ONLY_PROG") and prog != os.environ["ONLY_PROG"]:
                     continue
-                r = Run(policy, sc, prog, lag)
-                try:
-                    fn(r)
-                except Exception as e:
-                    r.rows.append({"policy": policy, "scenario": sc, "prog": prog, "checkpoint": "error", "error": repr(e), "ok": None})
-                finally:
-                    r.p.close()
-                rows += r.rows
-                for x in r.rows:
-                    print(policy, sc, prog, x["checkpoint"], "OK" if x["ok"] else ("ERR " + x.get("error", "") if x["ok"] is None else "WRONG " + ",".join(x["wrong"])), flush=True)
+                if (sc == "attribution" and policy == "raw" and lag) or (prog.endswith("-id") and policy == "raw"):
+                    continue
+                for _ in range(int(os.environ.get("REPEAT", "1"))):
+                    r = Run(policy, sc, prog, lag)
+                    try:
+                        fn(r)
+                    except Exception as e:
+                        r.rows.append({"policy": policy, "scenario": sc, "prog": prog, "checkpoint": "error", "error": repr(e), "ok": None})
+                    finally:
+                        r.p.close()
+                    rows += r.rows
+                    for x in r.rows:
+                        print(policy, sc, prog, x["checkpoint"], "OK" if x["ok"] else ("ERR " + x.get("error", "") if x["ok"] is None else "WRONG " + (",".join(x["wrong"]) if "wrong" in x else str(x.get("wrong_at_prompt")) + "/" + str(x.get("cycles")))), flush=True)
     with open(out, "w") as f:
         for x in rows:
             f.write(json.dumps(x) + "\n")
