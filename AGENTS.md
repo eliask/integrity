@@ -4,6 +4,7 @@ Before changing a page or program output, identify what its reader needs to know
 
 ## Evidence and public links
 
+- Keep reproducers of possibly security-relevant defects off `master` until their report is decided, because a published reproducer cannot be withdrawn and the Linux policy forbids posting one. This covers any defect that lets one process affect another's input, memory or availability, in any layer. Commit such a reproducer on `held/<topic>`, add a matching pattern to `.git/held-patterns`, and record the hold in `notes_internal/disclosure/`. The pre-push hook refuses pushes that match.
 - Keep private paths out of public pages because readers cannot follow them. Use repository-relative links for local material.
 - Omit this repository’s commit IDs and link its files on `master` so readers reach current results. Use repository files to reproduce results. Name the file and function in code links so edits do not break line anchors. Pin version-dependent upstream claims to a release or commit so readers can find the stated behavior.
 - Test claims that can be tested here so readers can act on them. State trial conditions and denominators so readers can compare counts. For questions that cannot be tested here, state the uncertainty and why it matters once.
