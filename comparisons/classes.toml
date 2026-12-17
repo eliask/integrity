@@ -724,7 +724,7 @@ consequence = "A compact renderer may hide distinctions between values."
 handling = "With text-policy, label@1 folds selected space variants, then rejects repeated-spaces@1."
 status = "gate-tested"
 tests = [
-    { test = "text-policy/tests/core_rules.rs::provisional_run_match_stops_after_required_evidence", rule = "repeated-spaces@1" },
+    { test = "text-policy/tests/core_rules.rs::a_run_refusal_is_the_same_beside_a_later_matcher", rule = "repeated-spaces@1" },
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "repeated-spaces@1" },
 ]
 incidents = []

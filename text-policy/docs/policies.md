@@ -116,7 +116,7 @@ Choose one action per rule. Repeating the same action has no effect, and overlap
 
 After bounding the input, the profile runs selected repairs in order from `cr@1` through `paste-debris@1`, `space-variants@1`, `hyphen-variants@1`, `line-end-whitespace@1` and `outer-whitespace@1`. This handles line endings and paste variants before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf@1` checks the post-repair candidate (so `label@1` `outer-whitespace@1` trims edge TAB before `controls-except-lf@1` runs, while interior TAB is refused) and `blank@1` evaluates the post-repair candidate (so `"   "` trimmed to `""` passes `blank@1` and is enforced via `min_limit`). The output after NFC must pass every rule. [Pipeline and result](design.md)
 
-At each check, the first matching rule in the table supplies the deciding finding. Control, invisible and line-break rules precede the paste rules. Paste character matches take precedence over layout so a specific character can explain the refusal. Line-end whitespace comes before outer whitespace so a trailing run is identified by its line position. Both come before repeated spaces so a run to trim is identified first. Repertoire follows these rules and precedes mixed-script words so a refused character or mark sequence can explain the refusal before a whole word is flagged.
+At each check, every rule that matches reports its findings, and the refusal names one of them. Which rule it names is not part of the contract.
 
 CLDR is Unicode's Common Locale Data Repository. Its region and subdivision codes validate flag tag sequences.
 
