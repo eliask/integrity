@@ -1546,16 +1546,8 @@ fn run_core_with_modes(
 
     // Candidate guard runs before authorized NFC.
     let cand_pass_idx = provenance.edit_map.passes().len();
-    let mut saw_contextual_trigger = false;
     if plan.has_candidate_matchers() {
-        match check_matchers_with_triggers(
-            edition,
-            plan.candidate_matchers(),
-            packs,
-            candidate,
-            acct,
-            &mut saw_contextual_trigger,
-        ) {
+        match check_matchers(edition, plan.candidate_matchers(), packs, candidate, acct) {
             Ok(Some(m)) => {
                 let attr =
                     match attribute_pass_span(&provenance.edit_map, cand_pass_idx, &m.span, acct) {
@@ -1618,10 +1610,12 @@ fn run_core_with_modes(
 
     // Output guard runs once in priority order over active output matchers.
     let output_pass_idx = provenance.edit_map.passes().len();
+    // NFC neither creates nor removes a contextual trigger, so the output has one exactly when the
+    // candidate did.
     let skip_output_after_nfc = allow_nfc_closure_skip
         && nfc_changed
         && plan.can_skip_output_after_nfc
-        && !saw_contextual_trigger;
+        && !candidate.chars().any(is_contextual_trigger);
     if !skip_output_after_nfc {
         let has_active_post = if nfc_changed {
             plan.has_output_matchers_after_nfc()
@@ -1629,24 +1623,21 @@ fn run_core_with_modes(
             plan.has_postcondition_matchers()
         };
         if has_active_post {
-            let mut dummy_trigger = false;
             let out_match_res = if nfc_changed {
-                check_matchers_with_triggers(
+                check_matchers(
                     edition,
                     plan.output_matchers_after_nfc(),
                     packs,
                     candidate,
                     acct,
-                    &mut dummy_trigger,
                 )
             } else {
-                check_matchers_with_triggers(
+                check_matchers(
                     edition,
                     plan.postcondition_matchers(),
                     packs,
                     candidate,
                     acct,
-                    &mut dummy_trigger,
                 )
             };
             match out_match_res {
@@ -1777,7 +1768,7 @@ pub(crate) fn check_matchers_for_test(
     check_matchers(edition, matchers, packs, candidate, &mut acct)
 }
 
-#[cfg(all(test, feature = "edition-u18", feature = "emoji-data"))]
+/// The first complete occurrence of the first of `matchers` that matches `candidate`.
 fn check_matchers(
     edition: Edition,
     matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
@@ -1785,73 +1776,42 @@ fn check_matchers(
     candidate: &str,
     acct: &mut Accounting<'_>,
 ) -> Result<Option<DecidingMatch>, Exhaustion> {
-    let mut saw_trigger = false;
-    check_matchers_with_triggers(edition, matchers, packs, candidate, acct, &mut saw_trigger)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn check_matchers_with_triggers(
-    edition: Edition,
-    matchers: impl Iterator<Item = crate::profile::CompiledMatcher>,
-    packs: Option<&crate::PackSet>,
-    candidate: &str,
-    acct: &mut Accounting<'_>,
-    saw_trigger: &mut bool,
-) -> Result<Option<DecidingMatch>, Exhaustion> {
     for entry in matchers {
-        let mut pending_kind: Option<FindingKind> = None;
         let mut decided: Option<DecidingMatch> = None;
-        let res = match entry.matcher {
-            PolicyMatcher::Repertoire => {
-                let packs = packs.ok_or(Exhaustion::Internal)?;
-                crate::profile::repertoire::matches_with_triggers(
-                    edition,
-                    packs,
-                    candidate,
-                    saw_trigger,
-                    |span, kind| {
-                        if let Some(span) = span {
-                            decided = Some(DecidingMatch {
-                                matcher: entry.matcher,
-                                kind: pending_kind.unwrap_or(kind),
-                                is_repair_postcondition: entry.is_repair_postcondition,
-                                span,
-                            });
-                            Ok(MatchControl::Decided(()))
-                        } else {
-                            pending_kind.get_or_insert(kind);
-                            Ok(MatchControl::Continue)
-                        }
-                    },
-                )
-            }
-            PolicyMatcher::Rule(rule) => {
-                matchers::run(edition, candidate, Matcher::Rule(rule), acct, |event, _| {
-                    let Event::Complete { span, kind, .. } = event else {
-                        return Ok(MatchControl::Continue);
-                    };
-                    decided = Some(DecidingMatch {
-                        matcher: entry.matcher,
-                        kind,
-                        is_repair_postcondition: entry.is_repair_postcondition,
-                        span,
-                    });
-                    Ok(MatchControl::Decided(()))
-                })
-            }
-        };
-        match res {
-            Ok(control) => {
-                if matches!(control, MatchControl::Decided(())) {
-                    return Ok(Some(decided.ok_or(Exhaustion::Internal)?));
-                }
-            }
-            Err(ex) => {
-                return Err(ex);
-            }
+        let matcher = Matcher::of(entry.matcher, packs)?;
+        let control = matchers::run(edition, candidate, matcher, acct, |event, _| {
+            let Event::Complete { span, kind, .. } = event else {
+                return Ok(MatchControl::Continue);
+            };
+            decided = Some(DecidingMatch {
+                matcher: entry.matcher,
+                kind,
+                is_repair_postcondition: entry.is_repair_postcondition,
+                span,
+            });
+            Ok(MatchControl::Decided(()))
+        })?;
+        if control == MatchControl::Decided(()) {
+            return Ok(Some(decided.ok_or(Exhaustion::Internal)?));
         }
     }
     Ok(None)
+}
+
+/// Scalars whose context an exemption or a contextual rule reads: U+200B, the joiners, the
+/// characters `paste-debris@1` always deletes, U+3000 and U+1680.
+const fn is_contextual_trigger(scalar: char) -> bool {
+    matches!(
+        scalar,
+        '\u{200B}'
+            | '\u{200C}'
+            | '\u{200D}'
+            | '\u{00AD}'
+            | '\u{2060}'
+            | '\u{FEFF}'
+            | '\u{3000}'
+            | '\u{1680}'
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -2,16 +2,23 @@
 //! complete text and reports it as an [`Event`], in text order, to one sink. A matcher holds no
 //! policy decision: admission refuses an occurrence, a repair replaces it and inspection counts
 //! it, each from the same events.
+//!
+//! Each matcher's module defines what it matches and any exemption it names. The contextual
+//! predicates that several matchers share are in [`context`].
 
 use std::ops::Range;
 
 use crate::accounting::{Accounting, AccountingMatchMeter, MatchBreak, MatchControl};
-use crate::{Edition, Exhaustion, FindingKind, PackSet, PolicyMatcher, RuleId, scan};
+use crate::{Edition, Exhaustion, FindingKind, PackSet, PolicyMatcher, RuleId};
 
 pub(crate) mod context;
 mod debris;
+mod emoji;
 mod invisibles;
+mod marks;
 mod scalars;
+mod separators;
+mod tags;
 mod whitespace;
 mod words;
 
@@ -45,7 +52,7 @@ pub(crate) enum Replacement<'a> {
 }
 
 impl Event<'_> {
-    const fn complete(span: Range<usize>, kind: FindingKind) -> Self {
+    pub(crate) const fn complete(span: Range<usize>, kind: FindingKind) -> Self {
         Self::Complete {
             span,
             kind,
@@ -83,7 +90,7 @@ impl<'a> Matcher<'a> {
 }
 
 /// Where a matcher sends its events. `MatchBreak::Decided` stops the matcher.
-type Emit<'s> = dyn FnMut(Event<'_>) -> Result<(), MatchBreak> + 's;
+pub(crate) type Emit<'s> = dyn FnMut(Event<'_>) -> Result<(), MatchBreak> + 's;
 
 /// Run `matcher` over `text`, giving `sink` each event and the account the matcher draws its
 /// scratch storage from. The sink stops the matcher with `MatchControl::Decided`.
@@ -103,7 +110,9 @@ pub(crate) fn run(
         };
         match matcher {
             Matcher::Rule(rule) => rule_matches(edition, text, rule, &mut emit),
-            Matcher::Repertoire(packs) => legacy_repertoire(edition, packs, text, &mut emit),
+            Matcher::Repertoire(packs) => {
+                crate::profile::repertoire::matches(edition, packs, text, &mut emit)
+            }
         }
     };
     match result {
@@ -120,6 +129,9 @@ fn rule_matches(
     emit: &mut Emit<'_>,
 ) -> Result<(), MatchBreak> {
     match rule {
+        RuleId::TAG_PAYLOADS_V1 => tags::tags(edition, text, emit),
+        RuleId::EMOJI_V1 => emoji::emoji(edition, text, emit),
+        RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, emit),
         RuleId::BIDI_CONTROLS_V1
         | RuleId::CONTROLS_V1
         | RuleId::CONTROLS_EXCEPT_TAB_LF_V1
@@ -130,14 +142,19 @@ fn rule_matches(
         | RuleId::SPACE_VARIANTS_V1
         | RuleId::HYPHEN_VARIANTS_V1 => scalars::scalar_rule(edition, text, rule, emit),
         RuleId::CR_V1 | RuleId::LINE_BREAKS_V1 => whitespace::line_breaks(text, rule, emit),
+        RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, emit),
+        RuleId::NONSTANDARD_SEPARATORS_V1 => {
+            separators::nonstandard_separators(edition, text, emit)
+        }
         RuleId::LINE_END_WHITESPACE_V1 => whitespace::line_end_whitespace(edition, text, emit),
         RuleId::OUTER_WHITESPACE_V1 => whitespace::outer_whitespace(edition, text, emit),
         RuleId::REPEATED_SPACES_V1 => whitespace::repeated_spaces(edition, text, emit),
+        RuleId::DETACHED_MARKS_V1 => marks::detached_marks(edition, text, emit),
+        RuleId::EXCESSIVE_MARKS_V1 => marks::excessive_marks(edition, text, emit),
         RuleId::BLANK_V1 => whitespace::blank(edition, text, emit),
-        RuleId::INVISIBLES_V1 => invisibles::invisibles(edition, text, emit),
-        RuleId::PASTE_DEBRIS_V1 => debris::paste_debris(edition, text, emit),
         RuleId::MIXED_SCRIPT_WORDS_V1 => words::mixed_script_words(edition, text, emit),
-        _ => legacy(edition, text, rule, emit),
+        // non-nfc@1 needs the storage account; `run` calls it directly.
+        _ => Err(Exhaustion::Internal.into()),
     }
 }
 
@@ -164,54 +181,4 @@ fn non_nfc(
             MatchControl::Decided(()) => Err(MatchBreak::Decided),
         }
     })
-}
-
-fn forward(emit: &mut Emit<'_>, event: Event<'_>) -> Result<MatchControl, Exhaustion> {
-    match emit(event) {
-        Ok(()) => Ok(MatchControl::Continue),
-        Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
-        Err(MatchBreak::Exhausted(ex)) => Err(ex),
-    }
-}
-
-fn stop(control: MatchControl) -> Result<(), MatchBreak> {
-    match control {
-        MatchControl::Continue => Ok(()),
-        MatchControl::Decided(()) => Err(MatchBreak::Decided),
-    }
-}
-
-/// The matchers still on the earlier protocol, whose events carry no replacement.
-fn legacy(
-    edition: Edition,
-    text: &str,
-    rule: RuleId,
-    emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
-    stop(scan::run_rule(
-        edition,
-        text,
-        rule,
-        |span, kind| match span {
-            Some(span) => forward(emit, Event::complete(span, kind)),
-            None => Ok(MatchControl::Continue),
-        },
-    )?)
-}
-
-fn legacy_repertoire(
-    edition: Edition,
-    packs: &PackSet,
-    text: &str,
-    emit: &mut Emit<'_>,
-) -> Result<(), MatchBreak> {
-    stop(crate::profile::repertoire::matches(
-        edition,
-        packs,
-        text,
-        |span, kind| match span {
-            Some(span) => forward(emit, Event::complete(span, kind)),
-            None => Ok(MatchControl::Continue),
-        },
-    )?)
 }

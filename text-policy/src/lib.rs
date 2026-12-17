@@ -5,9 +5,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 mod accounting;
-mod checks;
 mod editions;
-mod emoji;
 mod evaluation;
 mod execution;
 mod fast_path;
@@ -37,7 +35,6 @@ mod matchers;
 mod policy;
 mod policy_string;
 mod profile;
-mod scan;
 #[cfg(feature = "anatomy")]
 mod scripts;
 // The command, the tests and the debugger include this file too.

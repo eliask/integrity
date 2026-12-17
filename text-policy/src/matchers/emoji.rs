@@ -1,10 +1,10 @@
-use std::ops::Range;
+//! `emoji@1`, and the emoji sequences that `invisibles@1` passes.
 
-use crate::Edition;
 use bounded_unicode::emoji::{EmojiCursor, SequenceFacts};
 
-use crate::Exhaustion;
-use crate::accounting::Unmetered;
+use super::{Emit, Event};
+use crate::accounting::{MatchBreak, Unmetered};
+use crate::{Edition, Exhaustion, FindingKind};
 
 const SINGLE: SequenceFacts = SequenceFacts::RGI
     .union(SequenceFacts::VALID_FLAG_TAG)
@@ -88,42 +88,40 @@ fn longest(edition: Edition, text: &str) -> usize {
     end
 }
 
-pub(super) fn matches<E: From<Exhaustion>>(
-    edition: Edition,
-    text: &str,
-    mut visit: impl FnMut(Range<usize>, Range<usize>) -> Result<(), E>,
-) -> Result<(), E> {
+/// Each listed emoji spelling: a whole cluster when it joins listed elements, otherwise the
+/// longest listed spelling at each position of the cluster, skipping a registered text
+/// presentation pair.
+pub(super) fn emoji(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), MatchBreak> {
+    if !edition.has_emoji_data() {
+        return Err(Exhaustion::Internal.into());
+    }
     edition.grapheme_clusters(text, true, &mut Unmetered, |base, cluster, _| {
-        cluster_matches(edition, base, cluster, &mut visit)
+        if joined(edition, cluster)? {
+            return emit(Event::complete(
+                base..base + cluster.len(),
+                FindingKind::Emoji,
+            ));
+        }
+        let mut i = 0;
+        while i < cluster.len() {
+            let tail = cluster.get(i..).ok_or(Exhaustion::Internal)?;
+            let mut chars = tail.chars();
+            let first = chars.next().ok_or(Exhaustion::Internal)?;
+            if chars.as_str().starts_with("\u{FE0E}") && edition.text_presentation_base(first) {
+                i += first.len_utf8() + '\u{FE0E}'.len_utf8();
+                continue;
+            }
+            let len = longest(edition, tail);
+            if len > 0 {
+                emit(Event::complete(
+                    base + i..base + i + len,
+                    FindingKind::Emoji,
+                ))?;
+                i += len;
+            } else {
+                i += first.len_utf8();
+            }
+        }
+        Ok(())
     })
-}
-
-pub(super) fn cluster_matches<E: From<Exhaustion>>(
-    edition: Edition,
-    base: usize,
-    cluster: &str,
-    mut visit: impl FnMut(Range<usize>, Range<usize>) -> Result<(), E>,
-) -> Result<(), E> {
-    let span = base..base + cluster.len();
-    if joined(edition, cluster)? {
-        return visit(span.clone(), span);
-    }
-    let mut i = 0;
-    while i < cluster.len() {
-        let tail = cluster.get(i..).ok_or(Exhaustion::Internal)?;
-        let mut chars = tail.chars();
-        let first = chars.next().ok_or(Exhaustion::Internal)?;
-        if chars.as_str().starts_with("\u{FE0E}") && edition.text_presentation_base(first) {
-            i += first.len_utf8() + '\u{FE0E}'.len_utf8();
-            continue;
-        }
-        let len = longest(edition, tail);
-        if len > 0 {
-            visit(span.clone(), base + i..base + i + len)?;
-            i += len;
-        } else {
-            i += first.len_utf8();
-        }
-    }
-    Ok(())
 }

@@ -1,46 +1,8 @@
-use std::ops::Range;
+//! `tag-payloads@1`: runs of tag letters outside a valid flag tag sequence or a language tag.
 
-use crate::Edition;
-
-use crate::accounting::{MatchBreak, MatchControl};
-use crate::{Exhaustion, FindingKind, RuleId, checks, emoji};
-
-pub(super) fn run_rule(
-    edition: Edition,
-    text: &str,
-    rule: RuleId,
-    mut emit: impl FnMut(Option<Range<usize>>, FindingKind) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
-    match rule {
-        RuleId::TAG_PAYLOADS_V1 => tags(edition, text, |span, kind| emit(Some(span), kind)),
-        RuleId::EMOJI_V1 => {
-            if !edition.has_emoji_data() {
-                return Err(Exhaustion::Internal);
-            }
-            let res = emoji::matches(edition, text, |_, matched| -> Result<(), MatchBreak> {
-                match emit(Some(matched), FindingKind::Emoji)? {
-                    MatchControl::Continue => Ok(()),
-                    MatchControl::Decided(()) => Err(MatchBreak::Decided),
-                }
-            });
-            match res {
-                Ok(()) => Ok(MatchControl::Continue),
-                Err(MatchBreak::Decided) => Ok(MatchControl::Decided(())),
-                Err(MatchBreak::Exhausted(ex)) => Err(ex),
-            }
-        }
-        RuleId::NONSTANDARD_SEPARATORS_V1 => {
-            checks::nonstandard_separators(edition, text, |span, kind| emit(Some(span), kind))
-        }
-        RuleId::DETACHED_MARKS_V1 => checks::detached_marks(edition, text, |span| {
-            emit(span, FindingKind::InvalidMarkSequence)
-        }),
-        RuleId::EXCESSIVE_MARKS_V1 => checks::excessive_marks(edition, text, |span| {
-            emit(span, FindingKind::ExcessiveMarks)
-        }),
-        _ => Err(Exhaustion::Internal),
-    }
-}
+use super::{Emit, Event};
+use crate::accounting::MatchBreak;
+use crate::{Edition, Exhaustion, FindingKind};
 
 fn payload(c: char) -> Option<u8> {
     u32::from(c)
@@ -49,11 +11,9 @@ fn payload(c: char) -> Option<u8> {
         .filter(|b| (0x20..=0x7E).contains(b))
 }
 
-fn tags(
-    edition: Edition,
-    text: &str,
-    mut emit: impl FnMut(Range<usize>, FindingKind) -> Result<MatchControl, Exhaustion>,
-) -> Result<MatchControl, Exhaustion> {
+/// Each run of tag payload scalars, unless a black flag starts it as a valid flag ID ended by
+/// U+E007F CANCEL TAG, or U+E0001 LANGUAGE TAG starts it as a valid language tag.
+pub(super) fn tags(edition: Edition, text: &str, emit: &mut Emit<'_>) -> Result<(), MatchBreak> {
     let mut previous = None;
     let mut chars = text.char_indices();
     while let Some((at, c)) = chars.next() {
@@ -107,16 +67,10 @@ fn tags(
                 .get(..len)
                 .and_then(|id| std::str::from_utf8(id).ok())
                 .is_some_and(|id| edition.is_flag_id(id));
-        if !flag
-            && !legacy
-            && matches!(
-                emit(at..end, FindingKind::TagPayload)?,
-                MatchControl::Decided(())
-            )
-        {
-            return Ok(MatchControl::Decided(()));
+        if !flag && !legacy {
+            emit(Event::complete(at..end, FindingKind::TagPayload))?;
         }
         previous = Some((at, c));
     }
-    Ok(MatchControl::Continue)
+    Ok(())
 }

@@ -181,7 +181,7 @@ The language and cancellation markers themselves pass. So do controls that affec
 
 Matching is bounded by the grapheme cluster, the group of characters Unicode treats as one text unit. A cluster of recognized elements separated by U+200D ZERO WIDTH JOINER can match in full. Otherwise, the check takes the longest match starting at each position and skips both scalars of every registered text-presentation pair ending in U+FE0E. [Presentation pairs](../../bounded-unicode/tools/ucd-18.0.0/emoji-variation-sequences.txt) · [Grapheme boundaries](https://www.unicode.org/reports/tr29/tr29-49.html#Grapheme_Cluster_Boundaries)
 
-`emoji@1` is reject-only (`BuildError::NoRepair(RuleId::EMOJI_V1)` is returned if repair is requested). Matching stops at the first non-emoji scalar in a cluster such as an attached combining mark. [`matches` in emoji.rs](../src/emoji.rs)
+`emoji@1` is reject-only (`BuildError::NoRepair(RuleId::EMOJI_V1)` is returned if repair is requested). Matching stops at the first non-emoji scalar in a cluster such as an attached combining mark. [`emoji` in emoji.rs](../src/matchers/emoji.rs)
 
 ## Copy-paste repairs and spacing
 

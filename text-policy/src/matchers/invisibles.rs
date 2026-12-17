@@ -1,14 +1,13 @@
 //! `invisibles@1`: format and default-ignorable scalars, except where their context gives them a
 //! job. Each exemption is defined here, beside the matcher that names it.
 
-use bounded_unicode::VariationSequenceKind;
-
 use super::context::{
-    NonJoinerContext, NonJoinerScan, is_unconditional_paste_debris, is_word_break,
+    NonJoinerContext, NonJoinerScan, is_registered_variation, is_unconditional_paste_debris,
+    is_word_break,
 };
-use super::{Emit, Event};
+use super::{Emit, Event, emoji};
 use crate::accounting::{MatchBreak, Unmetered};
-use crate::{Class, Edition, Exhaustion, FindingKind, emoji};
+use crate::{Class, Edition, Exhaustion, FindingKind};
 
 /// Why `invisibles@1` passes a format or default-ignorable scalar in its context.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -105,11 +104,7 @@ pub(super) fn invisibles(
                 Some(InvisibleExemption::JoiningZwnj)
             } else if offset > 0
                 && classes.contains(Class::VariationSelector)
-                && let Some(base) = prev_scalar
-                && matches!(
-                    edition.registered_variation_sequence(base, scalar),
-                    Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
-                )
+                && prev_scalar.is_some_and(|base| is_registered_variation(edition, base, scalar))
             {
                 Some(InvisibleExemption::RegisteredVariation)
             } else if *listed.get_or_insert_with(|| emoji::listed_cluster(edition, cluster)) {

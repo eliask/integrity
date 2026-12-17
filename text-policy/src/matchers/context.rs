@@ -1,6 +1,6 @@
 //! Contextual predicates that several matchers, and the repairs' structural checks, share.
 
-use bounded_unicode::{MajorCategory, ScriptSet};
+use bounded_unicode::{MajorCategory, ScriptSet, VariationSequenceKind};
 
 use crate::{Class, Edition, Exhaustion};
 
@@ -158,4 +158,16 @@ pub(crate) fn is_word_break(edition: Edition, prev: Option<char>, rest: &str) ->
                     .letter_scripts(next)
                     .is_some_and(|s| s.intersects(se_asian))
             })
+}
+
+/// CJK punctuation that counts as CJK context for U+3000.
+pub(crate) const CJK_PUNCTUATION: &str = "、。「」『』【】・〜！？（），：；";
+
+/// Whether `selector` after `base` is a registered standardized or ideographic variation
+/// sequence.
+pub(crate) fn is_registered_variation(edition: Edition, base: char, selector: char) -> bool {
+    matches!(
+        edition.registered_variation_sequence(base, selector),
+        Some(VariationSequenceKind::Standardized | VariationSequenceKind::Ideographic)
+    )
 }

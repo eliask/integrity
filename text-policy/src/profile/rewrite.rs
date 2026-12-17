@@ -30,19 +30,24 @@ pub(crate) enum PassReplacements {
     Arena { buf: TrackedString },
 }
 
+/// A run of up to [`INLINE_REPEAT_CAP`] copies of `byte` that needs no storage, for the bytes
+/// that repairs repeat.
+const fn inline_run(byte: u8) -> Option<&'static str> {
+    match byte {
+        b'\n' => Some(NEWLINES_64),
+        b' ' => Some(SPACES_64),
+        b'-' => Some(HYPHENS_64),
+        _ => None,
+    }
+}
+
 impl PassReplacements {
     pub(crate) fn slice_for_len(&self, cursor: &mut usize, len: usize) -> Option<&str> {
         match self {
             Self::Empty => (len == 0).then_some(""),
             Self::RepeatedByte { byte, buf } => {
                 if len <= INLINE_REPEAT_CAP {
-                    let static_buf = match *byte {
-                        b'\n' => NEWLINES_64,
-                        b' ' => SPACES_64,
-                        b'-' => HYPHENS_64,
-                        _ => return None,
-                    };
-                    static_buf.get(..len)
+                    inline_run(*byte)?.get(..len)
                 } else {
                     buf.as_str().get(..len)
                 }
@@ -118,6 +123,9 @@ struct Rewrite<'a> {
     blocks_cap: usize,
     cursor: usize,
     limit: u64,
+    /// `Some(Some(byte))` while every replacement so far is that one byte, `Some(None)` once one
+    /// is not, and `None` before the first.
+    repeated: Option<Option<u8>>,
 }
 
 impl Rewrite<'_> {
@@ -191,6 +199,11 @@ impl Rewrite<'_> {
         replacement: &str,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
+        self.repeated = match (self.repeated, replacement.as_bytes()) {
+            (None, &[byte]) => Some(Some(byte)),
+            (Some(Some(previous)), &[byte]) if previous == byte => Some(Some(byte)),
+            _ => Some(None),
+        };
         let (in_range, out_range) = self.write_replacement_str(before, replacement, acct)?;
         let block = EditBlock::new(in_range, out_range).ok_or(Exhaustion::Internal)?;
         acct.push_tracked_sublinear(&mut self.blocks, &mut self.blocks_cap, block)
@@ -203,6 +216,7 @@ impl Rewrite<'_> {
         bytes: usize,
         acct: &mut Accounting<'_>,
     ) -> Result<(), Exhaustion> {
+        self.repeated = Some(None);
         let original = self.input.get(span.clone()).ok_or(Exhaustion::Internal)?;
         let (rec_in, rec_out) =
             self.write_replacement(span, scalars.iter().copied(), bytes, acct)?;
@@ -268,6 +282,7 @@ pub(crate) fn apply_repair(
         blocks_cap: 0,
         cursor: 0,
         limit,
+        repeated: None,
     };
 
     let res = run_rewrite(edition, rule, &mut rewrite, acct);
@@ -299,14 +314,19 @@ pub(crate) fn apply_repair(
                         return Err(Exhaustion::Internal);
                     }
                 };
-            let replacements = match extract_coalesced_replacements(&pass, rewrite.output, acct) {
-                Ok(replacements) => replacements,
-                Err(ex) => {
-                    let (mut blocks, mut cap) = pass.into_parts();
-                    acct.release_tracked_vec(&mut blocks, &mut cap);
-                    return Err(ex);
-                }
-            };
+            let repeated = rewrite
+                .repeated
+                .flatten()
+                .filter(|&byte| inline_run(byte).is_some());
+            let replacements =
+                match extract_coalesced_replacements(&pass, rewrite.output, repeated, acct) {
+                    Ok(replacements) => replacements,
+                    Err(ex) => {
+                        let (mut blocks, mut cap) = pass.into_parts();
+                        acct.release_tracked_vec(&mut blocks, &mut cap);
+                        return Err(ex);
+                    }
+                };
             Ok(PassOutcome::Changed { pass, replacements })
         }
         Err(Failure::Conflict(sources)) => {
@@ -356,18 +376,12 @@ fn run_rewrite(
     Ok(())
 }
 
-fn uniform_replacement_byte(rule: RuleId) -> Option<u8> {
-    match rule {
-        RuleId::CR_V1 => Some(b'\n'),
-        RuleId::SPACE_VARIANTS_V1 => Some(b' '),
-        RuleId::HYPHEN_VARIANTS_V1 => Some(b'-'),
-        _ => None,
-    }
-}
-
+/// The replacement text of each coalesced run of `pass`. When every replacement was the same
+/// byte with an inline run, `repeated` is that byte and the runs share one buffer.
 fn extract_coalesced_replacements(
     pass: &EditPass,
     pass_output: &str,
+    repeated: Option<u8>,
     acct: &mut Accounting<'_>,
 ) -> Result<PassReplacements, Exhaustion> {
     let edits = pass.edits();
@@ -405,7 +419,7 @@ fn extract_coalesced_replacements(
         return Ok(PassReplacements::Empty);
     }
 
-    if let Some(byte) = uniform_replacement_byte(pass.rule()) {
+    if let Some(byte) = repeated {
         if max_run_len <= INLINE_REPEAT_CAP {
             return Ok(PassReplacements::RepeatedByte {
                 byte,
