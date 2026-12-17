@@ -1,0 +1,44 @@
+// Low-overhead timing for one paste. $1 is the terminal's PID, $2 is zsh's PID, and
+// $3-$5 are the terminal's file descriptors for the pty master, repeated if fewer.
+// W: a write or writev to the master returned (start ns, thread, fd, bytes, first bytes).
+// R: zsh read bytes before the SIGINT (end ns, fd, bytes, data; ? if the read began
+//    before tracing). S: SIGINT generated for zsh. A: bytes zsh read after it.
+config = { max_strlen = 64; perf_rb_pages = 1024 }
+
+tracepoint:syscalls:sys_enter_write /pid == $1 && (args->fd == $3 || args->fd == $4 || args->fd == $5)/ {
+    @wt[tid] = nsecs; @wfd[tid] = args->fd; @wbuf[tid] = args->buf;
+}
+tracepoint:syscalls:sys_exit_write /pid == $1 && @wt[tid]/ {
+    printf("W %lld %d %d %d %r\n", @wt[tid], tid, @wfd[tid], args->ret,
+        buf(uptr(@wbuf[tid]), args->ret > 0 ? args->ret : 0));
+    delete(@wt[tid]); delete(@wfd[tid]); delete(@wbuf[tid]);
+}
+tracepoint:syscalls:sys_enter_writev /pid == $1 && (args->fd == $3 || args->fd == $4 || args->fd == $5)/ {
+    @vt[tid] = nsecs; @vfd[tid] = args->fd;
+}
+tracepoint:syscalls:sys_exit_writev /pid == $1 && @vt[tid]/ {
+    printf("W %lld %d %d %d (writev)\n", @vt[tid], tid, @vfd[tid], args->ret);
+    delete(@vt[tid]); delete(@vfd[tid]);
+}
+tracepoint:syscalls:sys_enter_read /pid == $2/ { @rbuf[tid] = args->buf; @rfd[tid] = args->fd; }
+tracepoint:syscalls:sys_exit_read /pid == $2/ {
+    if (args->ret > 0) {
+        if (@sig) {
+            @after = @after + args->ret;
+        } else if (@rbuf[tid]) {
+            printf("R %lld %d %d %r\n", nsecs, @rfd[tid], args->ret, buf(uptr(@rbuf[tid]), args->ret));
+        } else {
+            printf("R %lld ? %d ?\n", nsecs, args->ret);
+        }
+    }
+    if (@rbuf[tid]) { delete(@rbuf[tid]); delete(@rfd[tid]); }
+}
+tracepoint:signal:signal_generate /args->pid == (int32)$2 && args->sig == 2/ {
+    printf("S %lld\n", nsecs);
+    @sig = 1;
+}
+END {
+    printf("A %lld\n", @after);
+    clear(@wt); clear(@wfd); clear(@wbuf); clear(@vt); clear(@vfd); clear(@rbuf); clear(@rfd);
+    clear(@sig); clear(@after);
+}

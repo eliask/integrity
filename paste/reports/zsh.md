@@ -10,6 +10,8 @@ tcsh’s `setty` already exposes separate queue-flush settings for editing and c
 
 Changing signal handling inside the paste widget comes too late if the terminal has already discarded the opener. At a zsh 5.9 prompt, a later line ran in 5/5 bracketed pastes with `^C` and in 0/5 with `stty noflsh`. ZLE disables the quit and suspend characters while editing. With ordinary settings `^\` and `^Z` each gave 0/5. [Terminal setup][zle-tty] · [zsh results][zsh-evidence] · [zsh-workers discussion][workers-35393]
 
+Pasting with the terminal's own shortcut into a stock zsh 5.9 prompt reproduced it: the later line ran in 20/20 WezTerm, 20/20 kitty and 16/20 st trials with a 33-byte paste, and in 0/20 with `stty noflsh`. [Real-terminal results][real-terminal]
+
 ## What the change leaves open
 
 - **Fix the `zle -I` leak first.** A widget can call `zle -I` after `zle -M` or after a warning. ZLE's settings then stay in `shttyinfo` for every later command. zsh 5.9 already loses `^Z` and `^\` that way. With `NOFLSH` in the copy, later commands would also keep a line typed ahead of `^C`, which then runs. Restoring `shttyinfo` in `bin_zle_invalidate()` whenever `ZLRF_NOSETTY` is set should close it; that fix is untested. [Leak results][noflsh-command] · [`bin_zle_invalidate()`][zle-invalidate]
@@ -27,6 +29,7 @@ The local guard sets `NOFLSH` at the prompt and restores the previous setting be
 [posix]: https://pubs.opengroup.org/onlinepubs/9799919799/basedefs/V1_chap11.html
 [workers-35393]: https://zsh.org/mla/workers/2015/msg01317.html
 [noflsh]: ../evidence/2026-12-16-zle-noflsh.md
+[real-terminal]: ../evidence/2026-12-17-real-terminal-zsh.md
 [noflsh-patch]: ../evidence/2026-12-16-zle-noflsh.md#the-change
 [noflsh-command]: ../evidence/2026-12-16-zle-noflsh.md#during-a-command
 [noflsh-inside]: ../evidence/2026-12-16-zle-noflsh.md#while-zle-runs-code

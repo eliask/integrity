@@ -1,0 +1,15 @@
+Attaching 8 probes...
+W 1396379297912 40991 11 45 \x1b[200~echo one\x03\x0aecho ran >/tmp/rtz/ran\x0a\x1b[201~
+S 1396383449770
+A 30
+
+
+
+
+
+
+
+
+
+
+
