@@ -64,7 +64,7 @@ class TestTextPolicyBindings(unittest.TestCase):
     def test_abi_and_struct_layouts(self) -> None:
         self.assertEqual(tp.ABI_VERSION, 2)
         self.assertEqual(ctypes.sizeof(tp.tp_options_t), 24)
-        self.assertEqual(ctypes.sizeof(tp._tp_inspection_request_t), 16)
+        self.assertEqual(ctypes.sizeof(tp._tp_inspection_request_t), 2 * ctypes.sizeof(ctypes.c_void_p) + 16)
 
         zero = tp.Options()
         self.assertEqual((zero.input_bytes, zero.output_bytes, zero.storage_bytes), (0, 0, 0))
@@ -137,7 +137,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         options = tp.Options.for_max_input(4096)
         # Seven Thai letters beside an Arabic word with a comma.
         text = "\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22 \u0645\u0631\u062d\u0628\u0627\u060c"
-        result = tp.inspect(EDITION_ID, text, options, matchers=False)
+        result = tp.inspect(EDITION_ID, text, options, rules=[], packs=False)
         self.assertIsInstance(result, tp.Inspection)
         self.assertEqual(result.outcome, tp.INSPECTION_COMPLETE)
         codes = [(entry["scalars"], [script["code"] for script in entry["scripts"]]) for entry in result.scripts]
@@ -152,7 +152,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         )
         self.assertEqual(result.ingress, {"consumed_signature": None, "encoding": "utf-16", "offset_unit": "utf16_units"})
         self.assertFalse(any(f["feature"].startswith("rule/") for f in result.features))
-        from_bytes = tp.inspect(EDITION_ID, text.encode("utf-8"), options, matchers=False)
+        from_bytes = tp.inspect(EDITION_ID, text.encode("utf-8"), options, rules=[], packs=False)
         self.assertEqual((from_bytes.scripts, from_bytes.counts), (result.scripts, result.counts))
 
         invalid = tp.inspect(EDITION_ID, "a\udc00", options)
@@ -169,6 +169,21 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(tp.TextPolicyError) as negative:
             tp.inspect(EDITION_ID, text, options, occurrences=-1)
         self.assertEqual(negative.exception.status, tp.STATUS_INVALID_ARGUMENT)
+
+    def test_inspect_counts_only_the_rules_and_packs_it_asks_for(self) -> None:
+        options = tp.Options.for_max_input(4096)
+        # A right-to-left override, a zero width space and a Cyrillic letter.
+        text = "a\u202eb\u200bc\u0430"
+        matched = lambda result: [f["feature"] for f in result.features if f["feature"].startswith(("rule/", "repertoire/"))]
+        listed = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls@1"], packs=False)
+        self.assertEqual(matched(listed), ["rule/bidi-controls@1"])
+        with_packs = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls@1"])
+        self.assertIn("repertoire/latin@1", matched(with_packs))
+        self.assertNotIn("rule/invisibles@1", matched(with_packs))
+        self.assertIn("rule/invisibles@1", matched(tp.inspect(EDITION_ID, text, options)))
+        with self.assertRaises(tp.TextPolicyError) as raised:
+            tp.inspect(EDITION_ID, text, options, rules=["no-such-rule@1"])
+        self.assertEqual(raised.exception.status, tp.Status.UNSUPPORTED)
 
     def test_inspect_locates_occurrences_and_characters_in_the_input_units(self) -> None:
         options = tp.Options.for_max_input(4096)

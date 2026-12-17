@@ -177,7 +177,8 @@ int main() {
     // Inspection locates a zero width space in UTF-16 code units.
     const std::u16string zwsp = {u'a', static_cast<char16_t>(0x200B), u'b'};
     tp_inspection_request_t request{};
-    request.matchers = 1;
+    request.every_rule = 1;
+    request.packs = 1;
     request.occurrences = 8;
     request.occurrences_per_feature = 8;
     TpInspection* inspection_raw = nullptr;

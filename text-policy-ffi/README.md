@@ -124,7 +124,7 @@ Serve the repository root locally (for example, `uv run --offline --no-project p
 
 `tp_inspect_bytes` and `tp_inspect_utf16` (`tp.inspect` in Python and JavaScript) count what a text contains under the edition the caller names, within the caps in `tp_options_t`, with no policy and no repairs. An edition the library does not install gives `TP_STATUS_UNSUPPORTED`; `tp_editions_json` lists the installed ones. A malformed input gives `TP_INSPECTION_INVALID_ENCODING` and the location of its first malformed subsequence.
 
-An inspection always counts the text's lengths, its scalar properties and its scripts. `tp_inspection_request_t` adds the matches of every rule and pack (`matchers`), and how many occurrences and characters with an inspection class to keep, in all and per feature. Each kept list gives its `total` and whether it was `truncated`, so a short list is never mistaken for the whole; the counts never depend on what is kept. Scripts count each scalar once under its whole `Script_Extensions` value: the Arabic comma counts under the set of seven scripts that share it, never under each. Common, Inherited and Unknown scalars, such as ASCII digits and spaces, are not counted.
+An inspection always counts the text's lengths, its scalar properties and its scripts. `tp_inspection_request_t` adds the matches of every rule (`every_rule`) or of the rules it lists (`rules`, comma-separated IDs) and of every pack (`packs`), and how many occurrences and characters with an inspection class to keep, in all and per feature. Each rule and pack counted runs a matcher over the whole text, so ask only for the ones you use. Each kept list gives its `total` and whether it was `truncated`, so a short list is never mistaken for the whole; the counts never depend on what is kept. Scripts count each scalar once under its whole `Script_Extensions` value: the Arabic comma counts under the set of seven scripts that share it, never under each. Common, Inherited and Unknown scalars, such as ASCII digits and spaces, are not counted.
 
 ```python
 found = tp.inspect("u18.0.0-e18.0-cldr49-r1", text, options, occurrences=32, characters=32)
@@ -132,7 +132,7 @@ if isinstance(found, tp.Inspection):
     scripts = found.scripts  # [{"scalars": 5, "scripts": [{"code": "Latn", "name": "Latin"}]}, ...]
 ```
 
-In Python an inspection is `Inspection(characters, counts, features, ingress, occurrences, scripts)` or `InvalidEncoding(error, location)`. JavaScript's `tp.inspect(edition, input, options, { matchers, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace })` returns the same record with its `outcome`. [C11 header](include/text_policy.h)
+In Python an inspection is `Inspection(characters, counts, features, ingress, occurrences, scripts)` or `InvalidEncoding(error, location)`. Both take `rules`, a list of rule IDs (every rule by default, none for an empty list), and `packs`, true by default. JavaScript's `tp.inspect(edition, input, options, { rules, packs, occurrences, occurrencesPerFeature, characters, skipPlainWhitespace })` returns the same record with its `outcome`. [C11 header](include/text_policy.h)
 
 ## ABI invariants
 

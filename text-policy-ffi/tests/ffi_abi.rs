@@ -267,10 +267,13 @@ fn admit_text(policy: *const TpPolicy, text: &str, diagnostic: bool) -> (TpOutco
 
 /// Every feature, keeping up to 16 occurrences of each and 16 characters.
 const DETAILED: tp_inspection_request_t = tp_inspection_request_t {
+    rules: ptr::null(),
+    rules_len: 0,
     occurrences: 64,
     occurrences_per_feature: 16,
     characters: 16,
-    matchers: 1,
+    every_rule: 1,
+    packs: 1,
     skip_plain_whitespace: 1,
 };
 
@@ -1433,6 +1436,31 @@ fn inspection_arguments_and_caps_fail_closed() {
         ),
         (TP_STATUS_UNSUPPORTED, ptr::null_mut())
     );
+    // A rule this build does not know, a list beside every rule, and a list with no bytes.
+    let unknown = b"controls@1,no-such-rule@1";
+    let listed = |rules: &[u8], every_rule| tp_inspection_request_t {
+        rules: rules.as_ptr(),
+        rules_len: rules.len(),
+        every_rule,
+        ..request
+    };
+    for (rules, expected) in [
+        (listed(unknown, 0), TP_STATUS_UNSUPPORTED),
+        (listed(b"controls@1", 1), TP_STATUS_INVALID_ARGUMENT),
+        (
+            tp_inspection_request_t {
+                rules: ptr::null(),
+                rules_len: 3,
+                ..request
+            },
+            TP_STATUS_INVALID_ARGUMENT,
+        ),
+    ] {
+        assert_eq!(
+            inspect(EDITION, None, at, units.len() * 2, &rules, &options),
+            (expected, ptr::null_mut())
+        );
+    }
     let mut out: *mut TpInspection = ptr::dangling_mut();
     // SAFETY: Null arguments are rejected before any read or write through them.
     unsafe {
@@ -1474,6 +1502,44 @@ fn inspection_arguments_and_caps_fail_closed() {
             TP_STATUS_INVALID_ARGUMENT
         );
     }
+}
+
+/// An inspection runs only the rules it lists, and the packs only when asked.
+#[test]
+fn inspection_counts_only_the_rules_and_packs_it_asks_for() {
+    // A right-to-left override, a zero width space and a Cyrillic letter.
+    let text = "a\u{202E}b\u{200B}c\u{0430}";
+    let rules = b"bidi-controls@1,cr@1";
+    let selected = tp_inspection_request_t {
+        rules: rules.as_ptr(),
+        rules_len: rules.len(),
+        occurrences: 8,
+        occurrences_per_feature: 8,
+        ..tp_inspection_request_t::default()
+    };
+    let [(outcome, json), (_, from_bytes)] = inspect_both(text, &selected);
+    assert_eq!(outcome, TP_INSPECTION_COMPLETE);
+    assert!(
+        json.contains("{\"count\":1,\"feature\":\"rule/bidi-controls@1\"}"),
+        "{json}"
+    );
+    assert!(!json.contains("rule/invisibles@1"), "{json}");
+    assert!(!json.contains("repertoire/"), "{json}");
+    assert!(
+        json.contains("\"occurrences\":{\"items\":[{\"feature\":\"rule/bidi-controls@1\""),
+        "{json}"
+    );
+    assert!(!from_bytes.contains("repertoire/"), "{from_bytes}");
+    let packs = tp_inspection_request_t {
+        packs: 1,
+        ..selected
+    };
+    let [(_, json), _] = inspect_both(text, &packs);
+    assert!(
+        json.contains("\"feature\":\"repertoire/latin@1\""),
+        "{json}"
+    );
+    assert!(!json.contains("rule/invisibles@1"), "{json}");
 }
 
 /// `tp_editions_json` lists exactly the editions a policy can name: a builder starts under each

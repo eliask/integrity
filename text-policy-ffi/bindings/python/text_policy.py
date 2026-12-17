@@ -12,7 +12,7 @@ import ctypes
 import json
 import os
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
@@ -240,10 +240,13 @@ class _tp_policy_error_t(ctypes.Structure):
 
 class _tp_inspection_request_t(ctypes.Structure):
     _fields_ = [
+        ("rules", ctypes.POINTER(ctypes.c_uint8)),
+        ("rules_len", ctypes.c_size_t),
         ("occurrences", ctypes.c_uint32),
         ("occurrences_per_feature", ctypes.c_uint32),
         ("characters", ctypes.c_uint32),
-        ("matchers", ctypes.c_uint8),
+        ("every_rule", ctypes.c_uint8),
+        ("packs", ctypes.c_uint8),
         ("skip_plain_whitespace", ctypes.c_uint8),
     ]
 
@@ -733,7 +736,8 @@ def inspect(
     options: tp_options_t,
     *,
     encoding: str | int | None = None,
-    matchers: bool = True,
+    rules: Sequence[str] | None = None,
+    packs: bool = True,
     occurrences: int = 0,
     occurrences_per_feature: int = 0,
     characters: int = 0,
@@ -743,24 +747,32 @@ def inspect(
     """Count what a text (`str` as native UTF-16 code units) or encoded bytes contains under the
     installed `edition`, with no policy.
 
-    Scalar properties and scripts are always counted; `matchers` also counts every rule's and
-    pack's matches. `occurrences` and `occurrences_per_feature` keep that many occurrences in all
-    and of each feature, and `characters` that many characters with an inspection class;
+    Scalar properties and scripts are always counted. `rules` names the rules whose matches are
+    counted, such as `["controls@1"]`; `None` counts every rule and `[]` none. `packs` also counts
+    each pack's repertoire matches. Each rule and pack counted runs a matcher over the text.
+    `occurrences` and `occurrences_per_feature` keep that many occurrences in all and of each
+    feature, and `characters` that many characters with an inspection class;
     `skip_plain_whitespace` leaves U+0020 and U+000A out of them. Counts never depend on what is
     kept. Returns `Inspection`, or `InvalidEncoding` for a malformed input. An edition the
-    library does not install raises `TextPolicyError` with `STATUS_UNSUPPORTED`, and the caps in
-    `options` raise as in `Policy.admit`.
+    library does not install or a rule ID it does not know raises `TextPolicyError` with
+    `STATUS_UNSUPPORTED`, and the caps in `options` raise as in `Policy.admit`.
     """
     lib = _get_library(lib_path)
     _check_options(options)
+    if rules is not None and (isinstance(rules, str) or not all(isinstance(rule, str) for rule in rules)):
+        raise TypeError("rules must be a sequence of rule ID strings or None")
+    units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
+    rule_buf, rule_len = _bytes_arg(",".join(rules or ()).encode("utf-8", "surrogatepass"))
     request = _tp_inspection_request_t(
+        ctypes.cast(rule_buf, ctypes.POINTER(ctypes.c_uint8)) if rule_buf is not None else None,
+        rule_len,
         _check_u32(occurrences, "occurrences"),
         _check_u32(occurrences_per_feature, "occurrences_per_feature"),
         _check_u32(characters, "characters"),
-        int(bool(matchers)),
+        int(rules is None),
+        int(bool(packs)),
         int(bool(skip_plain_whitespace)),
     )
-    units, enc, buf, length = _input_buffer(input_data, encoding, options.input_bytes)
     edition_buf, edition_len = _id_arg(edition, "edition")
     out = _TpInspectionPtr()
     if units:
@@ -779,7 +791,9 @@ def inspect(
             ctypes.byref(out),
         )
     if status == STATUS_UNSUPPORTED:
-        raise TextPolicyError(status, f"this library does not install edition {edition!r}")
+        raise TextPolicyError(
+            status, f"this library does not install edition {edition!r} or know a rule in {list(rules or ())!r}"
+        )
     _check_status(status, "tp_inspect")
     try:
         record = _read_json(lambda b, c, n: lib.tp_inspection_json(out, b, c, n), "tp_inspection_json")

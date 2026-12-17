@@ -312,8 +312,8 @@ int main(void) {
     check(tp_inspection_outcome(inspected) == TP_INSPECTION_COMPLETE, "inspection complete");
     char *scripts = inspection_json(inspected);
     check(
-        strstr(scripts, "\"scripts\":[{\"scalars\":4,\"scripts\":[\"Latn\"]},"
-                        "{\"scalars\":1,\"scripts\":[\"Cyrl\"]}]}") != NULL,
+        strstr(scripts, "\"scripts\":[{\"scalars\":4,\"scripts\":[{\"code\":\"Latn\",\"name\":\"Latin\"}]},"
+                        "{\"scalars\":1,\"scripts\":[{\"code\":\"Cyrl\",\"name\":\"Cyrillic\"}]}]}") != NULL,
         "inspection scripts"
     );
     free(scripts);

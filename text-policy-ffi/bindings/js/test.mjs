@@ -126,7 +126,7 @@ test("inspect counts each Script_Extensions value once", () => {
   const options = tp.Options.forMaxInput(4096);
   // Seven Thai letters beside an Arabic word with a comma.
   const text = "\u{E20}\u{E32}\u{E29}\u{E32}\u{E44}\u{E17}\u{E22} \u{645}\u{631}\u{62D}\u{628}\u{627}\u{60C}";
-  const result = tp.inspect(EDITION_ID, text, options, { matchers: false });
+  const result = tp.inspect(EDITION_ID, text, options, { rules: [], packs: false });
   assert.equal(result.outcome, INSPECTION_COMPLETE);
   const codes = result.scripts.map((entry) => [entry.scalars, entry.scripts.map((script) => script.code)]);
   assert.deepEqual(codes, [
@@ -141,7 +141,7 @@ test("inspect counts each Script_Extensions value once", () => {
   );
   assert.deepEqual(result.ingress, { consumed_signature: null, encoding: "utf-16", offset_unit: "utf16_units" });
   assert.ok(!result.features.some((f) => f.feature.startsWith("rule/")));
-  const fromBytes = tp.inspect(EDITION_ID, new TextEncoder().encode(text), options, { matchers: false });
+  const fromBytes = tp.inspect(EDITION_ID, new TextEncoder().encode(text), options, { rules: [], packs: false });
   assert.deepEqual([fromBytes.scripts, fromBytes.counts], [result.scripts, result.counts]);
 
   assert.deepEqual(tp.inspect(EDITION_ID, "a\u{DC00}", options), {
@@ -164,6 +164,23 @@ test("inspect counts each Script_Extensions value once", () => {
     assert.throws(() => tp.inspect("u99.0.0-e99.0-cldr99-r1", text, options), TextPolicyError);
   }
   assert.equal(tp.wasm.memory.buffer.byteLength, memBefore);
+});
+
+test("inspect counts only the rules and packs it asks for", () => {
+  const options = tp.Options.forMaxInput(4096);
+  // A right-to-left override, a zero width space and a Cyrillic letter.
+  const text = "a\u{202E}b\u{200B}c\u{430}";
+  const matched = (result) =>
+    result.features.map((f) => f.feature).filter((id) => id.startsWith("rule/") || id.startsWith("repertoire/"));
+  const listed = tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls@1"], packs: false });
+  assert.deepEqual(matched(listed), ["rule/bidi-controls@1"]);
+  const withPacks = matched(tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls@1"] }));
+  assert.ok(withPacks.includes("repertoire/latin@1") && !withPacks.includes("rule/invisibles@1"));
+  assert.ok(matched(tp.inspect(EDITION_ID, text, options)).includes("rule/invisibles@1"));
+  assert.throws(
+    () => tp.inspect(EDITION_ID, text, options, { rules: ["no-such-rule@1"] }),
+    (error) => error.status === STATUS_UNSUPPORTED,
+  );
 });
 
 test("inspect locates occurrences and characters in the input's units", () => {

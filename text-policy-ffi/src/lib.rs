@@ -112,13 +112,31 @@ pub struct tp_policy_error_t {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct tp_inspection_request_t {
+    pub rules: *const u8,
+    pub rules_len: usize,
     pub occurrences: u32,
     pub occurrences_per_feature: u32,
     pub characters: u32,
-    pub matchers: u8,
+    pub every_rule: u8,
+    pub packs: u8,
     pub skip_plain_whitespace: u8,
+}
+
+impl Default for tp_inspection_request_t {
+    fn default() -> Self {
+        Self {
+            rules: ptr::null(),
+            rules_len: 0,
+            occurrences: 0,
+            occurrences_per_feature: 0,
+            characters: 0,
+            every_rule: 0,
+            packs: 0,
+            skip_plain_whitespace: 0,
+        }
+    }
 }
 
 /// Opaque immutable policy handle (`Send + Sync`).
@@ -155,7 +173,7 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<TpPolicy>();
     assert!(size_of::<tp_options_t>() == 24);
-    assert!(size_of::<tp_inspection_request_t>() == 16);
+    assert!(size_of::<tp_inspection_request_t>() == 2 * size_of::<usize>() + 16);
 };
 
 #[repr(align(8))]
@@ -1061,8 +1079,9 @@ pub unsafe extern "C" fn tp_admission_json(
 /// Inspect `input` under the installed edition named by `edition_ptr`/`edition_len`.
 ///
 /// # Safety
-/// `request` and `options` must be `NULL` or valid for reads for the call, and if
-/// `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
+/// `request` and `options` must be `NULL` or valid for reads for the call, `request.rules` valid
+/// for `request.rules_len` bytes when that is nonzero, and if `edition_len > 0`, `edition_ptr`
+/// must be non-null and valid for `edition_len` bytes.
 unsafe fn inspect(
     edition_ptr: *const u8,
     edition_len: usize,
@@ -1078,14 +1097,12 @@ unsafe fn inspect(
     let input = input?;
     // SAFETY: Upheld by the caller.
     let edition = unsafe { id_from_raw(edition_ptr, edition_len, Edition::from_id) }?;
+    // SAFETY: Upheld by the caller.
+    let features = unsafe { feature_selection(request) }?;
     let kept = |count: u32| usize::try_from(count).unwrap_or(usize::MAX);
     let request = InspectionRequest {
         edition,
-        features: if request.matchers == 0 {
-            FeatureSelection::PROPERTIES
-        } else {
-            FeatureSelection::ALL
-        },
+        features,
         detail: DetailRequest {
             occurrences: kept(request.occurrences),
             occurrences_per_feature: kept(request.occurrences_per_feature),
@@ -1098,11 +1115,43 @@ unsafe fn inspect(
     try_box(TpInspection { outcome, edition }).ok_or(TP_STATUS_ALLOCATION_FAILED)
 }
 
+/// The rules and packs `request` asks an inspection to count: every rule, or the comma-separated
+/// rule IDs in `request.rules`, and every pack or none. A rule ID this build does not know gives
+/// `TP_STATUS_UNSUPPORTED`, and `every_rule` with a list `TP_STATUS_INVALID_ARGUMENT`.
+///
+/// # Safety
+/// If `request.rules_len > 0`, `request.rules` must be non-null and valid for that many bytes.
+unsafe fn feature_selection(
+    request: &tp_inspection_request_t,
+) -> Result<FeatureSelection, TpStatus> {
+    // SAFETY: Upheld by the caller.
+    let ids = unsafe { slice_from_raw_bytes(request.rules, request.rules_len) }
+        .ok_or(TP_STATUS_INVALID_ARGUMENT)?;
+    let packs = request.packs != 0;
+    if request.every_rule != 0 {
+        return if ids.is_empty() {
+            Ok(FeatureSelection::ALL.with_packs(packs))
+        } else {
+            Err(TP_STATUS_INVALID_ARGUMENT)
+        };
+    }
+    let mut selection = FeatureSelection::PROPERTIES.with_packs(packs);
+    if ids.is_empty() {
+        return Ok(selection);
+    }
+    let ids = std::str::from_utf8(ids).map_err(|_| TP_STATUS_UNSUPPORTED)?;
+    for id in ids.split(',') {
+        selection = selection.with_rule(RuleId::from_id(id).ok_or(TP_STATUS_UNSUPPORTED)?);
+    }
+    Ok(selection)
+}
+
 /// Inspect raw encoded bytes under an installed edition, within the caps in `options`.
 ///
 /// # Safety
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
-/// - `request` and `options` must be non-null and valid for reads.
+/// - `request` and `options` must be non-null and valid for reads, and `request.rules` valid for
+///   `request.rules_len` bytes when that is nonzero.
 /// - If `input_len > 0`, `input_ptr` must be non-null and valid for `input_len` bytes.
 /// - `out_inspection` must be non-null and writable.
 #[unsafe(no_mangle)]
@@ -1131,7 +1180,8 @@ pub unsafe extern "C" fn tp_inspect_bytes(
 ///
 /// # Safety
 /// - If `edition_len > 0`, `edition_ptr` must be non-null and valid for `edition_len` bytes.
-/// - `request` and `options` must be non-null and valid for reads.
+/// - `request` and `options` must be non-null and valid for reads, and `request.rules` valid for
+///   `request.rules_len` bytes when that is nonzero.
 /// - If `units_len > 0`, `units_ptr` must be non-null, 2-byte aligned, and valid for `units_len` `u16`s.
 /// - `out_inspection` must be non-null and writable.
 #[unsafe(no_mangle)]

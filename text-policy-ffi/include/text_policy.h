@@ -166,10 +166,17 @@ typedef struct tp_policy_error_t {
 
 /*
  * What an inspection counts and keeps besides its counts. Scalar properties
- * and scripts are always counted. `matchers` nonzero also counts the matches
- * of every rule and pack and the exemptions of `invisibles@1`, whose
- * occurrences can then be kept: at most `occurrences` in all, the first by
- * feature in vocabulary order and then by location, and at most
+ * and scripts are always counted. The matches of a rule are counted when
+ * `every_rule` is nonzero, or when the `rules_len` bytes at `rules` list its
+ * ID, comma-separated as in `controls@1,bidi-controls@1`; `invisibles@1` also
+ * counts its exemptions. `packs` nonzero counts each pack's repertoire
+ * matches. A rule ID this build does not know gives `TP_STATUS_UNSUPPORTED`,
+ * and `every_rule` with a list `TP_STATUS_INVALID_ARGUMENT`. Each matcher
+ * selected runs over the whole text.
+ *
+ * The occurrences of the counted rules, packs and exemptions can be kept: at
+ * most `occurrences` in all, the first by feature in vocabulary order (rules,
+ * then packs, then exemptions) and then by location, and at most
  * `occurrences_per_feature` of each feature. `characters` keeps that many
  * characters with an inspection class, in text order; `skip_plain_whitespace`
  * nonzero leaves U+0020 and U+000A out of them. A zeroed request counts
@@ -177,10 +184,13 @@ typedef struct tp_policy_error_t {
  * is kept.
  */
 typedef struct tp_inspection_request_t {
+    const uint8_t *rules;
+    size_t rules_len;
     uint32_t occurrences;
     uint32_t occurrences_per_feature;
     uint32_t characters;
-    uint8_t matchers;
+    uint8_t every_rule;
+    uint8_t packs;
     uint8_t skip_plain_whitespace;
 } tp_inspection_request_t;
 
@@ -463,8 +473,8 @@ tp_status_t tp_admission_json(
  * contains, with no repairs and no policy. Encodings and `input_ptr` follow
  * `tp_admit_bytes()`. `request` says what to count and keep, and `options`
  * caps the call with the statuses of an admission. Returns
- * `TP_STATUS_UNSUPPORTED` for an edition this build does not install. On
- * success, `*out_inspection` receives an owned handle.
+ * `TP_STATUS_UNSUPPORTED` for an edition this build does not install or a rule
+ * ID it does not know. On success, `*out_inspection` receives an owned handle.
  */
 tp_status_t tp_inspect_bytes(
     const uint8_t *edition_ptr,

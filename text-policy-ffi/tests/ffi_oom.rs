@@ -322,10 +322,13 @@ fn admit(policy: *const TpPolicy, input: &[u8]) -> (TpStatus, *mut TpAdmission) 
 
 /// Every feature, keeping every occurrence and character.
 const EVERYTHING: tp_inspection_request_t = tp_inspection_request_t {
+    rules: ptr::null(),
+    rules_len: 0,
     occurrences: u32::MAX,
     occurrences_per_feature: u32::MAX,
     characters: u32::MAX,
-    matchers: 1,
+    every_rule: 1,
+    packs: 1,
     skip_plain_whitespace: 0,
 };
 
